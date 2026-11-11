@@ -558,6 +558,7 @@ export function compileSetup(input: SetupSpec): Compiled {
   const unitsFollow = !!d.units && (unitsFollowParts(d.units) || feats.some((f) => featuredPaths(f).some((p) => p.startsWith('domain.units.'))));
   const boxFeature = feats.find((f) => featuredPaths(f).includes('domain.box'));
   const burnFlow = flows.find((f) => f.def.burn);
+  const quantumFlow = flows.find((f) => f.def.quantum);
   const heatFlow = flows.find((f) => f.def.heat);
   const flowCtx = (s: SetupSpec, ndim: 1 | 2 | 3): FlowContext => ({ spec: s, box: boxOf(s), ndim, ...scales(s), species: speciesOf(s) });
 
@@ -718,6 +719,14 @@ export function compileSetup(input: SetupSpec): Compiled {
             return 'network' in b ? { network: b.network, inShocks: !!b.inShocks, limiter: b.limiter ?? 0, ...(b.switchAt !== undefined ? { switchAt: b.switchAt } : {}), ...(b.batched !== undefined ? { batched: b.batched } : {}), ...(b.tables !== undefined ? { tables: b.tables } : {}) } : { fuel: b.fuel, ash: b.ash, q: b.q, ea: b.ea, k: b.k, inShocks: b.inShocks ?? true };
           }
         : undefined,
+    // Fuzzy dark matter: the flow's wavefunction, with the run's parameter values (fdm/fdm_run.ts).
+    quantum: quantumFlow
+      ? (() => {
+          const of = (params: Record<string, number>) =>
+            quantumFlow.def.quantum!(flowCtx(at(params), 3), flowValues(at(params).parts!.find((p) => p.kind === 'flow' && p.name === quantumFlow.part.name) as FlowPart).values as never);
+          return { mPerHbar: (params: Record<string, number>) => of(params).mPerHbar, psi: (_n: number, params: Record<string, number>) => of(params).psi };
+        })()
+      : undefined,
     damping,
     viscosity: ph.viscosity,
     conductivity: ph.conductivity,

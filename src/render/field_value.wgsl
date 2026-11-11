@@ -39,6 +39,7 @@ const F_ENERGY = 41u;      // relativity: -u_t, the energy per unit rest mass as
 const F_ANGMOM = 42u;      // general relativity: u_phi about the hole's axis, per unit rest mass
 const F_SPACETIME = 43u;   // an evolving metric (gr/z4c_blocks_show.wgsl wrote the state): lapse, chi, K, |shift|, r Re psi4, r Im psi4, the Hamiltonian constraint
 const F_LORENTZ = 37u;     // special relativity (hydro/sr.wgsl): the Lorentz factor; 1 in a Newtonian run
+const F_PHASE = 50u;       // fuzzy dark matter (fdm/derive.wgsl): the phase of the wavefunction, kept in U2.z
 
 // Mass fraction of species V.sp.x at texel c of the state: its rho X over the sum of all of
 // them (species/species.ts), read from S, the groups of four V.sp.y texels apart along z.
@@ -162,6 +163,8 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     }
     case F_ENTROPY { return eos_entropy_si(rho, eint); }
     case F_VAPOR { return eos_vapor_fraction(rho, eint); }
+    // Fuzzy dark matter keeps the phase of its wavefunction where a gas keeps its dye (fdm/derive.wgsl).
+    case F_PHASE { return u2.z; }
     default { return rho; }
   }
 }

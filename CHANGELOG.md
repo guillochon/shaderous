@@ -5,6 +5,23 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
+## Unreleased
+
+### Added
+
+- **Fuzzy dark matter.** A wavefunction of ultralight bosons evolved under the
+  Schrödinger-Poisson equations on a periodic uniform 3D grid, with the spectral kick-drift-kick
+  scheme and units (kpc, km/s, solar masses) of [jaxion](https://github.com/JaxionProject/jaxion).
+  The FFTs run one axis at a time on whole lines in workgroup memory, ten passes a step, and the
+  norm is held to its start once per batch, which float32 twiddles otherwise lose. The run belongs
+  to a uniform grid as an evolving metric does: after each batch the wavefunction is drawn as a
+  fluid (density, momentum, flow and gradient energies, potential), so the view, the diagnostics
+  and the query tool read it as they read gas. A new view field, Phase. The preset
+  `soliton-merger` is jaxion's soliton binary merger, made from the flow `soliton-binary` (boson
+  mass, core radius, separation and phase). A float64 CPU reference (`src/reference/fdm.ts`) with
+  unit tests, and three validation tests: free plane waves against the exact solution, the GPU
+  against the reference, and a lone soliton.
+
 ## 0.5.2 (2026-12-09)
 
 ### Added

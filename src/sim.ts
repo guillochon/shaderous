@@ -13,6 +13,7 @@ import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTex
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from './gpu/progress';
 import { memoryBudget, noteAllocation } from './gpu/memory';
 import { MetricRun, halfTurnSymmetric, type MetricTallies } from './gr/metric_run';
+import { FdmRun, fdmGridIssue, type FdmSettings } from './fdm/fdm_run';
 import { MAX, MIN, Reducer, SUM } from './gpu/reduce';
 import { bodyForcesFrom, FORCE_CHANNELS, forcesOn, WallForces, wallSlots, type BodyForce } from './hydro/forces';
 import { cutGeometry, cutSlot, CutTextures, type CutGeometry } from './hydro/cut';
@@ -2825,6 +2826,22 @@ export class Sim implements Simulation {
     sim.reset();
     endLoadStage(INIT_STAGE);
     await sim.settled;
+    if (cfg.problem.quantum) {
+      // Fuzzy dark matter: the wavefunction's own run; this grid is where it is drawn as a fluid.
+      const issue = fdmGridIssue(sim.n, cfg.ndim, cfg.amrLevels, d) ?? (cfg.restart ? 'a fuzzy dark matter run cannot start from a saved state: it keeps no wavefunction' : null);
+      if (issue) {
+        sim.destroy();
+        throw new Error(issue);
+      }
+      try {
+        sim.quantum = await FdmRun.create(d, sim.n, cfg.problem.box, sim.fdmSettings(), { state: sim.state.map((p) => [p[0], p[1]] as [GPUTexture, GPUTexture]), gfield: sim.gfield, phi: sim.mg.phi });
+      } catch (e) {
+        sim.destroy();
+        throw e;
+      }
+      sim.quantum.reset(sim.cur);
+      sim.showQuantum();
+    }
     if (cfg.spacetime) {
       // Black holes in vacuum: the metric's own run; this grid is where its fields are drawn.
       const st = cfg.spacetime;
@@ -2844,6 +2861,30 @@ export class Sim implements Simulation {
       sim.showSpacetime();
     }
     return sim;
+  }
+
+  /** Fuzzy dark matter (cfg.problem.quantum): the wavefunction's run. The gas of this grid is then not stepped; its state, gravity field and potential hold the wavefunction as a fluid. */
+  quantum?: FdmRun;
+
+  /** What the wavefunction's run reads of this grid's configuration. */
+  private fdmSettings(): FdmSettings {
+    const c = this.cfg;
+    return { problem: c.problem, params: c.params, cfl: c.cfl, G: c.gravity === 'off' ? 0 : c.G };
+  }
+
+  /** Where the wavefunction's run next stops: the end time, a stop or a movie's frame time. */
+  private quantumStop(): number {
+    return Math.min(this.cfg.tEnd, this.cfg.tStop ?? Infinity, this.cfg.tFrame ?? Infinity);
+  }
+
+  /**
+   * The wavefunction's time onto the clock, as the gas's is laid out (diagnosticsFrom): the time
+   * before the last step and that step, or dt = 0 with the time reached once it has stopped.
+   */
+  private showQuantum(): void {
+    const run = this.quantum!;
+    const words = run.steps === 0 ? [0, 0, 0, 0] : run.reached(this.quantumStop()) ? [0, run.t, 0, run.steps] : [run.dt, run.t - run.dt, 0, run.steps - 1];
+    this.device.queue.writeBuffer(this.clock, 0, new Float32Array(words));
   }
 
   /** Black holes in vacuum (cfg.spacetime): the metric's run. The gas of this grid is then not stepped; its two textures hold the metric's fields, to draw. */
@@ -3247,6 +3288,10 @@ export class Sim implements Simulation {
     });
     this.device.queue.writeBuffer(this.params, 0, buf);
     this.prs?.setTolerance(c.pressureTol);
+    if (this.quantum) {
+      this.quantum.configure(this.fdmSettings());
+      this.showQuantum();
+    }
     this.onParams?.();
   }
 
@@ -3466,6 +3511,11 @@ export class Sim implements Simulation {
     this.device.queue.writeBuffer(this.clock, 0, clockState(c, c.restart?.time ?? 0, c.restart?.steps ?? 0));
     if (this.li) this.li.fresh = true;
     this.startSettling(u1, u2, emag);
+    if (this.quantum) {
+      // Fuzzy dark matter: the wavefunction back to its start, drawn over the gas just loaded.
+      this.quantum.reset(this.cur);
+      this.showQuantum();
+    }
   }
 
   /** Resolves once a star in the initial conditions has been settled (see problems/settle.ts). */
@@ -3831,6 +3881,13 @@ export class Sim implements Simulation {
   /** Encode `count` full steps: primitives, timestep, predictor, update, then gravity if enabled. */
   encodeSteps(enc: GPUCommandEncoder, count: number): number {
     if (this.settling) return 0; // a star is still being settled
+    if (this.quantum) {
+      // (At its stop it takes none, but counts one held step as the gas does past its end time,
+      // so that a caller reads the clock back and sees dt = 0.)
+      const k = this.quantum.encodeSteps(enc, count, this.quantumStop(), this.cur);
+      this.showQuantum();
+      return k > 0 ? k : count > 0 ? 1 : 0;
+    }
     if (this.spacetime) {
       // (Its steps read the holes back between them: they run on their own, and none is counted here.)
       if (!this.spacetimeHeld()) this.advanceSpacetime(count);
@@ -4243,6 +4300,7 @@ export class Sim implements Simulation {
     this.mhd?.encodeMagnetic(pass, parity);
   }
   status(): string {
+    if (this.quantum) return this.quantum.status();
     const run = this.spacetime;
     if (!run) return '';
     const m = run.tallies;
@@ -4627,6 +4685,7 @@ export class Sim implements Simulation {
 
   destroy() {
     this.destroyed = true;
+    this.quantum?.destroy();
     this.spacetime?.destroy();
     this.cut?.destroy();
     this.storedMetric?.destroy();

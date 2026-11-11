@@ -58,6 +58,7 @@ import { CUT_TESTS } from './cut';
 import { RAD_TESTS } from './radiation';
 import { WAVE_MHD_TESTS, WAVE_RAD_TESTS } from './waves';
 import { GALAXY_TESTS } from './galaxy';
+import { FDM_TESTS } from './fdm';
 
 export interface TestResult {
   id: string;
@@ -4757,6 +4758,8 @@ export const TESTS: TestDef[] = [
   // Light particles (validation/particles.ts).
   ...PARTICLE_TESTS,
   ...GALAXY_TESTS,
+  // Fuzzy dark matter (validation/fdm.ts).
+  ...FDM_TESTS,
   // Sinks, sources and tracers that move with the gas (validation/with_gas.ts).
   ...WITH_GAS_TESTS,
 ];

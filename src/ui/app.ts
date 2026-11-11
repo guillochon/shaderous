@@ -40,7 +40,7 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { horizonRadius } from '../gr/metric_run';
-import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, HOLE_FIELDS, PHASE_FIELD, QUANTUM_GROUP, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
@@ -676,7 +676,8 @@ function syncTools() {
   const noSink = cfg?.ndim === 1 ? 'Point masses are not available in 1D' : '';
   if (noSink && tool === 'sink') tool = null;
   // A run followed live, or a checkpoint open for viewing, cannot be edited: only the tools that read it stay.
-  const lookOnly = !!follower || (!!cfg?.viewOnly && !pending);
+  // (Fuzzy dark matter too: the editing tools act on gas, and the run evolves a wavefunction.)
+  const lookOnly = !!follower || (!!cfg?.viewOnly && !pending) || !!cfg?.problem.quantum;
   if (lookOnly && tool !== null && !readsOnly(tool)) tool = null;
   for (const t of TOOLS) {
     const b = $<HTMLButtonElement>(`tool-${t.kind}`);
@@ -5448,6 +5449,12 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
     num('rho', 'Density', rho, 'density');
     num('vel', 'Velocity', vel, 'velocity');
     num('speed', 'Speed', speed, 'velocity');
+    if (cfg.problem.quantum) {
+      // A wavefunction as a fluid (fdm/derive.wgsl): no pressure or temperature, but a phase.
+      num('phase', 'Phase', c.u2[2], null, `${fmt3(c.u2[2])} rad`);
+      num('E', 'Kinetic energy', c.u2[0], null, `${fmt3(c.u2[0])} per volume`);
+      num('e', 'Gradient energy', c.u2[1], null, `${fmt3(c.u2[1])} per volume`);
+    } else {
     num('mach', 'Mach number', cs > 0 ? speed / cs : 0, null);
     num('p', 'Pressure', p, 'pressure');
     num('T', 'Temperature', eos.temperature(rho, eint), 'temperature');
@@ -5457,6 +5464,7 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
     if (u.label('pressure')) num('E', 'Total energy', c.u2[0], 'pressure');
     else num('E', 'Total energy', c.u2[0], null, `${fmt3(c.u2[0])} per volume`);
     num('scalar', 'Scalar', c.u2[2] / rho, null);
+    }
   }
   cellPop.querySelector('.title')!.textContent = title;
   const pinned = !!pin;
@@ -7082,6 +7090,18 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
     if (o) o.hidden = !on;
     if (!on && view.field === f) view.field = 0;
   }
+  // Fuzzy dark matter shows its wavefunction as a fluid: its phase, and none of the fields a gas
+  // has and it does not (temperature, pressure, the dye and the rest of GAS_ONLY_FIELDS).
+  const fdm = !!cfg.problem.quantum;
+  const wave = [...sel.querySelectorAll('optgroup')].find((g) => g.label === QUANTUM_GROUP);
+  if (wave) wave.hidden = !fdm;
+  for (const f of GAS_ONLY_FIELDS) {
+    const o = sel.querySelector<HTMLOptionElement>(`option[value="${f}"]`);
+    if (!o) continue;
+    if (fdm) [o.hidden, o.dataset.fdm] = [true, '1'];
+    else if (o.dataset.fdm) [o.hidden, o.dataset.fdm] = [false, ''];
+  }
+  if (fdm ? GAS_ONLY_FIELDS.includes(view.field) : view.field === PHASE_FIELD) view.field = 0;
   const species = cfg.problem.species ?? [];
   const key = species.join(',');
   let group = sel.querySelector<HTMLOptGroupElement>('optgroup[data-species]');
@@ -7498,7 +7518,12 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
   $('diag').classList.toggle('mag', on);
   $('diag').classList.toggle('disk', on && disk);
   $('diag').classList.toggle('burn', burn);
+  // Fuzzy dark matter (fdm/derive.wgsl): no Mach number, floors or thermal Jeans length, and in
+  // place of internal energy the gradient (quantum) energy, the part of the kinetic energy that
+  // is not the flow's.
+  const fdm = !!cfg?.problem.quantum;
   for (const c of diagCells) {
+    if (c.col === 10 || c.col === 11) c.dt.textContent = fdm ? (c.col === 10 ? 'E flow' : 'E grad') : DIAG_ROWS[c.col][0];
     let show: boolean;
     if (c.col === BURN_COL) show = burn;
     else if (c.col === LIQUID_COL) show = cfg?.eos === 'liquid';
@@ -7508,6 +7533,7 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     else if (holeCol(c.col)) show = cfg?.relativity === 'general';
     else if (stCol(c.col)) show = !!cfg?.spacetime;
     // (An evolving metric has no gas: its tallies are not shown.)
+    else if (fdm && c.col >= 4 && c.col <= 6) show = false;
     else if (c.col >= 3 && c.col < BURN_COL) show = !cfg?.spacetime;
     else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
     else continue;

@@ -80,6 +80,11 @@ export interface FlowDef<P = Record<string, number | boolean>> {
    * carry past the GPU's 32-bit numbers.
    */
   issues?(ctx: FlowContext, p: P): string | null;
+  /**
+   * Fuzzy dark matter (Problem.quantum): the run evolves this wavefunction, of a boson with this
+   * m / hbar in code units, instead of gas. `init` then gives only its density at rest.
+   */
+  quantum?(ctx: FlowContext, p: P): { mPerHbar: number; psi: (x: number, y: number, z: number) => [number, number] };
   /** Heat put in once the stars are settled (Problem.heat). */
   heat?(ctx: FlowInitContext, p: P): (x: number, y: number, z: number, rho: number) => number | undefined;
 }

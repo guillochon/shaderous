@@ -1615,7 +1615,7 @@
      "title": "Opening field",
      "description": "The quantity shown when the setup opens (the View panel’s Field, by its number)",
      "minimum": 0,
-     "maximum": 49
+     "maximum": 50
     },
     "log": {
      "type": "boolean",
@@ -6025,6 +6025,56 @@
       ],
       "additionalProperties": false,
       "description": "A shock running toward +x from x = at into gas at rest at pressure 1 whose density is 1 + amp sin(k x) (Shu & Osher 1989). The gas behind the shock is the Rankine-Hugoniot state for the shock’s Mach number and the gas’s gamma. The passive scalar marks the shocked gas."
+     },
+     {
+      "type": "object",
+      "title": "Flow: Soliton binary (fuzzy dark matter)",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "soliton-binary"
+       },
+       "m22": {
+        "type": "number",
+        "title": "Boson mass m22",
+        "default": 1,
+        "minimum": 0.1,
+        "maximum": 10
+       },
+       "rc": {
+        "type": "number",
+        "title": "Core radius (kpc)",
+        "default": 0.2,
+        "minimum": 0.05,
+        "maximum": 2
+       },
+       "sep": {
+        "type": "number",
+        "title": "Separation (kpc)",
+        "default": 3,
+        "minimum": 0,
+        "maximum": 8
+       },
+       "phase": {
+        "type": "number",
+        "title": "Phase (π)",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 2
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "Two solitons of ultralight bosons at rest along x, with the core profile of Schive et al. (2014) and a phase jump between them. The run evolves their wavefunction under the Schrödinger-Poisson equations (fdm/fdm_run.ts) in the units of jaxion: kpc, km/s and solar masses, with G = 4.30241e-6."
      },
      {
       "type": "object",

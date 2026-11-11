@@ -7,11 +7,12 @@ import { memoryBudget } from './gpu/memory';
 import type { Problem } from './problems/types';
 
 /**
- * Whether a preset can run on the adaptive grid: all but a shearing box. (With a magnetic field the
- * mesh stays as the initial conditions refined it, until regridding carries the field:
- * docs/numerics.md section 21.)
+ * Whether a preset can run on the adaptive grid: all but a shearing box and fuzzy dark matter,
+ * whose spectral solver needs a periodic uniform grid. (With a magnetic field the mesh stays as
+ * the initial conditions refined it, until regridding carries the field: docs/numerics.md
+ * section 21.)
  */
-export const supportsAmr = (p: Problem) => !p.shear;
+export const supportsAmr = (p: Problem) => !p.shear && !p.quantum;
 
 /** The deepest refinement that leaves at least one whole block per side at the coarsest level. */
 export function maxAmrLevels(n: number): number {
