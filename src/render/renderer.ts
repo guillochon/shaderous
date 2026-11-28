@@ -57,6 +57,8 @@ export interface ViewState {
   cy: number;
   /** Outline the blocks of an adaptive mesh, in the slice view and the volume view. */
   showBlocks: boolean;
+  /** Draw the light particles over the gas (render/particles.wgsl), where the run has any. */
+  showParticles: boolean;
   /**
    * Contour lines in the slice and projection views, isosurfaces in the volume view: nContours
    * of them, evenly spaced in log10 |field| inside the displayed range (contourRange()).
@@ -204,6 +206,7 @@ export const defaultView = (): ViewState => ({
   cx: 0.5,
   cy: 0.5,
   showBlocks: true,
+  showParticles: true,
   contours: false,
   nContours: 8,
   fog: true,
@@ -395,6 +398,11 @@ export class Renderer {
   private gLines!: GPUBindGroup;
   private pGuides!: GPURenderPipeline;
   private gGuides!: GPUBindGroup;
+  /** Light particles (render/particles.wgsl): the volume view's pipeline (with the tubes' depth) and the maps', their uniform, and their bind groups for the particles last drawn. */
+  private pParticles!: GPURenderPipeline;
+  private pParticlesDepth!: GPURenderPipeline;
+  private partView: GPUBuffer;
+  private gParticles: { set: object; flat: GPUBindGroup; depth: GPUBindGroup } | null = null;
   private lineBuf: GPUBuffer | null = null;
   /** Block outline last uploaded: the simulation and the version of its mesh. */
   private blocksOf: { sim: Simulation; version: number; count: number } | null = null;
@@ -472,6 +480,7 @@ export class Renderer {
     this.rangeBuf = this.device.createBuffer({ size: RANGE_WORDS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.rangeStage = this.device.createBuffer({ size: RANGE_WORDS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.atlasUni = this.device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.partView = this.device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.noTube = this.device.createTexture({ label: 'no tubes', size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
     this.fieldLines = new FieldLines(this.device, this.format);
     this.pathTube = new PathTube(this.device);
@@ -520,6 +529,22 @@ export class Renderer {
         },
         primitive: { topology: 'line-list' },
       });
+    const parts = this.device.createShaderModule({ code: assemble('render/particles.wgsl'), label: 'particles' });
+    const partPipe = (label: string, withDepth: boolean) =>
+      this.device.createRenderPipelineAsync({
+        label,
+        layout: 'auto',
+        ...(withDepth ? { depthStencil: depth('less-equal') } : {}),
+        vertex: { module: parts, entryPoint: 'part_vs' },
+        fragment: {
+          module: parts,
+          entryPoint: withDepth ? 'part_fs_depth' : 'part_fs',
+          // Added to what is there: a dense cluster glows.
+          targets: [{ format: this.format, blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } }],
+        },
+        primitive: { topology: 'triangle-list' },
+      });
+    [this.pParticles, this.pParticlesDepth] = await Promise.all([partPipe('particles', false), partPipe('particles (volume)', true)]);
     [this.pVolume, this.pVolumeAtlas, this.pSlice, this.pPick, this.pPickAtlas, this.pLines, this.pGuides] = await Promise.all([
       make('render/raymarch.wgsl', {}, true),
       make('render/raymarch.wgsl', atlas, true),
@@ -1158,6 +1183,7 @@ export class Renderer {
     rp.draw(3);
     if (volume) this.drawLines(rp, sim, v.showBlocks);
     else if (v.mode !== 'projection' || nz === 1) this.fieldLines.drawFlat(rp);
+    if (v.showParticles && sim.particles) this.drawParticles(rp, sim, volume);
     rp.end();
     return true;
   }
@@ -1245,6 +1271,25 @@ export class Renderer {
     } finally {
       buf.destroy();
     }
+  }
+
+  /** The light particles over the gas, read straight from their buffers (render/particles.wgsl). */
+  private drawParticles(rp: GPURenderPassEncoder, sim: Simulation, volume: boolean) {
+    const set = sim.particles!;
+    const c = sim.cfg;
+    const box = c.problem.box;
+    const lo = [0, 1, 2].map((a) => (a === 2 && c.ndim === 2 ? -box / 2 : -box / 2));
+    const hi = lo.map((l) => l + box);
+    const dpr = this.fixedSize ? 1 : this.canvas.width / Math.max(1, this.canvas.clientWidth);
+    const view = new Float32Array([...lo, box, ...hi, 0, volume ? 1 : 0, 1.5 * dpr, this.canvas.width, this.canvas.height]);
+    this.device.queue.writeBuffer(this.partView, 0, view);
+    if (this.gParticles?.set !== set) {
+      const res = { 0: this.cam, 5: set.pos, 6: set.acc, 7: set.head, 8: this.partView };
+      this.gParticles = { set, flat: bindGroup(this.device, this.pParticles, res), depth: bindGroup(this.device, this.pParticlesDepth, res) };
+    }
+    rp.setPipeline(volume ? this.pParticlesDepth : this.pParticles);
+    rp.setBindGroup(0, volume ? this.gParticles.depth : this.gParticles.flat);
+    rp.draw(6, set.capacity);
   }
 
   /** Volume view: the outline of the mesh's blocks, then the guides through a tool. */

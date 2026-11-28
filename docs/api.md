@@ -212,6 +212,7 @@ by `npm run gen`.
 | `cx` | The view | Slice view: the point at the center of the view, in fractions of the box |
 | `cy` | The view | The same, along the other axis of the slice |
 | `blocks` | The view | Outline the blocks of an adaptive mesh |
+| `parts` | The view | Draw the light particles over the gas |
 | `contours` | The view | Contour lines (isosurfaces in the volume view) |
 | `ncont` | The view | How many contours |
 | `fog` | The view | Volume view: draw the gas as fog (off leaves the isosurfaces alone) |
@@ -753,6 +754,7 @@ carries each under the key in the second column:
 | `cx` | `cx` | Slice view: the point at the center of the view, in fractions of the box |
 | `cy` | `cy` | The same, along the other axis of the slice |
 | `showBlocks` | `blocks` | Outline the blocks of an adaptive mesh |
+| `showParticles` | `parts` | Draw the light particles over the gas |
 | `contours` | `contours` | Contour lines (isosurfaces in the volume view) |
 | `nContours` | `ncont` | How many contours |
 | `fog` | `fog` | Volume view: draw the gas as fog (off leaves the isosurfaces alone) |

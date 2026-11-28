@@ -5,6 +5,7 @@
 // The compiled initial state paints in layers: a whole-box flow or the background, then disks,
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
+import { buildClusters } from './parts/cluster';
 import type { MovingBody } from '../hydro/moving';
 import { MAX_BODIES } from '../problems/types';
 import { expandTunnel, tunnelDamping, tunnelForceRef, tunnelOf, tunnelPainter, tunnelParams } from './parts/tunnel';
@@ -35,7 +36,7 @@ import { buildDisk, checkDiskFormulas, sumDisks, type BuiltDisk } from './parts/
 import { flowValues, type FaceFn, type FlowContext, type FlowDef, type FlowInitContext, type InitFn, type PotentialFn } from './parts/flow';
 import { bodySurfaces, obstacleDistances } from './parts/surfaces';
 import { bodyCenter, obstaclePainter, reachOf, regionPainter, shadowOf, type PaintContext } from './parts/region';
-import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type CompositionSpec, type DiskPart, type Featured, type FlowPart, type ObstaclePart, type SetupSpec } from './spec';
+import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type CompositionSpec, type ClusterPart, type DiskPart, type Featured, type FlowPart, type ObstaclePart, type SetupSpec } from './spec';
 import { unitSystem, unitsFollowParts } from './units';
 
 export interface Compiled {
@@ -600,6 +601,10 @@ export function compileSetup(input: SetupSpec): Compiled {
           const s = at(params);
           return buildBodies(s, { G, dx, ndim, box: boxOf(s), eos: hasWhiteDwarf(s) ? specEos(s, scales(s).units) : undefined }).masses;
         }
+      : undefined,
+    // Light particles (setup/parts/cluster.ts).
+    particles: parts.some((p) => p.kind === 'cluster')
+      ? (params, ctx) => buildClusters((at(params).parts ?? []).filter((p): p is ClusterPart => p.kind === 'cluster'), { G: ctx.G, ndim: ctx.ndim })
       : undefined,
     grid,
     debris: debris

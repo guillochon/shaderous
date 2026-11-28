@@ -49,6 +49,7 @@ import { FRAME_TESTS } from './frames';
 import { cavityError, GHIA_RE100, LIQUID_TESTS } from './liquid';
 import { ANEOS_TESTS } from './aneos';
 import { PSPLIT_TESTS } from './psplit';
+import { PARTICLE_TESTS } from './particles';
 import { WALL_TESTS } from './walls';
 import { CUT_TESTS } from './cut';
 import { RAD_TESTS } from './radiation';
@@ -4461,6 +4462,8 @@ export const TESTS: TestDef[] = [
   ...CUT_TESTS,
   // Radiation transport (validation/radiation.ts).
   ...RAD_TESTS,
+  // Light particles (validation/particles.ts).
+  ...PARTICLE_TESTS,
 ];
 
 export async function runTest(gpu: Gpu, id: string): Promise<TestResult> {

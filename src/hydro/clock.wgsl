@@ -3,6 +3,8 @@
 #include "gravity/bh.wgsl"
 #include "gravity/rot.wgsl"
 #include "hydro/drive_ou.wgsl"
+// Light particles (particles/clock_on.wgsl): their speeds and accelerations hold the step too.
+#include <pclock>
 
 @group(0) @binding(1) var<storage, read> RED: array<f32>;
 @group(0) @binding(2) var<storage, read_write> clock: Clock;
@@ -116,6 +118,7 @@ fn main() {
       if (v > 0.0) { dt = min(dt, eta * r / v); }
     }
   }
+  dt = particle_dt(dt);
   dt = min(dt, P.dt_max);
   let remaining = P.t_end - clock.t;
   if (remaining <= 1.0e-6 * abs(P.t_end)) {

@@ -533,6 +533,11 @@
    "about": "Outline the blocks of an adaptive mesh"
   },
   {
+   "key": "parts",
+   "group": "view",
+   "about": "Draw the light particles over the gas"
+  },
+  {
    "key": "contours",
    "group": "view",
    "about": "Contour lines (isosurfaces in the volume view)"
@@ -769,6 +774,12 @@
    "link": "blocks",
    "type": "boolean",
    "about": "Outline the blocks of an adaptive mesh"
+  },
+  {
+   "key": "showParticles",
+   "link": "parts",
+   "type": "boolean",
+   "about": "Draw the light particles over the gas"
   },
   {
    "key": "contours",
@@ -1336,7 +1347,7 @@
     {
      "name": "changes",
      "type": "object",
-     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, tf, autoRange"
+     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, tf, autoRange"
     }
    ],
    "changesRun": false
@@ -2030,7 +2041,7 @@
    "name": "screenshot",
    "method": "screenshot",
    "brief": "Returns a PNG image of the view, optionally changing the `view` first and saving to `save_path`",
-   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
+   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2096,7 +2107,7 @@
     "properties": {
      "changes": {
       "type": "object",
-      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, tf, autoRange"
+      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, tf, autoRange"
      }
     },
     "required": [

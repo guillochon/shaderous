@@ -13,6 +13,8 @@ for (const [k, v] of Object.entries(raw)) shaderFiles[k.replace(/^\.\.\//, '').r
 // Slots most shaders never set: the composition (species/mixture.ts) is uniform unless a run's
 // species say otherwise.
 const DEFAULT_SLOTS: Slots = {
+  // No light particles to hold the clock (particles/clock_on.wgsl) unless a run has them.
+  pclock: 'fn particle_dt(dt: f32) -> f32 { return dt; }\n',
   comp: 'eos/comp_off.wgsl',
   // The gas stored as it is, unless hydroSlots says as its deviation from a reference (hydro/ref_on.wgsl).
   refdev: 'hydro/ref_off.wgsl',

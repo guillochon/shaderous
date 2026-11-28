@@ -302,6 +302,14 @@ export interface Problem {
    */
   masses?: (params: Record<string, number>, G: number, dx: number, ndim: 1 | 2 | 3) => PointMass[];
   /**
+   * Light particles at the start (particles/particles.ts; plans/hybrid-particles.md part 1):
+   * thousands to millions of points that read the gravity field where they are and, with
+   * mass and self-gravity, pull on the gas through the Poisson solve. Positions are relative to
+   * the box center. `particleCapacity` is how many the run can hold (at least the count given).
+   */
+  particles?: (params: Record<string, number>, ctx: { box: number; ndim: 1 | 2 | 3; G: number; dx: number }) => import('../particles/particles').ParticleData;
+  particleCapacity?: number;
+  /**
    * The grid the preset opens on: dimensions, cells per side (the finest level's on an
    * adaptive mesh) and levels of refinement. Picking the preset from the menu switches to it,
    * and a link that names the preset without a grid gets it. Without one, the menu keeps the

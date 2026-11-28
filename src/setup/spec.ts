@@ -518,6 +518,31 @@ export interface FieldPart {
   up?: number;
 }
 
+/**
+ * Light particles (particles/particles.ts; plans/hybrid-particles.md part 1): `count` of them,
+ * in a Plummer sphere of scale radius `radius` or a uniform ball of that radius (a disk in 2D),
+ * at `pos` moving at `vel`. With `mass` 0 they are tracers, which pull on nothing; with a mass and
+ * self-gravity they pull on the gas and on one another through the Poisson solve. 'virial' gives
+ * each a velocity drawn from the Plummer sphere's own equilibrium (3D, Plummer only), else they
+ * start at rest relative to `vel`.
+ */
+export interface ClusterPart {
+  kind: 'cluster';
+  id?: string;
+  count: number;
+  /** total mass (0: tracers) */
+  mass?: number;
+  profile?: (typeof CLUSTER_PROFILES)[number];
+  radius: number;
+  pos?: Vec3;
+  vel?: Vec3;
+  velocities?: (typeof CLUSTER_VELOCITIES)[number];
+  /** which random draw */
+  seed?: number;
+}
+export const CLUSTER_PROFILES = ['plummer', 'uniform'] as const;
+export const CLUSTER_VELOCITIES = ['rest', 'virial'] as const;
+
 export interface FlowPart {
   kind: 'flow';
   id?: string;
@@ -559,7 +584,7 @@ export interface TunnelPart {
   rotor?: number;
 }
 
-export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart;
+export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart | ClusterPart;
 export type PartKind = Part['kind'];
 
 /** An option shown with the preset: a path into the document, and how the side bar presents it. */

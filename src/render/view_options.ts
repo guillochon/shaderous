@@ -60,6 +60,7 @@ export const VIEW_OPTIONS = [
   { key: 'cx', link: 'cx', type: 'number', min: 0, max: 1, doc: 'Slice view: the point at the center of the view, in fractions of the box' },
   { key: 'cy', link: 'cy', type: 'number', min: 0, max: 1, doc: 'The same, along the other axis of the slice' },
   { key: 'showBlocks', link: 'blocks', type: 'boolean', doc: 'Outline the blocks of an adaptive mesh' },
+  { key: 'showParticles', link: 'parts', type: 'boolean', doc: 'Draw the light particles over the gas' },
   { key: 'contours', link: 'contours', type: 'boolean', doc: 'Contour lines (isosurfaces in the volume view)' },
   { key: 'nContours', link: 'ncont', type: 'int', min: 1, max: MAX_CONTOURS, doc: 'How many contours' },
   { key: 'fog', link: 'fog', type: 'boolean', doc: 'Volume view: draw the gas as fog (off leaves the isosurfaces alone)' },

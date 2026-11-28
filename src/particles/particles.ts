@@ -1,0 +1,348 @@
+// Light particles (plans/hybrid-particles.md part 1): the GPU buffers, the passes that move
+// them, and their readback. The grids own when the passes run (src/sim.ts, amr/amr_sim.ts); this
+// file owns what the passes are.
+//
+// Storage is a structure of arrays (particles/common.wgsl): positions with mass, velocities with
+// id, accelerations with flags, 48 bytes a particle, `capacity` slots fixed for the run and
+// `count` of them in use. The passes are dispatched indirectly from the HEAD buffer's first three
+// words, so the GPU can add particles (particles made from the gas) without the CPU knowing how
+// many there are.
+import { bindGroupUsed as bindGroup, computePipeline, type Bindable } from '../gpu/device';
+import { assemble } from '../gpu/shaders';
+import type { Slots } from '../gpu/preprocess';
+
+/** Particles a run can hold unless its problem asks for more. */
+export const DEFAULT_PARTICLE_CAPACITY = 65536;
+/** Flags (particles/common.wgsl). */
+export const PF_DEAD = 1;
+export const PF_FIXED = 2;
+export const PF_SINK = 4;
+export const PF_TOOL = 8;
+/** HEAD words (particles/common.wgsl). */
+const PH_COUNT = 3;
+const PH_NEXT_ID = 7;
+const PH_WORDS = 16;
+/** Workgroups of the reduction's first stage, and its channels (particles/reduce.wgsl). */
+const RED_GROUPS = 256;
+const PART_SUMS = 9;
+const OUT_WORDS = PART_SUMS + 8;
+const PU_BYTES = 64;
+
+/** Particles as the CPU gives or reads them: positions relative to the box center. */
+export interface ParticleData {
+  /** xyz, three per particle */
+  pos: Float32Array;
+  /** xyz, three per particle (zero if absent) */
+  vel?: Float32Array;
+  /** one per particle, or the same for all (0: tracers, which pull on nothing) */
+  mass: Float32Array | number;
+  /** PF_* bits, one per particle */
+  flags?: Uint32Array;
+}
+
+/** Totals of the particles (Diagnostics.particles). */
+export interface ParticleTotals {
+  /** live particles, and slots in use (dead ones among them) */
+  count: number;
+  slots: number;
+  capacity: number;
+  mass: number;
+  momentum: [number, number, number];
+  eKin: number;
+  /** half the live particles' potential energy in self-gravity's field, sum of m phi / 2 */
+  eGrav: number;
+  /** particles that have left the box, and their mass */
+  lost: number;
+  lostMass: number;
+}
+
+/** What a grid hands the particles: its shared buffers and where to read self-gravity's field. */
+export interface ParticleHost {
+  device: GPUDevice;
+  params: GPUBuffer;
+  clock: GPUBuffer;
+  /** the point masses (gravity/bh.wgsl) */
+  bh: GPUBuffer;
+  ndim: 2 | 3;
+  /** the domain's corners, relative to the box center */
+  lo: readonly number[];
+  hi: readonly number[];
+  /** the finest cell size */
+  dxFinest: number;
+  /** self-gravity's field is to be read (the gather) */
+  selfGravity: boolean;
+  /** the <pgather> and <ppotential> slots, and the bindings they declare */
+  slots: Slots;
+  fieldBindings: () => Record<number, Bindable>;
+}
+
+export class ParticleSet {
+  readonly capacity: number;
+  readonly pos: GPUBuffer;
+  readonly vel: GPUBuffer;
+  readonly acc: GPUBuffer;
+  /** count, the clock's rates, the lost count and the next id (particles/common.wgsl) */
+  readonly head: GPUBuffer;
+  /**
+   * The passes' indirect dispatch: workgroups for the slots in use. Its own buffer: a dispatch may
+   * not read its arguments from a buffer it also binds for writing.
+   */
+  readonly args: GPUBuffer;
+  private pu: GPUBuffer;
+  private parts: GPUBuffer;
+  private out: GPUBuffer;
+  private staging: GPUBuffer;
+  private stagingBusy = false;
+  private pDrift!: GPUComputePipeline;
+  private pKick!: GPUComputePipeline;
+  private pEval!: GPUComputePipeline;
+  private pPartial!: GPUComputePipeline;
+  private pTotal!: GPUComputePipeline;
+  private gDrift!: GPUBindGroup;
+  private gKick!: GPUBindGroup;
+  private gEval!: GPUBindGroup;
+  private gPartial!: GPUBindGroup;
+  private gTotal!: GPUBindGroup;
+  /** Slots the CPU last wrote; the GPU may have added more since (count()). */
+  private written = 0;
+  private nextId = 0;
+
+  private constructor(
+    private host: ParticleHost,
+    capacity: number,
+  ) {
+    const d = host.device;
+    this.capacity = capacity;
+    const store = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+    this.pos = d.createBuffer({ label: 'particle positions', size: 16 * capacity, usage: store });
+    this.vel = d.createBuffer({ label: 'particle velocities', size: 16 * capacity, usage: store });
+    this.acc = d.createBuffer({ label: 'particle accelerations', size: 16 * capacity, usage: store });
+    this.head = d.createBuffer({ label: 'particle head', size: 4 * PH_WORDS, usage: store });
+    this.args = d.createBuffer({ label: 'particle dispatch', size: 16, usage: store | GPUBufferUsage.INDIRECT });
+    this.pu = d.createBuffer({ label: 'particle params', size: PU_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.parts = d.createBuffer({ label: 'particle partial sums', size: 4 * RED_GROUPS * PART_SUMS, usage: GPUBufferUsage.STORAGE });
+    this.out = d.createBuffer({ label: 'particle sums', size: 4 * OUT_WORDS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.staging = d.createBuffer({ label: 'particle readback', size: 4 * OUT_WORDS, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.writeParams();
+  }
+
+  static async create(host: ParticleHost, capacity: number): Promise<ParticleSet> {
+    const set = new ParticleSet(host, Math.max(256, Math.ceil(capacity / 256) * 256));
+    await set.build();
+    return set;
+  }
+
+  /** The particles' uniform: the domain, dimensions, capacity and whether to read the field. */
+  writeParams() {
+    const h = this.host;
+    const b = new ArrayBuffer(PU_BYTES);
+    const f = new Float32Array(b);
+    const u = new Uint32Array(b);
+    f.set([h.lo[0], h.lo[1], h.lo[2] ?? 0, 0], 0);
+    f.set([h.hi[0], h.hi[1], h.hi[2] ?? 0, 0], 4);
+    u.set([h.ndim, this.capacity, h.selfGravity ? 1 : 0, 0], 8);
+    f.set([h.dxFinest, 0, 0, 0], 12);
+    h.device.queue.writeBuffer(this.pu, 0, b);
+  }
+
+  /** Self-gravity turned on or off (a change to the run's gravity). */
+  setSelfGravity(on: boolean) {
+    this.host.selfGravity = on;
+    this.writeParams();
+  }
+
+  private async build() {
+    const d = this.host.device;
+    const slots = this.host.slots;
+    const [drift, kick, evalP, partial, total] = await Promise.all([
+      computePipeline(d, assemble('particles/drift.wgsl'), 'particle drift'),
+      computePipeline(d, assemble('particles/kick.wgsl', slots), 'particle kick'),
+      computePipeline(d, assemble('particles/kick.wgsl', slots), 'particle accelerations', { LIVE: 0 }),
+      computePipeline(d, assemble('particles/reduce.wgsl', slots), 'particle sums', undefined, 'partial'),
+      computePipeline(d, assemble('particles/reduce.wgsl', slots), 'particle totals', undefined, 'total'),
+    ]);
+    this.pDrift = drift;
+    this.pKick = kick;
+    this.pEval = evalP;
+    this.pPartial = partial;
+    this.pTotal = total;
+    this.bind();
+  }
+
+  /** The bind groups, again after the grid's field textures change (a regrid, a rebuild). */
+  bind() {
+    const d = this.host.device;
+    const h = this.host;
+    const base = { 0: h.params, 1: h.clock, 70: this.pos, 71: this.vel, 72: this.acc, 73: this.head, 74: this.pu };
+    const field = h.fieldBindings();
+    this.gDrift = bindGroup(d, this.pDrift, base);
+    this.gKick = bindGroup(d, this.pKick, { ...base, 20: h.bh, ...field });
+    this.gEval = bindGroup(d, this.pEval, { ...base, 20: h.bh, ...field });
+    const red = { 0: h.params, 70: this.pos, 71: this.vel, 72: this.acc, 73: this.head, 74: this.pu, 76: this.parts, 77: this.out, ...field };
+    this.gPartial = bindGroup(d, this.pPartial, red);
+    this.gTotal = bindGroup(d, this.pTotal, red);
+  }
+
+  /** Opening half kick and drift (after the clock pass has set the step's dt). */
+  encodeDrift(pass: GPUComputePassEncoder) {
+    pass.setPipeline(this.pDrift);
+    pass.setBindGroup(0, this.gDrift);
+    pass.dispatchWorkgroupsIndirect(this.args, 0);
+  }
+
+  /** Accelerations from the field just written, and the closing half kick (`live`), or the accelerations alone. */
+  encodeKick(pass: GPUComputePassEncoder, live: boolean) {
+    pass.setPipeline(live ? this.pKick : this.pEval);
+    pass.setBindGroup(0, live ? this.gKick : this.gEval);
+    pass.dispatchWorkgroupsIndirect(this.args, 0);
+  }
+
+  /** The totals into the sums buffer (readTotals reads it). */
+  encodeReduce(pass: GPUComputePassEncoder) {
+    pass.setPipeline(this.pPartial);
+    pass.setBindGroup(0, this.gPartial);
+    pass.dispatchWorkgroups(RED_GROUPS);
+    pass.setPipeline(this.pTotal);
+    pass.setBindGroup(0, this.gTotal);
+    pass.dispatchWorkgroups(1);
+  }
+
+  /** Replace every particle with `data` (none: an empty set). Ids start from 0. */
+  set(data: ParticleData | null) {
+    this.written = 0;
+    this.nextId = 0;
+    this.writeHead(0);
+    if (data) this.add(data);
+  }
+
+  /** Add particles after those the CPU last wrote; returns the first new slot, or -1 if they do not fit. */
+  add(data: ParticleData): number {
+    const n = data.pos.length / 3;
+    if (this.written + n > this.capacity) return -1;
+    const pos = new Float32Array(4 * n);
+    const vel = new Float32Array(4 * n);
+    const acc = new Float32Array(4 * n);
+    const velBits = new Uint32Array(vel.buffer);
+    const accBits = new Uint32Array(acc.buffer);
+    for (let i = 0; i < n; i++) {
+      pos[4 * i] = data.pos[3 * i];
+      pos[4 * i + 1] = data.pos[3 * i + 1];
+      pos[4 * i + 2] = data.pos[3 * i + 2];
+      pos[4 * i + 3] = typeof data.mass === 'number' ? data.mass : data.mass[i];
+      if (data.vel) {
+        vel[4 * i] = data.vel[3 * i];
+        vel[4 * i + 1] = data.vel[3 * i + 1];
+        vel[4 * i + 2] = data.vel[3 * i + 2];
+      }
+      velBits[4 * i + 3] = this.nextId + i;
+      accBits[4 * i + 3] = data.flags ? data.flags[i] : 0;
+    }
+    if (this.host.ndim === 2) {
+      for (let i = 0; i < n; i++) {
+        pos[4 * i + 2] = 0;
+        vel[4 * i + 2] = 0;
+      }
+    }
+    const q = this.host.device.queue;
+    const first = this.written;
+    q.writeBuffer(this.pos, 16 * first, pos);
+    q.writeBuffer(this.vel, 16 * first, vel);
+    q.writeBuffer(this.acc, 16 * first, acc);
+    this.written += n;
+    this.nextId += n;
+    this.writeHead(this.written);
+    return first;
+  }
+
+  /** The head's count and dispatch size for `count` slots, the rates and lost count cleared. */
+  private writeHead(count: number) {
+    const h = new Uint32Array(PH_WORDS);
+    h[PH_COUNT] = count;
+    h[PH_NEXT_ID] = this.nextId;
+    this.host.device.queue.writeBuffer(this.head, 0, h);
+    this.host.device.queue.writeBuffer(this.args, 0, new Uint32Array([Math.ceil(count / 256), 1, 1, 0]));
+  }
+
+  /** Change one particle's flags (held in place or let go). */
+  setFlags(slot: number, flags: number) {
+    this.host.device.queue.writeBuffer(this.acc, 16 * slot + 12, new Uint32Array([flags]));
+  }
+
+  /** The totals, read back; null if a readback is already in flight. */
+  async readTotals(encodeFirst?: (pass: GPUComputePassEncoder) => void): Promise<ParticleTotals | null> {
+    if (this.stagingBusy) return null;
+    this.stagingBusy = true;
+    try {
+      const d = this.host.device;
+      const enc = d.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      encodeFirst?.(pass);
+      this.encodeReduce(pass);
+      pass.end();
+      enc.copyBufferToBuffer(this.out, 0, this.staging, 0, 4 * OUT_WORDS);
+      d.queue.submit([enc.finish()]);
+      await this.staging.mapAsync(GPUMapMode.READ);
+      const a = new Float32Array(this.staging.getMappedRange().slice(0));
+      this.staging.unmap();
+      const u = new Uint32Array(a.buffer);
+      const slots = u[PART_SUMS + PH_COUNT];
+      return {
+        count: Math.round(a[0]),
+        slots,
+        capacity: this.capacity,
+        mass: a[1],
+        momentum: [a[2], a[3], a[4]],
+        eKin: a[5],
+        lost: Math.round(a[6]),
+        lostMass: a[7],
+        eGrav: a[8],
+      };
+    } finally {
+      this.stagingBusy = false;
+    }
+  }
+
+  /** Every slot in use, read back (tests, files, the tools): positions, velocities, masses, flags, ids. */
+  async read(): Promise<{ pos: Float32Array; vel: Float32Array; mass: Float32Array; flags: Uint32Array; ids: Uint32Array; acc: Float32Array }> {
+    const d = this.host.device;
+    const headBuf = d.createBuffer({ size: 4 * PH_WORDS, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    let enc = d.createCommandEncoder();
+    enc.copyBufferToBuffer(this.head, 0, headBuf, 0, 4 * PH_WORDS);
+    d.queue.submit([enc.finish()]);
+    await headBuf.mapAsync(GPUMapMode.READ);
+    const n = new Uint32Array(headBuf.getMappedRange().slice(0))[PH_COUNT];
+    headBuf.destroy();
+    const bytes = Math.max(16, 16 * n);
+    const bufs = [this.pos, this.vel, this.acc].map(() => d.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
+    enc = d.createCommandEncoder();
+    if (n > 0) [this.pos, this.vel, this.acc].forEach((b, i) => enc.copyBufferToBuffer(b, 0, bufs[i], 0, 16 * n));
+    d.queue.submit([enc.finish()]);
+    const raw = await Promise.all(
+      bufs.map(async (b) => {
+        await b.mapAsync(GPUMapMode.READ);
+        const a = new Float32Array(b.getMappedRange().slice(0));
+        b.destroy();
+        return a;
+      }),
+    );
+    const [p, v, a] = raw;
+    const out = { pos: new Float32Array(3 * n), vel: new Float32Array(3 * n), acc: new Float32Array(3 * n), mass: new Float32Array(n), flags: new Uint32Array(n), ids: new Uint32Array(n) };
+    const vb = new Uint32Array(v.buffer);
+    const ab = new Uint32Array(a.buffer);
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 3; k++) {
+        out.pos[3 * i + k] = p[4 * i + k];
+        out.vel[3 * i + k] = v[4 * i + k];
+        out.acc[3 * i + k] = a[4 * i + k];
+      }
+      out.mass[i] = p[4 * i + 3];
+      out.ids[i] = vb[4 * i + 3];
+      out.flags[i] = ab[4 * i + 3];
+    }
+    return out;
+  }
+
+  destroy() {
+    for (const b of [this.pos, this.vel, this.acc, this.head, this.args, this.pu, this.parts, this.out, this.staging]) b.destroy();
+  }
+}

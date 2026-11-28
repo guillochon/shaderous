@@ -20,7 +20,7 @@ import { ANEOS_LABELS, ANEOS_MATERIALS } from '../eos/aneos';
 import { speciesNuclides } from '../species/mixture';
 import { MAX_AMR_LEVELS } from '../amr/tree';
 import { AXES, MESH_ANCHORS, REFINE_MODES, TUNNEL_FLOORS, TUNNEL_SIDES } from './spec';
-import { DISK_HEIGHTS, DISK_PROFILES, FRAMES, getPath, MESH_UPS, ORBIT_TYPES, SHAPE_TYPES, STAR_FIELD_TAPERS, STAR_FIELD_TYPES, STAR_TYPES, type Part, type PartKind, type SetupSpec } from './spec';
+import { CLUSTER_PROFILES, CLUSTER_VELOCITIES, DISK_HEIGHTS, DISK_PROFILES, FRAMES, getPath, MESH_UPS, ORBIT_TYPES, SHAPE_TYPES, STAR_FIELD_TAPERS, STAR_FIELD_TYPES, STAR_TYPES, type Part, type PartKind, type SetupSpec } from './spec';
 import { DENSITY_UNITS, LENGTH_UNITS, MASS_UNITS, VELOCITY_UNITS } from './units';
 
 
@@ -590,6 +590,25 @@ const SHAPE: Option[] = [
 ];
 
 export const PART_OPTIONS: Record<PartKind, PartOption> = {
+  cluster: {
+    kind: 'cluster', label: 'Particles', tip: 'Light particles: a ball of them that live on the mesh. Without a mass they are tracers that follow the flow’s gravity; with a mass and self-gravity they pull on the gas and on one another, softened at about two cells (plans/hybrid-particles.md)',
+    excludes: [
+      { fact: 'domain.ndim', is: 1, reason: 'Not in one dimension' },
+      { fact: 'domain.curvilinear', reason: 'On a Cartesian grid only' },
+      { fact: 'symmetric.x' }, { fact: 'symmetric.y' }, { fact: 'symmetric.z' },
+      { fact: 'physics.cosmology' }, { fact: 'physics.shear' },
+    ],
+    make: () => ({ kind: 'cluster', count: 1000, mass: 0, radius: 0.1 }),
+    fields: [
+      P({ path: 'count', label: 'Count', tip: 'How many particles', control: num(1, 4194304, { integer: true, factor: 2 }), default: 1000 }),
+      P({ path: 'mass', label: 'Total mass', tip: 'Their mass together, shared equally: 0 makes them tracers, which pull on nothing', control: num(0, undefined, { factor: 1.25, quantity: 'mass' }), default: 0 }),
+      P({ path: 'profile', label: 'Profile', tip: 'A Plummer sphere (the radius is its scale radius; cut at ten of them) or a ball of uniform density (a disk in 2D)', control: pickOf(CLUSTER_PROFILES, ['plummer', 'Plummer sphere'], ['uniform', 'Uniform ball']), default: 'plummer' }),
+      P({ path: 'radius', label: 'Radius', tip: 'The Plummer sphere’s scale radius, or the ball’s radius', control: num(0, undefined, { factor: 1.25, quantity: 'length' }), default: 0.1 }),
+      POS, VEL,
+      P({ path: 'velocities', label: 'Velocities', tip: 'At rest (relative to the velocity above), or drawn from the Plummer sphere’s own equilibrium in its own gravity (3D)', control: pickOf(CLUSTER_VELOCITIES, ['rest', 'At rest'], ['virial', 'In equilibrium']), default: 'rest' }),
+      P({ path: 'seed', label: 'Random seed', tip: 'Which random draw of positions and velocities', control: num(1, 4294967295, { integer: true, step: 1 }), default: 1 }),
+    ],
+  },
   mass: {
     kind: 'mass', label: 'Point mass', tip: 'A point mass: softened gravity on the gas, with a sink that takes gas in. Point masses pull on one another and feel the gas', max: 32,
     excludes: NOT_PERIODIC,

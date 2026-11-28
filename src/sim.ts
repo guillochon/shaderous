@@ -38,6 +38,7 @@ import { codeLightSpeed, defaultOpacityParams, OPACITY_MODULES, packOpacity, phy
 import { packRadiation, radiationOn, radiationUnsupported, syncRadiationEos, type RadiationKind, type RadSolver } from './radiation/radiation';
 import { COMPOSITIONS } from './units/composition';
 import { RadPasses, type RadDiagnostics } from './radiation/passes';
+import { ParticleSet, DEFAULT_PARTICLE_CAPACITY, type ParticleData, type ParticleTotals } from './particles/particles';
 import { diffusionFlux, splitPressure } from './radiation/init';
 
 import type { LimiterKind, RiemannKind } from './problems/types';
@@ -541,6 +542,8 @@ export interface Simulation {
    * come back yet. Cheap enough to call every frame.
    */
   readMasses(): Promise<Required<PointMass>[] | null>;
+  /** Light particles (particles/particles.ts), if the run has any. */
+  particles?: ParticleSet;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
   /** Hold the tracer at this place among the run's masses where it is, or let it move (writeTracerFixed). */
@@ -837,6 +840,29 @@ export function cylindricalUnsupported(c: SimConfig): string | null {
  * Why a run cannot go as configured, or null: what either simulator refuses before it builds
  * anything (src/ui/api.ts check() and the Setup dialog ask the same, so a setup they pass loads).
  */
+/** The run has light particles (particles/particles.ts). */
+export function particlesOn(c: SimConfig): boolean {
+  return !!c.problem.particles;
+}
+
+/** Light particles live on a Cartesian grid in two or three dimensions, without mirrors or a moving frame of coordinates. */
+export function particlesUnsupported(c: SimConfig): string | null {
+  if (!particlesOn(c)) return null;
+  if (c.ndim === 1) return 'not in one dimension';
+  if (c.problem.geometry === 'cylindrical' || c.problem.geometry === 'spherical') return 'on a Cartesian grid only';
+  if (c.symmetry?.some((s) => s)) return 'not with mirror symmetry';
+  if (cosmologyOf(c)) return 'not with comoving coordinates';
+  if (c.problem.shear) return 'not in a shearing box';
+  return null;
+}
+
+/** The particles a run starts with, and how many it can hold. */
+export function initialParticles(c: SimConfig, dx: number): { data: ParticleData | null; capacity: number } {
+  const data = c.problem.particles?.(c.params, { box: c.problem.box, ndim: c.ndim, G: c.problem.G, dx }) ?? null;
+  const n = data ? data.pos.length / 3 : 0;
+  return { data, capacity: Math.max(n, c.problem.particleCapacity ?? DEFAULT_PARTICLE_CAPACITY) };
+}
+
 export function refusal(c: SimConfig): string | null {
   const why: [string, string | null][] = [
     ['One-dimensional run', oneDimUnsupported(c)],
@@ -853,6 +879,7 @@ export function refusal(c: SimConfig): string | null {
     ['Moving bodies', movingUnsupported(c)],
     ['Partly filled cells', cutUnsupported(c)],
     ['Hydrogen and helium', hheUnsupported(c.eos, c.eosParams, c.problem.composition?.name)],
+    ['Particles', particlesUnsupported(c)],
   ];
   const hit = why.find(([, w]) => w);
   return hit ? `${hit[0]}: ${hit[1]}` : null;
@@ -1862,6 +1889,8 @@ export interface Diagnostics {
   magnetic?: MagDiagnostics;
   /** With radiation transport: its totals, luminosity and warnings (radiation/passes.ts). */
   radiation?: RadDiagnostics;
+  /** With light particles: their totals (particles/particles.ts). */
+  particles?: ParticleTotals;
 }
 
 
@@ -2059,6 +2088,8 @@ export class Sim implements Simulation {
   private frameZeros?: GPUBuffer;
   /** the point masses (gravity/bh.wgsl) */
   private bh: GPUBuffer;
+  /** Light particles (particles/particles.ts), if the run has any. */
+  particles?: ParticleSet;
   private gPredict: RegionGroups[] = [];
   private gField!: GPUBindGroup;
   private gPrim: GPUBindGroup[] = [];
@@ -2360,9 +2391,11 @@ export class Sim implements Simulation {
       ]);
       await sim.buildHydro();
     })();
+    // (Light particles hold the step to their own speeds: particles/clock_on.wgsl.)
+    const pclock: Record<string, string> = particlesOn(cfg) ? { pclock: 'particles/clock_on.wgsl' } : {};
     [sim.pClock, sim.pClockPreview, sim.pField, sim.redBh, sim.pBhDrift, sim.pBhKick, sim.pBhEval, sim.pCensus] = await Promise.all([
-      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock', clockPressure(cfg)),
-      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock preview', { ADVANCE_DRIVE: 0, ...clockPressure(cfg) }),
+      computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock', clockPressure(cfg)),
+      computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock preview', { ADVANCE_DRIVE: 0, ...clockPressure(cfg) }),
       computePipeline(d, assemble('gravity/field.wgsl'), 'gravity field'),
       // Point masses: their pull on the gas and what their sinks take are reduced each step, and
       // drive their orbits, their growth and (in the gas's frame) the frame's acceleration.
@@ -2385,8 +2418,10 @@ export class Sim implements Simulation {
       sim.redFrame = await Reducer.create(d, [nx, ny, nz], new Array(FRAME_SUMS).fill(SUM), 'gravity/frame_moment.wgsl', {}, [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]) })), 'binary frame');
     } else sim.frameZeros = frameZeros(d);
     const phi = sim.mg.phi;
-    sim.gClock = bindGroup(d, sim.pClock, { 0: sim.params, 1: sim.redDt.result, 2: sim.clock, 3: sim.bh });
-    sim.gClockPreview = bindGroup(d, sim.pClockPreview, { 0: sim.params, 1: sim.redDt.result, 2: sim.clockPreview, 3: sim.bh });
+    if (particlesOn(cfg)) sim.particles = await sim.makeParticles();
+    const prate = (sim.particles ? { 4: sim.particles.head } : {}) as Record<number, GPUBuffer>;
+    sim.gClock = bindGroup(d, sim.pClock, { 0: sim.params, 1: sim.redDt.result, 2: sim.clock, 3: sim.bh, ...prate });
+    sim.gClockPreview = bindGroup(d, sim.pClockPreview, { 0: sim.params, 1: sim.redDt.result, 2: sim.clockPreview, 3: sim.bh, ...prate });
     sim.gField = bindGroup(d, sim.pField, { 0: sim.params, 1: v(phi), 2: v(sim.mg.phiOld), 3: v(sim.gfield), 4: sim.clock, 5: sim.mg.dtPrev });
     if (spherical(cfg) || (cfg.ndim === 1 && isSelfGravity(cfg.gravity))) {
       const code = assemble('gravity/sph_monopole.wgsl');
@@ -2409,6 +2444,24 @@ export class Sim implements Simulation {
     endLoadStage(INIT_STAGE);
     await sim.settled;
     return sim;
+  }
+
+  /** The light particles on this grid: they read self-gravity's field texture and potential. */
+  private makeParticles(): Promise<ParticleSet> {
+    const c = this.cfg;
+    const lo = domainLo(c);
+    const dims = [this.nx, this.ny, this.nz];
+    const hi = lo.map((l, a) => (a === 2 && c.ndim === 2 ? 0 : l + dims[a] * this.dx));
+    const v = (t: GPUTexture) => t.createView();
+    return ParticleSet.create(
+      {
+        device: this.device, params: this.params, clock: this.clock, bh: this.bh, ndim: c.ndim as 2 | 3, lo, hi, dxFinest: this.dx,
+        selfGravity: this.selfGravity,
+        slots: { pgather: 'particles/gather_uniform.wgsl', ppotential: 'particles/potential_uniform.wgsl' },
+        fieldBindings: () => ({ 75: v(this.gfield), 78: v(this.mg.phi) }),
+      },
+      initialParticles(c, this.dx).capacity,
+    );
   }
 
   /** The stored primitives (bindings 61 and 62 of the rates pass, the predictor and the update), if any. */
@@ -2719,6 +2772,9 @@ export class Sim implements Simulation {
     this.centralGM = sph ? initialMasses(c, this.dx).reduce((a, m) => a + m.gm, 0) : 0;
     this.nMasses = this.nOwnMasses = masses.length;
     this.device.queue.writeBuffer(this.bh, 0, packMasses(masses, frameTrack(c, masses)));
+    // Light particles: the problem's, before the potential is solved (setState) and their
+    // accelerations taken from it.
+    this.particles?.set(initialParticles(c, this.dx).data);
     this.debrisBuf?.reset(c.restart?.debris);
     const u1 = new Float32Array(cells * 4);
     const u2 = new Float32Array(cells * 4);
@@ -3088,7 +3144,17 @@ export class Sim implements Simulation {
 
   /** Call after changing the gravity mode or G at run time. */
   refreshPotential() {
-    if (!this.fieldOn) return;
+    if (!this.fieldOn) {
+      // No field to read: the particles' accelerations are the uniform field's, the masses' and the frame's.
+      if (this.particles) {
+        const enc = this.device.createCommandEncoder();
+        const pass = beginPass(enc);
+        this.particles.encodeKick(pass, false);
+        pass.end();
+        this.device.queue.submit([enc.finish()]);
+      }
+      return;
+    }
     this.solvePotential(16);
     const enc = this.device.createCommandEncoder();
     if (this.selfGravity && !this.sphMono) this.copyPhiToOld(enc);
@@ -3097,6 +3163,7 @@ export class Sim implements Simulation {
     if (this.massPasses) this.encodeMassKick(pass, this.cur, false);
     // (A spherical run's monopole has written the field already.)
     if (!this.sphMono) this.encodeField(pass);
+    this.particles?.encodeKick(pass, false);
     pass.end();
     this.device.queue.submit([enc.finish()]);
   }
@@ -3208,6 +3275,9 @@ export class Sim implements Simulation {
       pass.setPipeline(this.pClock);
       pass.setBindGroup(0, this.gClock);
       pass.dispatchWorkgroups(1);
+      // Light particles: the opening half kick and the drift to the step's end, so that their
+      // mass is where it will be when the potential is solved (plans/hybrid-particles.md 3.3).
+      this.particles?.encodeDrift(pass);
       if (this.mhd) {
         // Ideal MHD: its own two-stage step, with gravity's first half kick and cooling in it
         // (mhd/update.wgsl); the second half kick follows below as for the gas alone.
@@ -3289,6 +3359,8 @@ export class Sim implements Simulation {
         this.encodeMassKick(pass, 1 - p, true);
       }
       if (this.fieldOn && !this.sphMono) this.encodeField(pass);
+      // Light particles: their accelerations in the new field, and the closing half kick.
+      this.particles?.encodeKick(pass, true);
       if (this.prs) {
         // (The state is back in parity p: the pressure passes ran before the potential's solve, above.)
       } else if (anyGravity) {
@@ -3633,6 +3705,7 @@ export class Sim implements Simulation {
         diag.eInt -= diag.magnetic.eMag;
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
+      if (this.particles && !this.destroyed) diag.particles = (await this.particles.readTotals()) ?? undefined;
       return unfoldDiagnostics(diag, this.cfg.symmetry, cylindrical(this.cfg) || spherical(this.cfg));
     } finally {
       this.stagingBusy = false;
@@ -3860,6 +3933,7 @@ export class Sim implements Simulation {
     this.lumpGrid?.destroy();
     this.settleEpoch++; // abandon a settling in progress: its textures are going
     for (const s of this.state) for (const t of s) t.destroy();
+    this.particles?.destroy();
     this.burn?.destroy();
     for (const t of [...this.pred, ...this.prim, this.gfield, ...this.species]) t.destroy();
     this.heat?.destroy();

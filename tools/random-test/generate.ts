@@ -425,6 +425,8 @@ function makePart(doc: SetupSpec, kind: PartKind, ctx: Ctx, opts: PartOpts = {})
       return { kind, id, b: curved(doc) ? [0, r3(g.U(0.05, 0.3)), 0] : (vec(g, 0.3, doc).map(Math.abs) as never) };
     case 'flow':
       return { kind, id, name: opts.flow ?? g.pick(Object.keys(FLOWS)) };
+    case 'cluster':
+      return { kind, id, count: g.pick([64, 1000, 20000]), mass: g.pick([0, r3(g.L(0.01, 0.2))]), radius: r3(g.U(0.05, 0.15)), pos: centre(doc, g, 0.15), profile: g.pick(['plummer', 'uniform']) };
   }
 }
 

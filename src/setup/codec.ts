@@ -71,6 +71,7 @@ const MOTION: Schema = obj({
 const PROFILE: Schema = { array: 'pair', max: 32 };
 
 const PART_SCHEMAS: Record<string, Record<string, Schema>> = {
+  cluster: { count: 'int', mass: 'number', profile: partChoice('cluster', 'profile'), radius: 'number', pos: 'vec3', vel: 'vec3', velocities: partChoice('cluster', 'velocities'), seed: 'number' },
   mass: { gm: 'number', pos: 'vec3', vel: 'vec3', soft: 'number', sink: 'number', sinkRate: 'number', massless: 'boolean', fixed: 'boolean', onOrbit: 'boolean' },
   orbit: { of: { array: 'string', max: 2 }, type: partChoice('orbit', 'type'), q: 'number', separation: 'number', ecc: 'number', incl: 'number', retrograde: 'boolean', fill: 'number', corotating: 'boolean', track: 'boolean', release: 'boolean', beta: 'number', start: 'number', impact: 'number', starts: 'number', debris: 'boolean' },
   star: { type: partChoice('star', 'type'), n: 'number', radius: 'number', mass: 'number', rhoc: 'number', core: obj({ mass: 'number', soft: 'number' }), material: partChoice('star', 'material'), coreMaterial: partChoice('star', 'coreMaterial'), coreFraction: 'number', surfaceT: 'number', pos: 'vec3', vel: 'vec3', dye: 'number', X: 'fractions', field: obj({ type: partChoice('star', 'field.type'), beta: 'number', seed: 'number', cut: 'number', taper: partChoice('star', 'field.taper') }) },
