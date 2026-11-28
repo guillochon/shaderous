@@ -3,13 +3,21 @@
 Status: not started. Two plans merged 2026-11-18, both written 2026-11-15: thousands of
 gravitating particles, and a spiral galaxy, whose last stage was the same machinery.
 
+**Revised 2026-11-28: part 1 comes first, and its scope grows.** Large particle counts are
+wanted before the galaxy, and for more than the galaxy: star-forming regions, where stars are
+made from collapsing gas and keep accreting. So part 1 now also covers particles made from the
+gas (3.7) and accreting light particles in the thousands (3.8), on a shared step that sorts
+the particles by block (3.6). Section 1.1 records what in the code changed since the first
+draft and what that changes here. Part 2 waits for part 1's step 9, the molecular cloud preset (sections 6 and 9).
+
 - **Part 1** (sections 1 to 8): two populations of particles in one run, the point masses
-  there are and light particles on the mesh. Built first for small counts and the interactive
-  tools.
+  there are and light particles on the mesh, from a few tracers to millions of stars, made at
+  the start or from the gas as it runs. It ends in a star-forming molecular cloud preset
+  (section 9), the intermediate target before the galaxy.
 - **Part 2** (sections G1 to G10): an isolated disk galaxy in four stages. Stages 1 to 3 need
   no particles; stage 4, a live stellar disk, is part 1's light population at four million.
 
-Section G8 gives the order of work for both.
+Section 6 gives part 1's order of work, G8 part 2's.
 
 # Part 1: thousands of gravitating particles
 
@@ -27,12 +35,35 @@ Two populations of particles in one run:
 The light population also takes over the jobs that today spend heavy slots on particles that
 pull on nothing: tracers, the particles moving sources ride, and pinned queries.
 
-### Non-goals for v1
+Light particles may also be **made from the gas** as the run goes (3.7), with two rules over
+one mechanism: stochastic star particles from a Schmidt law (a galaxy's stars, G6.2), and sink
+particles formed where gas collapses past what the mesh resolves (a star-forming cloud). A
+sink particle keeps **accreting** (3.8). A star-forming region at 2048 sinks, or a galaxy at
+four million stars, has to run with these on the GPU, not through the 32 heavy slots.
 
-- Sinks on light particles (accretion needs each cell to find the particles near it).
-- Particle-particle forces sharper than the mesh (section 3.5 says why).
+### Non-goals
+
+- Particle-particle forces sharper than the mesh (section 3.5 says why). Light particles,
+  sinks included, pull on one another through the mesh alone, softened at about two finest
+  cells, as RAMSES's sinks do (from memory: Bleuler & Teyssier 2014; check before quoting).
+  Encounters closer than that, binaries and cluster dynamics, need heavy masses or P3M.
 - Light particles that gravitate in 2D runs or with self-gravity off: there they are tracers.
-- Star formation, feedback, particle ages: sections G6 and G7.
+- Feedback from particles (winds, radiation, supernovae): a source term reading particle ages,
+  which 3.7 makes possible; written up in G6.2 for the galaxy, and its own plan for clouds.
+- Sink mergers, and the sub-grid models of protostars inside a sink.
+
+### 1.1 What changed in the code since the first draft (checked 2026-11-28)
+
+| Change | Effect on this plan |
+|---|---|
+| Local timesteps are on by default, except with self-gravity, where they are asked for by number (`docs/numerics.md` §18). Within a cycle the potential is solved only on blocks finishing a step | The deposit must be current at every partial solve, not only at the end of a cycle (3.3) |
+| The flux form's half-step correction (`gravity/correct.wgsl`, §14) on the uniform grid; extrapolated potential with curvature on blocks | Unchanged by particles: the work is still the mass flux times the potential difference, and the potential is the total one. Only the energy diagnostics gain terms (3.3) |
+| AMR self-gravity removes the net self-force on the gas (`amr/gravity/self_force.wgsl`) | With particles that net force is not zero: the sums must cover particles as well as gas (3.3) |
+| `leaf_at` in `amr/field.wgsl` finds a point's leaf block on the GPU from the index texture | The gather on blocks (3.2) has its lookup already; no CPU side |
+| The device asks for the adapter's own `maxStorageBufferBindingSize` and `maxBufferSize` (`gpu/device.ts`) | Four million particles in one binding is no longer a question on desktop GPUs (3.1) |
+| Atomic storage buffers are used every step now (time bins, refinement flags, MHD lists) | The risk that atomics fail on some browser (section 8) is retired; contention is not |
+| Setups are JSON documents of parts (`setup/spec.ts`, `setup/parts/`), with a random-test option table | Particles enter setups as a part (`cluster`, section 4), with rules in `setup/check.ts` and entries in the option table |
+| Tracers today are heavy, massless point masses, and can be held in place (`setTracerFixed`) | Step 3 must keep that behavior when they move to the light population |
 
 ## 2. Key design decisions
 
@@ -45,6 +76,9 @@ pull on nothing: tracers, the particles moving sources ride, and pinned queries.
 | Two stages | Tracers first (gather only), gravitating second (deposit) | The first stage is small, works in every preset, and frees the heavy slots at once |
 | Storage | Structure-of-arrays storage buffers, a capacity fixed per run, a live count | No fixed-size struct array, no 32-bit mask; it has to reach millions (G7) |
 | Removal | A dead flag, compacted by a pass when a fraction is dead | Order does not matter to anything but ids, which ride along |
+| Finding the particles in a block | A counting sort by leaf block each step (3.6) | Accretion and creation need it; it also takes the contention out of the deposit |
+| New particles | Written by the gas pass that makes them, through an atomic slot counter (3.7) | No CPU round trip; ids from the counter |
+| Accretion at scale | A pass per block over its own particles and its cells (3.8) | The heavy masses' pass over every cell per four masses does not scale past 32 |
 | Which kind a tool places | By what it needs: a sink or a softening below two cells is heavy; everything else is light | The user should not have to choose a population |
 | Drawing | GPU point splats; SVG markers only for the few the tools placed | SVG does not scale to thousands |
 
@@ -58,9 +92,13 @@ Per particle, 32 bytes:
 - `vel`: xyz, and a word of flags and id in w (dead, fixed, tool-placed, what rides it).
 
 Capacity 65,536 to start (2 MB), a run setting later. The galaxy of G7 needs four million
-(10^4 M_sun each for the reference disk), which is 128 MB, the default limit on one buffer
-binding: positions and velocities then go in separate buffers, or the device asks for a higher
-`maxStorageBufferBindingSize`. Float32 positions resolve 0.005 pc in an 80 kpc box.
+(10^4 M_sun each for the reference disk), which is 128 MB. The device already asks for the
+adapter's own binding limit (1.1); positions and velocities in separate buffers keep each
+binding at 64 MB for a device that offers only the default. A made particle (3.7) and a sink
+(3.8) need more than 32 bytes: formation time, accreted mass and momentum, and Kahan
+compensations as the heavy masses keep. These go in a second, smaller buffer indexed by a
+sink slot, so the common case stays at 32 bytes. Float32 positions resolve 0.005 pc in an
+80 kpc box.
 
 ### 3.2 Stage A: tracers (gather only)
 
@@ -78,10 +116,14 @@ a(x) = g_self(x)                (the field texture, cloud-in-cell; zero without 
   the gas by direct sum; say so in the tool's tooltip.
 - Leaving the box: flagged dead, its mass added to a ledger (masses do not wrap today either;
   a periodic box wraps them, to decide when building).
-- A regrid does not touch the particles.
-- On an adaptive mesh the gather needs position → leaf block. To check first:
-  `Simulation.probe()` and the renderer's `displayAtlas()` index (`idx`, a leaf slot per
-  finest-level block) already do this on the CPU and in `render/volume_atlas.wgsl`.
+- A regrid does not touch the particles (the block sort of 3.6 is redone after one).
+- On an adaptive mesh the gather needs position → leaf block: `leaf_at` in `amr/field.wgsl`
+  does it from the index texture (a leaf slot per finest-level block) and gives the cell and
+  the atlas texel. The cloud's eight cells may straddle two blocks or two levels; the gather
+  reads each through `leaf_at`, so it needs no ghost cells.
+- With local timesteps, particles step on the finest substep, reading the field of the block
+  they are in as it stands (a slower block's field is carried forward at its last rate, as
+  the gas's is).
 
 ### 3.3 Stage B: gravitating (deposit)
 
@@ -92,19 +134,32 @@ a(x) = g_self(x)                (the field texture, cloud-in-cell; zero without 
    gas's. A periodic box subtracts the mean of both (`P.rho_mean`), and the isolated
    boundary's multipole reduction (`gravity/multipole.ts`) includes both.
 3. **Timing.** Deposit at the particles' new positions, before the solve that follows the
-   drift, so the gas and the particles see one potential. With per-block timesteps: deposit
-   whenever the potential is solved (the end of a cycle), with all particles on the finest
-   substep and the potential between solves extrapolated as the gas's is. Millions of
-   particles cost far less than the mesh, so particle time bins are not needed.
+   drift, so the gas and the particles see one potential. With local timesteps the
+   potential is solved on the blocks finishing a step at every substep (1.1), so the deposit
+   is redone every substep, with all particles on the finest substep. A deposit of four
+   million particles should take a few milliseconds; whether that is small against a
+   substep of the mesh is gate C (section 6). If it is not, the fallback is to deposit only
+   the particles in blocks that finish a step, which the block sort (3.6) gives. Particle time
+   bins are not needed.
 4. **Adaptive mesh.** Deposit into the leaf the particle is in; parents receive it by the
    restriction the gas density uses. A particle beside a refinement boundary feels a small
    self-force, as in every code of this kind. Measure it (section 7) before deciding whether
    to deposit at the coarser level within a cell of a boundary.
 5. **Momentum.** The gas feels the particles through the same field they gather from, so the
    pair is conserved to the deposit's rounding on a uniform grid.
+6. **Net force on blocks.** AMR self-gravity takes the net self-force off the gas's field
+   (`amr/gravity/self_force.wgsl`), which is right only when the gas is all the mass. Its sums
+   gain the particles' mass and momentum change, so what it removes is the net force on gas
+   and particles together.
+7. **Boundary potential.** The isolated boundary is built from the source's moments once per
+   solve; to check that it reads the source after the deposit, so the particles' mass is in
+   the monopole and quadrupole.
 
-Energy diagnostics: `eGrav` gains the particles' potential energy and their kinetic energy
-is reported beside the gas's.
+Energy. The gas's work stays in flux form with the total potential: mass flux times the
+potential difference is the work of the true force whatever made the potential, and the
+half-step correction is unchanged. The diagnostics gain the particles' kinetic energy and
+half their potential energy, `½ Σ m Φ(x)` with the deposit's weights; then gas, particles and
+`½ Σ ρΦ` over the gas add to the conserved total.
 
 ### 3.4 Heavy and light together
 
@@ -129,6 +184,69 @@ neighbors.
 
 A cluster whose two-body encounters matter can instead be made of heavy masses, up to 32.
 
+### 3.6 Particles sorted by block
+
+A counting sort by leaf block (on the uniform grid, by 16^3 tile) once per substep, after the
+drift:
+
+1. count: each particle finds its block (`leaf_at`) and adds one to that block's count
+   (atomic), keeping its rank within the block from the add's return value;
+2. scan: a prefix sum over the blocks gives each block's start (`gpu/reduce.ts` has the
+   reduction; a scan is the one new primitive);
+3. scatter: each particle writes its index at start + rank.
+
+The result is an index list, not a reordering of the particles, so ids and the tools'
+references stay put. It gives, at a few passes over the particles:
+
+- a **deposit without global contention**: a workgroup per block accumulates its particles
+  in workgroup memory and writes the block's cells once, which is also the remedy section 8
+  names for a slow scatter. A block and the one-cell halo the clouds spill into are 18^3 =
+  5,832 cells: one 32-bit word each is 23 kB of workgroup memory, over WebGPU's default limit
+  of 16 kB but within what desktop adapters offer. Otherwise the block is done in two halves.
+  The halo's share goes to the neighbors by global atomics, which few particles touch;
+- **accretion and creation** that find a block's particles in its own list (3.7, 3.8);
+- a **refinement criterion** on particle count or mass per block (`refineParticles`), which
+  a star-forming cloud and the stellar disk need;
+- **per-block deposit** for local timesteps (3.3, fallback).
+
+The rank from the atomic add makes the order within a block depend on scheduling; nothing
+may depend on that order. The fixed-point deposit is order-free, and accretion sums in fixed
+point too (3.8).
+
+### 3.7 Particles made from the gas
+
+A pass over the leaf cells at the end of the step (after the second kick) decides which
+cells make a particle, and writes it through an atomic slot counter: position the cell's
+center of mass, velocity the cell's, mass taken from the cell with its momentum and energy in
+proportion, formation time in the extra buffer (3.1). A run at capacity stops making
+particles and says so in the status line. Two rules:
+
+- **Stochastic stars** (galaxies, G6.2): a Schmidt law, `ρ̇_* = ε_ff ρ / t_ff`, where gas is
+  dense, cold and converging. A cell makes one particle of a set mass with the probability
+  that gives the mean rate, from a hash of the cell's position and the step count, so a run
+  is reproducible and independent of dispatch order.
+- **Sinks** (star-forming clouds): where the gas passes the Jeans density at the finest
+  level, is at a local minimum of the potential, converges and is bound, as Federrath et al.
+  (2010) test (from memory; check before quoting). The new sink takes the gas above the
+  threshold within its radius (2 to 2.5 finest cells) and accretes from then on (3.8). No sink
+  forms within the radius of another, which the block lists answer.
+
+Mass, momentum and energy taken from the gas go to the particle exactly, so the totals hold
+to the fixed-point rounding.
+
+### 3.8 Accreting light particles
+
+A pass with a workgroup per block that holds sinks (and its face neighbors, as a sink's
+radius can cross a block face): for each cell within a sink's radius, the gas above the
+threshold density, or the share a Bondi-Hoyle rate allows (Krumholz, McKee & Klein 2004;
+from memory), goes to the nearest sink. Mass, momentum and angular momentum are summed in
+64-bit fixed point (as `debris/debris.wgsl` does) into the sink's extra buffer, then added to
+the particle in a pass over the sinks. Taking from the cell and giving to the sink use the
+same amounts, so mass and momentum are conserved exactly.
+
+A cell is near at most a few sinks, so the cost is set by the cells within sink radii, not
+by the number of sinks: thousands cost about what tens do.
+
 ## 4. The tools
 
 - **Tracer** and **pinned query**: light. The query tool's pin stops using a heavy slot.
@@ -140,7 +258,10 @@ A cluster whose two-body encounters matter can instead be made of heavy masses, 
   otherwise heavy. The Soft slider shows where that line is.
 - **A cluster tool** (new): a ball of N particles (count, total mass, radius; a Plummer
   sphere at rest or in virial equilibrium, drag to set it moving). This is how a user gets
-  thousands.
+  thousands. The same thing is a `cluster` part in a setup document, with its rules in
+  `setup/check.ts` and its entries in the random-test option table.
+- **Star formation** in the Physics panel and in setups (`physics.starFormation`: off, stars
+  or sinks, with the rule's parameters); a status line count of particles made.
 - Clear, Remove and the status line count each population apart.
 
 ## 5. Preview, drawing, files
@@ -158,17 +279,33 @@ A cluster whose two-body encounters matter can instead be made of heavy masses, 
 
 ## 6. Order of work
 
-1. Storage, the tracer pass on the uniform grid (3.2), point drawing, API counts.
-2. The gather on an adaptive mesh.
-3. Move tracers, pinned queries and source carriers to the light population (section 4).
-   First point at which the 32 slots are freed.
-4. Deposit and source term on the uniform grid, periodic and isolated (3.3).
-5. Heavy feels light (3.4); energy diagnostics.
-6. Deposit on an adaptive mesh and with per-block timesteps.
-7. The cluster tool; preview lumps; files.
+Revised 2026-11-28. Each step ends with its tests (section 7) passing and a section of
+`docs/numerics.md`.
 
-Steps 1 to 3 are useful alone and carry no risk to the gravity solver. The galaxy's stage 4
-(G7) needs steps 4 to 6 and the files of step 7.
+1. Storage, the tracer pass on the uniform grid (3.2), point drawing, API and MCP counts.
+2. The gather on an adaptive mesh (`leaf_at`), with local timesteps.
+3. Move tracers (holding in place included), pinned queries and source carriers to the light
+   population (section 4). First point at which the 32 slots are freed.
+4. Deposit and source term on the uniform grid, periodic and isolated (3.3), by global
+   atomics at first. **Gate C:** step time against particle count, 1e3 to 4e6, at 256^3.
+5. Heavy feels light (3.4); energy diagnostics; the cluster tool and `cluster` part, so the
+   Plummer test can be run by hand.
+6. The block sort (3.6), the deposit through it, and the deposit on an adaptive mesh with
+   local timesteps, the net-force sums and `refineParticles`. Files (`.athdf` particle
+   datasets, restarts). **Gate D:** the Plummer sphere across refinement levels, and the
+   self-force beside a level boundary.
+7. Sinks made from the gas (3.7, the sink rule), with `sink-collapse`'s formation half.
+8. Accretion onto light particles (3.8), `sink-collapse` and `sink-many`.
+9. **The star-forming molecular cloud preset** (section 9), with its diagnostics and tests.
+   This is the intermediate target between the particle machinery and the galaxy: it uses
+   every step above at thousands of particles, where the galaxy needs millions.
+10. Stochastic stars (3.7's other rule), with `sf-uniform`: wanted by the galaxy's stage 3,
+    not by the cloud, so built with it.
+11. Preview lumps; drawing by age; the cluster tool's virial option.
+
+Steps 1 to 3 are useful alone and carry no risk to the gravity solver. After step 9 the
+galaxy's stages start (G8); its star formation (G6.2) uses step 10's stochastic rule
+instead of a ledger, so G7.1 is no longer a separate step.
 
 ## 7. Tests
 
@@ -188,16 +325,95 @@ Steps 1 to 3 are useful alone and carry no risk to the gravity solver. The galax
   common center; momentum conserved, the orbit closes.
 - GPU `particles-self-force`: one particle at rest beside a refinement boundary stays put to
   a stated tolerance over many steps.
+- GPU `particles-tbins`: the Plummer sphere with local timesteps against one timestep;
+  Lagrangian radii and energy agree to a stated tolerance.
+- Unit: the block sort lists every live particle once (counts and a scatter checked on the
+  CPU); the block deposit equals the global-atomic deposit bit for bit.
+- GPU `sf-uniform`: a uniform box above the threshold makes stars at the Schmidt rate, and
+  gas plus particles keep mass and momentum exactly.
+- GPU `sink-collapse`: a Bonnor-Ebert sphere or singular isothermal sphere collapses to one
+  sink, whose accretion rate approaches the Shu (1977) value of 0.975 cs^3 / G (from memory;
+  check before quoting); mass and momentum conserved.
+- GPU `sink-many`: a turbulent cloud makes sinks no closer than their radius; mass and
+  momentum of gas plus sinks conserved; the same seed gives the same sinks.
 - Timing: step time against particle count (1e3 to 4e6) on the uniform grid. Gate C of G8 is
   the deposit's throughput at four million.
 
 ## 8. Risks and open questions
 
-- **Atomics**: a scatter with `atomic<u32>` storage is new to the step (the debris census does
-  it once per readout). Check Firefox and Safari early.
-- **Scatter throughput**: atomic adds from millions of particles into a few dense blocks
-  contend. If the deposit is slow, sort particles by cell first (a GPU radix sort is its own
-  piece of work) or deposit in several strided passes.
+- **Atomics** (retired, 1.1): atomic storage buffers are used every step now. Check Firefox
+  and Safari on the first deposit all the same, for speed.
+- **Scatter throughput**: atomic adds from millions of particles into a few dense cells
+  contend: the center of a cluster, a sink's neighborhood, the disk's midplane. Step 6's
+  block sort is the remedy (3.6); gate C says whether step 4 can live without it meanwhile.
+- **Reproducibility**: the rank within a block, and which of two eligible cells makes a
+  particle first, depend on scheduling. Every sum is fixed point and every choice must be
+  decided by position, not order, or the same run gives different sinks.
+- **Sinks through the mesh alone**: two sinks closer than two cells feel a softened pull, so
+  binaries do not form. Accepted (non-goals); a sink that must orbit another closely can be
+  made heavy.
+
+## 9. A star-forming molecular cloud
+
+Added 2026-11-28: the preset between the particle machinery and the galaxy. A turbulent,
+self-gravitating cloud of cold molecular gas collapses into filaments and cores, and the
+cores turn into sinks that keep accreting: a young star cluster forming. It is the first
+preset that needs sinks in the hundreds to thousands, so it tests steps 1 to 8 together at a
+size a desktop GPU runs in minutes.
+
+### 9.1 The model
+
+Units (`gravityUnits`): length 1 pc, velocity 1 km/s, G = 1, which makes the mass unit
+232 M_sun and the time unit 0.98 Myr. All of the following are parameters of the preset.
+
+| Quantity | Default | Notes |
+|---|---|---|
+| Cloud | Uniform sphere, M = 1000 M_sun (4.3), R = 2 pc | ρ = 0.128 (n_H2 about 430 cm^-3), free-fall time t_ff = 1.52 (1.5 Myr) |
+| Gas | Isothermal, cs = 0.2 km/s (10 K) | `barotropic`, gamma = 1 |
+| Turbulence | Velocity field with power P(k) ∝ k^-4, k = 2 to 16 across the cloud, solenoidal, seeded | Virial parameter α = 5σ²R/(GM) = 1 sets σ (about 0.66 km/s, Mach 3.3) |
+| Ambient gas | 1% of the cloud's density, at rest | Light enough that its pressure hardly matters over a few t_ff |
+| Box | 8 pc, isolated gravity, outflow faces | The cloud fills the middle half |
+| Mesh | 64³ root, refined on the Jeans length (`jeansRefine` 8) to the level the GPU holds; 1024 finest is 0.008 pc (1600 au) | `refineParticles` keeps sinks at the finest level |
+| Sinks | Formed at the finest level where the Jeans length falls under 4 cells, ρ_thr = π cs² / (16 G Δx²); radius 2.5 Δx | 3.7's tests; accretion as 3.8 |
+
+Without sinks an isothermal collapse never stops and the timestep falls without bound; the
+Jeans floor that `isothermal-collapse` uses instead holds cores up artificially. Here the
+sinks take that role, and the floor stays as a backstop below the sink threshold only.
+
+The turbulent velocity field is new: `isothermal-collapse` sums a dozen plane waves. A field
+with a power spectrum needs more modes: a sum of up to 256 modes with amplitudes from the
+spectrum on the CPU, in a new flow (`setup/parts/flows/molecular_cloud.ts`), is enough at
+these resolutions and keeps the setup a plain document.
+
+### 9.2 What the run shows and reports
+
+- The volume view of density, with sinks drawn as points sized by mass.
+- Diagnostics: the number of sinks, their total mass, the star formation efficiency
+  SFE(t) = M_sinks / M_cloud, and the free-fall time in the run's clock.
+- A sink mass function readout (a histogram in the panel and from the API): the analysis a
+  cloud is run for.
+- The MCP tools and headless runner report the same.
+
+### 9.3 Validation
+
+- `sink-collapse` and `sink-many` (section 7) are the machinery's tests.
+- GPU `cloud-hold`: the cloud with the turbulence and gravity off holds its mass to the
+  outflow through the box's faces; with gravity on and no turbulence it collapses at the
+  uniform sphere's free-fall time to within 10%.
+- GPU `cloud-sfe`, the preset at a small mesh (256 finest): sinks form within one t_ff, the
+  SFE reaches a few tens of percent within two t_ff, and gas plus sinks keep mass and momentum
+  to the outflow through the faces. Turbulent clouds without feedback or fields turn some 10
+  to 50% of their mass into stars per free-fall time (from memory, as Federrath & Klessen 2012
+  find; check before quoting): the test checks the range, not a value.
+- The same seed gives the same sinks, run to run.
+
+### 9.4 Cost
+
+A 64³ root with four levels of Jeans refinement holds the dense filaments at the finest
+level only: some 10 to 30 million cells at most once collapse is under way (an estimate).
+The timestep is set by the turbulent speed on the finest cells and by the sinks' orbits about
+one another, softened at two cells. Measure the cost per t_ff at 512 and 1024 finest on the
+desktop before choosing the default.
 - **Per-block timesteps**: the rule of 3.3 (particles on the finest substep, potential
   extrapolated) must be shown to conserve energy as well as the gas does; if it does not, runs
   with particles fall back to a single timestep.
@@ -522,13 +738,17 @@ readily than in a live one.
    full mesh on a 24 GB card (a Runpod pod if the desktop is short of memory).
    **Gate B:** cost per orbit and memory per cell, which fix the resolution of stages 3 and 4.
 4. Stage 3 cooling, then star formation and feedback, each with its tests.
-5. Stage 4: part 1's steps 4 to 7 (section 6) at four million particles, then initial
-   conditions (G7.2) and the coupling to stage 3 (G7.1). **Gate C** after part 1's step 4:
-   deposit throughput at four million particles.
+5. Stage 4: initial conditions (G7.2) on part 1's population, at four million particles.
 
-Part 1's steps 1 to 3 (tracers, and the tools moved off the 32 heavy slots) depend on nothing
-here and can be built at any time. Its step 4 does not depend on stage 3 and can start after
-gate B if live stars matter more than the interstellar medium.
+Revised 2026-11-28: part 1 is built first, through the molecular cloud preset (its step 9,
+section 9), so gate C is part 1's. Stage 3's star formation uses part 1's step 10
+(stochastic stars) rather than a ledger. Two simplifications for stage 1, found the same day: a rotating frame now exists
+(`gravity/rot.wgsl`, `physics.frame`), so the spiral can run in the frame of its pattern, where
+its potential does not change with time and most of G4.2 (the clock in 13 shaders, a block's
+own time with time bins) falls away, leaving only the amplitude's ramp. And presets are setup
+documents of parts now, so the galaxy's potential is a part that a disk part orbits (its
+`balanced` profile already sets `exp(-ΔΦ/cs²)` for a softened point mass), not
+`problems/galaxy.ts` and `Problem.galaxy`.
 
 ## G9. Open decisions
 
