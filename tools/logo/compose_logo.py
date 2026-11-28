@@ -7,8 +7,8 @@ over it as vectors, filled with the spectral color ramp running from left to rig
 
 The letters are the obstacle's own outline (make_logo.py, its bowls slit open as the preset
 has them), placed as the preset places it: its bounding box FIT of the box wide, centered.
-They are grown by half a pixel so the obstacle's staircase of cells does not show at their
-edges.
+They are grown by GROW pixels on every side, so the obstacle's staircase of cells does not
+show at their edges.
 
 Usage:
     python tools/logo/compose_logo.py FRAME.png [-o tools/logo/shaderous-logo-full]
@@ -33,6 +33,9 @@ import make_logo as m  # noqa: E402
 FIT = 0.85  # the preset's fit: the wordmark's width as a fraction of the box
 CUTS = "adeo"  # the preset's slits
 MARGIN = 0.042  # the crop's margin around the wordmark, as a fraction of the box
+# Pixels the letters are grown by on every side: half a pixel hides the obstacle's staircase of
+# cells at their edges, and one more gives them a little weight over the gas.
+GROW = 1.5
 
 # The spectral ramp (src/render/transfer.ts COLORMAPS.spectral), left to right.
 SPECTRAL = [
@@ -67,6 +70,7 @@ def main():
     ap.add_argument("-o", "--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "shaderous-logo-full"),
                     help="output path without extension (.svg and .png are written)")
     ap.add_argument("--margin", type=float, default=MARGIN, help="crop margin, fraction of the box")
+    ap.add_argument("--grow", type=float, default=GROW, help="pixels the letters are grown by on every side")
     args = ap.parse_args()
 
     frame = Image.open(args.frame).convert("RGB")
@@ -84,10 +88,10 @@ def main():
     crop = frame.crop((cx0, cy0, cx1, cy1))
     W, H = crop.size
 
-    # The letters in crop pixels, grown by half a pixel over the obstacle's cells.
+    # The letters in crop pixels, grown over the obstacle's cells.
     px = affinity.scale(letters, N, -N, origin=(0, 0))
     px = affinity.translate(px, -cx0, N - cy0)
-    px = px.buffer(0.5, join_style="mitre")
+    px = px.buffer(args.grow, join_style="mitre")
     lx0, _, lx1, _ = px.bounds
 
     # PNG: the gradient through a mask of the letters, drawn at 4x and brought down.
