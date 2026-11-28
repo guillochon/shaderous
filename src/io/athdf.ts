@@ -225,6 +225,18 @@ function writeInto(lib: Library, name: string, s0: Snapshot, gzip: number): void
     }
   }
 
+  if (s.particles && s.particles.mass.length > 0) {
+    // Light particles (Snapshot.particles): position, velocity and mass a row, and their flags.
+    const p = s.particles;
+    const n = p.mass.length;
+    const rows = new Float32Array(7 * n);
+    for (let i = 0; i < n; i++) {
+      rows.set([p.pos[3 * i], p.pos[3 * i + 1], p.pos[3 * i + 2], p.vel[3 * i], p.vel[3 * i + 1], p.vel[3 * i + 2], p.mass[i]], 7 * i);
+    }
+    f.create_dataset({ name: 'ShaderousParticles', data: rows, shape: [n, 7], dtype: '<f4', ...(gzip > 0 ? { compression: 'gzip', compression_opts: gzip } : {}) });
+    f.create_dataset({ name: 'ShaderousParticleFlags', data: Int32Array.from(p.flags), shape: [n], dtype: '<i4' });
+  }
+
   f.flush();
   f.close();
 }
@@ -254,6 +266,8 @@ function readFrom(lib: Library, name: string): Snapshot {
     const snap = r.header();
     for (const v of r.variables) snap.data[v] = r.read(v, 0, r.blocks);
     if (r.hasFaces) snap.faces = r.readFaces(0, r.blocks);
+    const particles = r.readParticles();
+    if (particles) snap.particles = particles;
     return r.finish(snap);
   } finally {
     r.close();
@@ -283,6 +297,8 @@ export interface AthdfReader {
   readSlab(name: string, block: number, z: number[], y: number[], x: number[]): Float32Array;
   /** the faces of blocks b0 to b1, three per texel */
   readFaces(b0: number, b1: number): Float32Array;
+  /** the light particles, if the file has any (ShaderousParticles) */
+  readParticles(): Snapshot['particles'] | null;
   /** turn a snapshot read from this file into the program's axis order (a cylindrical file's) */
   finish(s: Snapshot): Snapshot;
   close(): void;
@@ -394,6 +410,21 @@ export function openAthdf(lib: Library, name: string): AthdfReader {
         for (let b = b0; b < b1; b += FACE_READ_SLAB) {
           const e = Math.min(b1, b + FACE_READ_SLAB);
           out.set(faces!.slice([[b, e], [], [], [], []]) as ArrayLike<number>, (b - b0) * facesPerBlock * 3);
+        }
+        return out;
+      },
+      readParticles() {
+        const rows = f.get('ShaderousParticles') as H5Dataset | null;
+        const fl = f.get('ShaderousParticleFlags') as H5Dataset | null;
+        if (!rows?.shape || rows.shape[1] !== 7) return null;
+        const n = rows.shape[0];
+        const r = asF32(rows.value);
+        const flags = fl ? Uint32Array.from(fl.value as ArrayLike<number>) : new Uint32Array(n);
+        const out = { pos: new Float32Array(3 * n), vel: new Float32Array(3 * n), mass: new Float32Array(n), flags };
+        for (let i = 0; i < n; i++) {
+          out.pos.set(r.subarray(7 * i, 7 * i + 3), 3 * i);
+          out.vel.set(r.subarray(7 * i + 3, 7 * i + 6), 3 * i);
+          out.mass[i] = r[7 * i + 6];
         }
         return out;
       },

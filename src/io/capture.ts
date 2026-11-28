@@ -130,6 +130,18 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
     }
   }
   const debris = await sim.debrisLedger();
+  // Light particles: the live ones (the dead have left the run and are counted, not kept).
+  let particles: Snapshot['particles'];
+  if (sim.particles) {
+    const p = await sim.particles.read();
+    const live = [...p.flags.keys()].filter((i) => !(p.flags[i] & 1));
+    particles = {
+      pos: Float32Array.from(live.flatMap((i) => [p.pos[3 * i], p.pos[3 * i + 1], p.pos[3 * i + 2]])),
+      vel: Float32Array.from(live.flatMap((i) => [p.vel[3 * i], p.vel[3 * i + 1], p.vel[3 * i + 2]])),
+      mass: Float32Array.from(live.map((i) => p.mass[i])),
+      flags: Uint32Array.from(live.map((i) => p.flags[i])),
+    };
+  }
   return {
     ndim: cfg.ndim,
     rootSize,
@@ -142,6 +154,7 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
     locations,
     data: { ...primitivesFrom(cfg, u1, u2, X, opts.lazyPressure), ...Object.fromEntries((cfg.problem.species ?? []).map((k, i) => [k, X[i]])), ...mag, ...rad },
     ...(faces ? { faces } : {}),
+    ...(particles ? { particles } : {}),
     ...(opts.lazyPressure ? { pressureAt: pressureOf(cfg, u1, u2, X) } : {}),
     meta: meta ? { format: SNAPSHOT_FORMAT, ...meta, masses: restart.masses, ...(restart.frame ? { frame: restart.frame } : {}), ...(restart.orbitOmega !== undefined ? { orbitOmega: restart.orbitOmega } : {}), ...(debris ? { debris } : {}), ...(mhdMeta ? { mhd: mhdMeta } : {}) } : undefined,
     ...(cfg.problem.geometry === 'cylindrical' && cfg.ndim < 3 ? { geometry: 'cylindrical' as const } : {}),
@@ -165,7 +178,7 @@ export function restartFrom(snap: Snapshot, problem: Problem, adaptive: boolean,
   // halved axes: fractions are of its own extent there.
   const side = [0, 1, 2].map((a) => (snap.hi ? snap.hi[a] - flo[a] : box));
   const frac = (x: number, a: number) => (Math.abs(side[a] - box) < 1e-9 * box ? x / box - flo[a] / box : (x - flo[a]) / side[a]);
-  const restart: Restart = { time: snap.time, steps: snap.steps, masses: snap.meta?.masses ?? (snap.meta?.perturber ? [snap.meta.perturber] : undefined), debris: snap.meta?.debris, ...(snap.meta?.frame ? { frame: snap.meta.frame } : {}), ...(snap.meta?.orbitOmega !== undefined ? { orbitOmega: snap.meta.orbitOmega } : {}) };
+  const restart: Restart = { time: snap.time, steps: snap.steps, masses: snap.meta?.masses ?? (snap.meta?.perturber ? [snap.meta.perturber] : undefined), debris: snap.meta?.debris, ...(snap.meta?.frame ? { frame: snap.meta.frame } : {}), ...(snap.meta?.orbitOmega !== undefined ? { orbitOmega: snap.meta.orbitOmega } : {}), ...(snap.particles ? { particles: snap.particles } : {}) };
   if (adaptive) {
     // Levels count from the root grid, and the file's root may not be the run's.
     const shift = Math.round(Math.log2(snap.rootSize[0] / rootCells));

@@ -8,11 +8,16 @@ override MASK: u32 = 7u;
 
 @group(0) @binding(0) var<storage, read> S: array<f32>;
 @group(0) @binding(1) var<storage, read_write> FIX: vec4<f32>;
+// Light particles of mass (particles/self_force_on.wgsl): their mass and the force of the same field
+// on them, so that what is taken off is the net force on gas and particles together. None without.
+#include <pself>
 
 @compute @workgroup_size(1)
 fn main() {
-  if (!(S[0] > 0.0)) { return; }
-  let a = FIX.xyz + vec3<f32>(S[1], S[2], S[3]) / S[0];
+  let pm = particle_mg();
+  let m = S[0] + pm.w;
+  if (!(m > 0.0)) { return; }
+  let a = FIX.xyz + (vec3<f32>(S[1], S[2], S[3]) + pm.xyz) / m;
   let keep = vec3<bool>((MASK & 1u) != 0u, (MASK & 2u) != 0u, (MASK & 4u) != 0u);
   FIX = vec4<f32>(select(vec3<f32>(0.0), a, keep), 0.0);
 }

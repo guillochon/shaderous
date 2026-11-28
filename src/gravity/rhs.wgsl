@@ -12,13 +12,15 @@
 @group(0) @binding(3) var<storage, read> clock: Clock;
 @group(0) @binding(4) var U1_OLD: texture_3d<f32>;
 @group(0) @binding(5) var AUX: texture_storage_3d<r32float, write>;
+// Light particles' mass (particles/rho_uniform.wgsl), or none.
+#include <prho>
 
 @compute @workgroup_size(8, 8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (any(gid >= P.dims.xyz)) { return; }
   let c = vec3<i32>(gid);
   let rho1 = textureLoad(U1, c, 0).x;
-  var rho = rho1;
+  var rho = rho1 + particle_rho(c);
   if (P.grav_bc == 0u) { rho -= P.rho_mean; }
   textureStore(RHS, c, vec4<f32>(4.0 * 3.14159265 * P.G * rho / select(1.0, clock.a1, cosmo_on()), 0.0, 0.0, 0.0));
   if ((P.flags & 64u) != 0u) {

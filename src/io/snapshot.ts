@@ -15,6 +15,14 @@ export type Variable = (typeof VARIABLES)[number];
  */
 export const DERIVED_VARIABLES = ['level', 'temp', 'tempK'] as const;
 
+/** Light particles as a file keeps them (particles/particles.ts): the live ones, positions relative to the box center. */
+export interface SnapshotParticles {
+  pos: Float32Array;
+  vel: Float32Array;
+  mass: Float32Array;
+  flags: Uint32Array;
+}
+
 export interface Snapshot {
   ndim: 1 | 2 | 3;
   /** cells along each axis of the root grid, and of every block */
@@ -40,6 +48,8 @@ export interface Snapshot {
    * to the file as the dataset "ShaderousFaces"; other readers ignore it.
    */
   faces?: Float32Array;
+  /** light particles, if the run has any (ShaderousParticles in an .athdf file) */
+  particles?: SnapshotParticles;
   /** written by this program: enough to set the run up again exactly */
   meta?: SnapshotMeta;
   /**
@@ -271,4 +281,6 @@ export interface Restart {
   debris?: DebrisLedger;
   /** the state is the run's own, taken when the star tool gave a star a magnetic field (ui/app.ts) */
   tool?: boolean;
+  /** light particles, in place of the problem's */
+  particles?: SnapshotParticles;
 }

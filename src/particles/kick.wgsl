@@ -27,6 +27,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((f & PF_DEAD) != 0u) { return; }
   let x = POS[i].xyz;
   var a = P.gext.xyz + ext_accel(x);
+  // A particle with mass feels each point mass with the pair's softening, the larger of the mass's
+  // own and two finest cells, as the masses feel it (particles/heavy.wgsl): the pair's forces are then
+  // equal and opposite. A tracer pulls on nothing and feels the mass as the gas does.
+  for (var j = 0u; j < mass_count() && POS[i].w > 0.0; j++) {
+    let m = BH.list[j];
+    let eps = max(m.vel.w, 2.0 * PU.dxf.x);
+    if (eps > m.vel.w) {
+      let d = x - m.pos.xyz;
+      let r2 = dot(d, d) + eps * eps;
+      a += bh_accel(x, m) * -1.0 - m.pos.w * d / (r2 * sqrt(r2));
+    }
+  }
   if (PU.info.z != 0u) { a += self_accel(x); }
   if (part_dims() < 3u) { a.z = 0.0; }
   var v = VEL[i].xyz;

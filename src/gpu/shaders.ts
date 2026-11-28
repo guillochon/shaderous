@@ -15,6 +15,14 @@ for (const [k, v] of Object.entries(raw)) shaderFiles[k.replace(/^\.\.\//, '').r
 const DEFAULT_SLOTS: Slots = {
   // No light particles to hold the clock (particles/clock_on.wgsl) unless a run has them.
   pclock: 'fn particle_dt(dt: f32) -> f32 { return dt; }\n',
+  // No light particles' mass in the Poisson source (particles/rho_uniform.wgsl) unless a run has them.
+  prho: 'fn particle_rho(c: vec3<i32>) -> f32 { return 0.0; }\n',
+  // No light particles' pull on the point masses (particles/light_pull_on.wgsl) unless a run has them.
+  plight: 'fn light_pull(i: u32) -> vec3<f32> { return vec3<f32>(0.0); }\n',
+  // The same on the block grid (particles/rho_blocks.wgsl).
+  prhob: 'fn particle_rho_blk(slot: i32, l: vec3<i32>) -> f32 { return 0.0; }\n',
+  // No light particles in self-gravity's net force on the block grid (particles/self_force_on.wgsl) unless a run has them.
+  pself: 'fn particle_mg() -> vec4<f32> { return vec4<f32>(0.0); }\n',
   comp: 'eos/comp_off.wgsl',
   // The gas stored as it is, unless hydroSlots says as its deviation from a reference (hydro/ref_on.wgsl).
   refdev: 'hydro/ref_off.wgsl',

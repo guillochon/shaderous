@@ -16,6 +16,7 @@
 // With self-gravity (3D, or 2D in (R, z)), the potential is solved on every tree level after the update
 // (src/amr/gravity.ts), and the second half of the gravity kick runs as its own pass.
 import { domainLo } from '../domain';
+import { ParticleSet, particleMassMax, particleMassSum, type ParticleHost } from '../particles/particles';
 import { prepareEosTable } from '../eos/tables';
 import { assemble } from '../gpu/shaders';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, rendersTo3d, tex3d, type Bindable, type Gpu } from '../gpu/device';
@@ -40,7 +41,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, initialParticles, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -286,6 +287,8 @@ export class AmrSim implements Simulation {
   private gfield: GPUTexture;
   /** the point masses (gravity/bh.wgsl) */
   private bh: GPUBuffer;
+  /** Light particles (particles/particles.ts), if the run has any. */
+  particles?: ParticleSet;
   /** debris energies (debris/debris.ts), if the problem asks for them, and their census pass */
   private debrisBuf?: DebrisBuffers;
   private pCensus?: GPUComputePipeline;
@@ -909,12 +912,14 @@ export class AmrSim implements Simulation {
     const flatGravity = cylindrical(cfg) && cfg.ndim === 2 && isSelfGravity(cfg.gravity);
     const gravity = async () => {
       const u1 = [0, 1].map((p) => v(sim.state[p][0]));
-      sim.redMp = await Multipoles.create(d, [sim.cap * BS, BS, depth], flatGravity ? 'amr/multipole_cyl.wgsl' : 'amr/multipole.wgsl', u1.map((t) => ({ 0: sim.params, 1: t, 30: sim.bt })), 'amr multipole', cfg.symmetry);
+      // (With light particles of mass, their deposit is in the source and the moments too.)
+      const extra = sim.particles?.densitySource();
+      sim.redMp = await Multipoles.create(d, [sim.cap * BS, BS, depth], flatGravity ? 'amr/multipole_cyl.wgsl' : 'amr/multipole.wgsl', u1.map((t) => ({ 0: sim.params, 1: t, 30: sim.bt, ...(extra?.bindings ?? {}) })), 'amr multipole', cfg.symmetry, extra?.slots);
       sim.grav = await AmrGravity.create({
         device: d, slotsPerSide: sim.slotsPerSide, flat: cfg.ndim < 3, layers: sim.layers, levels: sim.levels, params: sim.params, bt: sim.bt,
         listAll: sim.listAll, listLeaf: sim.listLeaf, listLevel: sim.listLevel, rg: sim.rg, clock: sim.clock, bh: sim.bh,
         multipole: sim.redMp.result, stateU1: [sim.state[0][0], sim.state[1][0]], gfield: sim.gfield,
-        bins: sim.bins, listAct: sim.listAct, listUpd: sim.listUpd, binArgs: sim.binArgs,
+        bins: sim.bins, listAct: sim.listAct, listUpd: sim.listUpd, binArgs: sim.binArgs, extra,
       });
       if (cfg.ndim === 3 && !flatGravity) {
         // Self-gravity's net force on the gas (encodeSelfForce), free along every axis but a
@@ -922,11 +927,17 @@ export class AmrSim implements Simulation {
         const mirrored = (cfg.symmetry ?? []).reduce((m, s, a) => m | (s ? 1 << a : 0), 0);
         [sim.redSelf, sim.pSelfFix] = await Promise.all([
           Reducer.create(d, [sim.cap * BS, BS, depth], [SUM, SUM, SUM, SUM], 'amr/self_force.wgsl', {}, u1.map((t) => ({ 0: sim.params, 1: t, 4: v(sim.gfield), 30: sim.bt })), 'amr self-gravity net force'),
-          computePipeline(d, assemble('amr/gravity/self_force.wgsl'), 'amr self-gravity net force off the field', { MASK: 7 & ~mirrored }),
+          computePipeline(d, assemble('amr/gravity/self_force.wgsl', sim.particles ? { pself: 'particles/self_force_on.wgsl' } : {}), 'amr self-gravity net force off the field', { MASK: 7 & ~mirrored }),
         ]);
-        sim.gSelfFix = bindGroup(d, sim.pSelfFix, { 0: sim.redSelf.result, 1: sim.grav.fix });
+        sim.gSelfFix = bindGroup(d, sim.pSelfFix, { 0: sim.redSelf.result, 1: sim.grav.fix, ...((sim.particles ? { 2: sim.particles.sums } : {}) as Record<number, GPUBuffer>) });
       }
     };
+    // (Light particles hold the step to their own speeds: particles/clock_on.wgsl.)
+    const pclock: Record<string, string> = particlesOn(cfg) ? { pclock: 'particles/clock_on.wgsl' } : {};
+    // Light particles: their buffers now (their pipelines once the field and potential atlases exist),
+    // and their pull on the point masses (particles/heavy.wgsl).
+    if (particlesOn(cfg) && !cfg.viewOnly) sim.particles = new ParticleSet(sim.particleHost(), initialParticles(cfg, sim.dx0 / (1 << sim.levels)).capacity);
+    const light = sim.particles?.lightPull() ?? { slots: {}, bindings: {} };
     [sim.redDt, sim.pClock, sim.pFlag, sim.redBh, sim.pBhDrift, sim.pBhKick, sim.pBhEval, sim.pMassField, sim.pCensus] = await Promise.all([
       Reducer.create(
         d,
@@ -938,7 +949,7 @@ export class AmrSim implements Simulation {
         'amr timestep',
         [flatGroups(cfg.ndim, NG), sim.cap, 1], // one record per workgroup of the assembly pass
       ),
-      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock', { PER_DX: 1, ...clockPressure(cfg) }),
+      computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock', { PER_DX: 1, ...clockPressure(cfg) }),
       computePipeline(d, assemble('amr/flag.wgsl', flagSlots), 'amr flag'),
       // Point masses, in 2D and 3D: their reduction over the leaf cells and their orbit passes.
       MassSums.create(
@@ -946,16 +957,19 @@ export class AmrSim implements Simulation {
         [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: sim.clock, 30: sim.bt })), 'amr point masses',
       ),
       computePipeline(d, assemble('gravity/bh_drift.wgsl'), 'point mass drift'),
-      computePipeline(d, assemble('gravity/bh_kick.wgsl'), 'point mass kick'),
-      computePipeline(d, assemble('gravity/bh_kick.wgsl'), 'point mass accelerations', { LIVE: 0 }),
+      computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass kick'),
+      computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass accelerations', { LIVE: 0 }),
       // 2D without self-gravity, so no solver: the field atlas holds the point masses alone.
       cfg.ndim < 3 && !flatGravity ? computePipeline(d, assemble('amr/gravity/field.wgsl', FIELD_SLOTS), 'amr point mass field') : undefined,
       spec ? computePipeline(d, assemble('debris/census_amr.wgsl'), 'amr debris census') : undefined,
       (cfg.ndim === 3 || flatGravity) && !cfg.viewOnly ? gravity() : undefined,
     ]);
-    sim.gClock = bindGroup(d, sim.pClock, { 0: sim.params, 1: sim.redDt.result, 2: sim.clock, 3: sim.bh });
-    sim.pClockPreview = await computePipeline(d, assemble('hydro/clock.wgsl'), 'clock preview', { PER_DX: 1, ADVANCE_DRIVE: 0, ...clockPressure(cfg) });
-    sim.gClockPreview = bindGroup(d, sim.pClockPreview, { 0: sim.params, 1: sim.redDt.result, 2: sim.clockPreview, 3: sim.bh });
+    await sim.particles?.build();
+    sim.particles?.setSelfGravity(sim.selfGravity);
+    const prate = (sim.particles ? { 4: sim.particles.head } : {}) as Record<number, GPUBuffer>;
+    sim.gClock = bindGroup(d, sim.pClock, { 0: sim.params, 1: sim.redDt.result, 2: sim.clock, 3: sim.bh, ...prate });
+    sim.pClockPreview = await computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock preview', { PER_DX: 1, ADVANCE_DRIVE: 0, ...clockPressure(cfg) });
+    sim.gClockPreview = bindGroup(d, sim.pClockPreview, { 0: sim.params, 1: sim.redDt.result, 2: sim.clockPreview, 3: sim.bh, ...prate });
     if (cfg.problem.mhd) {
       const side = sim.slotsPerSide * PAD;
       // View only: the display reads the faces at the parity of the state (fieldResources); the rest is one texel.
@@ -998,7 +1012,7 @@ export class AmrSim implements Simulation {
         [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 30: sim.bt })), 'amr binary frame',
       );
     } else sim.frameZeros = frameZeros(d);
-    const kick = { 0: sim.params, 1: sim.clock, 2: sim.redBh.result, 3: sim.bh, 4: sim.redFrame?.result ?? sim.frameZeros! };
+    const kick = { 0: sim.params, 1: sim.clock, 2: sim.redBh.result, 3: sim.bh, 4: sim.redFrame?.result ?? sim.frameZeros!, ...light.bindings };
     sim.gBhKick = bindGroup(d, sim.pBhKick, kick);
     sim.gBhEval = bindGroup(d, sim.pBhEval, kick);
     if ((spherical(cfg) && (isSelfGravity(cfg.gravity) || (cfg.problem.masses?.(cfg.params, cfg.G, cfg.problem.box / cfg.n, cfg.ndim).length ?? 0) > 0)) || (cfg.ndim === 1 && isSelfGravity(cfg.gravity))) await sim.buildMonopole();
@@ -1023,6 +1037,9 @@ export class AmrSim implements Simulation {
     if (this.speciesGroups > 0) return 0;
     // So is the radiation, and all blocks sweep together (amr/radiation.ts).
     if (radiationOn(this.cfg)) return 0;
+    // Light particles step with the whole mesh: their deposit must be in every solve, and
+    // within a cycle the potential is solved block by block (plans/hybrid-particles.md 3.3).
+    if (particlesOn(this.cfg)) return 0;
     const most = isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS;
     if (this.cfg.timeBins === TIME_BINS_AUTO) {
       // Automatic: cycles of up to 16 substeps, wherever per-block timesteps are available. The
@@ -1802,6 +1819,48 @@ export class AmrSim implements Simulation {
     return this.hasMasses || !!this.redFrame;
   }
 
+  /** What the light particles need of this mesh: they read the field atlas and the potential through the leaf index. */
+  private particleHost(): ParticleHost {
+    const c = this.cfg;
+    const lo = domainLo(c);
+    const box = c.problem.box;
+    const hi = lo.map((l, a) => (a === 2 && c.ndim === 2 ? 0 : l + box));
+    const v = (t: GPUTexture) => t.createView();
+    return {
+      device: this.device, params: this.params, clock: this.clock, bh: this.bh, ndim: c.ndim as 2 | 3, lo, hi, dxFinest: this.dx0 / (1 << this.levels),
+      // (Whether self-gravity's field is read is set again once the solver exists: build below.)
+      selfGravity: isSelfGravity(c.gravity) && (c.ndim === 3 || cylindrical(c)),
+      slots: { pgather: 'particles/gather_blocks.wgsl', ppotential: 'particles/potential_blocks.wgsl' },
+      fieldBindings: () => ({ 30: this.bt, 75: v(this.gfield), 78: v(this.grav?.phi ?? this.dummyPhi), 79: v(this.idx) }),
+      // With self-gravity in 3D their mass is deposited into a sum per leaf cell for the source.
+      depositSlots: isSelfGravity(c.gravity) && c.ndim === 3 ? this.cap : undefined,
+    };
+  }
+
+  /** The run's particles have mass (set at reset): they pull on the gas and on one another through the solve. */
+  private massiveParticles = false;
+
+  /**
+   * Whether the warm-started solve relaxes every level together (amr/gravity.ts encodeSolve). It
+   * does unless particles have mass: each level then relaxes against the boundary values its
+   * coarser level had at the start of the cycle, and a body feels its own pull from where it was.
+   * The net force of that drag is taken off the field (encodeSelfForce), which is enough for a
+   * star; but two particles 16 cells apart on a circular orbit each felt their own, and spiralled
+   * in from 0.5 to 0.42 within a period, whatever the number of V-cycles. Level by level, each
+   * against its coarser level's finished solution, they keep the orbit (validation particles-blocks).
+   */
+  private get solveTogether(): boolean {
+    return !this.massiveParticles;
+  }
+
+  /** Light particles: their accelerations from the field just written, and the closing half kick (`live`), in a pass of their own. */
+  private encodeParticleKick(enc: GPUCommandEncoder, live: boolean) {
+    if (!this.particles) return;
+    const pass = beginPass(enc);
+    this.particles.encodeKick(pass, live);
+    pass.end();
+  }
+
   /** Acceleration and half-step potential for every block, into the field atlas. */
   private encodeField(pass: GPUComputePassEncoder) {
     if (this.sphMono) {
@@ -1830,6 +1889,8 @@ export class AmrSim implements Simulation {
   private encodeSolve(pass: GPUComputePassEncoder, parity: number, cycles: number, perturber: 'none' | 'kick' | 'step', cold = false, together = false) {
     if (this.selfGravity) {
       const g = this.grav!;
+      // Light particles: their mass where they now are, for the source.
+      this.particles?.encodeDeposit(pass);
       g.encodeSource(pass, parity, this.nLevel, this.nLeaf);
       if (this.cfg.gravity === 'isolated') this.redMp!.encode(pass, parity);
       g.encodeSolve(pass, this.nLevel, this.nAll, cycles, cold, together);
@@ -1842,6 +1903,8 @@ export class AmrSim implements Simulation {
         pass.setBindGroup(0, this.gBhDrift!);
         pass.dispatchWorkgroups(1);
       }
+      // The light particles' pull on the masses, where both are now.
+      if (this.hasMasses) this.particles?.encodeHeavy(pass);
       this.redBh!.encode(pass, parity, this.nMasses);
       this.redFrame?.encode(pass, parity);
       pass.setPipeline(live ? this.pBhKick! : this.pBhEval!);
@@ -1864,6 +1927,8 @@ export class AmrSim implements Simulation {
     pass = beginPass(enc);
     if (this.selfGravity) this.grav!.encodeForget(pass, this.nAll);
     this.encodeField(pass);
+    // (The clock's dt is zero or the step's: the particles' accelerations are only evaluated.)
+    this.particles?.encodeKick(pass, false);
     pass.end();
   }
 
@@ -1883,6 +1948,8 @@ export class AmrSim implements Simulation {
   private encodeSelfForce(pass: GPUComputePassEncoder, parity: number) {
     if (!this.redSelf || !this.selfGravity || this.cfg.gravity !== 'isolated') return;
     this.redSelf.encode(pass, parity);
+    // (The particles' share of the same field's net force: their sums, taken now.)
+    this.particles?.encodeReduce(pass);
     pass.setPipeline(this.pSelfFix!);
     pass.setBindGroup(0, this.gSelfFix!);
     pass.dispatchWorkgroups(1);
@@ -1892,7 +1959,14 @@ export class AmrSim implements Simulation {
   refreshPotential() {
     // Only isolated boundaries keep self-gravity's net force off the field.
     if (this.grav && this.cfg.gravity !== 'isolated') this.device.queue.writeBuffer(this.grav.fix, 0, new Float32Array(4));
-    if (!this.fieldOn) return;
+    if (!this.fieldOn) {
+      if (this.particles) {
+        const enc = this.device.createCommandEncoder();
+        this.encodeParticleKick(enc, false);
+        this.device.queue.submit([enc.finish()]);
+      }
+      return;
+    }
     const enc = this.device.createCommandEncoder();
     this.encodeFreshPotential(enc, 12, 'kick', false);
     this.device.queue.submit([enc.finish()]);
@@ -2111,6 +2185,15 @@ export class AmrSim implements Simulation {
     if (this.sphMono) d.queue.writeBuffer(this.sphMono.buf, 0, new Float32Array([this.centralGM, isSelfGravity(c.gravity) ? 1 : 0, 0, 0]));
     this.nMasses = this.nOwnMasses = masses.length;
     d.queue.writeBuffer(this.bh, 0, packMasses(masses, frameTrack(c, masses)));
+    // Light particles: the problem's, before the potential is solved and their accelerations taken from it.
+    const dxf = this.dx0 / (1 << this.levels);
+    const parts = initialParticles(c, dxf).data;
+    this.particles?.set(parts);
+    // The deposit's fixed point: the heaviest particle's whole mass in one finest cell.
+    this.particles?.setDepositScale(particleMassMax(parts) / dxf ** c.ndim);
+    this.massiveParticles = particleMassMax(parts) > 0;
+    // (A periodic box subtracts the mean of the gas's density and the particles'.)
+    this.rhoMean += particleMassSum(parts) / c.problem.box ** c.ndim;
     this.debrisBuf?.reset(c.restart?.debris);
     writeDrive(d, c.driving, c.ndim, c.problem.box);
     this.writeParams();
@@ -2126,6 +2209,10 @@ export class AmrSim implements Simulation {
       // the point masses' accelerations are only evaluated.
       const enc = d.createCommandEncoder();
       this.encodeFreshPotential(enc, 12, 'kick', false);
+      d.queue.submit([enc.finish()]);
+    } else if (this.particles) {
+      const enc = d.createCommandEncoder();
+      this.encodeParticleKick(enc, false);
       d.queue.submit([enc.finish()]);
     }
     this.startSettling();
@@ -2868,6 +2955,7 @@ export class AmrSim implements Simulation {
             mp.setPipeline(this.pClock);
             mp.setBindGroup(0, this.gClock);
             mp.dispatchWorkgroups(1);
+            this.particles?.encodeDrift(mp);
           },
         );
         // The species move with the mass fluxes the update recorded (amr/species.wgsl).
@@ -2878,7 +2966,7 @@ export class AmrSim implements Simulation {
           // brings the cells back into this parity, and the faces follow them.
           if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
           const gp = beginPass(enc);
-          this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, true);
+          this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
           this.encodeField(gp);
           this.encodeSelfForce(gp, 1 - p);
           gp.setPipeline(this.pCorrect);
@@ -2889,6 +2977,7 @@ export class AmrSim implements Simulation {
         } else {
           this.cur = 1 - p;
         }
+        this.encodeParticleKick(enc, true);
         this.encodeBurn(enc);
         this.stepsSinceFlag++;
         if (this.flagAfterStep(enc, mayHold)) {
@@ -2916,6 +3005,8 @@ export class AmrSim implements Simulation {
       pass.setPipeline(this.pClock);
       pass.setBindGroup(0, this.gClock);
       pass.dispatchWorkgroups(1);
+      // Light particles: the opening half kick and the drift to the step's end (src/sim.ts).
+      this.particles?.encodeDrift(pass);
       pass.setPipeline(this.pPredict);
       pass.setBindGroup(0, this.gPredict);
       this.flat(pass, this.nLeaf, 1);
@@ -2932,7 +3023,7 @@ export class AmrSim implements Simulation {
         pass.setBindGroup(0, this.assembleGroup(1 - p));
         this.flat(pass, this.nAll, NG);
         if (early) {
-          this.encodeSolve(pass, 1 - p, this.cfg.vcycles, 'none', false, true);
+          this.encodeSolve(pass, 1 - p, this.cfg.vcycles, 'none', false, this.solveTogether);
           this.encodeField(pass);
         }
         this.prs.encode(pass, p, this.nLevel, this.nLeaf, this.cfg.pressureCycles);
@@ -2948,7 +3039,7 @@ export class AmrSim implements Simulation {
         if (this.fieldOn) {
           if (this.selfGravity && !early) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
           const gp = beginPass(enc);
-          if (!early) this.encodeSolve(gp, p, this.cfg.vcycles, 'none', false, true);
+          if (!early) this.encodeSolve(gp, p, this.cfg.vcycles, 'none', false, this.solveTogether);
           if (this.massPasses) {
             this.redBh!.encode(gp, 1 - p, this.nMasses);
             this.redFrame?.encode(gp, 1 - p);
@@ -2967,7 +3058,7 @@ export class AmrSim implements Simulation {
         // masses' sinks) back into this parity.
         if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
         const gp = beginPass(enc);
-        this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, true);
+        this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
         this.encodeField(gp);
         this.encodeSelfForce(gp, 1 - p);
         gp.setPipeline(this.pCorrect);
@@ -2977,6 +3068,8 @@ export class AmrSim implements Simulation {
       } else {
         this.cur = 1 - p;
       }
+      // Light particles: their accelerations in the new field, and the closing half kick.
+      this.encodeParticleKick(enc, true);
       if (this.rad) {
         // The radiation's sweeps on the gas as the step left it, and their commit into the other
         // parity (amr/radiation.ts), as on the uniform grid.
@@ -3811,6 +3904,7 @@ export class AmrSim implements Simulation {
         diag.eInt -= diag.magnetic.eMag;
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
+      if (this.particles && !this.destroyed) diag.particles = (await this.particles.readTotals()) ?? undefined;
       return unfoldDiagnostics(diag, this.cfg.symmetry);
     } finally {
       this.stagingBusy = false;
@@ -4430,6 +4524,7 @@ export class AmrSim implements Simulation {
 
   destroy() {
     this.walls?.destroy();
+    this.particles?.destroy();
     this.mhd?.destroy();
     this.rad?.destroy();
     this.prs?.destroy();

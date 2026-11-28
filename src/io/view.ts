@@ -380,6 +380,7 @@ export function blocksOfUniform(r: AthdfReader): AthdfReader {
       return outArr;
     },
     readSlab: (name, block, z, y, x) => r.readSlab(name, block, z, y, x),
+    readParticles: () => r.readParticles(),
     readFaces(b0, b1) {
       const outArr = new Float32Array((b1 - b0) * per * 3);
       for (const row of rows(b0, b1)) {

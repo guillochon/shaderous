@@ -26,6 +26,7 @@ struct PartParams {
   hi: vec4<f32>,     // its upper corner
   info: vec4<u32>,   // (dimensions 2 or 3, capacity, 1 if self-gravity's field is to be read, 0)
   dxf: vec4<f32>,    // (the finest cell size, 0, 0, 0)
+  dep: vec4<f32>,    // the deposit's fixed point (particles/deposit_uniform.wgsl): (units per unit density, its inverse, the reference density, 0)
 }
 
 @group(0) @binding(70) var<storage, read_write> POS: array<vec4<f32>>;

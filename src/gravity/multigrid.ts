@@ -2,7 +2,7 @@
 // 8-cell-average restriction and trilinear prolongation. One r32float texture per level for
 // each of phi, the right-hand side and the residual.
 import { assemble } from '../gpu/shaders';
-import { bindGroup, computePipeline, tex3d } from '../gpu/device';
+import { bindGroup, computePipeline, tex3d, type Bindable } from '../gpu/device';
 import { Multipoles } from './multipole';
 
 const PRE = 2; // smoothing sweeps before restriction
@@ -66,6 +66,11 @@ export class Multigrid {
     clock: GPUBuffer,
     flat: boolean,
     correction: boolean,
+    /**
+     * More mass in the source than the gas's: the light particles' deposit (particles/rho_uniform.wgsl),
+     * as the <prho> slot and the bindings it declares, for the source and the boundary's multipoles.
+     */
+    extra?: { slots: Record<string, string>; bindings: Record<number, Bindable> },
   ): Promise<Multigrid> {
     // A cube of n, or (docs/numerics.md section 22) a box of three counts, each a power
     // of two; the longest is n, and h = box / n.
@@ -84,9 +89,10 @@ export class Multigrid {
       device,
       dims0,
       'gravity/multipole.wgsl',
-      stateU1.map((t) => ({ 0: params, 1: t.createView() })),
+      stateU1.map((t) => ({ 0: params, 1: t.createView(), ...(extra?.bindings ?? {}) })),
       'multipole',
       symmetry,
+      extra?.slots,
     );
 
     [mg.pSmooth, mg.pResidual, mg.pRestrict, mg.pProlong, mg.pRhs, mg.pBoundary, mg.pAdvance] = await Promise.all([
@@ -94,7 +100,7 @@ export class Multigrid {
       computePipeline(device, assemble('gravity/residual.wgsl'), 'mg residual'),
       computePipeline(device, assemble('gravity/restrict.wgsl'), 'mg restrict'),
       computePipeline(device, assemble('gravity/prolong.wgsl'), 'mg prolong'),
-      computePipeline(device, assemble('gravity/rhs.wgsl'), 'mg rhs'),
+      computePipeline(device, assemble('gravity/rhs.wgsl', extra?.slots), 'mg rhs'),
       computePipeline(device, assemble('gravity/boundary.wgsl'), 'mg isolated boundary'),
       computePipeline(device, assemble('gravity/advance.wgsl'), 'mg advance'),
     ]);
@@ -169,7 +175,7 @@ export class Multigrid {
     mg.rhsGroups = stateU1.map((t, p) =>
       bindGroup(device, mg.pRhs, {
         0: params, 1: t.createView(), 2: mg.levels[0].rhs.createView(), 3: clock,
-        4: stateU1[1 - p].createView(), 5: mg.aux.createView(),
+        4: stateU1[1 - p].createView(), 5: mg.aux.createView(), ...(extra?.bindings ?? {}),
       }),
     );
     return mg;

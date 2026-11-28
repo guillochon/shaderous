@@ -2,7 +2,7 @@
 // accelerated by multigrid within the blocks. See amr/gravity/common.wgsl for the scheme. In 3D,
 // and in 2D for axisymmetric (R, z) runs.
 import { assemble } from '../gpu/shaders';
-import { bindGroup, computePipeline, tex3d } from '../gpu/device';
+import { bindGroup, computePipeline, tex3d, type Bindable } from '../gpu/device';
 import { BS, PAD } from './tree';
 import { gravityCells, gravityCells2d, gravityColor, gravityColor2d, padded2d, padded3d, rows } from './dispatch';
 
@@ -57,6 +57,8 @@ export interface GravityContext {
   listAct: GPUBuffer;
   listUpd: GPUBuffer;
   binArgs: GPUBuffer;
+  /** More mass in the source than the gas's: the light particles' deposit (particles/rho_blocks.wgsl), as the <prhob> slot and its bindings. */
+  extra?: { slots: Record<string, string>; bindings: Record<number, Bindable> };
 }
 
 /** Byte offset in binArgs of the dispatch sizes of kind i (amr/bins_args.wgsl). */
@@ -150,7 +152,7 @@ export class AmrGravity {
       computePipeline(d, assemble('amr/gravity/smooth.wgsl'), 'amr mg smooth'),
       computePipeline(d, assemble('amr/gravity/restrict.wgsl'), 'amr mg residual + restrict'),
       computePipeline(d, assemble('amr/gravity/prolong.wgsl'), 'amr mg prolong'),
-      computePipeline(d, assemble('amr/gravity/rhs.wgsl'), 'amr mg source'),
+      computePipeline(d, assemble('amr/gravity/rhs.wgsl', ctx.extra?.slots), 'amr mg source'),
       computePipeline(d, assemble('amr/gravity/rhs_restrict.wgsl'), 'amr mg source restrict'),
       computePipeline(d, assemble('amr/gravity/ghost.wgsl'), 'amr mg ghost (coarse)', { MODE: 0 }),
       computePipeline(d, assemble('amr/gravity/ghost.wgsl'), 'amr mg ghost (rest)', { MODE: 1 }),
@@ -208,7 +210,7 @@ export class AmrGravity {
 
     const phi0 = v(g.sub[0].phi);
     const rhs0 = v(g.sub[0].rhs);
-    g.gRhs = ctx.stateU1.map((t) => bindGroup(d, g.pRhs, { 0: ctx.params, 1: v(t), 2: rhs0, 5: ctx.clock, 31: ctx.listLeaf }));
+    g.gRhs = ctx.stateU1.map((t) => bindGroup(d, g.pRhs, { 0: ctx.params, 1: v(t), 2: rhs0, 5: ctx.clock, 31: ctx.listLeaf, ...(ctx.extra?.bindings ?? {}) }));
     g.gGhostCoarseAll = bindGroup(d, g.pGhostCoarse, { 0: ctx.params, 2: phi0, 30: ctx.bt, 31: ctx.listAll });
     for (let l = 0; l <= ctx.levels; l++) {
       g.gRhsRestrict.push(bindGroup(d, g.pRhsRestrict, { 0: ctx.params, 2: rhs0, 30: ctx.bt, 31: ctx.listLevel[l] }));
@@ -217,7 +219,7 @@ export class AmrGravity {
     }
     g.gGhostRest = bindGroup(d, g.pGhostRest, { 0: ctx.params, 2: phi0, 30: ctx.bt, 31: ctx.listAll });
     g.gBoundary = bindGroup(d, g.pBoundary, { 0: ctx.params, 2: phi0, 10: ctx.multipole, 30: ctx.bt, 31: ctx.listAll });
-    g.gRhsB = ctx.stateU1.map((t) => bindGroup(d, g.pRhs, { 0: ctx.params, 1: v(t), 2: rhs0, 5: ctx.clock, 31: ctx.listUpd }));
+    g.gRhsB = ctx.stateU1.map((t) => bindGroup(d, g.pRhs, { 0: ctx.params, 1: v(t), 2: rhs0, 5: ctx.clock, 31: ctx.listUpd, ...(ctx.extra?.bindings ?? {}) }));
     g.gRhsRestrictB = bindGroup(d, g.pRhsRestrict, { 0: ctx.params, 2: rhs0, 30: ctx.bt, 31: ctx.listAct });
     g.gGhostCoarseB = bindGroup(d, g.pGhostCoarse, { 0: ctx.params, 2: phi0, 30: ctx.bt, 31: ctx.listAct });
     g.gGhostRestB = bindGroup(d, g.pGhostRest, { 0: ctx.params, 2: phi0, 30: ctx.bt, 31: ctx.listAct });

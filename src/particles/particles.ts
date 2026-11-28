@@ -24,9 +24,11 @@ const PH_NEXT_ID = 7;
 const PH_WORDS = 16;
 /** Workgroups of the reduction's first stage, and its channels (particles/reduce.wgsl). */
 const RED_GROUPS = 256;
-const PART_SUMS = 9;
+const PART_SUMS = 12;
 const OUT_WORDS = PART_SUMS + 8;
-const PU_BYTES = 64;
+const PU_BYTES = 80;
+/** The deposit's fixed point: a density of the reference is this many units (particles/deposit_uniform.wgsl). */
+const DEP_UNITS = 2 ** 31;
 
 /** Particles as the CPU gives or reads them: positions relative to the box center. */
 export interface ParticleData {
@@ -38,6 +40,24 @@ export interface ParticleData {
   mass: Float32Array | number;
   /** PF_* bits, one per particle */
   flags?: Uint32Array;
+}
+
+/** The heaviest particle's mass (0 for none, or tracers alone). */
+export function particleMassMax(d: ParticleData | null): number {
+  if (!d) return 0;
+  if (typeof d.mass === 'number') return d.pos.length > 0 ? d.mass : 0;
+  let m = 0;
+  for (const x of d.mass) m = Math.max(m, x);
+  return m;
+}
+
+/** Their total mass. */
+export function particleMassSum(d: ParticleData | null): number {
+  if (!d) return 0;
+  if (typeof d.mass === 'number') return (d.mass * d.pos.length) / 3;
+  let m = 0;
+  for (const x of d.mass) m += x;
+  return m;
 }
 
 /** Totals of the particles (Diagnostics.particles). */
@@ -74,6 +94,10 @@ export interface ParticleHost {
   /** the <pgather> and <ppotential> slots, and the bindings they declare */
   slots: Slots;
   fieldBindings: () => Record<number, Bindable>;
+  /** The uniform grid's cells: the particles' mass is deposited into a sum per cell for the Poisson source. */
+  depositCells?: number;
+  /** Or the block grid's slots: a sum per leaf cell, BS^3 a slot (particles/deposit_blocks.wgsl). */
+  depositSlots?: number;
 }
 
 export class ParticleSet {
@@ -98,6 +122,18 @@ export class ParticleSet {
   private pEval!: GPUComputePipeline;
   private pPartial!: GPUComputePipeline;
   private pTotal!: GPUComputePipeline;
+  private pHeavy!: GPUComputePipeline;
+  private gHeavy!: GPUBindGroup;
+  /** The particles' pull on each point mass (particles/heavy.wgsl), for the masses' kick. */
+  readonly lp: GPUBuffer;
+  private pClear?: GPUComputePipeline;
+  private pDeposit?: GPUComputePipeline;
+  private gClear?: GPUBindGroup;
+  private gDeposit?: GPUBindGroup;
+  /** The uniform grid's deposit: two words a cell (particles/deposit_uniform.wgsl). */
+  readonly dep?: GPUBuffer;
+  /** The density the deposit's fixed point is scaled to (setDepositScale). */
+  private rhoRef = 1;
   private gDrift!: GPUBindGroup;
   private gKick!: GPUBindGroup;
   private gEval!: GPUBindGroup;
@@ -107,10 +143,11 @@ export class ParticleSet {
   private written = 0;
   private nextId = 0;
 
-  private constructor(
+  constructor(
     private host: ParticleHost,
     capacity: number,
   ) {
+    capacity = Math.max(256, Math.ceil(capacity / 256) * 256);
     const d = host.device;
     this.capacity = capacity;
     const store = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
@@ -123,13 +160,45 @@ export class ParticleSet {
     this.parts = d.createBuffer({ label: 'particle partial sums', size: 4 * RED_GROUPS * PART_SUMS, usage: GPUBufferUsage.STORAGE });
     this.out = d.createBuffer({ label: 'particle sums', size: 4 * OUT_WORDS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     this.staging = d.createBuffer({ label: 'particle readback', size: 4 * OUT_WORDS, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.lp = d.createBuffer({ label: 'particles on the point masses', size: 16 * 32, usage: GPUBufferUsage.STORAGE });
+    const depCells = host.depositCells ?? (host.depositSlots ? host.depositSlots * 4096 : 0);
+    if (depCells) this.dep = d.createBuffer({ label: 'particle deposit', size: 8 * depCells, usage: GPUBufferUsage.STORAGE });
     this.writeParams();
   }
 
+  /** A set made and built: its buffers, then its pipelines and bind groups (which read the grid's field). */
   static async create(host: ParticleHost, capacity: number): Promise<ParticleSet> {
-    const set = new ParticleSet(host, Math.max(256, Math.ceil(capacity / 256) * 256));
+    const set = new ParticleSet(host, capacity);
     await set.build();
     return set;
+  }
+
+  /** The particles' pull on the point masses, for gravity/bh_kick.wgsl: the <plight> slot and its binding. */
+  lightPull(): { slots: Record<string, string>; bindings: Record<number, Bindable> } {
+    return { slots: { plight: 'particles/light_pull_on.wgsl' }, bindings: { 81: this.lp } };
+  }
+
+  /** The particles' pull on the point masses where both are now (before the masses' kick). */
+  encodeHeavy(pass: GPUComputePassEncoder) {
+    pass.setPipeline(this.pHeavy);
+    pass.setBindGroup(0, this.gHeavy);
+    pass.dispatchWorkgroups(32);
+  }
+
+  /** The particles' mass for the Poisson source and the boundary's multipoles: the <prho> slot and its bindings. */
+  densitySource(): { slots: Record<string, string>; bindings: Record<number, Bindable> } | undefined {
+    if (!this.dep) return undefined;
+    if (this.host.depositSlots) return { slots: { prhob: 'particles/rho_blocks.wgsl' }, bindings: { 74: this.pu, 80: this.dep } };
+    return { slots: { prho: 'particles/rho_uniform.wgsl' }, bindings: { 74: this.pu, 80: this.dep } };
+  }
+
+  /**
+   * The density the deposit's fixed point is scaled to: one cell resolves 2^-31 of it and holds 2^32
+   * times it. The heaviest particle's whole mass in one finest cell is the natural choice.
+   */
+  setDepositScale(rhoRef: number) {
+    this.rhoRef = rhoRef > 0 && Number.isFinite(rhoRef) ? rhoRef : 1;
+    this.writeParams();
   }
 
   /** The particles' uniform: the domain, dimensions, capacity and whether to read the field. */
@@ -142,6 +211,7 @@ export class ParticleSet {
     f.set([h.hi[0], h.hi[1], h.hi[2] ?? 0, 0], 4);
     u.set([h.ndim, this.capacity, h.selfGravity ? 1 : 0, 0], 8);
     f.set([h.dxFinest, 0, 0, 0], 12);
+    f.set([DEP_UNITS / this.rhoRef, this.rhoRef / DEP_UNITS, this.rhoRef, 0], 16);
     h.device.queue.writeBuffer(this.pu, 0, b);
   }
 
@@ -151,21 +221,30 @@ export class ParticleSet {
     this.writeParams();
   }
 
-  private async build() {
+  async build() {
     const d = this.host.device;
     const slots = this.host.slots;
-    const [drift, kick, evalP, partial, total] = await Promise.all([
+    const [drift, kick, evalP, partial, total, heavy] = await Promise.all([
       computePipeline(d, assemble('particles/drift.wgsl'), 'particle drift'),
       computePipeline(d, assemble('particles/kick.wgsl', slots), 'particle kick'),
       computePipeline(d, assemble('particles/kick.wgsl', slots), 'particle accelerations', { LIVE: 0 }),
       computePipeline(d, assemble('particles/reduce.wgsl', slots), 'particle sums', undefined, 'partial'),
       computePipeline(d, assemble('particles/reduce.wgsl', slots), 'particle totals', undefined, 'total'),
+      computePipeline(d, assemble('particles/heavy.wgsl'), 'particles on the point masses'),
     ]);
+    this.pHeavy = heavy;
     this.pDrift = drift;
     this.pKick = kick;
     this.pEval = evalP;
     this.pPartial = partial;
     this.pTotal = total;
+    if (this.dep) {
+      const code = assemble(this.host.depositSlots ? 'particles/deposit_blocks.wgsl' : 'particles/deposit_uniform.wgsl');
+      [this.pClear, this.pDeposit] = await Promise.all([
+        computePipeline(d, code, 'particle deposit clear', undefined, 'clear'),
+        computePipeline(d, code, 'particle deposit', undefined, 'deposit'),
+      ]);
+    }
     this.bind();
   }
 
@@ -179,8 +258,25 @@ export class ParticleSet {
     this.gKick = bindGroup(d, this.pKick, { ...base, 20: h.bh, ...field });
     this.gEval = bindGroup(d, this.pEval, { ...base, 20: h.bh, ...field });
     const red = { 0: h.params, 70: this.pos, 71: this.vel, 72: this.acc, 73: this.head, 74: this.pu, 76: this.parts, 77: this.out, ...field };
+    this.gHeavy = bindGroup(d, this.pHeavy, { 0: h.params, 20: h.bh, 70: this.pos, 72: this.acc, 73: this.head, 74: this.pu, 81: this.lp });
     this.gPartial = bindGroup(d, this.pPartial, red);
     this.gTotal = bindGroup(d, this.pTotal, red);
+    if (this.dep) {
+      this.gClear = bindGroup(d, this.pClear!, { 0: h.params, 80: this.dep });
+      this.gDeposit = bindGroup(d, this.pDeposit!, { ...base, 80: this.dep, ...field });
+    }
+  }
+
+  /** The particles' mass into the deposit, as it is now (before the solve that follows the drift). */
+  encodeDeposit(pass: GPUComputePassEncoder) {
+    if (!this.dep) return;
+    const groups = Math.ceil(this.dep.size / 4 / 256);
+    pass.setPipeline(this.pClear!);
+    pass.setBindGroup(0, this.gClear!);
+    pass.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535));
+    pass.setPipeline(this.pDeposit!);
+    pass.setBindGroup(0, this.gDeposit!);
+    pass.dispatchWorkgroupsIndirect(this.args, 0);
   }
 
   /** Opening half kick and drift (after the clock pass has set the step's dt). */
@@ -195,6 +291,11 @@ export class ParticleSet {
     pass.setPipeline(live ? this.pKick : this.pEval);
     pass.setBindGroup(0, live ? this.gKick : this.gEval);
     pass.dispatchWorkgroupsIndirect(this.args, 0);
+  }
+
+  /** The sums the totals come from (count, mass, ..., then the force of self-gravity on the particles at 9-11). */
+  get sums(): GPUBuffer {
+    return this.out;
   }
 
   /** The totals into the sums buffer (readTotals reads it). */
@@ -344,5 +445,7 @@ export class ParticleSet {
 
   destroy() {
     for (const b of [this.pos, this.vel, this.acc, this.head, this.args, this.pu, this.parts, this.out, this.staging]) b.destroy();
+    this.dep?.destroy();
+    this.lp.destroy();
   }
 }

@@ -41,6 +41,8 @@
 // A rotating frame that follows a binary: the gas's sums (gravity/frame_cell.wgsl); a few
 // zeros otherwise.
 @group(0) @binding(4) var<storage, read> FR: array<f32>;
+// The light particles' pull on each mass (particles/light_pull_on.wgsl), or none.
+#include <plight>
 
 // Mirror symmetry (Params.sym): the reduction summed one 2^k-th of the configuration, and the
 // masses lie on the planes. The whole's totals are the grid's unfolded: a scalar times 2^k; a
@@ -180,8 +182,8 @@ fn main() {
   for (var i = 0u; i < n; i++) {
     let b = BH.list[i];
     let o = 1u + 10u * i;
-    var acc = -abar - P.G * red_v(o) / b.pos.w;
-    // Held on its orbit: the frame's acceleration and the other masses' pull, not the gas's.
+    var acc = -abar - P.G * red_v(o) / b.pos.w + light_pull(i);
+    // Held on its orbit: the frame's acceleration and the other masses' pull, not the gas's or the particles'.
     if (mass_on_orbit(b)) { acc = -abar; }
     // A rotating frame's centrifugal force.
     if (P.rot.w != 0.0) { acc += rot_accel(b.pos.xyz); }
