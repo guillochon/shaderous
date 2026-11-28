@@ -226,7 +226,7 @@ export function installSetupSearch(select: HTMLSelectElement, button: HTMLButton
   const pop = document.createElement('div');
   pop.id = 'problem-pop';
   pop.hidden = true;
-  pop.innerHTML = `<input type="search" placeholder="Search setups and variants" aria-label="Search setups" spellcheck="false" autocomplete="off" />
+  pop.innerHTML = `<input type="search" id="setup-search" name="setup-search" placeholder="Search setups and variants" aria-label="Search setups" spellcheck="false" autocomplete="off" />
     <div class="list" role="listbox" tabindex="-1" aria-label="Setups"></div>`;
   document.body.append(pop);
   const input = pop.querySelector('input')!;

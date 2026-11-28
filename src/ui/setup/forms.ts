@@ -168,7 +168,11 @@ function buildField(o: Option, prefix: string, b: Build, inGroup: boolean): Fiel
   const body = makeControl(o, control, path, id, b, put, inGroup);
   const body_ = h('div', { class: 'sf-body' }, ...body.nodes, veil);
   if (body.ownLabel) wrap.append(h('div', { class: 'sf-head' }, body.ownLabel, marks), body_, why);
-  else wrap.append(h('div', { class: 'sf-head' }, h('label', { for: id, text: o.label }), marks), body_, why);
+  else {
+    // A control made of rows (fractions) has no one element to label: its title is plain text then.
+    const labelled = body.nodes.some((n) => n instanceof Element && (n.id === id || n.querySelector(`[id="${id}"]`)));
+    wrap.append(h('div', { class: 'sf-head' }, labelled ? h('label', { for: id, text: o.label }) : h('span', { class: 'sf-title', text: o.label }), marks), body_, why);
+  }
   if (body.below) wrap.append(body.below);
 
   const showOk = (): boolean => {
@@ -569,7 +573,8 @@ function makeControl(o: Option, control: Control, path: string, id: string, b: B
       // Its shapes: a menu at the head of the group, and only the fields of the shape it has.
       let formSelect: HTMLSelectElement | null = null;
       if (forms) {
-        formSelect = h('select', { 'aria-label': `${o.label}: ${forms.label}`, title: forms.tip });
+        const formId = nextId();
+        formSelect = h('select', { id: formId, 'aria-label': `${o.label}: ${forms.label}`, title: forms.tip });
         formSelect.append(...forms.choices.map((c) => h('option', { value: c.value, text: c.label, title: c.tip ?? '' })));
         formSelect.addEventListener('change', () => {
           const to = forms.choices.find((c) => c.value === formSelect!.value);
@@ -583,7 +588,7 @@ function makeControl(o: Option, control: Control, path: string, id: string, b: B
           Object.assign(obj, clone(to.set ?? {}));
           ctx.write(path, obj);
         });
-        sub.append(h('div', { class: 'sf' }, h('div', { class: 'sf-head' }, h('label', { text: forms.label })), h('div', { class: 'sf-body' }, formSelect)));
+        sub.append(h('div', { class: 'sf' }, h('div', { class: 'sf-head' }, h('label', { for: formSelect.id, text: forms.label })), h('div', { class: 'sf-body' }, formSelect)));
       }
       const fields = control.fields.map((f) => ({ option: f, field: buildField(f, `${path}.`, b, true) }));
       sub.append(...fields.map((f) => f.field.el));
