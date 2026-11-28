@@ -26,6 +26,8 @@ override MHD: bool = false;
 #include "gravity/bh.wgsl"
 #include "gravity/ext.wgsl"
 #include "gravity/sink.wgsl"
+// Sink particles (particles/sinks_on.wgsl), or none.
+#include <psink>
 
 @compute @workgroup_size(8, 8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -62,6 +64,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (P.bh.z != 0.0) {
     // The point masses' sinks take their gas before the kick, from the state the reduction saw.
     let left = apply_sinks(u1, u2 - vec4<f32>(emag, 0.0, 0.0, 0.0), blk_pos(inv.slot, inv.l), g_dt);
+    u1 = left.u1;
+    u2 = left.u2 + vec4<f32>(emag, 0.0, 0.0, 0.0);
+  }
+  {
+    // Sink particles take theirs, and new ones are made (particles/sinks_on.wgsl; none without).
+    let left = light_sinks(u1, u2 - vec4<f32>(emag, 0.0, 0.0, 0.0), c, inv.slot, inv.l, blk_pos(inv.slot, inv.l), blk_dx(inv.slot), g_dt);
     u1 = left.u1;
     u2 = left.u2 + vec4<f32>(emag, 0.0, 0.0, 0.0);
   }

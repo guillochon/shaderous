@@ -41,7 +41,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, initialParticles, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -1143,7 +1143,8 @@ export class AmrSim implements Simulation {
       hydro ? computePipeline(d, assemble('amr/update.wgsl', slots), 'amr update', this.tileConstants()) : null,
       computePipeline(d, assemble('amr/regrid.wgsl', slots), 'amr regrid'),
       // With a field the correction keeps its energy out of what it rebuilds (MHD).
-      computePipeline(d, assemble('amr/correct.wgsl', slots), 'amr gravity correct', { MHD: this.cfg.problem.mhd ? 1 : 0 }),
+      // (Sinks take their gas in it: particles/sinks_on.wgsl.)
+      computePipeline(d, assemble('amr/correct.wgsl', { ...slots, ...(this.particles?.sinkPass()?.slots ?? {}) }), 'amr gravity correct', { MHD: this.cfg.problem.mhd ? 1 : 0 }),
       computePipeline(d, assemble('amr/brush.wgsl', slots), 'amr brush'),
       // On an adaptive mesh without per-block timesteps, the update again for the leaves with no
       // refined neighbor: without the matching at refinement boundaries (see pUpdatePlain).
@@ -1282,7 +1283,7 @@ export class AmrSim implements Simulation {
         bindGroup(d, this.pCorrect, {
           0: this.params, 1: this.clock, 2: v(this.state[o][0]), 3: v(this.state[o][1]), 4: v(this.gfield),
           5: v(this.state[p][0]), 6: v(this.state[p][1]), 7: this.bh, 30: this.bt, 31: list, ...bin, ...this.compIn,
-          8: v(this.mhd?.faces[o] ?? this.noFaces()),
+          8: v(this.mhd?.faces[o] ?? this.noFaces()), ...(this.particles?.sinkPass()?.bindings ?? {}),
         });
       if (K > 0) {
         this.gAssembleB.push(assembly(p, this.listAct));
@@ -1834,6 +1835,8 @@ export class AmrSim implements Simulation {
       fieldBindings: () => ({ 30: this.bt, 75: v(this.gfield), 78: v(this.grav?.phi ?? this.dummyPhi), 79: v(this.idx) }),
       // With self-gravity in 3D their mass is deposited into a sum per leaf cell for the source.
       depositSlots: isSelfGravity(c.gravity) && c.ndim === 3 ? this.cap : undefined,
+      sinks: sinkHost(c, this.dx0 / (1 << this.levels), this.cap * BS * BS * BS, true),
+      G: c.problem.G,
     };
   }
 
@@ -2190,8 +2193,9 @@ export class AmrSim implements Simulation {
     const parts = initialParticles(c, dxf).data;
     this.particles?.set(parts);
     // The deposit's fixed point: the heaviest particle's whole mass in one finest cell.
-    this.particles?.setDepositScale(particleMassMax(parts) / dxf ** c.ndim);
-    this.massiveParticles = particleMassMax(parts) > 0;
+    // (With sinks and no particle of mass yet, the sinks' threshold: a sink starts with about that in a cell.)
+    this.particles?.setDepositScale(particleMassMax(parts) / dxf ** c.ndim || (sinkThreshold(c, dxf) ?? 1));
+    this.massiveParticles = particleMassMax(parts) > 0 || !!c.problem.sinks;
     // (A periodic box subtracts the mean of the gas's density and the particles'.)
     this.rhoMean += particleMassSum(parts) / c.problem.box ** c.ndim;
     this.debrisBuf?.reset(c.restart?.debris);
@@ -2969,9 +2973,11 @@ export class AmrSim implements Simulation {
           this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
           this.encodeField(gp);
           this.encodeSelfForce(gp, 1 - p);
+          this.particles?.encodeClaim(gp);
           gp.setPipeline(this.pCorrect);
           gp.setBindGroup(0, this.gCorrect[p]);
           this.interior(gp, this.nLeaf);
+          this.particles?.encodeFinalize(gp);
           this.mhd.encodeCommitFaces(gp, p);
           gp.end();
         } else {
@@ -3061,9 +3067,12 @@ export class AmrSim implements Simulation {
         this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
         this.encodeField(gp);
         this.encodeSelfForce(gp, 1 - p);
+        // Sinks claim the cells they take gas from, take it in the second kick, and are given it after.
+        this.particles?.encodeClaim(gp);
         gp.setPipeline(this.pCorrect);
         gp.setBindGroup(0, this.gCorrect[p]);
         this.interior(gp, this.nLeaf);
+        this.particles?.encodeFinalize(gp);
         gp.end();
       } else {
         this.cur = 1 - p;
@@ -3193,6 +3202,8 @@ export class AmrSim implements Simulation {
     fp.setPipeline(this.pFlag);
     fp.setBindGroup(0, this.gFlag);
     this.interior(fp, this.nLeaf);
+    // (Sinks keep their neighborhood at the finest level.)
+    this.particles?.encodeSinkFlags(fp, this.flags);
     fp.end();
     enc.copyBufferToBuffer(this.flags, 0, this.flagStaging, 0, this.cap * 4);
     this.specCheck = null;
@@ -3490,6 +3501,7 @@ export class AmrSim implements Simulation {
     pass.setPipeline(this.pFlag);
     pass.setBindGroup(0, this.gFlag);
     this.interior(pass, this.nLeaf);
+    this.particles?.encodeSinkFlags(pass, this.flags);
     pass.end();
     enc.copyBufferToBuffer(this.flags, 0, this.flagStaging, 0, this.cap * 4);
     this.device.queue.submit([enc.finish()]);

@@ -1,0 +1,98 @@
+// Sink particles (plans/hybrid-particles.md 3.7 and 3.8): light particles flagged PF_SINK that are
+// made where gas collapses past what the finest level resolves, and keep taking the gas around
+// them. What the sink passes share is one buffer of words, SB, so that the second kick, which takes
+// the gas, binds no more than it (the head and SB) of the eight storage buffers WebGPU allows a
+// pass by default (the block grid's kick binds four of its own). In order:
+//   the sink list, SP.c.x words: the particle index of each sink, in the order they were made
+//          (HEAD[PH_SINKS] of them)
+//   the sums, SACC_WORDS words a sink: what each sink takes in a step, before its particle is given
+//          it: 64-bit fixed-point sums (low, high) of the mass and of each momentum component's
+//          positive and negative parts (particles/sink_finalize.wgsl)
+//   the sinks as the kick sees them, INFO_WORDS words a sink (f32 bits): position, mass, velocity,
+//          and 1 for a sink made this step whose particle is still to be made, else 0. Written by
+//          the claim pass for every sink, and by the kick for a sink it makes.
+//   the claims, one word a cell: the nearest sink within its accretion radius (particles/sink_claim.wgsl),
+//          as (distance in 2^-20 of the accretion radius << 12) | sink; SINK_NONE for none. The kick
+//          resets each cell's word as it reads it.
+// Requires P and HEAD (particles/common.wgsl, or particles/sinks_head.wgsl in the kick).
+
+const PH_COUNT_S = 3u;
+const PH_NEXT_ID_S = 7u;
+const PH_SINKS = 8u;
+const SINK_NONE = 0xffffffffu;
+const SINK_MAX = 4096u;        // 12 bits of the claim word
+const SACC_WORDS = 16u;
+const INFO_WORDS = 8u;
+
+struct SinkParams {
+  a: vec4<f32>,   // (threshold density, accretion radius, G, finest cell size)
+  b: vec4<f32>,   // (fixed-point units per unit mass, per unit momentum, 1 to make sinks, dimensions)
+  c: vec4<u32>,   // (most sinks, particle capacity, 0, 0)
+}
+
+@group(0) @binding(82) var<storage, read_write> SB: array<atomic<u32>>;
+@group(0) @binding(85) var<uniform> SP: SinkParams;
+
+// Where the sums, the sinks' copies and the claims start among SB's words.
+fn sacc_base() -> u32 {
+  return SP.c.x;
+}
+fn info_base() -> u32 {
+  return SP.c.x * (1u + SACC_WORDS);
+}
+fn claim_base() -> u32 {
+  return SP.c.x * (1u + SACC_WORDS + INFO_WORDS);
+}
+fn sink_index(s: u32) -> u32 {
+  return atomicLoad(&SB[s]);
+}
+fn claim_word(key: u32) -> u32 {
+  return claim_base() + key;
+}
+
+fn sink_count() -> u32 {
+  return min(atomicLoad(&HEAD[PH_SINKS]), SP.c.x);
+}
+
+// A sink's copy: position and mass, velocity and state.
+fn info_set(s: u32, pm: vec4<f32>, vs: vec4<f32>) {
+  let o = info_base() + s * INFO_WORDS;
+  for (var k = 0u; k < 4u; k++) {
+    atomicStore(&SB[o + k], bitcast<u32>(pm[k]));
+    atomicStore(&SB[o + 4u + k], bitcast<u32>(vs[k]));
+  }
+}
+fn info_pm(s: u32) -> vec4<f32> {
+  let o = info_base() + s * INFO_WORDS;
+  return vec4<f32>(bitcast<f32>(atomicLoad(&SB[o])), bitcast<f32>(atomicLoad(&SB[o + 1u])), bitcast<f32>(atomicLoad(&SB[o + 2u])), bitcast<f32>(atomicLoad(&SB[o + 3u])));
+}
+fn info_vs(s: u32) -> vec4<f32> {
+  let o = info_base() + s * INFO_WORDS + 4u;
+  return vec4<f32>(bitcast<f32>(atomicLoad(&SB[o])), bitcast<f32>(atomicLoad(&SB[o + 1u])), bitcast<f32>(atomicLoad(&SB[o + 2u])), bitcast<f32>(atomicLoad(&SB[o + 3u])));
+}
+
+// Add v (fixed-point units, at least 0) to the pair of words at w, carrying from the low into the high.
+fn sacc_add(w: u32, v: f32) {
+  if (!(v > 0.0)) { return; }
+  let hi = floor(v / 4294967296.0);
+  let lo = u32(min(v - hi * 4294967296.0, 4294967295.0));
+  let old = atomicAdd(&SB[sacc_base() + w], lo);
+  var carry = u32(hi);
+  if (old > 0xffffffffu - lo) { carry += 1u; }
+  if (carry != 0u) { atomicAdd(&SB[sacc_base() + w + 1u], carry); }
+}
+
+// What a sink takes from a cell: mass dm with momentum dp.
+fn sink_give(s: u32, dm: f32, dp: vec3<f32>) {
+  let o = s * SACC_WORDS;
+  sacc_add(o, dm * SP.b.x);
+  for (var a = 0u; a < 3u; a++) {
+    let q = dp[a] * SP.b.y;
+    if (q > 0.0) { sacc_add(o + 2u + 4u * a, q); } else { sacc_add(o + 4u + 4u * a, -q); }
+  }
+}
+
+// A pair of words read back as a float.
+fn sacc_read(w: u32) -> f32 {
+  return f32(atomicLoad(&SB[sacc_base() + w + 1u])) * 4294967296.0 + f32(atomicLoad(&SB[sacc_base() + w]));
+}

@@ -24,7 +24,11 @@ const PH_NEXT_ID = 7;
 const PH_WORDS = 16;
 /** Workgroups of the reduction's first stage, and its channels (particles/reduce.wgsl). */
 const RED_GROUPS = 256;
-const PART_SUMS = 12;
+const PART_SUMS = 14;
+/** Words of each sink's sums (particles/sinks_common.wgsl SACC_WORDS). */
+const SACC_WORDS = 16;
+/** Words of each sink's copy for the second kick (particles/sinks_common.wgsl INFO_WORDS). */
+const INFO_WORDS = 8;
 const OUT_WORDS = PART_SUMS + 8;
 const PU_BYTES = 80;
 /** The deposit's fixed point: a density of the reference is this many units (particles/deposit_uniform.wgsl). */
@@ -74,6 +78,25 @@ export interface ParticleTotals {
   /** particles that have left the box, and their mass */
   lost: number;
   lostMass: number;
+  /** sinks (made from the gas, which they keep taking), and their mass */
+  sinks: number;
+  sinkMass: number;
+}
+
+/** Sinks made from the gas (particles/sinks_on.wgsl): what a grid gives them. */
+export interface SinkHost {
+  /** the density above which gas makes a sink or is taken by one */
+  threshold: number;
+  /** how far from a sink it takes gas */
+  radius: number;
+  /** most sinks (at most 4096) */
+  max: number;
+  /** cells (uniform) or leaf cells (BS^3 a slot), one claim word each */
+  cells: number;
+  /** the block grid's (the leaf index finds a point's cell) */
+  blocks: boolean;
+  /** whether new sinks are made (else only those there are accrete) */
+  make: boolean;
 }
 
 /** What a grid hands the particles: its shared buffers and where to read self-gravity's field. */
@@ -98,6 +121,10 @@ export interface ParticleHost {
   depositCells?: number;
   /** Or the block grid's slots: a sum per leaf cell, BS^3 a slot (particles/deposit_blocks.wgsl). */
   depositSlots?: number;
+  /** Sinks made from the gas, if the run has them. */
+  sinks?: SinkHost;
+  /** G, for the sinks' bound test */
+  G?: number;
 }
 
 export class ParticleSet {
@@ -126,6 +153,20 @@ export class ParticleSet {
   private gHeavy!: GPUBindGroup;
   /** The particles' pull on each point mass (particles/heavy.wgsl), for the masses' kick. */
   readonly lp: GPUBuffer;
+  /** Sinks (particles/sinks_common.wgsl): the sink list, their sums and the claim words in one buffer, and their uniform. */
+  readonly sinkBuf?: GPUBuffer;
+  private sp?: GPUBuffer;
+  private pFill?: GPUComputePipeline;
+  private pClaim?: GPUComputePipeline;
+  private pFinalize?: GPUComputePipeline;
+  private pArgs?: GPUComputePipeline;
+  private gArgs?: GPUBindGroup;
+  private pSinkFlag?: GPUComputePipeline;
+  private gFill?: GPUBindGroup;
+  private gClaim?: GPUBindGroup;
+  private gFinalize?: GPUBindGroup;
+  private gSinkFlag?: GPUBindGroup;
+  private sinkFlags?: GPUBuffer;
   private pClear?: GPUComputePipeline;
   private pDeposit?: GPUComputePipeline;
   private gClear?: GPUBindGroup;
@@ -161,6 +202,12 @@ export class ParticleSet {
     this.out = d.createBuffer({ label: 'particle sums', size: 4 * OUT_WORDS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     this.staging = d.createBuffer({ label: 'particle readback', size: 4 * OUT_WORDS, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.lp = d.createBuffer({ label: 'particles on the point masses', size: 16 * 32, usage: GPUBufferUsage.STORAGE });
+    if (host.sinks) {
+      const k = host.sinks;
+      this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + Math.max(1, k.cells)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      this.sp = d.createBuffer({ label: 'sink params', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      this.writeSinkParams();
+    }
     const depCells = host.depositCells ?? (host.depositSlots ? host.depositSlots * 4096 : 0);
     if (depCells) this.dep = d.createBuffer({ label: 'particle deposit', size: 8 * depCells, usage: GPUBufferUsage.STORAGE });
     this.writeParams();
@@ -171,6 +218,70 @@ export class ParticleSet {
     const set = new ParticleSet(host, capacity);
     await set.build();
     return set;
+  }
+
+  /**
+   * The sinks' uniform. Fixed point: the mass above the threshold in one finest cell is 2^31 units,
+   * and a momentum of that mass at a hundred times the sound speed the threshold is the Jeans
+   * density of (at four cells) is 2^31 units of momentum.
+   */
+  private writeSinkParams() {
+    const k = this.host.sinks!;
+    const h = this.host.dxFinest;
+    const G = this.host.G ?? 1;
+    const mRef = k.threshold * h ** this.host.ndim;
+    const cs = Math.sqrt((16 * G * h * h * k.threshold) / Math.PI);
+    const b = new ArrayBuffer(48);
+    const f = new Float32Array(b);
+    const u = new Uint32Array(b);
+    f.set([k.threshold, k.radius, G, h], 0);
+    f.set([2 ** 31 / mRef, 2 ** 31 / (mRef * Math.max(100 * cs, 1e-30)), k.make ? 1 : 0, this.host.ndim], 4);
+    u.set([Math.min(k.max, 4096), this.capacity, 0, 0], 8);
+    this.host.device.queue.writeBuffer(this.sp!, 0, b);
+  }
+
+  /** The second kick's slots and bindings for the sinks (particles/sinks_on.wgsl), if the run has them. */
+  sinkPass(): { slots: Record<string, string>; bindings: Record<number, Bindable> } | undefined {
+    if (!this.host.sinks) return undefined;
+    const blocks = this.host.sinks.blocks;
+    return {
+      slots: { psink: 'particles/sinks_on.wgsl', psinkgrid: blocks ? 'particles/sinkgrid_blocks.wgsl' : 'particles/sinkgrid_uniform.wgsl' },
+      bindings: {
+        73: this.head,
+        82: this.sinkBuf!, 85: this.sp!,
+      },
+    };
+  }
+
+  /** Each cell within a sink's radius claimed for the nearest sink (before the second kick). */
+  encodeClaim(pass: GPUComputePassEncoder) {
+    if (!this.pClaim) return;
+    pass.setPipeline(this.pClaim);
+    pass.setBindGroup(0, this.gClaim!);
+    pass.dispatchWorkgroups(Math.min(this.host.sinks!.max, 4096));
+  }
+
+  /** The sinks given what they took, and the dispatch for the slots now in use (after the second kick). */
+  encodeFinalize(pass: GPUComputePassEncoder) {
+    if (!this.pFinalize) return;
+    pass.setPipeline(this.pFinalize);
+    pass.setBindGroup(0, this.gFinalize!);
+    pass.dispatchWorkgroups(Math.ceil(Math.min(this.host.sinks!.max, 4096) / 64));
+    pass.setPipeline(this.pArgs!);
+    pass.setBindGroup(0, this.gArgs!);
+    pass.dispatchWorkgroups(1);
+  }
+
+  /** On the block grid: the leaves near each sink flagged for the finest level (after the flag pass). */
+  encodeSinkFlags(pass: GPUComputePassEncoder, flags: GPUBuffer) {
+    if (!this.pSinkFlag) return;
+    if (this.sinkFlags !== flags) {
+      this.sinkFlags = flags;
+      this.gSinkFlag = bindGroup(this.host.device, this.pSinkFlag, { 0: this.host.params, 70: this.pos, 72: this.acc, 73: this.head, 74: this.pu, 82: this.sinkBuf!, 85: this.sp!, 87: flags, ...this.host.fieldBindings() });
+    }
+    pass.setPipeline(this.pSinkFlag);
+    pass.setBindGroup(0, this.gSinkFlag!);
+    pass.dispatchWorkgroups(Math.ceil(Math.min(this.host.sinks!.max, 4096) / 64));
   }
 
   /** The particles' pull on the point masses, for gravity/bh_kick.wgsl: the <plight> slot and its binding. */
@@ -238,6 +349,17 @@ export class ParticleSet {
     this.pEval = evalP;
     this.pPartial = partial;
     this.pTotal = total;
+    if (this.host.sinks) {
+      const grid = { psinkgrid: this.host.sinks.blocks ? 'particles/sinkgrid_blocks.wgsl' : 'particles/sinkgrid_uniform.wgsl' };
+      const claim = assemble('particles/sink_claim.wgsl', grid);
+      [this.pFill, this.pClaim, this.pFinalize, this.pArgs, this.pSinkFlag] = await Promise.all([
+        computePipeline(d, claim, 'sink claims cleared', undefined, 'fill'),
+        computePipeline(d, claim, 'sink claims'),
+        computePipeline(d, assemble('particles/sink_finalize.wgsl'), 'sinks given what they took'),
+        computePipeline(d, assemble('particles/sink_finalize.wgsl'), 'particle dispatch after sinks', undefined, 'args'),
+        this.host.sinks.blocks ? computePipeline(d, assemble('particles/sink_flag.wgsl'), 'sinks refined') : Promise.resolve(undefined),
+      ]);
+    }
     if (this.dep) {
       const code = assemble(this.host.depositSlots ? 'particles/deposit_blocks.wgsl' : 'particles/deposit_uniform.wgsl');
       [this.pClear, this.pDeposit] = await Promise.all([
@@ -261,6 +383,14 @@ export class ParticleSet {
     this.gHeavy = bindGroup(d, this.pHeavy, { 0: h.params, 20: h.bh, 70: this.pos, 72: this.acc, 73: this.head, 74: this.pu, 81: this.lp });
     this.gPartial = bindGroup(d, this.pPartial, red);
     this.gTotal = bindGroup(d, this.pTotal, red);
+    if (this.host.sinks) {
+      const sinks = { 82: this.sinkBuf!, 85: this.sp! };
+      this.gFill = bindGroup(d, this.pFill!, sinks);
+      this.gClaim = bindGroup(d, this.pClaim!, { ...base, ...sinks, ...field });
+      this.gFinalize = bindGroup(d, this.pFinalize!, { ...base, ...sinks });
+      this.gArgs = bindGroup(d, this.pArgs!, { ...base, 86: this.args });
+      this.sinkFlags = undefined;
+    }
     if (this.dep) {
       this.gClear = bindGroup(d, this.pClear!, { 0: h.params, 80: this.dep });
       this.gDeposit = bindGroup(d, this.pDeposit!, { ...base, 80: this.dep, ...field });
@@ -314,6 +444,32 @@ export class ParticleSet {
     this.nextId = 0;
     this.writeHead(0);
     if (data) this.add(data);
+    if (this.host.sinks) this.resetSinks(data);
+  }
+
+  /**
+   * No claims and no sums; the sink list from the particles flagged PF_SINK (a restart's), and
+   * the head's count of them. Needs the pipelines built (it clears the claims on the GPU).
+   */
+  private resetSinks(data: ParticleData | null) {
+    const d = this.host.device;
+    const max = this.host.sinks!.max;
+    const head = new Uint32Array(max * (1 + SACC_WORDS + INFO_WORDS));
+    let k = 0;
+    if (data?.flags) data.flags.forEach((f, i) => { if (f & PF_SINK && k < max) head[k++] = i; });
+    const list = head.subarray(0, k);
+    d.queue.writeBuffer(this.sinkBuf!, 0, head);
+    d.queue.writeBuffer(this.head, 4 * 8, new Uint32Array([list.length]));
+    if (this.pFill) {
+      const enc = d.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      const groups = Math.ceil(this.host.sinks!.cells / 256);
+      pass.setPipeline(this.pFill);
+      pass.setBindGroup(0, this.gFill!);
+      pass.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535));
+      pass.end();
+      d.queue.submit([enc.finish()]);
+    }
   }
 
   /** Add particles after those the CPU last wrote; returns the first new slot, or -1 if they do not fit. */
@@ -397,6 +553,8 @@ export class ParticleSet {
         lost: Math.round(a[6]),
         lostMass: a[7],
         eGrav: a[8],
+        sinks: Math.round(a[12]),
+        sinkMass: a[13],
       };
     } finally {
       this.stagingBusy = false;
@@ -447,5 +605,6 @@ export class ParticleSet {
     for (const b of [this.pos, this.vel, this.acc, this.head, this.args, this.pu, this.parts, this.out, this.staging]) b.destroy();
     this.dep?.destroy();
     this.lp.destroy();
+    for (const b of [this.sinkBuf, this.sp]) b?.destroy();
   }
 }

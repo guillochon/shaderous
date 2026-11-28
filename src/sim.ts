@@ -38,7 +38,7 @@ import { codeLightSpeed, defaultOpacityParams, OPACITY_MODULES, packOpacity, phy
 import { packRadiation, radiationOn, radiationUnsupported, syncRadiationEos, type RadiationKind, type RadSolver } from './radiation/radiation';
 import { COMPOSITIONS } from './units/composition';
 import { RadPasses, type RadDiagnostics } from './radiation/passes';
-import { ParticleSet, DEFAULT_PARTICLE_CAPACITY, particleMassMax, particleMassSum, type ParticleData, type ParticleHost, type ParticleTotals } from './particles/particles';
+import { ParticleSet, DEFAULT_PARTICLE_CAPACITY, particleMassMax, particleMassSum, type ParticleData, type ParticleHost, type ParticleTotals, type SinkHost } from './particles/particles';
 import { diffusionFlux, splitPressure } from './radiation/init';
 
 import type { LimiterKind, RiemannKind } from './problems/types';
@@ -840,9 +840,31 @@ export function cylindricalUnsupported(c: SimConfig): string | null {
  * Why a run cannot go as configured, or null: what either simulator refuses before it builds
  * anything (src/ui/api.ts check() and the Setup dialog ask the same, so a setup they pass loads).
  */
-/** The run has light particles (particles/particles.ts). */
+/** The run has light particles (particles/particles.ts): its problem's, or sinks made from the gas. */
 export function particlesOn(c: SimConfig): boolean {
-  return !!c.problem.particles;
+  return !!c.problem.particles || !!c.problem.sinks;
+}
+
+/**
+ * The density above which gas makes a sink or is taken by one (Problem.sinks): the setup's, or the
+ * one at which the Jeans length, sqrt(pi cs^2 / (G rho)), is four finest cells (Truelove et al.
+ * 1997's condition), for an isothermal gas (barotropic with gamma 1, whose cs^2 is K). Null where
+ * neither can be had.
+ */
+export function sinkThreshold(c: SimConfig, dxf: number): number | null {
+  const s = c.problem.sinks;
+  if (!s) return null;
+  if (s.density !== undefined) return s.density;
+  if (c.eos === 'barotropic' && (c.eosParams.gamma ?? 1) === 1 && c.eosParams.K > 0 && c.problem.G > 0) return (Math.PI * c.eosParams.K) / (16 * c.problem.G * dxf * dxf);
+  return null;
+}
+
+/** What the sinks need of a grid of finest cell dxf: null without sinks. */
+export function sinkHost(c: SimConfig, dxf: number, cells: number, blocks: boolean): SinkHost | undefined {
+  const thr = sinkThreshold(c, dxf);
+  if (thr === null) return undefined;
+  const s = c.problem.sinks!;
+  return { threshold: thr, radius: (s.radiusCells ?? 2.5) * dxf, max: Math.min(4096, s.max ?? 4096), cells, blocks, make: true };
 }
 
 /** Light particles live on a Cartesian grid in two or three dimensions, without mirrors or a moving frame of coordinates. */
@@ -853,6 +875,11 @@ export function particlesUnsupported(c: SimConfig): string | null {
   if (c.symmetry?.some((s) => s)) return 'not with mirror symmetry';
   if (cosmologyOf(c)) return 'not with comoving coordinates';
   if (c.problem.shear) return 'not in a shearing box';
+  if (c.problem.sinks) {
+    if (!isSelfGravity(c.gravity) || c.ndim !== 3) return 'sinks need self-gravity, in 3D';
+    if (implicitPressure(c)) return 'sinks: not with implicit pressure';
+    if (c.problem.sinks.density === undefined && sinkThreshold(c, c.problem.box / c.n) === null) return 'sinks need a threshold density, unless the gas is isothermal (barotropic, gamma 1)';
+  }
   return null;
 }
 
@@ -2470,6 +2497,8 @@ export class Sim implements Simulation {
       slots: { pgather: 'particles/gather_uniform.wgsl', ppotential: 'particles/potential_uniform.wgsl' },
       fieldBindings: () => ({ 75: v(this.gfield), 78: v(this.mg.phi) }),
       depositCells: this.selfGravity && c.ndim === 3 ? this.nx * this.ny * this.nz : undefined,
+      sinks: sinkHost(c, this.dx, this.nx * this.ny * this.nz, false),
+      G: c.problem.G,
     };
   }
 
@@ -2617,7 +2646,8 @@ export class Sim implements Simulation {
       hydro ? RegionPass.create(d, assemble('hydro/predict.wgsl', slots), 'predict', dims) : null,
       hydro ? RegionPass.create(d, assemble('hydro/update.wgsl', slots), 'update', dims, {}, true) : null,
       // With a field the correction keeps its energy out of what it rebuilds (MHD).
-      computePipeline(d, assemble('gravity/correct.wgsl', slots), 'gravity correct', { MHD: mhdOn(c) ? 1 : 0 }),
+      // (Sinks take their gas in it: particles/sinks_on.wgsl.)
+      computePipeline(d, assemble('gravity/correct.wgsl', { ...slots, ...(this.particles?.sinkPass()?.slots ?? {}) }), 'gravity correct', { MHD: mhdOn(c) ? 1 : 0 }),
       computePipeline(d, assemble('edit/brush.wgsl', slots), 'brush'),
     ]);
     if (radiationOn(c)) {
@@ -2753,7 +2783,7 @@ export class Sim implements Simulation {
       return bindGroup(d, this.pCorrect, {
         0: this.params, 1: this.clock, 2: v(this.state[o][0]), 3: v(this.state[o][1]), 4: v(this.gfield),
         5: v(this.state[p][0]), 6: v(this.state[p][1]), 7: this.bh, 8: v(this.mhd?.faces[o] ?? this.noFaces()), ...k,
-        43: v(this.mg.aux), 44: v(this.mg.phiOld),
+        43: v(this.mg.aux), 44: v(this.mg.phiOld), ...(this.particles?.sinkPass()?.bindings ?? {}),
       });
     });
   }
@@ -2807,8 +2837,9 @@ export class Sim implements Simulation {
     this.particles?.set(parts);
     // The deposit's fixed point: the heaviest particle's whole mass in one cell.
     const vol = this.dx ** c.ndim;
-    this.particles?.setDepositScale(particleMassMax(parts) / vol);
-    this.massiveParticles = particleMassMax(parts) > 0;
+    // (With sinks and no particle of mass yet, the sinks' threshold: a sink starts with about that in a cell.)
+    this.particles?.setDepositScale(particleMassMax(parts) / vol || (sinkThreshold(c, this.dx) ?? 1));
+    this.massiveParticles = particleMassMax(parts) > 0 || !!c.problem.sinks;
     this.debrisBuf?.reset(c.restart?.debris);
     const u1 = new Float32Array(cells * 4);
     const u2 = new Float32Array(cells * 4);
@@ -3404,10 +3435,13 @@ export class Sim implements Simulation {
       if (this.prs) {
         // (The state is back in parity p: the pressure passes ran before the potential's solve, above.)
       } else if (anyGravity) {
-        // Second half kick, with the acceleration of the updated state.
+        // Second half kick, with the acceleration of the updated state; sinks claim the cells
+        // they take gas from first, and are given it after (particles/sink_claim.wgsl).
+        this.particles?.encodeClaim(pass);
         pass.setPipeline(this.pCorrect);
         pass.setBindGroup(0, this.gCorrect[p]);
         this.dispatch(pass);
+        this.particles?.encodeFinalize(pass);
         if (this.mhd) {
           // The state is back in parity p; its faces follow it.
           pass.end();

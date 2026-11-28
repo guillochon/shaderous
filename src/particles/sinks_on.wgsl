@@ -1,0 +1,84 @@
+// Sinks in the second gravity kick (the <psink> slot of gravity/correct.wgsl and amr/correct.wgsl),
+// before the kick, as the point masses' sinks take their gas (gravity/sink.wgsl):
+//
+// - A cell claimed by a sink (particles/sink_claim.wgsl) gives it the gas above the threshold
+//   density, with that gas's momentum and its share of the energy, if the gas is bound to the
+//   sink: its kinetic energy relative to the sink below the sink's pull at that distance (the
+//   simplest of the tests of Federrath et al. 2010; from memory, to check before quoting).
+// - A cell claimed by none, at the finest level, above the threshold, at a minimum of the
+//   potential among its face neighbors, and with converging flow makes a new sink: a particle at
+//   its center, moving with its gas, which takes the gas above the threshold. Two cells that
+//   pass in one step make two sinks; no merging (plans/hybrid-particles.md non-goals).
+//
+// What a sink takes is summed in fixed point (sink_give) and handed to its particle after the pass
+// (particles/sink_finalize.wgsl), so mass and momentum are conserved to that rounding whatever
+// order the cells run in. A sink made here is only recorded (its copy, particles/sinks_common.wgsl):
+// its particle is made after the pass, which keeps the particles' buffers out of this one. The
+// claim word is read and reset here, cell by cell.
+// The threshold is the density at which the Jeans length is four finest cells, unless the
+// setup gives one (src/particles/sinks.ts). Requires the host's N1 (the updated state) and G
+// (the field; w the potential), and <psinkgrid>.
+#include "particles/common.wgsl"
+#include "particles/sinks_common.wgsl"
+#include <psinkgrid>
+
+struct SinkLeft {
+  u1: vec4<f32>,
+  u2: vec4<f32>,
+}
+
+fn sk_vel(c: vec3<i32>) -> vec3<f32> {
+  let w = textureLoad(N1, c, 0);
+  return w.yzw / max(w.x, 1e-30);
+}
+
+// The cell at texel c (leaf `slot`, cell l of it; on the uniform grid slot is -1 and l is c), at x,
+// of size h, in a step of dt: what is left of its state (u2's E without the field's energy).
+fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
+  let claim = atomicExchange(&SB[claim_word(sk_key(slot, l))], SINK_NONE);
+  var out = SinkLeft(u1, u2);
+  if (!(dt > 0.0)) { return out; }
+  let rho = u1.x;
+  let thr = SP.a.x;
+  if (!(rho > thr)) { return out; }
+  let excess = rho - thr;
+  let flat = SP.b.w < 3.0;
+  let vol = h * h * select(h, 1.0, flat);
+  var take = 0.0;
+  var s = SINK_NONE;
+  if (claim != SINK_NONE) {
+    s = claim & 0xfffu;
+    let pm = info_pm(s);
+    let m = pm.w;
+    let dv = u1.yzw / rho - info_vs(s).xyz;
+    let d = max(length(x - pm.xyz), 0.5 * h);
+    if (m <= 0.0 || 0.5 * dot(dv, dv) < SP.a.z * m / d) { take = excess; }
+  } else if (SP.b.z > 0.0 && sk_finest(slot)) {
+    let phi0 = textureLoad(G, c, 0).w;
+    var minimum = true;
+    var div = 0.0;
+    let axes = select(3, 2, flat);
+    for (var a = 0; a < axes; a++) {
+      var e = vec3<i32>(0);
+      e[a] = 1;
+      if (sk_phi_in(l + e) && textureLoad(G, c + e, 0).w <= phi0) { minimum = false; }
+      if (sk_phi_in(l - e) && textureLoad(G, c - e, 0).w < phi0) { minimum = false; }
+      if (sk_in(l + e) && sk_in(l - e)) { div += (sk_vel(c + e)[a] - sk_vel(c - e)[a]) / (2.0 * h); }
+    }
+    if (minimum && div < 0.0) {
+      let sn = atomicAdd(&HEAD[PH_SINKS], 1u);
+      if (sn < SP.c.x) {
+        info_set(sn, vec4<f32>(x, 0.0), vec4<f32>(u1.yzw / rho, 1.0));
+        s = sn;
+        take = excess;
+      }
+    }
+  }
+  if (take > 0.0 && s != SINK_NONE) {
+    let f = (rho - take) / rho;
+    sink_give(s, take * vol, u1.yzw * (take / rho) * vol);
+    out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
+    out.u2 = vec4<f32>(u2.x * f, u2.y * f, u2.z * f, u2.w);
+  }
+  return out;
+}

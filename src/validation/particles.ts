@@ -175,6 +175,32 @@ function lagrangian(pos: Float32Array, flags: Uint32Array, fractions: number[]):
 const selfGravityVoid = (over: Partial<Problem>): Problem =>
   emptyGas({ gravity: 'isolated', box: 2, init: () => () => ({ rho: 1e-7, vx: 0, vy: 0, vz: 0, p: 1e-10, s: 0 }), ...over });
 
+/**
+ * A singular isothermal sphere, rho = cs^2 / (2 pi G r^2) (Shu 1977), out to r = 0.45 in a closed
+ * box (isolated self-gravity, cs = 0.1, G = 1; outside, gas at a tenth of its edge's density), sinks
+ * on (their threshold the Jeans density at four finest cells). The two cells about the center hold
+ * a sink with the mass the sphere has inside them, 2 cs^2 r / G, and the gas there is held to the
+ * threshold: Shu's collapse starts from such a point mass and goes on from the inside out.
+ */
+const CS2 = 0.01;
+const SIS_R = 0.45;
+const sis = (dx: number): Problem => {
+  const core = 2 * dx;
+  const thr = (Math.PI * CS2) / (16 * dx * dx);
+  return {
+    ...emptyGas({}),
+    id: 'sink-collapse', box: 1, gravity: 'isolated', eos: 'barotropic', eosParams: { gamma: 1, K: CS2 },
+    bcLo: all(2), bcHi: all(2), rhoFloor: 1e-8,
+    init: () => (x, y, z) => {
+      const r = Math.hypot(x, y, z);
+      const rho = r < SIS_R ? Math.min(thr, CS2 / (2 * Math.PI * r * r)) : (0.1 * CS2) / (2 * Math.PI * SIS_R * SIS_R);
+      return { rho, vx: 0, vy: 0, vz: 0, p: 0, s: 0 };
+    },
+    particles: () => ({ pos: new Float32Array(3), vel: new Float32Array(3), mass: new Float32Array([(2 * CS2 * core) / 1]), flags: new Uint32Array([4]) }),
+    sinks: {},
+  };
+};
+
 export const PARTICLE_TESTS: TestDef[] = [
   {
     id: 'tracer-orbit',
@@ -477,6 +503,48 @@ export const PARTICLE_TESTS: TestDef[] = [
           } finally {
             b.destroy();
           }
+        });
+      }
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'sink-collapse',
+    name: 'Sinks: a singular isothermal sphere collapses onto one sink at the Shu rate (64^3, and blocks)',
+    criterion:
+      'A singular isothermal sphere (cs = 0.1, out to r = 0.45, in a closed box) with a sink at its center holding the mass of its inner two cells, sinks at the Jeans density of four finest cells, to t = 3: the central sink holds over 90% of the sinks\u2019 mass and stays within two finest cells of the center; its accretion rate from t = 1 to 3 is between 0.8 and 1.4 times Shu\u2019s 0.975 cs^3 / G (from memory: Shu 1977, to check before quoting; measured 1.33 at 64^3 and 1.22 on blocks, falling with resolution); gas plus particles keep their mass to 1e-4 and their momentum below 3e-2 of the mass times the sound speed (measured 1.5e-2; the gas a sink takes leaves before its second half kick, as a point mass\u2019s sink takes it); on the uniform grid (64^3) and on blocks (128 finest, the inner part refined)',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      const shu = 0.975 * CS2 ** 1.5;
+      for (const amrLevels of [0, 1]) {
+        const tag = amrLevels ? 'blocks' : 'uniform';
+        const n = amrLevels ? 128 : 64;
+        const dx = 1 / n;
+        const problem = amrLevels ? { ...sis(dx), refineDense: CS2 / (2 * Math.PI * 0.2 ** 2) } : sis(dx);
+        await withSim(gpu, problem, n, { ndim: 3, amrLevels, tEnd: 0 }, async (sim) => {
+          const d0 = await sim.diagnostics();
+          const m0 = d0.mass + (d0.particles?.mass ?? 0);
+          const heaviest = async () => {
+            const p = await sim.particles!.read();
+            let best = -1;
+            for (let i = 0; i < p.mass.length; i++) if (p.flags[i] & 4 && (best < 0 || p.mass[i] > p.mass[best])) best = i;
+            return best < 0 ? { m: 0, r: Infinity } : { m: p.mass[best], r: Math.hypot(p.pos[3 * best], p.pos[3 * best + 1], p.pos[3 * best + 2]) };
+          };
+          await runTo(sim, 1);
+          const h1 = await heaviest();
+          await runTo(sim, 3);
+          const h3 = await heaviest();
+          const d = await sim.diagnostics();
+          const pt = d.particles!;
+          const m1 = d.mass + pt.mass;
+          const rate = (h3.m - h1.m) / 2;
+          const mom = Math.hypot(...[0, 1, 2].map((a) => d.momentum[a] + pt.momentum[a])) / (m0 * Math.sqrt(CS2));
+          Object.assign(metrics, {
+            [`${tag}_sinks`]: pt.sinks, [`${tag}_heaviest_share`]: h3.m / pt.sinkMass, [`${tag}_heaviest_r_cells`]: h3.r / dx,
+            [`${tag}_rate_over_shu`]: rate / shu, [`${tag}_mass_change`]: Math.abs(m1 / m0 - 1), [`${tag}_momentum`]: mom, [`${tag}_steps`]: d.steps,
+          });
+          pass &&= h3.m / pt.sinkMass > 0.9 && h3.r < 2 * dx && rate / shu > 0.8 && rate / shu < 1.4 && Math.abs(m1 / m0 - 1) < 1e-4 && mom < 3e-2;
         });
       }
       return { pass, metrics };

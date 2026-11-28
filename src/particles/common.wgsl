@@ -35,8 +35,9 @@ struct PartParams {
 @group(0) @binding(73) var<storage, read_write> HEAD: array<atomic<u32>, 16>;
 @group(0) @binding(74) var<uniform> PU: PartParams;
 
+// (Sinks made on the GPU may take the count past the capacity, which then makes no more: never past it.)
 fn part_count() -> u32 {
-  return atomicLoad(&HEAD[PH_COUNT]);
+  return min(atomicLoad(&HEAD[PH_COUNT]), PU.info.y);
 }
 fn part_flags(i: u32) -> u32 {
   return bitcast<u32>(ACC[i].w);

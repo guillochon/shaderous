@@ -310,6 +310,14 @@ export interface Problem {
   particles?: (params: Record<string, number>, ctx: { box: number; ndim: 1 | 2 | 3; G: number; dx: number }) => import('../particles/particles').ParticleData;
   particleCapacity?: number;
   /**
+   * Sink particles made from the gas (particles/sinks_on.wgsl; plans/hybrid-particles.md 3.7, 3.8):
+   * where gas at the finest level passes `density` at a minimum of the potential with converging
+   * flow, a sink is made, and it takes the bound gas above that density within `radiusCells`
+   * finest cells of it from then on. Without a density, the one at which the Jeans length of an
+   * isothermal gas is four finest cells. At most `max` sinks (4096).
+   */
+  sinks?: { density?: number; radiusCells?: number; max?: number };
+  /**
    * The grid the preset opens on: dimensions, cells per side (the finest level's on an
    * adaptive mesh) and levels of refinement. Picking the preset from the menu switches to it,
    * and a link that names the preset without a grid gets it. Without one, the menu keeps the
