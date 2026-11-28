@@ -5299,6 +5299,13 @@ function drawBrush(px?: number, py?: number) {
   const tilt = !flatView() ? Math.abs(Math.sin(view.pitch)) : view.sliceAxis === 2 ? 1 : 0;
   const ellipse = svg.querySelector('ellipse')!;
   for (const [name, v] of [['cx', x], ['cy', y], ['rx', radius], ['ry', radius * tilt]] as const) ellipse.setAttribute(name, String(v));
+  // One-dimensional: only x means anything, so a line across the brush's reach with an end cap each side.
+  const one = cfg.ndim === 1;
+  svg.classList.toggle('one', one);
+  if (one) {
+    const cap = 8;
+    svg.querySelector('path.span')!.setAttribute('d', `M${x - radius} ${y - cap}V${y + cap}M${x - radius} ${y}H${x + radius}M${x + radius} ${y - cap}V${y + cap}`);
+  }
   const line = svg.querySelector('line')!;
   line.style.display = drag ? 'block' : 'none';
   if (drag) {

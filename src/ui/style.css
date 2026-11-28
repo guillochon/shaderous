@@ -273,6 +273,12 @@ details[open] > summary .sum { display: none; }
 #brush.active.ball circle { fill: url(#brush-ball); }
 #brush.active ellipse { stroke-opacity: 0.9; }
 @keyframes brush-pulse { from { fill-opacity: 0.45; } to { fill-opacity: 1; stroke-opacity: 0.7; } }
+/* A one-dimensional run: the brush reaches across the whole height, so it is a span with end caps. */
+#brush path.span { display: none; fill: none; stroke: var(--tint); stroke-opacity: 0.75; stroke-width: 1.5; stroke-linecap: round; }
+#brush.one path.span { display: block; }
+#brush.one circle, #brush.one ellipse { display: none !important; }
+#brush.one.active path.span { stroke-opacity: 1; stroke-width: 2.5; animation: span-pulse 0.7s ease-in-out infinite alternate; }
+@keyframes span-pulse { from { stroke-opacity: 1; } to { stroke-opacity: 0.6; } }
 #brush line { stroke: #fff; stroke-width: 2; display: none; }
 #brush marker path { fill: #fff; }
 /* The path a point mass being placed would take (the sink tool): the drag's arrow steps back. */
