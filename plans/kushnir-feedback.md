@@ -201,6 +201,22 @@ Checked so far:
   worst L1 was far better than 36a's at steps under 1e-4 s. At longer steps the C/O p90 was 0.59
   (36a 0.24-0.35), all from the q stall at T9 above 5.
 
+With iron-group progress (and C + O < 0.03 to be on the path):
+- Kushnir's case 1 gives 0.64 at every step from 3e-6 to 1e-3 s (reference 0.65). Case 2 gives
+  0.15-0.18 (reference 0.19).
+- The step test (200 starts), hybrid against 36a, p90:
+  - Ni56 spread at 0.01 s: C/O 0.10 against 0.58, Si/S 0.06 against 0.55.
+  - Worst L1 by step (1e-6 ... 1e-3 s): C/O 0.48 0.43 0.24 0.20 0.24 0.18 0.21 0.27 (36a 1.59 1.41 1.58
+    1.27 0.35 0.30 0.24 0.27); Si/S 0.32 0.28 0.28 0.31 0.65 0.26 0.40 0.97 (36a 1.74 1.33 1.69 1.25 1.04
+    1.03 0.94 1.24).
+- What is left: Si/S at steps of exactly 1e-4 and 1e-3 s (medians 0.36, 0.50; 0.11 at 1.2e-4 s).
+  Those starts hold up to 20% oxygen, so the surrogate takes their single first step to the first
+  check, and 36a alone does the same (0.43, 0.53). That is the surrogate's long-step oxygen
+  burning, not the path.
+- On Unity (tools/burn/unity/stepscore.sbatch, job 2378076, one A100), both models at all eight
+  step sizes took 16.5 min, against about 2 h locally. The numbers match the local run (within 0.05
+  at the smallest steps). torch.compile is off there because the image has gcc but no g++.
+
 For the shader version, the query readout should say which part burned the cell ("network" or
 "silicon-burning path"), next to its species equations. The burn graph's rates
 (`netReactionRates`, from the reference's REACLIB fits) don't depend on which part stepped the

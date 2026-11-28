@@ -9,8 +9,8 @@
 #   sbatch --export=ALL,MODELS="hybrid:model_dagger_36a.pt model_dagger_36a.pt" tools/burn/unity/stepscore.sbatch
 #
 # Writes tools/burn/stepscore-<job>/ (a raw part per model and step, and the logs) and prints the
-# merged table at the end of stepscore-<job>.log. BURN_COMPILE=1 (the default here) fuses the
-# temperature solve with torch.compile; BURN_COMPILE= turns it off.
+# merged table at the end of stepscore-<job>.log. BURN_COMPILE=1 would fuse the
+# temperature solve with torch.compile, but the image has no g++ for its CPU kernels (2026-11-28).
 #SBATCH --job-name=stepscore
 #SBATCH --partition=umd-cscdr-gpu
 #SBATCH --gres=gpu:a100:1
@@ -24,7 +24,7 @@ W=${W:-/work/pi_rfisher1_umassd_edu/guilloch_access-ci_org/burn-train}
 SIF=${SIF:-$HOME/containers/shaderous-burn.sif}
 MODELS=${MODELS:?models to score, e.g. "hybrid:model_dagger_36a.pt"}
 DTS=${DTS:-1e-6 3e-6 1e-5 3e-5 1e-4 1.2e-4 3e-4 1e-3}
-export BURN_COMPILE=${BURN_COMPILE-1} PYTHONIOENCODING=utf-8 OMP_NUM_THREADS=4
+export BURN_COMPILE=${BURN_COMPILE-} PYTHONIOENCODING=utf-8 OMP_NUM_THREADS=4
 command -v apptainer >/dev/null 2>&1 || module load apptainer/latest
 
 cd "$W/tools/burn"
