@@ -8,7 +8,7 @@ import { parseMeshFile, extensionOf } from './index';
 import { apply, bounds, flatten, invert, measure, mul, type Mat4, type Mesh } from './mesh';
 import { buildSdf, sampleSdf, type DistanceField, type MeshReport } from './sdf';
 import { outlineBounds, parseAirfoil, parseSvgPath, windingNumber, type Outline } from './outline';
-import { builtinBody } from './builtin';
+import { builtinBody, builtinOutline } from './builtin';
 
 type Vec3 = [number, number, number];
 
@@ -309,7 +309,7 @@ export function shadow(P: Float32Array, idx: Uint32Array, a: number, res: number
  * its report's volume is its area.
  */
 function placeOutline(shape: MeshShape, ctx: { box: number; ndim: 1 | 2 | 3; dx: number }): PlacedMesh {
-  const text = new TextDecoder().decode(bytesOf(shape.file));
+  const text = builtinOutline(shape.file) ?? new TextDecoder().decode(bytesOf(shape.file));
   const o: Outline = extensionOf(shape.file) === 'svg' ? parseSvgPath(text) : parseAirfoil(text);
   const b = outlineBounds(o);
   const c0 = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];

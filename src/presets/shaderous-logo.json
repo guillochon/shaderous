@@ -1,0 +1,33 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "shaderous-logo",
+  "extends": "empty",
+  "name": "Shaderous logo",
+  "family": "shaderous-logo",
+  "familyName": "Shaderous logo",
+  "variant": "Standard",
+  "blurb": "The Shaderous wordmark as an obstacle, its letters blockier toward the ends like the levels of an adaptive mesh, with streams of gas driven in from the top and bottom faces: they meet over the letters and tangle inside the frame.",
+  "domain": {
+    "ndim": 2,
+    "n": 1024,
+    "amr": 0,
+    "bc": { "lo": [1, 1, 1], "hi": [1, 1, 1] }
+  },
+  "background": { "rho": 1, "p": 1 },
+  "parts": [
+    { "kind": "obstacle", "id": "logo",
+      "shape": { "type": "mesh", "file": "builtin:shaderous-logo.svg", "fit": 0.85, "center": [0, 0, 0] } },
+    { "kind": "region", "id": "top-stream",
+      "shape": { "type": "box", "min": [null, 4.8, null], "max": [null, null, null] },
+      "rho": 1, "p": 1, "v": [0, -2, 0] },
+    { "kind": "inflow", "id": "top-inlet",
+      "shape": { "type": "box", "min": [null, 4.8, null], "max": [null, null, null] } },
+    { "kind": "region", "id": "bottom-stream",
+      "shape": { "type": "box", "min": [null, null, null], "max": [null, -4.8, null] },
+      "rho": 1, "p": 1, "v": [0, 2, 0] },
+    { "kind": "inflow", "id": "bottom-inlet",
+      "shape": { "type": "box", "min": [null, null, null], "max": [null, -4.8, null] } }
+  ],
+  "view": { "field": 13, "log": true }
+}

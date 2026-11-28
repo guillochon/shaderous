@@ -1,5 +1,6 @@
 // Bodies made here rather than read from a file (a `mesh` shape's `file` of "builtin:<name>"):
 // public by construction, nothing to ship or fetch.
+import { SHADEROUS_LOGO_PATH } from './logo_outline';
 import { wholePart, type Mesh } from './mesh';
 
 /**
@@ -261,6 +262,18 @@ export const BUILTIN_BODIES: Record<string, () => Mesh> = {
   // A sphere of diameter 1 (5120 triangles): the mesh path against the built-in sphere shape.
   sphere: () => icosphere(4),
 };
+
+/** Built-in 2D outlines, as SVG paths: a "builtin:<name>" whose name ends in .svg. */
+const BUILTIN_OUTLINES: Record<string, string> = {
+  // The Shaderous wordmark (tools/logo/make_logo.py), its bowls slit open: the shaderous-logo preset.
+  'shaderous-logo.svg': SHADEROUS_LOGO_PATH,
+};
+
+/** The SVG path of the built-in outline a "builtin:<name>.svg" file names, or undefined. */
+export function builtinOutline(file: string): string | undefined {
+  const m = file.match(/^builtin:(.+)$/);
+  return m ? BUILTIN_OUTLINES[m[1]] : undefined;
+}
 
 /** The body a "builtin:<name>" file names, or undefined. */
 export function builtinBody(file: string): Mesh | undefined {
