@@ -6535,9 +6535,9 @@ function exportDiagnostics() {
 // not for a display refresh, and not for an adaptive run's refinement check, which is
 // answered within a batch. The display draws each refresh, behind whatever steps are queued.
 //
-// A batch aims at half a refresh of GPU time, so the queue (and the delay of what is drawn)
-// stays near one refresh. Chrome reports completed work promptly; Firefox only on a ~100 ms
-// timer, so there batches are longer and more of them are queued to cover the wait.
+// A batch aims at half a refresh of GPU time, so a draw never waits long behind one. The queue
+// covers the browser's delay in reporting completed work (reportDelay): Chrome reports promptly;
+// Firefox on a ~100 ms timer when idle, but with each frame it shows while the run is drawn.
 let batch = 1; // steps per batch
 let queued = 0; // batches submitted and not yet reported done
 let queuedSteps = 0; // the steps in them
@@ -6546,7 +6546,8 @@ let msPerStep = 0; // GPU time per step, render included, measured from complete
 let busyMs = 0; // GPU time and steps since msPerStep was last updated
 let busySteps = 0;
 let lastDone = 0; // when the last batch was reported done
-let pollMs = 0; // how long the browser takes to report already-finished work
+let pollMs = 0; // how long the browser takes to report already-finished work, measured with nothing drawn
+let reportMs = 0; // how often finished batches are reported while the run is drawn (0: not yet seen)
 let frame = 0;
 let lastReadout = 0;
 let stepRate = 0; // steps per second of wall time
@@ -6619,8 +6620,15 @@ watchLoading(showLoadingMessage, () => (headless || performance.now() - lastFram
 const QUEUE_MS = 12;
 /** Besides the browser's delay in reporting work done, the time the page takes over a refinement check's answer. */
 const SPEC_MS = 1;
-const batchMs = () => Math.max(refreshMs / 2, pollMs / 4);
-const queueFull = () => queued >= 64 || (queued >= 2 && (msPerStep ? queuedSteps * msPerStep >= pollMs + QUEUE_MS : queued >= 3));
+const batchMs = () => refreshMs / 2;
+/**
+ * The delay in reporting finished work, as the run sees it. Firefox reports on a ~100 ms timer
+ * when idle (pollMs), but with each frame it shows while one is drawn: its queue must not be
+ * sized by the idle delay, or every frame waits behind ~100 ms of steps and Firefox, which holds
+ * few frames in flight, shows 40-70 a second.
+ */
+const reportDelay = () => Math.min(reportMs || pollMs, pollMs);
+const queueFull = () => queued >= 64 || (queued >= 2 && (msPerStep ? queuedSteps * msPerStep >= reportDelay() + QUEUE_MS : queued >= 3));
 
 /** Submit batches of steps until enough are queued. Runs from each completion and each refresh. */
 function pump() {
@@ -6663,6 +6671,11 @@ function pump() {
       // The batch could start once submitted and once the work before it was done.
       busyMs += now - Math.max(t0, lastDone);
       busySteps += taken;
+      // Batches reported together count as one report; a gap after a pause is capped at pollMs.
+      if (lastDone && now - lastDone > 0.5) {
+        const gap = Math.min(now - lastDone, pollMs);
+        reportMs = reportMs ? 0.9 * reportMs + 0.1 * gap : gap;
+      }
       lastDone = now;
       if (busyMs > 4 * batchMs() && busySteps > 0) {
         const m = busyMs / busySteps;
