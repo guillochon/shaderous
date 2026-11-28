@@ -2,7 +2,8 @@
 
 The background is a picture of the shaderous-logo preset's box at the grid's own resolution
 (one pixel per finest cell, the whole box: the MCP screenshot tool with native, or the
-runner's --native). It is cropped to a band around the wordmark, and the letters are drawn
+runner's --native). It is cropped to a band around the wordmark, its colors inverted (unless
+--no-invert), and the letters are drawn
 over it as vectors, filled with the spectral color ramp running from left to right.
 
 The letters are the obstacle's own outline (make_logo.py, its bowls slit open as the preset
@@ -22,7 +23,7 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 from shapely import affinity
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -71,6 +72,8 @@ def main():
                     help="output path without extension (.svg and .png are written)")
     ap.add_argument("--margin", type=float, default=MARGIN, help="crop margin, fraction of the box")
     ap.add_argument("--grow", type=float, default=GROW, help="pixels the letters are grown by on every side")
+    ap.add_argument("--invert", action=argparse.BooleanOptionalAction, default=True,
+                    help="invert the gas picture's colors (default: on; strong gradients come out dark)")
     args = ap.parse_args()
 
     frame = Image.open(args.frame).convert("RGB")
@@ -86,6 +89,8 @@ def main():
     cy0 = int(round((1 - by1 - args.margin) * N))
     cy1 = int(round((1 - by0 + args.margin) * N))
     crop = frame.crop((cx0, cy0, cx1, cy1))
+    if args.invert:
+        crop = ImageOps.invert(crop)
     W, H = crop.size
 
     # The letters in crop pixels, grown over the obstacle's cells.
