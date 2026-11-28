@@ -16,10 +16,17 @@ at 0.01 s across the steps from 3e-6 to 1e-3 s (per start, largest minus smalles
 90th percentile.
 
     tools/burn/.venv/Scripts/python tools/burn/stepscore.py model.pt ... [--json out.json]
+    tools/burn/.venv/Scripts/python tools/burn/stepscore.py hybrid:model.pt  (the hybrid step, qse_proto.py)
+    tools/burn/.venv/Scripts/python tools/burn/stepscore.py model.pt --dt 1e-6,1e-5 --raw part.json
+    tools/burn/.venv/Scripts/python tools/burn/stepscore.py --merge part1.json part2.json ...
+    (one step per job on a cluster: tools/burn/unity/stepscore.sbatch; BURN_COMPILE=1 fuses the
+    temperature solve with torch.compile, on Linux)
     tools/burn/.venv/Scripts/python tools/burn/stepscore.py --ref [count per kind]   (rebuild)
 """
 import json
+import os
 import sys
+import time
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -82,36 +89,61 @@ def build_ref(n):
     print(f"{REF.name}: {len(out)} starts")
 
 
-def score(name, ref):
+def score(name, ref, dts=DTS):
+    """The raw results of one model: per step, each start's worst L1 and X(Ni56) at 0.01 s."""
     import train
     from score import Half
-    m = train.load_model(name)
+    if os.environ.get("BURN_COMPILE"):
+        # fuse the temperature solve (Linux, with Triton): it is most of a step's time
+        import helm
+        helm.thermo_t = torch.compile(helm.thermo_t)
+    hybrid = name.startswith("hybrid:")
+    m = train.load_model(name.removeprefix("hybrid:"))
     m.net = Half(m.net)
+    if hybrid:
+        import qse_proto
+
+        def roll(m, rho, X, T, dts, steps):
+            Xh, Th = qse_proto.hybrid_roll(m, rho, X, T, float(dts[0]), steps)
+            return torch.tensor(Xh), torch.tensor(Th), None
+    else:
+        roll = train.roll
     rho, X0, T0, Xr = ref["rho"], ref["X0"], ref["T0"], ref["X"]
-    res = {"model": name, "dts": DTS}
-    ni = {}
+    steps_out = []
     with torch.no_grad():
-        for dt in DTS:
-            Xc, Tc, done, worst = X0, T0, 0.0, np.zeros(len(rho))
+        for dt in dts:
+            t0 = time.time()
+            Xc, Tc, done, worst, ni = X0, T0, 0.0, np.zeros(len(rho)), None
             for k, tc in enumerate(CHECK):
                 if tc < dt:          # a check shorter than one step: not reached by this step
                     continue
                 if tc / dt > MAX_STEPS:
                     break
                 steps = int(round((tc - done) / dt))
-                Xm, Tm, _ = train.roll(m, rho, Xc, Tc, np.full(len(rho), dt), steps)
+                Xm, Tm, _ = roll(m, rho, Xc, Tc, np.full(len(rho), dt), steps)
                 Xc, Tc, done = Xm.cpu().numpy(), Tm.cpu().numpy(), tc
                 worst = np.maximum(worst, np.abs(Xc - Xr[:, k]).sum(axis=1))
                 if k == 2:
-                    ni[dt] = Xc[:, NI].copy()
-            for i, kind in enumerate(KINDS):
-                s = ref["kind"] == i
-                res.setdefault(kind, []).append([float(np.median(worst[s])), float(np.quantile(worst[s], 0.9))])
-    span = [dt for dt in DTS if 3e-6 <= dt <= 1e-3 and dt in ni]
-    spread = np.ptp(np.stack([ni[dt] for dt in span]), axis=0)
+                    ni = Xc[:, NI].tolist()
+            steps_out.append({"dt": dt, "worst": worst.tolist(), "ni": ni, "seconds": time.time() - t0})
+            print(f"{name} step {dt:.1e}: {time.time() - t0:.0f} s", file=sys.stderr, flush=True)
+    return {"model": name, "steps": steps_out}
+
+
+def summary(raw, ref):
+    """p50/p90 per kind and step, and the X(Ni56) spread across steps (raws of one model, merged)."""
+    steps = sorted({s["dt"]: s for r in raw for s in r["steps"]}.values(), key=lambda s: s["dt"])
+    res = {"model": raw[0]["model"], "dts": [s["dt"] for s in steps]}
     for i, kind in enumerate(KINDS):
-        s = ref["kind"] == i
-        res[kind + "_ni_spread"] = [float(np.median(spread[s])), float(np.quantile(spread[s], 0.9))]
+        sel = ref["kind"] == i
+        res[kind] = [[float(np.median(np.array(s["worst"])[sel])), float(np.quantile(np.array(s["worst"])[sel], 0.9))]
+                     for s in steps]
+    span = [s for s in steps if 3e-6 <= s["dt"] <= 1e-3 and s["ni"] is not None]
+    if len(span) > 1:
+        spread = np.ptp(np.array([s["ni"] for s in span]), axis=0)
+        for i, kind in enumerate(KINDS):
+            sel = ref["kind"] == i
+            res[kind + "_ni_spread"] = [float(np.median(spread[sel])), float(np.quantile(spread[sel], 0.9))]
     return res
 
 
@@ -120,9 +152,17 @@ def line(r):
     for kind in KINDS:
         s += f"\n  {kind:4s} worst L1 p50/p90 by step: " + "  ".join(
             f"{dt:.1e} {a:.2f}/{b:.2f}" for dt, (a, b) in zip(r["dts"], r[kind]))
-        a, b = r[kind + "_ni_spread"]
-        s += f"\n  {kind:4s} X(Ni56) at 0.01 s, spread across steps 3e-6 to 1e-3 s: p50 {a:.2f} p90 {b:.2f}"
+        if kind + "_ni_spread" in r:
+            a, b = r[kind + "_ni_spread"]
+            s += f"\n  {kind:4s} X(Ni56) at 0.01 s, spread across steps 3e-6 to 1e-3 s: p50 {a:.2f} p90 {b:.2f}"
     return s
+
+
+def option(args, flag):
+    if flag not in args:
+        return args, None
+    i = args.index(flag)
+    return args[:i] + args[i + 2:], args[i + 1]
 
 
 def main():
@@ -130,19 +170,28 @@ def main():
     if args and args[0] == "--ref":
         build_ref(int(args[1]) if len(args) > 1 else 100)
         return
-    out = None
-    if "--json" in args:
-        i = args.index("--json")
-        out = args[i + 1]
-        args = args[:i] + args[i + 2:]
     ref = np.load(REF)
-    results = []
+    if args and args[0] == "--merge":
+        # the raw parts of separate runs (--raw), e.g. one per step on a cluster; grouped by model
+        raws = [r for path in args[1:] for r in json.load(open(path))]
+        for name in dict.fromkeys(r["model"] for r in raws):
+            print(line(summary([r for r in raws if r["model"] == name], ref)), flush=True)
+        return
+    args, out = option(args, "--json")
+    args, raw_out = option(args, "--raw")
+    args, dt_arg = option(args, "--dt")
+    dts = [float(x) for x in dt_arg.split(",")] if dt_arg else DTS
+    results, raws = [], []
     for name in args:
-        r = score(name, ref)
+        raw = score(name, ref, dts)
+        raws.append(raw)
+        r = summary([raw], ref)
         print(line(r), flush=True)
         results.append(r)
     if out:
         json.dump(results, open(out, "w"), indent=1)
+    if raw_out:
+        json.dump(raws, open(raw_out, "w"))
 
 
 if __name__ == "__main__":

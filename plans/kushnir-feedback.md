@@ -161,6 +161,51 @@ What this says:
   Katz 2020's own approach; or a different step structure. Ship 36a meanwhile? It fixes the
   single-step runaway and the proton exits, but not the step spread.
 
+### The equilibrium treatment: a hybrid step (2026-11-28, prototype)
+
+The surrogate burns carbon and oxygen. Once C + O < 0.03, silicon burning moves along the
+reference's own path at the cell's (rho, T) (Townsley-style progress variable):
+- `nse.py`: Saha NSE of the alpha chain, and `net_equilibrium` (the reference network's own fixed
+  point at constant T, which screening moves away from Saha).
+- `qse_table.py` writes `qsetable.npz`: for log rho 6-9.5 and T9 3-7, C/O burned at constant T.
+  From C + O = 0.02 on, it records the path time t(p) and X(p) at 48 progress points. 547 of 615
+  points are valid; the hot, low-density corner, where equilibrium is mostly helium, is not.
+- `qse_proto.py`: `path_step` and `hybrid_roll`. The table is bilinear in (rho, T). The step
+  inverts p to t, adds dt and maps back to p. The temperature follows the energy released, with
+  the path taken at the step's mean temperature (a predictor-corrector).
+- `stepscore.py hybrid:model.pt` scores it.
+
+Checked so far:
+- Silicon burning's clock is universal at fixed T. From burned C/O and from the self-heated
+  reference's Si-rich ash, the path reaches each progress level at the same time with the same
+  Ni (1e7 g/cm^3, T9 4.8: p 0.3 at 13 ms, p 0.5 at 40 ms).
+- The path step composes exactly at fixed T: 1, 20, 200 and 2000 steps over 2 ms agree to 4
+  digits.
+- Kushnir's case 1 (1e7, 3.5e9 K, to 0.1 s) gives Ni56 0.66 at every step from 3e-6 to 1e-3 s
+  (reference 0.65; 36a gave 0.03-0.87). It tracks the reference's T and composition within 0.01
+  from 1e-4 s on. Case 2 gives 0.15-0.20 (reference 0.19); its 0.15 is the surrogate's single
+  1.2e-4 s step, before the path is reached.
+- Bugs found on the way:
+  1. The progress grid started with a coarse interval interpolated in log t from t = 0, so cells
+     jumped ahead on first reaching the path.
+  2. Nominal against actual node progress gained about 7e-4 per projection, so small steps
+     compounded it 10-fold.
+  3. The energy released is not a usable progress variable above about 5e9 K. Helium from
+     photodisintegration absorbs what nickel releases: at 1e7 g/cm^3 and T9 5.5, q changes by
+     0.5% along the whole path. Cells stalled at "p > 1" in Si.
+
+  The progress variable is now the iron group's mass fraction (Ti-Ni), monotonic along every
+  path to 1% of its range.
+- The step test (200 starts) with q-progress, before fix 3: the Ni56 spread at 0.01 s across steps
+  was p50/p90 0.01/0.02 for C/O (36a: 0.08/0.58) and 0.01/0.10 for Si/S (36a: 0.14/0.55). The
+  worst L1 was far better than 36a's at steps under 1e-4 s. At longer steps the C/O p90 was 0.59
+  (36a 0.24-0.35), all from the q stall at T9 above 5.
+
+For the shader version, the query readout should say which part burned the cell ("network" or
+"silicon-burning path"), next to its species equations. The burn graph's rates
+(`netReactionRates`, from the reference's REACLIB fits) don't depend on which part stepped the
+cell. Add the label with the shader path, not before (decided 2026-11-28).
+
 Unity is set up for this: tools/burn/unity/rounds.sbatch, the image at
 ~/containers/shaderous-burn.sif, and experiment folders burn-exp{A,B,C,D} beside burn-train.
 
