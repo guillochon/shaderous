@@ -1792,7 +1792,14 @@ $`10^{-6}`$.
 
 ## 18. Local (per-block) timesteps
 
-Off by default ("Local timesteps" under Hydro, `tbins` in a link). The subcycling of
+Automatic by default ("Local timesteps" under Hydro, `tbins` in a link; `tbins=0` turns them off):
+on with cycles of up to 16 substeps wherever a run can take them, except with self-gravity or
+obstacles (whose forces are summed over steps all blocks take together), where they are asked for
+by number. (There a 3D tidal disruption, 6 levels, took 9% less time with them
+and drifted 40% more in total energy.) A 6-level 2D Sedov blast reached $`t = 0.01`$ in 36% less
+time (cycles of 32; 16 made the same block updates, slightly faster) and a 5-level 3D one $`t = 0.02`$
+in 56% less, with the same energy to $`10^{-7}`$. (Cycles of 32, asked for by number, are changed by
+a movie's frame times: a recorded run goes on differently from one not recorded.) The subcycling of
 [Berger & Oliger (1984)][Berger1984] lets fine levels step more often than coarse ones.
 Shaderous assigns steps per block instead, in power-of-two time bins as in particle codes such
 as GADGET-2 ([Springel 2005][Springel2005]).

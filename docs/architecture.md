@@ -395,9 +395,20 @@ fills the new leaves into the other state texture by copying, prolonging or rest
 signal crosses at most about a third of a cell per step, and flagged blocks keep a buffer block
 around them, so no feature can leave its refinement between checks.
 
-A check's re-mesh is applied before the next step, whoever drives the run, so the run takes the
-same steps on the same meshes in the page, through the API and in a recorded movie (issue 25).
-The API and the validation wait for each answer. The page's own loop queues a few steps behind
+With one timestep for all blocks the checks are **pipelined** (`AmrSim.pipelinedChecks`): a
+check's re-mesh is applied at the next check, `REGRID_EVERY` steps after the state it measured,
+and those steps run while its answer comes back. The run waits only if the answer is not back by
+then; the re-mesh and the next check go in a submission of their own ahead of the steps that
+follow, so that check's answer comes back while they run. A feature then has two check intervals
+to stay inside its buffer block, some 5 of its 16 cells. Each re-mesh still lands at a fixed
+step, whoever drives the run, so the run takes the same steps on the same meshes in the page,
+through the API and in a recorded movie (issue 25); a run that reaches its end time
+(`runToEnd`) applies the last check's re-mesh there. Waiting on each answer had cost a
+6-level 2D Sedov run (a few hundred blocks) as much time as its steps: the readback takes 3 to
+7 ms. Pipelined, the run took 37% less time, and a 3D Evrard collapse 30% less.
+
+With per-block timesteps a check's re-mesh is applied before the next step, as a cycle of up to
+32 substeps would carry a feature too far before a later one. The page's own loop queues a few steps behind
 a check instead, as many as cover the readback: `amr/flag_hold.wgsl` decides on the GPU, right
 after the check, whether `BlockTree.adapt` will change the mesh (from the leaves it could refine
 and the parents it could merge, `BlockTree.adaptWatch`), and if so holds the clock (`Clock.hold`,

@@ -275,8 +275,12 @@ test('a session log replays to the bit: tools, a setting, and the adaptive mesh 
   await call(page, 'tool', 'mass', { pos: [0.7, 0.3], amount: 0.3 });
   await call(page, 'tool', 'field', { pos: [0.3, 0.3], factor: 1.3 });
   await call(page, 'step', 40);
-  const a = await call(page, 'diagnostics');
+  // The slice first: it brings the mesh up to date (AmrSim.flush), applying a re-mesh the last
+  // check decided, which is logged at this step and replayed with it. (With per-block timesteps
+  // the re-mesh is decided as soon as the check is read back; the diagnostics before it would be
+  // of the mesh before.)
   const sa = await call(page, 'slice', { variable: 'rho', res: 128 });
+  const a = await call(page, 'diagnostics');
   const log = await call(page, 'actions');
   const kinds = log.entries.map((e: any) => e.action.kind);
   expect(kinds).toContain('regrid');
@@ -571,6 +575,8 @@ test('a movie with a time cadence leaves the run exactly as it would have been',
   for (const setup of [
     { problem: 'sedov', dim: 2, n: 128 },
     { problem: 'sedov', dim: 2, n: 64, amr: 2, tbins: 2 },
+    // One timestep for all (pipelined refinement checks), and the default (automatic bins).
+    { problem: 'sedov', dim: 2, n: 64, amr: 2, tbins: 0 },
     { problem: 'sedov', dim: 2, n: 64, amr: 2 },
   ]) {
     await call(page, 'load', setup);

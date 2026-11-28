@@ -107,7 +107,8 @@ export interface SimConfig {
   viewFaces?: boolean;
   /**
    * Adaptive mesh: per-block timesteps. A block may step up to 2^timeBins times less often
-   * than the fastest one, where its own signal speeds allow (0 = one timestep for all).
+   * than the fastest one, where its own signal speeds allow (0 = one timestep for all;
+   * TIME_BINS_AUTO = as many as there may be, wherever they are available).
    */
   timeBins: number;
   /**
@@ -1060,6 +1061,8 @@ export function sphericalUnsupported(c: SimConfig): string | null {
   if (c.problem.sphere?.log && c.n & (c.n - 1)) return 'a spherical run needs a power-of-two grid';
   return null;
 }
+
+export { TIME_BINS_AUTO } from './setup/compile';
 
 /** The run's background expansion (Problem.cosmology), or null. */
 export function cosmologyOf(c: SimConfig): Cosmology | null {

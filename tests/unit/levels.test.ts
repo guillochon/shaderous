@@ -33,9 +33,9 @@ describe('levels of refinement', () => {
     expect(decodeLink(new URLSearchParams('problem=sedov&dim=2&n=16384&amr=9')).amr).toBe(MAX_AMR_LEVELS);
   });
 
-  it('takes per-block timesteps up to cycles of 32 substeps', () => {
+  it('takes per-block timesteps up to cycles of 32 substeps, or automatic', () => {
     expect(decodeLink(new URLSearchParams('problem=sedov&dim=2&n=2048&amr=7&tbins=5')).cfg.timeBins).toBe(5);
     const c = OPTIONS.find((o) => o.path === 'mesh.timeBins')!.control as { choices?: { value: unknown }[] };
-    expect(c.choices?.map((x) => x.value)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(c.choices?.map((x) => x.value)).toEqual([-1, 0, 1, 2, 3, 4, 5]);
   });
 });

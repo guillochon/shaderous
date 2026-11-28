@@ -19,6 +19,15 @@ import type { Zone } from '../amr/zones';
 import { zonesFrom } from './zones';
 import { OUTFLOW, type Bc3, type MhdSpec, type PointMass, type Prim, type Problem, type ProblemParam } from '../problems/types';
 import type { SimConfig } from '../sim';
+
+/**
+ * SimConfig.timeBins: per-block timesteps on wherever the run can take them (not axisymmetric,
+ * with implicit pressure, in comoving coordinates, with self-gravity or obstacles, or without levels),
+ * cycles of up to 16 substeps (AmrSim
+ * timeBins), with the polls of their saving pausing them while they save too little. What a setup
+ * document asks for when it says nothing, a preset from its document included (configFor).
+ */
+export const TIME_BINS_AUTO = -1;
 import { COMPOSITIONS, composition, type Composition } from '../units/composition';
 import { codeG, type UnitSystem } from '../units/units';
 import { buildBodies, partIds, partQuantity, starPotential, type Bodies } from './parts/bodies';
@@ -691,7 +700,9 @@ export function compileSetup(input: SetupSpec): Compiled {
   for (const [k, v] of Object.entries(optional)) if (v !== undefined) (problem as unknown as Record<string, unknown>)[k] = v;
 
   const overrides: Partial<SimConfig> = {};
-  const over = <K extends keyof SimConfig>(k: K, v: SimConfig[K] | undefined) => {
+  // Per-block timesteps, where the document says nothing: automatic (on wherever available).
+  overrides.timeBins = TIME_BINS_AUTO;
+  const over =<K extends keyof SimConfig>(k: K, v: SimConfig[K] | undefined) => {
     if (v !== undefined) overrides[k] = v;
   };
   over('riemann', ph.riemann);

@@ -40,7 +40,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { lineGravity, implicitPressure, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -120,6 +120,8 @@ export const MAX_TIME_BINS = 5;
  * timestep and 6.0e-4 with cycles of 16 (validation amr-time-bins-32).
  */
 const MAX_TIME_BINS_SELF_GRAVITY = 4;
+/** Bins of per-block timesteps where the setup leaves them automatic (TIME_BINS_AUTO): cycles of 16, see AmrSim.timeBins. */
+const TIME_BINS_AUTO_MOST = 4;
 /** The dispatch-size table of per-block timesteps (amr/bins_args.wgsl): 64 words, triple i at 12 i bytes. */
 const BIN_ARGS_BYTES = 256;
 const ARG = (i: number) => 12 * i;
@@ -490,6 +492,22 @@ export class AmrSim implements Simulation {
    * encoded as the next call starts, once held() has said whether that step was taken at all.
    */
   private flagDue = false;
+  /**
+   * Pipelined refinement checks: a check's re-mesh is applied one check later, REGRID_EVERY steps
+   * after the state it measured, instead of before the next step. The steps in between run while
+   * its answer comes back, so the run waits only if that takes longer than they do. The re-mesh
+   * still lands at a fixed step, the same in the page, through the API and in a replay. A feature
+   * then has two check intervals, not one, to stay inside its buffer block: 16 steps at a third of
+   * a cell carry it some 5 cells of the 16. Not with per-block timesteps, whose cycles of up to 32
+   * substeps would carry it past that (MAX_TIME_BINS).
+   */
+  pipelinedChecks = true;
+  /** A pipelined check was encoded and its re-mesh is not applied yet. */
+  private lagOpen = false;
+  /** Whether the check now being read back is a pipelined one. */
+  private checkLagged = false;
+  /** The pipelined check's answer, once read back: decides its re-mesh (sets pending) when called. */
+  private lagAnswer: (() => void) | null = null;
   private wantMap = false;
   private flagInFlight = false;
   private flagWait: Promise<void> | null = null;
@@ -1006,6 +1024,24 @@ export class AmrSim implements Simulation {
     // So is the radiation, and all blocks sweep together (amr/radiation.ts).
     if (radiationOn(this.cfg)) return 0;
     const most = isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS;
+    if (this.cfg.timeBins === TIME_BINS_AUTO) {
+      // Automatic: cycles of up to 16 substeps, wherever per-block timesteps are available. The
+      // polls of their saving (BIN_SHARE_MAX) go back to one timestep while they save too little.
+      // Not 32: a 6-level 2D Sedov blast took 1.1 to 1.2 s to t = 0.01 with 16, 1.3 s with 32
+      // (the same block updates), and a movie's frame times held cycles of 32 so that the run
+      // went on differently from one not recorded (tests/gpu/api.spec.ts, a movie with a time
+      // cadence), where 16 and fewer leave it exactly as it was.
+      // Not with self-gravity, where they are asked for by name: a 3D tidal disruption (6 levels,
+      // n = 1024, to t = 2) took 9% less time with them but drifted 40% more in total energy
+      // (+0.0113 against +0.0082 of -0.429), the potential of blocks between solves being carried
+      // forward at its last rate (MAX_TIME_BINS_SELF_GRAVITY).
+      // Nor on blocks without levels of refinement (a uniform grid past a texture's side), which
+      // step as the uniform grid does, nor with obstacles, whose forces are summed over steps all
+      // blocks take together (validation force-balance: the force on a cylinder in a channel no
+      // longer matched the momentum it took up).
+      const refused = this.levels === 0 || !!this.cfg.problem.surfaces || cylindrical(this.cfg) || implicitPressure(this.cfg) || cosmologyOf(this.cfg) !== null || isSelfGravity(this.cfg.gravity);
+      return refused ? 0 : Math.min(most, TIME_BINS_AUTO_MOST);
+    }
     return Math.max(0, Math.min(most, Math.floor(this.cfg.timeBins || 0)));
   }
   /** Per-block timesteps are stepping the run (they are on, and not paused for saving too little). */
@@ -2044,6 +2080,8 @@ export class AmrSim implements Simulation {
     this.pending = null;
     this.stepsSinceFlag = 0;
     this.flagDue = false;
+    this.lagOpen = false;
+    this.lagAnswer = null;
     this.binPollDue = false;
     this.lastPasses = [];
     this.treeVersion++;
@@ -2718,9 +2756,16 @@ export class AmrSim implements Simulation {
     let pre: GPUCommandEncoder | null = null;
     if (this.flagDue && !this.flagInFlight) {
       this.flagDue = false;
+      // Pipelined checks: the re-mesh that fell due as the last call ended, then the next check on
+      // the new mesh, in a submission of their own so the check's answer comes back while the
+      // steps after it run.
+      if (this.lagMode || this.lagOpen) {
+        pre = this.device.createCommandEncoder();
+        if (this.lagOpen && this.stepsSinceFlag >= REGRID_EVERY) this.takeLagged(pre);
+      }
       // Queuing steps behind it: in a submission of its own, so that its answer comes back while
       // they run. Otherwise the caller waits for its answer (stepsResume()) before the next step.
-      if (speculate > 0 && this.spec && this.flagReady) pre = this.device.createCommandEncoder();
+      else if (speculate > 0 && this.spec && this.flagReady) pre = this.device.createCommandEncoder();
       checked = this.flagReady;
     }
     if (this.specRelease) {
@@ -2751,7 +2796,7 @@ export class AmrSim implements Simulation {
       if (this.binPause === 0) this.encodeBinPoll(enc);
       else this.cyclesSincePoll = 0; // paused: the next poll is of the cycles after
     }
-    if (checked && !pre) return 0;
+    if (checked && !pre && !this.lagOpen) return 0;
     if (this.pending) this.applyRegrid(enc);
     if (this.dtStale) {
       // The block list changed: drop timestep records of workgroups it no longer covers.
@@ -2774,7 +2819,12 @@ export class AmrSim implements Simulation {
       // back. They need only cover the time its answer takes to come back: the more there are,
       // the more a re-mesh throws away.
       // (Not into a change between cycles and single steps, which primes the bins.)
-      const behind = this.levels > 0 && (this.flagInFlight || this.wantMap);
+      // A pipelined check holds the steps up only once its re-mesh is due and its answer is out.
+      if (this.lagOpen && this.stepsSinceFlag >= REGRID_EVERY) {
+        this.flagDue = true;
+        break;
+      }
+      const behind = !this.lagOpen && this.levels > 0 && (this.flagInFlight || this.wantMap);
       if (behind) {
         const go = this.specLive && !this.wantMap && this.stepsSinceFlag < Math.min(REGRID_EVERY, speculate) && (this.builtBins === 0 || this.binsPrimed === this.binsLive);
         if (!go) {
@@ -2978,6 +3028,13 @@ export class AmrSim implements Simulation {
    * left for the next call, which takes it once held() has had its say.
    */
   private flagAfterStep(enc: GPUCommandEncoder, mayHold: boolean): boolean {
+    if (this.lagOpen && this.stepsSinceFlag >= REGRID_EVERY) {
+      // A pipelined check's re-mesh is due: as the next call starts, and the next check on the
+      // new mesh after it. (Not here: the new tables are written ahead of the whole encoder, and
+      // the steps already in it expect the old ones.)
+      this.flagDue = true;
+      return true;
+    }
     if (!this.flagReady) return false;
     if (mayHold) this.flagDue = true;
     else {
@@ -3039,25 +3096,15 @@ export class AmrSim implements Simulation {
     // a check) assembles the state it leaves, and a check after one read other primitives than
     // the unrecorded run's. A re-mesh the check decides then takes its slopes of prolongation
     // from these too (amr/regrid.wgsl), held steps or not.
-    if (this.mhd) this.mhd.encodeAssembly(fp, this.cur, () => this.flat(fp, this.nLeaf, NG));
-    else {
-      fp.setPipeline(this.pAssemble);
-      fp.setBindGroup(0, this.assembleGroup(this.cur));
-      this.flat(fp, this.nAll, NG);
-      if (this.speciesGroups) {
-        // The species' fractions with ghosts, for their part of the indicator.
-        fp.setPipeline(this.pSpecies[0]);
-        fp.setBindGroup(0, this.gSpecies[0][this.cur][this.speciesCur]);
-        this.flat(fp, this.nLeaf, NG);
-      }
-    }
+    this.encodeAssemblyNow(fp);
     fp.setPipeline(this.pFlag);
     fp.setBindGroup(0, this.gFlag);
     this.interior(fp, this.nLeaf);
     fp.end();
     enc.copyBufferToBuffer(this.flags, 0, this.flagStaging, 0, this.cap * 4);
     this.specCheck = null;
-    if (this.spec && this.autoRegrid) {
+    this.checkLagged = this.lagOpen = this.lagMode;
+    if (this.spec && this.autoRegrid && !this.lagMode) {
       // Whether its answer will re-mesh, on the GPU at once (amr/flag_hold.wgsl).
       const t = this.adaptWatch();
       const hi = f32Below(this.cfg.refineHi);
@@ -3080,6 +3127,78 @@ export class AmrSim implements Simulation {
     this.wantMap = true;
     this.stepsSinceFlag = 0;
     return true;
+  }
+
+  /** The primitives (and species fractions) of the state as it is now, ghosts included: for a check and a re-mesh. */
+  private encodeAssemblyNow(fp: GPUComputePassEncoder) {
+    if (this.mhd) this.mhd.encodeAssembly(fp, this.cur, () => this.flat(fp, this.nLeaf, NG));
+    else {
+      fp.setPipeline(this.pAssemble);
+      fp.setBindGroup(0, this.assembleGroup(this.cur));
+      this.flat(fp, this.nAll, NG);
+      if (this.speciesGroups) {
+        // The species' fractions with ghosts, for their part of the indicator.
+        fp.setPipeline(this.pSpecies[0]);
+        fp.setBindGroup(0, this.gSpecies[0][this.cur][this.speciesCur]);
+        this.flat(fp, this.nLeaf, NG);
+      }
+    }
+  }
+
+  /**
+   * Whether refinement checks are pipelined (pipelinedChecks): with one timestep for all, and
+   * while per-block timesteps of cycles up to 16 substeps are paused (their poll found them saving
+   * too little). A cycle that starts with a pipelined check open runs whole before its re-mesh:
+   * 7 single steps and a cycle of 16 carry a feature some 8 cells of its 16-cell buffer. Not
+   * while cycles run, nor with cycles of 32, which would carry it 13.
+   */
+  private get lagMode(): boolean {
+    return this.pipelinedChecks && this.levels > 0 && (this.builtBins === 0 || (this.builtBins <= TIME_BINS_AUTO_MOST && !this.binsLive));
+  }
+
+  /**
+   * Apply the re-mesh of the pipelined check now due, if its answer is in. Returns false if it is
+   * still out. The re-mesh takes its slopes from the state as it is now, assembled afresh: the
+   * check's own primitives are REGRID_EVERY steps old.
+   */
+  private takeLagged(enc: GPUCommandEncoder): boolean {
+    if (!this.lagOpen) return true;
+    if (this.flagInFlight || this.wantMap) return false;
+    const answer = this.lagAnswer;
+    this.lagAnswer = null;
+    this.lagOpen = false;
+    answer?.(); // none if its read failed, or the run was reset meanwhile
+    if (!this.pending) return true;
+    if (!this.mhd) {
+      // Submitted now, ahead of the new tree's upload, which the queue writes before anything in
+      // `enc`. (A magnetic field's re-mesh assembles its own the same way, applyRegrid.)
+      const pre = this.device.createCommandEncoder();
+      const fp = beginPass(pre);
+      this.encodeAssemblyNow(fp);
+      fp.end();
+      this.device.queue.submit([pre.finish()]);
+    }
+    this.applyRegrid(enc);
+    if (this.dtStale) {
+      enc.clearBuffer(this.redDt.first);
+      this.dtStale = false;
+    }
+    return true;
+  }
+
+  /**
+   * At the end of a run (runToEnd), the re-mesh of a pipelined check still outstanding, now: the
+   * run ends on the mesh its last check decided, as it did when a check's re-mesh came before the
+   * next step. Only at the end time, which every way of driving the run stops at alike; a stop
+   * part way (the API's `until`, a movie's frame) leaves it to fall due as the run goes on.
+   */
+  private async settleLagged() {
+    if (!this.lagOpen) return;
+    if (this.wantMap) this.readFlags();
+    if (this.flagWait) await this.flagWait.catch(() => {});
+    const enc = this.device.createCommandEncoder();
+    this.takeLagged(enc);
+    this.device.queue.submit([enc.finish()]);
   }
 
   /**
@@ -3531,6 +3650,7 @@ export class AmrSim implements Simulation {
     const sc = this.specCheck;
     this.specCheck = null;
     this.specLive = !!sc;
+    const lagged = this.checkLagged;
     this.flagWait = this.flagStaging
       .mapAsync(GPUMapMode.READ)
       .then(() => {
@@ -3544,16 +3664,22 @@ export class AmrSim implements Simulation {
           if (tree === this.tree) for (const p of this.specPasses) this.takeBack(p);
         }
         this.specPasses = [];
-        if (tree !== this.tree || epoch !== this.meshEpoch) return; // the run was reset, or re-meshed by hand, meanwhile
-        this.lastIndicators = ind;
-        const leaves = tree.leaves();
-        for (const b of leaves) this.indicatorOf.set(b, ind[b.slot]);
-        if (!this.autoRegrid) return; // a check already in flight when a replay took over
-        // Exactly 0: no gas in the block, only the inside of an obstacle (see amr/flag.wgsl).
-        const indicator = (b: Block) => this.withBodies(b, ind[b.slot] === 0 ? -1 : ind[b.slot]);
-        const ops = tree.adapt(indicator, this.cfg.refineHi, this.cfg.refineLo, this.tier);
-        if (ops) this.pending = { ops, steps: tree.lastSteps };
-        if (ops && sc && !held) console.error('amr: a refinement check re-meshed that flag_hold.wgsl let the steps behind it go on past');
+        const decide = () => {
+          if (tree !== this.tree || epoch !== this.meshEpoch) return; // the run was reset, or re-meshed by hand, meanwhile
+          this.lastIndicators = ind;
+          const leaves = tree.leaves();
+          for (const b of leaves) this.indicatorOf.set(b, ind[b.slot]);
+          if (!this.autoRegrid) return; // a check already in flight when a replay took over
+          // Exactly 0: no gas in the block, only the inside of an obstacle (see amr/flag.wgsl).
+          const indicator = (b: Block) => this.withBodies(b, ind[b.slot] === 0 ? -1 : ind[b.slot]);
+          const ops = tree.adapt(indicator, this.cfg.refineHi, this.cfg.refineLo, this.tier);
+          if (ops) this.pending = { ops, steps: tree.lastSteps };
+          if (ops && sc && !held) console.error('amr: a refinement check re-meshed that flag_hold.wgsl let the steps behind it go on past');
+        };
+        // A pipelined check: decided when its re-mesh falls due (takeLagged), so the tree stays
+        // the mesh the GPU steps on until then.
+        if (lagged) this.lagAnswer = decide;
+        else decide();
       })
       .finally(() => {
         this.flagInFlight = false;
@@ -3615,7 +3741,9 @@ export class AmrSim implements Simulation {
   stepsResume(): Promise<void> | null {
     if (this.compiling) return this.compiled.catch(() => {});
     const waits: Promise<void>[] = [];
-    if (this.flagInFlight && this.flagWait) waits.push(this.flagWait.catch(() => {}));
+    // (A pipelined check holds nothing up until its re-mesh falls due.)
+    const lagFree = this.lagOpen && this.checkLagged && this.stepsSinceFlag < REGRID_EVERY;
+    if (this.flagInFlight && this.flagWait && !lagFree) waits.push(this.flagWait.catch(() => {}));
     if (this.binPollBusy && this.binPollWait) waits.push(this.binPollWait);
     return waits.length ? Promise.all(waits).then(() => {}) : null;
   }
@@ -3766,7 +3894,10 @@ export class AmrSim implements Simulation {
         const [dt, t] = c;
         const steps = c[3];
         if (!(dt === dt) || !(t === t)) throw new Error(`clock is NaN after ${steps} steps`);
-        if (dt === 0 && t > 0) return steps;
+        if (dt === 0 && t > 0) {
+          await this.settleLagged();
+          return steps;
+        }
         if (steps > maxSteps) throw new Error(`no convergence to tEnd after ${steps} steps (t = ${t})`);
       }
     } finally {

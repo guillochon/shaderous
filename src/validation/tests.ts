@@ -3517,7 +3517,8 @@ export const TESTS: TestDef[] = [
       });
       // A refinement threshold the indicator (at most 1) never reaches: the mesh stays as it starts.
       // Run to the uniform run's time (a block grid's step() stops early at refinement checks).
-      return withAmr(gpu, orszagTang, 256, { ndim: 2, amrLevels: 1, refineHi: 2, tEnd: uni.t }, async (sim) => {
+      // (One timestep for all, as the uniform grid takes.)
+      return withAmr(gpu, orszagTang, 256, { ndim: 2, amrLevels: 1, refineHi: 2, tEnd: uni.t, timeBins: 0 }, async (sim) => {
         const levels = new Set(sim.tree.leaves().map((b) => b.level));
         await sim.runToEnd(64);
         const d = await sim.diagnostics();
