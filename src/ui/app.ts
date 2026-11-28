@@ -5431,7 +5431,8 @@ function carrierSpec(pos: Vec3, vel: Vec3, size: number): PointMass {
   return {
     gm: 1e-9 * (cfg.G > 0 ? cfg.G : 1) * gas,
     pos: pos.map((v, i) => (two && i === 2 ? 0 : fracPos(cfg, v, i))),
-    vel: two ? [vel[0], vel[1], 0] : vel,
+    // (1D: only x means anything, so a drag's vertical part does not move it.)
+    vel: cfg.ndim === 1 ? [vel[0], 0, 0] : two ? [vel[0], vel[1], 0] : vel,
     soft: size * box,
     sinkRadius: 0,
     sinkRate: 0,
@@ -5864,7 +5865,7 @@ function updateOrbit(now: number) {
   // A star moves as a whole as a point of its mass would (3D: it needs self-gravity).
   const star = tool === 'star' && !!cfg && cfg.ndim === 3;
   const moves = toolMoves() || star;
-  if (sim && moves) refreshLumps(now);
+  if (sim && moves && cfg.ndim > 1) refreshLumps(now); // (1D: no pull to feel)
   // Pressed: the mass the drag would place. Not pressed: one let go at rest under the pointer,
   // where the brush is drawn (in the volume view, on the plane through the middle of the box).
   const pressed = !!s && s.kind === tool && s.ready && !s.released;
@@ -5876,15 +5877,19 @@ function updateOrbit(now: number) {
     const { at, vel } = pressed ? strokeAim(s!) : { at: locate(hover!.x, hover!.y, brushDepth()), vel: [0, 0, 0] as Vec3 };
     const mine = star ? starSpec(at.pos, vel) : tool === 'source' ? carrierSpec(at.pos, vel, toolParams.source.size) : massSpec(at.pos, vel, toolParams.sink);
     const others = massesNow();
-    const lumps = gasLumps && gasLumps.of === sim ? gasLumps : null;
+    // A 1D run has no gravity a particle feels (a point mass there would be a sheet, which the
+    // run does not know: syncTools), so nothing curves a path: neither the gas nor the other
+    // particles pull, and a source dragged along goes straight on, as it does in the run.
+    const free = cfg.ndim === 1;
+    const lumps = !free && gasLumps && gasLumps.of === sim ? gasLumps : null;
     const left = cfg.tEnd - (lastDiag?.t ?? 0);
-    const key = JSON.stringify([mine.gm, mine.pos, mine.vel, mine.soft, lumps?.version, others.map((m) => [m.gm, m.pos, m.vel]), left]);
+    const key = JSON.stringify([mine.gm, mine.pos, mine.vel, mine.soft, lumps?.version, others.map((m) => [m.gm, m.pos, m.vel]), left, free]);
     if (orbit?.key !== key) {
       const frame = cfg.problem.frame === 'gas' ? 1 : cfg.problem.frame === 'masses' ? 2 : 0;
       const path = previewOrbit(
         // (Placing a point mass gives a run without a gravitational constant G = 1; a massless
         // particle leaves it without, and the gas then does not pull on it.)
-        { bodies: [...others, { ...mine, soft: mine.soft! }], lumps: lumps?.list ?? [], G: cfg.G > 0 ? cfg.G : mine.massless ? 0 : 1, frame, box: cfg.problem.box },
+        { bodies: [...others, { ...mine, soft: mine.soft! }], lumps: lumps?.list ?? [], G: free ? 0 : cfg.G > 0 ? cfg.G : mine.massless ? 0 : 1, frame, box: cfg.problem.box },
         { time: left > 0 ? left : Infinity },
       );
       orbit = { key, path };
