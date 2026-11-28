@@ -205,7 +205,8 @@ export const defaultView = (): ViewState => ({
   zoom: 1,
   cx: 0.5,
   cy: 0.5,
-  showBlocks: true,
+  // (Off: on a 3D mesh the outline of every block hides the gas; the checkbox puts it back.)
+  showBlocks: false,
   showParticles: true,
   contours: false,
   nContours: 8,
