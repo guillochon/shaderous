@@ -6844,8 +6844,13 @@ function tick(now: number) {
         }
       }
       // A clock held at a checkpoint reads dt = 0 (the step it is about to take) at a time
-      // already shown: leave it out of the readouts and their history.
-      if (d.dt === 0 && (d.held || (ckpt.on && d.t < cfg.tEnd * (1 - 1e-5)))) return;
+      // already shown: leave it out of the readouts and their history. A hold that only waits on a
+      // re-mesh (flag_hold.wgsl) is let go within the step, though, and a run that re-meshes
+      // every few steps is read inside one most of the time: that readout is as good as any, if
+      // its time is a new one (showDiagnostics reads the last step's dt for it).
+      const lastRow = diagHistory.rows[diagHistory.rows.length - 1];
+      const newTime = d.held && !ckpt.on && s === diagOf && !!lastRow && d.t > lastRow[0];
+      if (d.dt === 0 && ((d.held && !newTime) || (ckpt.on && d.t < cfg.tEnd * (1 - 1e-5)))) return;
       updateRange(d);
       showDiagnostics(d, s);
       showDensityCut();
