@@ -63,15 +63,33 @@ fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i3
       e[a] = 1;
       if (sk_phi_in(l + e) && textureLoad(G, c + e, 0).w <= phi0) { minimum = false; }
       if (sk_phi_in(l - e) && textureLoad(G, c - e, 0).w < phi0) { minimum = false; }
-      if (sk_in(l + e) && sk_in(l - e)) { div += (sk_vel(c + e)[a] - sk_vel(c - e)[a]) / (2.0 * h); }
+      // (A cell at the edge of its block has its state's neighbor on one side alone: one-sided there.)
+      let up = sk_in(l + e);
+      let down = sk_in(l - e);
+      if (up && down) { div += (sk_vel(c + e)[a] - sk_vel(c - e)[a]) / (2.0 * h); }
+      else if (up) { div += (sk_vel(c + e)[a] - sk_vel(c)[a]) / h; }
+      else if (down) { div += (sk_vel(c)[a] - sk_vel(c - e)[a]) / h; }
     }
     if (minimum && div < 0.0) {
-      let sn = atomicAdd(&HEAD[PH_SINKS], 1u);
-      if (sn < SP.c.x) {
-        info_set(sn, vec4<f32>(x, 0.0), vec4<f32>(u1.yzw / rho, 1.0));
-        s = sn;
-        take = excess;
+      // A candidate: made into a sink after the kick (particles/sink_finalize.wgsl), with what it takes here.
+      let k = atomicAdd(&HEAD[PH_CAND], 1u);
+      if (k < CAND_MAX) {
+        let o = cand_base() + k * CAND_WORDS;
+        let dm = excess * vol;
+        let dp = u1.yzw * (excess / rho) * vol;
+        atomicStore(&SB[o], sk_key(slot, l));
+        atomicStore(&SB[o + 1u], bitcast<u32>(x.x));
+        atomicStore(&SB[o + 2u], bitcast<u32>(x.y));
+        atomicStore(&SB[o + 3u], bitcast<u32>(x.z));
+        atomicStore(&SB[o + 4u], bitcast<u32>(dm));
+        atomicStore(&SB[o + 5u], bitcast<u32>(dp.x));
+        atomicStore(&SB[o + 6u], bitcast<u32>(dp.y));
+        atomicStore(&SB[o + 7u], bitcast<u32>(dp.z));
+        let f = thr / rho;
+        out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
+        out.u2 = vec4<f32>(u2.x * f, u2.y * f, u2.z * f, u2.w);
       }
+      return out;
     }
   }
   if (take > 0.0 && s != SINK_NONE) {

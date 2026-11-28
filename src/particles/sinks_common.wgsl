@@ -11,6 +11,11 @@
 //   the sinks as the kick sees them, INFO_WORDS words a sink (f32 bits): position, mass, velocity,
 //          and 1 for a sink made this step whose particle is still to be made, else 0. Written by
 //          the claim pass for every sink, and by the kick for a sink it makes.
+//   the candidates, CAND_MAX of CAND_WORDS words: the sinks the kick would make this step, each a
+//          cell's key, its position, and the mass and momentum it takes (f32 bits), HEAD[PH_CAND]
+//          of them. They are made into sinks after the kick, in the order of their keys, by one
+//          thread (particles/sink_finalize.wgsl args), so a sink's slot and its particle's place do
+//          not depend on the order the cells ran in, and a run is the same every time.
 //   the claims, one word a cell: the nearest sink within its accretion radius (particles/sink_claim.wgsl),
 //          as (distance in 2^-20 of the accretion radius << 12) | sink; SINK_NONE for none. The kick
 //          resets each cell's word as it reads it.
@@ -23,6 +28,9 @@ const SINK_NONE = 0xffffffffu;
 const SINK_MAX = 4096u;        // 12 bits of the claim word
 const SACC_WORDS = 16u;
 const INFO_WORDS = 8u;
+const PH_CAND = 9u;
+const CAND_MAX = 64u;
+const CAND_WORDS = 8u;
 
 struct SinkParams {
   a: vec4<f32>,   // (threshold density, accretion radius, G, finest cell size)
@@ -40,8 +48,11 @@ fn sacc_base() -> u32 {
 fn info_base() -> u32 {
   return SP.c.x * (1u + SACC_WORDS);
 }
-fn claim_base() -> u32 {
+fn cand_base() -> u32 {
   return SP.c.x * (1u + SACC_WORDS + INFO_WORDS);
+}
+fn claim_base() -> u32 {
+  return cand_base() + CAND_MAX * CAND_WORDS;
 }
 fn sink_index(s: u32) -> u32 {
   return atomicLoad(&SB[s]);

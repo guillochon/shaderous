@@ -848,15 +848,28 @@ export function particlesOn(c: SimConfig): boolean {
 /**
  * The density above which gas makes a sink or is taken by one (Problem.sinks): the setup's, or the
  * one at which the Jeans length, sqrt(pi cs^2 / (G rho)), is four finest cells (Truelove et al.
- * 1997's condition), for an isothermal gas (barotropic with gamma 1, whose cs^2 is K). Null where
- * neither can be had.
+ * 1997's condition). cs^2 is K for an isothermal gas (barotropic with gamma 1); for any other, the
+ * sound speed of the gas the run starts with at the box's center. Null without sinks, or without
+ * gravity or a sound speed to take it from.
  */
 export function sinkThreshold(c: SimConfig, dxf: number): number | null {
   const s = c.problem.sinks;
   if (!s) return null;
   if (s.density !== undefined) return s.density;
-  if (c.eos === 'barotropic' && (c.eosParams.gamma ?? 1) === 1 && c.eosParams.K > 0 && c.problem.G > 0) return (Math.PI * c.eosParams.K) / (16 * c.problem.G * dxf * dxf);
-  return null;
+  if (!(c.problem.G > 0)) return null;
+  let cs2 = 0;
+  if (c.eos === 'barotropic' && (c.eosParams.gamma ?? 1) === 1) cs2 = c.eosParams.K;
+  else {
+    try {
+      const eos = makeEos(c.eos, c.eosParams);
+      const w = c.problem.init(c.n, eos, c.ndim, c.params)(0, 0, 0);
+      const p = eos.hasEnergy ? w.p : eos.pressure(w.rho, 0);
+      cs2 = eos.soundSpeed(w.rho, p) ** 2;
+    } catch {
+      cs2 = 0;
+    }
+  }
+  return cs2 > 0 && Number.isFinite(cs2) ? (Math.PI * cs2) / (16 * c.problem.G * dxf * dxf) : null;
 }
 
 /** What the sinks need of a grid of finest cell dxf: null without sinks. */
@@ -878,7 +891,7 @@ export function particlesUnsupported(c: SimConfig): string | null {
   if (c.problem.sinks) {
     if (!isSelfGravity(c.gravity) || c.ndim !== 3) return 'sinks need self-gravity, in 3D';
     if (implicitPressure(c)) return 'sinks: not with implicit pressure';
-    if (c.problem.sinks.density === undefined && sinkThreshold(c, c.problem.box / c.n) === null) return 'sinks need a threshold density, unless the gas is isothermal (barotropic, gamma 1)';
+    if (c.problem.sinks.density === undefined && sinkThreshold(c, c.problem.box / c.n) === null) return 'sinks need a threshold density: the gas at the box\u2019s center has no sound speed to take one from';
   }
   return null;
 }

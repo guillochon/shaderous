@@ -983,6 +983,37 @@
      "minimum": 4,
      "maximum": 32
     },
+    "sinks": {
+     "type": "object",
+     "properties": {
+      "on": {
+       "type": "boolean",
+       "title": "Sink particles",
+       "description": "Where gas at the finest level collapses past the threshold density, at a minimum of the potential and with converging flow, a sink particle is made: it takes the bound gas above that density within its radius from then on, and pulls on the gas and on other sinks through the mesh (plans/hybrid-particles.md 3.7). Changing it starts the run again"
+      },
+      "density": {
+       "type": "number",
+       "title": "Sink threshold density",
+       "description": "The density above which gas makes a sink or is taken by one. Empty: the density at which the Jeans length is four finest cells, for the sound speed of an isothermal gas or else of the gas at the box’s center as the run starts",
+       "minimum": 0
+      },
+      "radius": {
+       "type": "number",
+       "title": "Sink radius (cells)",
+       "description": "How far from a sink it takes gas, in finest cells",
+       "minimum": 1,
+       "maximum": 8
+      },
+      "max": {
+       "type": "integer",
+       "title": "Most sinks",
+       "description": "How many sinks the run can hold (at most 4096)",
+       "minimum": 1,
+       "maximum": 4096
+      }
+     },
+     "additionalProperties": false
+    },
     "vcycles": {
      "type": "integer",
      "title": "V-cycles",
@@ -4534,6 +4565,91 @@
       ],
       "additionalProperties": false,
       "description": "A weak tangled magnetic field in the x-y plane (random modes of the periodic box, from a vector potential A_z), for the flow to stretch and wind up. It adds to the other parts’ fields and leaves the gas as they paint it."
+     },
+     {
+      "type": "object",
+      "title": "Flow: Turbulent molecular cloud",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "molecular-cloud"
+       },
+       "mass": {
+        "type": "number",
+        "title": "Cloud mass",
+        "default": 4.3,
+        "minimum": 1e-12,
+        "maximum": 1000000000000
+       },
+       "radius": {
+        "type": "number",
+        "title": "Cloud radius",
+        "default": 2,
+        "minimum": 0.000001,
+        "maximum": 1000000
+       },
+       "ambient": {
+        "type": "number",
+        "title": "Ambient density",
+        "default": 0.01,
+        "minimum": 0.000001,
+        "maximum": 1
+       },
+       "alpha": {
+        "type": "number",
+        "title": "Virial parameter",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 100
+       },
+       "cs": {
+        "type": "number",
+        "title": "Sound speed",
+        "default": 0.2,
+        "minimum": 0,
+        "maximum": 1000000
+       },
+       "kMin": {
+        "type": "number",
+        "title": "Longest wave",
+        "default": 2,
+        "minimum": 1,
+        "maximum": 64
+       },
+       "kMax": {
+        "type": "number",
+        "title": "Shortest wave",
+        "default": 16,
+        "minimum": 1,
+        "maximum": 64
+       },
+       "modes": {
+        "type": "number",
+        "title": "Velocity modes",
+        "default": 128,
+        "minimum": 1,
+        "maximum": 1024
+       },
+       "seed": {
+        "type": "number",
+        "title": "Random seed",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 4294967295
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "A uniform sphere of cold gas in a thinner ambient medium, stirred by a random solenoidal velocity field whose power falls as k^-4, scaled to a virial parameter. With self-gravity and sinks, it collapses into filaments and cores that become sink particles: a young star cluster forming"
      },
      {
       "type": "object",

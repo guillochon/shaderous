@@ -23,9 +23,10 @@ for (const id of PRESET_IDS) {
 const WITH: Record<string, Record<string, boolean>> = { 'field-loop.rhoIn': { dense: true } };
 /**
  * Parameters that only act with a gas that carries an energy, where their preset's does not: the
- * slow flows' Mach number sets an ideal gas's pressure, and a liquid has its own sound speed.
+ * slow flows' Mach number sets an ideal gas's pressure, and a liquid has its own sound speed; the
+ * molecular cloud's sound speed sets the pressure of a gas that is not isothermal.
  */
-const WITH_GAS = new Set(['gresho.mach', 'taylor-green.mach', 'shear-layers.mach']);
+const WITH_GAS = new Set(['gresho.mach', 'taylor-green.mach', 'shear-layers.mach', 'molecular-cloud.cs']);
 
 /** Everything a setup's flow decides, at sample points: the gas, the field, the burning and the heat. */
 function fingerprint(spec: SetupSpec): string {

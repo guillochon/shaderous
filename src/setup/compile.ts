@@ -586,6 +586,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     pFloor: ph.floors?.p,
     jeansFloor: ph.jeansFloor,
     jeansCells: ph.jeansCells,
+    sinks: ph.sinks && ph.sinks.on !== false ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max } : undefined,
     supports2d: d.supports2d,
     supports1d: d.supports1d,
     symmetry: d.symmetric ? { axes: mirrorAxes(d.symmetric), mhd: d.symmetricField ?? false } : undefined,

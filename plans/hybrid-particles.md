@@ -3,6 +3,24 @@
 Status: not started. Two plans merged 2026-11-18, both written 2026-11-15: thousands of
 gravitating particles, and a spiral galaxy, whose last stage was the same machinery.
 
+**Built 2026-11-28: part 1's steps 1, 2 and 4 to 9** (`docs/numerics.md` section 27 is the
+description as built; GPU tests `tracer-*`, `particles-*`, `sink-collapse`, `cloud-sfe`). Not built:
+step 3 (the tools' tracers, pinned queries and source carriers still use heavy slots), step 10
+(stochastic stars), step 11 (preview lumps, drawing by age), and the block sort of 3.6. Departures:
+
+- **No block sort yet** (3.6): the deposit uses global 64-bit atomics on the uniform grid and per
+  leaf cell on blocks (32 kB a block, a few percent of a block's memory), and sinks find their
+  cells by a claim word per cell instead of block lists (3.8 as built: a claim pass per sink, the
+  gas taken in the second gravity kick). Gate C (throughput at four million) is not measured.
+- **Solves with particles of mass** take two V-cycles on the uniform grid and solve level by level
+  on blocks: otherwise a particle feels its own lagging potential and a pair spirals in
+  (numerics section 27).
+- **Local timesteps are off with particles** (3.3's every-substep deposit is not built).
+- **Sinks are made by one thread after the kick**, in the order of their cells, so a run makes the
+  same sinks every time; the second kick only records candidates.
+- **The molecular cloud** (section 9) has no Jeans floor (at four cells it held gas at exactly the
+  sink threshold, and a smooth collapse never made a sink) and outflow-only faces.
+
 **Revised 2026-11-28: part 1 comes first, and its scope grows.** Large particle counts are
 wanted before the galaxy, and for more than the galaxy: star-forming regions, where stars are
 made from collapsing gas and keep accreting. So part 1 now also covers particles made from the

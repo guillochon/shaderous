@@ -550,4 +550,51 @@ export const PARTICLE_TESTS: TestDef[] = [
       return { pass, metrics };
     },
   },
+  {
+    id: 'cloud-sfe',
+    name: 'Sinks: the molecular cloud preset forms stars (blocks, 128 finest)',
+    criterion:
+      'The molecular-cloud preset on a smaller mesh (128 finest, one level): without turbulence (alpha = 0) its first sink appears between 0.7 and 1.4 of the uniform sphere\u2019s free-fall time; with alpha = 1, sinks appear within one free-fall time and hold between 10% and 95% of the cloud\u2019s mass by two, while gas plus sinks keep their mass to 1% (the faces let gas out, and their ghosts, at rest, can feed back a little: measured +0.12%); and the same seed run again to one free-fall time makes the same sinks (their masses, sorted, to 1e-5)',
+    async run(gpu) {
+      const base = problemById('molecular-cloud');
+      const tff = 1.52;
+      const cloudMass = 4.3;
+      const metrics: Record<string, number> = {};
+      // The first sink's time without turbulence: sampled every tenth of a free-fall time.
+      const first = await withSim(gpu, base, 128, { ndim: 3, amrLevels: 1, tEnd: 0, params: { ...configFor(base, 128, {}).params, alpha: 0 } }, async (sim) => {
+        for (let i = 1; i <= 16; i++) {
+          await runTo(sim, (tff * i) / 10);
+          if ((await sim.diagnostics()).particles!.sinks > 0) return (i / 10);
+        }
+        return Infinity;
+      });
+      const turbulent = async (until: number) =>
+        withSim(gpu, base, 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
+          const d0 = await sim.diagnostics();
+          const m0 = d0.mass;
+          await runTo(sim, tff);
+          const d1 = await sim.diagnostics();
+          const p1 = await sim.particles!.read();
+          const masses = [...p1.mass].filter((_, i) => p1.flags[i] & 4).sort((a, b) => a - b);
+          let d2 = d1;
+          if (until > tff) {
+            await runTo(sim, until);
+            d2 = await sim.diagnostics();
+          }
+          return { m0, sinks1: d1.particles!.sinks, masses, sfe: d2.particles!.sinkMass / cloudMass, total: d2.mass + d2.particles!.mass, sinks2: d2.particles!.sinks };
+        });
+      const a = await turbulent(2 * tff);
+      const b = await turbulent(tff);
+      let same = a.masses.length === b.masses.length;
+      if (same) a.masses.forEach((m, i) => { same &&= Math.abs(m - b.masses[i]) <= 1e-5 * Math.max(m, 1e-12); });
+      Object.assign(metrics, {
+        first_sink_tff: first, sinks_at_tff: a.sinks1, sinks_at_2tff: a.sinks2, sfe_at_2tff: a.sfe,
+        mass_change: a.total / a.m0 - 1, same_sinks: same ? 1 : 0, sinks_again: b.masses.length,
+      });
+      return {
+        pass: first >= 0.7 && first <= 1.4 && a.sinks1 > 0 && a.sfe > 0.1 && a.sfe < 0.95 && Math.abs(a.total / a.m0 - 1) < 0.01 && same,
+        metrics,
+      };
+    },
+  },
 ];

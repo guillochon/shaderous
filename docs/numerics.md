@@ -37,7 +37,8 @@ precision, are pointed out where they occur.
 24. [Radiation transport](#24-radiation-transport)
 25. [ANEOS materials and planets](#25-aneos-materials-and-planets)
 26. [Bodies in a stream](#26-bodies-in-a-stream)
-27. [References](#references)
+27. [Light particles and sinks](#27-light-particles-and-sinks)
+28. [References](#references)
 
 ---
 
@@ -3993,6 +3994,97 @@ toward it, viscosity on, so that only the body changes the gas's momentum. Over 
 change of the gas's momentum is minus the sum of the force times dt to 3e-7 to 5e-6 of it,
 in each of eight runs: liquid and ideal gas, explicit and implicit pressure, uniform grid and
 two levels of blocks (the test's threshold is 1e-4).
+
+## 27. Light particles and sinks
+
+Besides the 32 point masses of [§15](#15-point-masses-and-sinks), a run may carry thousands to
+millions of **light particles** (`src/particles/`; plans/hybrid-particles.md part 1): points
+that live on the mesh, read the gravity field where they are, and, with mass and self-gravity,
+pull on the gas and on one another through the Poisson solve. They come from a setup's
+`cluster` parts (a Plummer sphere or a uniform ball, at rest or in equilibrium) or are made from
+the gas as **sinks**.
+
+**Storage.** A structure of arrays on the GPU, 48 bytes a particle: position and mass,
+velocity and id, acceleration and flags (dead, held, sink). The run's capacity is fixed
+(65,536 unless the problem asks for more); the passes are dispatched indirectly from a count the
+GPU keeps, so sinks made on the GPU need no round trip.
+
+**Step.** Kick-drift-kick around the gas's step. Right after the clock pass sets dt, each particle
+takes half a kick with its stored acceleration and drifts to the step's end (periodic faces wrap
+it, reflecting faces mirror it, open faces take it out of the run and count it). Its mass is then
+deposited for the solve that follows the gas's update, and once the new field is written each
+particle takes its acceleration there and the closing half kick. The acceleration is
+self-gravity's field interpolated with the cloud-in-cell weights of the deposit, plus the uniform
+field, the point masses and the frame as the gas feels them. The clock holds the next step to
+$`\Delta t \le C\,\Delta x/|v|`$ and $`C\sqrt{\Delta x/|a|}`$ over the particles, each with its own
+cell size.
+
+**Deposit.** Each particle's mass is spread over its cloud's cells as a density, into a 64-bit
+fixed-point sum per cell (uniform grid) or per leaf cell (blocks), scaled so the heaviest
+particle's whole mass in one finest cell is $`2^{31}`$ units. Integer sums are exact and do not
+depend on the order the particles land in. The Poisson source and the isolated boundary's
+multipoles add it to the gas's density.
+
+**Blocks.** A particle's cloud is a cube of its own leaf's cell size; each of its eight corners
+is read from (or deposited into) the leaf cell that holds it, found through the leaf index, so a
+cloud may straddle blocks and levels without ghost cells. A particle at rest one coarse cell from
+a change of level moved $`2\times10^{-5}`$ coarse cells in the time a pull of
+$`Gm/(2\Delta x)^2`$ would move it one (`particles-self-force`). The net-force correction of
+[§13](#13-self-gravity)'s block solver takes off the net force on gas and particles together.
+
+**Solves with particles of mass.** Particles are sharper sources than gas, and cross up to a cell
+a step. With the single V-cycle the gas takes, a particle's own potential lags behind it and drags
+on it: two particles 16 cells apart on a circular orbit drifted 4.9% in separation over a period
+with one V-cycle, 0.6% with two, 0.3% with four. Runs with particles of mass take two. On blocks,
+the warm-started solve that relaxes all levels together, each against its coarser level's boundary
+values from the start of the cycle, made the same pair spiral in from 0.5 to 0.42 in a period
+whatever the number of cycles (each particle felt its own pull from where it was; the net-force
+correction cancels that for one body, not for each of two). Runs with particles of mass solve
+level by level, each against its coarser level's finished solution; the pair then keeps 0.497.
+Local timesteps are off with particles for now.
+
+**Point masses.** A point mass feels the particles by a direct sum (a workgroup per mass), each
+pair softened by the larger of the mass's softening and two finest cells, and a particle with
+mass feels the mass with the same softening: the pair's forces are equal and opposite. A point
+mass and a particle of equal mass kept their total momentum to $`6\times10^{-4}`$ of either's over
+an orbit (`particles-heavy-light`).
+
+**Sinks.** Sink particles (`physics.sinks`) are made where gas at the finest level passes a
+threshold density, $`\rho_\mathrm{thr} = \pi c_s^2/(16 G\Delta x^2)`$ by default (the Jeans length
+four finest cells; for an isothermal gas $`c_s^2 = K`$, otherwise the sound speed of the gas at the
+box's center as the run starts), at a minimum of the potential among its face neighbors, with
+converging flow. Each step:
+
+1. every cell within a sink's accretion radius (2.5 finest cells by default) is claimed for the
+   nearest sink, by an atomic minimum of (distance, sink) on a word per cell;
+2. in the second gravity kick, a claimed cell gives its sink the gas above the threshold, with
+   its momentum and its share of the energy, if that gas is bound to the sink (its kinetic energy
+   relative to the sink below the sink's pull at that distance); an unclaimed cell that passes
+   the tests above becomes a candidate, its gas above the threshold taken;
+3. each sink's particle is given what it took, summed in 64-bit fixed point, and the candidates
+   are made into sinks by one thread in the order of their cells, so a run makes the same sinks
+   every time.
+
+On blocks the leaves near a sink are flagged for the finest level. Sinks interact with one another
+through the mesh alone, softened at about two cells, as RAMSES's do; close binaries need point
+masses. A singular isothermal sphere with a central sink accreted at 1.33 (64³) and 1.22 (blocks,
+128 finest) times Shu's $`0.975\,c_s^3/G`$, gas plus particles keeping their mass to
+$`5\times10^{-7}`$ (`sink-collapse`; the total momentum drifted by $`1.5\times10^{-2}`$ of the mass
+times the sound speed: the gas a sink takes leaves before its second half kick, as a point mass's
+sink takes it).
+
+**The molecular cloud** (`molecular-cloud` preset; plans/hybrid-particles.md section 9): 1000
+$`M_\odot`$ of isothermal gas at 10 K in a uniform sphere of 2 pc, stirred by a solenoidal velocity
+field with $`P(k)\propto k^{-4}`$ at virial parameter 1, in units of pc and km/s with $`G = 1`$
+(0.98 Myr a time unit; the free-fall time is 1.52). On blocks at 128 finest (`cloud-sfe`), the
+first sink of the sphere without turbulence appears at 0.9 free-fall times; with turbulence, 34
+sinks by one free-fall time hold 88% of the cloud's mass by two (no feedback or field to stop
+them); the same seed gives the same sinks. The open faces let gas out but not in, though their
+ghosts, at rest, let gas plus sinks gain 0.12% of their mass by two free-fall times.
+
+**Files.** `.athdf` files carry the live particles (`ShaderousParticles`: position, velocity, mass;
+`ShaderousParticleFlags`), and a run restarted from one starts from them, bit for bit
+(`particles-restart`).
 
 ## References
 

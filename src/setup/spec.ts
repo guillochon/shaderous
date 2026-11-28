@@ -185,6 +185,13 @@ export interface PhysicsSpec {
   shear?: { omega?: number; q?: number; stratified?: boolean };
   jeansFloor?: boolean;
   jeansCells?: number;
+  /**
+   * Sink particles made from the gas (Problem.sinks; particles/sinks_on.wgsl): with `on`, where gas
+   * at the finest level collapses past `density` (absent: the Jeans density at four finest cells of
+   * an isothermal gas) a sink is made, which takes the bound gas above that density within `radius`
+   * finest cells of it. At most `max` sinks. Needs self-gravity, in 3D.
+   */
+  sinks?: { on?: boolean; density?: number; radius?: number; max?: number };
   vcycles?: number;
   gravEnergyFlux?: boolean;
   composition?: CompositionSpec;

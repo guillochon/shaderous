@@ -29,6 +29,8 @@ const PART_SUMS = 14;
 const SACC_WORDS = 16;
 /** Words of each sink's copy for the second kick (particles/sinks_common.wgsl INFO_WORDS). */
 const INFO_WORDS = 8;
+/** The candidates' words (particles/sinks_common.wgsl CAND_MAX x CAND_WORDS). */
+const CAND_WORDS_ALL = 64 * 8;
 const OUT_WORDS = PART_SUMS + 8;
 const PU_BYTES = 80;
 /** The deposit's fixed point: a density of the reference is this many units (particles/deposit_uniform.wgsl). */
@@ -204,7 +206,7 @@ export class ParticleSet {
     this.lp = d.createBuffer({ label: 'particles on the point masses', size: 16 * 32, usage: GPUBufferUsage.STORAGE });
     if (host.sinks) {
       const k = host.sinks;
-      this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + Math.max(1, k.cells)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + CAND_WORDS_ALL + Math.max(1, k.cells)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
       this.sp = d.createBuffer({ label: 'sink params', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.writeSinkParams();
     }
@@ -388,7 +390,7 @@ export class ParticleSet {
       this.gFill = bindGroup(d, this.pFill!, sinks);
       this.gClaim = bindGroup(d, this.pClaim!, { ...base, ...sinks, ...field });
       this.gFinalize = bindGroup(d, this.pFinalize!, { ...base, ...sinks });
-      this.gArgs = bindGroup(d, this.pArgs!, { ...base, 86: this.args });
+      this.gArgs = bindGroup(d, this.pArgs!, { ...base, ...sinks, 86: this.args });
       this.sinkFlags = undefined;
     }
     if (this.dep) {
@@ -454,7 +456,7 @@ export class ParticleSet {
   private resetSinks(data: ParticleData | null) {
     const d = this.host.device;
     const max = this.host.sinks!.max;
-    const head = new Uint32Array(max * (1 + SACC_WORDS + INFO_WORDS));
+    const head = new Uint32Array(max * (1 + SACC_WORDS + INFO_WORDS) + CAND_WORDS_ALL);
     let k = 0;
     if (data?.flags) data.flags.forEach((f, i) => { if (f & PF_SINK && k < max) head[k++] = i; });
     const list = head.subarray(0, k);

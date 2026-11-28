@@ -1,0 +1,58 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "molecular-cloud",
+  "name": "Star-forming molecular cloud",
+  "group": "Gravitational collapse",
+  "family": "molecular-cloud",
+  "familyName": "Star-forming molecular cloud",
+  "variant": "Standard",
+  "blurb": "A turbulent cloud of 1000 solar masses of cold molecular gas, 2 pc in radius, collapsing under its own gravity into filaments and cores that become sink particles, which keep taking gas: a young star cluster forming. The turbulence starts in balance with gravity (virial parameter 1). Units: parsecs and km/s, so one time unit is 0.98 Myr; the cloud's free-fall time is 1.5. Sinks are drawn as orange points; the diagnostics count them and their mass.",
+  "domain": {
+    "ndim": 3,
+    "n": 256,
+    "amr": 2,
+    "box": 8,
+    "supports2d": false,
+    "bc": { "lo": [3, 3, 3], "hi": [3, 3, 3] },
+    "units": {
+      "name": "cloud",
+      "length": { "unit": "pc", "value": 1 },
+      "mass": { "unit": "Msun", "value": 232.51 }
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": { "gamma": 1, "K": 0.04 },
+    "gravity": "isolated",
+    "G": "units",
+    "floors": { "rho": 1e-6 },
+    "sinks": { "on": true }
+  },
+  "mesh": { "jeansRefine": 8, "refineRho": 0.005 },
+  "parts": [
+    { "kind": "flow", "name": "molecular-cloud", "alpha": 1, "seed": 1 }
+  ],
+  "run": { "tEnd": null, "checkpointDt": 0.5, "tDyn": 1.52 },
+  "view": { "field": 0, "log": true, "mode": "volume" },
+  "featured": [
+    {
+      "path": "parts.0.alpha",
+      "id": "alpha",
+      "label": "Virial parameter",
+      "min": 0,
+      "max": 10,
+      "factor": 1.25,
+      "tip": "5 sigma^2 R / (G M): 1 is turbulence in balance with gravity; lower collapses sooner and makes fewer, heavier sinks, higher stays more diffuse. Changing it starts the run again"
+    },
+    {
+      "path": "parts.0.seed",
+      "id": "seed",
+      "label": "Turbulence seed",
+      "min": 1,
+      "max": 1000000,
+      "step": 1,
+      "tip": "Which random velocity field: each seed gives another cloud. Changing it starts the run again"
+    }
+  ]
+}
