@@ -52,8 +52,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let B = 0.5 * (lo + hi);
     emag = 0.5 * dot(B, B);
   }
-  if (abs(u2.w) > 0.5) {
-    // Solid and fixed cells keep their state.
+  // Solid and fixed cells keep their state, and so does every cell in a step the clock holds
+  // (dt = 0: amr/update.wgsl has why).
+  if (abs(u2.w) > 0.5 || !(g_dt > 0.0)) {
     textureStore(O1, c, u1);
     textureStore(O2, c, u2);
     return;

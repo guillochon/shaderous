@@ -454,6 +454,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     textureStore(O2, c, vec4<f32>(fz.lo.m, fz.hi.m, 0.0, 0.0));
     return;
   }
+  // A step the clock holds (a movie's frame time, a stop, a re-mesh: hydro/clock.wgsl), of no
+  // length: the cell keeps its state bit for bit, for a recorded run must be the unrecorded one.
+  // Taken at dt = 0, the rest of the step is not quite nothing: the dual-energy sync, the floors
+  // and the fluff's taming still act on a state that a re-mesh's prolongation has just made (its
+  // internal energy is not E - KE). A run with cycles of 32 held one just after a re-mesh, and
+  // went on differently. (The face records above are written as ever, of fluxes of no length.)
+  if (!(g_dt > 0.0)) {
+    textureStore(O1, c, textureLoad(U1, c, 0));
+    textureStore(O2, c, textureLoad(U2, c, 0));
+    return;
+  }
 
   // Gravity: a uniform external field, self-gravity from the field atlas, or both. The step is
   // kick-drift-kick. With self-gravity the second half kick needs the new potential and runs

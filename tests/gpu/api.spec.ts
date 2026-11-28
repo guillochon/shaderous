@@ -578,6 +578,7 @@ test('a movie with a time cadence leaves the run exactly as it would have been',
     // One timestep for all (pipelined refinement checks), and the default (automatic bins).
     { problem: 'sedov', dim: 2, n: 64, amr: 2, tbins: 0 },
     { problem: 'sedov', dim: 2, n: 64, amr: 2 },
+    { problem: 'sedov', dim: 2, n: 64, amr: 2, tbins: 5 },
   ]) {
     await call(page, 'load', setup);
     await watchChecks();
