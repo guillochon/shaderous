@@ -731,7 +731,9 @@ function syncTools() {
   const shapes = tool === 'obstacle';
   $('tp-size-row').hidden = shapes;
   if (shapes) $('tp-softness-row').hidden = true;
-  $('tool-shapes').hidden = $('tool-erase').hidden = !shapes;
+  // (In 1D an obstacle is a span of x: there is no shape to pick.)
+  $('tool-shapes').hidden = !shapes || cfg?.ndim === 1;
+  $('tool-erase').hidden = !shapes;
   for (const sh of SHAPES) $(`shape-${sh.mode}`).setAttribute('aria-pressed', String(shapeMode === sh.mode));
   $('tool-erase').setAttribute('aria-pressed', String(obstacleErase));
   if (shapes) drawBrush();
@@ -3181,7 +3183,9 @@ function bind() {
     if (tool === 'obstacle' && sim && !building && e.button === 0 && pointers.size === 0) {
       seeMods(e);
       const p = at(e);
-      if (shapeMode !== 'polygon') {
+      if (cfg.ndim === 1) {
+        draft = { mode: 'rect', id: e.pointerId, pts: [p], cur: p };
+      } else if (shapeMode !== 'polygon') {
         draft = { mode: shapeMode, id: e.pointerId, pts: [p], cur: p };
       } else if (!draft) {
         draft = { mode: 'polygon', id: -1, pts: [p], cur: p };
@@ -4996,6 +5000,11 @@ function draftBox(d: Draft) {
   const [x0, y0] = d.pts[0];
   let dx = d.cur[0] - x0;
   let dy = d.cur[1] - y0;
+  if (cfg.ndim === 1) {
+    // Only x means anything: the span reaches past the canvas above and below.
+    const h = canvas.clientHeight;
+    return mods.alt ? { cx: x0, cy: h / 2, hx: Math.abs(dx), hy: h } : { cx: x0 + dx / 2, cy: h / 2, hx: Math.abs(dx) / 2, hy: h };
+  }
   if (mods.shift) {
     // Shift: equal sides (a square, a circle).
     const m = Math.max(Math.abs(dx), Math.abs(dy));
@@ -5090,6 +5099,12 @@ function draftPath(d: Draft): string {
     return `M${[...d.pts, next].map((p) => p.join(' ')).join('L')}` + `M${fx + 4} ${fy}a4 4 0 1 0 -8 0a4 4 0 1 0 8 0`;
   }
   const b = draftBox(d);
+  // 1D: a line at each end of the span, over the strip of the box that is shown.
+  if (cfg.ndim === 1) {
+    const project = projector();
+    const [y0, y1] = [project([0.5, 0, 0.5]).y, project([0.5, 1, 0.5]).y];
+    return `M${b.cx - b.hx} ${y0}V${y1}M${b.cx + b.hx} ${y0}V${y1}`;
+  }
   if (d.mode === 'rect') return `M${b.cx - b.hx} ${b.cy - b.hy}h${2 * b.hx}v${2 * b.hy}h${-2 * b.hx}z`;
   return `M${b.cx - b.hx} ${b.cy}a${b.hx} ${b.hy} 0 1 0 ${2 * b.hx} 0a${b.hx} ${b.hy} 0 1 0 ${-2 * b.hx} 0`;
 }

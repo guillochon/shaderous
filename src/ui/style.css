@@ -264,7 +264,7 @@ details[open] > summary .sum { display: none; }
 /* The outline of an obstacle being drawn (orange when it erases). */
 #brush.outline { --tint: var(--accent); }
 #brush.outline.minus { --tint: #ff9d5c; }
-#brush.outline circle, #brush.outline ellipse, #brush.outline line { display: none !important; }
+#brush.outline circle, #brush.outline ellipse, #brush.outline line, #brush.outline path.span { display: none !important; }
 #brush path.shape { display: none; fill: color-mix(in srgb, var(--tint) 20%, transparent); stroke: var(--tint); stroke-width: 1.5; stroke-dasharray: 5 3; stroke-linejoin: round; }
 #brush.outline path.shape { display: block; }
 #brush.ball circle { fill: url(#brush-ball); }
