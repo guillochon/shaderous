@@ -644,6 +644,19 @@ default, and what it does. A number out of its range is held to it when the file
 A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 
 <!-- gen:setup-parts -->
+**`cluster`** (Particles). Light particles: a ball of them that live on the mesh. Without a mass they are tracers that follow the flow’s gravity; with a mass and self-gravity they pull on the gas and on one another, softened at about two cells (plans/hybrid-particles.md)
+
+| Key | In the dialog | Values | Meaning |
+| --- | --- | --- | --- |
+| `count` | Count | a whole number, 1 to 4194304. Default `1000` | How many particles |
+| `mass` | Total mass | a number, at least 0. Default `0` | Their mass together, shared equally: 0 makes them tracers, which pull on nothing |
+| `profile` | Profile | `plummer`, `uniform`. Default `plummer` | A Plummer sphere (the radius is its scale radius; cut at ten of them) or a ball of uniform density (a disk in 2D) |
+| `radius` | Radius | a number, at least 0. Default `0.1` | The Plummer sphere’s scale radius, or the ball’s radius |
+| `pos` | Position | `[x, y, z]`. Default `[0,0,0]` | Where it starts, relative to the box center |
+| `vel` | Velocity | `[x, y, z]`. Default `[0,0,0]` | How it moves at the start |
+| `velocities` | Velocities | `rest`, `virial`. Default `rest` | At rest (relative to the velocity above), or drawn from the Plummer sphere’s own equilibrium in its own gravity (3D) |
+| `seed` | Random seed | a whole number, 1 to 4294967295. Default `1` | Which random draw of positions and velocities |
+
 **`mass`** (Point mass). A point mass: softened gravity on the gas, with a sink that takes gas in. Point masses pull on one another and feel the gas. At most 32
 
 | Key | In the dialog | Values | Meaning |

@@ -1528,6 +1528,85 @@
     "oneOf": [
      {
       "type": "object",
+      "title": "Particles",
+      "properties": {
+       "kind": {
+        "const": "cluster"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "count": {
+        "type": "integer",
+        "title": "Count",
+        "description": "How many particles",
+        "minimum": 1,
+        "maximum": 4194304
+       },
+       "mass": {
+        "type": "number",
+        "title": "Total mass",
+        "description": "Their mass together, shared equally: 0 makes them tracers, which pull on nothing",
+        "minimum": 0
+       },
+       "profile": {
+        "enum": [
+         "plummer",
+         "uniform"
+        ],
+        "title": "Profile",
+        "description": "A Plummer sphere (the radius is its scale radius; cut at ten of them) or a ball of uniform density (a disk in 2D)"
+       },
+       "radius": {
+        "type": "number",
+        "title": "Radius",
+        "description": "The Plummer sphere’s scale radius, or the ball’s radius",
+        "minimum": 0
+       },
+       "pos": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "title": "Position",
+        "description": "Where it starts, relative to the box center"
+       },
+       "vel": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "title": "Velocity",
+        "description": "How it moves at the start"
+       },
+       "velocities": {
+        "enum": [
+         "rest",
+         "virial"
+        ],
+        "title": "Velocities",
+        "description": "At rest (relative to the velocity above), or drawn from the Plummer sphere’s own equilibrium in its own gravity (3D)"
+       },
+       "seed": {
+        "type": "number",
+        "title": "Random seed",
+        "description": "Which random draw of positions and velocities",
+        "minimum": 1,
+        "maximum": 4294967295
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "object",
       "title": "Point mass",
       "properties": {
        "kind": {
