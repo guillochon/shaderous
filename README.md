@@ -1,7 +1,5 @@
 ![shaderous](tools/logo/shaderous-logo-full.png)
 
-# Shaderous
-
 [![arXiv](https://img.shields.io/badge/arXiv-2611.31162-b31b1b.svg)](https://arxiv.org/abs/2611.31162)
 [![Valency](https://img.shields.io/badge/Valency-W__e4sja6m3-4b6cb7.svg)](https://hub.valency.io/works/W_e4sja6m3)
 
