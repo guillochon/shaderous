@@ -501,6 +501,7 @@ export class ParticleSet {
     if (data) this.add(data);
     this.base = this.written;
     this.slotsSeen = this.written;
+    this.baseMass = !data ? 0 : typeof data.mass === 'number' ? data.mass * this.written : data.mass.reduce((a, m) => a + m, 0);
     if (this.host.sinks) this.resetSinks(data);
   }
 
@@ -585,6 +586,8 @@ export class ParticleSet {
   base = 0;
   /** The slots in use when the totals were last read (a lower bound on the count now). */
   slotsSeen = 0;
+  /** The setup's own particles' mass (0: tracers), for the starlight's scale (render/particles.wgsl). */
+  baseMass = 0;
 
   /** No particle has been placed and none can be made: the readouts may skip the set. */
   get empty(): boolean {

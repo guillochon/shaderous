@@ -1,4 +1,5 @@
 // Volume, slice and projection rendering on the simulation's own device.
+import type { ParticleSet } from '../particles/particles';
 import { rectangular, type GridShape } from '../domain';
 import { assemble } from '../gpu/shaders';
 import { bindGroup, bindGroupUsed, computePipeline, type Gpu } from '../gpu/device';
@@ -366,7 +367,7 @@ export interface ProfileValues {
   solid: Uint8Array;
 }
 
-/** The most of a run's own particles drawn each frame: beyond it they are sampled (drawParticles). */
+/** The most of a run's own particles drawn as round points: beyond it they are starlight, a pixel each (particleView). */
 const PARTICLES_DRAWN = 250_000;
 /** Slots past the count last read that are drawn too: the particles made since (8192 stars a step at most). */
 const PARTICLE_MARGIN = 65_536;
@@ -407,6 +408,12 @@ export class Renderer {
   /** Light particles (render/particles.wgsl): the volume view's pipeline (with the tubes' depth) and the maps', their uniform, and their bind groups for the particles last drawn. */
   private pParticles!: GPURenderPipeline;
   private pParticlesDepth!: GPURenderPipeline;
+  /** Starlight (render/particles.wgsl pt_vs, light_fs): the points into the light buffer, and the buffer over the frame. */
+  private pStarPoints!: GPURenderPipeline;
+  private pStarlight!: GPURenderPipeline;
+  private pStarlightDepth!: GPURenderPipeline;
+  private starTex?: GPUTexture;
+  private gStar?: { set: ParticleSet; tex: GPUTexture; points: GPUBindGroup; flat: GPUBindGroup; depth: GPUBindGroup };
   private partView: GPUBuffer;
   private gParticles: { set: object; flat: GPUBindGroup; depth: GPUBindGroup } | null = null;
   private lineBuf: GPUBuffer | null = null;
@@ -486,7 +493,7 @@ export class Renderer {
     this.rangeBuf = this.device.createBuffer({ size: RANGE_WORDS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.rangeStage = this.device.createBuffer({ size: RANGE_WORDS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.atlasUni = this.device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.partView = this.device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.partView = this.device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.noTube = this.device.createTexture({ label: 'no tubes', size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
     this.fieldLines = new FieldLines(this.device, this.format);
     this.pathTube = new PathTube(this.device);
@@ -550,7 +557,30 @@ export class Renderer {
         },
         primitive: { topology: 'triangle-list' },
       });
-    [this.pParticles, this.pParticlesDepth] = await Promise.all([partPipe('particles', false), partPipe('particles (volume)', true)]);
+    // Starlight (a large set): each particle a pixel added into a float buffer, then that buffer
+    // laid over the frame (with the volume view's depth attachment, which it ignores).
+    const lightPipe = (withDepth: boolean) =>
+      this.device.createRenderPipelineAsync({
+        label: withDepth ? 'starlight (volume)' : 'starlight',
+        layout: 'auto',
+        ...(withDepth ? { depthStencil: depth('always') } : {}),
+        vertex: { module: parts, entryPoint: 'vs' },
+        fragment: { module: parts, entryPoint: 'light_fs', targets: [{ format: this.format, blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } }] },
+        primitive: { topology: 'triangle-list' },
+      });
+    [this.pParticles, this.pParticlesDepth, this.pStarPoints, this.pStarlight, this.pStarlightDepth] = await Promise.all([
+      partPipe('particles', false),
+      partPipe('particles (volume)', true),
+      this.device.createRenderPipelineAsync({
+        label: 'starlight points',
+        layout: 'auto',
+        vertex: { module: parts, entryPoint: 'pt_vs' },
+        fragment: { module: parts, entryPoint: 'pt_fs', targets: [{ format: 'r16float', blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } }] },
+        primitive: { topology: 'point-list' },
+      }),
+      lightPipe(false),
+      lightPipe(true),
+    ]);
     [this.pVolume, this.pVolumeAtlas, this.pSlice, this.pPick, this.pPickAtlas, this.pLines, this.pGuides] = await Promise.all([
       make('render/raymarch.wgsl', {}, true),
       make('render/raymarch.wgsl', atlas, true),
@@ -1170,9 +1200,11 @@ export class Renderer {
     this.fieldLines.encode(enc, sim, v, this.canvas.width, this.canvas.height, dpr, volume);
     // The path of a mass being placed: into the same targets, among the field lines' tubes.
     const tubes = (volume && !!this.orbit && this.pathTube.encode(enc, this.orbit, this.fieldLines.tubeTargets(this.canvas.width, this.canvas.height), !this.fieldLines.tubesDrawn)) || this.fieldLines.tubesDrawn;
+    const target = this.capture ? this.captureTarget() : this.ctx.getCurrentTexture();
+    const starlight = v.showParticles && !!sim.particles && this.starlightPass(enc, sim, volume, target.width, target.height);
     const rp = enc.beginRenderPass({
       colorAttachments: [
-        { view: (this.capture ? this.captureTarget() : this.ctx.getCurrentTexture()).createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] },
+        { view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] },
       ],
       // The volume view: the tubes' depth, for the lines drawn after the gas (cleared where none were drawn).
       ...(volume
@@ -1189,7 +1221,7 @@ export class Renderer {
     rp.draw(3);
     if (volume) this.drawLines(rp, sim, v.showBlocks);
     else if (v.mode !== 'projection' || nz === 1) this.fieldLines.drawFlat(rp);
-    if (v.showParticles && sim.particles) this.drawParticles(rp, sim, volume);
+    if (v.showParticles && sim.particles) this.drawParticles(rp, sim, volume, starlight);
     rp.end();
     return true;
   }
@@ -1279,24 +1311,66 @@ export class Renderer {
     }
   }
 
-  /** The light particles over the gas, read straight from their buffers (render/particles.wgsl). */
-  private drawParticles(rp: GPURenderPassEncoder, sim: Simulation, volume: boolean) {
+  /**
+   * The particles' view uniform (render/particles.wgsl PartView): what is drawn as points and, for
+   * a large set (more than PARTICLES_DRAWN of the setup's own particles), as starlight.
+   */
+  private particleView(sim: Simulation, volume: boolean): { starlight: boolean; n1: number; tail: number } {
     const set = sim.particles!;
     const c = sim.cfg;
     const box = c.problem.box;
     const lo = [0, 1, 2].map((a) => (a === 2 && c.ndim === 2 ? -box / 2 : -box / 2));
     const hi = lo.map((l) => l + box);
     const dpr = this.fixedSize ? 1 : this.canvas.width / Math.max(1, this.canvas.clientWidth);
-    // The setup's own particles (the first `base` slots) sampled: every s-th of them, each s times
-    // as bright, at most PARTICLES_DRAWN of them; a galaxy's millions cost as much to draw as its
-    // gas (2.5 million points took 80 ms of a 220 ms step). What comes after them (sinks, stars
-    // made since, the tools' tracers) drawn whole, up to a margin past the slots last counted.
+    // A galaxy's millions as round points cost as much to draw as its gas (2.5 million took 80 ms
+    // of a 220 ms step): past PARTICLES_DRAWN the setup's own are starlight, a pixel each. What
+    // comes after them (sinks, stars made since, the tools' tracers) is drawn as points, up to a
+    // margin past the slots last counted.
     const base = set.base;
-    const s = Math.max(1, Math.ceil(base / PARTICLES_DRAWN));
-    const n1 = Math.ceil(base / s);
+    const starlight = base > PARTICLES_DRAWN;
+    const n1 = starlight ? 0 : base;
     const tail = Math.max(0, Math.min(set.capacity, Math.max(set.slotsSeen, base) + PARTICLE_MARGIN) - base);
-    const view = new Float32Array([...lo, box, ...hi, 0, volume ? 1 : 0, 1.5 * dpr, this.canvas.width, this.canvas.height, s, n1, base, 0]);
+    // One unit of light: four times the set's mass spread over the box's face (a disk is many times
+    // denser than that: at the mean itself its whole face saturated); a massless particle counts
+    // as the mean.
+    const area = box * box;
+    const unit = (4 * (set.baseMass > 0 ? set.baseMass : base)) / area;
+    const mean = set.baseMass > 0 ? set.baseMass / Math.max(1, base) : 1;
+    const view = new Float32Array([...lo, box, ...hi, 0, volume ? 1 : 0, 1.5 * dpr, this.canvas.width, this.canvas.height, 1, n1, base, 0, 1 / unit, mean, 0, 0]);
     this.device.queue.writeBuffer(this.partView, 0, view);
+    return { starlight, n1, tail };
+  }
+
+  /** A large set's starlight, summed into its float buffer before the frame's pass; false for a set drawn as points. */
+  private starlightPass(enc: GPUCommandEncoder, sim: Simulation, volume: boolean, w: number, h: number): boolean {
+    const set = sim.particles!;
+    if (!this.particleView(sim, volume).starlight) return false;
+    if (!this.starTex || this.starTex.width !== w || this.starTex.height !== h) {
+      this.starTex?.destroy();
+      this.starTex = this.device.createTexture({ label: 'starlight', size: [w, h], format: 'r16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    }
+    if (this.gStar?.set !== set || this.gStar.tex !== this.starTex) {
+      const res = { 0: this.cam, 5: set.pos, 6: set.acc, 7: set.head, 8: this.partView };
+      const lit = { 9: this.starTex.createView() };
+      this.gStar = { set, tex: this.starTex, points: bindGroup(this.device, this.pStarPoints, res), flat: bindGroup(this.device, this.pStarlight, lit), depth: bindGroup(this.device, this.pStarlightDepth, lit) };
+    }
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: this.starTex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+    rp.setPipeline(this.pStarPoints);
+    rp.setBindGroup(0, this.gStar.points);
+    rp.draw(Math.min(set.base, set.capacity));
+    rp.end();
+    return true;
+  }
+
+  /** The light particles over the gas, read straight from their buffers (render/particles.wgsl): starlight for a large set, round points for the rest. */
+  private drawParticles(rp: GPURenderPassEncoder, sim: Simulation, volume: boolean, starlight: boolean) {
+    const set = sim.particles!;
+    const { n1, tail } = this.particleView(sim, volume);
+    if (starlight && this.gStar) {
+      rp.setPipeline(volume ? this.pStarlightDepth : this.pStarlight);
+      rp.setBindGroup(0, volume ? this.gStar.depth : this.gStar.flat);
+      rp.draw(3);
+    }
     if (this.gParticles?.set !== set) {
       const res = { 0: this.cam, 5: set.pos, 6: set.acc, 7: set.head, 8: this.partView };
       this.gParticles = { set, flat: bindGroup(this.device, this.pParticles, res), depth: bindGroup(this.device, this.pParticlesDepth, res) };

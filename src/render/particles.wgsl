@@ -4,13 +4,22 @@
 // field lines' tubes in front of it; in the slice and projection views (and a 2D run) it is put
 // where the slice view's square shows its place along the map's two axes (render/slice.wgsl),
 // whatever its depth. Read straight from the particles' buffers: nothing is copied per frame.
+//
+// A large set (more than renderer.ts PARTICLES_DRAWN of the setup's own particles: a galaxy's
+// millions) is drawn as starlight instead: each of its particles a single pixel (pt_vs, a point
+// list: one vertex, one fragment) adding its mass over the pixel's area to a float buffer, so the
+// buffer holds the stars' surface density as projected, the same at any zoom, every particle
+// counted; light_fs then lays it over the frame as 1 - exp(-L) of the stars' color, L in units of
+// the set's mass over the box's face. What the run adds after the setup's own (sinks, stars made
+// since, the tools' tracers) is still drawn as points of their own.
 #include "render/camera.wgsl"
 
 struct PartView {
   lo: vec4<f32>,     // the domain's lower corner relative to the box center; w: the view box's side
   hi: vec4<f32>,     // its upper corner
   mode: vec4<f32>,   // (1 volume view, 0 a map; point radius in pixels; canvas width and height in pixels)
-  samp: vec4<f32>,   // (s, n1, base, 0): instances below n1 draw every s-th of the first base slots, s times as bright; the rest the slots from base on, whole
+  samp: vec4<f32>,   // (1, n1, base, 0): instances below n1 draw the first slots (all base of them, or none when they are starlight); the rest the slots from base on
+  lt: vec4<f32>,     // starlight: (1 / the surface density that is one unit of light, the mass a massless particle counts as, 0, 0)
 }
 
 @group(0) @binding(5) var<storage, read> PPOS: array<vec4<f32>>;
@@ -39,10 +48,8 @@ fn part_vs(@builtin(vertex_index) k: u32, @builtin(instance_index) inst: u32) ->
   out.corner = vec2<f32>(0.0);
   out.color = vec4<f32>(0.0);
   out.w = 1.0;
-  let stride = u32(PV.samp.x);
   let n1 = u32(PV.samp.y);
-  let sampled = inst < n1;
-  let i = select(u32(PV.samp.z) + inst - n1, inst * stride, sampled);
+  let i = select(u32(PV.samp.z) + inst - n1, inst, inst < n1);
   if (i >= PHEAD[3]) { return out; }
   let flags = bitcast<u32>(PACC[i].w);
   if ((flags & 1u) != 0u) { return out; }
@@ -57,8 +64,9 @@ fn part_vs(@builtin(vertex_index) k: u32, @builtin(instance_index) inst: u32) ->
   // Particles of mass, fainter the more there are: drawn added, a galaxy's millions would make
   // its disk one white blot over the gas. Each takes 1 / N of 20,000 points' light, so where they
   // crowd (a disk's center) they still add up to bright and where they thin out they fade.
-  // (A sampled particle stands for `stride` of them.)
-  if (p.w > 0.0) { col = vec4<f32>(1.0, 0.86, 0.55, min(0.6 * min(1.0, 20000.0 / f32(max(PHEAD[3], 1u))) * select(1.0, f32(stride), sampled), 0.6)); }
+  // (With the setup's own as starlight, n1 = 0, the points are what came after them: counted alone.)
+  let shown = select(PHEAD[3], PHEAD[3] - min(PHEAD[3], u32(PV.samp.z)), n1 == 0u);
+  if (p.w > 0.0) { col = vec4<f32>(1.0, 0.86, 0.55, 0.6 * min(1.0, 20000.0 / f32(max(shown, 1u)))); }
   if ((flags & 4u) != 0u) {
     col = vec4<f32>(1.0, 0.55, 0.2, 0.9);
     radius *= 2.0;
@@ -113,3 +121,61 @@ fn part_fs_depth(in: POut) -> PFrag {
 fn part_fs(in: POut) -> @location(0) vec4<f32> {
   return part_color(in);
 }
+
+// Starlight, first pass: each of the setup's own particles a pixel, adding its mass over the
+// pixel's area (at its depth in the volume view) in units of PV.lt.x's surface density. A sink or
+// a tool's tracer is left to the points (part_vs).
+struct PtOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) light: f32,
+}
+
+@vertex
+fn pt_vs(@builtin(vertex_index) i: u32) -> PtOut {
+  var out: PtOut;
+  out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+  out.light = 0.0;
+  if (i >= min(PHEAD[3], u32(PV.samp.z))) { return out; }
+  let flags = bitcast<u32>(PACC[i].w);
+  if ((flags & (1u | 4u | 8u)) != 0u) { return out; }
+  let p = PPOS[i];
+  let m = select(PV.lt.y, p.w, p.w > 0.0);
+  var px: f32;
+  if (PV.mode.x > 0.5) {
+    let b = p.xyz / PV.lo.w;
+    let d = b - C.eye.xyz;
+    let w = dot(d, C.fwd.xyz);
+    if (w <= 0.0) { return out; }
+    let c = vec2<f32>(dot(d, C.right.xyz) / (C.p.x * C.p.y), dot(d, C.up.xyz) / C.p.x);
+    out.pos = vec4<f32>(c, 0.0, w);
+    // (C.o.y: a pixel's height over its distance, in the view box's units.)
+    px = C.o.y * w * PV.lo.w;
+  } else {
+    let f = (p.xyz - PV.lo.xyz) / max(PV.hi.xyz - PV.lo.xyz, vec3<f32>(1.0e-30));
+    let ax = map_axes_p();
+    let sd = vec2<f32>(f[ax.x], f[ax.y]);
+    let st0 = (sd - C.r.zw) * C.r.y;
+    out.pos = vec4<f32>((st0.x - C.eye.w) / C.right.w, st0.y / C.up.w, 0.5, 1.0);
+    // (The map's side over the pixels it spans: 2 up.w / zoom of the canvas's height.)
+    px = (PV.hi[ax.y] - PV.lo[ax.y]) * 2.0 * C.up.w / (C.r.y * PV.mode.w);
+  }
+  // (Held where one particle alone would light its pixel fully, which a float16 sum could overflow.)
+  out.light = min(m * PV.lt.x / max(px * px, 1.0e-30), 16.0);
+  return out;
+}
+
+@fragment
+fn pt_fs(in: PtOut) -> @location(0) vec4<f32> {
+  return vec4<f32>(in.light, 0.0, 0.0, 0.0);
+}
+
+// Starlight, second pass: the summed light over the frame, added, as 1 - exp(-L) of the stars' color.
+@group(0) @binding(9) var LIGHT: texture_2d<f32>;
+
+@fragment
+fn light_fs(in: VOut) -> @location(0) vec4<f32> {
+  let L = textureLoad(LIGHT, vec2<i32>(in.pos.xy), 0).r;
+  let a = 1.0 - exp(-L);
+  return vec4<f32>(vec3<f32>(1.0, 0.86, 0.55) * a, a);
+}
+
