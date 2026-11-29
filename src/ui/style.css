@@ -609,23 +609,14 @@ body.validate .buttons-cell button + button { margin-left: 4px; }
   #rail.closed #rail-toggle { padding: 0 10px; }
   #colorbar canvas { height: 120px; }
   .cb-checks .check { font-size: 12px; min-height: 22px; }
-  /* The color map menu: a button with the ramp's preview, and a list that opens to the left over the stage. */
-.cmap-menu { position: relative; }
-.cmap-menu button { display: flex; align-items: center; gap: 4px; width: 100%; height: 20px; padding: 0 3px; font-size: 10.5px; text-align: left; background: rgba(29, 35, 48, 0.85); overflow: hidden; }
-.cmap-menu button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmap-menu .swatch { flex: none; display: inline-block; width: 60px; height: 6px; border-radius: 3px; }
-#cmap-btn .swatch { width: 14px; }
-.cmap-list {
-  position: absolute; right: 0; top: 22px; z-index: 5; width: 150px; max-height: 60vh; overflow-y: auto; padding: 3px;
-  display: flex; flex-direction: column; gap: 1px; background: rgba(21, 25, 34, 0.97); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-}
-.cmap-list[hidden] { display: none; }
-.cmap-list .check { font-size: 11px; height: 18px; color: #aab3c5; cursor: pointer; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
-.cmap-list .check input { width: 12px; height: 12px; margin-right: 4px; }
-.cmap-list button { border-color: transparent; background: transparent; }
-.cmap-list button:hover { background: #223049; }
-.cmap-list button[aria-selected='true'] { border-color: var(--accent); }
-#colorbar select { height: 26px; font-size: 12px; }
+  /* The rail scrolls here and would clip a list reaching out of it: the list is fixed to the screen, bigger to touch. */
+  .cmap-menu button { height: 26px; font-size: 12px; }
+  #cmap-btn .swatch { width: 14px; }
+  .cmap-list { position: fixed; right: 82px; top: 8px; width: 180px; max-height: calc(100% - 90px); }
+  .cmap-list button { height: 30px; font-size: 13px; }
+  .cmap-list .check { height: 30px; font-size: 13px; }
+  .cmap-list .check input { width: 16px; height: 16px; }
+  #colorbar select { height: 26px; font-size: 12px; }
   #tools button { height: 34px; }
   .scrub, #tools #tool-rest, #tools #tool-fixed, #tools #tool-erase, #tools #tool-clear, #tools #tool-shapes button, #tools #tool-index button, #tools #tool-star-field button { height: 26px; }
   .scrub span { line-height: 26px; }

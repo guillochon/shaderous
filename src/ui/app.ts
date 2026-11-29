@@ -220,7 +220,7 @@ side.innerHTML = `
     <div id="timing"></div>
   </details>
 
-  <footer><a href="validate.html" title="Run the test problems and compare them with exact solutions">Validation suite</a> &middot; <a href="https://github.com/guillochon/shaderous" target="_blank" rel="noopener" title="The code of this simulator">Source on GitHub</a> &middot; Paper: <a href="https://arxiv.org/abs/2611.31162" target="_blank" rel="noopener" title="The paper that describes this simulator, on arXiv">ArXiv</a> &middot; <a href="https://hub.valency.io/works/W_e4sja6m3" target="_blank" rel="noopener" title="The paper that describes this simulator, on Valency">Valency</a><br>drag to orbit (pan in a slice), wheel or pinch to zoom, double-click to reset a slice, space to play or pause<br>with an editing tool picked, drag edits the gas and right-drag moves the view, ↑ ↓ move its ball in depth (Shift: 10&times;, Home: back); Esc puts the tool away; each tool's key (shown on hover) picks it up or puts it away<br><span title="Build of the page you are looking at">build ${BUILD}</span></footer>
+  <footer><a href="validate.html" title="Run the test problems and compare them with exact solutions">Validation suite</a> &middot; <a href="https://github.com/guillochon/shaderous" target="_blank" rel="noopener" title="The code of this simulator">GitHub</a> &middot; <a href="https://arxiv.org/abs/2611.31162" target="_blank" rel="noopener" title="The paper that describes this simulator, on arXiv">ArXiv</a> &middot; <a href="https://hub.valency.io/works/W_e4sja6m3" target="_blank" rel="noopener" title="The paper that describes this simulator, on Valency">Valency</a><br>drag to orbit (pan in a slice), wheel or pinch to zoom, double-click to reset a slice, space to play or pause<br>with an editing tool picked, drag edits the gas and right-drag moves the view, ↑ ↓ move its ball in depth (Shift: 10&times;, Home: back); Esc puts the tool away; each tool's key (shown on hover) picks it up or puts it away<br><span title="Build of the page you are looking at">build ${BUILD}</span></footer>
 `;
 
 // On a phone the rail lies over the simulation, so it can be put away (remembered in this
@@ -1499,7 +1499,7 @@ function syncControls() {
   // Fog and Exact are settings of the isosurfaces: shown under Contours while it is on.
   $('fog-check').hidden = $('exact-check').hidden = !view.contours;
   $<HTMLInputElement>('box').checked = view.box;
-  $<HTMLInputElement>('box').disabled = !marching;
+  $('box').closest('label')!.hidden = !marching;
   // Turning with the frame: a 3D run in a rotating frame (not a shearing box), in the volume view.
   $('row-turnframe').hidden = !frameOmega();
   $<HTMLInputElement>('turnframe').checked = view.turnWithFrame;
