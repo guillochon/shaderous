@@ -912,6 +912,14 @@ energy summed per cell in fixed point and turned into heat by the second kick) i
 
 ### G7.2 Initial conditions
 
+**Built 2026-11-28** (numerics section 28's last part; GPU test `galaxy-live`; presets `galaxy`,
+`galaxy-live-ism`), the built-in method only: the galaxy part's `live` draws the disk and bulge
+from the static presets' Miyamoto-Nagai and Hernquist densities (not an exponential disk), so the
+gas's balance and the damping zone keep their analytic model, with Hernquist's moments in the whole
+potential, the gas's pull included. GADGET-style files are not read yet. The two tests are one
+(`galaxy-live`: the Q = 2 run serves both), at 156 pc and 625,000 particles, one orbit, to keep the
+suite short.
+
 An equilibrium disk and bulge in the static halo:
 
 - built in: Hernquist's (1993) moment method (local Maxwellians from the Jeans equations,

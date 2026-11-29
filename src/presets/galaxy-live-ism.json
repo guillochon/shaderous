@@ -1,0 +1,85 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy-live-ism",
+  "extends": "galaxy-ism",
+  "name": "Disk galaxy, live stars and a star-forming interstellar medium",
+  "family": "galaxy",
+  "familyName": "Disk galaxy with live stars",
+  "variant": "Star-forming ISM",
+  "blurb": "The disk galaxy with live stars, its gas the star-forming interstellar medium: it cools to 100 K and heats to the hot phase, inside a hot halo, and forms star particles of 10^4 solar masses that join the live disk and whose supernovae go off from 3 to 40 Myr after their birth. Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3. Set the GPU memory to 5 GB or more.",
+  "parts": [
+    {
+      "kind": "galaxy",
+      "id": "galaxy",
+      "halo": {
+        "v0": 22,
+        "rc": 6
+      },
+      "disk": {
+        "mass": 1720,
+        "a": 3,
+        "b": 0.3
+      },
+      "bulge": {
+        "mass": 430,
+        "a": 0.5
+      },
+      "live": {
+        "count": 2000000,
+        "bulgeCount": 500000,
+        "toomre": 1.5,
+        "seed": 1
+      }
+    },
+    {
+      "kind": "flow",
+      "name": "galaxy-gas",
+      "toomre": 1.2,
+      "perturb": 0.01,
+      "seed": 1,
+      "rIn": 2,
+      "dampFrom": 17,
+      "haloT": 66,
+      "haloRho": 0.01
+    }
+  ],
+  "featured": [
+    {
+      "path": "parts.0.live.toomre",
+      "id": "Qs",
+      "label": "Stars' Toomre Q at 8 kpc",
+      "min": 0.5,
+      "max": 5,
+      "step": 0.1,
+      "tip": "The stellar disk's Toomre Q at 8 kpc, through its radial velocity dispersion: below about 1.5 the stars grow spiral arms of their own, and may form a bar. Changing it starts the run again"
+    },
+    {
+      "path": "parts.1.toomre",
+      "id": "Q",
+      "label": "Toomre Q at 8 kpc",
+      "min": 0.3,
+      "max": 5,
+      "step": 0.1,
+      "tip": "The gas's Toomre stability parameter at 8 kpc, through its surface density. Changing it starts the run again"
+    },
+    {
+      "path": "physics.stars.efficiency",
+      "id": "eff",
+      "label": "Star formation efficiency",
+      "min": 0,
+      "max": 0.2,
+      "step": 0.005,
+      "tip": "The share of the dense, cold gas made into stars per free-fall time. Changing it starts the run again"
+    },
+    {
+      "path": "physics.stars.density",
+      "id": "sfrho",
+      "label": "Star formation density",
+      "min": 0.1,
+      "max": 100,
+      "factor": 1.5,
+      "tip": "Gas denser than this (code units: 0.69 hydrogen atoms per cm3 each) may make stars. Changing it starts the run again"
+    }
+  ]
+}

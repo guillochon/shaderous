@@ -49,7 +49,10 @@ fn part_vs(@builtin(vertex_index) k: u32, @builtin(instance_index) i: u32) -> PO
   // Bigger for a sink and for a heavier particle; tracers the smallest.
   var radius = PV.mode.y;
   var col = vec4<f32>(0.55, 0.8, 1.0, 0.55);
-  if (p.w > 0.0) { col = vec4<f32>(1.0, 0.86, 0.55, 0.6); }
+  // Particles of mass, fainter the more there are: drawn added, a galaxy's millions would make
+  // its disk one white blot over the gas. Each takes 1 / N of 20,000 points' light, so where they
+  // crowd (a disk's center) they still add up to bright and where they thin out they fade.
+  if (p.w > 0.0) { col = vec4<f32>(1.0, 0.86, 0.55, 0.6 * min(1.0, 20000.0 / f32(max(PHEAD[3], 1u)))); }
   if ((flags & 4u) != 0u) {
     col = vec4<f32>(1.0, 0.55, 0.2, 0.9);
     radius *= 2.0;

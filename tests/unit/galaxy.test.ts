@@ -106,3 +106,78 @@ describe('the galaxy presets’ initial states', () => {
     }
   }, 60_000);
 });
+
+describe('a live stellar disk and bulge (setup/parts/live_galaxy.ts)', () => {
+  it('draws the Miyamoto-Nagai disk and the Hernquist bulge, rotating with the drift and the Q asked for', async () => {
+    const { presetSpec } = await import('../../src/presets/index');
+    const { cloneSetup } = await import('../../src/setup/spec');
+    const { buildLiveGalaxy } = await import('../../src/setup/parts/live_galaxy');
+    const spec = cloneSetup(presetSpec('galaxy-gas')!);
+    const gp = spec.parts!.find((p) => p.kind === 'galaxy') as { live?: unknown };
+    gp.live = { count: 400000, bulgeCount: 100000, toomre: 1.5, seed: 3 };
+    const d = buildLiveGalaxy(spec, 1, 3)!;
+    const { gasPull } = await import('../../src/setup/parts/flows/galaxy');
+    const gas = gasPull(spec, 1, 3)!;
+    const n = d.pos.length / 3;
+    expect(n).toBe(500000);
+    const mass = d.mass as Float32Array;
+    let mDisk = 0;
+    let mBulge = 0;
+    for (let i = 0; i < n; i++) (i < 400000 ? (mDisk += mass[i]) : (mBulge += mass[i]));
+    // Inside R = 18 and |z| = 4 the disk holds some 80% of its 1720; the bulge inside r = 18, 95% of its 430.
+    expect(mDisk / 1720).toBeGreaterThan(0.75);
+    expect(mDisk / 1720).toBeLessThan(0.9);
+    expect(mBulge / 430).toBeCloseTo((18 / 18.5) ** 2, 3);
+    // The disk's surface density in rings against the Miyamoto-Nagai disk's (integrated in z), and
+    // its rotation and dispersion at 8.
+    const MWs = { halo: { v0: 22, rc: 6, q: 1 }, disk: { gm: 1720, a: 3, b: 0.3 }, bulge: { gm: 430, a: 0.5 } };
+    const mn = (R: number, z: number) => {
+      const zeta = Math.sqrt(z * z + 0.09);
+      const w = 3 + zeta;
+      return ((0.09 * 1720) / (4 * Math.PI)) * (3 * R * R + (3 + 3 * zeta) * w * w) / ((R * R + w * w) ** 2.5 * zeta ** 3);
+    };
+    const sigmaMN = (R: number) => {
+      let s = 0;
+      for (let z = 0.0005; z < 4; z += 0.001) s += mn(R, z) * 0.001;
+      return 2 * s;
+    };
+    for (const R of [2, 5, 8, 12]) {
+      let m = 0;
+      let vp = 0;
+      let vp2 = 0;
+      let vr2 = 0;
+      let k = 0;
+      for (let i = 0; i < 400000; i++) {
+        const x = d.pos[3 * i];
+        const y = d.pos[3 * i + 1];
+        const r = Math.hypot(x, y);
+        if (Math.abs(r - R) > 0.25) continue;
+        m += mass[i];
+        const vx = d.vel![3 * i];
+        const vy = d.vel![3 * i + 1];
+        const vphi = (x * vy - y * vx) / r;
+        const vrad = (x * vx + y * vy) / r;
+        vp += vphi;
+        vp2 += vphi * vphi;
+        vr2 += vrad * vrad;
+        k++;
+      }
+      const sig = m / (2 * Math.PI * R * 0.5);
+      expect(sig / sigmaMN(R), `Sigma at ${R}`).toBeGreaterThan(0.95);
+      expect(sig / sigmaMN(R), `Sigma at ${R}`).toBeLessThan(1.05);
+      const mean = vp / k;
+      // Slower than the circular speed (the asymmetric drift), but not by much.
+      // (The circular speed with the gas disk's pull, which the stars' balance includes.)
+      const vc = Math.sqrt(galaxyVc2(MWs, R) + gas.vc2(R));
+      expect(mean / vc, `rotation at ${R}`).toBeLessThan(1.01);
+      expect(mean / vc, `rotation at ${R}`).toBeGreaterThan(0.85);
+      if (R === 8) {
+        // Toomre's Q from the drawn radial dispersion (kappa of the potential and the gas's pull).
+        const sR = Math.sqrt(vr2 / k);
+        const Q = (sR * Math.sqrt(galaxyKappa2(MWs, 8))) / (3.36 * sigmaMN(8));
+        expect(Q).toBeGreaterThan(1.3);
+        expect(Q).toBeLessThan(1.75);
+      }
+    }
+  }, 60_000);
+});

@@ -4406,9 +4406,49 @@ first 3 Myr go unchecked. The coldest gas is about 200 K, the hottest $`8\times1
 $`2\times10^8`$ K, a cell beside several older stars taking the jump more than once), and the
 29 Myr take 2184 steps against 1740.
 
+### Live stars (stage 4)
+
+With `live` on the galaxy part (`src/setup/parts/live_galaxy.ts`; 3D, self-gravity) the stellar
+disk and bulge are particles that move and pull, and the run's static potential is the halo's
+alone. The particles are drawn from the same Miyamoto-Nagai disk and Hernquist bulge, so their
+potential is the static one they replace, to their noise and the mesh, and the gas disk's balance
+(which the flow computes against the whole analytic model, and the damping zone's target with
+the two analytic terms added back) needs no change. The disk's density is tabulated on
+720 x 640 cells of $`(R, z)`$ out to `rMax` (0.9 of the half-box) and `zMax` (0.2 of it); a particle
+picks a cell from the cumulative mass and a place in it uniformly (in $`R^2`$). The Miyamoto-Nagai
+disk's heavy tail beyond those bounds (some 16% of its mass in the presets' box) is left out; the
+bulge is cut at `rMax` (5%). Each particle carries its share of the mass inside.
+
+The velocities follow [Hernquist (1993)][Hernquist1993]'s moments, in the whole potential (halo,
+disk, bulge, and with a self-gravitating gas disk its pull: Freeman's thin disk radially, a sheet
+of scale height $`c_s^2/\pi G\Sigma`$ vertically):
+- $`\sigma_z^2(R, z) = \rho^{-1}\int_z^{z_\max}\rho\,\partial_z\Phi\,dz'`$, by columns of the table;
+- $`\sigma_R^2 \propto \Sigma(R)`$ (as an isothermal sheet's $`\sigma_z^2`$ is), scaled so that Toomre's
+  $`Q = \sigma_R\kappa/3.36G\Sigma`$ is `toomre` at 8 kpc, and held under $`0.7\,v_c`$;
+- $`\sigma_\phi^2 = \sigma_R^2\kappa^2/4\Omega^2`$, and the mean rotation from the asymmetric drift,
+  $`\bar v_\phi^2 = v_c^2 + \sigma_R^2\,(d\ln(\Sigma\sigma_R^2)/d\ln R + 1 - \kappa^2/4\Omega^2)`$;
+- the bulge isotropic, $`\sigma^2(r) = \rho^{-1}\int_r^\infty\rho\,v_c^2/r'\,dr'`$, the potential taken
+  as spherical through the midplane's circular speed.
+
+Each component is a Gaussian draw from a seeded generator. The unit test draws 400,000 disk
+particles: their surface density in rings at 2 to 12 kpc is the Miyamoto-Nagai disk's to 5%,
+their rotation between 0.85 and 1.01 of the circular speed, and their Q at 8 kpc 1.3 to 1.75 for 1.5.
+Particles of mass are drawn fainter the more there are (each $`\min(1, 2\times10^4/N)`$ of the
+usual light), so a disk of millions shows its structure and the gas through it.
+
+| Test (3D, blocks, 156 pc: 256 finest across 40 kpc; 500,000 disk and 125,000 bulge particles; gas at Q = 3) | Measured |
+|---|---|
+| `galaxy-live`, stars at Q = 2, one orbit at 8 kpc | angular momentum inside 15 kpc $`+0.08\%`$; at 4, 8, 12 kpc surface density $`+3.1\%`$, $`+1.4\%`$, $`+0.2\%`$; mean height $`+7.9\%`$, $`+5.0\%`$, $`+1.6\%`$; radial dispersion $`+3.5\%`$, $`+4.2\%`$, $`+2.2\%`$; rotation at 8 kpc $`-1.0\%`$; 1234 of 625,000 particles leave through the faces |
+| `galaxy-live`, stars at Q = 1.2 against Q = 2 | amplitude of the stellar disk's modes $`m = 2`$ to 6 at 5 to 11 kpc grows $`5.7\times`$ against $`2.8\times`$ (from the particles' noise, 0.0033) |
+
+The presets `galaxy` (the gas disk at Q = 1.2) and `galaxy-live-ism` (the star-forming medium,
+whose star particles join the live disk) carry 2 million disk and 500,000 bulge particles at
+78 pc.
+
 
 ## References
 
+[Hernquist1993]: https://doi.org/10.1086/191784
 [Leitherer1999]: https://doi.org/10.1086/313233
 [RB1995]: https://ui.adsabs.harvard.edu/abs/1995ApJ...440..634R
 [Stinson2006]: https://doi.org/10.1111/j.1365-2966.2006.11097.x
@@ -4550,6 +4590,7 @@ $`2\times10^8`$ K, a cell beside several older stars taking the jump more than o
 - Hamada, T., & Salpeter, E. E. (1961). Models for Zero-Temperature Stars. ApJ 134, 683. [doi:10.1086/147195](https://doi.org/10.1086/147195)
 - Hachisu, I. (1986). A Versatile Method for Obtaining Structures of Rapidly Rotating Stars. II. Three-dimensional Self-consistent Field Method. ApJS 62, 461. [doi:10.1086/191148](https://doi.org/10.1086/191148)
 - Harten, A., Lax, P. D., & van Leer, B. (1983). On Upstream Differencing and Godunov-Type Schemes for Hyperbolic Conservation Laws. SIAM Review 25, 35. [doi:10.1137/1025002](https://doi.org/10.1137/1025002)
+- Hernquist, L. (1993). N-body realizations of compound galaxies. ApJS 86, 389. [doi:10.1086/191784](https://doi.org/10.1086/191784)
 - Hawley, J. F. (2000). Global Magnetohydrodynamical Simulations of Accretion Tori. ApJ 528, 462. [doi:10.1086/308180](https://doi.org/10.1086/308180)
 - Hawley, J. F., Guan, X., & Krolik, J. H. (2011). Assessing Quantitative Results in Accretion Simulations: From Local to Global. ApJ 738, 84. [doi:10.1088/0004-637X/738/1/84](https://doi.org/10.1088/0004-637X/738/1/84)
 - Ida, S., Canup, R. M., & Stewart, G. R. (1997). Lunar accretion from an impact-generated disk. Nature 389, 353. [doi:10.1038/38669](https://doi.org/10.1038/38669)

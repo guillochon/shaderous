@@ -71,7 +71,7 @@ const MOTION: Schema = obj({
 const PROFILE: Schema = { array: 'pair', max: 32 };
 
 const PART_SCHEMAS: Record<string, Record<string, Schema>> = {
-  galaxy: { halo: obj({ v0: 'number', rc: 'number', q: 'number' }), disk: obj({ mass: 'number', a: 'number', b: 'number' }), bulge: obj({ mass: 'number', a: 'number' }), spiral: obj({ strength: 'number', arms: 'int', pitch: 'number', r0: 'number', rIn: 'number', zs: 'number', ramp: 'number' }) },
+  galaxy: { halo: obj({ v0: 'number', rc: 'number', q: 'number' }), disk: obj({ mass: 'number', a: 'number', b: 'number' }), bulge: obj({ mass: 'number', a: 'number' }), spiral: obj({ strength: 'number', arms: 'int', pitch: 'number', r0: 'number', rIn: 'number', zs: 'number', ramp: 'number' }), live: obj({ count: 'int', bulgeCount: 'int', toomre: 'number', rMax: 'number', zMax: 'number', seed: 'int' }) },
   cluster: { count: 'int', mass: 'number', profile: partChoice('cluster', 'profile'), radius: 'number', pos: 'vec3', vel: 'vec3', velocities: partChoice('cluster', 'velocities'), seed: 'number' },
   mass: { gm: 'number', pos: 'vec3', vel: 'vec3', soft: 'number', sink: 'number', sinkRate: 'number', massless: 'boolean', fixed: 'boolean', onOrbit: 'boolean' },
   orbit: { of: { array: 'string', max: 2 }, type: partChoice('orbit', 'type'), q: 'number', separation: 'number', ecc: 'number', incl: 'number', retrograde: 'boolean', fill: 'number', corotating: 'boolean', track: 'boolean', release: 'boolean', beta: 'number', start: 'number', impact: 'number', starts: 'number', debris: 'boolean' },

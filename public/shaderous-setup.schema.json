@@ -1780,6 +1780,54 @@
         "additionalProperties": false,
         "title": "Spiral arms",
         "description": "A logarithmic spiral potential (Roberts 1969), static in the frame turning at the pattern speed: set the rotating frame’s Ω (z) to the pattern speed. Inside corotation the gas shocks as it enters the arms"
+       },
+       "live": {
+        "type": "object",
+        "properties": {
+         "count": {
+          "type": "integer",
+          "title": "Disk particles",
+          "description": "How many particles make the stellar disk: more is less noise (each takes 48 bytes of GPU memory)",
+          "minimum": 0,
+          "maximum": 16777216
+         },
+         "bulgeCount": {
+          "type": "integer",
+          "title": "Bulge particles",
+          "description": "How many particles make the bulge (default: a quarter of the disk’s)",
+          "minimum": 0,
+          "maximum": 16777216
+         },
+         "toomre": {
+          "type": "number",
+          "title": "Stars’ Toomre Q at 8",
+          "description": "The stellar disk’s Q = σ_R κ / (3.36 G Σ) at 8 (kpc in the galaxy presets), through its radial velocity dispersion: below about 1.5 it grows arms and may form a bar",
+          "minimum": 0.3,
+          "maximum": 10
+         },
+         "rMax": {
+          "type": "number",
+          "title": "Outer radius",
+          "description": "The disk and bulge are drawn out to this radius (default: 0.9 of the box’s half-width)",
+          "minimum": 0.000001
+         },
+         "zMax": {
+          "type": "number",
+          "title": "Height",
+          "description": "The disk is drawn out to this height above and below the plane (default: 0.2 of the box’s half-width)",
+          "minimum": 0.000001
+         },
+         "seed": {
+          "type": "integer",
+          "title": "Random seed",
+          "description": "Which draw of the particles",
+          "minimum": 1,
+          "maximum": 4294967295
+         }
+        },
+        "additionalProperties": false,
+        "title": "Live stars",
+        "description": "In 3D with self-gravity: the stellar disk and bulge as particles that move and pull, drawn from the same densities with velocities that balance them (Hernquist 1993), instead of a static potential. Only the halo stays static"
        }
       },
       "required": [

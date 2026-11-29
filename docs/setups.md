@@ -872,6 +872,13 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `spiral.rIn` | Inner radius | a number, at least 0. Default `1` | Inside it the arms fade away (as R² / (R² + rIn²)) |
 | `spiral.zs` | Scale height | a number, at least 0. Default `0.5` | In 3D, the arms’ potential falls off with height as 1 / cosh(z / zs); 0 is no falloff |
 | `spiral.ramp` | Ramp time | a number, at least 0. Default `2.9` | The arms grow from nothing to full strength over this time (a smooth step), so that the gas is not shocked by their sudden appearance |
+| `live` | Live stars | an object, which may be left out | In 3D with self-gravity: the stellar disk and bulge as particles that move and pull, drawn from the same densities with velocities that balance them (Hernquist 1993), instead of a static potential. Only the halo stays static |
+| `live.count` | Disk particles | a whole number, 0 to 16777216. Default `2000000` | How many particles make the stellar disk: more is less noise (each takes 48 bytes of GPU memory) |
+| `live.bulgeCount` | Bulge particles | a whole number, 0 to 16777216 | How many particles make the bulge (default: a quarter of the disk’s) |
+| `live.toomre` | Stars’ Toomre Q at 8 | a number, 0.3 to 10. Default `1.5` | The stellar disk’s Q = σ_R κ / (3.36 G Σ) at 8 (kpc in the galaxy presets), through its radial velocity dispersion: below about 1.5 it grows arms and may form a bar |
+| `live.rMax` | Outer radius | a number, at least 0.000001 | The disk and bulge are drawn out to this radius (default: 0.9 of the box’s half-width) |
+| `live.zMax` | Height | a number, at least 0.000001 | The disk is drawn out to this height above and below the plane (default: 0.2 of the box’s half-width) |
+| `live.seed` | Random seed | a whole number, 1 to 4294967295. Default `1` | Which draw of the particles |
 
 **`field`** (Uniform magnetic field). A uniform field through the whole box, in units where the magnetic pressure is B² / 2
 

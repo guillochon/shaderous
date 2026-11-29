@@ -152,6 +152,65 @@ async function msPerStep(sim: Simulation, warm: number, k: number) {
   return (performance.now() - t0) / Math.max(1, d1.steps - d0.steps);
 }
 
+/**
+ * The galaxy-gas disk at Q = 3 (stable gas, no seeds) on 256 finest cells, three levels (156 pc),
+ * with live stars: a stellar disk of `count` particles at Toomre Q `toomre` and a bulge of a quarter
+ * as many.
+ */
+function liveDisk(toomre: number, count: number): Problem {
+  const spec = cloneSetup(presetSpec('galaxy-gas')!);
+  spec.domain = { ...spec.domain, n: 256, amr: 3 };
+  const flow = spec.parts![1] as Record<string, unknown>;
+  flow.toomre = 3;
+  flow.perturb = 0;
+  (spec.parts![0] as Record<string, unknown>).live = { count, bulgeCount: count / 4, toomre, seed: 2 };
+  return compileSetup(spec).problem;
+}
+
+/**
+ * The stellar disk's rings (its first `nDisk` particles): at each radius (rings of width w) its
+ * surface density, mean |z|, radial dispersion and mean rotation; its angular momentum inside
+ * rMax; and the amplitude of its azimuthal modes m = 2 to 6 between 5 and 11, sqrt(sum |a_m|^2).
+ */
+function starRings(p: { pos: Float32Array; vel: Float32Array; mass: Float32Array; flags: Uint32Array }, nDisk: number, at: number[], w: number, rMax: number) {
+  const m = at.map(() => 0), z = at.map(() => 0), vr2 = at.map(() => 0), vp = at.map(() => 0), k = at.map(() => 0);
+  let L = 0;
+  const re = [0, 0, 0, 0, 0], im = [0, 0, 0, 0, 0];
+  let mAnn = 0;
+  for (let i = 0; i < Math.min(nDisk, p.mass.length); i++) {
+    if (p.flags[i] & 1) continue;
+    const x = p.pos[3 * i], y = p.pos[3 * i + 1];
+    const R = Math.hypot(x, y);
+    const vx = p.vel[3 * i], vy = p.vel[3 * i + 1];
+    const mi = p.mass[i];
+    if (R < rMax) L += mi * (x * vy - y * vx);
+    if (R > 5 && R < 11) {
+      const phi = Math.atan2(y, x);
+      for (let q = 0; q < 5; q++) {
+        re[q] += mi * Math.cos((q + 2) * phi);
+        im[q] += mi * Math.sin((q + 2) * phi);
+      }
+      mAnn += mi;
+    }
+    at.forEach((r, j) => {
+      if (Math.abs(R - r) >= w / 2) return;
+      m[j] += mi;
+      z[j] += Math.abs(p.pos[3 * i + 2]);
+      vr2[j] += ((x * vx + y * vy) / R) ** 2;
+      vp[j] += (x * vy - y * vx) / R;
+      k[j]++;
+    });
+  }
+  return {
+    sigma: m.map((v, j) => v / (2 * Math.PI * at[j] * w)),
+    z: z.map((v, j) => v / k[j]),
+    sR: vr2.map((v, j) => Math.sqrt(v / k[j])),
+    vphi: vp.map((v, j) => v / k[j]),
+    L,
+    modes: Math.hypot(...re.map((r, q) => Math.hypot(r, im[q]) / mAnn)),
+  };
+}
+
 export const GALAXY_TESTS: TestDef[] = [
   {
     id: 'galaxy-field',
@@ -380,6 +439,40 @@ export const GALAXY_TESTS: TestDef[] = [
       m.star_mass_ratio = m.inner_star_mass / m.expected_star_mass;
       m.sn_energy_ratio = m.sn_energy_gained / m.sn_energy_expected;
       return { pass: Math.abs(m.star_mass_ratio - 1) < 0.05 && Math.abs(m.sn_energy_ratio - 1) < 0.05, metrics: m };
+    },
+  },
+  {
+    id: 'galaxy-live',
+    name: 'Live stars: a stable stellar disk holds its shape, and a cool one grows spiral structure (3D, blocks, 500,000 particles)',
+    criterion:
+      'The galaxy-gas disk (stable gas, Q = 3) with live stars (500,000 disk particles and 125,000 in the bulge, from the static presets’ disk and bulge) on 256 finest cells of its 40 kpc box (156 pc, three levels), for one orbit at 8 kpc. At the stars’ Toomre Q = 2: the stars inside 15 kpc keep their angular momentum to 2%; at 4, 8 and 12 kpc (rings 1 kpc wide) their surface density to 10%, their mean height to 25% and their radial dispersion to 25% (the heating by the particles’ noise and the mesh); their rotation at 8 kpc is within 5% of what it was. At Q = 1.2: the amplitude of the stellar disk’s azimuthal modes m = 2 to 6 between 5 and 11 kpc (from the particles’ noise at the start) grows by more than 2, and by more than 1.5 times as much as at Q = 2 (swing amplification)',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const at = [4, 8, 12];
+      const N = 500000;
+      let hold = false;
+      for (const Q of [2, 1.2]) {
+        await withSim(gpu, liveDisk(Q, N), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+          const a = starRings(await sim.particles!.read(), N, at, 1, 15);
+          await runTo(sim, 2.35);
+          const b = starRings(await sim.particles!.read(), N, at, 1, 15);
+          m[`Q${Q}_growth`] = b.modes / a.modes;
+          if (Q !== 2) return;
+          m.L_change = b.L / a.L - 1;
+          at.forEach((r, j) => {
+            m[`sigma_change_R${r}`] = b.sigma[j] / a.sigma[j] - 1;
+            m[`z_change_R${r}`] = b.z[j] / a.z[j] - 1;
+            m[`sR_change_R${r}`] = b.sR[j] / a.sR[j] - 1;
+          });
+          m.vphi_change_R8 = b.vphi[1] / a.vphi[1] - 1;
+          const d = await sim.diagnostics();
+          m.steps = d.steps;
+          m.lost = d.particles?.lost ?? 0;
+          hold = Math.abs(m.L_change) < 0.02 && Math.abs(m.vphi_change_R8) < 0.05 && at.every((r) => Math.abs(m[`sigma_change_R${r}`]) < 0.1 && Math.abs(m[`z_change_R${r}`]) < 0.25 && Math.abs(m[`sR_change_R${r}`]) < 0.25);
+        });
+      }
+      const swing = m['Q1.2_growth'] > 2 && m['Q1.2_growth'] > 1.5 * m.Q2_growth;
+      return { pass: hold && swing, metrics: m };
     },
   },
   {

@@ -5,7 +5,9 @@
 // The compiled initial state paints in layers: a whole-box flow or the background, then disks,
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
-import { galaxyOf } from './parts/galaxy';
+import { galaxyStatic } from './parts/galaxy';
+import { buildLiveGalaxy, joinParticles, liveCount } from './parts/live_galaxy';
+import type { ParticleData } from '../particles/particles';
 import { ASTRO } from '../units/constants';
 import { buildClusters } from './parts/cluster';
 import type { MovingBody } from '../hydro/moving';
@@ -619,8 +621,10 @@ export function compileSetup(input: SetupSpec): Compiled {
     pFloor: ph.floors?.p,
     jeansFloor: ph.jeansFloor,
     jeansCells: ph.jeansCells,
-    galaxy: galaxyOf(spec, base.G),
+    galaxy: galaxyStatic(spec, base.G),
     ...starsOf(spec),
+    // (Room for the live stars as well as the stars the gas makes.)
+    ...(liveCount(spec) > 0 ? { particleCapacity: liveCount(spec) + (starsOf(spec).particleCapacity ?? 0) } : {}),
     sinks: ph.sinks && ph.sinks.on !== false ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max, ...sinkLight(spec) } : undefined,
     supports2d: d.supports2d,
     supports1d: d.supports1d,
@@ -638,9 +642,14 @@ export function compileSetup(input: SetupSpec): Compiled {
           return buildBodies(s, { G, dx, ndim, box: boxOf(s), eos: hasWhiteDwarf(s) ? specEos(s, scales(s).units) : undefined }).masses;
         }
       : undefined,
-    // Light particles (setup/parts/cluster.ts).
-    particles: parts.some((p) => p.kind === 'cluster')
-      ? (params, ctx) => buildClusters((at(params).parts ?? []).filter((p): p is ClusterPart => p.kind === 'cluster'), { G: ctx.G, ndim: ctx.ndim })
+    // Light particles (setup/parts/cluster.ts), and a galaxy's live stars (setup/parts/live_galaxy.ts).
+    particles: parts.some((p) => p.kind === 'cluster') || liveCount(spec) > 0
+      ? (params, ctx) => {
+          const s = at(params);
+          const clusters = (s.parts ?? []).filter((p): p is ClusterPart => p.kind === 'cluster');
+          const sets = [clusters.length ? buildClusters(clusters, { G: ctx.G, ndim: ctx.ndim }) : null, buildLiveGalaxy(s, ctx.G, ctx.ndim)].filter((d): d is ParticleData => !!d && d.pos.length > 0);
+          return sets.length === 1 ? sets[0] : joinParticles(sets);
+        }
       : undefined,
     grid,
     debris: debris

@@ -37,6 +37,7 @@
 // where the disk and the halo overlap their densities and pressures add, and they share momentum by
 // mass.
 import type { FlowContext, FlowDef } from '../flow';
+import type { GalaxyPart, SetupSpec } from '../../spec';
 import { galaxyOf } from '../galaxy';
 import { expDiskVc2, galaxyAccel, galaxyKappa2, galaxyPhi, galaxyVc2, type GalaxySpec } from '../../../gravity/galaxy';
 import { f32 } from '../disk';
@@ -187,6 +188,23 @@ function gasDisk(ctx: FlowContext, q: GalaxyGas) {
 
 /** The damping zone's target: the initial state, from a coarse table of rho_mid beyond dampFrom. */
 function dampingWgsl(ctx: FlowContext, q: GalaxyGas, d: ReturnType<typeof gasDisk>): string {
+  // With live stars (the galaxy part's `live`) the run's static potential is the halo's alone, and
+  // the disk's and bulge's pull comes from the particles: the target keeps them in its balance as
+  // the initial state does, through lv_phi (their analytic potential) and their circular speed in
+  // gal_mid's third component.
+  const gp = (ctx.spec.parts ?? []).find((p): p is GalaxyPart => p.kind === 'galaxy');
+  const live = gp?.live && (gp.live.count > 0 || (gp.live.bulgeCount ?? 0) > 0) ? { disk: d.g.disk, bulge: d.g.bulge } : null;
+  const liveVc2 = (R: number) => (live ? galaxyVc2(live, R) : 0);
+  const lvPhi = live
+    ? `fn lv_phi(x: vec3<f32>) -> f32 {
+  var phi = 0.0;
+${live.disk ? `  let w = ${f32(live.disk.a)} + sqrt(x.z * x.z + ${f32(live.disk.b * live.disk.b)});
+  phi -= ${f32(live.disk.gm)} / sqrt(x.x * x.x + x.y * x.y + w * w);
+` : ''}${live.bulge ? `  phi -= ${f32(live.bulge.gm)} / (length(x) + ${f32(live.bulge.a)});
+` : ''}  return phi;
+}
+`
+    : '';
   const r0 = Math.max(q.dampFrom - 1, 0);
   const h = (d.rMax - r0) / (DAMP_NODES - 1);
   // rho_mid and its derivative in R, piecewise linear between nodes: a chain of comparisons (a
@@ -196,15 +214,16 @@ function dampingWgsl(ctx: FlowContext, q: GalaxyGas, d: ReturnType<typeof gasDis
     const a = r0 + k * h;
     const ra = d.at(a).rho;
     const rb = d.at(a + h).rho;
-    const va = d.vcGas2(a);
-    const vb = d.vcGas2(a + h);
+    const va = d.vcGas2(a) + liveVc2(a);
+    const vb = d.vcGas2(a + h) + liveVc2(a + h);
     chain += `  ${k ? 'else ' : ''}if (R < ${f32(a + h)}) { let u = R - ${f32(a)}; return vec3<f32>(${f32(ra)} + u * ${f32((rb - ra) / h)}, ${f32((rb - ra) / h)}, ${f32(va)} + u * ${f32((vb - va) / h)}); }\n`;
   }
   const last = d.at(d.rMax).rho;
-  const lastV = d.vcGas2(d.rMax);
+  const lastV = d.vcGas2(d.rMax) + liveVc2(d.rMax);
   return `const DAMPING = true;
 #include "gravity/galaxy.wgsl"
-// (rho_mid, its derivative in R, and the gas's own circular speed squared: 0 without self-gravity)
+${lvPhi}// (rho_mid, its derivative in R, and the circular speed squared of the gas's own pull, 0 without
+// self-gravity, and of the live stars)
 fn gal_mid(R: f32) -> vec3<f32> {
 ${chain}  return vec3<f32>(${f32(last)}, 0.0, ${f32(lastV)});
 }
@@ -222,9 +241,9 @@ fn damping_target(x: vec3<f32>, t: f32) -> DampTarget {
   let cs2 = ${f32(d.cs2)};
   let m = gal_mid(R);
   let base = m.x + ${f32(d.amb)};
-  ${d.three ? 'let disk = base * exp(-gal_dphi(vec3<f32>(x.xy, 0.0), vec3<f32>(0.0, 0.0, x.z)) / cs2);' : 'let disk = base;'}
+  ${d.three ? `let disk = base * exp(-(gal_dphi(vec3<f32>(x.xy, 0.0), vec3<f32>(0.0, 0.0, x.z))${live ? ' + lv_phi(x) - lv_phi(vec3<f32>(x.xy, 0.0))' : ''}) / cs2);` : 'let disk = base;'}
   let vd = sqrt(max(gal_vc2(R) + m.z + cs2 * R * m.y / max(base, 1e-30), 0.0)) - ${f32(d.omega)} * R;
-  ${d.hot ? `let hot = ${f32(q.haloRho)} * exp(-(gal_phi(x) - ${f32(d.phi0)}) / ${f32(q.haloT)});` : 'let hot = 0.0;'}
+  ${d.hot ? `let hot = ${f32(q.haloRho)} * exp(-(gal_phi(x)${live ? ' + lv_phi(x)' : ''} - ${f32(d.phi0)}) / ${f32(q.haloT)});` : 'let hot = 0.0;'}
   let both = disk + hot;
   // The target's temperature, the two's by mass (the halo's where both have thinned to nothing),
   // and its density no lower than the floor: a target thinner than the floor, its pressure then
@@ -311,3 +330,22 @@ const galaxyGas: FlowDef<GalaxyGas> = {
 };
 
 export const flows = [galaxyGas];
+
+/**
+ * A galaxy-gas flow's pull on what else the galaxy holds (its live stars: setup/parts/live_galaxy.ts),
+ * where the run has self-gravity in 3D: its circular speed squared (Freeman's thin exponential
+ * disk, as the flow's own balance takes it), its surface density, and its sound speed squared.
+ * Null without such a flow.
+ */
+export function gasPull(spec: SetupSpec, G: number, ndim: 1 | 2 | 3): { vc2: (R: number) => number; sigma: (R: number) => number; cs2: number } | null {
+  const part = (spec.parts ?? []).find((p) => p.kind === 'flow' && (p as { name?: string }).name === 'galaxy-gas') as Record<string, unknown> | undefined;
+  const self = !!spec.physics?.gravity && spec.physics.gravity !== 'off' && ndim === 3;
+  const g = galaxyOf(spec, G);
+  if (!part || !self || !g) return null;
+  const q = Object.fromEntries(Object.entries(galaxyGas.fields).map(([k, f]) => [k, typeof part[k] === 'number' ? (part[k] as number) : f.default])) as unknown as GalaxyGas;
+  const K = spec.physics?.eosParams?.K;
+  const cs = spec.physics?.eos === 'barotropic' && typeof K === 'number' && K > 0 ? Math.sqrt(K) : q.cs;
+  const sigma0 = q.toomre > 0 ? ((cs * Math.sqrt(galaxyKappa2(g, 8))) / (Math.PI * G * q.toomre)) * Math.exp(8 / q.rd) : q.sigma0;
+  const sigma = (R: number) => sigma0 * Math.exp(-R / q.rd - (q.rIn > 0 ? (q.rIn / Math.max(R, 1e-9)) ** 4 : 0) - (R / q.rOut) ** 8);
+  return { vc2: (R) => expDiskVc2(G, sigma0, q.rd, R), sigma, cs2: cs * cs };
+}

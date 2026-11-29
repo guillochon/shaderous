@@ -551,6 +551,13 @@ export interface GalaxyPart {
    * inside rIn, of scale height zs in 3D, ramped up over `ramp` time units.
    */
   spiral?: { strength: number; arms: number; pitch: number; r0?: number; rIn?: number; zs?: number; ramp?: number };
+  /**
+   * Live stars (3D, with self-gravity): the disk and bulge as `count` and `bulgeCount` particles
+   * (setup/parts/live_galaxy.ts) instead of a static potential, drawn from the same densities out
+   * to rMax and, for the disk, zMax, with velocities that balance them (Hernquist 1993): the
+   * disk's radial dispersion makes the stars' Toomre Q `toomre` at 8. Only the halo stays static.
+   */
+  live?: { count: number; bulgeCount?: number; toomre?: number; rMax?: number; zMax?: number; seed?: number };
 }
 
 export interface FieldPart {

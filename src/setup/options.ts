@@ -815,6 +815,15 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
           P({ path: 'zs', label: 'Scale height', tip: 'In 3D, the arms’ potential falls off with height as 1 / cosh(z / zs); 0 is no falloff', control: num(0, undefined, { step: 0.1, quantity: 'length' }), default: 0.5 }),
           P({ path: 'ramp', label: 'Ramp time', tip: 'The arms grow from nothing to full strength over this time (a smooth step), so that the gas is not shocked by their sudden appearance', control: num(0, undefined, { step: 0.25, quantity: 'time' }), default: 2.9 }),
         ] } }),
+      P({ path: 'live', label: 'Live stars', tip: 'In 3D with self-gravity: the stellar disk and bulge as particles that move and pull, drawn from the same densities with velocities that balance them (Hernquist 1993), instead of a static potential. Only the halo stays static',
+        control: { type: 'group', optional: true, fields: [
+          P({ path: 'count', label: 'Disk particles', tip: 'How many particles make the stellar disk: more is less noise (each takes 48 bytes of GPU memory)', control: num(0, 16777216, { integer: true, factor: 2 }), default: 2000000 }),
+          P({ path: 'bulgeCount', label: 'Bulge particles', tip: 'How many particles make the bulge (default: a quarter of the disk’s)', control: num(0, 16777216, { integer: true, factor: 2 }) }),
+          P({ path: 'toomre', label: 'Stars’ Toomre Q at 8', tip: 'The stellar disk’s Q = σ_R κ / (3.36 G Σ) at 8 (kpc in the galaxy presets), through its radial velocity dispersion: below about 1.5 it grows arms and may form a bar', control: num(0.3, 10, { step: 0.1 }), default: 1.5 }),
+          P({ path: 'rMax', label: 'Outer radius', tip: 'The disk and bulge are drawn out to this radius (default: 0.9 of the box’s half-width)', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }) }),
+          P({ path: 'zMax', label: 'Height', tip: 'The disk is drawn out to this height above and below the plane (default: 0.2 of the box’s half-width)', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }) }),
+          P({ path: 'seed', label: 'Random seed', tip: 'Which draw of the particles', control: num(1, 4294967295, { integer: true, step: 1 }), default: 1 }),
+        ] } }),
     ],
   },
   field: {

@@ -1,0 +1,92 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy",
+  "extends": "galaxy-gas",
+  "name": "Disk galaxy, live stars and gas",
+  "family": "galaxy",
+  "familyName": "Disk galaxy with live stars",
+  "variant": "Gas",
+  "blurb": "A disk galaxy whose stars move: the stellar disk and bulge are 2.5 million particles (by default) that orbit and pull on each other and on the gas, drawn from the Miyamoto-Nagai disk and Hernquist bulge of the static presets with velocities that balance them (Hernquist's 1993 moment method), the stars' Toomre Q 1.5 at 8 kpc; only the dark halo stays a fixed potential. The self-gravitating gas disk (isothermal, 8 km/s, Q 1.2) sits in it. Stars and gas grow spiral arms together, and the stellar disk may form a bar. Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3. Set the GPU memory to 5 GB or more.",
+  "parts": [
+    {
+      "kind": "galaxy",
+      "id": "galaxy",
+      "halo": {
+        "v0": 22,
+        "rc": 6
+      },
+      "disk": {
+        "mass": 1720,
+        "a": 3,
+        "b": 0.3
+      },
+      "bulge": {
+        "mass": 430,
+        "a": 0.5
+      },
+      "live": {
+        "count": 2000000,
+        "bulgeCount": 500000,
+        "toomre": 1.5,
+        "seed": 1
+      }
+    },
+    {
+      "kind": "flow",
+      "name": "galaxy-gas",
+      "toomre": 1.2,
+      "perturb": 0.01,
+      "seed": 1,
+      "rIn": 2,
+      "dampFrom": 17
+    }
+  ],
+  "featured": [
+    {
+      "path": "parts.0.live.toomre",
+      "id": "Qs",
+      "label": "Stars' Toomre Q at 8 kpc",
+      "min": 0.5,
+      "max": 5,
+      "step": 0.1,
+      "tip": "The stellar disk's Toomre Q at 8 kpc, through its radial velocity dispersion: below about 1.5 the stars grow spiral arms of their own, and may form a bar. Changing it starts the run again"
+    },
+    {
+      "path": "parts.0.live.count",
+      "id": "nstars",
+      "label": "Disk particles",
+      "min": 100000,
+      "max": 8000000,
+      "step": 100000,
+      "tip": "How many particles make the stellar disk (the bulge takes a quarter as many): more is less noise, and a slower step. Changing it starts the run again"
+    },
+    {
+      "path": "parts.1.toomre",
+      "id": "Q",
+      "label": "Toomre Q at 8 kpc",
+      "min": 0.3,
+      "max": 5,
+      "step": 0.1,
+      "tip": "The gas's Toomre stability parameter at 8 kpc, through its surface density: below about 1 the disk breaks into arms and clumps, above about 2 it stays smooth. Changing it starts the run again"
+    },
+    {
+      "path": "parts.1.perturb",
+      "id": "perturb",
+      "label": "Seed perturbations",
+      "min": 0,
+      "max": 0.3,
+      "step": 0.01,
+      "tip": "The amplitude of the random density perturbations the arms grow from. Changing it starts the run again"
+    },
+    {
+      "path": "parts.1.seed",
+      "id": "seed",
+      "label": "Random seed",
+      "min": 1,
+      "max": 1000000,
+      "step": 1,
+      "tip": "Which random seed field. Changing it starts the run again"
+    }
+  ]
+}
