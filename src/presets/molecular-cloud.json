@@ -7,7 +7,7 @@
   "family": "molecular-cloud",
   "familyName": "Star-forming molecular cloud",
   "variant": "Standard",
-  "blurb": "A turbulent cloud of 1000 solar masses of cold molecular gas, 2 pc in radius, collapsing under its own gravity into filaments and cores that become sink particles, which keep taking gas: a young star cluster forming. The turbulence starts in balance with gravity (virial parameter 1). Units: parsecs and km/s, so one time unit is 0.98 Myr; the cloud's free-fall time is 1.5. Sinks are drawn as orange points; the diagnostics count them and their mass.",
+  "blurb": "A turbulent cloud of 1000 solar masses of cold molecular gas, 3 pc in radius, collapsing under its own gravity into filaments and cores that become sink particles, which keep taking gas: a young star cluster forming. The turbulence starts in balance with gravity (virial parameter 1). Units: parsecs and km/s, so one time unit is 0.98 Myr; the cloud's free-fall time is 2.8. Sinks are drawn as orange points; the diagnostics count them and their mass.",
   "domain": {
     "ndim": 3,
     "n": 256,
@@ -31,9 +31,9 @@
   },
   "mesh": { "jeansRefine": 8, "refineRho": 0.005 },
   "parts": [
-    { "kind": "flow", "name": "molecular-cloud", "alpha": 1, "seed": 1 }
+    { "kind": "flow", "name": "molecular-cloud", "radius": 3, "alpha": 1, "seed": 1 }
   ],
-  "run": { "tEnd": null, "checkpointDt": 0.5, "tDyn": 1.52 },
+  "run": { "tEnd": null, "checkpointDt": 0.5, "tDyn": 2.78 },
   "view": { "field": 0, "log": true, "mode": "volume" },
   "featured": [
     {

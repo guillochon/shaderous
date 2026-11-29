@@ -193,7 +193,7 @@ const cloudFieldFlow: FlowDef<CloudField> = {
   requires: [{ fact: 'domain.ndim', is: 3 }],
   fields: {
     strength: { label: 'Field strength', default: 0.3, min: 0, max: 100, factor: 1.25, tip: 'The rms field inside the sphere, in code units (magnetic pressure B^2 / 2)' },
-    radius: { label: 'Radius', default: 2, min: 1e-6, max: 1e6, factor: 1.25, tip: 'Radius of the sphere, centered in the box: the cloud’s' },
+    radius: { label: 'Radius', default: 3, min: 1e-6, max: 1e6, factor: 1.25, tip: 'Radius of the sphere, centered in the box: the cloud’s' },
     kMin: { label: 'Longest wave', default: 1, min: 0.5, max: 64, step: 0.5, tip: 'The longest waves of the potential, as waves per diameter' },
     kMax: { label: 'Shortest wave', default: 8, min: 1, max: 16, step: 1, tip: 'The shortest waves, as waves per diameter (at most 16 is resolved by the lattice it is summed on)' },
     modes: { label: 'Modes', default: 64, min: 1, max: 1024, step: 1, tip: 'How many plane waves the potential is the sum of' },
@@ -210,7 +210,7 @@ const molecularCloud: FlowDef<Cloud> = {
   requires: [{ fact: 'domain.ndim', is: 3 }],
   fields: {
     mass: { label: 'Cloud mass', default: 4.3, min: 1e-12, max: 1e12, factor: 1.25, tip: 'Mass of the sphere, in code units (with the preset’s units, 232.5 solar masses each)' },
-    radius: { label: 'Cloud radius', default: 2, min: 1e-6, max: 1e6, factor: 1.25, tip: 'Radius of the sphere, centered in the box' },
+    radius: { label: 'Cloud radius', default: 3, min: 1e-6, max: 1e6, factor: 1.25, tip: 'Radius of the sphere, centered in the box' },
     ambient: { label: 'Ambient density', default: 0.01, min: 1e-6, max: 1, factor: 2, tip: 'Density of the gas around the cloud, as a fraction of the cloud’s' },
     alpha: { label: 'Virial parameter', default: 1, min: 0, max: 100, factor: 1.25, tip: 'alpha = 5 sigma^2 R / (G M), sigma the one-dimensional velocity dispersion: 1 is turbulence in balance with gravity; above about 2 the cloud is unbound' },
     cs: { label: 'Sound speed', default: 0.2, min: 0, max: 1e6, factor: 1.25, tip: 'The gas’s sound speed: its pressure is rho cs^2 (a barotropic gas takes its own, cs^2 = K)' },

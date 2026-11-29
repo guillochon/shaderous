@@ -4206,6 +4206,16 @@ overstate what single protostars of $`2.5\,R_\odot`$ would give. The step is the
 (16 of $`0.5\,\Delta x/(3\hat c)`$), 2.5 times the isothermal cloud's at the start. The mesh
 filled the default block budget by two free-fall times, as the isothermal one at four levels does.
 
+**The cloud at 3 pc.** The measurements above are of a cloud 2 pc in radius. The presets now make
+it 3 pc (the same 1000 $`M_\odot`$ in the same 8 pc box): 0.30 times the density, a free-fall time
+of 2.78, $`\sigma = 0.54`$ km/s (Mach 2.7) at $`\alpha = 1`$, and its edge 1 pc from the faces. The
+magnetized variants keep plasma beta 0.1 with a tangled field of 7.7 μG (0.175 in code units); a
+uniform field of 0.135 makes the cloud's mass-to-flux ratio twice the critical one, 0.27 critical.
+The tables have not been measured again at 3 pc.
+
+**The magnetized, radiating cloud** (`molecular-cloud-magnetized-radiating`). The radiating cloud
+with the magnetized cloud's field, at 128 finest with two levels.
+
 **A spiral galaxy.** To come: plans/hybrid-particles.md part 2, its stages 1 to 4 (a gas disk in
 an imposed spiral potential, a self-gravitating gas disk, the interstellar medium with star
 formation and feedback, and a live stellar disk of particles).

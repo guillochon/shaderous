@@ -728,7 +728,7 @@
       "hll"
      ],
      "title": "Riemann solver",
-     "description": "How the flux between neighboring cells is worked out. HLLC resolves contact waves; its low-Mach version cuts dissipation in slow flow; HLL is the most diffusive and the most robust"
+     "description": "How the flux between neighboring cells is worked out. HLLC resolves contact waves; its low-Mach version cuts dissipation in slow flow; HLL is the most diffusive and the most robust. With a magnetic field the MHD solver is on (any field part turns it on), and the choices become its MHD versions: HLLC and HLLC, low Mach are both HLLD, which resolves the Alfvén and contact waves; HLL is HLLE"
     },
     "limiter": {
      "enum": [
@@ -4981,7 +4981,7 @@
        "radius": {
         "type": "number",
         "title": "Cloud radius",
-        "default": 2,
+        "default": 3,
         "minimum": 0.000001,
         "maximum": 1000000
        },
@@ -5066,7 +5066,7 @@
        "radius": {
         "type": "number",
         "title": "Radius",
-        "default": 2,
+        "default": 3,
         "minimum": 0.000001,
         "maximum": 1000000
        },

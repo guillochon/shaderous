@@ -1,0 +1,71 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "molecular-cloud-magnetized-radiating",
+  "extends": "molecular-cloud-radiating",
+  "name": "Star-forming molecular cloud, magnetized and radiating",
+  "variant": "Magnetized, radiating",
+  "blurb": "The star-forming cloud with both the magnetized variant's tangled field and the radiating variant's energy equation and gray radiation through dust. The field, Kolmogorov in spectrum, 7.7 microgauss rms (plasma beta 0.1 in the cloud) and confined to it with no net flux, resists the turbulence's compressions; the sinks shine with their accretion luminosity (0.75 G M dm / R, R = 2.5 solar radii), warming the gas around them to a hundred kelvin or more. Units: parsecs and km/s, one time unit 0.98 Myr; the cloud's free-fall time is 2.8. View the temperature to see the warm gas, or the field.",
+  "domain": {
+    "n": 128,
+    "amr": 2
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "molecular-cloud",
+      "radius": 3,
+      "alpha": 1,
+      "seed": 1
+    },
+    {
+      "kind": "flow",
+      "name": "cloud-field",
+      "strength": 0.175,
+      "radius": 3,
+      "seed": 1
+    },
+    {
+      "kind": "field",
+      "up": 0
+    }
+  ],
+  "featured": [
+    {
+      "path": "parts.1.strength",
+      "id": "field",
+      "label": "Random field",
+      "min": 0,
+      "max": 3,
+      "factor": 1.25,
+      "tip": "The rms of the cloud's tangled field, in code units (44 microgauss each): 0.175, 7.7 microgauss, is a plasma beta of 0.1 in the cloud. Changing it starts the run again"
+    },
+    {
+      "path": "parts.2.up",
+      "id": "uniform",
+      "label": "Uniform field",
+      "min": 0,
+      "max": 3,
+      "step": 0.05,
+      "tip": "A uniform field along z through the whole box, in code units, for a net flux: 0.135 makes the cloud's mass-to-flux ratio twice the critical one, mu = M sqrt(G) / (pi^(1/2) R^2 B); above about 0.27 the field holds the cloud up across it. Changing it starts the run again"
+    },
+    {
+      "path": "physics.sinks.luminosity",
+      "id": "lum",
+      "label": "Sink luminosity",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "tip": "The share f_acc of the accretion energy G M dm / R a sink radiates: 0.75 is usual, 0 turns the light off (the gas then still cools and heats through its dust). Changing it starts the run again"
+    },
+    {
+      "path": "parts.0.alpha",
+      "id": "alpha",
+      "label": "Virial parameter",
+      "min": 0,
+      "max": 10,
+      "factor": 1.25,
+      "tip": "5 sigma^2 R / (G M): 1 is turbulence in balance with gravity. Changing it starts the run again"
+    }
+  ]
+}
