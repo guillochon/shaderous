@@ -405,6 +405,29 @@ held to the bit, 9).
   with the geometric sources in $`\rho h u_\phi^2`$.
 - Lorentz factors above about 100 (section 3).
 
+**Toward GRMHD of black holes.** This plan builds the gas side of a GRMHD code. It does not
+build the metric (above), relativistic MHD (an electric field $`-\mathbf{v}\times\mathbf{B}`$
+involving the lapse and shift, divergence control in that setting, fast magnetosonic wave speeds)
+or spherical-like grids. Two of its choices do not carry over as they are:
+
+- **The closed-form load of 2.3.** With a magnetic field, $`p`$ and $`\mathbf{B}`$ no longer
+  give $`\mathbf{u}`$ in closed form; it is still a nonlinear solve. "Recover once per pass and
+  store the result" still holds, but the cell has to store the velocity (or all the
+  primitives), not just $`e`$, and that competes with $`\mathbf{B}`$ for slots.
+- **Single precision in the funnel.** Near the hole $`b^2/\rho`$ reaches 100 or more.
+  $`\tau`$ is then dominated by field energy and the gas pressure is a small difference of
+  large numbers. Double-precision codes already live on floors there. That is a reason to be
+  clever with `f32`, not to give it up. Candidates, to measure in an SRMHD extension of the
+  stage 1 harness (with `Math.fround`) before any GRMHD shader is written:
+  - store the gas part of the energy: the fluxes stay conservative in total $`\tau`$, and the
+    update takes the cell's field energy back out, so the stored number never carries it;
+  - entropy as the primary variable in strongly magnetized or cold cells (stage 3's fallback,
+    extended with a $`b^2/\rho`$ switch);
+  - compensated (two-float) arithmetic only where the cancellation happens: the energy update
+    and the recovery's $`\varepsilon`$;
+  - the stored primitives as the recovery's starting point, so its rounding does not
+    accumulate from step to step.
+
 ## 12. Open decisions
 
 1. **Units.** The plan fixes $`c = 1`$ in code units: a relativistic setup chooses its scales
