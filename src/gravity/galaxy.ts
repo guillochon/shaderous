@@ -153,3 +153,58 @@ export function spiralPhi(g: GalaxySpec, x: number, y: number, z: number): numbe
   const S = s.zs ? 1 / Math.cosh(z / s.zs) : 1;
   return ((a * R2) / (R2 + rin * rin)) * S * Math.cos(psi);
 }
+
+// ---- a razor-thin exponential disk's own pull (Freeman 1970), for a self-gravitating gas disk ----
+
+/** Modified Bessel functions I0, I1, K0, K1 (Abramowitz & Stegun 9.8.1-9.8.8: relative error under 2e-7). */
+export function besselI0(x: number): number {
+  const ax = Math.abs(x);
+  if (ax < 3.75) {
+    const t = (x / 3.75) ** 2;
+    return 1 + t * (3.5156229 + t * (3.0899424 + t * (1.2067492 + t * (0.2659732 + t * (0.0360768 + t * 0.0045813)))));
+  }
+  const t = 3.75 / ax;
+  return (Math.exp(ax) / Math.sqrt(ax)) * (0.39894228 + t * (0.01328592 + t * (0.00225319 + t * (-0.00157565 + t * (0.00916281 + t * (-0.02057706 + t * (0.02635537 + t * (-0.01647633 + t * 0.00392377))))))));
+}
+export function besselI1(x: number): number {
+  const ax = Math.abs(x);
+  let v: number;
+  if (ax < 3.75) {
+    const t = (x / 3.75) ** 2;
+    v = ax * (0.5 + t * (0.87890594 + t * (0.51498869 + t * (0.15084934 + t * (0.02658733 + t * (0.00301532 + t * 0.00032411))))));
+  } else {
+    const t = 3.75 / ax;
+    v = (Math.exp(ax) / Math.sqrt(ax)) * (0.39894228 + t * (-0.03988024 + t * (-0.00362018 + t * (0.00163801 + t * (-0.01031555 + t * (0.02282967 + t * (-0.02895312 + t * (0.01787654 - t * 0.00420059))))))));
+  }
+  return x < 0 ? -v : v;
+}
+export function besselK0(x: number): number {
+  if (x <= 2) {
+    const t = (x * x) / 4;
+    return -Math.log(x / 2) * besselI0(x) + (-0.57721566 + t * (0.4227842 + t * (0.23069756 + t * (0.0348859 + t * (0.00262698 + t * (0.0001075 + t * 0.0000074))))));
+  }
+  const t = 2 / x;
+  return (Math.exp(-x) / Math.sqrt(x)) * (1.25331414 + t * (-0.07832358 + t * (0.02189568 + t * (-0.01062446 + t * (0.00587872 + t * (-0.0025154 + t * 0.00053208))))));
+}
+export function besselK1(x: number): number {
+  if (x <= 2) {
+    const t = (x * x) / 4;
+    return Math.log(x / 2) * besselI1(x) + (1 / x) * (1 + t * (0.15443144 + t * (-0.67278579 + t * (-0.18156897 + t * (-0.01919402 + t * (-0.00110404 - t * 0.00004686))))));
+  }
+  const t = 2 / x;
+  return (Math.exp(-x) / Math.sqrt(x)) * (1.25331414 + t * (0.23498619 + t * (-0.0365562 + t * (0.01504268 + t * (-0.00780353 + t * (0.00325614 - t * 0.00068245))))));
+}
+
+/**
+ * The circular speed squared in the plane of a razor-thin exponential disk of central surface
+ * density sigma0 and scale length rd (Freeman 1970): 4 pi G sigma0 rd y^2 (I0 K0 - I1 K1), y = R / 2 rd.
+ */
+export function expDiskVc2(G: number, sigma0: number, rd: number, R: number): number {
+  if (!(R > 0)) return 0;
+  const y = R / (2 * rd);
+  // Far out the products' difference is a small part of each, which the approximations' rounding
+  // spoils: there their asymptotic series, I0 K0 - I1 K1 = (1 + 9 / 8y^2) / 4y^3, the mass's
+  // Keplerian pull and the disk's quadrupole (to 1e-4 at y = 12).
+  if (y > 12) return ((G * 2 * Math.PI * sigma0 * rd * rd) / R) * (1 + 9 / (8 * y * y));
+  return 4 * Math.PI * G * sigma0 * rd * y * y * (besselI0(y) * besselK0(y) - besselI1(y) * besselK1(y));
+}

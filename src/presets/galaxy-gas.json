@@ -1,0 +1,128 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy-gas",
+  "name": "Disk galaxy, self-gravitating gas",
+  "group": "Galaxies",
+  "family": "galaxy-gas",
+  "familyName": "Self-gravitating gas disk",
+  "variant": "Q = 1.2",
+  "blurb": "The disk galaxy's gas with its own gravity, in the static potential of the halo, stellar disk and bulge: isothermal at 8 km/s, with a surface density that makes Toomre's Q 1.2 at 8 kpc (about 20 solar masses per square parsec there), in vertical and rotational balance with the potential and its own pull, seeded with 1% density perturbations. Gravitationally unstable, it grows flocculent, sheared arms within a couple of orbits, which break into clumps; the Jeans pressure floor holds the clumps up at the finest cells. Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3. The gas is tapered away inside 2 kpc, where it would be thinner than the finest cells. The mesh holds the disk at its finest level (78 pc) wherever the gas is denser than 0.05 (some 3400 blocks): set the GPU memory to 5 GB or more.",
+  "domain": {
+    "ndim": 3,
+    "n": 512,
+    "amr": 4,
+    "box": 40,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        3,
+        3,
+        3
+      ],
+      "hi": [
+        3,
+        3,
+        3
+      ]
+    },
+    "units": {
+      "name": "galaxy",
+      "length": {
+        "unit": "kpc",
+        "value": 1
+      },
+      "mass": {
+        "unit": "Msun",
+        "value": 23250000.0
+      }
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 1,
+      "K": 0.64
+    },
+    "gravity": "isolated",
+    "G": "units",
+    "floors": {
+      "rho": 1e-08
+    },
+    "fluff": {
+      "rho": 1e-06,
+      "v": 30
+    },
+    "jeansFloor": true
+  },
+  "mesh": {
+    "refineDense": 0.05,
+    "refineRho": 0.05,
+    "refineHi": 1
+  },
+  "parts": [
+    {
+      "kind": "galaxy",
+      "id": "galaxy",
+      "halo": {
+        "v0": 22,
+        "rc": 6
+      },
+      "disk": {
+        "mass": 1720,
+        "a": 3,
+        "b": 0.3
+      },
+      "bulge": {
+        "mass": 430,
+        "a": 0.5
+      }
+    },
+    {
+      "kind": "flow",
+      "name": "galaxy-gas",
+      "toomre": 1.2,
+      "perturb": 0.01,
+      "seed": 1,
+      "rIn": 2,
+      "dampFrom": 17
+    }
+  ],
+  "run": {
+    "tEnd": null,
+    "tDyn": 2.35
+  },
+  "view": {
+    "field": 0,
+    "log": true
+  },
+  "featured": [
+    {
+      "path": "parts.1.toomre",
+      "id": "Q",
+      "label": "Toomre Q at 8 kpc",
+      "min": 0.3,
+      "max": 5,
+      "step": 0.1,
+      "tip": "The gas's Toomre stability parameter at 8 kpc, through its surface density: below about 1 the disk breaks into arms and clumps, above about 2 it stays smooth. Changing it starts the run again"
+    },
+    {
+      "path": "parts.1.perturb",
+      "id": "perturb",
+      "label": "Seed perturbations",
+      "min": 0,
+      "max": 0.3,
+      "step": 0.01,
+      "tip": "The amplitude of the random density perturbations the arms grow from. Changing it starts the run again"
+    },
+    {
+      "path": "parts.1.seed",
+      "id": "seed",
+      "label": "Random seed",
+      "min": 1,
+      "max": 1000000,
+      "step": 1,
+      "tip": "Which random seed field. Changing it starts the run again"
+    }
+  ]
+}

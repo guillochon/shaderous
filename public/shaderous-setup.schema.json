@@ -4160,6 +4160,27 @@
         "default": 3,
         "minimum": 0,
         "maximum": 100
+       },
+       "toomre": {
+        "type": "number",
+        "title": "Toomre Q at 8 kpc",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 100
+       },
+       "perturb": {
+        "type": "number",
+        "title": "Seed perturbations",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 0.5
+       },
+       "seed": {
+        "type": "number",
+        "title": "Random seed",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 4294967295
        }
       },
       "required": [

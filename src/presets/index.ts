@@ -41,7 +41,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Accretion disks
   'binary', 'mri-disk', 'shearing-wave', 'mri-box',
   // Galaxies
-  'galaxy-disk', 'galaxy-disk-3d', 'galaxy-shocks', 'galaxy-shocks-3d',
+  'galaxy-disk', 'galaxy-disk-3d', 'galaxy-shocks', 'galaxy-shocks-3d', 'galaxy-gas',
   // Magnetic fields
   'orszag-tang', 'mhd-blast', 'mhd-rotor', 'brio-wu', 'field-loop', 'field-loop-dense', 'alfven-wave', 'alfven-collision', 'alfven-packets', 'tearing', 'island-coalescence', 'x-point', 'driven-turbulence-mhd',
   // Tests and sandbox

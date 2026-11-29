@@ -4270,6 +4270,39 @@ blocks thick because the midplane falls on a block boundary: finer 3D runs need 
 plan's gate B expects. Above the 3D disk the isothermal gas thins to the density floor; the
 near-vacuum falls onto the disk, held below 300 km/s by the tenuous-gas limits (`hydro/fluff.wgsl`).
 
+### A self-gravitating gas disk (stage 2)
+
+With self-gravity on (`galaxy-gas`, an isolated 40 kpc box) the flow puts the gas's own pull in
+its balance. Vertically, at 512 radii, $`c_s^2\,d\ln\rho/dz = -(\partial_z\Phi_\mathrm{ext} + 4\pi G\,m(z))`$
+with $`m`$ the column from the midplane to $`z`$ (the thin-disk form of its pull), integrated by
+midpoint steps and shot on the midplane density (bisection in its logarithm) until the column is
+$`\Sigma`$; each cell takes the profile's mean over its height. Radially, the pull of a razor-thin
+exponential disk of the same $`\Sigma_0`$ and $`R_d`$ ([Freeman 1970][Freeman1970]):
+$`v_c^2 = 4\pi G\Sigma_0 R_d\,y^2\,[I_0K_0 - I_1K_1](y)`$, $`y = R/2R_d`$, from Abramowitz & Stegun's
+Bessel approximations and, beyond $`y = 12`$ where their difference is too small a part of each,
+the series $`GM/R\,(1 + 9/8y^2)`$; the tapers are left out of it. `toomre` sets $`\Sigma_0`$ from the
+gas's $`Q = c_s\kappa/(\pi G\Sigma)`$ at 8 kpc ($`\kappa`$ the static potential's), and `perturb`
+multiplies the density by $`1 + \epsilon\,n(x, y)`$, $`n`$ bilinear between random values in
+$`[-1, 1]`$ on a 0.25 kpc lattice, the same at every resolution. The Jeans pressure floor (§7)
+holds collapsing clumps at the finest cells. The ring diagnostics (`src/gravity/rings.ts`) bin the
+gas in annuli: $`\Sigma(R)`$, the mass-weighted rotation and velocity dispersions, $`Q(R)`$ from the
+rotation curve, and the amplitudes of $`\Sigma`$'s azimuthal modes $`m = 1`$ to 6 over its mean
+(64 azimuthal bins); for now on the CPU, from a readback, for the tests.
+
+| Test (3D, blocks, 156 pc: 256 finest across 40 kpc) | Measured |
+|---|---|
+| `galaxy-sg-hold`: Q = 3, no seeds, one orbit at 8 kpc | angular momentum $`-0.46\%`$; rotation at 5 to 11 kpc within $`0.9\%`$ (the initial balance against the solved potential); $`\Sigma`$ within $`8.8\%`$; $`Q`$ from the rings 3.14 at 8 kpc |
+| `galaxy-toomre`: 1% seeds, one orbit | non-axisymmetric amplitude grows $`3.2\times`$ at Q = 0.7, $`1.8\times`$ at Q = 2 |
+
+**Gate B** (the cost that fixes stages 3 and 4): `galaxy-gas` at Q = 1.2 with the disk at 78 pc
+(512 finest, four levels; refinement on density alone, the gradient criterion off) takes 3424
+blocks, about 14 million cells, which needs the GPU memory set to 5 GB (the default 2.5 GB holds
+some 1900 blocks with self-gravity, and a level that only partly fits is left out). It runs at
+about 9.5 steps a second: two orbits at 8 kpc (4500 steps) in 7.9 minutes on the desktop GPU,
+mass kept to $`10^{-3}`$ (the faces). By then the inner disk, which has turned several times, has
+grown flocculent, sheared arms that break into clumps; the outer disk is still nearly smooth.
+39 pc in the same slab would take some eight times the blocks: a 24 GB card, as the plan expected.
+
 ## References
 
 [Jacobson2013]: https://doi.org/10.1145/2461912.2461916
@@ -4373,6 +4406,7 @@ near-vacuum falls onto the disk, held below 300 km/s by the tenuous-gas limits (
 [MN1975]: https://doi.org/10.1093/pasj/27.4.533
 [Hernquist1990]: https://doi.org/10.1086/168845
 [Roberts1969]: https://doi.org/10.1086/150177
+[Freeman1970]: https://doi.org/10.1086/150474
 [vanLeer1974]: https://doi.org/10.1016/0021-9991(74)90019-9
 [vanLeer1977]: https://doi.org/10.1016/0021-9991(77)90095-X
 [vanLeer1979]: https://doi.org/10.1016/0021-9991(79)90145-1

@@ -9,6 +9,7 @@ import { presetSpec } from '../presets/index';
 import { compileSetup } from '../setup/compile';
 import { cloneSetup } from '../setup/spec';
 import type { TestDef } from './tests';
+import { diskRings as ringStats, ringToomre, type RingCells } from '../gravity/rings';
 
 /** The reference galaxy of the galaxy presets (kpc, 10 km/s, G = 1). */
 const MW: GalaxySpec = { halo: { v0: 22, rc: 6, q: 1 }, disk: { gm: 1720, a: 3, b: 0.3 }, bulge: { gm: 430, a: 0.5 } };
@@ -85,6 +86,37 @@ async function diskRings(sim: Simulation, rMax: number, at: number[], w: number)
   }
   return { L, sigma: mass.map((m, k) => m / (2 * Math.PI * at[k] * w)) };
 }
+
+/** A run's gas cells for the ring diagnostics (gravity/rings.ts): the leaf cells on blocks. */
+async function ringCells(sim: Simulation): Promise<RingCells> {
+  if (sim instanceof AmrSim) {
+    const c = await sim.readLeaves();
+    const three = sim.cfg.ndim === 3;
+    return { count: c.count, x: (q) => c.x[q], y: (q) => c.y[q], dv: (q) => c.dx[q] ** (three ? 3 : 2), u1: c.u1 };
+  }
+  const s = sim as Sim;
+  const { u1 } = await s.readState();
+  const dx = s.dx;
+  const half = (s.nx * dx) / 2;
+  const dv = dx ** s.cfg.ndim;
+  return { count: s.nx * s.ny * s.nz, x: (q) => ((q % s.nx) + 0.5) * dx - half, y: (q) => ((Math.floor(q / s.nx) % s.ny) + 0.5) * dx - half, dv: () => dv, u1 };
+}
+
+/**
+ * The self-gravitating gas disk (galaxy-gas) on a small mesh that the default GPU memory holds:
+ * 256 finest cells across its 40 kpc (156 pc), three levels, at Toomre Q `toomre` at 8 kpc.
+ */
+function gasDisk(toomre: number, perturb: number): Problem {
+  const spec = cloneSetup(presetSpec('galaxy-gas')!);
+  spec.domain = { ...spec.domain, n: 256, amr: 3 };
+  const flow = spec.parts![1] as Record<string, unknown>;
+  flow.toomre = toomre;
+  flow.perturb = perturb;
+  return compileSetup(spec).problem;
+}
+
+/** The rings' mean non-axisymmetric amplitude, sqrt(sum of |a_m|^2 for m = 1..6), between 5 and 11 kpc. */
+const armPower = (r: ReturnType<typeof ringStats>) => r.reduce((s, k) => s + Math.hypot(...k.modes), 0) / r.length;
 
 export const GALAXY_TESTS: TestDef[] = [
   {
@@ -215,4 +247,55 @@ export const GALAXY_TESTS: TestDef[] = [
       return { pass, metrics: m };
     },
   },
+  {
+    id: 'galaxy-sg-hold',
+    name: 'Galaxy: a stable self-gravitating gas disk holds its rotation and surface density (3D, blocks)',
+    criterion:
+      'The galaxy-gas preset at Toomre Q = 3 (no seed perturbations) on 256 finest cells of its 40 kpc box (156 pc, three levels), with self-gravity, for one orbit at 8 kpc: its angular momentum inside 12 kpc is kept to 2%, its surface density at 5 to 11 kpc (1 kpc rings) to 10%, and its rotation speed there to 3% (the initial balance, with the gas\u2019s pull from Freeman\u2019s thin disk, against the solved potential); its Q from the rings is near 3 at the start (2.5 to 3.5 at 8 kpc)',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const T = 2.35;
+      let pass = false;
+      await withSim(gpu, gasDisk(3, 0), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+        const a0 = await diskRings(sim, 12, [], 1);
+        const r0 = ringStats(await ringCells(sim), 5, 11, 1);
+        await runTo(sim, T);
+        const a1 = await diskRings(sim, 12, [], 1);
+        const r1 = ringStats(await ringCells(sim), 5, 11, 1);
+        const d = await sim.diagnostics();
+        m.L_change = a1.L / a0.L - 1;
+        m.sigma_change_max = Math.max(...r1.map((r, k) => Math.abs(r.sigma / r0[k].sigma - 1)));
+        m.vphi_change_max = Math.max(...r1.map((r, k) => Math.abs(r.vphi / r0[k].vphi - 1)));
+        const q0 = ringToomre(r0, 0.8, 1);
+        m.Q_at_8 = q0[3];
+        m.steps = d.steps;
+        pass = Math.abs(m.L_change) < 0.02 && m.sigma_change_max < 0.1 && m.vphi_change_max < 0.03 && m.Q_at_8 > 2.5 && m.Q_at_8 < 3.5;
+      });
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'galaxy-toomre',
+    name: 'Galaxy: a self-gravitating gas disk grows arms faster below Toomre Q = 1 than at Q = 2 (3D, blocks)',
+    criterion:
+      'The galaxy-gas preset with 1% seed perturbations on 256 finest cells (156 pc, three levels), for one orbit at 8 kpc: at Q = 0.7 the surface density\u2019s non-axisymmetric amplitude (m = 1 to 6, rings at 5 to 11 kpc) grows at least 2.5-fold (measured 3.2), and at least 1.5 times as much as at Q = 2 (measured 1.8: the shear\u2019s swing amplifies some even there, and this mesh barely resolves the unstable wavelengths, 2 cs^2 / G Sigma, some 5 cells at Q = 0.7)',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const T = 2.35;
+      for (const Q of [0.7, 2]) {
+        await withSim(gpu, gasDisk(Q, 0.01), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+          const p0 = armPower(ringStats(await ringCells(sim), 5, 11, 1));
+          await runTo(sim, T);
+          const p1 = armPower(ringStats(await ringCells(sim), 5, 11, 1));
+          const tag = `Q${Q}`;
+          m[`${tag}_power_start`] = p0;
+          m[`${tag}_power_end`] = p1;
+          m[`${tag}_growth`] = p1 / p0;
+          m[`${tag}_steps`] = (await sim.diagnostics()).steps;
+        });
+      }
+      return { pass: m['Q0.7_growth'] > 2.5 && m['Q0.7_growth'] > 1.5 * m.Q2_growth, metrics: m };
+    },
+  },
 ];
+

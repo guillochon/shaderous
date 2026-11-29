@@ -604,6 +604,15 @@ mass, heats the gas around the forming stars and suppresses further fragmentatio
 - Not built: the 1D steady-shock reference (G4.4's stretch); `galaxy-shocks` checks the arms'
   m = 2 structure and contrast instead.
 
+**Stage 2 built 2026-11-28** (numerics section 28; GPU tests `galaxy-sg-hold`, `galaxy-toomre`;
+preset `galaxy-gas`). As G5 but: the box is 40 kpc, not 80; the disk is at 78 pc (512 finest,
+four levels), refined on density alone (the gradient criterion asked for more blocks than 5 GB
+hold); the ring diagnostics are on the CPU (`src/gravity/rings.ts`), used by the tests, not yet a
+GPU reduction in the panel and the API; the Freeman potential check is folded into
+`galaxy-sg-hold` (the rotation's balance against the solved field, kept to 0.9%). **Gate B**: 3424
+blocks (5 GB of GPU memory) and 7.9 minutes for two orbits at 8 kpc on the desktop GPU; 39 pc
+needs some eight times the blocks.
+
 ## G1. Goal
 
 Simulate an isolated, Milky Way-like disk galaxy whose gas forms spiral arms, in four stages

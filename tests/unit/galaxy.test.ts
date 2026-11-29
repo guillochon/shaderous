@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { galaxyAccel, galaxyDphi, galaxyKappa2, galaxyPhi, galaxyVc2, packGalaxy, spiralAmplitude, spiralPhi, type GalaxySpec } from '../../src/gravity/galaxy';
+import { galaxyAccel, galaxyDphi, galaxyKappa2, galaxyPhi, galaxyVc2, packGalaxy, spiralAmplitude, spiralPhi, expDiskVc2, type GalaxySpec } from '../../src/gravity/galaxy';
 
 // The reference galaxy of plans/hybrid-particles.md G3, in its code units (kpc, 10 km/s, G = 1).
 const MW: GalaxySpec = { halo: { v0: 22, rc: 6, q: 0.9 }, disk: { gm: 1720, a: 3, b: 0.3 }, bulge: { gm: 430, a: 0.5 } };
@@ -66,5 +66,25 @@ describe('the spiral', () => {
     expect([p[7], p[10], p[11], p[13]]).toEqual([0.5, 2.9, 1, 2]);
     expect(p[12]).toBeCloseTo(spiralAmplitude(S), 12);
     expect(p[14]).toBeCloseTo(1 / Math.tan((15 * Math.PI) / 180), 12);
+  });
+});
+
+describe('a thin exponential disk', () => {
+  it('has Freeman’s rotation curve: a peak of 0.62 sqrt(G M / rd) at 2.2 rd, Keplerian far out', () => {
+    const sigma0 = 1;
+    const rd = 3;
+    const M = 2 * Math.PI * sigma0 * rd * rd;
+    let best = 0;
+    let at = 0;
+    for (let R = 0.1; R < 20; R += 0.01) {
+      const v = Math.sqrt(expDiskVc2(1, sigma0, rd, R));
+      if (v > best) [best, at] = [v, R];
+    }
+    expect(at / rd).toBeCloseTo(2.15, 1);
+    expect(best / Math.sqrt(M / rd)).toBeCloseTo(0.623, 2);
+    // Near Keplerian far out (a flat disk pulls a little more than its mass at its center: 0.5% at 30 rd),
+    // and continuous where the Bessel functions give way to their asymptotic series, at R = 24 rd.
+    expect((expDiskVc2(1, sigma0, rd, 30 * rd) * 30 * rd) / M).toBeCloseTo(1.005, 3);
+    expect(expDiskVc2(1, sigma0, rd, 23.999 * rd) / expDiskVc2(1, sigma0, rd, 24.001 * rd)).toBeCloseTo(1, 3);
   });
 });
