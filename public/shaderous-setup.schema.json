@@ -4653,6 +4653,70 @@
      },
      {
       "type": "object",
+      "title": "Flow: Random field in a cloud",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "cloud-field"
+       },
+       "strength": {
+        "type": "number",
+        "title": "Field strength",
+        "default": 0.3,
+        "minimum": 0,
+        "maximum": 100
+       },
+       "radius": {
+        "type": "number",
+        "title": "Radius",
+        "default": 2,
+        "minimum": 0.000001,
+        "maximum": 1000000
+       },
+       "kMin": {
+        "type": "number",
+        "title": "Longest wave",
+        "default": 1,
+        "minimum": 0.5,
+        "maximum": 64
+       },
+       "kMax": {
+        "type": "number",
+        "title": "Shortest wave",
+        "default": 8,
+        "minimum": 1,
+        "maximum": 16
+       },
+       "modes": {
+        "type": "number",
+        "title": "Modes",
+        "default": 64,
+        "minimum": 1,
+        "maximum": 1024
+       },
+       "seed": {
+        "type": "number",
+        "title": "Random seed",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 4294967295
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "A tangled magnetic field with a Kolmogorov spectrum (E(k) ~ k^-5/3), as the stars’ random field, confined to a sphere at the center of the box (the molecular cloud’s): it falls smoothly to zero over the outer quarter of the radius. It adds to the other parts’ fields and leaves the gas as they paint it. It has no net flux: a uniform field part gives one"
+     },
+     {
+      "type": "object",
       "title": "Flow: Rayleigh-Taylor layers",
       "properties": {
        "kind": {

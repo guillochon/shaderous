@@ -4120,6 +4120,18 @@ run to run. The gas gained in the table comes through the outflow-only faces, wh
 let a little gas back in (not confirmed). At 256 finest the mesh filled the default 2.5 GB block
 budget by two free-fall times.
 
+**The magnetized cloud** (`molecular-cloud-magnetized`). The same cloud with a tangled field of a
+Kolmogorov spectrum (the `cloud-field` part: a vector potential of 64 waves, 1 to 8 per diameter,
+$`|A_k|\propto k^{-17/6}`$, as the stars' random field), 13 μG rms in the cloud (plasma beta 0.1),
+tapered to zero over the outer quarter of its radius, with no net flux. At 128 finest and one level,
+against the cloud without a field: 10 sinks at half a free-fall time (21 without), 20 at one (34),
+holding 9% of the cloud (15%); at two free-fall times 20 sinks hold 84% (88%). The field's divergence
+stays at 1e-7 of its gradient scale. It takes 2.4 times the hydrodynamic cloud's steps to one
+free-fall time; a uniform field through the whole box, which gives the thin ambient gas a fast
+Alfvén speed, takes about 2.5 times more again. The run to two free-fall times takes 72 s. The
+field stays frozen into the gas the sinks take, so its flux piles up around them; the ambipolar
+drift that removes it in real cores is not modelled.
+
 **A spiral galaxy.** To come: plans/hybrid-particles.md part 2, its stages 1 to 4 (a gas disk in
 an imposed spiral potential, a self-gravitating gas disk, the interstellar medium with star
 formation and feedback, and a live stellar disk of particles).

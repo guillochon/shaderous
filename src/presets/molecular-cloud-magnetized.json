@@ -1,0 +1,60 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "molecular-cloud-magnetized",
+  "extends": "molecular-cloud",
+  "name": "Star-forming molecular cloud, magnetized",
+  "variant": "Magnetized",
+  "blurb": "The star-forming cloud threaded by a tangled magnetic field with a Kolmogorov spectrum, as the stars' random fields: 13 microgauss rms (plasma beta 0.1 in the cloud), confined to the cloud, with no net flux (the uniform field adds one). The field's pressure and tension resist the turbulence's compressions: fewer, later cores form than without it, threaded by field lines dragged in with the gas. Units: parsecs and km/s, one time unit 0.98 Myr; the cloud's free-fall time is 1.5.",
+  "domain": {
+    "n": 128,
+    "amr": 1
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "molecular-cloud",
+      "alpha": 1,
+      "seed": 1
+    },
+    {
+      "kind": "flow",
+      "name": "cloud-field",
+      "strength": 0.3,
+      "seed": 1
+    },
+    {
+      "kind": "field",
+      "up": 0
+    }
+  ],
+  "featured": [
+    {
+      "path": "parts.1.strength",
+      "id": "field",
+      "label": "Random field",
+      "min": 0,
+      "max": 3,
+      "factor": 1.25,
+      "tip": "The rms of the cloud's tangled field, in code units (44 microgauss each): 0.3, 13 microgauss, is a plasma beta of 0.1 in the cloud. Changing it starts the run again"
+    },
+    {
+      "path": "parts.2.up",
+      "id": "uniform",
+      "label": "Uniform field",
+      "min": 0,
+      "max": 3,
+      "step": 0.05,
+      "tip": "A uniform field along z through the whole box, in code units, for a net flux: 0.3 makes the cloud's mass-to-flux ratio twice the critical one, mu = M sqrt(G) / (pi^(1/2) R^2 B); above about 0.6 the field holds the cloud up across it. Changing it starts the run again"
+    },
+    {
+      "path": "parts.0.alpha",
+      "id": "alpha",
+      "label": "Virial parameter",
+      "min": 0,
+      "max": 10,
+      "factor": 1.25,
+      "tip": "5 sigma^2 R / (G M): 1 is turbulence in balance with gravity. Changing it starts the run again"
+    }
+  ]
+}

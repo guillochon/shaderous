@@ -862,17 +862,26 @@ export function sinkThreshold(c: SimConfig, dxf: number): number | null {
   let cs2 = 0;
   if (c.eos === 'barotropic' && (c.eosParams.gamma ?? 1) === 1) cs2 = c.eosParams.K;
   else {
-    try {
-      const eos = makeEos(c.eos, c.eosParams);
-      const w = c.problem.init(c.n, eos, c.ndim, c.params)(0, 0, 0);
-      const p = eos.hasEnergy ? w.p : eos.pressure(w.rho, 0);
-      cs2 = eos.soundSpeed(w.rho, p) ** 2;
-    } catch {
-      cs2 = 0;
+    // (Evaluating the initial state can take a while: kept per problem and parameters.)
+    const key = `${c.problem.id}|${c.eos}|${JSON.stringify(c.eosParams)}|${JSON.stringify(c.params)}|${c.n}|${c.ndim}`;
+    const known = soundAtCenter.get(key);
+    if (known !== undefined) cs2 = known;
+    else {
+      try {
+        const eos = makeEos(c.eos, c.eosParams);
+        const w = c.problem.init(c.n, eos, c.ndim, c.params)(0, 0, 0);
+        const p = eos.hasEnergy ? w.p : eos.pressure(w.rho, 0);
+        cs2 = eos.soundSpeed(w.rho, p) ** 2;
+      } catch {
+        cs2 = 0;
+      }
+      if (soundAtCenter.size > 32) soundAtCenter.clear();
+      soundAtCenter.set(key, cs2);
     }
   }
   return cs2 > 0 && Number.isFinite(cs2) ? (Math.PI * cs2) / (16 * c.problem.G * dxf * dxf) : null;
 }
+const soundAtCenter = new Map<string, number>();
 
 /** What the sinks need of a grid of finest cell dxf: null without sinks. */
 export function sinkHost(c: SimConfig, dxf: number, cells: number, blocks: boolean): SinkHost | undefined {
