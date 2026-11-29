@@ -95,6 +95,11 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Fixed
 
+- Building a run on a GPU that shares the system's memory (Apple silicon, most Intel GPUs) no
+  longer takes about twice the GPU memory setting. WebGPU cleared each atlas texture through a
+  staging buffer of its whole size, all at once, out of the system's memory: at 8 GB the
+  browser's GPU process peaked at 14.9 GB on an Apple M-series Mac. There the atlas textures are
+  now cleared by a render pass: 9.0 GB, and steps no slower.
 - The predictor's positivity fallback checks each face's density as it will be, signed, rather
   than the cell's density less half the largest increment either way. With the density along
   the adiabat, the face below a cell in a column at 0.6 cells per scale height rises to twice the

@@ -61,13 +61,14 @@ export function setAdapter(info: { vendor: string; architecture: string; descrip
   adapter = info;
 }
 
-/** A GPU without memory of its own: Apple's, and Intel's other than the discrete Arc cards. */
-function sharedMemory(): boolean {
-  const v = adapter.vendor.toLowerCase();
+/** Whether an adapter has no memory of its own: Apple's, and Intel's other than the discrete Arc cards. */
+export function usesSystemMemory(info: { vendor: string; architecture: string; description: string }): boolean {
+  const v = info.vendor.toLowerCase();
   if (v.includes('apple')) return true;
-  if (v.includes('intel')) return !/hpg|arc/i.test(`${adapter.architecture} ${adapter.description}`);
+  if (v.includes('intel')) return !/hpg|arc/i.test(`${info.architecture} ${info.description}`);
   return false;
 }
+const sharedMemory = () => usesSystemMemory(adapter);
 
 // A note left by the last page means it died before the allocation proved safe.
 let crashedAt = 0;

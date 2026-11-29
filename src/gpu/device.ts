@@ -1,6 +1,7 @@
 // Device setup, limit checks, and small texture / pipeline helpers.
 import { usedBindings } from './reach';
 import { countCompile } from './progress';
+import { usesSystemMemory } from './memory';
 
 export interface Gpu {
   adapter: GPUAdapter;
@@ -94,6 +95,7 @@ export async function initGpu(): Promise<Gpu> {
     globalThis.dispatchEvent?.(new CustomEvent('shaderous-gpu-error', { detail: message }));
   });
   await probeRenderable3d(device);
+  if (usesSystemMemory({ vendor: adapter.info?.vendor ?? '', architecture: adapter.info?.architecture ?? '', description: adapter.info?.description ?? '' })) systemMemory.add(device);
 
   const ai = adapter.info;
   const maxGrid = Math.min(adapter.limits.maxTextureDimension3D, 512);
@@ -131,6 +133,15 @@ const stateUsage = () =>
 const renderable3d = new WeakMap<GPUDevice, boolean>();
 export const rendersTo3d = (device: GPUDevice) => renderable3d.get(device) ?? false;
 
+/**
+ * Devices whose GPU has no memory of its own (Apple's, most Intel ones: memory.ts
+ * usesSystemMemory). There, every 3D state texture is made renderable where it can be, of any
+ * size: the staging buffers that would zero-fill the others come out of the system's memory, and
+ * an atlas's are made all at once, so building a run took twice its GPU memory budget (8 GB on an
+ * Apple M-series Mac: the GPU process peaked at 14.9 GB, 9.0 GB with renderable atlas textures).
+ */
+const systemMemory = new WeakSet<GPUDevice>();
+
 /** Whether this device takes a 3D rgba32float storage texture that is also a render attachment. */
 export async function probeRenderable3d(device: GPUDevice): Promise<boolean> {
   device.pushErrorScope('validation');
@@ -146,14 +157,15 @@ const texelBytes = (format: GPUTextureFormat) => (format.startsWith('r32') ? 4 :
 
 /** A 3D state texture n x ny x nz (ny = n unless given: the species atlas stacks its groups along y too). */
 export function tex3d(device: GPUDevice, n: number, format: GPUTextureFormat, label: string, nz = n, ny = n): GPUTexture {
-  // Past one buffer's size, cleared by a render pass instead of a staging buffer (see above).
-  const tooBig = n * ny * nz * texelBytes(format) > device.limits.maxBufferSize;
+  // Past one buffer's size, or on a GPU sharing the system's memory, cleared by a render pass
+  // instead of a staging buffer (see above).
+  const byRender = n * ny * nz * texelBytes(format) > device.limits.maxBufferSize || systemMemory.has(device);
   return device.createTexture({
     label,
     size: [n, ny, nz],
     dimension: '3d',
     format,
-    usage: stateUsage() | (tooBig && rendersTo3d(device) ? GPUTextureUsage.RENDER_ATTACHMENT : 0),
+    usage: stateUsage() | (byRender && rendersTo3d(device) ? GPUTextureUsage.RENDER_ATTACHMENT : 0),
   });
 }
 
