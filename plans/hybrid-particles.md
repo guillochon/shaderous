@@ -10,7 +10,8 @@ query tool's pinned tracer is a light particle wherever the run carries particle
 source still rides a heavy massless particle (hydro/sources.wgsl reads it in the update, which
 would need the particles' buffers bound), and the sink tool stays heavy as planned. Not built:
 step 10 (stochastic stars), step 11 (preview lumps, drawing by age), the cluster tool (step 5's;
-the `cluster` setup part is built), and the block sort of 3.6. Departures:
+the `cluster` setup part is built), the block sort of 3.6, and ambipolar diffusion for the
+magnetized cloud (section 9.5; the magnetized cloud itself is built). Departures:
 
 - **No block sort yet** (3.6): the deposit uses global 64-bit atomics on the uniform grid and per
   leaf cell on blocks (32 kB a block, a few percent of a block's memory), and sinks find their
@@ -451,6 +452,85 @@ desktop before choosing the default.
   that and give 2D gas self-gravity too; out of scope here.
 - **Which population a point mass is in** can change what a user sees for the same slider
   settings (direct sum against mesh). Keep the rule in section 4 visible in the tooltip.
+
+## 9.5 The magnetized cloud and ambipolar diffusion
+
+Added 2026-11-28. Built: `molecular-cloud-magnetized`, the cloud with a tangled field of a
+Kolmogorov spectrum confined to it (the `cloud-field` part, 13 μG rms, plasma beta 0.1, no net
+flux) and an optional uniform field for a net flux (numerics section 27's results). The field
+stays frozen into the gas. Not built: ambipolar diffusion, below.
+
+### What removes flux, and what does not need building
+
+The sinks already decouple the field from the gas they take: accretion takes mass out of the
+cells and leaves the field (constrained transport cannot move it). That is the sink treatment
+Zhao et al. (2011, ApJ 742, 10) used to study flux decoupling. The flux left behind piles up
+around the sink and is carried out along low-density channels by a magnetic interchange
+instability (Krasnopolsky et al. 2012, ApJ 757, 77). Realistic ambipolar diffusion makes the same
+pile-up in a small region around the star (Li, Krasnopolsky & Shang 2011, ApJ 738, 180): the field
+leaves the stellar material at densities far above the finest level's. So the pile-up is expected
+physics, not a defect.
+
+Two attempts were made and dropped (2026-11-28): a diffusivity that rose near the sink threshold
+(magnetic Reynolds number about 2 across the sink radius: no effect; a strong enough one would
+cost six or more times shorter steps), and taking -v × B out of the edges' electric field in gas
+near the threshold (no measurable effect, since the sinks already leave the flux behind). A test
+asking for the field at a sink to drop was asking for the wrong thing.
+
+### Ambipolar diffusion in the strong-coupling limit
+
+What ambipolar diffusion adds is the drift of the field through the neutral gas in the cloud and
+its envelope, where most of the mass is. The single-fluid, strong-coupling form, as in grid codes
+(Choi, Kim & Wiita 2009, ApJS 181, 413; Oishi & Mac Low 2006, doi:10.1086/498818), in Heaviside-Lorentz
+units:
+
+- An electric field added at the cell edges, E_AD = [(J × B) × B] / (γ ρ_i ρ), J = ∇ × B. It acts
+  across the field lines only, and as an edge field it keeps ∇·B = 0 and the flux through any
+  surface changed only by the field along its rim.
+- Ion density from cosmic-ray ionization balance, ρ_i = C ρ^(1/2) (Elmegreen 1979, doi:10.1086/157333),
+  with C ≈ 3e-16 cm^-3/2 g^1/2, and the ion-neutral drag coefficient γ ≈ 3.5e13 cm^3 g^-1 s^-1
+  (Draine, Roberge & Dalgarno 1983, ApJ 264, 485). These two constants are as commonly quoted;
+  check them against the papers when building. The diffusivity is η_AD = B² / (γ C ρ^(3/2)).
+- Physical units are needed to set C and γ in code units; a setting scales them (the cosmic-ray
+  rate enters C as ζ^(1/2)), and off is the default.
+
+For the cloud (estimates, not measured): at the mean density (n about 500 cm^-3, 13 μG),
+η_AD ≈ 1.4e22 cm²/s, 0.045 in code units (pc km/s). The ambipolar Reynolds number
+R_AD = L σ / η_AD is about 30 at the cloud's scale, against 17 for observed clumps (McKee, Li &
+Klein 2010, ApJ 720, 1612), and about 1 at the finest cell of 256 (0.03 pc): the drift acts at
+scales the mesh resolves. Near the sinks, at some 60 times the mean density with B ∝ ρ^(1/2),
+η_AD is several times weaker: the decoupling at the sinks stays theirs.
+
+Expected effect: modest in a cloud that starts supercritical (the random field has no net flux).
+Vázquez-Semadeni et al. (2011, MNRAS 414, 2511) find ambipolar diffusion does not change which
+clouds form stars at reasonable rates; it matters most where the field could hold the cloud up,
+where turbulent shocks speed the drift (Li & Nakamura 2004, doi:10.1086/422839). The variant to show it
+on is the uniform field near or above critical (0.6 code units and up).
+
+### The timestep
+
+The explicit limit is Δt ≤ Δx² / (2 d η_AD) in d dimensions: about 0.0036 at the cloud's mean,
+against a step of about 0.005 now. In thin gas that keeps its field, η_AD grows as ρ^(-3/2), so the
+limit falls some 30 times. Step the term with RKL2 super-time-stepping (Meyer, Balsara & Aslam
+2012, MNRAS 422, 2102): an s-stage step covers about s² explicit limits, so s about 6 covers that
+range; the number of stages is chosen per step from the largest η_AD, read back like the
+timestep. A robust alternative for strong anisotropy is the Runge-Kutta-Gegenbauer scheme of
+Mattia et al. (2026, A&A, arXiv:2606.13398). A ceiling on η_AD (as a fraction of Δx² / Δt) is the
+fallback, reported when it acts.
+
+### Work
+
+1. `mhd/ambipolar.wgsl`: E_AD at the edges from the cell-centred J and B averaged to the edge, in
+   `mhd/emf.wgsl` and `mhd/amr_emf.wgsl` (blocks: the edge fields already match across levels).
+2. RKL2 stages applied to the field alone after the ideal update, on both grids; on blocks with
+   local timesteps, per bin.
+3. Options: `physics.ambipolar` (off, or on with the ionization scale), and the readout of
+   R_AD at the finest cell and the stage count.
+4. Tests: oblique C-type shock (Choi et al. 2009's steady state), Alfvén-wave damping at the
+   rate k² η_AD / 2, both grids; RKL2 against explicit sub-steps; ∇·B at round-off.
+5. The magnetized cloud with a uniform field at 0.6: sinks and the mass-to-flux ratio in the
+   cores with and without, in numerics section 27's results.
+
 
 # Part 2: a spiral galaxy
 
