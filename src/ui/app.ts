@@ -24,6 +24,7 @@ import { clipSegment, lockLine, distanceAt, distances, drawProfilePlot, MAX_PROF
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, importance, rampColor, type Equation } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
+import { PF_DEAD, PF_FIXED } from '../particles/particles';
 import { type CellProbe, configFor, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, Sim, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
@@ -4435,15 +4436,17 @@ async function apiProfile(o: { from?: number[]; to?: number[]; field?: string | 
 // while the pointer rests.
 //
 // A click pins the readout. On a source, a sink or a point mass it then follows that one;
-// anywhere else a massless tracer is let go at the spot (a point mass with a token mass, no
-// sink: it goes where gravity takes it) and the readout follows the tracer. A pinned readout
-// stays, whatever tool is in hand, until it is unpinned or what it follows is removed.
+// anywhere else a massless tracer is let go at the spot and the readout follows the tracer. The
+// tracer is a light particle (particles/particles.ts addTool), where the run can carry them
+// (Simulation.toolTracers); else a point mass with a token mass and no sink, which takes one of
+// the 32 slots. A pinned readout stays, whatever tool is in hand, until it is unpinned or what it
+// follows is removed.
 const cellPop = $('cell-pop');
 let queryPoint: { x: number; y: number } | null = null;
 let queryBusy = false;
 
-/** What a query can be about besides the gas: one of the run's point masses, or a source that stays put. */
-type Thing = { mass: number } | { source: SourceSpec };
+/** What a query can be about besides the gas: one of the run's point masses, a source that stays put, or a tool's tracer (a light particle, by its slot). */
+type Thing = { mass: number } | { source: SourceSpec } | { tracer: number };
 /** A pinned query: what it follows, and whether that is a tracer the pin itself let go. */
 let pin: (Thing & { own?: boolean }) | null = null;
 /** The gas where the pinned thing is, as last read, when that was asked for, and whether a read is in flight. */
@@ -4452,6 +4455,8 @@ let pinCell: CellProbe | null = null;
 let pinFixed: boolean | undefined;
 let pinAsked = 0;
 let pinBusy = false;
+/** A pinned light tracer as last read back: where it is, how it moves, whether it is held, whether it has left the box. */
+let pinTracer: { pos: number[]; vel: number[]; fixed: boolean; gone: boolean } | null = null;
 
 function queryAt(clientX: number, clientY: number) {
   if (pin) return; // a pinned readout stays where it is
@@ -4469,6 +4474,7 @@ function dropPin() {
   pin = null;
   pinCell = null;
   pinFixed = undefined;
+  pinTracer = null;
   recorded = null;
   queryView.reset();
   cellPop.classList.remove('pinned');
@@ -4480,13 +4486,17 @@ function unpin() {
   const was = pin;
   dropPin();
   if (was && 'mass' in was && was.own) removePlaced((_, index) => index === was.mass);
+  if (was && 'tracer' in was && sim?.particles) {
+    sim.particles.removeTool(was.tracer);
+    logAction({ kind: 'tracerRemove', slot: was.tracer });
+  }
 }
 
 /**
  * Whether the pinned thing can be removed: a source, or a mass the tools placed (not the preset's
  * own). A tracer the readout let go itself is not offered: unpinning already takes it out.
  */
-const pinRemovable = () => !!pin && !pin.own && ('source' in pin || pin.mass >= (sim?.massCount ?? 0) - placed.length);
+const pinRemovable = () => !!pin && !pin.own && ('source' in pin || ('mass' in pin && pin.mass >= (sim?.massCount ?? 0) - placed.length));
 
 /** Remove what the readout is pinned to: the sink, the source (with the particle it rides) or the tracer. */
 function removePinned() {
@@ -4494,7 +4504,7 @@ function removePinned() {
   if (!was || !sim || !pinRemovable()) return;
   dropPin();
   if ('mass' in was) removePlaced((_, index) => index === was.mass);
-  else {
+  else if ('source' in was) {
     sources = sources.filter((q) => q !== was.source);
     pushSources(sources);
   }
@@ -4504,6 +4514,7 @@ function removePinned() {
 /** Where a thing is now, in fractions of the box; null for a mass not read back yet. */
 function thingPos(t: Thing): number[] | null {
   if ('source' in t) return t.source.pos;
+  if ('tracer' in t) return pinTracer && pin && 'tracer' in pin && pin.tracer === t.tracer ? pinTracer.pos.map((v, a) => boxFrac(cfg, v, a)) : null;
   const m = massesNow()[t.mass];
   return m ? m.pos.map((v, a) => boxFrac(cfg, v, a)) : null;
 }
@@ -4590,19 +4601,32 @@ async function pinAt(clientX: number, clientY: number) {
   if (!to) {
     const f = await boxPointAt(px, py);
     if (!f || s !== sim) return;
-    // A tracer, held where it is (the readout's Fixed lets it go): softened over two cells, so
-    // that a mass it passes does not fling it.
-    const ok = addPlaced(s, { ...carrierSpec(f, [0, 0, 0], 2 / cfg.n), fixed: true }, 'query');
-    notice(ok ? '' : `A run holds at most ${MAX_MASSES} sinks, moving sources, tracers and point masses`);
-    if (!ok) return;
-    to = { mass: s.massCount - 1, own: true };
+    if (s.toolTracers && s.particles) {
+      // A tracer, held where it is (the readout's Fixed lets it go): a light particle.
+      const pos = f.map((v, a) => (a === 2 && cfg.ndim < 3 ? 0 : fracPos(cfg, v, a)));
+      const slot = s.particles.addTool(pos);
+      notice(slot >= 0 ? '' : 'The run holds no more tracers');
+      if (slot < 0) return;
+      logAction({ kind: 'tracer', pos });
+      to = { tracer: slot, own: true };
+      pinTracer = { pos, vel: [0, 0, 0], fixed: true, gone: false };
+    } else {
+      // A tracer, held where it is (the readout's Fixed lets it go): softened over two cells, so
+      // that a mass it passes does not fling it.
+      const ok = addPlaced(s, { ...carrierSpec(f, [0, 0, 0], 2 / cfg.n), fixed: true }, 'query');
+      notice(ok ? '' : `A run holds at most ${MAX_MASSES} sinks, moving sources, tracers and point masses`);
+      if (!ok) return;
+      to = { mass: s.massCount - 1, own: true };
+    }
     lastDiag = undefined;
     syncControls();
   }
   queryPoint = null;
+  const tracer = pinTracer;
   pin = to;
   pinCell = null;
   pinFixed = undefined;
+  pinTracer = 'tracer' in to ? tracer : null;
   recorded = null;
   queryView.reset();
   pinAsked = 0;
@@ -4615,13 +4639,31 @@ function updatePin(now: number) {
   if (!pin || !s || !cfg) return;
   // A source that was pinned may have been cleared away by its tool.
   if ('source' in pin && !sources.includes(pin.source)) return dropPin();
+  // A light tracer that has left the box is let go.
+  if ('tracer' in pin && pinTracer?.gone) return dropPin();
   const f = thingPos(pin);
   if (!f) {
     // A mass not read back yet (just placed); one that has left the run for good is let go.
     if ('mass' in pin && lastDiag && pin.mass >= s.massCount) dropPin();
     return;
   }
-  if (!pinBusy && now - pinAsked >= 150) {
+  if (!pinBusy && now - pinAsked >= 150 && 'tracer' in pin && s.particles) {
+    // A light tracer: where it is now, then the gas there.
+    pinBusy = true;
+    pinAsked = now;
+    const slot = pin.tracer;
+    s.particles.readSlot(slot).then(
+      async (t) => {
+        if (s === sim && t && pin && 'tracer' in pin && pin.tracer === slot) {
+          pinTracer = { pos: t.pos, vel: t.vel, fixed: (t.flags & PF_FIXED) !== 0, gone: (t.flags & PF_DEAD) !== 0 };
+          const c = pinTracer.gone ? null : await probeAt(s, pinTracer.pos.map((v, a) => boxFrac(cfg, v, a)), true).catch(() => null);
+          if (s === sim) pinCell = c;
+        }
+        pinBusy = false;
+      },
+      () => (pinBusy = false),
+    );
+  } else if (!pinBusy && now - pinAsked >= 150) {
     pinBusy = true;
     pinAsked = now;
     probeAt(s, f, true).then(
@@ -4659,11 +4701,17 @@ function showQuery(thing: Thing | null, c: CellProbe | null, x: number, y: numbe
   if (thing) {
     const box = cfg.problem.box;
     const m = 'mass' in thing ? massesNow()[thing.mass] : undefined;
-    const source = 'source' in thing ? thing.source : sources.find((q) => q.carrier === thing.mass);
-    const kind = source ? (source.decay > 0 ? 'Sink' : 'Source') : !m ? 'Point mass' : !m.massless ? 'Point mass' : m.sinkRate > 0 && m.sinkRadius > 0 ? 'Sink' : 'Tracer';
-    title = `${kind}${'mass' in thing ? ` ${thing.mass + 1}` : ''}${m?.fixed || (source && !m) ? ', fixed' : ''}${c ? ` in cell (${c.index.join(', ')})` : ''}`;
+    const source = 'source' in thing ? thing.source : 'mass' in thing ? sources.find((q) => q.carrier === thing.mass) : undefined;
+    const light = 'tracer' in thing ? pinTracer : null;
+    const kind = light || 'tracer' in thing ? 'Tracer' : source ? (source.decay > 0 ? 'Sink' : 'Source') : !m ? 'Point mass' : !m.massless ? 'Point mass' : m.sinkRate > 0 && m.sinkRadius > 0 ? 'Sink' : 'Tracer';
+    title = `${kind}${'mass' in thing ? ` ${thing.mass + 1}` : ''}${m?.fixed || light?.fixed || (source && !m) ? ', fixed' : ''}${c ? ` in cell (${c.index.join(', ')})` : ''}`;
     owner = kind;
-    if (m) {
+    if (light) {
+      txt('mass', 'Mass', 'none');
+      num('m-pos', 'Position', light.pos, 'length');
+      num('m-vel', 'Velocity', light.vel, 'velocity');
+      num('m-speed', 'Speed', Math.hypot(...light.vel.slice(0, dims)), 'velocity');
+    } else if (m) {
       if (m.massless) txt('mass', 'Mass', 'none');
       else if (cfg.G > 0) num('mass', 'Mass', m.gm / cfg.G, 'mass');
       else num('mass', 'Mass', m.gm, null);
@@ -4733,9 +4781,10 @@ function showQuery(thing: Thing | null, c: CellProbe | null, x: number, y: numbe
   ($('cell-export') as HTMLElement).hidden = !pinned;
   // A pinned tracer can be held where it is or let go (the GPU's flag, or the one just set).
   const tracer = pin && 'mass' in pin ? massesNow()[pin.mass] : undefined;
-  const canFix = !!tracer && tracer.massless && !(tracer.sinkRate > 0 && tracer.sinkRadius > 0) && !sources.some((q) => pin && 'mass' in pin && q.carrier === pin.mass);
+  const lightPinned = !!pin && 'tracer' in pin && !!pinTracer;
+  const canFix = lightPinned || (!!tracer && tracer.massless && !(tracer.sinkRate > 0 && tracer.sinkRadius > 0) && !sources.some((q) => pin && 'mass' in pin && q.carrier === pin.mass));
   ($('cell-fixed-row') as HTMLElement).hidden = !canFix;
-  if (canFix && document.activeElement !== cellFixed) cellFixed.checked = pinFixed ?? tracer.fixed;
+  if (canFix && document.activeElement !== cellFixed) cellFixed.checked = pinFixed ?? (lightPinned ? pinTracer!.fixed : tracer!.fixed);
   cellPop.hidden = false;
   // Beside the pointer (or what it is pinned to), kept on screen.
   const pw = cellPop.offsetWidth;
@@ -4811,8 +4860,14 @@ $('cell-export').addEventListener('click', () => {
 $('cell-remove').addEventListener('click', removePinned);
 const cellFixed = $('cell-fixed') as HTMLInputElement;
 cellFixed.addEventListener('change', () => {
-  if (!sim || !pin || !('mass' in pin)) return;
+  if (!sim || !pin || 'source' in pin) return;
   pinFixed = cellFixed.checked;
+  if ('tracer' in pin) {
+    sim.particles?.setToolFixed(pin.tracer, pinFixed);
+    logAction({ kind: 'tracerFix', slot: pin.tracer, fixed: pinFixed });
+    cellFixed.blur();
+    return;
+  }
   sim.setTracerFixed(pin.mass, pinFixed);
   logAction({ kind: 'fix', index: pin.mass, fixed: pinFixed });
   cellFixed.blur();
@@ -5791,6 +5846,19 @@ async function replayAction(a: Action) {
       break;
     case 'fix':
       s.setTracerFixed(a.index, a.fixed);
+      logAction(a);
+      break;
+    case 'tracer':
+      // (The same slot as when it was logged: a run's tools add their tracers in the same order.)
+      if (!s.particles || s.particles.addTool(a.pos) < 0) throw new Error('the run holds no light particles for the tracer');
+      logAction(a);
+      break;
+    case 'tracerFix':
+      s.particles?.setToolFixed(a.slot, a.fixed);
+      logAction(a);
+      break;
+    case 'tracerRemove':
+      s.particles?.removeTool(a.slot);
       logAction(a);
       break;
     case 'sources':

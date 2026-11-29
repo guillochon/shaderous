@@ -41,7 +41,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -289,6 +289,13 @@ export class AmrSim implements Simulation {
   private bh: GPUBuffer;
   /** Light particles (particles/particles.ts), if the run has any. */
   particles?: ParticleSet;
+  /**
+   * The tools' tracers are light particles here: with a particle set, and without local timesteps,
+   * whose cycles do not step the particles yet (plans/hybrid-particles.md 3.3).
+   */
+  get toolTracers(): boolean {
+    return !!this.particles && this.builtBins === 0;
+  }
   /** debris energies (debris/debris.ts), if the problem asks for them, and their census pass */
   private debrisBuf?: DebrisBuffers;
   private pCensus?: GPUComputePipeline;
@@ -933,10 +940,12 @@ export class AmrSim implements Simulation {
       }
     };
     // (Light particles hold the step to their own speeds: particles/clock_on.wgsl.)
-    const pclock: Record<string, string> = particlesOn(cfg) ? { pclock: 'particles/clock_on.wgsl' } : {};
+    const pclock: Record<string, string> = particleSetOn(cfg) && (particlesOn(cfg) || sim.timeBins === 0) ? { pclock: 'particles/clock_on.wgsl' } : {};
     // Light particles: their buffers now (their pipelines once the field and potential atlases exist),
     // and their pull on the point masses (particles/heavy.wgsl).
-    if (particlesOn(cfg) && !cfg.viewOnly) sim.particles = new ParticleSet(sim.particleHost(), initialParticles(cfg, sim.dx0 / (1 << sim.levels)).capacity);
+    // (A tools-only set only without local timesteps: their cycles do not step particles, and the
+    // two never share a run, as a setup's particles turn the timesteps off: timeBins.)
+    if (particleSetOn(cfg) && (particlesOn(cfg) || sim.timeBins === 0)) sim.particles = new ParticleSet(sim.particleHost(), initialParticles(cfg, sim.dx0 / (1 << sim.levels)).capacity);
     const light = sim.particles?.lightPull() ?? { slots: {}, bindings: {} };
     [sim.redDt, sim.pClock, sim.pFlag, sim.redBh, sim.pBhDrift, sim.pBhKick, sim.pBhEval, sim.pMassField, sim.pCensus] = await Promise.all([
       Reducer.create(
@@ -1834,7 +1843,7 @@ export class AmrSim implements Simulation {
       slots: { pgather: 'particles/gather_blocks.wgsl', ppotential: 'particles/potential_blocks.wgsl' },
       fieldBindings: () => ({ 30: this.bt, 75: v(this.gfield), 78: v(this.grav?.phi ?? this.dummyPhi), 79: v(this.idx) }),
       // With self-gravity in 3D their mass is deposited into a sum per leaf cell for the source.
-      depositSlots: isSelfGravity(c.gravity) && c.ndim === 3 ? this.cap : undefined,
+      depositSlots: particlesOn(c) && isSelfGravity(c.gravity) && c.ndim === 3 ? this.cap : undefined,
       sinks: sinkHost(c, this.dx0 / (1 << this.levels), this.cap * BS * BS * BS, true),
       G: c.problem.G,
     };
@@ -3916,7 +3925,7 @@ export class AmrSim implements Simulation {
         diag.eInt -= diag.magnetic.eMag;
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
-      if (this.particles && !this.destroyed) diag.particles = (await this.particles.readTotals()) ?? undefined;
+      if (this.particles && !this.destroyed && !this.particles.empty) diag.particles = (await this.particles.readTotals()) ?? undefined;
       return unfoldDiagnostics(diag, this.cfg.symmetry);
     } finally {
       this.stagingBusy = false;

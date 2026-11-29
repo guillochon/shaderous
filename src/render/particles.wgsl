@@ -54,6 +54,11 @@ fn part_vs(@builtin(vertex_index) k: u32, @builtin(instance_index) i: u32) -> PO
     col = vec4<f32>(1.0, 0.55, 0.2, 0.9);
     radius *= 2.0;
   }
+  // A tool's tracer (the query tool's pin): white, and larger, to be found among the rest.
+  if ((flags & 8u) != 0u) {
+    col = vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    radius *= 2.5;
+  }
   let px = 2.0 * radius / PV.mode.zw;   // the point's half size in clip units
   if (PV.mode.x > 0.5) {
     let b = p.xyz / PV.lo.w;

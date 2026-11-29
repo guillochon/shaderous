@@ -3,10 +3,14 @@
 Status: not started. Two plans merged 2026-11-18, both written 2026-11-15: thousands of
 gravitating particles, and a spiral galaxy, whose last stage was the same machinery.
 
-**Built 2026-11-28: part 1's steps 1, 2 and 4 to 9** (`docs/numerics.md` section 27 is the
-description as built; GPU tests `tracer-*`, `particles-*`, `sink-collapse`, `cloud-sfe`). Not built:
-step 3 (the tools' tracers, pinned queries and source carriers still use heavy slots), step 10
-(stochastic stars), step 11 (preview lumps, drawing by age), and the block sort of 3.6. Departures:
+**Built 2026-11-28: part 1's steps 1 to 9** (`docs/numerics.md` section 27 is the description
+as built; GPU tests `tracer-*`, `particles-*`, `sink-collapse`, `cloud-sfe`). Step 3 in part: the
+query tool's pinned tracer is a light particle wherever the run carries particles (every Cartesian
+2D or 3D run carries a set of 4096 for the tools; on blocks, not with local timesteps), but a moving
+source still rides a heavy massless particle (hydro/sources.wgsl reads it in the update, which
+would need the particles' buffers bound), and the sink tool stays heavy as planned. Not built:
+step 10 (stochastic stars), step 11 (preview lumps, drawing by age), the cluster tool (step 5's;
+the `cluster` setup part is built), and the block sort of 3.6. Departures:
 
 - **No block sort yet** (3.6): the deposit uses global 64-bit atomics on the uniform grid and per
   leaf cell on blocks (32 kB a block, a few percent of a block's memory), and sinks find their

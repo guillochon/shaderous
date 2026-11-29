@@ -4074,6 +4074,17 @@ $`5\times10^{-7}`$ (`sink-collapse`; the total momentum drifted by $`1.5\times10
 times the sound speed, most likely because the gas a sink takes leaves before its second half
 kick, as a point mass's sink takes it; not confirmed).
 
+**The tools' tracers.** Every Cartesian run in 2D or 3D carries a particle set: its setup's, or
+else one of 4096 slots for the tools, with no deposit and no sinks. The query tool's pin lets go a
+light tracer there (white, larger than the rest), held where it was placed until its Fixed box is
+cleared, and taken out of the run when the pin is; it no longer uses one of the 32 point-mass
+slots. Where a run cannot carry particles (1D, axisymmetric or spherical, mirrored, comoving, a
+shearing box), and on blocks stepped with local timesteps (whose cycles do not step particles
+yet), the tracer is a point mass with a token mass, as before. The session log records the tracer
+by its position and slot (`tracer`, `tracerFix`, `tracerRemove`), and a replay gives the same run.
+A moving source still rides a massless point mass: it is read in the hydro update, which would
+need the particles' buffers bound.
+
 **Files.** `.athdf` files carry the live particles (`ShaderousParticles`: position, velocity, mass;
 `ShaderousParticleFlags`), and a run restarted from one starts from them, bit for bit
 (`particles-restart`).

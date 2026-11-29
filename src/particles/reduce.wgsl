@@ -49,7 +49,8 @@ fn partial(@builtin(local_invocation_index) l: u32, @builtin(workgroup_id) wg: v
     let p = POS[i];
     let f = part_flags(i);
     if ((f & PF_DEAD) != 0u) {
-      b += vec4<f32>(0.0, 0.0, 1.0, p.w);
+      // (Removed by a tool: not lost.)
+      if ((f & PF_GONE) == 0u) { b += vec4<f32>(0.0, 0.0, 1.0, p.w); }
       continue;
     }
     let v = VEL[i].xyz;

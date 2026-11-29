@@ -544,6 +544,8 @@ export interface Simulation {
   readMasses(): Promise<Required<PointMass>[] | null>;
   /** Light particles (particles/particles.ts), if the run has any. */
   particles?: ParticleSet;
+  /** The tools' tracers are light particles here (else point masses, which use the 32 slots). */
+  readonly toolTracers?: boolean;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
   /** Hold the tracer at this place among the run's masses where it is, or let it move (writeTracerFixed). */
@@ -880,6 +882,21 @@ export function sinkHost(c: SimConfig, dxf: number, cells: number, blocks: boole
   return { threshold: thr, radius: (s.radiusCells ?? 2.5) * dxf, max: Math.min(4096, s.max ?? 4096), cells, blocks, make: true };
 }
 
+/**
+ * The run carries a particle set: its problem's particles or sinks, or else a small one for the
+ * tools' tracers (the query tool's pin: plans/hybrid-particles.md section 4), wherever particles
+ * can live (particlesUnsupported's grids). A tools-only set has no deposit and no sinks: its
+ * tracers pull on nothing.
+ */
+export function particleSetOn(c: SimConfig): boolean {
+  if (c.viewOnly) return false;
+  if (particlesOn(c)) return true;
+  return c.ndim !== 1 && c.problem.geometry !== 'cylindrical' && c.problem.geometry !== 'spherical' && !c.symmetry?.some((s) => s) && !cosmologyOf(c) && !c.problem.shear;
+}
+
+/** Particles the tools may place in a run whose problem has none. */
+export const TOOL_PARTICLE_CAPACITY = 4096;
+
 /** Light particles live on a Cartesian grid in two or three dimensions, without mirrors or a moving frame of coordinates. */
 export function particlesUnsupported(c: SimConfig): string | null {
   if (!particlesOn(c)) return null;
@@ -902,7 +919,9 @@ export function initialParticles(c: SimConfig, dx: number): { data: ParticleData
   const saved = c.restart?.particles;
   const data = saved ? { pos: saved.pos, vel: saved.vel, mass: saved.mass, flags: saved.flags } : (c.problem.particles?.(c.params, { box: c.problem.box, ndim: c.ndim, G: c.problem.G, dx }) ?? null);
   const n = data ? data.pos.length / 3 : 0;
-  return { data, capacity: Math.max(n, c.problem.particleCapacity ?? DEFAULT_PARTICLE_CAPACITY) };
+  // (A run with no particles of its own holds the tools' few.)
+  const own = particlesOn(c) ? (c.problem.particleCapacity ?? DEFAULT_PARTICLE_CAPACITY) : TOOL_PARTICLE_CAPACITY;
+  return { data, capacity: Math.max(n, own) };
 }
 
 export function refusal(c: SimConfig): string | null {
@@ -2132,6 +2151,10 @@ export class Sim implements Simulation {
   private bh: GPUBuffer;
   /** Light particles (particles/particles.ts), if the run has any. */
   particles?: ParticleSet;
+  /** (Every run with a particle set: the uniform grid steps them every step.) */
+  get toolTracers(): boolean {
+    return !!this.particles;
+  }
   private gPredict: RegionGroups[] = [];
   private gField!: GPUBindGroup;
   private gPrim: GPUBindGroup[] = [];
@@ -2414,7 +2437,7 @@ export class Sim implements Simulation {
     sim.prefetchHydro();
     // Light particles: their buffers now, so the solver's source can read their deposit; their
     // pipelines once the solver's potential exists (they read it).
-    if (particlesOn(cfg)) sim.particles = new ParticleSet(sim.particleHost(), initialParticles(cfg, sim.dx).capacity);
+    if (particleSetOn(cfg)) sim.particles = new ParticleSet(sim.particleHost(), initialParticles(cfg, sim.dx).capacity);
     const hydro = (async () => {
       // Self-gravity is 3D only. A 2D run keeps a 2^3 placeholder solver so the shared bindings
       // (potential, multipoles) still exist; it is never dispatched.
@@ -2437,7 +2460,7 @@ export class Sim implements Simulation {
       await sim.buildHydro();
     })();
     // (Light particles hold the step to their own speeds: particles/clock_on.wgsl.)
-    const pclock: Record<string, string> = particlesOn(cfg) ? { pclock: 'particles/clock_on.wgsl' } : {};
+    const pclock: Record<string, string> = particleSetOn(cfg) ? { pclock: 'particles/clock_on.wgsl' } : {};
     // (And they pull on the point masses: particles/heavy.wgsl.)
     const light = sim.particles?.lightPull() ?? { slots: {}, bindings: {} };
     [sim.pClock, sim.pClockPreview, sim.pField, sim.redBh, sim.pBhDrift, sim.pBhKick, sim.pBhEval, sim.pCensus] = await Promise.all([
@@ -2509,7 +2532,8 @@ export class Sim implements Simulation {
       selfGravity: this.selfGravity,
       slots: { pgather: 'particles/gather_uniform.wgsl', ppotential: 'particles/potential_uniform.wgsl' },
       fieldBindings: () => ({ 75: v(this.gfield), 78: v(this.mg.phi) }),
-      depositCells: this.selfGravity && c.ndim === 3 ? this.nx * this.ny * this.nz : undefined,
+      // (The tools' tracers alone have no mass: no deposit then.)
+      depositCells: particlesOn(c) && this.selfGravity && c.ndim === 3 ? this.nx * this.ny * this.nz : undefined,
       sinks: sinkHost(c, this.dx, this.nx * this.ny * this.nz, false),
       G: c.problem.G,
     };
@@ -3792,7 +3816,7 @@ export class Sim implements Simulation {
         diag.eInt -= diag.magnetic.eMag;
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
-      if (this.particles && !this.destroyed) {
+      if (this.particles && !this.destroyed && !this.particles.empty) {
         diag.particles = (await this.particles.readTotals()) ?? undefined;
         // Particles with mass: their energy is part of the total (the gas's eGrav is half its density
         // times the whole potential, theirs half their mass times it: together the whole).

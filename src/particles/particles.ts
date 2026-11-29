@@ -18,6 +18,7 @@ export const PF_DEAD = 1;
 export const PF_FIXED = 2;
 export const PF_SINK = 4;
 export const PF_TOOL = 8;
+export const PF_GONE = 16;
 /** HEAD words (particles/common.wgsl). */
 const PH_COUNT = 3;
 const PH_NEXT_ID = 7;
@@ -520,6 +521,50 @@ export class ParticleSet {
     h[PH_NEXT_ID] = this.nextId;
     this.host.device.queue.writeBuffer(this.head, 0, h);
     this.host.device.queue.writeBuffer(this.args, 0, new Uint32Array([Math.ceil(count / 256), 1, 1, 0]));
+  }
+
+  /** No particle has been placed and none can be made: the readouts may skip the set. */
+  get empty(): boolean {
+    return this.written === 0 && !this.host.sinks;
+  }
+
+  /**
+   * A tool's tracer (the query tool's pin): a massless particle at `pos` (relative to the box
+   * center), held there until let go. Its slot, or -1 if the set is full.
+   */
+  addTool(pos: readonly number[]): number {
+    return this.add({ pos: new Float32Array([pos[0], pos[1], pos[2] ?? 0]), mass: 0, flags: new Uint32Array([PF_FIXED | PF_TOOL]) });
+  }
+
+  /** A tool's tracer held where it is or let go. */
+  setToolFixed(slot: number, fixed: boolean) {
+    this.setFlags(slot, PF_TOOL | (fixed ? PF_FIXED : 0));
+  }
+
+  /** A tool's tracer taken out of the run (its slot is not used again). */
+  removeTool(slot: number) {
+    this.setFlags(slot, PF_TOOL | PF_DEAD | PF_GONE);
+  }
+
+  /** One particle as it is now: position, velocity, mass and flags (a tool's tracer, for its readout). */
+  async readSlot(slot: number): Promise<{ pos: number[]; vel: number[]; mass: number; flags: number } | null> {
+    const d = this.host.device;
+    const buf = d.createBuffer({ size: 48, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const enc = d.createCommandEncoder();
+      enc.copyBufferToBuffer(this.pos, 16 * slot, buf, 0, 16);
+      enc.copyBufferToBuffer(this.vel, 16 * slot, buf, 16, 16);
+      enc.copyBufferToBuffer(this.acc, 16 * slot, buf, 32, 16);
+      d.queue.submit([enc.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      const f = new Float32Array(buf.getMappedRange().slice(0));
+      const u = new Uint32Array(f.buffer);
+      return { pos: [f[0], f[1], f[2]], vel: [f[4], f[5], f[6]], mass: f[3], flags: u[11] };
+    } catch {
+      return null;
+    } finally {
+      buf.destroy();
+    }
   }
 
   /** Change one particle's flags (held in place or let go). */
