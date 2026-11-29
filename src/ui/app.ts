@@ -1554,13 +1554,19 @@ function syncControls() {
   syncOpacity();
   editor.setEditable(!solid);
   $<HTMLSelectElement>('cmap').value = editor.colormap;
-  $('run').textContent = running ? 'Pause' : 'Run';
-  // A checkpoint open for viewing does not step.
+  $('run').textContent = driving ? 'Running' : running ? 'Pause' : 'Run';
+  // A checkpoint open for viewing does not step; a run a script drives (window.shaderous.run) is
+  // the script's to stop.
   const looking = !!cfg.viewOnly && !pending;
   for (const id of ['run', 'step', 'reset'] as const) {
     const b = $<HTMLButtonElement>(id);
-    b.disabled = looking;
-    if (looking) b.title = 'This checkpoint is open for viewing only: Import state loads it to run, if this device has the GPU memory';
+    b.dataset.title ??= b.title;
+    b.disabled = looking || (driving && id !== 'reset');
+    b.title = looking
+      ? 'This checkpoint is open for viewing only: Import state loads it to run, if this device has the GPU memory'
+      : driving && id !== 'reset'
+        ? 'A script is running the simulation (window.shaderous.run): it stops when the script\u2019s run ends'
+        : b.dataset.title;
   }
   showLoad();
   syncTools();
@@ -7134,7 +7140,7 @@ function statusLine(s: Simulation, live: boolean): string {
   if (lastDiag?.scale !== undefined) parts.push(`a = ${lastDiag.scale.toPrecision(4)}, z = ${lastDiag.redshift!.toPrecision(4)}`);
   if (live) {
     const rec = recordProgress;
-    parts.push(recordingSize ? `recording: ${rec?.frames ?? 0} frames, ${(rec?.seconds ?? 0).toFixed(1)} s of movie` : pending ? 'press Run to load' : finished ? 'finished' : running ? `${batch} step${batch > 1 ? 's' : ''}/batch, ${stepRate.toFixed(0)} steps/s` : 'paused');
+    parts.push(recordingSize ? `recording: ${rec?.frames ?? 0} frames, ${(rec?.seconds ?? 0).toFixed(1)} s of movie` : pending ? 'press Run to load' : finished ? 'finished' : running ? `${batch} step${batch > 1 ? 's' : ''}/batch, ${stepRate.toFixed(0)} steps/s` : driving ? 'running (by a script)' : 'paused');
   }
   const pm = lastDiag?.masses ?? [];
   const acc = pm.reduce((a, m) => a + m.accreted, 0);
@@ -7254,7 +7260,9 @@ const api = installApi(
       syncControls();
     },
     setDriving(on) {
+      if (on === driving) return;
       driving = on;
+      syncControls();
     },
     rearm: (t) => armCheckpoints(t),
     query: () => linkQuery(),
