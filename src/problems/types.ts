@@ -314,9 +314,11 @@ export interface Problem {
    * where gas at the finest level passes `density` at a minimum of the potential with converging
    * flow, a sink is made, and it takes the bound gas above that density within `radiusCells`
    * finest cells of it from then on. Without a density, the one at which the Jeans length of an
-   * isothermal gas is four finest cells. At most `max` sinks (4096).
+   * isothermal gas is four finest cells. At most `max` sinks (4096). With `luminosity` (f_acc,
+   * 0 off) a sink that takes mass dm from a cell releases f_acc G M dm / starRadius there as heat
+   * (its accretion luminosity: particles/sinks_on.wgsl); starRadius in code units.
    */
-  sinks?: { density?: number; radiusCells?: number; max?: number };
+  sinks?: { density?: number; radiusCells?: number; max?: number; luminosity?: number; starRadius?: number };
   /**
    * The grid the preset opens on: dimensions, cells per side (the finest level's on an
    * adaptive mesh) and levels of refinement. Picking the preset from the menu switches to it,

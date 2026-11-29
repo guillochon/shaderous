@@ -146,10 +146,11 @@ by `npm run gen`.
 | `ctunit` | Settings | Kelvin per unit T. Interstellar: kelvin per code unit of temperature (code density is atoms per cm³) |
 | `ctfloor` | Settings | Temperature floor. Gas at or below this temperature does not cool |
 | `rad` | Settings | Radiation transport: off, m1. Gray radiation transport with the M1 closure: the radiation’s energy and flux, carried with the gas, streaming and diffusing between cells, and trading heat and momentum with the gas through its opacity (docs/numerics.md section 24). Cartesian coordinates, on the uniform grid or the adaptive mesh (all blocks then take one timestep), with or without a magnetic field |
-| `kap` | Settings | Opacity: constant, electron, kramers. How opaque the gas is to the radiation, per unit mass: a constant, electron scattering, or Kramers’ free-free absorption with electron scattering. With physical units the scattering and Kramers constants come from the composition |
+| `kap` | Settings | Opacity: constant, electron, kramers, dust. How opaque the gas is to the radiation, per unit mass: a constant, electron scattering, Kramers’ free-free absorption with electron scattering, or dust (κ ∝ T², the ice grains of cold molecular gas). With physical units the scattering, Kramers and dust constants come from the units and composition |
 | `kapa` | Settings | Absorption κ_a. Absorption opacity per unit mass (the Planck mean), which exchanges heat between gas and radiation. With electron scattering, a small true absorption |
 | `kaps` | Settings | Scattering κ_s. Scattering opacity per unit mass: it drags on the radiation’s flux without heating the gas (electron scattering is 0.2 (1 + X) cm²/g) |
 | `kapk` | Settings | Kramers K₀. Kramers: the free-free absorption is K₀ ρ T^-3.5 per unit mass, in code units |
+| `kapd` | Settings | Dust κ₀. Dust: the opacity per unit mass at the reference temperature, κ = κ₀ (T / T₀)², in code units (with physical units, 0.02 cm²/g at 10 K: Bell & Lin’s ice grains) |
 | `kapt` | Settings | Kramers least T. Kramers: the opacity is taken at no lower temperature than this (it grows without bound as T falls) |
 | `clight` | Settings | Speed of light c. The speed of light in code units. With physical units it is theirs; a scale-free setup sets its own |
 | `chat` | Settings | Reduced speed of light. The speed light crosses transparent gas at in the run (at most c): its step is about dx / chat. Ten times the fastest gas is enough; opaque cells take the true speed whatever this is |

@@ -189,9 +189,12 @@ export interface PhysicsSpec {
    * Sink particles made from the gas (Problem.sinks; particles/sinks_on.wgsl): with `on`, where gas
    * at the finest level collapses past `density` (absent: the Jeans density at four finest cells of
    * an isothermal gas) a sink is made, which takes the bound gas above that density within `radius`
-   * finest cells of it. At most `max` sinks. Needs self-gravity, in 3D.
+   * finest cells of it. At most `max` sinks. Needs self-gravity, in 3D. With `luminosity` (f_acc;
+   * 0 or absent is off) and an equation of state with an energy, the gas a sink takes releases
+   * f_acc G M dm / starRadius as heat where it was: the accretion luminosity. `starRadius` in code
+   * units; absent, 2.5 solar radii with physical units.
    */
-  sinks?: { on?: boolean; density?: number; radius?: number; max?: number };
+  sinks?: { on?: boolean; density?: number; radius?: number; max?: number; luminosity?: number; starRadius?: number };
   vcycles?: number;
   gravEnergyFlux?: boolean;
   composition?: CompositionSpec;

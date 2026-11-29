@@ -100,6 +100,8 @@ export interface SinkHost {
   blocks: boolean;
   /** whether new sinks are made (else only those there are accrete) */
   make: boolean;
+  /** f_acc / R_*: the accretion energy per unit G M dm a sink releases as heat (0: none; particles/sinks_on.wgsl) */
+  light?: number;
 }
 
 /** What a grid hands the particles: its shared buffers and where to read self-gravity's field. */
@@ -240,6 +242,7 @@ export class ParticleSet {
     f.set([k.threshold, k.radius, G, h], 0);
     f.set([2 ** 31 / mRef, 2 ** 31 / (mRef * Math.max(100 * cs, 1e-30)), k.make ? 1 : 0, this.host.ndim], 4);
     u.set([Math.min(k.max, 4096), this.capacity, 0, 0], 8);
+    f.set([k.light ?? 0], 10);
     this.host.device.queue.writeBuffer(this.sp!, 0, b);
   }
 

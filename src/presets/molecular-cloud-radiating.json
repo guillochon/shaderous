@@ -1,0 +1,57 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "molecular-cloud-radiating",
+  "extends": "molecular-cloud",
+  "name": "Star-forming molecular cloud, radiating",
+  "variant": "Radiating",
+  "blurb": "The star-forming cloud with an energy equation and gray radiation transport through its dust (opacity rising as the temperature squared, 0.02 cm2/g at 10 K), gas and radiation starting in equilibrium at 10 K. The sinks shine with their accretion luminosity: the gas a sink takes releases 0.75 G M dm / R, with R = 2.5 solar radii, as heat where it was taken, and the gas radiates it. The light warms the gas around the sinks to a hundred kelvin or more, in shells that move out at the reduced speed of light as the luminosity varies. The cloud is optically thin (a thousandth of an optical depth across a cell at the sink threshold), so most of the light leaves, and at this mesh the warming barely changes how many sinks form. Units: parsecs and km/s, one time unit 0.98 Myr; the cloud's free-fall time is 1.5. View the temperature to see the warm gas.",
+  "domain": {
+    "n": 256,
+    "amr": 4
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "composition": "solarMolecular",
+    "radiation": "m1",
+    "opacity": "dust",
+    "radChat": 40,
+    "radSweeps": 16,
+    "sinks": {
+      "on": true,
+      "luminosity": 0.75
+    }
+  },
+  "featured": [
+    {
+      "path": "physics.sinks.luminosity",
+      "id": "lum",
+      "label": "Sink luminosity",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "tip": "The share f_acc of the accretion energy G M dm / R a sink radiates: 0.75 is usual, 0 turns the light off (the gas then still cools and heats through its dust). Changing it starts the run again"
+    },
+    {
+      "path": "parts.0.alpha",
+      "id": "alpha",
+      "label": "Virial parameter",
+      "min": 0,
+      "max": 10,
+      "factor": 1.25,
+      "tip": "5 sigma^2 R / (G M): 1 is turbulence in balance with gravity. Changing it starts the run again"
+    },
+    {
+      "path": "parts.0.seed",
+      "id": "seed",
+      "label": "Turbulence seed",
+      "min": 1,
+      "max": 1000000,
+      "step": 1,
+      "tip": "Which random velocity field: each seed gives another cloud. Changing it starts the run again"
+    }
+  ]
+}

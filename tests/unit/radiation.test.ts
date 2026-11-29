@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { eddington, eddingtonTensor, exchange, reduction, solveTemperature, TAU_0 } from '../../src/radiation/radiation';
 import { marshakDiffusion, RefRad1D, type RefRadOptions } from '../../src/reference/radiation';
-import { codeLightSpeed, opacity, physicalOpacity } from '../../src/opacity/opacity';
-import { COMPOSITIONS } from '../../src/units/composition';
-import { gravityUnits } from '../../src/units/units';
+import { codeLightSpeed, defaultOpacityParams, opacity, physicalOpacity } from '../../src/opacity/opacity';
+import { COMPOSITIONS, meanMolecularWeight } from '../../src/units/composition';
+import { gravityUnits, kelvinPerCodeT } from '../../src/units/units';
 import { ASTRO } from '../../src/units/constants';
 
 const ideal = (g: number) => ({
@@ -77,8 +77,18 @@ describe('opacities and constants in code units', () => {
     const unit = (ASTRO.Rsun ** 2 / ASTRO.Msun) * 10;
     expect(k.scattering! * unit).toBeCloseTo(0.2 * (1 + 0.7381), 2);
     // Kramers falls as T^-3.5
-    const p = { absorption: 0, scattering: 0, kramers: 1, tFloor: 0 };
+    const p = { ...defaultOpacityParams(), absorption: 0, scattering: 0, kramers: 1, tFloor: 0 };
     expect(opacity('kramers', p, 1, 2).planck / opacity('kramers', p, 1, 1).planck).toBeCloseTo(2 ** -3.5, 12);
+    // Dust: 0.02 cm^2/g at 10 K with the cloud's units (pc, 232.51 M_sun), as T^2, and held above 167 K
+    const cloud = gravityUnits('cloud', ASTRO.pc, 232.51 * ASTRO.Msun);
+    const mol = COMPOSITIONS.solarMolecular;
+    const kd = { ...defaultOpacityParams(), ...physicalOpacity(cloud, mol) };
+    const cgs = (ASTRO.pc ** 2 / (232.51 * ASTRO.Msun)) * 10;
+    const tk = kelvinPerCodeT(cloud, meanMolecularWeight(mol));
+    expect(opacity('dust', kd, 1, 10 / tk).planck * cgs).toBeCloseTo(0.02, 6);
+    expect(opacity('dust', kd, 1, 100 / tk).planck * cgs).toBeCloseTo(2, 4);
+    expect(opacity('dust', kd, 1, 1000 / tk).planck).toBeCloseTo(opacity('dust', kd, 1, 167 / tk).planck, 8);
+    expect(meanMolecularWeight(mol)).toBeCloseTo(2.31, 2);
   });
 });
 

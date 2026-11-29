@@ -5,6 +5,7 @@
 // The compiled initial state paints in layers: a whole-box flow or the background, then disks,
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
+import { ASTRO } from '../units/constants';
 import { buildClusters } from './parts/cluster';
 import type { MovingBody } from '../hydro/moving';
 import { MAX_BODIES } from '../problems/types';
@@ -30,7 +31,7 @@ import type { SimConfig } from '../sim';
  */
 export const TIME_BINS_AUTO = -1;
 import { COMPOSITIONS, composition, type Composition } from '../units/composition';
-import { codeG, type UnitSystem } from '../units/units';
+import { codeG, toCode, type UnitSystem } from '../units/units';
 import { buildBodies, partIds, partQuantity, starPotential, type Bodies } from './parts/bodies';
 import { buildDisk, checkDiskFormulas, sumDisks, type BuiltDisk } from './parts/disk';
 import { flowValues, type FaceFn, type FlowContext, type FlowDef, type FlowInitContext, type InitFn, type PotentialFn } from './parts/flow';
@@ -382,6 +383,15 @@ function settlingOfSetup(spec: SetupSpec, eos: Eos): Settling {
   };
 }
 
+/** The sinks' accretion luminosity (Problem.sinks): f_acc and the stars' radius in code units, 2.5 solar radii by default with units. */
+function sinkLight(spec: SetupSpec): { luminosity?: number; starRadius?: number } {
+  const s = spec.physics?.sinks;
+  if (!s || !(s.luminosity! > 0)) return {};
+  const { units } = scales(spec);
+  const r = s.starRadius ?? (units ? toCode(units, 'length', 2.5 * ASTRO.Rsun) : undefined);
+  return r !== undefined && r > 0 ? { luminosity: s.luminosity, starRadius: r } : {};
+}
+
 /** The initial magnetic field's sources: potentials (stars, disk loops, flows) and face values (uniform fields, flows). */
 function fieldOf(spec: SetupSpec, ndim: 1 | 2 | 3): { potential: PotentialFn | null; face: FaceFn | null } {
   const { units, G } = scales(spec);
@@ -586,7 +596,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     pFloor: ph.floors?.p,
     jeansFloor: ph.jeansFloor,
     jeansCells: ph.jeansCells,
-    sinks: ph.sinks && ph.sinks.on !== false ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max } : undefined,
+    sinks: ph.sinks && ph.sinks.on !== false ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max, ...sinkLight(spec) } : undefined,
     supports2d: d.supports2d,
     supports1d: d.supports1d,
     symmetry: d.symmetric ? { axes: mirrorAxes(d.symmetric), mhd: d.symmetricField ?? false } : undefined,

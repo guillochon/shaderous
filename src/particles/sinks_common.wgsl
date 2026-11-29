@@ -35,7 +35,7 @@ const CAND_WORDS = 8u;
 struct SinkParams {
   a: vec4<f32>,   // (threshold density, accretion radius, G, finest cell size)
   b: vec4<f32>,   // (fixed-point units per unit mass, per unit momentum, 1 to make sinks, dimensions)
-  c: vec4<u32>,   // (most sinks, particle capacity, 0, 0)
+  c: vec4<u32>,   // (most sinks, particle capacity, f_acc / R_* as f32 bits (0: no accretion luminosity), 0)
 }
 
 @group(0) @binding(82) var<storage, read_write> SB: array<atomic<u32>>;

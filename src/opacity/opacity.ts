@@ -10,20 +10,22 @@ import { SI } from '../units/constants';
 import { kelvinPerCodeT, toCode, unitOf, type UnitSystem } from '../units/units';
 import { meanMolecularWeight, type Composition } from '../units/composition';
 
-export type OpacityKind = 'constant' | 'electron' | 'kramers';
+export type OpacityKind = 'constant' | 'electron' | 'kramers' | 'dust';
 
-export const OPACITY_KINDS: readonly OpacityKind[] = ['constant', 'electron', 'kramers'];
+export const OPACITY_KINDS: readonly OpacityKind[] = ['constant', 'electron', 'kramers', 'dust'];
 
 export const OPACITY_LABELS: Record<OpacityKind, string> = {
   constant: 'Constant',
   electron: 'Electron scattering',
   kramers: 'Kramers + electron scattering',
+  dust: 'Dust (κ ∝ T²)',
 };
 
 export const OPACITY_MODULES: Record<OpacityKind, string> = {
   constant: 'opacity/constant.wgsl',
   electron: 'opacity/electron.wgsl',
   kramers: 'opacity/kramers.wgsl',
+  dust: 'opacity/dust.wgsl',
 };
 
 /**
@@ -33,20 +35,28 @@ export const OPACITY_MODULES: Record<OpacityKind, string> = {
  *   absorption that still lets the gas and the radiation exchange heat;
  * - kramers: `kramers` is K0 in kappa_ff = K0 rho T^-3.5, which is both kappa_P and the
  *   absorption part of kappa_R; `scattering` the electron-scattering part, and `tFloor` the least
- *   temperature it is evaluated at (kappa_ff diverges as T goes to 0).
+ *   temperature it is evaluated at (kappa_ff diverges as T goes to 0);
+ * - dust: `dust` is kappa0 in kappa = kappa0 (T / dustT)^2, both kappa_P and the absorption part of
+ *   kappa_R, held at its value at `dustCap` above it; `scattering` adds to kappa_R. With physical
+ *   units: the ice-grain branch of Bell & Lin (1994, ApJ 427, 987), 2e-4 T^2 cm^2/g (T in kelvin),
+ *   so 0.02 cm^2/g at 10 K, to 167 K.
  */
 export interface OpacityParams {
   absorption: number;
   scattering: number;
   kramers: number;
   tFloor: number;
+  dust: number;
+  dustT: number;
+  dustCap: number;
 }
 
-export const defaultOpacityParams = (): OpacityParams => ({ absorption: 1, scattering: 0, kramers: 0, tFloor: 0 });
+export const defaultOpacityParams = (): OpacityParams => ({ absorption: 1, scattering: 0, kramers: 0, tFloor: 0, dust: 1, dustT: 1, dustCap: 1e30 });
 
 /** The four numbers of P.kap, in the order the selected module reads them. */
 export function packOpacity(kind: OpacityKind, p: OpacityParams): [number, number, number, number] {
   if (kind === 'kramers') return [p.kramers, p.scattering, p.tFloor, 0];
+  if (kind === 'dust') return [p.dust, p.dustT, p.dustCap, p.scattering];
   return [p.absorption, p.scattering, 0, 0];
 }
 
@@ -58,6 +68,11 @@ export function opacity(kind: OpacityKind, p: OpacityParams, rho: number, T: num
     return { planck: ff, rosseland: ff + p.scattering };
   }
   if (kind === 'electron') return { planck: p.absorption, rosseland: p.scattering + p.absorption };
+  if (kind === 'dust') {
+    const t = Math.min(Math.max(T, 0), p.dustCap) / p.dustT;
+    const k = p.dust * t * t;
+    return { planck: k, rosseland: k + p.scattering };
+  }
   return { planck: p.absorption, rosseland: p.absorption + p.scattering };
 }
 
@@ -82,7 +97,8 @@ export function physicalOpacity(units: UnitSystem, comp: Composition): Partial<O
   const tk = kelvinPerCodeT(units, meanMolecularWeight(comp));
   const rhoCgs = unitOf(units, 'density') * 1e-3;
   const ff = (3.68e22 * (1 - metals) * (1 + X) * rhoCgs * tk ** -3.5 * 0.1) / kappaUnit;
-  return { scattering: es, kramers: ff };
+  // Dust: Bell & Lin's ice grains, 2e-4 T^2 cm^2/g, as 0.02 cm^2/g at 10 K, held above 167 K.
+  return { scattering: es, kramers: ff, dust: (0.02 * 0.1) / kappaUnit, dustT: 10 / tk, dustCap: 167 / tk };
 }
 
 /** The speed of light in code units (1 without units: a scale-free problem sets its own). */

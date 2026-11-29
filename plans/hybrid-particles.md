@@ -532,6 +532,55 @@ fallback, reported when it acts.
    cores with and without, in numerics section 27's results.
 
 
+## 9.6 The radiating cloud
+
+**Built 2026-11-28** (numerics section 27's results), as below but for two changes: the sinks'
+threshold takes the isothermal sound speed with radiation, and the test is one step's heat. At
+this mesh the light warms the gas to 100-200 K but changes the sinks by one (the cloud is
+optically thin).
+
+Added 2026-11-28, after radiation transport was made to run with a magnetic field (numerics
+section 24). The cloud of section 9 with an energy equation, gray radiation transport through
+dust, and sinks that shine with their accretion luminosity: the feedback that, in clouds of this
+mass, heats the gas around the forming stars and suppresses further fragmentation (Offner et al.
+2009, ApJ 703, 131; Krumholz, Klein & McKee 2011, ApJ 740, 74; Jones & Bate 2018, MNRAS 478,
+2650).
+
+### The model
+
+- **Gas**: ideal, γ = 5/3 (H2's rotational levels are not excited below about 100 K), solar
+  molecular composition (μ ≈ 2.3: a new composition whose hydrogen is H2), at the cloud's 10 K.
+- **Radiation**: gray M1 (section 24), one temperature for gas and dust. The ambient gas and the
+  radiation start in equilibrium at 10 K; the open faces copy the radiation outward, so a uniform
+  10 K field is steady and the sinks' light leaves through them.
+- **Opacity**: dust, κ_P = κ_R = κ0 (T / 10 K)², κ0 = 0.02 cm²/g, the ice-grain branch of Bell
+  & Lin (1994, ApJ 427, 987: 2e-4 T² cm²/g), held at its value at 167 K above that (where the
+  ice evaporates; the next branches are not modelled). The κ ∝ T² law overstates the radiation's
+  force at high temperature (Menon, Federrath & Krumholz 2022, MNRAS 517, 1313); here the
+  heating is what matters and the cloud is optically thin (τ ~ 1e-3 across a cell at the sink
+  threshold).
+- **Sink luminosity**: a sink that takes mass Δm from a cell in a step releases
+  f_acc G M Δm / R_* there, as heat in the gas the cell keeps; the gas radiates it within the
+  step's sweeps. f_acc = 0.75 and R_* = 2.5 R_sun are settings (a typical protostellar radius;
+  check both against Offner et al. 2009 when building). Released in the cell it comes from, the
+  energy is local and needs no new bindings in the kick. Not modelled: the stars' own
+  (nuclear) luminosity, ionizing light, outflows.
+- **Reduced speed of light**: ĉ = 40 km/s, 16 sweeps a step (|v| + c_s reaches a few km/s; the
+  light crosses the 8 pc box in 0.2 Myr against a free-fall time of 1.5). The gas's heating and
+  cooling go at the true c (section 24's exchange); only the transport is slowed.
+
+### Work
+
+1. The `dust` opacity law (WGSL module and float64 mirror), its parameters from the units.
+2. The `solarMolecular` composition (species `h2`).
+3. Sink luminosity: `physics.sinks.luminosity` (f_acc; 0 is off) and `physics.sinks.starRadius`,
+   packed into the sinks' parameters, applied in `particles/sinks_on.wgsl`.
+4. The preset `molecular-cloud-radiating` (a variant of the cloud): the above, sinks shining.
+5. Runs at 256 finest with 4 levels (16³ root) to two free-fall times, against the isothermal
+   cloud at the same mesh: sinks, their mass, the gas temperature near them.
+6. GPU test `sink-luminosity`: a sink accreting at a known rate in a closed box of gas and
+   radiation; the energy gained over a time equals f_acc G M ΔM / R_* to 1%.
+
 # Part 2: a spiral galaxy
 
 ## G1. Goal

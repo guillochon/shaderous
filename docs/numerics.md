@@ -4147,6 +4147,38 @@ Alfvén speed, takes about 2.5 times more again. The run to two free-fall times 
 field stays frozen into the gas the sinks take, so its flux piles up around them; the ambipolar
 drift that removes it in real cores is not modelled.
 
+**The radiating cloud** (`molecular-cloud-radiating`). The same cloud as an ideal gas
+($`\gamma = 5/3`$, solar molecular composition, $`\mu = 2.31`$) with gray radiation (§24) through
+dust, $`\kappa_P = \kappa_R = 2\times10^{-4}\,T^2`$ cm²/g up to 167 K (the ice-grain branch of
+[Bell & Lin 1994][BellLin1994]: 0.02 cm²/g at 10 K), gas and radiation in equilibrium at 10 K at
+the start, $`\hat c = 40`$ km/s and 16 sweeps a step. Sinks shine with their accretion luminosity:
+gas of mass $`dm`$ that a sink of mass $`M`$ takes releases $`f_\mathrm{acc}GM\,dm/R_*`$
+($`f_\mathrm{acc} = 0.75`$, $`R_* = 2.5\,R_\odot`$) as heat in the gas its cell keeps
+(`particles/sinks_on.wgsl`), which radiates it in the step's sweeps, as [Offner et al.
+2009][Offner2009] release the light about their sinks. `sink-luminosity` checks the energy: one
+step's heat is $`f_\mathrm{acc}GM_0\,dm/R_*`$ to $`2\times10^{-5}`$. The gas cools in about a
+century at 10 K, so with radiation the sinks' threshold takes the isothermal sound speed. At 256
+finest with four levels (16³ root), against the isothermal cloud on the same mesh:
+
+| | isothermal | radiating, sinks dark | radiating, sinks shining |
+|---|---|---|---|
+| sinks at 0.5, 0.75, 1 and 2 $`t_\mathrm{ff}`$ | 11, 21, 24, 28 | 13, 27, 34, 34 | 13, 27, 34, 35 |
+| mass in sinks at 2 $`t_\mathrm{ff}`$ | 88% of the cloud | 89% | 89% |
+| hottest gas | 11 K | 17 K | 128 K at 1.25 $`t_\mathrm{ff}`$, 207 K at 1.5 |
+| run to 2 $`t_\mathrm{ff}`$ | 69 s | 196 s | 190 s |
+
+The light warms the gas about the sinks to a hundred kelvin and more, in shells that move out at
+$`\hat c`$ as the luminosity varies, but changes the number of sinks by one: the cloud is
+optically thin (some $`10^{-3}`$ of an optical depth across a cell at the sink threshold, 0.0017
+through the cloud), so most of the light leaves it, and most sinks form before the luminosity,
+which grows as $`M\dot M`$, is large. Radiative feedback suppresses fragmentation in denser clumps
+([Krumholz, Klein & McKee 2011][KKM2011], at surface densities of order 1 g/cm², 60 times this
+cloud's) and on scales of hundreds of au, below this mesh's 6400. The sinks here stand for groups
+of stars of tens of solar masses, so their accretion luminosities (up to some $`10^7\,L_\odot`$)
+overstate what single protostars of $`2.5\,R_\odot`$ would give. The step is the sweeps'
+(16 of $`0.5\,\Delta x/(3\hat c)`$), 2.5 times the isothermal cloud's at the start. The mesh
+filled the default block budget by two free-fall times, as the isothermal one at four levels does.
+
 **A spiral galaxy.** To come: plans/hybrid-particles.md part 2, its stages 1 to 4 (a gas disk in
 an imposed spiral potential, a self-gravitating gas disk, the interstellar medium with star
 formation and feedback, and a live stellar disk of particles).
@@ -4248,6 +4280,9 @@ formation and feedback, and a live stellar disk of particles).
 [Shu1977]: https://doi.org/10.1086/155274
 [FK2012]: https://doi.org/10.1088/0004-637X/761/2/156
 [Bertoldi1992]: https://doi.org/10.1086/171638
+[BellLin1994]: https://doi.org/10.1086/174206
+[Offner2009]: https://doi.org/10.1088/0004-637x/703/1/131
+[KKM2011]: https://doi.org/10.1088/0004-637x/740/2/74
 [vanLeer1974]: https://doi.org/10.1016/0021-9991(74)90019-9
 [vanLeer1977]: https://doi.org/10.1016/0021-9991(77)90095-X
 [vanLeer1979]: https://doi.org/10.1016/0021-9991(79)90145-1

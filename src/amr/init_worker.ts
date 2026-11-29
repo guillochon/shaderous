@@ -3,6 +3,7 @@
  * AmrSim.reset, with the problem compiled from the run's setup document (functions do not
  * cross to a worker) and the rest of the configuration as sent.
  */
+import { radiationOn } from '../radiation/radiation';
 import { makeEos } from '../eos/eos';
 import { loadEosTable } from '../eos/tables';
 import { compileSetup } from '../setup/compile';
@@ -36,6 +37,8 @@ self.onmessage = async (e: MessageEvent<InitRequest>) => {
         kc: problemCoefficients(problem, cfg.eosParams.gamma),
         groups: speciesGroups(problem),
         mhd: problem.mhd !== undefined,
+        // (The radiation's E and F too: without, a run whose leaves were made here started with none.)
+        rad: radiationOn(cfg),
         surface: surfaceOf(fn, eos),
       };
       setupKey = m.key;

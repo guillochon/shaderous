@@ -602,10 +602,11 @@
      "enum": [
       "constant",
       "electron",
-      "kramers"
+      "kramers",
+      "dust"
      ],
      "title": "Opacity",
-     "description": "How opaque the gas is to the radiation, per unit mass: a constant, electron scattering, or Kramers’ free-free absorption with electron scattering. With physical units the scattering and Kramers constants come from the composition"
+     "description": "How opaque the gas is to the radiation, per unit mass: a constant, electron scattering, Kramers’ free-free absorption with electron scattering, or dust (κ ∝ T², the ice grains of cold molecular gas). With physical units the scattering, Kramers and dust constants come from the units and composition"
     },
     "opacityParams": {
      "type": "object",
@@ -1010,6 +1011,19 @@
        "description": "How many sinks the run can hold (at most 4096)",
        "minimum": 1,
        "maximum": 4096
+      },
+      "luminosity": {
+       "type": "number",
+       "title": "Sink luminosity",
+       "description": "The fraction f_acc of the accretion energy a sink radiates: gas of mass dm that a sink of mass M takes releases f_acc G M dm / R_* as heat where it was taken, and the gas radiates it (the accretion luminosity of the protostar the sink stands for; 0.75 is usual). Needs an equation of state with an energy; 0 is off",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "starRadius": {
+       "type": "number",
+       "title": "Protostar radius",
+       "description": "The radius R_* of the protostar a sink stands for, which sets its accretion luminosity f_acc G M Mdot / R_*. Empty: 2.5 solar radii (physical units needed)",
+       "minimum": 0
       }
      },
      "additionalProperties": false
@@ -1032,6 +1046,7 @@
        "enum": [
         "solar",
         "solarNeutral",
+        "solarMolecular",
         "hydrogen",
         "carbonOxygen"
        ]
@@ -1060,7 +1075,7 @@
       }
      ],
      "title": "Composition",
-     "description": "What the gas is made of, which sets the kelvin scale and the physical constants of the equation of state: solar (fully ionized), solarNeutral, hydrogen or carbonOxygen. The hydrogen and helium equation of state has tables for the solar ones and for hydrogen"
+     "description": "What the gas is made of, which sets the kelvin scale and the physical constants of the equation of state: solar (fully ionized), solarNeutral, solarMolecular (hydrogen as H2: a molecular cloud), hydrogen or carbonOxygen. The hydrogen and helium equation of state has tables for the solar ones and for hydrogen"
     },
     "species": {
      "anyOf": [

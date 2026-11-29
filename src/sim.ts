@@ -851,7 +851,9 @@ export function particlesOn(c: SimConfig): boolean {
  * The density above which gas makes a sink or is taken by one (Problem.sinks): the setup's, or the
  * one at which the Jeans length, sqrt(pi cs^2 / (G rho)), is four finest cells (Truelove et al.
  * 1997's condition). cs^2 is K for an isothermal gas (barotropic with gamma 1); for any other, the
- * sound speed of the gas the run starts with at the box's center. Null without sinks, or without
+ * sound speed of the gas the run starts with at the box's center, and with radiation transport its
+ * isothermal one, p / rho: gas that radiates in far less than its free-fall time collapses at its
+ * temperature (the radiating molecular cloud's cools in a century). Null without sinks, or without
  * gravity or a sound speed to take it from.
  */
 export function sinkThreshold(c: SimConfig, dxf: number): number | null {
@@ -863,7 +865,8 @@ export function sinkThreshold(c: SimConfig, dxf: number): number | null {
   if (c.eos === 'barotropic' && (c.eosParams.gamma ?? 1) === 1) cs2 = c.eosParams.K;
   else {
     // (Evaluating the initial state can take a while: kept per problem and parameters.)
-    const key = `${c.problem.id}|${c.eos}|${JSON.stringify(c.eosParams)}|${JSON.stringify(c.params)}|${c.n}|${c.ndim}`;
+    const iso = radiationOn(c);
+    const key = `${c.problem.id}|${c.eos}|${JSON.stringify(c.eosParams)}|${JSON.stringify(c.params)}|${c.n}|${c.ndim}|${iso}`;
     const known = soundAtCenter.get(key);
     if (known !== undefined) cs2 = known;
     else {
@@ -871,7 +874,7 @@ export function sinkThreshold(c: SimConfig, dxf: number): number | null {
         const eos = makeEos(c.eos, c.eosParams);
         const w = c.problem.init(c.n, eos, c.ndim, c.params)(0, 0, 0);
         const p = eos.hasEnergy ? w.p : eos.pressure(w.rho, 0);
-        cs2 = eos.soundSpeed(w.rho, p) ** 2;
+        cs2 = iso ? p / w.rho : eos.soundSpeed(w.rho, p) ** 2;
       } catch {
         cs2 = 0;
       }
@@ -888,7 +891,9 @@ export function sinkHost(c: SimConfig, dxf: number, cells: number, blocks: boole
   const thr = sinkThreshold(c, dxf);
   if (thr === null) return undefined;
   const s = c.problem.sinks!;
-  return { threshold: thr, radius: (s.radiusCells ?? 2.5) * dxf, max: Math.min(4096, s.max ?? 4096), cells, blocks, make: true };
+  // (The accretion luminosity heats the gas: with an energy equation only.)
+  const light = s.luminosity! > 0 && s.starRadius! > 0 && makeEos(c.eos, c.eosParams).hasEnergy ? s.luminosity! / s.starRadius! : 0;
+  return { threshold: thr, radius: (s.radiusCells ?? 2.5) * dxf, max: Math.min(4096, s.max ?? 4096), cells, blocks, make: true, light };
 }
 
 /**

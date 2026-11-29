@@ -11,6 +11,11 @@
 //   creation checks less their Jeans and bound tests). Two cells that
 //   pass in one step make two sinks; no merging (plans/hybrid-particles.md non-goals).
 //
+// With an accretion luminosity (SP.c.z, f_acc / R_*), gas of mass dm that a sink of mass M takes
+// releases f_acc G M dm / R_* as heat in the gas the cell keeps (the gas then radiates it in the
+// step's radiation sweeps): the light of the protostar the sink stands for, released where its
+// gas came from, as Offner et al. (2009, ApJ 703, 131) release it about the sink.
+//
 // What a sink takes is summed in fixed point (sink_give) and handed to its particle after the pass
 // (particles/sink_finalize.wgsl), so mass and momentum are conserved to that rounding whatever
 // order the cells run in. A sink made here is only recorded (its copy, particles/sinks_common.wgsl):
@@ -97,7 +102,9 @@ fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i3
     let f = (rho - take) / rho;
     sink_give(s, take * vol, u1.yzw * (take / rho) * vol);
     out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
-    out.u2 = vec4<f32>(u2.x * f, u2.y * f, u2.z * f, u2.w);
+    // The accretion energy per unit volume, G M (take) f_acc / R_*, as heat.
+    let heat = SP.a.z * max(info_pm(s).w, 0.0) * take * bitcast<f32>(SP.c.z);
+    out.u2 = vec4<f32>(u2.x * f + heat, u2.y * f + heat, u2.z * f, u2.w);
   }
   return out;
 }

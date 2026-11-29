@@ -551,6 +551,53 @@ export const PARTICLE_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'sink-luminosity',
+    name: 'Sinks: the accretion luminosity heats the gas by f G M dm / R (64^3)',
+    criterion:
+      'The singular isothermal sphere of sink-collapse as an ideal gas (gamma 5/3), its sink accreting (the threshold half the inner density, so that its cells give gas at once), one step of 1e-5 with and without an accretion luminosity (f_acc = 1, R_* = 0.25): the gas gains, in kinetic and internal energy, f G M0 dM / R_* more with it than without, to 1% (dM the mass the sink takes, M0 its mass before), and the sink takes the same mass either way (to 1e-4). (Over longer runs without radiation, heat left in a cell goes into the sink with the next gas it takes: the luminosity is meant for gas that radiates it.)',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const one = async (luminosity: number) => {
+        const base = sis(1 / 64);
+        const problem: Problem = {
+          ...base, eos: 'ideal', eosParams: { gamma: 5 / 3 },
+          init: () => {
+            const f = base.init(64, undefined as never, 3, {});
+            return (x, y, z) => {
+              const w = f(x, y, z);
+              return { ...w, p: w.rho * CS2 };
+            };
+          },
+          // (Half the barotropic sphere's threshold, which its inner cells hold: they give gas from the start.)
+          sinks: { density: (0.5 * Math.PI * CS2) / (16 / 64 ** 2), ...(luminosity > 0 ? { luminosity, starRadius: 0.25 } : {}) },
+        };
+        return withSim(gpu, problem, 64, { ndim: 3, tEnd: 0 }, async (sim) => {
+          const d0 = await sim.diagnostics();
+          const p0 = await sim.particles!.read();
+          const sink0 = p0.mass[0];
+          // One short step: the sink takes every cell's gas above the threshold at once, whatever the step.
+          await runTo(sim, 1e-5);
+          const d1 = await sim.diagnostics();
+          const p1 = await sim.particles!.read();
+          return { de: d1.eKin + d1.eInt - (d0.eKin + d0.eInt), m0: sink0, dm: p1.mass[0] - sink0, steps: d1.steps };
+        });
+      };
+      const on = await one(1);
+      const off = await one(0);
+      // (One step: the sink's mass as the step started is the M of every cell's dm.)
+      const expected = (1 * 1 * on.m0 * on.dm) / 0.25;
+      m.heat = on.de - off.de;
+      m.expected = expected;
+      m.ratio = m.heat / expected;
+      m.sink_mass = on.m0;
+      m.taken_on = on.dm;
+      m.taken_off = off.dm;
+      m.steps = on.steps;
+      const pass = on.dm > 0 && Math.abs(m.ratio - 1) < 0.01 && Math.abs(on.dm / off.dm - 1) < 1e-4;
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'cloud-sfe',
     name: 'Sinks: the molecular cloud preset forms stars (blocks, 128 finest)',
     criterion:

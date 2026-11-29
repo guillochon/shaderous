@@ -59,6 +59,8 @@ export const SPECIES = {
    * 21% O2, 1% Ar by volume). Not a nuclide; with a 'neutral' composition it has mu = 28.96.
    */
   air: { name: 'air', A: 28.96, Z: 14.48 },
+  /** Molecular hydrogen as one species, for cold molecular gas: two protons to a particle. */
+  h2: { name: 'h2', A: 2, Z: 2 },
 } as const satisfies Record<string, Species>;
 
 /** A composition from mass fractions keyed by species name; the fractions are normalized. */
@@ -98,6 +100,8 @@ export const COMPOSITIONS = {
   solar: composition('solar', { h1: 0.7381, he4: 0.2485, o16: 0.0134 }),
   /** solar gas, neutral and atomic: the warm and cold interstellar medium (mu = 1.25) */
   solarNeutral: composition('solar, neutral', { h1: 0.7381, he4: 0.2485, o16: 0.0134 }, 'neutral'),
+  /** solar gas, neutral, its hydrogen molecular: a molecular cloud (mu = 2.31) */
+  solarMolecular: composition('solar, molecular', { h2: 0.7381, he4: 0.2485, o16: 0.0134 }, 'neutral'),
   /** pure ionized hydrogen (mu = 1/2) */
   hydrogen: composition('hydrogen', { h1: 1 }),
   /** equal parts carbon and oxygen by mass: a white dwarf (mu = 1.75) */
