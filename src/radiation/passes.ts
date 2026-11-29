@@ -151,9 +151,32 @@ export class RadPasses {
         ),
       ),
     );
+    this.comp = comp;
+    this.buildCommit();
+  }
+
+  private comp: Record<number, GPUTextureView> = {};
+  /** With a magnetic field: its faces [parity], whose energy the commit takes off (radiation/field_on.wgsl). */
+  private faces?: GPUTexture[];
+
+  /** Give the commit the field's faces (made after this, by the field's passes). */
+  setFaces(faces: GPUTexture[]) {
+    this.faces = faces;
+    this.buildCommit();
+  }
+
+  private buildCommit() {
+    const { device: d, params, state } = this.o;
+    // (With a field, the commit waits for its faces: setFaces.)
+    if (this.o.cfg.problem.mhd && !this.faces) return;
+    const v = (t: GPUTexture) => t.createView();
+    const faces = this.faces;
     this.gCommit = [0, 1].map((p) =>
       [0, 1].map((q) =>
-        bindGroup(d, this.pCommit, { 0: params, 2: v(state[p][0]), 3: v(state[p][1]), 5: v(this.G[q]), 7: v(state[1 - p][0]), 8: v(state[1 - p][1]), ...comp }),
+        bindGroup(d, this.pCommit, {
+          0: params, 2: v(state[p][0]), 3: v(state[p][1]), 5: v(this.G[q]), 7: v(state[1 - p][0]), 8: v(state[1 - p][1]), ...this.comp,
+          ...((faces ? { 9: v(faces[p]) } : {}) as Record<number, GPUTextureView>),
+        }),
       ),
     );
   }

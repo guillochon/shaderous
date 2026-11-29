@@ -228,6 +228,8 @@ export class AmrSim implements Simulation {
   private speciesDepth = 0;
   /** Radiation transport (amr/radiation.ts), when it is on. */
   rad?: AmrRad;
+  /** With radiation and a field: the radiation's assembled atlas, made before the field's passes bind it (AmrRad owns it after). */
+  private radRA?: GPUTexture;
   /** The update records its face mass fluxes: for the species, and for the radiation it carries. */
   private get recordsMassFlux(): boolean {
     return !this.cfg.viewOnly && (this.speciesGroups > 0 || radiationOn(this.cfg));
@@ -981,6 +983,10 @@ export class AmrSim implements Simulation {
     sim.gClockPreview = bindGroup(d, sim.pClockPreview, { 0: sim.params, 1: sim.redDt.result, 2: sim.clockPreview, 3: sim.bh, ...prate });
     if (cfg.problem.mhd) {
       const side = sim.slotsPerSide * PAD;
+      if (radiationOn(cfg)) {
+        const at = sim.state[0][0];
+        sim.radRA = tex3d(d, at.width, 'rgba32float', 'radiation with ghosts', at.depthOrArrayLayers, at.height);
+      }
       // View only: the display reads the faces at the parity of the state (fieldResources); the rest is one texel.
       sim.mhd = await AmrMhd.create({
         device: d, cfg, cap: sim.cap,
@@ -988,7 +994,7 @@ export class AmrSim implements Simulation {
           cfg.viewOnly && ((cfg.viewBaked && !cfg.viewFaces) || label !== 'face field 0') ? tex3d(d, 1, format, `${label} (view only: unused)`, 1) : tex3d(d, side, format, label, sim.layers * (cfg.ndim < 3 ? 1 : PAD)),
         prim: sim.prim,
         params: sim.params, clock: sim.clock, bt: sim.bt, listLeaf: sim.listLeaf, idx: sim.idx, rg: sim.rg, brush: sim.brush,
-        state: sim.state, half: sim.pred, rates: sim.redDt.first, slots: sim.slots, gfield: sim.gfield, bh: sim.bh, massFlux: sim.massFluxWindows ?? undefined,
+        state: sim.state, half: sim.pred, rates: sim.redDt.first, slots: sim.slots, gfield: sim.gfield, bh: sim.bh, massFlux: sim.massFluxWindows ?? undefined, radRA: sim.radRA,
         bins: { A: sim.bins, LL: sim.listEnd, LU: sim.listUpd, LD: sim.listDep, args: sim.binArgs },
         ...(sim.comp ? { comp: { texture: sim.comp, species: sim.species, parity: () => sim.speciesCur } } : {}),
       });
@@ -1086,7 +1092,7 @@ export class AmrSim implements Simulation {
       bins: on ? 'amr/bins_on.wgsl' : 'amr/bins_off.wgsl',
       mid: on ? 'amr/mid_on.wgsl' : 'amr/mid_off.wgsl',
       species: this.recordsMassFlux ? 'amr/species_on.wgsl' : 'amr/species_off.wgsl',
-      ...(radiationOn(this.cfg) ? { rad_rate: 'amr/rad_rate_on.wgsl' } : {}),
+      ...(radiationOn(this.cfg) ? { rad_rate: 'amr/rad_rate_on.wgsl', mhd_rad_rate: 'mhd/amr_rad_rate_on.wgsl', rad_field: this.cfg.problem.mhd ? 'mhd/amr_rad_field_on.wgsl' : 'radiation/field_off.wgsl' } : {}),
       comp_src: compSrcSlot(this.compCoeffs, this.speciesDepth),
       ...this.mfSlots,
     };
@@ -1204,6 +1210,7 @@ export class AmrSim implements Simulation {
             massFlux: this.massFluxWindows!,
             flat: (pass, count, reach) => this.flat(pass, count, reach),
             interior: (pass, count) => this.interior(pass, count),
+            ra: this.radRA, faces: this.mhd?.faces,
           },
           slots, this.compIn,
         );
@@ -2959,6 +2966,8 @@ export class AmrSim implements Simulation {
       const p = this.cur;
       if (this.mhd) {
         const mp = beginPass(enc);
+        // Radiation: with its ghosts as the step starts, for the assembly's timestep and the advection.
+        this.rad?.encodeAssemble(mp, p, this.nLeaf);
         this.mhd.encode(
           mp,
           p,
@@ -2973,6 +2982,9 @@ export class AmrSim implements Simulation {
         );
         // The species move with the mass fluxes the update recorded (amr/species.wgsl).
         this.encodeSpecies(mp, p);
+        // So does the radiation (amr/rad_advect.wgsl), its E / rho and F / rho upwind with the
+        // primitives the field's assembly left: those of the step's midpoint.
+        this.rad?.encodeAdvect(mp, p, this.nLeaf);
         mp.end();
         if (this.fieldOn) {
           // Self-gravity or point masses: as for the gas alone below, the second half kick
@@ -2993,6 +3005,15 @@ export class AmrSim implements Simulation {
           this.cur = 1 - p;
         }
         this.encodeParticleKick(enc, true);
+        if (this.rad) {
+          // The radiation's sweeps and their commit into the other parity, as for the gas alone
+          // below; the leaves' faces follow the state there.
+          const rp = beginPass(enc);
+          this.rad.encodeSweeps(rp, this.cur, this.nLeaf);
+          this.mhd.encodeCommitFaces(rp, 1 - this.cur);
+          rp.end();
+          this.cur = 1 - this.cur;
+        }
         this.encodeBurn(enc);
         this.stepsSinceFlag++;
         if (this.flagAfterStep(enc, mayHold)) {

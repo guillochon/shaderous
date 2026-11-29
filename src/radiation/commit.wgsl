@@ -2,9 +2,12 @@
 // the exchange, G = (rho e, momentum gained), into the state, written to the other parity. The
 // total energy gains the change of internal energy and of kinetic energy, then the dual-energy
 // synchronization runs as at the end of the update (hydro/dual_energy.wgsl), with its floors.
+// With a magnetic field the total energy holds the field's too, which the synchronization takes
+// off with the kinetic energy (radiation/field_on.wgsl); the faces are copied after.
 #include "hydro/common.wgsl"
 #include <eos>
 #include "hydro/dual_energy.wgsl"
+#include <rad_field>
 
 @group(0) @binding(2) var U1: texture_3d<f32>;
 @group(0) @binding(3) var U2: texture_3d<f32>;
@@ -27,8 +30,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let g = textureLoad(GI, c, 0);
   let rho = max(u1.x, P.rho_floor);
   let m1 = u1.yzw + g.yzw;
-  let ke0 = 0.5 * dot(u1.yzw, u1.yzw) / rho;
-  let ke1 = 0.5 * dot(m1, m1) / rho;
+  let eb = rad_eb(c);
+  let ke0 = 0.5 * dot(u1.yzw, u1.yzw) / rho + eb;
+  let ke1 = 0.5 * dot(m1, m1) / rho + eb;
   let eint = max(g.x, eos_eint_floor(rho));
   let E = u2.x + (eint - u2.y) + (ke1 - ke0);
   g_kphi = swirl_ke(rho, m1);

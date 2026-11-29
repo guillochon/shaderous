@@ -189,6 +189,8 @@ interface MhdDeps {
   bh: GPUBuffer;
   /** with species: the face mass fluxes the species pass reads (hydro/species.wgsl) */
   massFlux?: GPUBuffer;
+  /** with radiation: its two parities, which the timestep's rates read (binding 41) */
+  radR?: GPUTexture[];
   /** the editing brush's uniform (edit/brush_core.wgsl), which the field brushes read */
   brush: GPUBuffer;
 }
@@ -409,7 +411,9 @@ export class MhdPasses {
           ),
         ),
       );
-      this.gRates.push(bindGroup(d, prates, { 0: params, 1: v(state[p][0]), 2: v(state[p][1]), 4: v(this.faces[p]), 5: v(this.dep.gfield), 6: rates, 20: this.dep.bh, ...comp }));
+      // (One for each parity of the radiation too, with it: gRates[2 p + q].)
+      for (let q = 0; q < 2; q++)
+        this.gRates.push(bindGroup(d, prates, { 0: params, 1: v(state[p][0]), 2: v(state[p][1]), 4: v(this.faces[p]), 5: v(this.dep.gfield), 6: rates, 20: this.dep.bh, ...comp, ...((this.dep.radR ? { 41: v(this.dep.radR[q]) } : {}) as Record<number, GPUTextureView>) }));
     }
   }
 
@@ -500,9 +504,9 @@ export class MhdPasses {
   }
 
   /** Encode the first stage of the timestep reduction for the state at `parity`. */
-  encodeRates(pass: GPUComputePassEncoder, parity: number) {
+  encodeRates(pass: GPUComputePassEncoder, parity: number, radParity = 0) {
     pass.setPipeline(this.pRates);
-    pass.setBindGroup(0, this.gRates[parity]);
+    pass.setBindGroup(0, this.gRates[2 * parity + radParity]);
     const { n, ny, nz } = this.dep;
     this.dispatch(pass, [n, ny, nz]);
   }

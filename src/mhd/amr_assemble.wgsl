@@ -13,7 +13,8 @@
 // midpoint (2), with every neighbor read at that time (blended between its stores with time bins).
 // With RATES the pass also does the first stage of the timestep reduction, as amr/assemble.wgsl
 // does: the signal rate per cell size over each workgroup's leaf cells, with the fastest
-// magnetosonic speed.
+// magnetosonic speed, and with radiation its push and its sweeps' limit as there
+// (mhd/amr_rad_rate_on.wgsl).
 #include "hydro/common.wgsl"
 #include <eos>
 #include <limiter>
@@ -46,6 +47,7 @@ var<workgroup> wg_max: array<atomic<u32>, 2>;
 #include <bins>
 #include "mhd/amr_common.wgsl"
 #include <comp_src>
+#include <mhd_rad_rate>
 
 // The composition moments of a texel, where the composition varies (species/mixture.ts), from
 // rho X where its state comes from, as cons_at finds it: a leaf's own cell, the sum over the
@@ -111,8 +113,12 @@ fn main(
       textureStore(W3, c, vec4<f32>(B, u.b.w));
       textureStore(FA, c, vec4<f32>(f, 0.0));
       if (RATES_ON && count == 0) {
-        let cf = sqrt(w.w2.y * w.w2.y + dot(B, B) / w.w1.x);
-        let rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w);
+        var cs2 = w.w2.y * w.w2.y;
+        if (RAD_RATE) { cs2 += rad_cs2(c, w.w1.x, u.b.y); }
+        let cf = sqrt(cs2 + dot(B, B) / w.w1.x);
+        var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w);
+        // Radiation: at most P.rad2.x sweeps of P.rad2.y dx / (d chat) a step (amr/assemble.wgsl).
+        if (RAD_RATE) { rate = max(rate, P.cfl * P.geom.y * P.rad.y / (P.rad2.x * P.rad2.y)); }
         atomicMax(&wg_max[0], bitcast<u32>(rate / g_dx));
         // The acceleration limits the step too (hydro/clock.wgsl), per cell size.
         var g = P.gext.xyz + ext_accel_wb(blk_pos(slot, l), blk_dx(slot));

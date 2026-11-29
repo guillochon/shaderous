@@ -3356,6 +3356,21 @@ Gray radiation hydrodynamics with the M1 closure (`src/radiation/`, `src/opacity
 `physics.radiation` (`m1` or `off`); off, a run builds none of it and steps as before, bit for
 bit.
 
+**With a magnetic field** (§21) the radiation acts on the gas as it does without one: the field
+does not enter the exchange, the transport or the force, and the radiation does not change the
+field. Three things change, on both grids. The total energy holds $`B^2/2`$, so the commit's
+dual-energy synchronization takes the cell-centered field's energy off with the kinetic energy,
+from the faces as the step left them (`radiation/field_on.wgsl`, `mhd/amr_rad_field_on.wgsl`),
+and the faces are copied to the parity the commit writes. The timestep's fast magnetosonic speed
+takes the radiation's push into its sound speed, $`c_f^2 \le c_s^2 + \tfrac49\min(1,\tau_c)E/\rho
++ B^2/\rho`$, and on blocks the sweeps' limit too (`mhd/rates.wgsl`, `mhd/amr_assemble.wgsl`).
+The MHD update records the face mass fluxes the advection reads, as it does for species; on
+blocks the advection's $`E/\rho`$ is upwinded with the primitives the field's assembly last made,
+those of the step's midpoint, where without a field they are the step's start. `rad-mhd` checks
+it: gas and radiation reach their equilibrium temperature at plasma beta 0.1 to
+$`5\times10^{-7}`$ on the uniform grid and $`2\times10^{-5}`$ on blocks, energy is kept to
+$`3\times10^{-6}`$, and $`|\nabla\cdot B|\,\Delta x/|B|`$ stays at $`10^{-7}`$.
+
 ### Equations
 
 The radiation energy density $`E`$ and flux $`\mathbf F`$ are evolved in the gas's frame

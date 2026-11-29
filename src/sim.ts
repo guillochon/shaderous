@@ -1308,6 +1308,10 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     species: speciesSlot(speciesGroups(c.problem) + (radiationOn(c) ? 1 : 0)),
     // Radiation's push on the timestep (radiation/rate_on.wgsl), and the opacity law.
     rad_rate: radiationOn(c) ? 'radiation/rate_on.wgsl' : 'radiation/rate_off.wgsl',
+    // With a field too, its energy for the radiation's commit (radiation/field_on.wgsl).
+    rad_field: radiationOn(c) && mhdOn(c) ? 'radiation/field_on.wgsl' : 'radiation/field_off.wgsl',
+    // (MHD's block assembly takes the radiation's push from a binding of its own: amr/amr_sim.ts.)
+    mhd_rad_rate: 'radiation/rate_off.wgsl',
     opacity: OPACITY_MODULES[c.opacity],
     // One composition everywhere, or the species' own in every cell (species/mixture.ts).
     comp: problemCompSlot(c.problem, c.eosParams.gamma, speciesGroups(c.problem)),
@@ -2816,11 +2820,13 @@ export class Sim implements Simulation {
         this.mhd = await MhdPasses.create(
           {
             device: d, cfg: c, n: this.n, ny: this.ny, nz: this.nz, params: this.params, clock: this.clock, state: this.state, half: this.pred, slots, comp: k,
-            gfield: this.gfield, bh: this.bh, massFlux: this.massFlux, brush: this.brush,
+            gfield: this.gfield, bh: this.bh, massFlux: this.massFlux, brush: this.brush, radR: this.rad?.R,
           },
           this.redDt.first,
         );
       }
+      // The radiation's commit takes the field's energy off the total (radiation/field_on.wgsl).
+      this.rad?.setFaces(this.mhd.faces);
     }
     // The second half kick, from the updated state (parity o) back into p; with a field, it reads
     // the updated faces too (a placeholder texel without one).
@@ -3340,7 +3346,7 @@ export class Sim implements Simulation {
   /** First stage of the timestep reduction: the signal rates of the state at `parity`. */
   private encodeRates(pass: GPUComputePassEncoder, parity: number) {
     if (this.mhd) {
-      this.mhd.encodeRates(pass, parity);
+      this.mhd.encodeRates(pass, parity, this.rad?.cur ?? 0);
       return;
     }
     pass.setPipeline(this.pPrim);
@@ -3500,6 +3506,12 @@ export class Sim implements Simulation {
       if (this.rad) {
         // The radiation sweeps, then the gas's side of them folded into the other parity.
         this.rad.encodeSweeps(pass, this.cur);
+        if (this.mhd) {
+          // The radiation does not touch the field: the faces follow the state to the other parity.
+          pass.end();
+          this.mhd.copyFaces(enc, this.cur, 1 - this.cur);
+          pass = beginPass(enc);
+        }
         this.cur = 1 - this.cur;
       }
       if (this.burn) {

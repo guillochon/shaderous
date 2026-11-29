@@ -1,12 +1,14 @@
 // First stage of the timestep reduction for MHD on a uniform grid: hydro/rates.wgsl with the
 // fastest magnetosonic speed, sqrt(c_s^2 + B^2 / rho), in place of the sound speed, and the
-// acceleration as there.
+// acceleration as there. With radiation, its push in gas it is trapped in adds to c_s^2 as in
+// hydro/rates.wgsl (radiation/rate_on.wgsl).
 #include "hydro/common.wgsl"
 #include "gravity/ext_bind.wgsl"
 #include <eos>
 #include "hydro/pfloor.wgsl"
 #include "hydro/prim.wgsl"
 #include "hydro/diff_rate.wgsl"
+#include <rad_rate>
 
 @group(0) @binding(1) var U1: texture_3d<f32>;
 @group(0) @binding(2) var U2: texture_3d<f32>;
@@ -26,8 +28,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     g_dx = P.dx;
     let c = vec3<i32>(gid);
     comp_use(comp_tex(c));
-    let w = prim_from_cons(textureLoad(U1, c, 0), textureLoad(U2, c, 0));
-    let cf = fast_max(w.w1.x, w.w2.y, bcell(c));
+    let u2 = textureLoad(U2, c, 0);
+    let w = prim_from_cons(textureLoad(U1, c, 0), u2);
+    var cs = w.w2.y;
+    if (RAD_RATE) { cs = sqrt(cs * cs + rad_cs2(c, w.w1.x, u2.y)); }
+    let cf = fast_max(w.w1.x, cs, bcell(c));
     let rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w);
     atomicMax(&wg_max[blk], bitcast<u32>(rate));
     atomicMax(&wg_max[blk + 1u], bitcast<u32>(length(g_load(c))));

@@ -1,11 +1,13 @@
 // After the radiation sweeps on the block grid: radiation/commit.wgsl's, for every leaf cell.
 // The gas's side of the exchange, G = (rho e, momentum gained), goes into the state, written to
-// the other parity, with the dual-energy synchronization.
+// the other parity, with the dual-energy synchronization; with a magnetic field, its energy
+// taken off with the kinetic (mhd/amr_rad_field_on.wgsl), and the faces copied after.
 #include "hydro/common.wgsl"
 #include <eos>
 #include "hydro/dual_energy.wgsl"
 #include "amr/grid.wgsl"
 #include "amr/list.wgsl"
+#include <rad_field>
 
 @group(0) @binding(2) var U1: texture_3d<f32>;
 @group(0) @binding(3) var U2: texture_3d<f32>;
@@ -30,8 +32,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let g = textureLoad(GI, c, 0);
   let rho = max(u1.x, P.rho_floor);
   let m1 = u1.yzw + g.yzw;
-  let ke0 = 0.5 * dot(u1.yzw, u1.yzw) / rho;
-  let ke1 = 0.5 * dot(m1, m1) / rho;
+  let eb = rad_eb_blk(inv.slot, inv.l);
+  let ke0 = 0.5 * dot(u1.yzw, u1.yzw) / rho + eb;
+  let ke1 = 0.5 * dot(m1, m1) / rho + eb;
   let eint = max(g.x, eos_eint_floor(rho));
   let E = u2.x + (eint - u2.y) + (ke1 - ke0);
   g_kphi = swirl_ke(rho, m1);

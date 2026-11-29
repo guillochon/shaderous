@@ -173,12 +173,11 @@ export const radiationOn = (c: Pick<SimConfig, 'radiation'>): boolean => c.radia
 const RAD_EOS: readonly EosKind[] = ['ideal', 'gas_radiation', 'degenerate', 'ionizing'];
 
 /**
- * Why a run with radiation cannot go as configured, or null. The first version: the uniform grid
- * in Cartesian coordinates, without a magnetic field (docs/numerics.md section 24).
+ * Why a run with radiation cannot go as configured, or null: Cartesian coordinates, an equation of
+ * state with an energy (docs/numerics.md section 24).
  */
 export function radiationUnsupported(c: SimConfig): string | null {
   if (!radiationOn(c)) return null;
-  if (c.problem.mhd) return 'radiation transport with a magnetic field is not available yet';
   if (!RAD_EOS.includes(c.eos)) return `radiation transport needs an equation of state with an energy and no radiation table of its own (ideal, gas + radiation, degenerate, ionizing), not ${c.eos}`;
   if (c.problem.geometry === 'cylindrical' || c.problem.geometry === 'spherical') return 'radiation transport is Cartesian only for now';
   if (c.problem.cosmology || c.problem.shear) return 'radiation transport is not available in comoving coordinates or a shearing box';

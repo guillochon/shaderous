@@ -1019,6 +1019,78 @@ export const RAD_TESTS: TestDef[] = [
       return { pass: steady && counted && Math.abs(m.ratio - 1) < 0.05 && lum[0] > 0 && m.chat5_reduced_share > 0 && m.chat10_reduced_share > 0, metrics: m };
     },
   },
+  {
+    id: 'rad-mhd',
+    name: 'Radiation with a magnetic field: the field is not heat, on the uniform grid and on blocks (2D)',
+    criterion:
+      'Gas and radiation relax to equilibrium in a periodic box threaded by a uniform field B_x whose energy is ten times the gas pressure (plasma beta 0.1), chat = c, absorption 10: on the uniform grid (32 cells, uniform gas) the temperature reaches the root of e(T) + a T^4 = e0 + E0 to 1e-4; on blocks (64 cells, one level, refined where the density is 0.1% higher in a corner) the cells of the other half reach it to 1e-3; with gas that moves along the field (a 20% denser slab), on the uniform grid; and across a field B_y on blocks (refined at the slab). In all four gas plus field plus E / r keep their energy to 1e-5 (blocks and the moving gas 1e-4), the field its energy to 1e-6 where the gas does not compress it, and |div B| dx / max |B| stays under 1e-6',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const a = 1;
+      const exact = equilibriumT(a, 1);
+      m.exact_T = exact;
+      // Plasma beta 0.1: B^2 / 2 = 10 p.
+      const B0 = Math.sqrt(20 * (2 / 3));
+      const prob = (rho: (x: number, y: number) => number, axis = 0) =>
+        radGas({
+          eosParams: { gamma: 5 / 3, arad: a }, radChat: 100, opacityParams: { absorption: 10, scattering: 0 },
+          init: () => (x, y) => ({ rho: rho(x, y), vx: 0, vy: 0, vz: 0, p: 2 / 3, s: 0, erad: 0, frad: [0, 0, 0] }),
+          mhd: { face: () => (a) => (a === axis ? B0 : 0) },
+        });
+      const run = async (tag: string, sim: Sim | AmrSim, outer: (x: number) => boolean) => {
+        const total = (x: Awaited<ReturnType<Sim['diagnostics']>>) => x.eTot + x.radiation!.eRadReduced;
+        const d0 = await sim.diagnostics();
+        await runTo(sim, 0.2);
+        const d1 = await sim.diagnostics();
+        m[`${tag}_drift`] = Math.abs(total(d1) / total(d0) - 1);
+        m[`${tag}_field_energy_change`] = Math.abs(d1.magnetic!.eMag / d0.magnetic!.eMag - 1);
+        m[`${tag}_divB`] = Math.max(d0.magnetic!.divB, d1.magnetic!.divB);
+        m[`${tag}_steps`] = d1.steps;
+        // The worst temperature of the outer cells against the root.
+        let worst = 0;
+        if (sim instanceof AmrSim) {
+          const c = await sim.readLeaves();
+          for (let q = 0; q < c.count; q++) {
+            if (!outer(c.x[q])) continue;
+            const T = (c.u2[4 * q + 1] * (2 / 3)) / c.u1[4 * q];
+            worst = Math.max(worst, Math.abs(T - exact) / exact);
+          }
+        } else {
+          const { u1, u2 } = await sim.readState();
+          for (let j = 0; j < sim.ny; j++)
+            for (let i = 0; i < sim.nx; i++) {
+              if (!outer((i + 0.5) / sim.nx - 0.5)) continue;
+              const q = j * sim.nx + i;
+              const T = (u2[4 * q + 1] * (2 / 3)) / u1[4 * q];
+              worst = Math.max(worst, Math.abs(T - exact) / exact);
+            }
+        }
+        m[`${tag}_T_error`] = worst;
+      };
+      await withSim(gpu, prob(() => 1), 32, D2, (sim) => run('uniform', sim, () => true));
+      await withAmr(gpu, prob((x, y) => (x > 0.3 && x < 0.45 && y > 0.3 && y < 0.45 ? 1.001 : 1)), 64, { ...D2, amrLevels: 1, refineHi: 2, refineDense: 1.0005 }, async (sim) => {
+        const by = leavesByLevel(sim);
+        m.blocks_coarse_leaves = by[0];
+        m.blocks_fine_leaves = by[1];
+        await run('blocks', sim, (x) => x < 0);
+      });
+      await withSim(gpu, prob((x) => (Math.abs(x) < 0.2 ? 1.2 : 1)), 32, D2, (sim) => run('moving', sim, () => false));
+      // Across the field, on blocks: the gas compresses it, and the radiation moves with the gas.
+      await withAmr(gpu, prob((x) => (x > 0.3 && x < 0.45 ? 1.2 : 1), 1), 64, { ...D2, amrLevels: 1, refineHi: 2, refineDense: 1.1 }, async (sim) => {
+        const by = leavesByLevel(sim);
+        m.across_coarse_leaves = by[0];
+        m.across_fine_leaves = by[1];
+        await run('across', sim, () => false);
+      });
+      const pass =
+        m.uniform_T_error < 1e-4 && m.uniform_drift < 1e-5 &&
+        m.blocks_coarse_leaves > 0 && m.blocks_fine_leaves > 0 && m.blocks_T_error < 1e-3 && m.blocks_drift < 1e-4 &&
+        m.moving_drift < 1e-4 && m.across_coarse_leaves > 0 && m.across_fine_leaves > 0 && m.across_drift < 1e-4 &&
+        Math.max(m.uniform_field_energy_change, m.blocks_field_energy_change, m.moving_field_energy_change) < 1e-6 &&
+        Math.max(m.uniform_divB, m.blocks_divB, m.moving_divB, m.across_divB) < 1e-6;
+      return { pass, metrics: m };
+    },
+  },
   ...RAD_BLOCK_TESTS,
 ];
 

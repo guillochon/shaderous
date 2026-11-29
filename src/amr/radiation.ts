@@ -36,6 +36,10 @@ export interface AmrRadInit {
   /** dispatches over `count` leaves: cells and `reach` ghost layers, and interior cells */
   flat: (pass: GPUComputePassEncoder, count: number, reach: number) => void;
   interior: (pass: GPUComputePassEncoder, count: number) => void;
+  /** RA made before this (a run with a field binds it in its own assembly, made first), to own from here */
+  ra?: GPUTexture;
+  /** with a field: its faces [parity], whose energy the commit takes off (mhd/amr_rad_field_on.wgsl) */
+  faces?: GPUTexture[];
 }
 
 export class AmrRad {
@@ -76,7 +80,7 @@ export class AmrRad {
     const d = o.device;
     this.R = [o.texture('radiation 0'), o.texture('radiation 1')];
     this.G = [o.texture('radiation gas 0'), o.texture('radiation gas 1')];
-    this.RA = o.texture('radiation with ghosts');
+    this.RA = o.ra ?? o.texture('radiation with ghosts');
     this.RK = o.texture('opacity with ghosts', 'r32float');
     this.info = [0, 1].map((first) => {
       const b = d.createBuffer({ label: 'radiation sweep info', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -134,7 +138,10 @@ export class AmrRad {
       ),
     );
     this.gCommit = both((p, q) =>
-      bindGroupUsed(d, this.pCommit, { 0: params, 2: v(state[p][0]), 3: v(state[p][1]), 5: v(this.G[q]), 7: v(state[1 - p][0]), 8: v(state[1 - p][1]), ...tree, ...comp }),
+      bindGroupUsed(d, this.pCommit, {
+        0: params, 2: v(state[p][0]), 3: v(state[p][1]), 5: v(this.G[q]), 7: v(state[1 - p][0]), 8: v(state[1 - p][1]), ...tree, ...comp,
+        ...((this.o.faces ? { 9: v(this.o.faces[p]) } : {}) as Record<number, GPUTextureView>),
+      }),
     );
     this.gEscape = both((p, q) => bindGroupUsed(d, this.pEscape, { 0: params, 1: clock, 2: v(state[p][1]), 3: v(this.R[q]), 4: this.escaped, ...tree }));
     this.gRegrid = [0, 1].map((q) => bindGroupUsed(d, this.pRegrid, { 0: params, 2: v(this.R[q]), 3: ra, 6: v(this.R[1 - q]), 7: this.o.rg, ...tree }));

@@ -53,6 +53,8 @@ interface Deps {
   prim: GPUTexture[];
   /** with species: the leaves' face mass fluxes the species pass reads, as two windows (amr/species_index.wgsl) */
   massFlux?: { lo: Bindable; hi: Bindable | null };
+  /** with radiation: its assembled atlas, whose push the assembly's timestep reads (binding 41) */
+  radRA?: GPUTexture;
   cfg: SimConfig;
   cap: number;
   /** a new atlas texture the size of the state's */
@@ -403,7 +405,7 @@ export class AmrMhd {
     }
     for (let p = 0; p < 2; p++) {
       const o = 1 - p;
-      const out = { 3: v(this.w[0]), 4: v(this.w[1]), 5: v(this.w[2]), 6: v(this.fa), 12: rates, 28: v(idx), 19: v(this.dep.gfield), 20: this.dep.bh };
+      const out = { 3: v(this.w[0]), 4: v(this.w[1]), 5: v(this.w[2]), 6: v(this.fa), 12: rates, 28: v(idx), 19: v(this.dep.gfield), 20: this.dep.bh, ...((this.dep.radRA ? { 41: v(this.dep.radRA) } : {}) as Record<number, GPUTextureView>) };
       // Both stages read the state and the half-step stores; ASM_STAGE weighs them.
       const stores = { 1: v(state[p][0]), 2: v(state[p][1]), 9: v(this.faces[p]), 16: v(this.halfFaces), 17: v(half[0]), 18: v(half[1]) };
       const W = { 2: v(this.w[0]), 3: v(this.w[1]), 4: v(this.w[2]) };
