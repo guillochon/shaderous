@@ -4382,7 +4382,20 @@ over the stars adds what each releases in the step, its mass times `snEnergy` ti
 window the step covers, to its cell's word, in fixed point ($`2^{-20}`$ of a star's supernovae a
 unit, so the sum does not depend on the order the stars run in); the kick reads and resets the
 word and heats the cell by it. With `snEnd` 0 (the default without units) the energy goes into the
-cell the star forms in, at once. Spread evenly at 156 pc the heat would
+cell the star forms in, at once.
+
+With the window, `snReturn` of each star's mass (0.1 with physical units: a population's ejecta
+and winds over 40 Myr, [Leitherer et al. 1999][Leitherer1999]) goes back to the gas at the same
+rate, in a second word a cell (fixed point too; the star loses exactly the rounded units the cell
+gains). The second kick adds it before the heat, at the cell's own velocity (its velocity and heat
+per unit volume unchanged: the ejecta arrive cold), so the energy always heats the ejecta with the
+gas that was there. That is the physical cap on the temperature where the energy lands: in
+near-empty gas the cell is mostly ejecta, at their own specific energy, `snEnergy / snReturn`
+($`10^{51}`$ erg per $`10\,M_\odot`$, about $`2\times10^8`$ K). Without it, a population that had
+drifted into a blown-out cavity put its energy into the few solar masses of gas a cell there holds:
+`galaxy-live-ism` on Unity reached $`10^{10}`$ K, and the step was set by it. (Each step returns
+`snReturn` of the window's share it covers, of the star's mass then, so the window returns
+$`1 - e^{-\mathrm{snReturn}}`$ of the mass at birth.) Spread evenly at 156 pc the heat would
 radiate before it does work, so it is stochastic ([Dalla Vecchia & Schaye 2012][DVS2012]): if the
 energy raises the cell's temperature by less than `snHeat` ($`10^{7.5}`$ K), the cell is raised by
 `snHeat` with the probability that makes the mean energy right (a second hash), and otherwise it
@@ -4403,6 +4416,7 @@ heats the inner kiloparsec to a few $`10^7`$ K.
 |---|---|
 | `sf-uniform`: 64³ periodic box, $`\rho = 1`$, $`G = 1`$, $`\epsilon_\mathrm{ff} = 0.1`$, stars of a tenth of a cell, $`t = 0.01`$ (one step) | star mass $`0.973`$ of $`\epsilon M t/t_\mathrm{ff}`$ in the interior (3873 stars, Poisson $`\pm1.6\%`$; the two layers beside the periodic seam, where the contracting flow collides, rightly make none); supernova energy gained $`1.009`$ of its expectation (10 per unit mass, less the energy the stars took with their gas) |
 | `sf-delay`: the same box, the supernovae spread from 0.002 to 0.006 after birth, 20 steps (CFL 0.1) to $`t = 0.008`$ | energy gained $`0.989`$ of the sum over the stars of their windows' covered part (3520 stars, births from their flags); by $`t = 0.0018`$, before any is old enough, $`9\times10^{-6}`$ of it |
+| `sn-return`: 32³, 8 stars of $`10^{-6}`$ in gas of $`10^{-4}`$ ($`3\times10^{-9}`$ a cell), supernovae of 10 per unit mass over 0.004 from birth, CFL 0.02 | with 10% returned: the stars lose $`0.09525 = 1 - e^{-0.1}`$ of their mass and the gas gains exactly that; the hottest gas reaches 50 (the ejecta's own, $`(\gamma - 1)\,10/0.1 = 66.7`$, bounds it), in 187 steps; without: 11,700, in 969 steps; the energy gained 0.98 and 1.00 of that released |
 
 `galaxy-ism` at 156 pc (256 finest, three levels): the disk cools to a cold phase in its first
 tens of Myr and makes stars steadily, 873 populations ($`8.7\times10^6\,M_\odot`$) by 59 Myr, about

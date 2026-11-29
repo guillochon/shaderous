@@ -55,6 +55,10 @@ fn fill(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Delayed supernovae (SP.e.w > 0): each star adds the energy its supernovae release in this step,
 // an even rate from SP.e.z to SP.e.w after its birth, to the word of the cell it is in, which the
 // second kick turns into heat (particles/sinks_on.wgsl). A star past the window is flagged done.
+// With a return (SP.f.x), the star gives that share of its mass to the gas at the same rate, its
+// ejecta and winds: the star loses what the cell's mass word gains (the same rounded units, so the
+// two sums agree), and the gas the energy lands in is never only what was there. (The share is
+// taken of the star's mass now, not at birth: the whole window returns 1 - exp(-SP.f.x) of it.)
 // Its birth is in its flags, in ticks of the window (sn_tick, modulo 2^24, 16 windows): its age
 // is the difference, read as signed so a birth a tick ahead of the clock is an age of zero.
 @compute @workgroup_size(256)
@@ -73,6 +77,14 @@ fn sn(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   let share = max(0.0, min(a1, SP.e.w) - max(age, SP.e.z)) / max(SP.e.w - SP.e.z, 1e-30);
   if (!(share > 0.0)) { return; }
+  let key = sink_key_at(POS[i].xyz);
   let units = u32(round(share * POS[i].w / SP.d.w * 1048576.0));
-  if (units > 0u) { atomicAdd(&SB[sn_word(sink_key_at(POS[i].xyz))], units); }
+  if (units > 0u) { atomicAdd(&SB[sn_word(key)], units); }
+  if (SP.f.x > 0.0) {
+    let mu = u32(round(SP.f.x * share * POS[i].w / sn_munit()));
+    if (mu > 0u) {
+      atomicAdd(&SB[sn_mass_word(key)], mu);
+      POS[i].w = max(POS[i].w - f32(mu) * sn_munit(), 0.0);
+    }
+  }
 }

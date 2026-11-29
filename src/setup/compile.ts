@@ -403,7 +403,9 @@ function starsOf(spec: SetupSpec): { stars?: Problem['stars']; particleCapacity?
   const myr = (v: number) => (units ? toCode(units, 'time', v * 3.15576e13) : 0);
   const snDelay: [number, number] = [s.snStart ?? myr(3), s.snEnd ?? myr(40)];
   return {
-    stars: { density: s.density, tMax: s.temperature, efficiency: s.efficiency ?? 0.01, mass: s.mass, snEnergy, snHeat, ...(snDelay[1] > snDelay[0] ? { snDelay } : {}) },
+    // (With a window, a tenth of the stars' mass goes back with their supernovae and winds: a
+    // population's return over 40 Myr, Leitherer et al. 1999.)
+    stars: { density: s.density, tMax: s.temperature, efficiency: s.efficiency ?? 0.01, mass: s.mass, snEnergy, snHeat, ...(snDelay[1] > snDelay[0] ? { snDelay, snReturn: s.snReturn ?? (units ? 0.1 : 0) } : {}) },
     particleCapacity: s.capacity ?? 1 << 20,
   };
 }

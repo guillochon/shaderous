@@ -108,7 +108,7 @@ export interface SinkHost {
   /** f_acc / R_*: the accretion energy per unit G M dm a sink releases as heat (0: none; particles/sinks_on.wgsl) */
   light?: number;
   /** stars by the Schmidt law and their supernovae (Problem.stars; particles/sinks_on.wgsl sk_star) */
-  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number; snDelay?: [number, number] };
+  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number; snDelay?: [number, number]; snReturn?: number };
 }
 
 /** What a grid hands the particles: its shared buffers and where to read self-gravity's field. */
@@ -225,8 +225,8 @@ export class ParticleSet {
     this.lp = d.createBuffer({ label: 'particles on the point masses', size: 16 * 32, usage: GPUBufferUsage.STORAGE });
     if (host.sinks) {
       const k = host.sinks;
-      this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + CAND_WORDS_ALL + Math.max(1, k.cells) * (this.snDelayed ? 2 : 1)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-      this.sp = d.createBuffer({ label: 'sink params', size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + CAND_WORDS_ALL + Math.max(1, k.cells) * (this.snDelayed ? 3 : 1)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      this.sp = d.createBuffer({ label: 'sink params', size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.writeSinkParams();
     }
     const depCells = host.depositCells ?? (host.depositSlots ? host.depositSlots * 4096 : 0);
@@ -252,7 +252,7 @@ export class ParticleSet {
     const G = this.host.G ?? 1;
     const mRef = k.threshold * h ** this.host.ndim;
     const cs = Math.sqrt((16 * G * h * h * k.threshold) / Math.PI);
-    const b = new ArrayBuffer(80);
+    const b = new ArrayBuffer(96);
     const f = new Float32Array(b);
     const u = new Uint32Array(b);
     f.set([k.threshold, k.radius, G, h], 0);
@@ -263,6 +263,7 @@ export class ParticleSet {
     if (st) {
       f.set([st.density, st.tMax, st.efficiency, st.mass], 12);
       f.set([st.snEnergy, st.snHeat, ...(this.snDelayed ? st.snDelay! : [0, 0])], 16);
+      f.set([this.snDelayed ? (st.snReturn ?? 0) : 0, 0, 0, 0], 20);
     }
     this.host.device.queue.writeBuffer(this.sp!, 0, b);
   }
@@ -521,7 +522,7 @@ export class ParticleSet {
     if (this.pFill) {
       const enc = d.createCommandEncoder();
       const pass = enc.beginComputePass();
-      const groups = Math.ceil((this.host.sinks!.cells * (this.snDelayed ? 2 : 1)) / 256);
+      const groups = Math.ceil((this.host.sinks!.cells * (this.snDelayed ? 3 : 1)) / 256);
       pass.setPipeline(this.pFill);
       pass.setBindGroup(0, this.gFill!);
       pass.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535));

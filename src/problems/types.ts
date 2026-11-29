@@ -325,9 +325,10 @@ export interface Problem {
    * mean rate `efficiency` rho / t_ff; their supernovae, `snEnergy` per unit mass formed, heat the
    * cell by `snHeat` in temperature with the probability that gives that energy: at once, in the
    * cell the star formed in, or with `snDelay` = [start, end] (code time after its birth) at an even
-   * rate over that window, in the cell the star is in (particles/sink_claim.wgsl sn).
+   * rate over that window, in the cell the star is in (particles/sink_claim.wgsl sn), with
+   * `snReturn` of the star's mass given back to the gas over it (its ejecta and winds).
    */
-  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number; snDelay?: [number, number] };
+  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number; snDelay?: [number, number]; snReturn?: number };
   /** A galaxy's static potential about the box's center (gravity/galaxy.wgsl): halo, stellar disk and bulge, in code units. */
   galaxy?: import('../gravity/galaxy').GalaxySpec;
   /**

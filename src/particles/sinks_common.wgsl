@@ -26,6 +26,8 @@
 //          energy the stars in the cell release this step (particles/sink_claim.wgsl sn), in fixed
 //          point, 2^-20 of the supernovae of a star of mass SP.d.w a unit (sn_unit), so the sum does
 //          not depend on the order the stars run in. The kick heats the cell by it and resets it.
+//   then the mass they return with it (SP.f.x of a star's mass over the window), one word a cell,
+//          2^-20 of a star of mass SP.d.w a unit (sn_munit); the kick adds it to the cell's gas.
 // Requires P and HEAD (particles/common.wgsl, or particles/sinks_head.wgsl in the kick).
 
 const PH_COUNT_S = 3u;
@@ -49,6 +51,7 @@ struct SinkParams {
   c: vec4<u32>,   // (most sinks, particle capacity, f_acc / R_* as f32 bits (0: no accretion luminosity), cells with delayed supernovae (else 0))
   d: vec4<f32>,   // stars by the Schmidt law: (least density, most temperature, efficiency per free-fall time, a star's mass); zeros without
   e: vec4<f32>,   // their supernovae: (energy per unit mass formed, the temperature a heated cell is raised by, the delay after which they begin and at which they end (0: all at once, at the star's birth))
+  f: vec4<f32>,   // (the share of a star's mass its delayed supernovae and winds return to the gas over the window, 0, 0, 0)
 }
 
 @group(0) @binding(82) var<storage, read_write> SB: array<atomic<u32>>;
@@ -79,6 +82,13 @@ fn claim_word(key: u32) -> u32 {
 // The supernova energy's word for a cell (with delayed supernovae).
 fn sn_word(key: u32) -> u32 {
   return claim_base() + SP.c.w + key;
+}
+// The mass returned with them, in a cell's word after the energy's.
+fn sn_mass_word(key: u32) -> u32 {
+  return claim_base() + 2u * SP.c.w + key;
+}
+fn sn_munit() -> f32 {
+  return SP.d.w / 1048576.0;
 }
 // The energy one unit of it stands for: 2^-20 of the supernovae of a star of the stars' mass.
 fn sn_unit() -> f32 {

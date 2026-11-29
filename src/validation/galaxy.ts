@@ -526,6 +526,52 @@ export const GALAXY_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'sn-return',
+    name: 'Supernova mass return: stars in near-empty gas give back their ejecta, which caps the temperature where their energy lands (32^3)',
+    criterion:
+      'Eight star particles of mass 1e-6 in a periodic box of gas at 1e-4 (each cell holding 3e-9), their supernovae (10 per unit mass) spread from birth to 0.004, run to 0.004, with 10% of their mass returned and without: with it, in steps of CFL 0.02 the gas gains exactly what the stars lose (to 1e-3 of it), between 1 - exp(-0.1) and 0.1 of their mass (to 2%: each step returns 0.1 of the share of the window it covers, of the mass then), and the hottest gas stays at or below the ejecta’s own temperature, (gamma - 1) 10 / 0.1 = 66.7; without it the hottest gas is at least ten times hotter; in both the gas gains the energy released (to 5%)',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const n = 32;
+      const mStar = 1e-6;
+      const T = 0.004;
+      const stars = (): ParticleData => {
+        const pos = new Float32Array(24);
+        let k = 0;
+        for (const dx of [-0.5, 0.5]) for (const dy of [-0.5, 0.5]) for (const dz of [-0.5, 0.5]) pos.set([dx / n, dy / n, dz / n], 3 * k++);
+        return { pos, vel: new Float32Array(24), mass: mStar, flags: new Uint32Array(8).fill(32) };
+      };
+      const box = (ret: number): Problem => ({
+        id: 'sn-return', label: 'Supernova mass return', blurb: '', eos: 'ideal', eosParams: { gamma: 5 / 3 },
+        bcLo: all(PERIODIC), bcHi: all(PERIODIC), gravity: 'periodic', G: 1e-6, box: 1, tEnd: 1,
+        init: () => () => ({ rho: 1e-4, vx: 0, vy: 0, vz: 0, p: 1e-5, s: 0 }),
+        particles: stars,
+        stars: { density: 1e30, tMax: 0, efficiency: 0, mass: mStar, snEnergy: 10, snHeat: 1, snDelay: [0, T], snReturn: ret },
+        particleCapacity: 1024,
+      });
+      for (const ret of [0.1, 0]) {
+        const tag = ret ? 'return' : 'none';
+        await withSim(gpu, box(ret), n, { ndim: 3, tEnd: 0, cfl: 0.02 }, async (sim) => {
+          const d0 = await sim.diagnostics();
+          await runTo(sim, T);
+          const d = await sim.diagnostics();
+          m[`${tag}_gas_gained`] = d.mass - d0.mass;
+          m[`${tag}_stars_lost`] = (d0.particles?.mass ?? 0) - (d.particles?.mass ?? 0);
+          m[`${tag}_Tmax`] = d.ranges[1][1];
+          m[`${tag}_energy_ratio`] = (d.eInt + d.eKin - d0.eInt - d0.eKin) / (8 * mStar * 10);
+          m[`${tag}_steps`] = d.steps;
+        });
+      }
+      m.return_fraction = m.return_stars_lost / (8 * mStar);
+      m.return_balance = Math.abs(m.return_gas_gained - m.return_stars_lost) / m.return_stars_lost;
+      const pass =
+        m.return_balance < 1e-3 && m.return_fraction > 0.98 * (1 - Math.exp(-0.1)) && m.return_fraction < 0.1 * 1.02 && m.return_steps >= 5 &&
+        m.return_Tmax <= 66.7 * 1.02 && m.none_Tmax > 10 * m.return_Tmax &&
+        Math.abs(m.return_energy_ratio - 1) < 0.05 && Math.abs(m.none_energy_ratio - 1) < 0.05;
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'particles-throughput',
     name: 'Gate C: step time against particle count (256^3 uniform grid; the galaxy disk on blocks with 4 million particles)',
     criterion:

@@ -117,6 +117,16 @@ function viewSettings(fields, list = o.view ?? [], flag = 'view') {
   return v;
 }
 
+/**
+ * A shot's view: the base view with the shot's settings on top. The view API applies autoRange
+ * after lo and hi, so a shot that sets either holds that range rather than the base view's
+ * automatic one.
+ */
+function shotView(base, own) {
+  const fixed = own.lo !== undefined || own.hi !== undefined;
+  return { ...base, ...own, ...(fixed ? { autoRange: false } : {}) };
+}
+
 /** The --shot views: [{ name, view }], each view's settings parsed as --view's. */
 function shotViews(fields) {
   return (o.shot ?? []).map((s) => {
@@ -178,7 +188,7 @@ async function runOne(session, q, dir) {
   const shots = shotViews(d0.fields);
   // Each shot starts from the view as --view left it (its colormap too), so that one shot's
   // settings do not carry into the next. Not the range (lo, hi), which would hold it fixed,
-  // unless --view set it.
+  // unless --view set it. A shot that sets lo or hi itself holds its own range (shotView).
   let baseView;
   if (shots.length) {
     const { colormap, lo, hi, ...rest } = await call('view', {});
@@ -220,7 +230,7 @@ async function runOne(session, q, dir) {
       files.push(`${name}.png`);
     }
     for (const s of shots) {
-      await call('view', { ...baseView, ...s.view });
+      await call('view', shotView(baseView, s.view));
       const png = await call('screenshot', shotOpts);
       writeFileSync(path.join(dir, `${name}-${s.name}.png`), pngBytes(png));
       files.push(`${name}-${s.name}.png`);

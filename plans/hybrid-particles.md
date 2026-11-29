@@ -910,6 +910,11 @@ rate over 3 to 40 Myr, the birth in ticks of the window in the flags word's uppe
 energy summed per cell in fixed point and turned into heat by the second kick) is checked by
 `sf-delay`. Stars are not yet drawn by age.
 
+Added after the six-hour `galaxy-live-ism` run on Unity (2026-11-29, 1 Gyr at 78 pc), whose
+delayed supernovae heated cells in blown-out cavities to 10^10 K and set the step: the stars
+return `snReturn` (0.1) of their mass with the energy, which caps the temperature at the ejecta's
+own, about 2e8 K (test `sn-return`).
+
 ### G7.2 Initial conditions
 
 **Built 2026-11-28** (numerics section 28's last part; GPU test `galaxy-live`; presets `galaxy`,

@@ -1090,6 +1090,13 @@
        "description": "The time after a star’s birth by which all its supernovae have gone off. 0: all at once, at its birth, in the cell it formed in. Empty: 40 Myr (physical units needed), else 0",
        "minimum": 0
       },
+      "snReturn": {
+       "type": "number",
+       "title": "Mass returned",
+       "description": "With a supernova window: the share of each star’s mass given back to the gas over it, with the energy (its ejecta and winds). It caps the temperature where the energy lands in near-empty gas at about the ejecta’s own. Empty: 0.1 with physical units, else 0",
+       "minimum": 0,
+       "maximum": 0.9
+      },
       "capacity": {
        "type": "integer",
        "title": "Most star particles",

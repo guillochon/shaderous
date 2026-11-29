@@ -131,12 +131,27 @@ fn sk_heat(u1: vec4<f32>, u2: vec4<f32>, esn: f32, key: u32, steps: u32) -> vec4
 // of size h, in a step of dt: what is left of its state (u2's E without the field's energy).
 fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
   var out = sinks_take(u1, u2, c, slot, l, x, h, dt);
-  // Delayed supernovae: the energy the cell's stars released this step (particles/sink_claim.wgsl sn).
+  // Delayed supernovae: the mass the cell's stars returned this step and the energy they released
+  // (particles/sink_claim.wgsl sn). The mass comes first, at the cell's own velocity (its gas's
+  // velocity and heat per unit volume unchanged: the returned gas starts cold), so the energy heats
+  // what was there and the ejecta together; it is what caps the temperature where the energy
+  // lands in near-empty gas, at about the ejecta's own (SP.e.x / SP.f.x per unit mass).
   if (SP.c.w > 0u) {
     let key = sk_key(slot, l);
+    let vol = h * h * select(h, 1.0, SP.b.w < 3.0);
+    if (SP.f.x > 0.0) {
+      let mu = atomicExchange(&SB[sn_mass_word(key)], 0u);
+      if (mu > 0u) {
+        let dr = f32(mu) * sn_munit() / vol;
+        let r0 = out.u1.x;
+        let v = out.u1.yzw / max(r0, 1e-30);
+        out.u1 = vec4<f32>(r0 + dr, out.u1.yzw + dr * v);
+        // (Its kinetic energy into the total, and its share of the passive scalar.)
+        out.u2 = vec4<f32>(out.u2.x + 0.5 * dr * dot(v, v), out.u2.y, out.u2.z * (1.0 + dr / max(r0, 1e-30)), out.u2.w);
+      }
+    }
     let units = atomicExchange(&SB[sn_word(key)], 0u);
     if (units > 0u) {
-      let vol = h * h * select(h, 1.0, SP.b.w < 3.0);
       out.u2 = sk_heat(out.u1, out.u2, f32(units) * sn_unit() / vol, key, u32(clock.steps));
     }
   }

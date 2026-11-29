@@ -203,9 +203,10 @@ export interface PhysicsSpec {
    * even rate from `snStart` to `snEnd` after its birth (code time; `snEnd` 0: all at once, at its
    * birth). Needs self-gravity, 3D and an equation of state with an energy. Without `snEnergy`
    * with physical units: 1e51 erg per 100 solar masses, `snHeat` 10^7.5 K, and the window 3 to 40
-   * Myr (without units: at birth).
+   * Myr (without units: at birth). With a window, `snReturn` of each star's mass goes back to the
+   * gas over it, with the energy: its ejecta and winds (0.1 with units, else 0).
    */
-  stars?: { on?: boolean; density: number; temperature: number; efficiency?: number; mass: number; snEnergy?: number; snHeat?: number; snStart?: number; snEnd?: number; capacity?: number };
+  stars?: { on?: boolean; density: number; temperature: number; efficiency?: number; mass: number; snEnergy?: number; snHeat?: number; snStart?: number; snEnd?: number; snReturn?: number; capacity?: number };
   vcycles?: number;
   gravEnergyFlux?: boolean;
   composition?: CompositionSpec;
