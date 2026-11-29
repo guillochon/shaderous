@@ -10,6 +10,8 @@ export interface PresetEntry {
   /** the setup it is a variant of, and the variant's own name, where the setup has several */
   family?: string;
   variant?: string;
+  /** its description, as the preset menu shows it */
+  blurb?: string;
 }
 
 export interface SetupHost {

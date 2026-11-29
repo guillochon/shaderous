@@ -241,9 +241,10 @@ function build() {
     for (const g of presetGroups) {
       for (const p of g.entries) {
         const last = out[out.length - 1];
-        const v = { id: p.id, label: p.variant ?? p.label };
+        const v = { id: p.id, label: p.variant ?? p.label, blurb: p.blurb };
         if (p.family && last && last.group === g.group && last.label === p.family) last.variants.push(v);
-        else out.push({ value: p.id, label: p.family ?? p.label, group: g.group, variants: p.family ? [v] : [] });
+        // A setup is described by its first variant's description.
+        else out.push({ value: p.id, label: p.family ?? p.label, group: g.group, blurb: p.blurb, variants: p.family ? [v] : [] });
       }
     }
     return out;

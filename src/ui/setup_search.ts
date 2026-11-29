@@ -129,13 +129,18 @@ export function matchParts(query: string, parts: string[], penalty: number[] = [
 
 /** A variant's row ranks a little below its setup's name matched as well. */
 const VARIANT_PENALTY = 12;
+/** A match in a setup's description ranks below one in its name. */
+const BLURB_PENALTY = 30;
 
 /** An entry of the menu: a preset (with its variants) or one of the user's own setups. */
 export interface SetupEntry {
   value: string;
   label: string;
   group: string;
-  variants: { id: string; label: string }[];
+  /** the sentence or two the setup is described by, matched for less than its name */
+  blurb?: string;
+  /** each with its own description where it has one */
+  variants: { id: string; label: string; blurb?: string }[];
 }
 
 /** A row of the list: a setup, or a variant of one (indented under it). */
@@ -151,8 +156,9 @@ export interface Row {
 
 /**
  * The rows the list shows for a query. Empty, the menu as it stands, under its group headings.
- * Otherwise the setups that match, closest first, each followed by its variants that match;
- * a setup only some of whose variants match is shown dimmed above them.
+ * Otherwise the setups that match, closest first. A setup matched itself (by its name, its
+ * group's or its description) is followed by all its variants; one only some of whose variants
+ * match is shown dimmed above those.
  */
 export function searchRows(entries: SetupEntry[], query: string): Row[] {
   if (!query.trim()) {
@@ -168,21 +174,25 @@ export function searchRows(entries: SetupEntry[], query: string): Row[] {
   entries.forEach((e, order) => {
     // The setup's own name, helped a little by its group's ("stars" finds what is filed under
     // Stars and planets), but at least one word must be in the name unless all are in the group.
-    const m = matchParts(query, [e.label, e.group], [0, 15], [false, true]);
+    // Its description counts too, for less, and only on whole runs of a word.
+    const m = matchParts(query, [e.label, e.group, e.blurb ?? ''], [0, 15, BLURB_PENALTY], [false, true, true]);
     const self = m && { score: m.score, hits: m.hits[0] };
     const vrows: Row[] = [];
-    // A variant matches with a word of its own name at least, the rest perhaps in the setup's
-    // ("tidal full"); one matched only by the setup's name is the setup's match.
+    // A variant matches with a word of its own name (or its own description) at least, the rest
+    // perhaps in the setup's ("tidal full"); one matched only by the setup's is the setup's match.
     if (e.variants.length > 1) {
       for (const v of e.variants) {
-        const vm = matchParts(query, [v.label, e.label]);
-        if (vm?.used[0]) vrows.push({ value: e.value, variant: v.id, label: v.label, hits: vm.hits[0], score: vm.score - VARIANT_PENALTY });
+        const own = v.blurb && v.blurb !== e.blurb ? v.blurb : '';
+        const vm = matchParts(query, [v.label, e.label, own], [0, 0, BLURB_PENALTY], [false, false, true]);
+        if (vm && (vm.used[0] || vm.used[2])) vrows.push({ value: e.value, variant: v.id, label: v.label, hits: vm.hits[0], score: vm.score - VARIANT_PENALTY });
+        // A setup matched itself shows all its variants, in their order.
+        else if (self) vrows.push({ value: e.value, variant: v.id, label: v.label, hits: [] });
       }
-      vrows.sort((a, b) => b.score! - a.score!);
+      if (!self) vrows.sort((a, b) => b.score! - a.score!);
     }
     if (!self && !vrows.length) return;
     found.push({
-      score: Math.max(self?.score ?? -Infinity, vrows[0]?.score ?? -Infinity),
+      score: Math.max(self?.score ?? -Infinity, ...vrows.map((r) => r.score ?? -Infinity)),
       order,
       rows: [{ value: e.value, label: e.label, hits: self?.hits ?? [], dim: !self, score: self?.score }, ...vrows],
     });

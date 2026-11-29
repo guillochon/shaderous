@@ -319,12 +319,18 @@ installSetupSearch(
     showOwnSetups();
     return [...$<HTMLSelectElement>('problem').querySelectorAll('optgroup')]
       .filter((g) => !g.hidden)
-      .flatMap((g) => [...g.querySelectorAll('option')].map((o) => ({
-        value: o.value,
-        label: o.textContent ?? o.value,
-        group: g.label,
-        variants: o.value === CUSTOM_ID || o.value.startsWith('lib:') ? [] : familyById(o.value).variants.map((v) => ({ id: v.problem.id, label: v.label })),
-      })));
+      .flatMap((g) => [...g.querySelectorAll('option')].map((o) => {
+        const preset = o.value !== CUSTOM_ID && !o.value.startsWith('lib:');
+        const variants = preset ? familyById(o.value).variants : [];
+        return {
+          value: o.value,
+          label: o.textContent ?? o.value,
+          group: g.label,
+          // A setup is described by its first variant's description; the library's are not read.
+          blurb: preset ? variants[0]?.problem.blurb : o.value === CUSTOM_ID ? problemOf(CUSTOM_ID).blurb : undefined,
+          variants: variants.map((v) => ({ id: v.problem.id, label: v.label, blurb: v.problem.blurb })),
+        };
+      }));
   },
   (value, variant) => {
     const problem = $<HTMLSelectElement>('problem');
@@ -2831,7 +2837,7 @@ const setupHost: SetupHost = {
   presets: () =>
     MENU.map((g) => ({
       group: g.group,
-      entries: g.families.flatMap((f) => f.variants.map((v) => (f.variants.length > 1 ? { id: v.problem.id, label: `${f.label}: ${v.label}`, family: f.label, variant: v.label } : { id: v.problem.id, label: f.label }))),
+      entries: g.families.flatMap((f) => f.variants.map((v) => (f.variants.length > 1 ? { id: v.problem.id, label: `${f.label}: ${v.label}`, family: f.label, variant: v.label, blurb: v.problem.blurb } : { id: v.problem.id, label: f.label, blurb: v.problem.blurb }))),
     })),
   presetSpec: (id) => presetSpec(id)!,
   // A downloaded preset is whole: a variant's file with its parent's content in it.
