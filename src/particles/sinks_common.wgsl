@@ -22,6 +22,10 @@
 //   the claims, one word a cell: the nearest sink within its accretion radius (particles/sink_claim.wgsl),
 //          as (distance in 2^-20 of the accretion radius << 12) | sink; SINK_NONE for none. The kick
 //          resets each cell's word as it reads it.
+//   with delayed supernovae (SP.e.w > 0), the supernova energy, one word a cell (SP.c.w cells): the
+//          energy the stars in the cell release this step (particles/sink_claim.wgsl sn), in fixed
+//          point, 2^-20 of the supernovae of a star of mass SP.d.w a unit (sn_unit), so the sum does
+//          not depend on the order the stars run in. The kick heats the cell by it and resets it.
 // Requires P and HEAD (particles/common.wgsl, or particles/sinks_head.wgsl in the kick).
 
 const PH_COUNT_S = 3u;
@@ -42,9 +46,9 @@ const STAR_WORDS = 8u;
 struct SinkParams {
   a: vec4<f32>,   // (threshold density, accretion radius, G, finest cell size)
   b: vec4<f32>,   // (fixed-point units per unit mass, per unit momentum, 1 to make sinks, dimensions)
-  c: vec4<u32>,   // (most sinks, particle capacity, f_acc / R_* as f32 bits (0: no accretion luminosity), 0)
+  c: vec4<u32>,   // (most sinks, particle capacity, f_acc / R_* as f32 bits (0: no accretion luminosity), cells with delayed supernovae (else 0))
   d: vec4<f32>,   // stars by the Schmidt law: (least density, most temperature, efficiency per free-fall time, a star's mass); zeros without
-  e: vec4<f32>,   // their supernovae: (energy per unit mass formed, the temperature a heated cell is raised by, 0, 0)
+  e: vec4<f32>,   // their supernovae: (energy per unit mass formed, the temperature a heated cell is raised by, the delay after which they begin and at which they end (0: all at once, at the star's birth))
 }
 
 @group(0) @binding(82) var<storage, read_write> SB: array<atomic<u32>>;
@@ -71,6 +75,18 @@ fn sink_index(s: u32) -> u32 {
 }
 fn claim_word(key: u32) -> u32 {
   return claim_base() + key;
+}
+// The supernova energy's word for a cell (with delayed supernovae).
+fn sn_word(key: u32) -> u32 {
+  return claim_base() + SP.c.w + key;
+}
+// The energy one unit of it stands for: 2^-20 of the supernovae of a star of the stars' mass.
+fn sn_unit() -> f32 {
+  return SP.d.w * SP.e.x / 1048576.0;
+}
+// A time in ticks of the supernova window (1/2^20 of its end), modulo 2^24.
+fn sn_tick(t: f32) -> u32 {
+  return u32(floor(t / (SP.e.w / 1048576.0))) & 0xffffffu;
 }
 
 fn sink_count() -> u32 {

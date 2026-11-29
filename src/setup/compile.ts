@@ -396,8 +396,12 @@ function starsOf(spec: SetupSpec): { stars?: Problem['stars']; particleCapacity?
   const comp = namedComposition(spec.physics?.composition);
   const snEnergy = s.snEnergy ?? (units ? toCode(units, 'specificEnergy', 1e44 / (100 * ASTRO.Msun)) : 0);
   const snHeat = s.snHeat ?? (units ? 10 ** 7.5 / kelvinPerCodeT(units, meanMolecularWeight(comp ?? COMPOSITIONS.solarNeutral)) : 0);
+  // The supernovae's window after a star's birth: 3 to 40 Myr with physical units (the core-collapse
+  // supernovae of a stellar population: Leitherer et al. 1999), at birth without.
+  const myr = (v: number) => (units ? toCode(units, 'time', v * 3.15576e13) : 0);
+  const snDelay: [number, number] = [s.snStart ?? myr(3), s.snEnd ?? myr(40)];
   return {
-    stars: { density: s.density, tMax: s.temperature, efficiency: s.efficiency ?? 0.01, mass: s.mass, snEnergy, snHeat },
+    stars: { density: s.density, tMax: s.temperature, efficiency: s.efficiency ?? 0.01, mass: s.mass, snEnergy, snHeat, ...(snDelay[1] > snDelay[0] ? { snDelay } : {}) },
     particleCapacity: s.capacity ?? 1 << 20,
   };
 }

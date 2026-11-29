@@ -10,6 +10,7 @@ import { compileSetup } from '../setup/compile';
 import { cloneSetup } from '../setup/spec';
 import type { TestDef } from './tests';
 import { diskRings as ringStats, ringToomre, type RingCells } from '../gravity/rings';
+import { buildCluster, seeded } from '../setup/parts/cluster';
 
 /** The reference galaxy of the galaxy presets (kpc, 10 km/s, G = 1). */
 const MW: GalaxySpec = { halo: { v0: 22, rc: 6, q: 1 }, disk: { gm: 1720, a: 3, b: 0.3 }, bulge: { gm: 430, a: 0.5 } };
@@ -117,6 +118,39 @@ function gasDisk(toomre: number, perturb: number): Problem {
 
 /** The rings' mean non-axisymmetric amplitude, sqrt(sum of |a_m|^2 for m = 1..6), between 5 and 11 kpc. */
 const armPower = (r: ReturnType<typeof ringStats>) => r.reduce((s, k) => s + Math.hypot(...k.modes), 0) / r.length;
+
+/**
+ * A stellar disk of `n` particles for timing (gate C): exponential in radius (scale 3 kpc, from
+ * 0.5 to 15), sech^2 in height (0.3 kpc), on the reference galaxy's circular orbits with a
+ * dispersion of 2 (20 km/s); `m` each.
+ */
+function stellarDisk(n: number, m: number): ParticleData {
+  const rnd = seeded(11);
+  const pos = new Float32Array(3 * n);
+  const vel = new Float32Array(3 * n);
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+  for (let i = 0; i < n; i++) {
+    let R = 0;
+    do R = -3 * Math.log((1 - rnd()) * (1 - rnd())); while (R < 0.5 || R > 15);
+    const a = 2 * Math.PI * rnd();
+    const z = 0.3 * Math.atanh(2 * rnd() - 1);
+    const v = Math.sqrt(galaxyVc2(MW, R));
+    pos.set([R * Math.cos(a), R * Math.sin(a), Math.max(-5, Math.min(5, z))], 3 * i);
+    vel.set([-v * Math.sin(a) + 2 * gauss(), v * Math.cos(a) + 2 * gauss(), 2 * gauss()], 3 * i);
+  }
+  return { pos, vel, mass: m };
+}
+
+/** Milliseconds a step, over `k` steps after `warm`, the run synchronized by a readback at each end. */
+async function msPerStep(sim: Simulation, warm: number, k: number) {
+  const st = sim as Sim | AmrSim;
+  st.step(warm);
+  const d0 = await sim.diagnostics();
+  const t0 = performance.now();
+  st.step(k);
+  const d1 = await sim.diagnostics();
+  return (performance.now() - t0) / Math.max(1, d1.steps - d0.steps);
+}
 
 export const GALAXY_TESTS: TestDef[] = [
   {
@@ -348,5 +382,104 @@ export const GALAXY_TESTS: TestDef[] = [
       return { pass: Math.abs(m.star_mass_ratio - 1) < 0.05 && Math.abs(m.sn_energy_ratio - 1) < 0.05, metrics: m };
     },
   },
+  {
+    id: 'sf-delay',
+    name: 'Delayed supernovae: stars release their energy at an even rate over a window after their birth (64^3)',
+    criterion:
+      'The sf-uniform box with supernovae of 10 per unit mass formed spread evenly from 0.002 to 0.006 after each star’s birth, in steps of about 4e-4 (CFL 0.1): by t = 0.0018 no star is old enough and the gas has gained none of their energy (it has lost only the share the stars took, to 1% of the energy due by the end); by t = 0.008 it has gained, to 5%, the sum over the stars of 10 m times the part of the window each star’s age has covered (from its birth, which its flags hold), less the share the stars took',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const n = 64;
+      const cell = 1 / n ** 3;
+      const [t1, t2] = [0.002, 0.006];
+      const problem: Problem = {
+        id: 'sf-delay', label: 'Delayed supernovae', blurb: '', eos: 'ideal', eosParams: { gamma: 5 / 3 },
+        bcLo: all(PERIODIC), bcHi: all(PERIODIC), gravity: 'periodic', G: 1, box: 1, tEnd: 1,
+        init: () => (x, y, z) => ({ rho: 1, vx: -0.01 * x, vy: -0.01 * y, vz: -0.01 * z, p: 0.1, s: 0 }),
+        stars: { density: 0.5, tMax: 1e9, efficiency: 0.1, mass: 0.1 * cell, snEnergy: 10, snHeat: 1, snDelay: [t1, t2] },
+        particleCapacity: 1 << 17,
+      };
+      // The energy the stars should have released by time t: each from its birth, read from its flags.
+      const due = async (sim: Simulation, t: number) => {
+        const p = await sim.particles!.read();
+        const tick = t2 / 2 ** 20;
+        let e = 0;
+        for (let i = 0; i < p.mass.length; i++) {
+          if (!(p.mass[i] > 0) || !(p.flags[i] & 32)) continue;
+          const born = (p.flags[i] >>> 8) * tick;
+          const age = t - born;
+          e += (10 * p.mass[i] * Math.max(0, Math.min(age, t2) - t1)) / (t2 - t1);
+        }
+        return e;
+      };
+      await withSim(gpu, problem, n, { ndim: 3, tEnd: 0, cfl: 0.1 }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        const e0 = d0.eInt + d0.eKin;
+        const gained = (d: Awaited<ReturnType<Simulation['diagnostics']>>) => d.eInt + d.eKin - e0 + ((d.particles?.sinkMass ?? 0) / d0.mass) * e0;
+        await runTo(sim, 0.0018);
+        const da = await sim.diagnostics();
+        m.early_stars = da.particles?.sinks ?? 0;
+        m.early_gained = gained(da);
+        await runTo(sim, 0.008);
+        const db = await sim.diagnostics();
+        m.stars = db.particles?.sinks ?? 0;
+        m.steps = db.steps;
+        m.gained = gained(db);
+        m.due = await due(sim, db.t);
+        m.ratio = m.gained / m.due;
+        m.early_share = Math.abs(m.early_gained) / m.due;
+      });
+      return { pass: Math.abs(m.ratio - 1) < 0.05 && m.early_share < 0.01 && m.steps >= 10, metrics: m };
+    },
+  },
+  {
+    id: 'particles-throughput',
+    name: 'Gate C: step time against particle count (256^3 uniform grid; the galaxy disk on blocks with 4 million particles)',
+    criterion:
+      'A benchmark (not in the GPU suite): milliseconds a step with self-gravity on a 256^3 periodic grid of uniform gas, with 0 to 4 million particles of mass spread through the box, and with 1 and 4 million packed in a Plummer sphere of radius 0.05 (the deposit’s atomics contending); and the galaxy-gas disk at 78 pc (512 finest, four levels, as the GPU memory set allows) with no particles and with a stellar disk of 4 million. Gate C passes if 4 million particles add less than the gas’s own step time on the grid, packed or spread, and on the galaxy’s blocks',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const box = (data?: ParticleData, n = 0): Problem => ({
+        id: 'throughput', label: 'Throughput', blurb: '', eos: 'ideal', eosParams: { gamma: 5 / 3 },
+        bcLo: all(PERIODIC), bcHi: all(PERIODIC), gravity: 'periodic', G: 1, box: 1, tEnd: 1,
+        init: () => () => ({ rho: 1, vx: 0, vy: 0, vz: 0, p: 1, s: 0 }),
+        ...(data ? { particles: () => data, particleCapacity: n } : {}),
+      });
+      const spread = (n: number): ParticleData => {
+        const rnd = seeded(3);
+        const pos = new Float32Array(3 * n);
+        for (let i = 0; i < 3 * n; i++) pos[i] = rnd() - 0.5;
+        return { pos, vel: new Float32Array(3 * n), mass: 0.1 / n };
+      };
+      for (const n of [0, 1e3, 1e4, 1e5, 1e6, 4e6]) {
+        await withSim(gpu, box(n ? spread(n) : undefined, n), 256, { ndim: 3, tEnd: 1e9 }, async (sim) => {
+          m[`uniform_spread_${n}`] = await msPerStep(sim, 5, 30);
+        });
+      }
+      for (const n of [1e6, 4e6]) {
+        const c = buildCluster({ kind: 'cluster', count: n, mass: 0.1, radius: 0.05, velocities: 'virial', seed: 5 }, { G: 1, ndim: 3 });
+        await withSim(gpu, box(c, n), 256, { ndim: 3, tEnd: 1e9 }, async (sim) => {
+          m[`uniform_packed_${n}`] = await msPerStep(sim, 5, 30);
+        });
+      }
+      const spec = cloneSetup(presetSpec('galaxy-gas')!);
+      for (const n of [0, 4e6]) {
+        const problem = compileSetup(spec).problem;
+        if (n) {
+          const disk = stellarDisk(n, 1720 / n);
+          problem.particles = () => disk;
+          problem.particleCapacity = n;
+        }
+        await withSim(gpu, problem, 512, { ndim: 3, amrLevels: 4, tEnd: 1e9 }, async (sim) => {
+          m[`galaxy_${n}`] = await msPerStep(sim, 10, 40);
+        });
+      }
+      const base = m.uniform_spread_0;
+      m.uniform_added_spread_4e6 = m.uniform_spread_4000000 - base;
+      m.uniform_added_packed_4e6 = m.uniform_packed_4000000 - base;
+      m.galaxy_added_4e6 = m.galaxy_4000000 - m.galaxy_0;
+      const pass = m.uniform_added_spread_4e6 < base && m.uniform_added_packed_4e6 < base && m.galaxy_added_4e6 < m.galaxy_0;
+      return { pass, metrics: m };
+    },
+  },
 ];
-

@@ -323,9 +323,11 @@ export interface Problem {
    * Stars by the Schmidt law (particles/sinks_on.wgsl sk_star): gas denser than `density`, no
    * hotter than `tMax` (code temperature) and converging makes star particles of mass `mass` at the
    * mean rate `efficiency` rho / t_ff; their supernovae, `snEnergy` per unit mass formed, heat the
-   * cell at once, by `snHeat` in temperature with the probability that gives that energy.
+   * cell by `snHeat` in temperature with the probability that gives that energy: at once, in the
+   * cell the star formed in, or with `snDelay` = [start, end] (code time after its birth) at an even
+   * rate over that window, in the cell the star is in (particles/sink_claim.wgsl sn).
    */
-  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number };
+  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number; snDelay?: [number, number] };
   /** A galaxy's static potential about the box's center (gravity/galaxy.wgsl): halo, stellar disk and bulge, in code units. */
   galaxy?: import('../gravity/galaxy').GalaxySpec;
   /**

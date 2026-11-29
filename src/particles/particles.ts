@@ -108,7 +108,7 @@ export interface SinkHost {
   /** f_acc / R_*: the accretion energy per unit G M dm a sink releases as heat (0: none; particles/sinks_on.wgsl) */
   light?: number;
   /** stars by the Schmidt law and their supernovae (Problem.stars; particles/sinks_on.wgsl sk_star) */
-  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number };
+  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number; snDelay?: [number, number] };
 }
 
 /** What a grid hands the particles: its shared buffers and where to read self-gravity's field. */
@@ -173,6 +173,8 @@ export class ParticleSet {
   private pFinalize?: GPUComputePipeline;
   private pStars?: GPUComputePipeline;
   private gStars?: GPUBindGroup;
+  private pSn?: GPUComputePipeline;
+  private gSn?: GPUBindGroup;
   /** One particle appended on the GPU (particles/append.wgsl): a tool's tracer. */
   private pAppend?: GPUComputePipeline;
   private gAppend?: GPUBindGroup;
@@ -223,7 +225,7 @@ export class ParticleSet {
     this.lp = d.createBuffer({ label: 'particles on the point masses', size: 16 * 32, usage: GPUBufferUsage.STORAGE });
     if (host.sinks) {
       const k = host.sinks;
-      this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + CAND_WORDS_ALL + Math.max(1, k.cells)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + CAND_WORDS_ALL + Math.max(1, k.cells) * (this.snDelayed ? 2 : 1)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
       this.sp = d.createBuffer({ label: 'sink params', size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.writeSinkParams();
     }
@@ -255,12 +257,12 @@ export class ParticleSet {
     const u = new Uint32Array(b);
     f.set([k.threshold, k.radius, G, h], 0);
     f.set([2 ** 31 / mRef, 2 ** 31 / (mRef * Math.max(100 * cs, 1e-30)), k.make ? 1 : 0, this.host.ndim], 4);
-    u.set([Math.min(k.max, 4096), this.capacity, 0, 0], 8);
+    u.set([Math.min(k.max, 4096), this.capacity, 0, this.snDelayed ? k.cells : 0], 8);
     f.set([k.light ?? 0], 10);
     const st = k.stars;
     if (st) {
       f.set([st.density, st.tMax, st.efficiency, st.mass], 12);
-      f.set([st.snEnergy, st.snHeat, 0, 0], 16);
+      f.set([st.snEnergy, st.snHeat, ...(this.snDelayed ? st.snDelay! : [0, 0])], 16);
     }
     this.host.device.queue.writeBuffer(this.sp!, 0, b);
   }
@@ -278,12 +280,26 @@ export class ParticleSet {
     };
   }
 
-  /** Each cell within a sink's radius claimed for the nearest sink (before the second kick). */
+  /** Stars whose supernovae are delayed (particles/sink_claim.wgsl sn): a window that ends after their birth. */
+  private get snDelayed(): boolean {
+    const d = this.host.sinks?.stars?.snDelay;
+    return !!d && d[1] > 0 && d[1] > d[0];
+  }
+
+  /**
+   * Each cell within a sink's radius claimed for the nearest sink, and the energy the stars'
+   * delayed supernovae release this step put in their cells (before the second kick).
+   */
   encodeClaim(pass: GPUComputePassEncoder) {
     if (!this.pClaim) return;
     pass.setPipeline(this.pClaim);
     pass.setBindGroup(0, this.gClaim!);
     pass.dispatchWorkgroups(Math.min(this.host.sinks!.max, 4096));
+    if (this.pSn) {
+      pass.setPipeline(this.pSn);
+      pass.setBindGroup(0, this.gSn!);
+      pass.dispatchWorkgroupsIndirect(this.args, 0);
+    }
   }
 
   /** The sinks given what they took, and the dispatch for the slots now in use (after the second kick). */
@@ -394,6 +410,7 @@ export class ParticleSet {
         computePipeline(d, assemble('particles/sink_finalize.wgsl'), 'stars made', undefined, 'stars'),
         this.host.sinks.blocks ? computePipeline(d, assemble('particles/sink_flag.wgsl'), 'sinks refined') : Promise.resolve(undefined),
       ]);
+      if (this.snDelayed) this.pSn = await computePipeline(d, claim, 'delayed supernovae', undefined, 'sn');
     }
     if (this.dep) {
       const code = assemble(this.host.depositSlots ? 'particles/deposit_blocks.wgsl' : 'particles/deposit_uniform.wgsl');
@@ -426,6 +443,7 @@ export class ParticleSet {
       this.gFinalize = bindGroup(d, this.pFinalize!, { ...base, ...sinks });
       this.gArgs = bindGroup(d, this.pArgs!, { ...base, ...sinks, 86: this.args });
       this.gStars = bindGroup(d, this.pStars!, { ...base, ...sinks });
+      if (this.pSn) this.gSn = bindGroup(d, this.pSn, { ...base, ...sinks, ...field });
       this.sinkFlags = undefined;
     }
     if (this.dep) {
@@ -500,7 +518,7 @@ export class ParticleSet {
     if (this.pFill) {
       const enc = d.createCommandEncoder();
       const pass = enc.beginComputePass();
-      const groups = Math.ceil(this.host.sinks!.cells / 256);
+      const groups = Math.ceil((this.host.sinks!.cells * (this.snDelayed ? 2 : 1)) / 256);
       pass.setPipeline(this.pFill);
       pass.setBindGroup(0, this.gFill!);
       pass.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535));

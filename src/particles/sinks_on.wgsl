@@ -17,10 +17,13 @@
 // eps_ff (dt / t_ff) (rho V / m) that gives the mean rate rho_* = eps_ff rho / t_ff, from a hash of
 // the cell's key and the step count (the same run makes the same stars). The star takes its mass
 // and its share of the momentum and energy, and is made after the pass (particles/sink_finalize.wgsl
-// stars). Its supernovae, SP.e.x per unit mass formed, are released at once as heat in the gas the
-// cell keeps, stochastically (Dalla Vecchia & Schaye 2012, MNRAS 426, 140): the cell is raised by
-// SP.e.y in temperature with the probability that gives the mean energy (all of it when that is
-// more than the jump), since heat spread evenly at this resolution radiates away before it does work.
+// stars). Its supernovae, SP.e.x per unit mass formed, are released as heat, stochastically (Dalla
+// Vecchia & Schaye 2012, MNRAS 426, 140): the cell is raised by SP.e.y in temperature with the
+// probability that gives the mean energy (all of it when that is more than the jump), since heat
+// spread evenly at this resolution radiates away before it does work. Without a delay (SP.e.w = 0)
+// they go off at once, in the gas the cell keeps; with one, at an even rate from SP.e.z to SP.e.w
+// after the star's birth, wherever it then is: each step the stars add their share to their cells'
+// words (particles/sink_claim.wgsl sn), which this pass turns into heat.
 //
 // With an accretion luminosity (SP.c.z, f_acc / R_*), gas of mass dm that a sink of mass M takes
 // releases f_acc G M dm / R_* as heat in the gas the cell keeps (the gas then radiates it in the
@@ -102,23 +105,46 @@ fn sk_star(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, 
   let f = 1.0 - m / cellMass;
   out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
   out.u2 = vec4<f32>(u2.x * f, u2.y * f, u2.z * f, u2.w);
-  // The supernovae: the cell raised by SP.e.y with the probability that gives the mean energy.
-  let esn = SP.e.x * m / vol;
-  if (esn > 0.0) {
-    let rn = out.u1.x;
-    let e0 = out.u2.y;
-    let jump = eos_eint_from_T(rn, eos_temperature(rn, e0) + SP.e.y) - e0;
-    var heat = 0.0;
-    if (!(jump > 0.0) || esn >= jump) { heat = esn; }
-    else if (sk_rand(key ^ 0x9e3779b9u, steps) < esn / jump) { heat = jump; }
-    out.u2 = vec4<f32>(out.u2.x + heat, out.u2.y + heat, out.u2.zw);
-  }
+  // With delayed supernovae, the time it formed (the step's end), in the window's ticks
+  // (particles/sink_finalize.wgsl puts it in the particle's flags).
+  atomicStore(&SB[o + 7u], select(0u, sn_tick(clock.t + dt), SP.e.w > 0.0));
+  // Supernovae at birth: released now, in the gas the cell keeps.
+  if (!(SP.e.w > 0.0)) { out.u2 = sk_heat(out.u1, out.u2, SP.e.x * m / vol, key, steps); }
   return out;
+}
+
+// Supernova energy esn (per unit volume) as heat in the cell, stochastically: the cell is raised by
+// SP.e.y in temperature with the probability that gives the mean energy (all of it when that is
+// more than the jump).
+fn sk_heat(u1: vec4<f32>, u2: vec4<f32>, esn: f32, key: u32, steps: u32) -> vec4<f32> {
+  if (!(esn > 0.0)) { return u2; }
+  let rn = u1.x;
+  let e0 = u2.y;
+  let jump = eos_eint_from_T(rn, eos_temperature(rn, e0) + SP.e.y) - e0;
+  var heat = 0.0;
+  if (!(jump > 0.0) || esn >= jump) { heat = esn; }
+  else if (sk_rand(key ^ 0x9e3779b9u, steps) < esn / jump) { heat = jump; }
+  return vec4<f32>(u2.x + heat, u2.y + heat, u2.zw);
 }
 
 // The cell at texel c (leaf `slot`, cell l of it; on the uniform grid slot is -1 and l is c), at x,
 // of size h, in a step of dt: what is left of its state (u2's E without the field's energy).
 fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
+  var out = sinks_take(u1, u2, c, slot, l, x, h, dt);
+  // Delayed supernovae: the energy the cell's stars released this step (particles/sink_claim.wgsl sn).
+  if (SP.c.w > 0u) {
+    let key = sk_key(slot, l);
+    let units = atomicExchange(&SB[sn_word(key)], 0u);
+    if (units > 0u) {
+      let vol = h * h * select(h, 1.0, SP.b.w < 3.0);
+      out.u2 = sk_heat(out.u1, out.u2, f32(units) * sn_unit() / vol, key, u32(clock.steps));
+    }
+  }
+  return out;
+}
+
+// What the sinks take and make, and the stars made, in the cell (above).
+fn sinks_take(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
   let claim = atomicExchange(&SB[claim_word(sk_key(slot, l))], SINK_NONE);
   var out = SinkLeft(u1, u2);
   if (!(dt > 0.0)) { return out; }

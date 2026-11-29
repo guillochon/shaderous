@@ -10,6 +10,8 @@
 #include "particles/sinks_common.wgsl"
 #include <psinkgrid>
 
+@group(0) @binding(1) var<storage, read> clock: Clock;
+
 @compute @workgroup_size(64)
 fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec3<u32>) {
   let s = wg.x;
@@ -41,10 +43,36 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec
   }
 }
 
-// Every claim word set to none: once, when the run starts (afterwards the pass that takes the gas
-// resets each word it reads).
+// Every claim word set to none, and every supernova word to zero: once, when the run starts
+// (afterwards the pass that takes the gas resets each word it reads).
 @compute @workgroup_size(256)
 fn fill(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x + gid.y * 65535u * 256u;
-  if (claim_base() + i < arrayLength(&SB)) { atomicStore(&SB[claim_base() + i], SINK_NONE); }
+  let sn = SP.c.w > 0u && i >= SP.c.w;
+  if (claim_base() + i < arrayLength(&SB)) { atomicStore(&SB[claim_base() + i], select(SINK_NONE, 0u, sn)); }
+}
+
+// Delayed supernovae (SP.e.w > 0): each star adds the energy its supernovae release in this step,
+// an even rate from SP.e.z to SP.e.w after its birth, to the word of the cell it is in, which the
+// second kick turns into heat (particles/sinks_on.wgsl). A star past the window is flagged done.
+// Its birth is in its flags, in ticks of the window (sn_tick, modulo 2^24, 16 windows): its age
+// is the difference, read as signed so a birth a tick ahead of the clock is an age of zero.
+@compute @workgroup_size(256)
+fn sn(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= part_count() || !(SP.e.w > 0.0)) { return; }
+  let f = part_flags(i);
+  if ((f & PF_STAR) == 0u || (f & (PF_DEAD | PF_SN_DONE)) != 0u) { return; }
+  let tick = SP.e.w / 1048576.0;
+  let d = (sn_tick(clock.t) - (f >> PF_TICK_SHIFT)) & 0xffffffu;
+  let age = select(f32(d) * tick, 0.0, d >= 0x800000u);
+  let a1 = age + clock.dt;
+  if (age > SP.e.w) {
+    ACC[i].w = bitcast<f32>(f | PF_SN_DONE);
+    return;
+  }
+  let share = max(0.0, min(a1, SP.e.w) - max(age, SP.e.z)) / max(SP.e.w - SP.e.z, 1e-30);
+  if (!(share > 0.0)) { return; }
+  let units = u32(round(share * POS[i].w / SP.d.w * 1048576.0));
+  if (units > 0u) { atomicAdd(&SB[sn_word(sink_key_at(POS[i].xyz))], units); }
 }

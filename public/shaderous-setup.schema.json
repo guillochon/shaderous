@@ -1078,6 +1078,18 @@
        "description": "A cell the supernovae heat is raised by this in temperature (code units), with the probability that gives their energy. Empty: 10^7.5 K",
        "minimum": 0
       },
+      "snStart": {
+       "type": "number",
+       "title": "Supernovae begin",
+       "description": "The time after a star’s birth at which its supernovae begin; they go off at an even rate until the end below. Empty: 3 Myr (physical units needed), else 0",
+       "minimum": 0
+      },
+      "snEnd": {
+       "type": "number",
+       "title": "Supernovae end",
+       "description": "The time after a star’s birth by which all its supernovae have gone off. 0: all at once, at its birth, in the cell it formed in. Empty: 40 Myr (physical units needed), else 0",
+       "minimum": 0
+      },
       "capacity": {
        "type": "integer",
        "title": "Most star particles",

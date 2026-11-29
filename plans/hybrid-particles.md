@@ -16,7 +16,9 @@ magnetized cloud (section 9.5; the magnetized cloud itself is built). Departures
 - **No block sort yet** (3.6): the deposit uses global 64-bit atomics on the uniform grid and per
   leaf cell on blocks (32 kB a block, a few percent of a block's memory), and sinks find their
   cells by a claim word per cell instead of block lists (3.8 as built: a claim pass per sink, the
-  gas taken in the second gravity kick). Gate C (throughput at four million) is not measured.
+  gas taken in the second gravity kick). **Gate C is met** (2026-11-28, `particles-throughput`,
+  numerics section 27): four million particles add 24 to 38 ms to steps of 37 ms (256^3) and 62 ms
+  (the galaxy disk at 78 pc), packed or spread, so the block sort is not needed for throughput.
 - **Solves with particles of mass** take two V-cycles on the uniform grid and solve level by level
   on blocks: otherwise a particle feels its own lagging potential and a pair spirals in
   (numerics section 27).
@@ -625,8 +627,9 @@ needs some eight times the blocks.
 - The thresholds are set by the resolution: density above 1.5 code (about 1 cm^-3; the Jeans floor
   holds denser gas off at 156 pc) and temperature below 0.1 code (1500 K: gas that has cooled; at
   10^4 K the whole initial disk qualified and made a starburst at once).
-- Supernovae go off where and when their stars form: no delay, no spread over a population's
-  lifetime.
+- Supernovae were released at birth at first; since 2026-11-28 they are delayed (G7.1's part,
+  test `sf-delay`): an even rate from 3 to 40 Myr after the star's birth, in the cell the star is
+  then in, its birth kept in the upper 24 bits of its flags word.
 - The halo is hot (10^6 K) and hydrostatic in the static potential, and falls on the center,
   heating the inner kiloparsec to a few 10^7 K; tenuous gas is capped at 5 x 10^7 K.
 - Not built: `sn-remnant` and `galaxy-ks` (the Kennicutt-Schmidt check; the production run's
@@ -901,6 +904,11 @@ files are sections 3 and 5, and the particle tests are section 7. What is the ga
 Star formation writes new particles through an atomic slot counter instead of the ledger,
 restoring mass conservation, and feedback is delayed by the particle's age. The particle's
 word of flags and id (3.1) carries its formation time. Stars are drawn colored by age.
+
+Built 2026-11-28 but for the drawing: the slot counter came with stage 3, and the delay (an even
+rate over 3 to 40 Myr, the birth in ticks of the window in the flags word's upper 24 bits, the
+energy summed per cell in fixed point and turned into heat by the second kick) is checked by
+`sf-delay`. Stars are not yet drawn by age.
 
 ### G7.2 Initial conditions
 

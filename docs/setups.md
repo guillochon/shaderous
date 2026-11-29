@@ -581,6 +581,8 @@ default, and what it does. A number out of its range is held to it when the file
 | `physics.stars.mass` | Star particle mass | a number, at least 0. Default `0.001` | The mass of each star particle (at most half the gas of the cell that makes it) |
 | `physics.stars.snEnergy` | Supernova energy per mass | a number, at least 0, or `null` | The supernovae’s energy per unit mass of stars formed, in code units. Empty: 1e51 erg per 100 solar masses (physical units needed); 0 is none |
 | `physics.stars.snHeat` | Supernova heating jump | a number, at least 0, or `null` | A cell the supernovae heat is raised by this in temperature (code units), with the probability that gives their energy. Empty: 10^7.5 K |
+| `physics.stars.snStart` | Supernovae begin | a number, at least 0, or `null` | The time after a star’s birth at which its supernovae begin; they go off at an even rate until the end below. Empty: 3 Myr (physical units needed), else 0 |
+| `physics.stars.snEnd` | Supernovae end | a number, at least 0, or `null` | The time after a star’s birth by which all its supernovae have gone off. 0: all at once, at its birth, in the cell it formed in. Empty: 40 Myr (physical units needed), else 0 |
 | `physics.stars.capacity` | Most star particles | a whole number, 1024 to 16777216. Default `1048576` | How many star particles the run can hold (16 bytes each per buffer, four buffers) |
 | `physics.jeansCells` | Cells per Jeans length | a whole number, 4 to 32. Default `4` | The Jeans floor raises the pressure so the Jeans length spans at least this many cells |
 | `physics.gravEnergyFlux` | Conserve energy | `true` or `false`. Default `true` | Flux-form gravitational work: conserves total energy |

@@ -4110,6 +4110,27 @@ need the particles' buffers bound.
 `ShaderousParticleFlags`), and a run restarted from one starts from them, bit for bit
 (`particles-restart`).
 
+### Throughput (gate C)
+
+`particles-throughput` (a benchmark, not in the GPU suite) times a step with self-gravity on the
+desktop GPU (an RTX 3080). The deposit's global atomics are kept: no block sort.
+
+| Run | Milliseconds a step |
+|---|---|
+| 256³ periodic, uniform gas, no particles | 37.4 |
+| the same with $`10^3`$, $`10^4`$, $`10^5`$, $`10^6`$, $`4\times10^6`$ particles of mass spread through the box | 45.4, 45.6, 48.3, 52.4, 74.1 |
+| the same with $`10^6`$, $`4\times10^6`$ in a Plummer sphere of radius 0.05 (13 cells) | 49.3, 61.4 |
+| `galaxy-gas` at 78 pc (512 finest, four levels, 5 GB), no particles | 62.3 |
+| the same with a stellar disk of $`4\times10^6`$ | 100.5 |
+
+About 8 ms appears with the first particle of mass, whatever the count: the second V-cycle a step that runs
+with particles of mass take (above, so that a particle's own potential keeps up with it). Beyond it a particle costs
+some 7 ns a step (drift, deposit, gather and kick). Packing the particles into a few thousand cells
+makes the step cheaper, not dearer: the atomics contend, but the particles' cells stay in cache.
+Four million particles add less than the gas's own step in each case (+37, +24 and +38 ms), so
+the block sort (3.6 of the plan) is not needed for throughput; it remains the way to per-block
+deposits with local timesteps.
+
 ### Results: a star-forming cloud and a spiral galaxy
 
 The two targets the particles were built for (plans/hybrid-particles.md section 9 and part 2).
@@ -4341,8 +4362,17 @@ particle set (flag `PF_STAR`), and they then move as light particles with mass, 
 and the gas's gravity, and are deposited like any other. Unlike sinks they take no more gas.
 The diagnostics' star rows count both kinds; with populations, Ṁ★ is the star formation rate.
 
-**Supernovae** release $`10^{51}`$ erg per $`100\,M_\odot`$ formed (`snEnergy`, per unit mass) in the
-cell where and when the star forms: there is no delay. Spread evenly at 156 pc the heat would
+**Supernovae** release $`10^{51}`$ erg per $`100\,M_\odot`$ formed (`snEnergy`, per unit mass), at an
+even rate from `snStart` to `snEnd` after the star's birth (3 to 40 Myr with physical units: a
+population's core-collapse supernovae, [Leitherer et al. 1999][Leitherer1999]), in the cell the star
+is then in. The star's birth is kept in its flags word, above the low 8 bits, in ticks of
+$`2^{-20}`$ of `snEnd` modulo $`2^{24}`$ (16 windows; the age is read as a signed difference, and a
+star past its window is flagged done, so it never wraps). Each step, before the second kick, a pass
+over the stars adds what each releases in the step, its mass times `snEnergy` times the part of the
+window the step covers, to its cell's word, in fixed point ($`2^{-20}`$ of a star's supernovae a
+unit, so the sum does not depend on the order the stars run in); the kick reads and resets the
+word and heats the cell by it. With `snEnd` 0 (the default without units) the energy goes into the
+cell the star forms in, at once. Spread evenly at 156 pc the heat would
 radiate before it does work, so it is stochastic ([Dalla Vecchia & Schaye 2012][DVS2012]): if the
 energy raises the cell's temperature by less than `snHeat` ($`10^{7.5}`$ K), the cell is raised by
 `snHeat` with the probability that makes the mean energy right (a second hash), and otherwise it
@@ -4362,6 +4392,7 @@ heats the inner kiloparsec to a few $`10^7`$ K.
 | Test | Measured |
 |---|---|
 | `sf-uniform`: 64³ periodic box, $`\rho = 1`$, $`G = 1`$, $`\epsilon_\mathrm{ff} = 0.1`$, stars of a tenth of a cell, $`t = 0.01`$ (one step) | star mass $`0.973`$ of $`\epsilon M t/t_\mathrm{ff}`$ in the interior (3873 stars, Poisson $`\pm1.6\%`$; the two layers beside the periodic seam, where the contracting flow collides, rightly make none); supernova energy gained $`1.009`$ of its expectation (10 per unit mass, less the energy the stars took with their gas) |
+| `sf-delay`: the same box, the supernovae spread from 0.002 to 0.006 after birth, 20 steps (CFL 0.1) to $`t = 0.008`$ | energy gained $`0.989`$ of the sum over the stars of their windows' covered part (3520 stars, births from their flags); by $`t = 0.0018`$, before any is old enough, $`9\times10^{-6}`$ of it |
 
 `galaxy-ism` at 156 pc (256 finest, three levels): the disk cools to a cold phase in its first
 tens of Myr and makes stars steadily, 873 populations ($`8.7\times10^6\,M_\odot`$) by 59 Myr, about
@@ -4369,10 +4400,16 @@ $`0.15\,M_\odot`$ yr⁻¹ (low for the Milky Way: at this resolution the Jeans f
 the densities where it would make more); gas and stars together keep the mass to $`10^{-3}`$. The
 step falls to about $`3.6\times10^{-4}`$ of the code unit (35 kyr), set by the supernova-heated gas
 (up to $`5\times10^7`$ K). At 78 pc (512 finest, four levels, 5 GB) the disk fills 3424 blocks.
+At 78 pc with the supernovae delayed (3 to 40 Myr) the disk makes 7543 populations by 29 Myr,
+about $`3\,M_\odot`$ yr⁻¹, a tenth more than with them released at birth (6837): a population's
+first 3 Myr go unchecked. The coldest gas is about 200 K, the hottest $`8\times10^7`$ K (briefly
+$`2\times10^8`$ K, a cell beside several older stars taking the jump more than once), and the
+29 Myr take 2184 steps against 1740.
 
 
 ## References
 
+[Leitherer1999]: https://doi.org/10.1086/313233
 [RB1995]: https://ui.adsabs.harvard.edu/abs/1995ApJ...440..634R
 [Stinson2006]: https://doi.org/10.1111/j.1365-2966.2006.11097.x
 [DVS2012]: https://doi.org/10.1111/j.1365-2966.2012.21704.x
@@ -4539,6 +4576,7 @@ step falls to about $`3.6\times10^{-4}`$ of the code unit (35 kyr), set by the s
 - Fickett, W., & Davis, W. C. (1979). Detonation. University of California Press.
 - Fickett, W., & Rivard, W. C. (1974). Test problems for hydrocodes. Los Alamos Scientific Laboratory report LA-5479.
 - Noh, W. F. (1987). Errors for calculations of strong shocks using an artificial viscosity and an artificial heat flux. Journal of Computational Physics 72, 78. [doi:10.1016/0021-9991(87)90074-X](https://doi.org/10.1016/0021-9991(87)90074-X)
+- Leitherer, C., et al. (1999). Starburst99: Synthesis Models for Galaxies with Active Star Formation. ApJS 123, 3. [doi:10.1086/313233](https://doi.org/10.1086/313233)
 - Liska, R., & Wendroff, B. (2003). Comparison of several difference schemes on 1D and 2D test problems for the Euler equations. SIAM Journal on Scientific Computing 25, 995. [doi:10.1137/S1064827502402120](https://doi.org/10.1137/S1064827502402120)
 - Roe, P. L. (1986). Characteristic-based schemes for the euler equations. Annual Review of Fluid Mechanics 18, 337. [doi:10.1146/annurev.fl.18.010186.002005](https://doi.org/10.1146/annurev.fl.18.010186.002005)
 - Rosen, A., & Bregman, J. N. (1995). Global Models of the Interstellar Medium in Disk Galaxies. ApJ 440, 634. [1995ApJ...440..634R](https://ui.adsabs.harvard.edu/abs/1995ApJ...440..634R)

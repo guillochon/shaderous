@@ -45,7 +45,8 @@ fn stars(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m = w[3];
   POS[idx] = vec4<f32>(w[0], w[1], w[2], m);
   VEL[idx] = vec4<f32>(vec3<f32>(w[4], w[5], w[6]) / max(m, 1e-30), bitcast<f32>(id));
-  ACC[idx] = vec4<f32>(0.0, 0.0, 0.0, bitcast<f32>(PF_STAR));
+  // (With delayed supernovae, the time it formed above the flags: particles/common.wgsl PF_TICK_SHIFT.)
+  ACC[idx] = vec4<f32>(0.0, 0.0, 0.0, bitcast<f32>(PF_STAR | (atomicLoad(&SB[o + 7u]) << PF_TICK_SHIFT)));
 }
 
 fn cand_f(k: u32, w: u32) -> f32 {
