@@ -1540,6 +1540,43 @@
      "description": "Elevation of the volume view’s camera when the setup opens, in radians",
      "minimum": -1.5,
      "maximum": 1.5
+    },
+    "colormap": {
+     "enum": [
+      "inferno",
+      "magma",
+      "plasma",
+      "viridis",
+      "cividis",
+      "turbo",
+      "cubehelix",
+      "hot",
+      "coolwarm",
+      "blue-red",
+      "spectral",
+      "twilight",
+      "jet",
+      "rainbow",
+      "bone",
+      "copper",
+      "rdbu",
+      "rdylbu",
+      "blues",
+      "ylgnbu",
+      "ylorrd",
+      "greens",
+      "puor",
+      "seismic",
+      "piyg",
+      "gray"
+     ],
+     "title": "Color ramp",
+     "description": "The color ramp the setup opens with"
+    },
+    "invert": {
+     "type": "boolean",
+     "title": "Invert the ramp",
+     "description": "The color ramp runs from its top to its bottom"
     }
    },
    "additionalProperties": false

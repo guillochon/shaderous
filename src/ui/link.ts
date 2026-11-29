@@ -56,6 +56,8 @@ export interface LinkState {
   /** the displayed range follows the data */
   auto: boolean;
   colormap: string;
+  /** the color ramp runs backwards */
+  invert?: boolean;
   opacity: OpacityPoint[];
   profiles?: LinkProfiles;
 }
@@ -76,6 +78,7 @@ export interface LinkOverrides {
   view: Partial<ViewState>;
   auto?: boolean;
   colormap?: string;
+  invert?: boolean;
   opacity?: OpacityPoint[];
   profiles?: LinkProfiles;
 }
@@ -134,6 +137,7 @@ export function linkKeys(): LinkKey[] {
     { key: 'p.<id>', group: 'settings', about: 'One of the preset’s own parameters, by its id' },
     ...VIEW_OPTIONS.map((o): LinkKey => ({ key: o.link, group: 'view', about: o.doc })),
     { key: 'cmap', group: 'view', about: 'Colormap' },
+    { key: 'cinv', group: 'view', about: 'Colormap run backwards (0 or 1)' },
     { key: 'tf', group: 'view', about: 'Volume view: the opacity curve, as x:a points separated by commas' },
     { key: 'prof', group: 'view', about: `Profile lines on show, at most ${MAX_PROFILES}: each x0,y0,x1,y1 (2D) or x0,y0,z0,x1,y1,z1 (3D) in fractions of the box, ; between lines` },
     { key: 'proff', group: 'view', about: 'The fields plotted along the profile lines, indices into the fields separated by commas, the first against the left axis (default: the one shown)' },
@@ -186,6 +190,7 @@ export function encodeLink(s: LinkState): URLSearchParams {
     q.set('hi', fmt(view.hi));
   }
   str('cmap', s.colormap, 'inferno');
+  str('cinv', flag(!!s.invert), '0');
   const pts = (p: OpacityPoint[]) => p.map((o) => `${+o.x.toFixed(3)}:${+o.a.toFixed(3)}`).join(',');
   str('tf', pts(s.opacity), pts(defaultOpacity()));
   const pr = s.profiles;
@@ -379,6 +384,8 @@ function decodeRenamed(q: URLSearchParams, report?: LinkReport): LinkOverrides {
     out.view.hi = hi;
   }
   out.colormap = pick('cmap', Object.keys(COLORMAPS));
+  if (q.get('cinv') === '1') out.invert = true;
+  else if (q.get('cinv') === '0') out.invert = false;
   const tf = q.get('tf');
   if (tf) {
     const pts = tf.split(',').map((s) => s.split(':').map(Number));

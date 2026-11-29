@@ -655,6 +655,8 @@ default, and what it does. A number out of its range is held to it when the file
 | `view.field` | Opening field | a whole number, 0 to 36. Default `0` | The quantity shown when the setup opens (the View panel’s Field, by its number) |
 | `view.log` | Logarithmic colors | `true` or `false`. Default `true` | The color scale the setup opens with |
 | `view.axis` | Slice normal | `2`, `1`, `0`. Default `2` | The axis the opening slice is perpendicular to (0 x, 1 y, 2 z) |
+| `view.colormap` | Color ramp | `inferno`, `magma`, `plasma`, `viridis`, `cividis`, `turbo`, `cubehelix`, `hot`, `coolwarm`, `blue-red`, `spectral`, `twilight`, `jet`, `rainbow`, `bone`, `copper`, `rdbu`, `rdylbu`, `blues`, `ylgnbu`, `ylorrd`, `greens`, `puor`, `seismic`, `piyg`, `gray`. Default `inferno` | The color ramp the setup opens with |
+| `view.invert` | Invert the ramp | `true` or `false`. Default `false` | The color ramp runs from its top to its bottom |
 | `view.pitch` | Camera elevation | a number, -1.5 to 1.5. Default `0.45` | Elevation of the volume view’s camera when the setup opens, in radians |
 <!-- /gen:setup-options -->
 

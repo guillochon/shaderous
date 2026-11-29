@@ -228,6 +228,7 @@ by `npm run gen`.
 | `mirror` | The view | An octant (or 2D quadrant) of a mirror-symmetric run: show the whole configuration, the computed part with its mirror images (on by default) |
 | `turn` | The view | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind) |
 | `cmap` | The view | Colormap |
+| `cinv` | The view | Colormap run backwards (0 or 1) |
 | `tf` | The view | Volume view: the opacity curve, as x:a points separated by commas |
 | `prof` | The view | Profile lines on show, at most 6: each x0,y0,x1,y1 (2D) or x0,y0,z0,x1,y1,z1 (3D) in fractions of the box, ; between lines |
 | `proff` | The view | The fields plotted along the profile lines, indices into the fields separated by commas, the first against the left axis (default: the one shown) |
@@ -770,6 +771,7 @@ carries each under the key in the second column:
 | `mirrorImages` | `mirror` | An octant (or 2D quadrant) of a mirror-symmetric run: show the whole configuration, the computed part with its mirror images (on by default) |
 | `turnWithFrame` | `turn` | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind) |
 | `colormap` | `cmap` | A name from `describe().colormaps` |
+| `invert` | `cinv` | Run the colormap backwards (true or false) |
 | `tf` | `tf` | Volume view: the opacity curve, as `x:a` points separated by commas (2 to 16 of them; x a fraction of the color range, a the opacity, each 0 to 1), as in a link. The default is `0:0,0.25:0.02,0.6:0.25,1:0.9` |
 | `autoRange` |  | Fit the color range to the data |
 <!-- /gen:view -->

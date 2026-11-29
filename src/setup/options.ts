@@ -15,6 +15,7 @@ import { FUNCTIONS } from './expr';
 import { FLOWS } from './parts/flow';
 import { FIELDS, GRAVITY_MODES, LIMITER_KINDS, RIEMANN_KINDS } from '../problems/types';
 import { VIEW_MODES } from '../render/view_options';
+import { COLORMAPS } from '../render/transfer';
 import { COMPOSITIONS } from '../units/composition';
 import { ANEOS_LABELS, ANEOS_MATERIALS } from '../eos/aneos';
 import { speciesNuclides } from '../species/mixture';
@@ -342,6 +343,8 @@ export const OPTIONS: Option[] = [
   { path: 'view.field', label: 'Opening field', tip: 'The quantity shown when the setup opens (the View panel’s Field, by its number)', page: 'run', control: num(0, FIELDS.length - 1, { integer: true, step: 1 }), apply: 'live', default: 0 },
   { path: 'view.log', label: 'Logarithmic colors', tip: 'The color scale the setup opens with', page: 'run', control: check, apply: 'live', default: true },
   { path: 'view.axis', label: 'Slice normal', tip: 'The axis the opening slice is perpendicular to (0 x, 1 y, 2 z)', page: 'run', control: pick([2, 'z'], [1, 'y'], [0, 'x']), apply: 'live', default: 2 },
+  { path: 'view.colormap', label: 'Color ramp', tip: 'The color ramp the setup opens with', page: 'run', control: pick(...Object.keys(COLORMAPS).map((c): [string, string] => [c, c])), apply: 'live', default: 'inferno' },
+  { path: 'view.invert', label: 'Invert the ramp', tip: 'The color ramp runs from its top to its bottom', page: 'run', control: check, apply: 'live', default: false },
   { path: 'view.pitch', label: 'Camera elevation', tip: 'Elevation of the volume view’s camera when the setup opens, in radians', page: 'run', control: num(-1.5, 1.5, { step: 0.05 }), apply: 'live', default: 0.45 },
 
   // ---- domain and grid ----

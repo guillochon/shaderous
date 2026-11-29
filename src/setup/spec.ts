@@ -283,6 +283,10 @@ export interface ViewSpec {
   mode?: ViewMode;
   axis?: number;
   pitch?: number;
+  /** the color ramp the setup opens with (a name from render/transfer COLORMAPS) */
+  colormap?: string;
+  /** the ramp run backwards */
+  invert?: boolean;
 }
 
 // ---- parts ----

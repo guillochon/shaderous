@@ -146,6 +146,22 @@ details[open] > summary .sum { display: none; }
 .cb-checks .check { font-size: 11px; height: 16px; color: #aab3c5; cursor: pointer; }
 .cb-checks input { width: 12px; height: 12px; margin-right: 4px; }
 .cb-checks .check.sub { padding-left: 14px; }
+/* The color map menu: a button with the ramp's preview, and a list that opens to the left over the stage. */
+.cmap-menu { position: relative; }
+.cmap-menu button { display: flex; align-items: center; gap: 4px; width: 100%; height: 20px; padding: 0 3px; font-size: 10.5px; text-align: left; background: rgba(29, 35, 48, 0.85); overflow: hidden; }
+.cmap-menu button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmap-menu .swatch { flex: none; display: inline-block; width: 60px; height: 6px; border-radius: 3px; }
+#cmap-btn .swatch { width: 14px; }
+.cmap-list {
+  position: absolute; right: 0; top: 22px; z-index: 5; width: 150px; max-height: 60vh; overflow-y: auto; padding: 3px;
+  display: flex; flex-direction: column; gap: 1px; background: rgba(21, 25, 34, 0.97); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+.cmap-list[hidden] { display: none; }
+.cmap-list .check { font-size: 11px; height: 18px; color: #aab3c5; cursor: pointer; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
+.cmap-list .check input { width: 12px; height: 12px; margin-right: 4px; }
+.cmap-list button { border-color: transparent; background: transparent; }
+.cmap-list button:hover { background: #223049; }
+.cmap-list button[aria-selected='true'] { border-color: var(--accent); }
 #colorbar select { width: 100%; height: 20px; padding: 0 2px; font-size: 10.5px; background: rgba(29, 35, 48, 0.85); }
 #colorbar :disabled, #colorbar .check:has(:disabled) { opacity: 0.4; }
 #colorbar .check[hidden], #row-nflines[hidden] { display: none; }
@@ -193,22 +209,24 @@ details[open] > summary .sum { display: none; }
  * A tool slider shows its name only. Pointed at (or while its value is typed in), it reaches out
  * to the left over the stage, wide enough for its value with a unit ("1.48e16 cm").
  */
-.tool-params .scrub input[type='range'], .tool-params .scrub span {
+#colorbar .scrub input[type='range'], #colorbar .scrub span, .tool-params .scrub input[type='range'], .tool-params .scrub span {
   left: auto; right: 0; width: 100%; transition: width 0.15s ease-out;
 }
-.tool-params .scrub input[type='range'] { position: absolute; top: 0; }
+#colorbar .scrub input[type='range'], .tool-params .scrub input[type='range'] { position: absolute; top: 0; }
+#colorbar .scrub:hover input[type='range'], #colorbar .scrub:hover span,
+#colorbar .scrub.editing input[type='range'], #colorbar .scrub.editing span,
 .tool-params .scrub:hover input[type='range'], .tool-params .scrub:hover span,
 .tool-params .scrub.editing input[type='range'], .tool-params .scrub.editing span { width: 204px; }
-.tool-params .scrub span { overflow: hidden; gap: 6px; }
-.tool-params .scrub output {
+#colorbar .scrub span, .tool-params .scrub span { overflow: hidden; gap: 6px; }
+#colorbar .scrub output, .tool-params .scrub output {
   max-width: 0; opacity: 0; overflow: hidden; pointer-events: auto; touch-action: none;
   transition: max-width 0.15s ease-out, opacity 0.15s ease-out;
 }
-.tool-params .scrub:hover output { max-width: 120px; opacity: 1; }
-.tool-params .scrub.editing output { visibility: hidden; }
+#colorbar .scrub:hover output, .tool-params .scrub:hover output { max-width: 120px; opacity: 1; }
+#colorbar .scrub.editing output, .tool-params .scrub.editing output { visibility: hidden; }
 /* Nothing to point with on a touch screen (and its rail clips what reaches out): show the value. */
 @media (hover: none) {
-  .tool-params .scrub output { max-width: none; opacity: 1; }
+  #colorbar .scrub output, .tool-params .scrub output { max-width: none; opacity: 1; }
 }
 /* Typing a value: a field over the right of the bar. */
 .scrub-edit {
@@ -591,7 +609,23 @@ body.validate .buttons-cell button + button { margin-left: 4px; }
   #rail.closed #rail-toggle { padding: 0 10px; }
   #colorbar canvas { height: 120px; }
   .cb-checks .check { font-size: 12px; min-height: 22px; }
-  #colorbar select { height: 26px; font-size: 12px; }
+  /* The color map menu: a button with the ramp's preview, and a list that opens to the left over the stage. */
+.cmap-menu { position: relative; }
+.cmap-menu button { display: flex; align-items: center; gap: 4px; width: 100%; height: 20px; padding: 0 3px; font-size: 10.5px; text-align: left; background: rgba(29, 35, 48, 0.85); overflow: hidden; }
+.cmap-menu button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmap-menu .swatch { flex: none; display: inline-block; width: 60px; height: 6px; border-radius: 3px; }
+#cmap-btn .swatch { width: 14px; }
+.cmap-list {
+  position: absolute; right: 0; top: 22px; z-index: 5; width: 150px; max-height: 60vh; overflow-y: auto; padding: 3px;
+  display: flex; flex-direction: column; gap: 1px; background: rgba(21, 25, 34, 0.97); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+.cmap-list[hidden] { display: none; }
+.cmap-list .check { font-size: 11px; height: 18px; color: #aab3c5; cursor: pointer; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
+.cmap-list .check input { width: 12px; height: 12px; margin-right: 4px; }
+.cmap-list button { border-color: transparent; background: transparent; }
+.cmap-list button:hover { background: #223049; }
+.cmap-list button[aria-selected='true'] { border-color: var(--accent); }
+#colorbar select { height: 26px; font-size: 12px; }
   #tools button { height: 34px; }
   .scrub, #tools #tool-rest, #tools #tool-fixed, #tools #tool-erase, #tools #tool-clear, #tools #tool-shapes button, #tools #tool-index button, #tools #tool-star-field button { height: 26px; }
   .scrub span { line-height: 26px; }

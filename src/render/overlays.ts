@@ -13,6 +13,8 @@ export interface OverlayOptions {
 
 export interface OverlayInfo {
   colormap: string;
+  /** The ramp runs top to bottom. */
+  invert?: boolean;
   /** The displayed range, in the displayed units. */
   lo: number;
   hi: number;
@@ -420,7 +422,7 @@ function paintColorbar(g: CanvasRenderingContext2D, bar: Rect, labels: 'left' | 
   const x1 = x0 + barW;
   const y1 = y0 + barH;
   for (let i = 0; i < barH; i++) {
-    const [r, gg, b] = sampleColormap(info.colormap, 1 - i / Math.max(barH - 1, 1));
+    const [r, gg, b] = sampleColormap(info.colormap, 1 - i / Math.max(barH - 1, 1), info.invert);
     g.fillStyle = `rgb(${r | 0},${gg | 0},${b | 0})`;
     g.fillRect(x0, y0 + i, barW, 1);
   }

@@ -44,7 +44,7 @@ import { backgroundCss, cameraFrame, defaultView, mirrorComputed, mirrorShown, R
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
 import type { MhdSpec, PointMass } from '../problems/types';
-import { bakeTransfer, COLORMAPS, defaultOpacity, OpacityEditor } from '../render/transfer';
+import { bakeTransfer, cmapGradient, COLORMAPS, defaultOpacity, OpacityEditor } from '../render/transfer';
 import { installApi, type RecordingStatus } from './api';
 import { PRESET_FILES, presetSpec } from '../presets/index';
 import { CUSTOM_ID, customSetup, customVersion, setCustomSetup } from '../presets/custom';
@@ -220,7 +220,7 @@ side.innerHTML = `
     <div id="timing"></div>
   </details>
 
-  <footer><a href="validate.html" title="Run the test problems and compare them with exact solutions">Validation suite</a> &middot; <a href="https://github.com/guillochon/shaderous" target="_blank" rel="noopener" title="The code of this simulator">Source on GitHub</a> &middot; <a href="https://hub.valency.io/works/W_e4sja6m3" target="_blank" rel="noopener" title="The paper that describes this simulator">Paper on Valency</a><br>drag to orbit (pan in a slice), wheel or pinch to zoom, double-click to reset a slice, space to play or pause<br>with an editing tool picked, drag edits the gas and right-drag moves the view, ↑ ↓ move its ball in depth (Shift: 10&times;, Home: back); Esc puts the tool away; each tool's key (shown on hover) picks it up or puts it away<br><span title="Build of the page you are looking at">build ${BUILD}</span></footer>
+  <footer><a href="validate.html" title="Run the test problems and compare them with exact solutions">Validation suite</a> &middot; <a href="https://github.com/guillochon/shaderous" target="_blank" rel="noopener" title="The code of this simulator">Source on GitHub</a> &middot; Paper: <a href="https://arxiv.org/abs/2611.31162" target="_blank" rel="noopener" title="The paper that describes this simulator, on arXiv">ArXiv</a> &middot; <a href="https://hub.valency.io/works/W_e4sja6m3" target="_blank" rel="noopener" title="The paper that describes this simulator, on Valency">Valency</a><br>drag to orbit (pan in a slice), wheel or pinch to zoom, double-click to reset a slice, space to play or pause<br>with an editing tool picked, drag edits the gas and right-drag moves the view, ↑ ↓ move its ball in depth (Shift: 10&times;, Home: back); Esc puts the tool away; each tool's key (shown on hover) picks it up or puts it away<br><span title="Build of the page you are looking at">build ${BUILD}</span></footer>
 `;
 
 // On a phone the rail lies over the simulation, so it can be put away (remembered in this
@@ -263,6 +263,17 @@ $('colorbar').innerHTML = `
   <input id="lo" class="cb-range" type="text" inputmode="decimal" spellcheck="false" title="Bottom of the displayed range" />
   <div class="cb-checks">
     <label class="check" title="The range follows the data"><input id="auto" type="checkbox" checked />Auto</label>
+  </div>
+  <select id="cmap" title="Color map" hidden>${Object.keys(COLORMAPS).map((c) => opt(c, c)).join('')}</select>
+  <div id="cmap-menu" class="cmap-menu">
+    <button id="cmap-btn" type="button" title="Color map" aria-haspopup="listbox" aria-expanded="false"><i class="swatch"></i><span id="cmap-name"></span></button>
+    <div id="cmap-list" class="cmap-list" role="listbox" hidden>
+      <label class="check" title="Run the color map backwards"><input id="cmap-invert" type="checkbox" />Invert</label>
+      ${Object.keys(COLORMAPS).map((c) => `<button type="button" role="option" data-cmap="${c}"><i class="swatch" style="background: ${cmapGradient(c)}"></i>${c}</button>`).join('')}
+    </div>
+  </div>
+  <label class="scrub" title="Opacity of the gas in the volume view"><input id="opacity" type="range" min="0" max="1" step="0.005" aria-label="Opacity" /><span>Opac<output id="opacity-out"></output></span></label>
+  <div class="cb-checks">
     <label class="check" title="Logarithmic color scale"><input id="log" type="checkbox" />Log</label>
     <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view"><input id="blocks" type="checkbox" checked />Blocks</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
@@ -271,8 +282,6 @@ $('colorbar').innerHTML = `
     <label class="check" title="Volume view: outline the box"><input id="box" type="checkbox" checked />Box</label>
     <label class="check" id="flines-check" title="Magnetic field lines: tubes in the volume view, lines in the plane in the slice view and in 2D (how many: View, Field lines)"><input id="flines" type="checkbox" />Field lines</label>
   </div>
-  <select id="cmap" title="Color map">${Object.keys(COLORMAPS).map((c) => opt(c, c)).join('')}</select>
-  <label class="scrub" title="Opacity of the gas in the volume view"><input id="opacity" type="range" min="0" max="1" step="0.005" aria-label="Opacity" /><span>Opac<output id="opacity-out"></output></span></label>
 `;
 
 /** The user's own setups in the problem menu: the custom one the page holds, and the library's. */
@@ -1206,7 +1215,7 @@ let sessionSettings = '';
 /** A replay is under way (ui/api.ts): the mesh re-meshes where the log says, not on its own checks. */
 let replaying = false;
 const settingsQuery = () =>
-  encodeLink({ cfg, view: viewDefaults(cfg.problem, cfg.ndim), auto: true, colormap: 'inferno', opacity: defaultOpacity(), setup: customLink?.text || undefined }).toString();
+  encodeLink({ cfg, view: viewDefaults(cfg.problem, cfg.ndim), auto: true, colormap: 'inferno', invert: false, opacity: defaultOpacity(), setup: customLink?.text || undefined }).toString();
 
 /** The steps taken and the time, as diagnostics() has them, once the work submitted so far is done. */
 function stampNow(s: Simulation): Promise<{ steps: number; t: number }> {
@@ -1313,8 +1322,21 @@ async function tellMass(target: Simulation) {
 
 const editor = new OpacityEditor($<HTMLCanvasElement>('tf'), pushTransfer, true);
 
+/** The color map menu: its button, its list's marks and the previews, as the editor holds the ramp. */
+function syncCmap() {
+  $<HTMLSelectElement>('cmap').value = editor.colormap;
+  $<HTMLInputElement>('cmap-invert').checked = editor.invert;
+  $('cmap-name').textContent = editor.colormap;
+  ($('cmap-btn').firstElementChild as HTMLElement).style.background = cmapGradient(editor.colormap, editor.invert);
+  for (const b of $('cmap-list').querySelectorAll<HTMLElement>('button[data-cmap]')) {
+    const c = b.dataset.cmap!;
+    (b.firstElementChild as HTMLElement).style.background = cmapGradient(c, editor.invert);
+    b.setAttribute('aria-selected', String(c === editor.colormap));
+  }
+}
+
 function pushTransfer() {
-  renderer?.setTransfer(bakeTransfer(editor.colormap, editor.points));
+  renderer?.setTransfer(bakeTransfer(editor.colormap, editor.points, editor.invert));
 }
 
 /**
@@ -1559,7 +1581,7 @@ function syncControls() {
   $<HTMLInputElement>('opacity').disabled = solid;
   syncOpacity();
   editor.setEditable(!solid);
-  $<HTMLSelectElement>('cmap').value = editor.colormap;
+  syncCmap();
   $('run').textContent = driving ? 'Running' : running ? 'Pause' : 'Run';
   // A checkpoint open for viewing does not step; a run a script drives (window.shaderous.run) is
   // the script's to stop.
@@ -1865,6 +1887,8 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       if (ndim === 3 && !link) view.mode = problem.view?.mode ?? 'volume';
     } else {
       const dv = viewDefaults(problem, ndim);
+      // A setup that names a color ramp opens with it (the user's choice stands where it does not).
+      if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
       Object.assign(view, { field: dv.field, log: dv.log, mode: problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: 0, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
     }
     if (params && !(keepPhysics && cfg && cfg.problem.id === problem.id)) {
@@ -1904,8 +1928,8 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       }
       Object.assign(view, link.view);
       if (link.auto === false) $<HTMLInputElement>('auto').checked = false;
-      if (link.colormap || link.opacity) {
-        editor.set(link.opacity ?? editor.points, link.colormap ?? editor.colormap);
+      if (link.colormap || link.opacity || link.invert !== undefined) {
+        editor.set(link.opacity ?? editor.points, link.colormap ?? editor.colormap, link.invert ?? editor.invert);
         pushTransfer();
       }
       // Profile lines the link carries: on show once the run is built.
@@ -2405,7 +2429,7 @@ async function importSnapshot(snap: Snapshot, opts: ImportOptions = {}): Promise
 
 /** The current settings as a query string (see ui/link.ts). */
 function linkQuery(): string {
-  return encodeLink({ cfg, view, auto: $<HTMLInputElement>('auto').checked, colormap: editor.colormap, opacity: editor.points, setup: customLink?.text || undefined, profiles: linkProfiles() }).toString();
+  return encodeLink({ cfg, view, auto: $<HTMLInputElement>('auto').checked, colormap: editor.colormap, invert: editor.invert, opacity: editor.points, setup: customLink?.text || undefined, profiles: linkProfiles() }).toString();
 }
 
 // The address bar follows the settings, so the page can be shared or reloaded as it stands.
@@ -3124,7 +3148,40 @@ function bind() {
     editor.colormap = el.value;
     editor.draw();
     pushTransfer();
+    syncCmap();
   });
+  {
+    const list = $('cmap-list');
+    const btn = $('cmap-btn');
+    const shut = () => {
+      list.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    };
+    btn.addEventListener('click', () => {
+      list.hidden = !list.hidden;
+      btn.setAttribute('aria-expanded', String(!list.hidden));
+    });
+    list.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-cmap]');
+      if (!b) return;
+      const menu = $<HTMLSelectElement>('cmap');
+      menu.value = b.dataset.cmap!;
+      menu.dispatchEvent(new Event('change'));
+      shut();
+    });
+    $('cmap-invert').addEventListener('change', (e) => {
+      editor.invert = (e.target as HTMLInputElement).checked;
+      editor.draw();
+      pushTransfer();
+      syncCmap();
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!list.hidden && !$('cmap-menu').contains(e.target as Node)) shut();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !list.hidden) shut();
+    });
+  }
   const manual = () => {
     $<HTMLInputElement>('auto').checked = false;
     const k = units().scale(viewMeasure());
@@ -7349,6 +7406,10 @@ const api = installApi(
       editor.set(editor.points, name);
       pushTransfer();
     },
+    setInvert(on) {
+      editor.set(editor.points, editor.colormap, on);
+      pushTransfer();
+    },
     opacityCurve: () => editor.points.map((p) => ({ ...p })),
     setOpacityCurve(points) {
       editor.set(points, editor.colormap);
@@ -7380,6 +7441,7 @@ const api = installApi(
       const { right, up } = cameraFrame(view, 1);
       return {
         colormap: editor.colormap,
+        invert: editor.invert,
         lo: view.lo * k,
         hi: view.hi * k,
         log: view.log && !LINEAR_FIELDS.has(view.field),

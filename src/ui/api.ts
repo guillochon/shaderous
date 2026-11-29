@@ -115,6 +115,7 @@ export interface AppHooks {
   /** the state of the gas as a snapshot, which athdf() writes to a file */
   snapshot(): Promise<{ snap: Snapshot; stem: string }>;
   setColormap(name: string): void;
+  setInvert(on: boolean): void;
   /** The volume view's opacity curve (render/transfer.ts), and setting it. */
   opacityCurve(): { x: number; a: number }[];
   setOpacityCurve(points: { x: number; a: number }[]): void;
@@ -953,8 +954,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
 
   const VIEW_KEYS: string[] = VIEW_OPTIONS.map((o) => o.key);
 
-  function setView(changes: Partial<ViewState> & { colormap?: string; autoRange?: boolean; tf?: string }) {
-    const { colormap, autoRange, tf, ...v } = changes;
+  function setView(changes: Partial<ViewState> & { colormap?: string; invert?: boolean; autoRange?: boolean; tf?: string }) {
+    const { colormap, invert, autoRange, tf, ...v } = changes;
     for (const k of Object.keys(v)) if (!VIEW_KEYS.includes(k)) throw new Error(`unknown view setting "${k}": use one of ${[...VIEW_KEYS, ...VIEW_EXTRAS.map((o) => o.key)].join(', ')}`);
     if (v.field !== undefined && !(v.field >= 0 && v.field < FIELDS.length)) throw new Error(`field is an index into FIELDS, 0 to ${FIELDS.length - 1}`);
     if (v.mode !== undefined && !VIEW_MODES.includes(v.mode)) throw new Error(`mode is one of ${VIEW_MODES.join(', ')}`);
@@ -962,6 +963,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       if (!(colormap in COLORMAPS)) throw new Error(`unknown colormap "${colormap}": use one of ${Object.keys(COLORMAPS).join(', ')}`);
       app.setColormap(colormap);
     }
+    if (invert !== undefined) app.setInvert(!!invert);
     if (tf !== undefined) {
       const pts = String(tf).split(',').map((s) => s.split(':').map(Number));
       if (!(pts.length >= 2 && pts.length <= 16 && pts.every((p) => p.length === 2 && p.every((x) => x >= 0 && x <= 1)))) {
@@ -975,7 +977,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     app.sync();
     // The colormap in force, as the panel's menu holds it (synced above), so that a caller can put it back.
     const menu = document.getElementById('cmap') as HTMLSelectElement | null;
-    return { ...app.view, colormap: menu?.value || colormap, tf: app.opacityCurve().map((p) => `${+p.x.toFixed(4)}:${+p.a.toFixed(4)}`).join(',') };
+    return { ...app.view, colormap: menu?.value || colormap, invert: (document.getElementById('cmap-invert') as HTMLInputElement | null)?.checked ?? invert, tf: app.opacityCurve().map((p) => `${+p.x.toFixed(4)}:${+p.a.toFixed(4)}`).join(',') };
   }
 
   /** The panel's controls that are showing, with what each holds. */
@@ -1603,7 +1605,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
 
     /** Change what the view shows (ViewState keys, plus colormap and autoRange). The run is untouched. */
     // (A view that holds one field bakes the field shown first, if it changed: app.settleView.)
-    view: (changes: Partial<ViewState> & { colormap?: string; autoRange?: boolean; tf?: string } = {}) =>
+    view: (changes: Partial<ViewState> & { colormap?: string; invert?: boolean; autoRange?: boolean; tf?: string } = {}) =>
       serial(async () => {
         const r = setView(changes);
         await app.settleView();

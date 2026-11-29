@@ -78,6 +78,7 @@ export const VIEW_OPTIONS = [
 /** What `shaderous.view()` takes besides: settings that are not part of the view's own state. */
 export const VIEW_EXTRAS = [
   { key: 'colormap', link: 'cmap', doc: 'A name from `describe().colormaps`' },
+  { key: 'invert', link: 'cinv', doc: 'Run the colormap backwards (true or false)' },
   { key: 'tf', link: 'tf', doc: 'Volume view: the opacity curve, as `x:a` points separated by commas (2 to 16 of them; x a fraction of the color range, a the opacity, each 0 to 1), as in a link. The default is `0:0,0.25:0.02,0.6:0.25,1:0.9`' },
   { key: 'autoRange', link: '', doc: 'Fit the color range to the data' },
 ] as const;
