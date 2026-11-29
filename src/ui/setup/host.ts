@@ -7,6 +7,9 @@ export interface PresetEntry {
   id: string;
   /** the name in the list (a variant's: "Sod shock tube: Along x") */
   label: string;
+  /** the setup it is a variant of, and the variant's own name, where the setup has several */
+  family?: string;
+  variant?: string;
 }
 
 export interface SetupHost {

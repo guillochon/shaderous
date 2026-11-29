@@ -2831,7 +2831,7 @@ const setupHost: SetupHost = {
   presets: () =>
     MENU.map((g) => ({
       group: g.group,
-      entries: g.families.flatMap((f) => f.variants.map((v) => ({ id: v.problem.id, label: f.variants.length > 1 ? `${f.label}: ${v.label}` : f.label }))),
+      entries: g.families.flatMap((f) => f.variants.map((v) => (f.variants.length > 1 ? { id: v.problem.id, label: `${f.label}: ${v.label}`, family: f.label, variant: v.label } : { id: v.problem.id, label: f.label }))),
     })),
   presetSpec: (id) => presetSpec(id)!,
   // A downloaded preset is whole: a variant's file with its parent's content in it.

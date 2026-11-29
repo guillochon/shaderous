@@ -115,6 +115,26 @@
 @keyframes sf-flash { from { box-shadow: 0 0 0 2px var(--accent); } to { box-shadow: 0 0 0 2px transparent; } }
 .sf-flash { animation: sf-flash 1.2s ease-out; }
 
+/* the searches: presets (left) and settings (middle) */
+.sd input.sd-search { width: 100%; height: 26px; padding: 0 8px; flex: none; }
+/* The settings' search stays at the top of its column as the page under it scrolls. */
+.sd-mid > .sd-search { position: sticky; top: 0; z-index: 2; box-shadow: 0 -10px 0 var(--panel), 0 5px 0 var(--panel); }
+.sd-hits { display: flex; flex-direction: column; gap: 2px; }
+.sd-hits .sd-entry b, .sd-results .sf-head b { color: var(--accent); font-weight: 600; }
+.sd-hits .sd-row.active .sd-entry { background: #1d2330; }
+.sd-entry.sd-var { padding-left: 18px; }
+.sd-entry.sd-dim { color: var(--dim); }
+.sd-mid.sd-searching > .sd-strip, .sd-mid.sd-searching > .sd-tabs, .sd-mid.sd-searching > .sd-pages { display: none; }
+.sd-results { display: flex; flex-direction: column; gap: 8px; }
+.sd-hit-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; align-items: start; }
+.sd-hit { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px 8px; background: rgba(13, 15, 20, 0.35); min-width: 0; }
+.sd-hit:has(.sf-group, .sf-faces, .sf-fractions, textarea) { grid-column: 1 / -1; }
+.sd-hit-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sd-crumbs { flex: 1; min-width: 0; font-size: 10.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-jump { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; padding: 0; color: var(--dim); background: transparent; border-color: transparent; }
+.sd-jump:hover { color: var(--accent); border-color: var(--line); }
+.sd-hit > .sd-fields { grid-template-columns: minmax(0, 1fr); }
+
 /* the Objects page: a card per part */
 .sd-parts { display: flex; flex-direction: column; gap: 6px; }
 .sd-part { border: 1px solid var(--line); border-radius: 4px; background: rgba(13, 15, 20, 0.35); }

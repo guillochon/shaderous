@@ -102,7 +102,7 @@ export function fuzzyMatch(query: string, text: string): Match | null {
  * `penalty` is taken off a word's score for each text, and `whole` lets a text match only on
  * runs of a word (no initials, no typos).
  */
-function matchParts(query: string, parts: string[], penalty: number[] = [], whole: boolean[] = []) {
+export function matchParts(query: string, parts: string[], penalty: number[] = [], whole: boolean[] = []) {
   const toks = tokens(query);
   const lows = parts.map((t) => t.toLowerCase());
   const hits: number[][] = parts.map(() => []);
@@ -203,8 +203,8 @@ export function bestRow(rows: Row[], query: string): number {
   return best;
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const marked = (label: string, hits: number[]) => {
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+export const marked = (label: string, hits: number[]) => {
   const on = new Set(hits);
   let out = '';
   let open = false;

@@ -27,6 +27,8 @@ import { h, installFactorSteps, renderOptions, type Form, type FormChoice, type 
 import type { SetupHost } from './host';
 import { getSetup, listSetups, removeSetup, renameSetup, saveSetup } from './library';
 import { createPreview, type Preview } from './preview';
+import { searchSettings } from './settings_search';
+import { bestRow, marked, searchRows, type Row, type SetupEntry } from '../setup_search';
 
 const PAGES: { page: Page; label: string; tip: string }[] = [
   { page: 'domain', label: 'Domain and grid', tip: 'Dimensions, resolution, the size of the box and its physical units' },
@@ -176,13 +178,15 @@ function build() {
   }
 
   // ---- left: presets, library, files ----
+  const presetSearch = h('input', { type: 'search', class: 'sd-search', placeholder: 'Search setups and variants', 'aria-label': 'Search the presets', spellcheck: 'false', autocomplete: 'off' });
+  const presetHits = h('div', { class: 'sd-hits', role: 'listbox', 'aria-label': 'Presets that match', hidden: true });
   const presetsEl = h('div', { class: 'sd-presets' });
   const libraryEl = h('div', { class: 'sd-library' });
   const fileInput = h('input', { type: 'file', multiple: true, accept: `.json,application/json,${MESH_ACCEPT}`, hidden: true, 'aria-label': 'Open a setup file, or add mesh files' });
   const newBtn = h('button', { type: 'button', text: 'New', title: 'An empty setup on the grid of the run: a box of still gas, to build on' });
   const openBtn = h('button', { type: 'button', text: 'Open file…', title: 'Open a .shaderous.json file, or add mesh files (STL, OBJ, PLY, glTF, GLB; an airfoil .dat or an SVG outline for 2D) as obstacles. Or drop them on this dialog' });
   left.append(
-    h('h3', { text: 'Presets' }), presetsEl,
+    h('h3', { text: 'Presets' }), presetSearch, presetHits, presetsEl,
     h('a', { class: 'sd-all', href: PRESETS_URL, target: '_blank', rel: 'noopener', text: 'All preset files on GitHub', title: 'The folder of preset files in the repository, to download them all' }),
     h('h3', { text: 'Your library' }), libraryEl,
     h('p', { class: 'sd-hint', text: 'The library lives in this browser. Files are the durable copy.' }),
@@ -193,29 +197,112 @@ function build() {
    * The presets in their groups, each group folded but the one that holds the preset that
    * runs (`current`), which is marked: the list is long, and one group is what is looked for.
    */
+  let presetGroups: ReturnType<SetupHost['presets']> = [];
+  let presetCurrent: string | undefined;
   function drawPresets(current?: string) {
-    const groups = safe(() => host.presets(), []);
-    presetsEl.replaceChildren(...groups.map((g) =>
+    presetGroups = safe(() => host.presets(), []);
+    presetCurrent = current;
+    presetsEl.replaceChildren(...presetGroups.map((g) =>
       h('details', { class: 'sd-group', open: g.entries.some((p) => p.id === current) }, h('summary', { text: g.group, title: `${g.entries.length} presets` }), h('div', { class: 'sd-group-body' }, ...g.entries.map((p) => {
         const load = named(h('button', { type: 'button', class: p.id === current ? 'sd-entry sd-current' : 'sd-entry', text: p.label, 'aria-current': p.id === current ? 'true' : undefined }), p.label, 'Load this preset into the editor (the run is untouched until Apply)');
-        load.addEventListener('click', () => {
-          const spec = safe(() => host.presetSpec(p.id), null);
-          if (!spec) return status(`The preset "${p.label}" could not be loaded`, true);
-          setDraft(spec, { kind: 'preset', label: p.id, spec }, []);
-          showCol('mid');
-        });
-        const dl = h('button', { type: 'button', class: 'sd-dl', text: '↓', title: `Download ${p.id}.shaderous.json, as it is in the repository`, 'aria-label': `Download the preset ${p.label}` });
-        dl.addEventListener('click', () => {
-          try {
-            download(host.presetFile(p.id), `${p.id}.shaderous.json`);
-          } catch (e) {
-            status(`Could not download: ${message(e)}`, true);
-          }
-        });
-        return h('div', { class: 'sd-row' }, load, dl);
+        load.addEventListener('click', () => loadPreset(p.id, p.label));
+        return h('div', { class: 'sd-row' }, load, presetDownload(p.id, p.label));
       }))),
     ));
+    drawPresetHits();
   }
+
+  function loadPreset(id: string, label: string) {
+    const spec = safe(() => host.presetSpec(id), null);
+    if (!spec) return status(`The preset "${label}" could not be loaded`, true);
+    setDraft(spec, { kind: 'preset', label: id, spec }, []);
+    showCol('mid');
+  }
+
+  function presetDownload(id: string, label: string) {
+    const dl = h('button', { type: 'button', class: 'sd-dl', text: '↓', title: `Download ${id}.shaderous.json, as it is in the repository`, 'aria-label': `Download the preset ${label}` });
+    dl.addEventListener('click', () => {
+      try {
+        download(host.presetFile(id), `${id}.shaderous.json`);
+      } catch (e) {
+        status(`Could not download: ${message(e)}`, true);
+      }
+    });
+    return dl;
+  }
+
+  // The search over the presets, as the one beside the page's preset menu (ui/setup_search.ts):
+  // a setup with its variants under it. Typing puts what matches in place of the folded groups.
+  let presetRows: Row[] = [];
+  let presetActive = -1;
+  /** The presets as the page's menu has them: a setup, its variants under it. */
+  function presetEntries(): SetupEntry[] {
+    const out: SetupEntry[] = [];
+    for (const g of presetGroups) {
+      for (const p of g.entries) {
+        const last = out[out.length - 1];
+        const v = { id: p.id, label: p.variant ?? p.label };
+        if (p.family && last && last.group === g.group && last.label === p.family) last.variants.push(v);
+        else out.push({ value: p.id, label: p.family ?? p.label, group: g.group, variants: p.family ? [v] : [] });
+      }
+    }
+    return out;
+  }
+  const presetId = (r: Row) => r.variant ?? r.value;
+  function setPresetActive(i: number) {
+    presetHits.querySelector('.active')?.classList.remove('active');
+    presetActive = i;
+    const row = presetHits.querySelector<HTMLElement>(`[data-i="${i}"]`);
+    row?.classList.add('active');
+    row?.scrollIntoView({ block: 'nearest' });
+  }
+  function drawPresetHits() {
+    const q = presetSearch.value;
+    const on = !!q.trim();
+    presetsEl.hidden = on;
+    presetHits.hidden = !on;
+    presetRows = [];
+    presetActive = -1;
+    if (!on) return presetHits.replaceChildren();
+    const entries = presetEntries();
+    presetRows = searchRows(entries, q);
+    if (!presetRows.length) return presetHits.replaceChildren(h('p', { class: 'sd-hint', text: 'No preset matches' }));
+    presetHits.replaceChildren(...presetRows.map((r, i) => {
+      const id = presetId(r);
+      const setup = entries.find((e) => e.value === r.value);
+      const full = r.variant && setup ? `${setup.label}: ${r.label}` : r.label;
+      const load = named(h('button', { type: 'button', role: 'option', class: `sd-entry${r.variant ? ' sd-var' : ''}${r.dim ? ' sd-dim' : ''}${id === presetCurrent ? ' sd-current' : ''}` }), full, 'Load this preset into the editor (the run is untouched until Apply)');
+      load.innerHTML = marked(r.label, r.hits);
+      load.addEventListener('click', () => loadPreset(id, full));
+      return h('div', { class: 'sd-row', 'data-i': i }, load, presetDownload(id, full));
+    }));
+    setPresetActive(bestRow(presetRows, q));
+    presetHits.scrollTop = 0;
+  }
+  presetSearch.addEventListener('input', drawPresetHits);
+  presetSearch.addEventListener('keydown', (e) => {
+    const on = !!presetSearch.value.trim();
+    const step = (d: number) => {
+      const n = presetRows.length;
+      if (!n) return;
+      let i = presetActive < 0 ? (d > 0 ? -1 : 0) : presetActive;
+      do i = (i + d + n) % n;
+      while (presetRows[i].dim && i !== presetActive);
+      setPresetActive(i);
+    };
+    if (e.key === 'ArrowDown' && on) step(1);
+    else if (e.key === 'ArrowUp' && on) step(-1);
+    else if (e.key === 'Enter' && on && presetRows[presetActive]) {
+      const r = presetRows[presetActive];
+      loadPreset(presetId(r), r.label);
+    } else if (e.key === 'Escape' && presetSearch.value) {
+      // Esc empties the box first; the dialog closes on the next one.
+      presetSearch.value = '';
+      drawPresetHits();
+      e.stopPropagation();
+    } else return;
+    e.preventDefault();
+  });
 
   function drawLibrary() {
     const names = listSetups();
@@ -389,7 +476,98 @@ function build() {
     tabs.get(next)!.focus();
     e.preventDefault();
   });
-  mid.append(notesEl, stripEl, tabsEl, pagesEl);
+  // The search over the settings: typing puts what matches in place of the pages, each field
+  // editable there, with a link to it on its own page.
+  const settingsSearch = h('input', { type: 'search', class: 'sd-search', placeholder: 'Search settings', 'aria-label': 'Search the settings', spellcheck: 'false', autocomplete: 'off' });
+  const resultsEl = h('div', { class: 'sd-results', role: 'region', 'aria-label': 'Settings that match', hidden: true });
+  mid.append(notesEl, settingsSearch, stripEl, tabsEl, pagesEl, resultsEl);
+  let hitForms: { form: Form; row: HTMLElement; box: HTMLElement; path: string; hint?: HTMLElement }[] = [];
+  let hitCount: HTMLElement | null = null;
+  let searchKey = '';
+  const pageLabel = (p: Page) => PAGES.find((k) => k.page === p)?.label ?? p;
+
+  /** A field's label with the letters the query matched in bold. */
+  function markLabel(box: HTMLElement, label: string, hits: number[]) {
+    const head = box.querySelector('.sf-head');
+    if (!hits.length || !head) return;
+    const walk = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (n.textContent !== label) continue;
+      const span = h('span');
+      span.innerHTML = marked(label, hits);
+      n.parentNode!.replaceChild(span, n);
+      return;
+    }
+  }
+
+  /** The hits in step with the document; those whose field it does not show (a `show` that fails) hidden, the rest counted. */
+  function syncHits() {
+    let n = 0;
+    for (const f of hitForms) {
+      f.form.update();
+      const field = f.box.firstElementChild as HTMLElement | null;
+      f.row.hidden = !field || field.hidden;
+      if (!f.row.hidden) n++;
+      // The note under a group that is off goes once it is on.
+      if (f.hint) f.hint.hidden = getPath(draft, f.path) != null;
+    }
+    if (hitCount) hitCount.textContent = n ? `${n} setting${n === 1 ? '' : 's'} match` : 'No setting matches';
+  }
+
+  function runSearch() {
+    const q = settingsSearch.value;
+    const on = !!q.trim();
+    mid.classList.toggle('sd-searching', on);
+    resultsEl.hidden = !on;
+    hitForms = [];
+    hitCount = null;
+    searchKey = partsKey + zonesKey;
+    if (!on) return resultsEl.replaceChildren();
+    const rows = searchSettings(draft, q, pageLabel).map((hit) => {
+      const ctx = hit.zone !== undefined ? zoneContext() : context(hit.part);
+      const box = h('div', { class: 'sd-fields' });
+      const form = renderOptions(box, [hit.option], hit.prefix, ctx, hit.siblings);
+      markLabel(box, hit.option.label, hit.hits);
+      const where = hit.crumbs.join(' › ');
+      const jump = h('button', { type: 'button', class: 'sd-jump', title: `Show it on its page: ${where}`, 'aria-label': `Show ${hit.option.label} on its page` });
+      jump.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2L7 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      jump.addEventListener('click', () => {
+        clearSearch();
+        goTo(hit.path);
+      });
+      const hint = hit.inside ? h('p', { class: 'sd-hint', text: `“${hit.inside}” is in this group: switch it on to set it` }) : undefined;
+      const row = h('div', { class: 'sd-hit', 'data-path': hit.path },
+        h('div', { class: 'sd-hit-head' }, h('span', { class: 'sd-crumbs', text: where, title: where }), jump),
+        box,
+        ...(hint ? [hint] : []));
+      hitForms.push({ form, row, box, path: hit.path, hint });
+      return row;
+    });
+    hitCount = h('p', { class: 'sd-hint sd-count', role: 'status' });
+    resultsEl.replaceChildren(hitCount, h('div', { class: 'sd-hit-list' }, ...rows));
+    syncHits();
+    mid.scrollTop = 0;
+  }
+
+  function clearSearch() {
+    if (!settingsSearch.value) return;
+    settingsSearch.value = '';
+    runSearch();
+  }
+
+  settingsSearch.addEventListener('input', runSearch);
+  settingsSearch.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === 'ArrowDown') && settingsSearch.value.trim()) {
+      // Into the first field that matched.
+      const first = hitForms.find((f) => !f.row.hidden);
+      first?.box.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')?.focus();
+    } else if (e.key === 'Escape' && settingsSearch.value) {
+      // Esc empties the box first; the dialog closes on the next one.
+      clearSearch();
+      e.stopPropagation();
+    } else return;
+    e.preventDefault();
+  });
 
   function showPage(p: Page) {
     page = p;
@@ -949,6 +1127,11 @@ function build() {
     unitsNow = safe(() => (host.physical() ? host.units(draft) : undefined), undefined);
     for (const f of forms) f.form.update();
     for (const f of strip) f.update();
+    // The hits are made again when the parts or zones change under them, else kept in step.
+    if (settingsSearch.value.trim()) {
+      if (partsKey + zonesKey !== searchKey) runSearch();
+      else syncHits();
+    }
     updateAddMenu();
     if (draw) preview.update(draft);
 
@@ -1068,6 +1251,10 @@ function build() {
     el,
     open(to: SetupHost, opts: { file?: SetupSpec; notes?: string[] } = {}) {
       host = to;
+      // Each time it opens, the searches start empty.
+      presetSearch.value = '';
+      settingsSearch.value = '';
+      runSearch();
       // Each time it opens: only the group of the preset that runs is unfolded.
       drawPresets(safe(() => host.running().id, undefined));
       drawLibrary();
