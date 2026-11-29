@@ -2,16 +2,21 @@
 # A CPU-only burning script (a table build, a reference-network check) on one Unity CPU node, in
 # the training image, from the checkout in the work folder (see rounds.sbatch). The scripts pool
 # their burns over the CPUs Slurm gives the job (gen_data.workers reads the affinity mask), so
-# 64 cores here run 64 reference burns at once against about 14 locally.
+# 40 cores here run 38 reference burns at once against about 14 locally.
+#
+# It runs on the group's GPU partition, which takes a job only with a GPU (left idle): there
+# 40 cores start at once, while the shared cpu partition queued 64 cores for days and
+# cpu-preempt for hours (2026-11-29). --partition=cpu-preempt --gres= runs it there instead.
 #
 #   sbatch --export=ALL,SCRIPT=qse_table.py tools/burn/unity/cpu.sbatch [script args...]
-#   sbatch --cpus-per-task=128 --export=ALL,SCRIPT=... tools/burn/unity/cpu.sbatch
+#   sbatch --cpus-per-task=64 --export=ALL,SCRIPT=... tools/burn/unity/cpu.sbatch
 #
 # The log is burn-cpu-<job>.log in the work folder; outputs land in tools/burn as locally.
 #SBATCH --job-name=burn-cpu
-#SBATCH --partition=cpu
-#SBATCH --cpus-per-task=64
-#SBATCH --mem=96G
+#SBATCH --partition=umd-cscdr-gpu
+#SBATCH --gres=gpu:a100:1
+#SBATCH --cpus-per-task=40
+#SBATCH --mem=64G
 #SBATCH --time=6:00:00
 #SBATCH --output=burn-cpu-%j.log
 
