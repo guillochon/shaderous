@@ -4,10 +4,11 @@
 // - A cell claimed by a sink (particles/sink_claim.wgsl) gives it the gas above the threshold
 //   density, with that gas's momentum and its share of the energy, if the gas is bound to the
 //   sink: its kinetic energy relative to the sink below the sink's pull at that distance (the
-//   simplest of the tests of Federrath et al. 2010; from memory, to check before quoting).
+//   simplest form of the bound test of Federrath et al. 2010, ApJ 713, 269).
 // - A cell claimed by none, at the finest level, above the threshold, at a minimum of the
 //   potential among its face neighbors, and with converging flow makes a new sink: a particle at
-//   its center, moving with its gas, which takes the gas above the threshold. Two cells that
+//   its center, moving with its gas, which takes the gas above the threshold (Federrath et al.'s
+//   creation checks less their Jeans and bound tests). Two cells that
 //   pass in one step make two sinks; no merging (plans/hybrid-particles.md non-goals).
 //
 // What a sink takes is summed in fixed point (sink_give) and handed to its particle after the pass

@@ -1890,7 +1890,7 @@ $`(v_r, v_\theta, v_\phi)`$.
 **Turbulence driving** (`hydro/drive.ts`, `hydro/drive.wgsl`, `hydro/drive_ou.wgsl`; the
 driven-turbulence presets). A random acceleration stirs the gas at the largest scales: the
 Ornstein-Uhlenbeck forcing of [Eswaran & Pope (1988)][EP88], with the solenoidal and
-compressive projection of [Federrath et al. (2010)][Federrath2010]. The idea and the presets
+compressive projection of [Federrath et al. (2010)][Federrath2010b]. The idea and the presets
 follow the WebGPU reduced-MHD page of [Mallet & Abraham (2026)][Mallet2026]. The modes are the
 wavevectors $`\mathbf{k} = 2\pi\mathbf{n}/L`$ with integer $`\mathbf{n}`$ in a band
 $`k_\text{min} \le |\mathbf{n}| \le k_\text{max}`$ (one of each pair $`\pm\mathbf{n}`$, in the
@@ -4053,7 +4053,8 @@ an orbit (`particles-heavy-light`).
 threshold density, $`\rho_\mathrm{thr} = \pi c_s^2/(16 G\Delta x^2)`$ by default (the Jeans length
 four finest cells; for an isothermal gas $`c_s^2 = K`$, otherwise the sound speed of the gas at the
 box's center as the run starts), at a minimum of the potential among its face neighbors, with
-converging flow. Each step:
+converging flow (the checks of [Federrath et al. (2010)][Federrath2010], less their Jeans and
+bound tests at creation). Each step:
 
 1. every cell within a sink's accretion radius (2.5 finest cells by default) is claimed for the
    nearest sink, by an atomic minimum of (distance, sink) on a word per cell;
@@ -4066,25 +4067,51 @@ converging flow. Each step:
    every time.
 
 On blocks the leaves near a sink are flagged for the finest level. Sinks interact with one another
-through the mesh alone, softened at about two cells, as RAMSES's do; close binaries need point
-masses. A singular isothermal sphere with a central sink accreted at 1.33 (64³) and 1.22 (blocks,
-128 finest) times Shu's $`0.975\,c_s^3/G`$, gas plus particles keeping their mass to
+through the mesh alone, softened at about two cells; close binaries need point masses. A
+singular isothermal sphere with a central sink accreted at 1.33 (64³) and 1.22 (blocks, 128
+finest) times [Shu (1977)][Shu1977]'s $`0.975\,c_s^3/G`$, gas plus particles keeping their mass to
 $`5\times10^{-7}`$ (`sink-collapse`; the total momentum drifted by $`1.5\times10^{-2}`$ of the mass
-times the sound speed: the gas a sink takes leaves before its second half kick, as a point mass's
-sink takes it).
-
-**The molecular cloud** (`molecular-cloud` preset; plans/hybrid-particles.md section 9): 1000
-$`M_\odot`$ of isothermal gas at 10 K in a uniform sphere of 2 pc, stirred by a solenoidal velocity
-field with $`P(k)\propto k^{-4}`$ at virial parameter 1, in units of pc and km/s with $`G = 1`$
-(0.98 Myr a time unit; the free-fall time is 1.52). On blocks at 128 finest (`cloud-sfe`), the
-first sink of the sphere without turbulence appears at 0.9 free-fall times; with turbulence, 34
-sinks by one free-fall time hold 88% of the cloud's mass by two (no feedback or field to stop
-them); the same seed gives the same sinks. The open faces let gas out but not in, though their
-ghosts, at rest, let gas plus sinks gain 0.12% of their mass by two free-fall times.
+times the sound speed, most likely because the gas a sink takes leaves before its second half
+kick, as a point mass's sink takes it; not confirmed).
 
 **Files.** `.athdf` files carry the live particles (`ShaderousParticles`: position, velocity, mass;
 `ShaderousParticleFlags`), and a run restarted from one starts from them, bit for bit
 (`particles-restart`).
+
+### Results: a star-forming cloud and a spiral galaxy
+
+The two targets the particles were built for (plans/hybrid-particles.md section 9 and part 2).
+
+**A star-forming molecular cloud** (`molecular-cloud` preset). 1000 $`M_\odot`$ of isothermal gas at
+10 K ($`c_s = 0.2`$ km/s) in a uniform sphere of 2 pc, in a box of 8 pc with outflow-only faces,
+stirred by a solenoidal velocity field with $`P(k)\propto k^{-4}`$ between 2 and 16 waves per
+diameter, at virial parameter $`\alpha = 5\sigma^2R/(GM) = 1`$ ([Bertoldi & McKee 1992][Bertoldi1992],
+$`\sigma`$ the one-dimensional dispersion: 0.66 km/s, Mach 3.3). Units of pc and km/s with
+$`G = 1`$: 232.5 $`M_\odot`$ a mass unit, 0.98 Myr a time unit; the uniform sphere's free-fall time is
+1.52. Isothermal self-gravity on blocks refined where the Jeans length is under eight cells, sinks at
+the Jeans density of four finest cells, no Jeans pressure floor (at four cells it would hold the gas
+at exactly the sink threshold).
+
+| | 128 finest, 1 level (`cloud-sfe`) | 256 finest, 2 levels (the preset) |
+|---|---|---|
+| first sink, sphere without turbulence | 0.9 $`t_\mathrm{ff}`$ | |
+| sinks at 1 $`t_\mathrm{ff}`$ | 34 | |
+| sinks at 2 $`t_\mathrm{ff}`$ | 35 | 24 |
+| mass in sinks at 2 $`t_\mathrm{ff}`$ | 88% of the cloud | 88% of the cloud |
+| gas plus sinks, change of mass | +0.12% | |
+| steps to 2 $`t_\mathrm{ff}`$, wall time (desktop GPU) | | 1322, about a minute |
+
+With no feedback and no magnetic field nothing stops the collapse, and most of the cloud ends in
+sinks within two free-fall times. Observed clouds turn a few percent of their mass into stars per
+free-fall time, which simulations reach only with feedback ([Federrath & Klessen 2012][FK2012]); the
+number here is a test of the machinery, not of star formation. The same seed gives the same sinks,
+run to run. The gas gained in the table comes through the outflow-only faces, whose ghosts, at rest,
+let a little gas back in (not confirmed). At 256 finest the mesh filled the default 2.5 GB block
+budget by two free-fall times.
+
+**A spiral galaxy.** To come: plans/hybrid-particles.md part 2, its stages 1 to 4 (a gas disk in
+an imposed spiral potential, a self-gravitating gas disk, the interstellar medium with star
+formation and feedback, and a live stellar disk of particles).
 
 ## References
 
@@ -4137,7 +4164,7 @@ ghosts, at rest, let gas plus sinks gain 0.12% of their mass by two free-fall ti
 [Kwatra2009]: https://doi.org/10.1016/j.jcp.2009.02.027
 [Koyama2002]: https://doi.org/10.1086/338978
 [EP88]: https://doi.org/10.1016/0045-7930(88)90013-8
-[Federrath2010]: https://doi.org/10.1051/0004-6361/200912437
+[Federrath2010b]: https://doi.org/10.1051/0004-6361/200912437
 [Mallet2026]: https://doi.org/10.5281/zenodo.21987739
 [Thurgood2018]: https://doi.org/10.1063/1.5035489
 [Tsiklauri2007]: https://doi.org/10.1063/1.2800854
@@ -4180,6 +4207,9 @@ ghosts, at rest, let gas plus sinks gain 0.12% of their mass by two free-fall ti
 [FKR63]: https://doi.org/10.1063/1.1706761
 [MK05]: https://doi.org/10.1016/j.jcp.2005.02.017
 [Truelove1997]: https://doi.org/10.1086/310975
+[Shu1977]: https://doi.org/10.1086/155274
+[FK2012]: https://doi.org/10.1088/0004-637X/761/2/156
+[Bertoldi1992]: https://doi.org/10.1086/171638
 [vanLeer1974]: https://doi.org/10.1016/0021-9991(74)90019-9
 [vanLeer1977]: https://doi.org/10.1016/0021-9991(77)90095-X
 [vanLeer1979]: https://doi.org/10.1016/0021-9991(79)90145-1
@@ -4202,6 +4232,8 @@ ghosts, at rest, let gas plus sinks gain 0.12% of their mass by two free-fall ti
 - Eggleton, P. P. (1983). Approximations to the radii of Roche lobes. ApJ 268, 368. [doi:10.1086/160960](https://doi.org/10.1086/160960)
 - Evrard, A. E. (1988). Beyond N-body: 3D cosmological gas dynamics. MNRAS 235, 911. [doi:10.1093/mnras/235.3.911](https://doi.org/10.1093/mnras/235.3.911)
 - Farris, B. D., et al. (2014). Binary Black Hole Accretion from a Circumbinary Disk: Gas Dynamics inside the Central Cavity. ApJ 783, 134. [doi:10.1088/0004-637X/783/2/134](https://doi.org/10.1088/0004-637X/783/2/134)
+- Bertoldi, F., & McKee, C. F. (1992). Pressure-confined clumps in magnetized molecular clouds. ApJ 395, 140. [doi:10.1086/171638](https://doi.org/10.1086/171638)
+- Federrath, C., & Klessen, R. S. (2012). The Star Formation Rate of Turbulent Magnetized Clouds: Comparing Theory, Simulations, and Observations. ApJ 761, 156. [doi:10.1088/0004-637X/761/2/156](https://doi.org/10.1088/0004-637X/761/2/156)
 - Federrath, C., et al. (2010). Modeling Collapse and Accretion in Turbulent Gas Clouds: Implementation and Comparison of Sink Particles in AMR and SPH. ApJ 713, 269. [doi:10.1088/0004-637X/713/1/269](https://doi.org/10.1088/0004-637X/713/1/269)
 - Fleischmann, N., et al. (2020). A low dissipation method to cure the grid-aligned shock instability. Journal of Computational Physics 401, 109004. [doi:10.1016/j.jcp.2019.109004](https://doi.org/10.1016/j.jcp.2019.109004)
 - Fritsch, F. N., & Carlson, R. E. (1980). Monotone Piecewise Cubic Interpolation. SIAM Journal on Numerical Analysis 17, 238. [doi:10.1137/0717021](https://doi.org/10.1137/0717021)
@@ -4261,6 +4293,7 @@ ghosts, at rest, let gas plus sinks gain 0.12% of their mass by two free-fall ti
 - Tomida, K., et al. (2013). Radiation Magnetohydrodynamic Simulations of Protostellar Collapse: Protostellar Core Formation. ApJ 763, 6. [doi:10.1088/0004-637X/763/1/6](https://doi.org/10.1088/0004-637X/763/1/6)
 - Toro, E. F., Spruce, M., & Speares, W. (1994). Restoration of the contact surface in the HLL-Riemann solver. Shock Waves 4, 25. [doi:10.1007/BF01414629](https://doi.org/10.1007/BF01414629)
 - Toro, E. F. (2009). Riemann Solvers and Numerical Methods for Fluid Dynamics: A Practical Introduction, 3rd ed. Springer. [doi:10.1007/b79761](https://doi.org/10.1007/b79761)
+- Shu, F. H. (1977). Self-similar collapse of isothermal spheres and star formation. ApJ 214, 488. [doi:10.1086/155274](https://doi.org/10.1086/155274)
 - Truelove, J. K., et al. (1997). The Jeans Condition: A New Constraint on Spatial Resolution in Simulations of Isothermal Self-gravitational Hydrodynamics. ApJL 489, L179. [doi:10.1086/310975](https://doi.org/10.1086/310975)
 - van Leer, B. (1974). Towards the Ultimate Conservation Difference Scheme. II. Monotonicity and Conservation Combined in a Second-Order Scheme. Journal of Computational Physics 14, 361. [doi:10.1016/0021-9991(74)90019-9](https://doi.org/10.1016/0021-9991(74)90019-9)
 - van Leer, B. (1977). Towards the Ultimate Conservative Difference Scheme. IV. A New Approach to Numerical Convection. Journal of Computational Physics 23, 276. [doi:10.1016/0021-9991(77)90095-X](https://doi.org/10.1016/0021-9991(77)90095-X)

@@ -2,7 +2,7 @@
 // in a thinner ambient medium, stirred by a random solenoidal velocity field with a power spectrum
 // P(k) ∝ k^-4 (the steep spectrum of supersonic turbulence; Burgers-like), between wavenumbers kMin
 // and kMax per cloud diameter, scaled to a virial parameter alpha = 5 sigma^2 R / (G M) (Bertoldi
-// & McKee 1992; from memory, to check before quoting), with sigma the one-dimensional dispersion.
+// & McKee 1992, ApJ 395, 140), with sigma the one-dimensional dispersion.
 //
 // The field is a sum of `modes` plane waves, each with its wavevector drawn log-uniformly in |k|
 // and isotropically in direction, its amplitude perpendicular to the wavevector (so the field

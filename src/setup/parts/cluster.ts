@@ -3,9 +3,10 @@
 //
 // A Plummer sphere of mass M and scale radius a has the cumulative mass M(r) = M r^3 / (r^2 + a^2)^(3/2),
 // so a radius is drawn as r = a / sqrt(X^(-2/3) - 1) for X uniform in (0, 1), cut at ten scale
-// radii (99.85% of the mass). Its equilibrium velocities ('virial'), after Aarseth, Henon &
-// Wielen (1974): the speed is q times the escape speed sqrt(2 G M / sqrt(r^2 + a^2)), with q
-// drawn from g(q) = q^2 (1 - q^2)^(7/2) by rejection, in a random direction.
+// radii (98.5% of the mass). Its equilibrium velocities ('virial'), after Aarseth, Henon &
+// Wielen (1974, A&A 37, 183; the reference from memory, not found in OpenAlex): the speed is q
+// times the escape speed sqrt(2 G M / sqrt(r^2 + a^2)), with q drawn from
+// g(q) = q^2 (1 - q^2)^(7/2) by rejection, in a random direction.
 import type { ParticleData } from '../../particles/particles';
 import type { ClusterPart } from '../spec';
 

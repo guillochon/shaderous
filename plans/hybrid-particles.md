@@ -63,7 +63,8 @@ four million stars, has to run with these on the GPU, not through the 32 heavy s
 
 - Particle-particle forces sharper than the mesh (section 3.5 says why). Light particles,
   sinks included, pull on one another through the mesh alone, softened at about two finest
-  cells, as RAMSES's sinks do (from memory: Bleuler & Teyssier 2014; check before quoting).
+  cells. (Checked 2026-11-28: nothing found says RAMSES's sinks do so, as this line first had it;
+  Bleuler & Teyssier 2014, MNRAS 445, 4015, describe RAMSES's sinks.)
   Encounters closer than that, binaries and cluster dynamics, need heavy masses or P3M.
 - Light particles that gravitate in 2D runs or with self-gravity off: there they are tracers.
 - Feedback from particles (winds, radiation, supernovae): a source term reading particle ages,
@@ -245,7 +246,8 @@ particles and says so in the status line. Two rules:
   is reproducible and independent of dispatch order.
 - **Sinks** (star-forming clouds): where the gas passes the Jeans density at the finest
   level, is at a local minimum of the potential, converges and is bound, as Federrath et al.
-  (2010) test (from memory; check before quoting). The new sink takes the gas above the
+  (2010, ApJ 713, 269) test (checked: their checks are a bound state, a potential minimum, Jeans
+  instability and converging flow). The new sink takes the gas above the
   threshold within its radius (2 to 2.5 finest cells) and accretes from then on (3.8). No sink
   forms within the radius of another, which the block lists answer.
 
@@ -256,8 +258,8 @@ to the fixed-point rounding.
 
 A pass with a workgroup per block that holds sinks (and its face neighbors, as a sink's
 radius can cross a block face): for each cell within a sink's radius, the gas above the
-threshold density, or the share a Bondi-Hoyle rate allows (Krumholz, McKee & Klein 2004;
-from memory), goes to the nearest sink. Mass, momentum and angular momentum are summed in
+threshold density, or the share a Bondi-Hoyle rate allows (Krumholz, McKee & Klein 2004,
+ApJ 611, 399), goes to the nearest sink. Mass, momentum and angular momentum are summed in
 64-bit fixed point (as `debris/debris.wgsl` does) into the sink's extra buffer, then added to
 the particle in a pass over the sinks. Taking from the cell and giving to the sink use the
 same amounts, so mass and momentum are conserved exactly.
@@ -350,7 +352,7 @@ instead of a ledger, so G7.1 is no longer a separate step.
 - GPU `sf-uniform`: a uniform box above the threshold makes stars at the Schmidt rate, and
   gas plus particles keep mass and momentum exactly.
 - GPU `sink-collapse`: a Bonnor-Ebert sphere or singular isothermal sphere collapses to one
-  sink, whose accretion rate approaches the Shu (1977) value of 0.975 cs^3 / G (from memory;
+  sink, whose accretion rate approaches the Shu (1977, ApJ 214, 488) value of 0.975 cs^3 / G (the paper checked, the number from memory;
   check before quoting); mass and momentum conserved.
 - GPU `sink-many`: a turbulent cloud makes sinks no closer than their radius; mass and
   momentum of gas plus sinks conserved; the same seed gives the same sinks.
@@ -420,9 +422,11 @@ these resolutions and keeps the setup a plain document.
   uniform sphere's free-fall time to within 10%.
 - GPU `cloud-sfe`, the preset at a small mesh (256 finest): sinks form within one t_ff, the
   SFE reaches a few tens of percent within two t_ff, and gas plus sinks keep mass and momentum
-  to the outflow through the faces. Turbulent clouds without feedback or fields turn some 10
-  to 50% of their mass into stars per free-fall time (from memory, as Federrath & Klessen 2012
-  find; check before quoting): the test checks the range, not a value.
+  to the outflow through the faces. Without feedback or fields much of a cloud ends in sinks
+  within a few free-fall times; observed clouds turn a few percent of their mass into stars per
+  free-fall time, which simulations reach with feedback (Federrath & Klessen 2012, ApJ 761, 156:
+  checked, though the earlier "10 to 50% per free-fall time" this line gave is not in their
+  abstract and was dropped). The test checks a range, not a value.
 - The same seed gives the same sinks, run to run.
 
 ### 9.4 Cost
