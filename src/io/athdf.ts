@@ -233,7 +233,10 @@ function writeInto(lib: Library, name: string, s0: Snapshot, gzip: number): void
     for (let i = 0; i < n; i++) {
       rows.set([p.pos[3 * i], p.pos[3 * i + 1], p.pos[3 * i + 2], p.vel[3 * i], p.vel[3 * i + 1], p.vel[3 * i + 2], p.mass[i]], 7 * i);
     }
-    f.create_dataset({ name: 'ShaderousParticles', data: rows, shape: [n, 7], dtype: '<f4', ...(gzip > 0 ? { compression: 'gzip', compression_opts: gzip } : {}) });
+    // (Compression needs chunks: HDF5 refuses it on a contiguous dataset, which broke the first
+    // checkpoint of a run with particles written compressed. Rows of up to 2^16 particles.)
+    const chunked = gzip > 0 ? { chunks: [Math.min(n, 1 << 16), 7], compression: 'gzip', compression_opts: gzip } : {};
+    f.create_dataset({ name: 'ShaderousParticles', data: rows, shape: [n, 7], dtype: '<f4', ...chunked });
     f.create_dataset({ name: 'ShaderousParticleFlags', data: Int32Array.from(p.flags), shape: [n], dtype: '<i4' });
   }
 

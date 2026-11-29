@@ -135,6 +135,22 @@ describe('Athena++ HDF5 snapshots', () => {
     for (const v of VARIABLES) expect(Array.from(back.data[v]!)).toEqual(Array.from(s.data[v]!));
   });
 
+  it('writes particles compressed, and reads them back', async () => {
+    const s = sample();
+    const n = 70000;
+    s.particles = {
+      pos: Float32Array.from({ length: 3 * n }, (_, i) => (i % 97) / 97 - 0.5),
+      vel: Float32Array.from({ length: 3 * n }, (_, i) => i % 13),
+      mass: new Float32Array(n).fill(0.5),
+      flags: Uint32Array.from({ length: n }, (_, i) => (i % 3 === 0 ? 32 : 0)),
+    };
+    const back = await readAthdf(await writeAthdf(s, h5, 1), h5);
+    expect(back.particles!.mass.length).toBe(n);
+    expect(Array.from(back.particles!.pos.subarray(0, 300))).toEqual(Array.from(s.particles.pos.subarray(0, 300)));
+    expect(back.particles!.vel[3 * n - 1]).toBe(s.particles.vel[3 * n - 1]);
+    expect(Array.from(back.particles!.flags.subarray(0, 9))).toEqual([32, 0, 0, 32, 0, 0, 32, 0, 0]);
+  });
+
   it('rejects files that are not snapshots', async () => {
     await expect(readAthdf(new Uint8Array([1, 2, 3, 4]), h5)).rejects.toThrow(/not an HDF5 file/);
   });
