@@ -25,7 +25,7 @@ const PH_NEXT_ID = 7;
 const PH_WORDS = 16;
 /** Workgroups of the reduction's first stage, and its channels (particles/reduce.wgsl). */
 const RED_GROUPS = 256;
-const PART_SUMS = 14;
+const PART_SUMS = 16;
 /** Words of each sink's sums (particles/sinks_common.wgsl SACC_WORDS). */
 const SACC_WORDS = 16;
 /** Words of each sink's copy for the second kick (particles/sinks_common.wgsl INFO_WORDS). */
@@ -84,6 +84,9 @@ export interface ParticleTotals {
   /** sinks (made from the gas, which they keep taking), and their mass */
   sinks: number;
   sinkMass: number;
+  /** the sinks' sum of masses squared (its rate of change is 2 sum M Mdot), and the largest sink's mass */
+  sinkMass2: number;
+  sinkMax: number;
 }
 
 /** Sinks made from the gas (particles/sinks_on.wgsl): what a grid gives them. */
@@ -164,6 +167,11 @@ export class ParticleSet {
   private pFill?: GPUComputePipeline;
   private pClaim?: GPUComputePipeline;
   private pFinalize?: GPUComputePipeline;
+  /** One particle appended on the GPU (particles/append.wgsl): a tool's tracer. */
+  private pAppend?: GPUComputePipeline;
+  private gAppend?: GPUBindGroup;
+  private appendIn?: GPUBuffer;
+  private appendOut?: GPUBuffer;
   private pArgs?: GPUComputePipeline;
   private gArgs?: GPUBindGroup;
   private pSinkFlag?: GPUComputePipeline;
@@ -349,6 +357,9 @@ export class ParticleSet {
       computePipeline(d, assemble('particles/reduce.wgsl', slots), 'particle totals', undefined, 'total'),
       computePipeline(d, assemble('particles/heavy.wgsl'), 'particles on the point masses'),
     ]);
+    this.pAppend = await computePipeline(d, assemble('particles/append.wgsl'), 'a tool’s particle appended');
+    this.appendIn ??= d.createBuffer({ label: 'particle to append', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.appendOut ??= d.createBuffer({ label: 'appended slot', size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     this.pHeavy = heavy;
     this.pDrift = drift;
     this.pKick = kick;
@@ -383,6 +394,7 @@ export class ParticleSet {
     const base = { 0: h.params, 1: h.clock, 70: this.pos, 71: this.vel, 72: this.acc, 73: this.head, 74: this.pu };
     const field = h.fieldBindings();
     this.gDrift = bindGroup(d, this.pDrift, base);
+    if (this.pAppend) this.gAppend = bindGroup(d, this.pAppend, { ...base, 86: this.args, 87: this.appendIn!, 88: this.appendOut! });
     this.gKick = bindGroup(d, this.pKick, { ...base, 20: h.bh, ...field });
     this.gEval = bindGroup(d, this.pEval, { ...base, 20: h.bh, ...field });
     const red = { 0: h.params, 70: this.pos, 71: this.vel, 72: this.acc, 73: this.head, 74: this.pu, 76: this.parts, 77: this.out, ...field };
@@ -533,10 +545,38 @@ export class ParticleSet {
 
   /**
    * A tool's tracer (the query tool's pin): a massless particle at `pos` (relative to the box
-   * center), held there until let go. Its slot, or -1 if the set is full.
+   * center), held there until let go. Its slot, or -1 if the set is full. Appended on the GPU
+   * (particles/append.wgsl), into the slot after the last in use as the GPU counts them: sinks are
+   * made there, so the count here may be behind it.
    */
-  addTool(pos: readonly number[]): number {
-    return this.add({ pos: new Float32Array([pos[0], pos[1], pos[2] ?? 0]), mass: 0, flags: new Uint32Array([PF_FIXED | PF_TOOL]) });
+  async addTool(pos: readonly number[]): Promise<number> {
+    const d = this.host.device;
+    if (!this.gAppend) return -1;
+    const f = new Float32Array(12);
+    const u = new Uint32Array(f.buffer);
+    f.set([pos[0], pos[1], this.host.ndim === 2 ? 0 : (pos[2] ?? 0), 0], 0);
+    u[8] = PF_FIXED | PF_TOOL;
+    d.queue.writeBuffer(this.appendIn!, 0, f);
+    const read = d.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const enc = d.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      pass.setPipeline(this.pAppend!);
+      pass.setBindGroup(0, this.gAppend);
+      pass.dispatchWorkgroups(1);
+      pass.end();
+      enc.copyBufferToBuffer(this.appendOut!, 0, read, 0, 16);
+      d.queue.submit([enc.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const slot = new Uint32Array(read.getMappedRange().slice(0))[0];
+      if (slot === 0xffffffff) return -1;
+      this.written = Math.max(this.written, slot + 1);
+      return slot;
+    } catch {
+      return -1;
+    } finally {
+      read.destroy();
+    }
   }
 
   /** A tool's tracer held where it is or let go. */
@@ -605,6 +645,8 @@ export class ParticleSet {
         eGrav: a[8],
         sinks: Math.round(a[12]),
         sinkMass: a[13],
+        sinkMass2: a[14],
+        sinkMax: a[15],
       };
     } finally {
       this.stagingBusy = false;

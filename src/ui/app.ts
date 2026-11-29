@@ -24,7 +24,7 @@ import { clipSegment, lockLine, distanceAt, distances, drawProfilePlot, MAX_PROF
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, importance, rampColor, type Equation } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
-import { PF_DEAD, PF_FIXED } from '../particles/particles';
+import { PF_DEAD, PF_FIXED, PF_SINK } from '../particles/particles';
 import { type CellProbe, configFor, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, Sim, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
@@ -4445,8 +4445,8 @@ const cellPop = $('cell-pop');
 let queryPoint: { x: number; y: number } | null = null;
 let queryBusy = false;
 
-/** What a query can be about besides the gas: one of the run's point masses, a source that stays put, or a tool's tracer (a light particle, by its slot). */
-type Thing = { mass: number } | { source: SourceSpec } | { tracer: number };
+/** What a query can be about besides the gas: one of the run's point masses, a source that stays put, a tool's tracer (a light particle, by its slot), or a star (a sink particle made from the gas, by its slot). */
+type Thing = { mass: number } | { source: SourceSpec } | { tracer: number } | { star: number };
 /** A pinned query: what it follows, and whether that is a tracer the pin itself let go. */
 let pin: (Thing & { own?: boolean }) | null = null;
 /** The gas where the pinned thing is, as last read, when that was asked for, and whether a read is in flight. */
@@ -4457,6 +4457,40 @@ let pinAsked = 0;
 let pinBusy = false;
 /** A pinned light tracer as last read back: where it is, how it moves, whether it is held, whether it has left the box. */
 let pinTracer: { pos: number[]; vel: number[]; fixed: boolean; gone: boolean } | null = null;
+/** A pinned star as last read back (its accretion rate from the readings in pinStarHist), and those readings: the run's time and the star's mass. */
+let pinStar: { pos: number[]; vel: number[]; mass: number; gone: boolean; mdot: number } | null = null;
+let pinStarHist: { t: number; m: number }[] = [];
+/** Readings of a pinned star's mass its accretion rate is taken over. */
+const STAR_RATE_READINGS = 8;
+/** The run's stars (sink particles) as last read, for the query tool to find under the pointer: slot, position from the box center, mass. */
+let starsSeen: { slot: number; pos: number[]; mass: number }[] = [];
+let starsAsked = 0;
+let starsBusy = false;
+
+/** Read the run's stars again (twice a second at most), while the query tool is in hand. */
+function refreshStars(now: number) {
+  const s = sim;
+  if (!s?.particles || !cfg?.problem.sinks || starsBusy || now - starsAsked < 500 || tool !== 'query') return;
+  starsBusy = true;
+  starsAsked = now;
+  s.particles
+    .read()
+    .then((p) => {
+      if (s !== sim) return;
+      const out: typeof starsSeen = [];
+      for (let i = 0; i < p.mass.length; i++)
+        if ((p.flags[i] & PF_SINK) !== 0 && (p.flags[i] & PF_DEAD) === 0) out.push({ slot: i, pos: [p.pos[3 * i], p.pos[3 * i + 1], p.pos[3 * i + 2]], mass: p.mass[i] });
+      starsSeen = out;
+    })
+    .catch(() => {})
+    .finally(() => (starsBusy = false));
+}
+
+/** f_acc / R_*: a star's accretion luminosity per unit G M Mdot (0 without one: particles/sinks_on.wgsl). */
+function starLight(): number {
+  const k = cfg?.problem.sinks;
+  return k && k.luminosity! > 0 && k.starRadius! > 0 ? k.luminosity! / k.starRadius! : 0;
+}
 
 function queryAt(clientX: number, clientY: number) {
   if (pin) return; // a pinned readout stays where it is
@@ -4475,6 +4509,8 @@ function dropPin() {
   pinCell = null;
   pinFixed = undefined;
   pinTracer = null;
+  pinStar = null;
+  pinStarHist = [];
   recorded = null;
   queryView.reset();
   cellPop.classList.remove('pinned');
@@ -4515,15 +4551,19 @@ function removePinned() {
 function thingPos(t: Thing): number[] | null {
   if ('source' in t) return t.source.pos;
   if ('tracer' in t) return pinTracer && pin && 'tracer' in pin && pin.tracer === t.tracer ? pinTracer.pos.map((v, a) => boxFrac(cfg, v, a)) : null;
+  if ('star' in t) {
+    const p = pinStar && pin && 'star' in pin && pin.star === t.star ? pinStar.pos : starsSeen.find((q) => q.slot === t.star)?.pos;
+    return p ? p.map((v, a) => boxFrac(cfg, v, a)) : null;
+  }
   const m = massesNow()[t.mass];
   return m ? m.pos.map((v, a) => boxFrac(cfg, v, a)) : null;
 }
 
-/** The source, sink or point mass drawn within a few pixels of a point of the canvas, nearest first. */
+/** The source, sink, point mass or star drawn within a few pixels of a point of the canvas, nearest first. */
 function thingAt(px: number, py: number): Thing | null {
   if (!cfg) return null;
   const at = projector();
-  const things: Thing[] = [...massesNow().map((_, i) => ({ mass: i })), ...sources.filter((q) => q.carrier === undefined).map((q) => ({ source: q }))];
+  const things: Thing[] = [...massesNow().map((_, i) => ({ mass: i })), ...sources.filter((q) => q.carrier === undefined).map((q) => ({ source: q })), ...starsSeen.map((q) => ({ star: q.slot }))];
   let best: Thing | null = null;
   let least = 10;
   for (const t of things) {
@@ -4604,7 +4644,8 @@ async function pinAt(clientX: number, clientY: number) {
     if (s.toolTracers && s.particles) {
       // A tracer, held where it is (the readout's Fixed lets it go): a light particle.
       const pos = f.map((v, a) => (a === 2 && cfg.ndim < 3 ? 0 : fracPos(cfg, v, a)));
-      const slot = s.particles.addTool(pos);
+      const slot = await s.particles.addTool(pos);
+      if (s !== sim) return;
       notice(slot >= 0 ? '' : 'The run holds no more tracers');
       if (slot < 0) return;
       logAction({ kind: 'tracer', pos });
@@ -4639,15 +4680,39 @@ function updatePin(now: number) {
   if (!pin || !s || !cfg) return;
   // A source that was pinned may have been cleared away by its tool.
   if ('source' in pin && !sources.includes(pin.source)) return dropPin();
-  // A light tracer that has left the box is let go.
+  // A light tracer that has left the box is let go, and a star that has.
   if ('tracer' in pin && pinTracer?.gone) return dropPin();
+  if ('star' in pin && pinStar?.gone) return dropPin();
   const f = thingPos(pin);
   if (!f) {
     // A mass not read back yet (just placed); one that has left the run for good is let go.
     if ('mass' in pin && lastDiag && pin.mass >= s.massCount) dropPin();
     return;
   }
-  if (!pinBusy && now - pinAsked >= 150 && 'tracer' in pin && s.particles) {
+  if (!pinBusy && now - pinAsked >= 150 && 'star' in pin && s.particles) {
+    // A star: where it is and its mass now (its accretion rate over the last readings), then the gas there.
+    pinBusy = true;
+    pinAsked = now;
+    const slot = pin.star;
+    s.particles.readSlot(slot).then(
+      async (t) => {
+        if (s === sim && t && pin && 'star' in pin && pin.star === slot) {
+          const tn = lastDiag?.t ?? 0;
+          const h = pinStarHist;
+          if (!h.length || tn > h[h.length - 1].t) h.push({ t: tn, m: t.mass });
+          while (h.length > STAR_RATE_READINGS) h.shift();
+          const a = h[0];
+          const b = h[h.length - 1];
+          const mdot = b.t > a.t ? (b.m - a.m) / (b.t - a.t) : (pinStar?.mdot ?? NaN);
+          pinStar = { pos: t.pos, vel: t.vel, mass: t.mass, gone: (t.flags & PF_DEAD) !== 0, mdot };
+          const c = pinStar.gone ? null : await probeAt(s, pinStar.pos.map((v, k) => boxFrac(cfg, v, k)), true).catch(() => null);
+          if (s === sim) pinCell = c;
+        }
+        pinBusy = false;
+      },
+      () => (pinBusy = false),
+    );
+  } else if (!pinBusy && now - pinAsked >= 150 && 'tracer' in pin && s.particles) {
     // A light tracer: where it is now, then the gas there.
     pinBusy = true;
     pinAsked = now;
@@ -4703,37 +4768,69 @@ function showQuery(thing: Thing | null, c: CellProbe | null, x: number, y: numbe
     const m = 'mass' in thing ? massesNow()[thing.mass] : undefined;
     const source = 'source' in thing ? thing.source : 'mass' in thing ? sources.find((q) => q.carrier === thing.mass) : undefined;
     const light = 'tracer' in thing ? pinTracer : null;
-    const kind = light || 'tracer' in thing ? 'Tracer' : source ? (source.decay > 0 ? 'Sink' : 'Source') : !m ? 'Point mass' : !m.massless ? 'Point mass' : m.sinkRate > 0 && m.sinkRadius > 0 ? 'Sink' : 'Tracer';
-    title = `${kind}${'mass' in thing ? ` ${thing.mass + 1}` : ''}${m?.fixed || light?.fixed || (source && !m) ? ', fixed' : ''}${c ? ` in cell (${c.index.join(', ')})` : ''}`;
-    owner = kind;
-    if (light) {
-      txt('mass', 'Mass', 'none');
-      num('m-pos', 'Position', light.pos, 'length');
-      num('m-vel', 'Velocity', light.vel, 'velocity');
-      num('m-speed', 'Speed', Math.hypot(...light.vel.slice(0, dims)), 'velocity');
-    } else if (m) {
-      if (m.massless) txt('mass', 'Mass', 'none');
-      else if (cfg.G > 0) num('mass', 'Mass', m.gm / cfg.G, 'mass');
-      else num('mass', 'Mass', m.gm, null);
-      num('m-pos', 'Position', m.pos, 'length');
-      num('m-vel', 'Velocity', m.vel, 'velocity');
-      num('m-speed', 'Speed', Math.hypot(...m.vel.slice(0, dims)), 'velocity');
-      num('m-soft', 'Softening', m.soft, 'length');
-      if (m.sinkRadius > 0 && m.sinkRate > 0) {
-        num('m-sink-r', 'Sink radius', m.sinkRadius, 'length');
-        num('m-taken', 'Gas taken in', m.accreted, 'mass');
+    if ('star' in thing) {
+      // A star: a sink particle made from the gas, which keeps taking it.
+      const pinned = !!pin && 'star' in pin && pin.star === thing.star;
+      const seen = starsSeen.find((q) => q.slot === thing.star);
+      const st = pinned && pinStar ? pinStar : seen ? { pos: seen.pos, vel: null as number[] | null, mass: seen.mass, mdot: NaN } : null;
+      title = `Star ${thing.star + 1}${c ? ` in cell (${c.index.join(', ')})` : ''}`;
+      owner = 'Star';
+      if (st) {
+        num('mass', 'Mass', st.mass, 'mass');
+        const total = lastDiag?.particles?.sinkMass ?? 0;
+        if (total > 0) num('star-share', 'Share of the stars', st.mass / total, null, `${fmt3((100 * st.mass) / total)}%`);
+        if (pinned) {
+          if (Number.isFinite(st.mdot)) num('star-mdot', 'Accretion rate', st.mdot, [1, 0, -1] as Measure);
+          else txt('star-mdot', 'Accretion rate', 'measuring\u2026 (while the run goes on)');
+          const k = starLight();
+          if (k > 0) {
+            if (Number.isFinite(st.mdot)) num('star-lum', 'Luminosity', k * cfg.G * st.mass * Math.max(st.mdot, 0), 'power');
+            else txt('star-lum', 'Luminosity', 'measuring\u2026');
+            num('star-r', 'Protostar radius', cfg.problem.sinks!.starRadius!, 'length');
+          }
+        } else txt('star-more', 'Accretion', 'click to pin and measure');
+        num('m-pos', 'Position', st.pos, 'length');
+        if (st.vel) {
+          num('m-vel', 'Velocity', st.vel, 'velocity');
+          num('m-speed', 'Speed', Math.hypot(...st.vel.slice(0, dims)), 'velocity');
+        }
       }
-    } else if (source) {
-      num('s-pos', 'Position', source.pos.map((v, a) => fracPos(cfg, v, a)), 'length');
+      if (c) txt('head', 'Gas there', '', 'head');
+      owner = '';
     }
-    if (source) {
-      num('s-radius', 'Radius', source.radius * box, 'length');
-      if (source.decay > 0) num('s-decay', 'Removal rate', source.decay, 'rate');
-      else num('s-rate', 'Density fed in', source.rate, [1, -3, -1] as unknown as Measure);
-      if (!m && Math.hypot(...source.vel) > 0) num('s-vel', 'Gas leaves at', source.vel, 'velocity');
+    if (!('star' in thing)) {
+      const kind = light || 'tracer' in thing ? 'Tracer' : source ? (source.decay > 0 ? 'Sink' : 'Source') : !m ? 'Point mass' : !m.massless ? 'Point mass' : m.sinkRate > 0 && m.sinkRadius > 0 ? 'Sink' : 'Tracer';
+      title = `${kind}${'mass' in thing ? ` ${thing.mass + 1}` : ''}${m?.fixed || light?.fixed || (source && !m) ? ', fixed' : ''}${c ? ` in cell (${c.index.join(', ')})` : ''}`;
+      owner = kind;
+      if (light) {
+        txt('mass', 'Mass', 'none');
+        num('m-pos', 'Position', light.pos, 'length');
+        num('m-vel', 'Velocity', light.vel, 'velocity');
+        num('m-speed', 'Speed', Math.hypot(...light.vel.slice(0, dims)), 'velocity');
+      } else if (m) {
+        if (m.massless) txt('mass', 'Mass', 'none');
+        else if (cfg.G > 0) num('mass', 'Mass', m.gm / cfg.G, 'mass');
+        else num('mass', 'Mass', m.gm, null);
+        num('m-pos', 'Position', m.pos, 'length');
+        num('m-vel', 'Velocity', m.vel, 'velocity');
+        num('m-speed', 'Speed', Math.hypot(...m.vel.slice(0, dims)), 'velocity');
+        num('m-soft', 'Softening', m.soft, 'length');
+        if (m.sinkRadius > 0 && m.sinkRate > 0) {
+          num('m-sink-r', 'Sink radius', m.sinkRadius, 'length');
+          num('m-taken', 'Gas taken in', m.accreted, 'mass');
+        }
+      } else if (source) {
+        num('s-pos', 'Position', source.pos.map((v, a) => fracPos(cfg, v, a)), 'length');
+      }
+      if (source) {
+        num('s-radius', 'Radius', source.radius * box, 'length');
+        if (source.decay > 0) num('s-decay', 'Removal rate', source.decay, 'rate');
+        else num('s-rate', 'Density fed in', source.rate, [1, -3, -1] as unknown as Measure);
+        if (!m && Math.hypot(...source.vel) > 0) num('s-vel', 'Gas leaves at', source.vel, 'velocity');
+      }
+      if (c) txt('head', 'Gas there', '', 'head');
+      owner = '';
     }
-    if (c) txt('head', 'Gas there', '', 'head');
-    owner = '';
   }
   if (c) {
     const eos = cellEos(c).eos;
@@ -4860,7 +4957,7 @@ $('cell-export').addEventListener('click', () => {
 $('cell-remove').addEventListener('click', removePinned);
 const cellFixed = $('cell-fixed') as HTMLInputElement;
 cellFixed.addEventListener('change', () => {
-  if (!sim || !pin || 'source' in pin) return;
+  if (!sim || !pin || 'source' in pin || 'star' in pin) return;
   pinFixed = cellFixed.checked;
   if ('tracer' in pin) {
     sim.particles?.setToolFixed(pin.tracer, pinFixed);
@@ -5850,7 +5947,7 @@ async function replayAction(a: Action) {
       break;
     case 'tracer':
       // (The same slot as when it was logged: a run's tools add their tracers in the same order.)
-      if (!s.particles || s.particles.addTool(a.pos) < 0) throw new Error('the run holds no light particles for the tracer');
+      if (!s.particles || (await s.particles.addTool(a.pos)) < 0) throw new Error('the run holds no light particles for the tracer');
       logAction(a);
       break;
     case 'tracerFix':
@@ -6194,7 +6291,8 @@ function liveText(parent: HTMLElement): (v: string) => void {
 // [label, tooltip, CSV column, a count]; DIAG_SIDE puts each in the left (0) or right column.
 // BURN_COL is burning's, shown only for a run that burns; LIQUID_COL a liquid's, shown only for
 // one (eos/liquid.wgsl); RAD_ROWS from RAD_COL are radiation transport's, shown only with it
-// (the first is the light curve); the last MAG_ROWS are a magnetic field's, shown only with one.
+// (the first is the light curve); STAR_ROWS from STAR_COL the stars' (sink particles made from the
+// gas), shown with sinks; the last MAG_ROWS are a magnetic field's, shown only with one.
 const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['t', 'Time', 't'], ['dt', 'Timestep', 'dt'], ['steps', 'Steps taken', 'steps', true], ['mass', 'Total mass', 'mass'],
   ['Mach', 'Maximum Mach number', 'max_mach'], ['floor', 'Cells at the density or pressure floor (emptied voids, usually)', 'floored_cells', true],
@@ -6208,6 +6306,12 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['E esc', 'Radiation energy that has left through the open faces of the box since the run started', 'e_escaped'],
   ['T rad', 'Largest radiation temperature, (E / a)^(1/4), of any cell', 't_rad_max'],
   ['ĉ slow', 'Cells where the gas’s speed plus its sound speed is over a third of the reduced speed of light: raise the reduced speed of light if this is not zero', 'chat_slow_cells', true],
+  ['N★', 'Stars: sink particles made from the gas, which keep taking it', 'stars', true],
+  ['M★', 'Mass in stars', 'star_mass'],
+  ['SFE', 'Star formation efficiency: the stars’ share of the mass in the box, gas and stars', 'sfe'],
+  ['Ṁ★', 'Rate the stars gain mass, all together, averaged over the time since the readout before', 'star_mdot'],
+  ['L★', 'The stars’ accretion luminosity, all together: f_acc G Σ M Ṁ / R_*, averaged over the time since the readout before', 'star_lum'],
+  ['★ max', 'Mass of the most massive star', 'star_mass_max'],
   ['E mag', 'Magnetic energy, the sum of B² / 2 over the cells (code units: B_Gauss = √(4π) B)', 'e_mag'],
   ['|B| max', 'Largest field strength at a cell center (code units: B_Gauss = √(4π) B)', 'b_max'],
   ['β min', 'Least plasma beta, 2p / B², of any cell: below 1 the field’s pressure dominates the gas’s', 'beta_min'],
@@ -6228,12 +6332,19 @@ const LIQUID_COL = 15;
 const RAD_COL = 16;
 const RAD_ROWS = 5;
 const radCol = (c: number) => c >= RAD_COL && c < RAD_COL + RAD_ROWS;
+/** The stars' rows: count, mass, efficiency, accretion rate, luminosity, the most massive's mass. */
+const STAR_COL = RAD_COL + RAD_ROWS;
+const STAR_ROWS = 6;
+const starCol = (c: number) => c >= STAR_COL && c < STAR_COL + STAR_ROWS;
+/** The stars' luminosity's row, shown only when they shine. */
+const STAR_LUM_COL = STAR_COL + 4;
 // Seven a side; burning's row left; a field's four rows two a side (|B| max, beta min left;
 // E mag, div B right), and a disk's likewise (the alphas left, the Qs right).
-// Radiation's five: luminosity, temperature and the warning left; the two energies right.
-const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1];
+// Radiation's five: luminosity, temperature and the warning left; the two energies right. The
+// stars' six: count, efficiency and luminosity left; mass, accretion rate and the largest right.
+const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1];
 /** What each diagnostic measures, in DIAG_ROWS order (the field's in code units). */
-const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, 'power', 'energy', 'energy', 'temperature', null, 'energy', null, null, null, null, null, null, null];
+const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null];
 /** A liquid's largest |rho / rho0 - 1|, from the density's range (NaN for any other gas). */
 const liquidDeviation = (d: Diagnostics): number => {
   if (cfg?.eos !== 'liquid') return NaN;
@@ -6259,6 +6370,28 @@ function radValues(d: Diagnostics): number[] {
   radPrev = { at: r.escapedAt, escaped: r.escaped, lum };
   return [lum, r.eRad, r.escaped, r.maxTrad, r.tooFast];
 }
+/** The stars' readout before, for their rates: its time, their mass, and the sum of their masses squared; and the rates shown. */
+let starPrev: { t: number; mass: number; m2: number; mdot: number; lum: number } | null = null;
+/**
+ * The stars' rows (STAR_ROWS of them; NaN without sinks). The accretion rate is the change of
+ * their mass since the readout before over the time between; the luminosity f_acc G sum M Mdot /
+ * R_* from the change of the sum of their masses squared, half of which is sum M dM. A readout that
+ * repeats a time (paused) keeps the rates before.
+ */
+function starValues(d: Diagnostics): number[] {
+  const p = d.particles;
+  if (!p || !cfg?.problem.sinks) return new Array<number>(STAR_ROWS).fill(NaN);
+  let mdot = NaN;
+  let lum = NaN;
+  if (starPrev && d.t > starPrev.t) {
+    const dt = d.t - starPrev.t;
+    mdot = (p.sinkMass - starPrev.mass) / dt;
+    lum = (starLight() * cfg.G * 0.5 * (p.sinkMass2 - starPrev.m2)) / dt;
+  } else if (starPrev && d.t === starPrev.t) [mdot, lum] = [starPrev.mdot, starPrev.lum];
+  starPrev = { t: d.t, mass: p.sinkMass, m2: p.sinkMass2, mdot, lum };
+  const total = d.mass + p.sinkMass;
+  return [p.sinks, p.sinkMass, total > 0 ? p.sinkMass / total : NaN, mdot, starLight() > 0 ? Math.max(lum, 0) : NaN, p.sinks > 0 ? p.sinkMax : NaN];
+}
 /** The diagnostics in DIAG_ROWS order. */
 const diagValues = (d: Diagnostics): number[] => {
   const m = d.magnetic;
@@ -6266,6 +6399,7 @@ const diagValues = (d: Diagnostics): number[] => {
   return [
     d.t, d.dt, d.steps, d.mass, d.maxMach, d.floored, d.jeansUnresolved, ...d.momentum, d.eKin, d.eInt, d.eGrav, d.eTot, d.nuclearHeating, liquidDeviation(d),
     ...radValues(d),
+    ...starValues(d),
     ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(MAG_ROWS - DISK_ROWS).fill(NaN)),
     ...(k ? [k.alphaMaxwell, k.alphaReynolds, k.qz, k.qphi] : new Array<number>(DISK_ROWS).fill(NaN)),
   ];
@@ -6437,10 +6571,15 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     if (c.col === BURN_COL) show = burn;
     else if (c.col === LIQUID_COL) show = cfg?.eos === 'liquid';
     else if (radCol(c.col)) show = rad;
+    else if (starCol(c.col)) show = !!cfg?.problem.sinks && (c.col !== STAR_LUM_COL || starLight() > 0);
     else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
     else continue;
     for (const el of [c.dt, c.dd, c.spark]) el.style.display = show ? '' : 'none';
   }
+  // The panel as tall as its longer column (its height is fixed: it contains its layout).
+  const rows = [0, 0];
+  for (const c of diagCells) if (c.dt.style.display !== 'none') rows[DIAG_SIDE[c.col]]++;
+  $('diag').style.height = `${17 * Math.max(rows[0], rows[1])}px`;
 }
 showMagneticRows(false);
 /** Each sink's block in the panel, shown while that mass is in the run. */
@@ -6587,7 +6726,7 @@ function exportDiagnostics() {
   const burns = !!burnSpec(cfg);
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (!radCol(i) || cfg.radiation === 'm1') ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (!!cfg.problem.sinks && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');
@@ -6860,6 +6999,7 @@ function tick(now: number) {
   advanceStroke(now);
   updateOrbit(now);
   updatePin(now);
+  refreshStars(now);
   if (pendingBrush) {
     // Logged after it is encoded: a re-mesh that waits goes first (AmrSim.encodeBrush) and logs
     // itself, and the log keeps that order. The stamps are taken before this frame's work is
