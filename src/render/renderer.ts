@@ -3,6 +3,7 @@ import type { ParticleSet } from '../particles/particles';
 import { rectangular, type GridShape } from '../domain';
 import { assemble } from '../gpu/shaders';
 import { bindGroup, bindGroupUsed, computePipeline, type Gpu } from '../gpu/device';
+import { countCompile } from '../gpu/progress';
 import { COOLING_MODULES } from '../cooling/cooling';
 import { LINEAR_FIELDS, MAGNETIC_FIELDS } from '../problems/types';
 import { hydroSlots, type DisplayAtlas, type SimConfig, type Simulation } from '../sim';
@@ -115,6 +116,11 @@ export const backgroundCss = (light: boolean) => `rgb(${(light ? BG_LIGHT : BG_D
 
 /** Floats per line vertex: position (box units, centered), color with alpha. */
 const LINE_FLOATS = 7;
+/**
+ * The volume view's pass has the tubes' depth (render/fieldlines.ts): the ray-marcher leaves it
+ * as it is, the block outline is tested against it, the guides are drawn over it.
+ */
+const tubeDepth = (compare: GPUCompareFunction): GPUDepthStencilState => ({ format: 'depth32float', depthWriteEnabled: false, depthCompare: compare });
 const BLOCK_COLOR = [0.75, 0.8, 0.9, 0.22];
 /** Guides through a tool, one color per axis. */
 const GUIDE_COLORS = [
@@ -388,7 +394,6 @@ export class Renderer {
   slice: { span: number; shift: number } | null = null;
   private tf: GPUTexture;
   private sampler: GPUSampler;
-  private pVolume!: GPURenderPipeline;
   private pSlice!: GPURenderPipeline;
   private gSlice?: GPUBindGroup;
   /**
@@ -433,7 +438,7 @@ export class Renderer {
    */
   orbit: { points: Float32Array; others: Float32Array[]; box: number; version: number } | null = null;
   private pathTube: PathTube;
-  private gVolume!: GPUBindGroup;
+  private gVolume?: GPUBindGroup;
   /** The volume view's resources but the field lines' tubes, its pipeline, and its bind group with the tubes as of FieldLines.version. */
   private volumeRes: Record<number, GPUBuffer | GPUTextureView | GPUSampler> = {};
   private volumePipe?: GPURenderPipeline;
@@ -449,7 +454,6 @@ export class Renderer {
    */
   private atlas: { sim: Simulation; tex: GPUTexture; info: DisplayAtlas } | null = null;
   private atlasUni: GPUBuffer;
-  private pVolumeAtlas!: GPURenderPipeline;
   private pPickAtlas!: GPUComputePipeline;
   private pAtlas?: GPUComputePipeline;
   private gAtlas: GPUBindGroup[] = [];
@@ -499,22 +503,53 @@ export class Renderer {
     this.pathTube = new PathTube(this.device);
   }
 
+  /** A full-screen pass (entry points vs and fs), with the tubes' depth attached if `withDepth`. */
+  private fullScreen(file: string, slots = {}, withDepth = false) {
+    const module = this.device.createShaderModule({ code: assemble(file, slots), label: file });
+    return this.device.createRenderPipelineAsync({
+      label: file,
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vs' },
+      fragment: { module, entryPoint: 'fs', targets: [{ format: this.format }] },
+      primitive: { topology: 'triangle-list' },
+      ...(withDepth ? { depthStencil: tubeDepth('always') } : {}),
+    });
+  }
+
+  /** The volume view's ray-marchers, by whether they march a 3D adaptive mesh's atlas. */
+  private volumePipes = new Map<boolean, Promise<GPURenderPipeline>>();
+
+  /**
+   * The volume view's ray-marcher for a uniform grid or (`atlas`) a 3D adaptive mesh, compiled
+   * the first time a run of that kind asks for it: the slowest of the display's shaders (cold,
+   * 0.5 s for the grid's and 1.2 s for the atlas's), which a 2D run never draws. Asked for at the
+   * start of a load, it compiles alongside the run's own pipelines.
+   */
+  volumePipeline(atlas: boolean): Promise<GPURenderPipeline> {
+    let p = this.volumePipes.get(atlas);
+    if (!p) {
+      p = this.fullScreen('render/raymarch.wgsl', atlas ? { volume: 'render/volume_atlas.wgsl' } : {}, true);
+      this.volumePipes.set(atlas, p);
+      p.catch(() => this.volumePipes.delete(atlas));
+    }
+    countCompile(p);
+    return p;
+  }
+
+  /**
+   * What a run of `cfg` draws with, asked for before it is built so that it compiles alongside
+   * the run's own pipelines and `attach` finds it ready: its field passes and, in 3D, its
+   * ray-marcher.
+   */
+  prefetch(fieldShader: string, cfg: SimConfig) {
+    const atlas = cfg.amrLevels > 0 && cfg.ndim === 3;
+    this.fieldPipelines(fieldShader, cfg, atlas).catch(() => {});
+    if (cfg.ndim === 3) this.volumePipeline(atlas).catch(() => {});
+  }
+
   async init() {
     const atlas = { volume: 'render/volume_atlas.wgsl' };
-    // The volume view's pass has the tubes' depth (render/fieldlines.ts): the ray-marcher leaves it
-    // as it is, the block outline is tested against it, the guides are drawn over it.
-    const depth = (compare: GPUCompareFunction): GPUDepthStencilState => ({ format: 'depth32float', depthWriteEnabled: false, depthCompare: compare });
-    const make = async (file: string, slots = {}, withDepth = false) => {
-      const module = this.device.createShaderModule({ code: assemble(file, slots), label: file });
-      return this.device.createRenderPipelineAsync({
-        label: file,
-        layout: 'auto',
-        vertex: { module, entryPoint: 'vs' },
-        fragment: { module, entryPoint: 'fs', targets: [{ format: this.format }] },
-        primitive: { topology: 'triangle-list' },
-        ...(withDepth ? { depthStencil: depth('always') } : {}),
-      });
-    };
+    const depth = tubeDepth;
     const lines = this.device.createShaderModule({ code: assemble('render/lines.wgsl'), label: 'lines' });
     const linePipe = (label: string, compare: GPUCompareFunction) =>
       this.device.createRenderPipelineAsync({
@@ -581,10 +616,9 @@ export class Renderer {
       lightPipe(false),
       lightPipe(true),
     ]);
-    [this.pVolume, this.pVolumeAtlas, this.pSlice, this.pPick, this.pPickAtlas, this.pLines, this.pGuides] = await Promise.all([
-      make('render/raymarch.wgsl', {}, true),
-      make('render/raymarch.wgsl', atlas, true),
-      make('render/slice.wgsl'),
+    // (The volume view's ray-marchers are compiled when a 3D run asks for one: volumePipeline.)
+    [this.pSlice, this.pPick, this.pPickAtlas, this.pLines, this.pGuides] = await Promise.all([
+      this.fullScreen('render/slice.wgsl'),
       computePipeline(this.device, assemble('render/pick.wgsl'), 'pick'),
       computePipeline(this.device, assemble('render/pick.wgsl', atlas), 'pick (adaptive mesh)'),
       linePipe('block outline', 'less-equal'),
@@ -631,7 +665,7 @@ export class Renderer {
    * settings (gpu/device.ts), so asking for them before the run is built has them compiling
    * alongside its own pipelines, and `attach` then finds them ready.
    */
-  fieldPipelines(fieldShader: string, cfg: SimConfig, atlas: boolean) {
+  private fieldPipelines(fieldShader: string, cfg: SimConfig, atlas: boolean) {
     const d = this.device;
     const { code, k } = this.fieldCode(fieldShader, cfg);
     return Promise.all([
@@ -667,6 +701,10 @@ export class Renderer {
       });
     }
     this.dims = dims.slice();
+    // A 2D run has nothing to ray-march (encode): it has no volume view to bind.
+    const marched = dims[2] > 1;
+    const volumePipe = marched ? this.volumePipeline(!!info) : null;
+    let volumeRes: Record<number, GPUBuffer | GPUTextureView | GPUSampler> = {};
     if (info) {
       if (!this.atlas || this.atlas.tex.width !== info.side) {
         this.atlas?.tex.destroy();
@@ -686,13 +724,13 @@ export class Renderer {
       d.queue.writeBuffer(this.atlasUni, 0, a);
       const bt = sim.fieldResources(0, 0)[30] as GPUBuffer;
       const res = { 0: this.cam, 1: this.atlas.tex.createView(), 2: this.tf.createView(), 3: this.sampler, 7: info.idx.createView(), 8: this.atlasUni, 30: bt };
-      this.setVolume(this.pVolumeAtlas, res);
+      volumeRes = res;
       this.gPick = bindGroup(d, this.pPickAtlas, { ...res, 4: this.pickIn, 5: this.pickOut });
     } else {
       this.atlas?.tex.destroy();
       this.atlas = null;
       const res = { 0: this.cam, 1: this.vol!.createView(), 2: this.tf.createView(), 3: this.sampler };
-      this.setVolume(this.pVolume, res);
+      volumeRes = res;
       this.gPick = bindGroup(d, this.pPick, { ...res, 4: this.pickIn, 5: this.pickOut });
     }
     // The slice's and the projection's map: one texel per cell of the finest level, on either
@@ -711,7 +749,14 @@ export class Renderer {
       });
       this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView() });
     }
-    [this.pField, this.pPlane, this.pProject, this.pAtlas] = await this.fieldPipelines(sim.fieldShader, sim.cfg, !!info);
+    const [fieldPipes, pipe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe]);
+    [this.pField, this.pPlane, this.pProject, this.pAtlas] = fieldPipes;
+    if (pipe) this.setVolume(pipe, volumeRes);
+    else {
+      this.volumePipe = undefined;
+      this.gVolume = undefined;
+      this.gVolumeTubes = null;
+    }
     // One per parity of the state, of the species and of the radiation (a run without species
     // binds a stand-in).
     this.noSpecies ??= d.createTexture({ label: 'no species', size: [1, 1, 1], dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING });
@@ -1216,8 +1261,8 @@ export class Renderer {
         }
         : {}),
     });
-    rp.setPipeline(volume ? (this.atlas ? this.pVolumeAtlas : this.pVolume) : this.pSlice);
-    rp.setBindGroup(0, volume ? (tubes ? this.volumeWithTubes() : this.gVolume) : this.gSlice!);
+    rp.setPipeline(volume ? this.volumePipe! : this.pSlice);
+    rp.setBindGroup(0, volume ? (tubes ? this.volumeWithTubes() : this.gVolume!) : this.gSlice!);
     rp.draw(3);
     if (volume) this.drawLines(rp, sim, v.showBlocks);
     else if (v.mode !== 'projection' || nz === 1) this.fieldLines.drawFlat(rp);

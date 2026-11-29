@@ -1982,7 +1982,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     cfg = next;
     if (ndim < 3) view.sliceAxis = 2;
     // The display's pipelines compile alongside the run's own; attach then finds them ready.
-    renderer.fieldPipelines(fieldShaderFor(cfg), cfg, cfg.amrLevels > 0 && cfg.ndim === 3).catch(() => {});
+    renderer.prefetch(fieldShaderFor(cfg), cfg);
     // Shown as soon as it can be drawn; on the adaptive mesh it starts stepping once its update
     // pass has compiled (gpu/device.ts), the slowest part of a first load.
     const s = await createSim(gpu, cfg, { deferUpdate: true }).finally(() => setLoadStage(''));
@@ -5860,7 +5860,7 @@ async function magnetizeStar(star: { n: number; K: number; rhoc: number; center:
     await gpu.device.queue.onSubmittedWorkDone();
     await new Promise((r) => setTimeout(r, 250));
     cfg = next;
-    renderer.fieldPipelines(fieldShaderFor(cfg), cfg, cfg.amrLevels > 0 && cfg.ndim === 3).catch(() => {});
+    renderer.prefetch(fieldShaderFor(cfg), cfg);
     const s = await createSim(gpu, cfg, { deferUpdate: true });
     await renderer.attach(s);
     sim = s;
