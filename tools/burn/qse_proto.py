@@ -41,6 +41,7 @@ CO_ON = 0.03               # carbon + oxygen below this: on the path (the table'
 
 ST = dict(np.load(train.HERE / "qsestages.npz"))        # stages 1 and 2 (qse_stages_table.py)
 STAGES = os.environ.get("QSE_STAGES", "1") != "0"
+STAGE3 = os.environ.get("QSE_STAGE3", "0") == "1"   # 1: the self-heated silicon stage (experimental: 2 of 3 worst step-test starts improve, it overshoots Ni56; off by default)
 C_OFF = float(ST["c_off"])  # carbon below this: stage 2
 O_OFF = 0.02               # oxygen below this: stage 3 (the silicon path starts at C + O < 0.02)
 HE_MAX = 0.01              # stage 1: more helium than this goes to the surrogate (fresh fuel holds none)
@@ -228,6 +229,20 @@ def _follow(i, f, tp, Xp, W, dt, end):
     return ok, Xn - XcB, left
 
 
+def _rows_fallback(weights, cok, ok):
+    """The blend's weights, with a density row that finds no match dropped and the other taking
+    its share: a cell between two rows was vetoed by the farther one (10% of the weight) having
+    no path through its temperature (2026-11-29). Weights renormalized to sum to 1."""
+    W = np.stack(weights, axis=1)
+    h = W.shape[1] // 2                 # the first half of the paths are the lower row's
+    a, b = cok
+    W[:, :h] *= a[:, None]
+    W[:, h:] *= b[:, None]
+    tot = W.sum(axis=1)
+    ok = ok & (a | b) & (tot > 0)
+    return W / np.where(tot > 0, tot, 1.0)[:, None], ok
+
+
 def _stage1(lr, T, X, dt):
     """Carbon burning: per density row, the start temperature whose path passes through the
     cell's temperature at its carbon (for each start C/O), then the two starts whose oxygen there
@@ -241,7 +256,7 @@ def _stage1(lr, T, X, dt):
     ir, u, inside = _rho_corners(lr)
     NT, NC = ST["Tc"].shape[1], ST["Tc"].shape[2]
     jt, jc = np.arange(NT)[None, :, None], np.arange(NC)[None, None, :]
-    paths, weights, ok = [], [], inside.copy()
+    paths, weights, ok, cok = [], [], inside.copy(), []
     for r, wr in ((ir, 1 - u), (ir + 1, u)):
         rr = r[:, None, None]
         Ti = ST["Tc"][rr, jt, jc, i[:, None, None]]
@@ -265,7 +280,8 @@ def _stage1(lr, T, X, dt):
         with np.errstate(invalid="ignore"):
             w = np.nan_to_num(np.clip((oa - o) / np.where(oa > ob, oa - ob, 1.0), 0, 1))
         w = np.where(top, 1.0, w)
-        ok &= good | (wr <= 0)            # a density row with no weight cannot veto
+        rok = good.copy()                 # this density row's own match
+        cok.append(rok)
         for c, wc in ((k, 1 - w), (k + 1, w)):
             kt, vt = kT[rows, c], vT[rows, c]
             for t_, wt in ((kt, 1 - vt), (kt + 1, vt)):
@@ -273,7 +289,7 @@ def _stage1(lr, T, X, dt):
                 weights.append(wr * wc * wt)
     tp = np.stack([ST["tc"][r, t_, c] for r, t_, c in paths], axis=1)           # (m, 8, L)
     Xp = np.stack([ST["Xc"][r, t_, c] for r, t_, c in paths], axis=1)           # (m, 8, L, 13)
-    W = np.stack(weights, axis=1)
+    W, ok = _rows_fallback(weights, cok, ok)
     okf, D, left = _follow(i, f, tp, Xp, W, dt, end)
     _carry_on(paths, W, tp[:, :, end], Xp[:, :, end], D, left)
     return ok & okf, D, left
@@ -355,7 +371,7 @@ def _stage2(lr, T, X, dt):
     ir, u, inside = _rho_corners(lr)
     NT, NC = ST["To"].shape[1], ST["To"].shape[2]
     jt, jc = np.arange(NT)[None, :, None], np.arange(NC)[None, None, :]
-    paths, weights, ok = [], [], inside.copy()
+    paths, weights, ok, cok = [], [], inside.copy(), []
     for r, wr in ((ir, 1 - u), (ir + 1, u)):
         rr, ii = r[:, None, None], i[:, None, None]
         Ti = ST["To"][rr, jt, jc, ii]
@@ -367,17 +383,18 @@ def _stage2(lr, T, X, dt):
         Gb = np.take_along_axis(np.moveaxis(Gx, 1, 2), kT[..., None] + 1, -1)[..., 0]
         gc = np.where(okT, (1 - vT) * Ga + vT * Gb, np.nan)                           # (m, NC)
         k, w, good = _pick(gc, gcell, G_SLACK)
-        ok &= good | (wr <= 0)
+        rok = good.copy()
+        cok.append(rok)
         for c, wc in ((k, 1 - w), (k + 1, w)):
             kt, vt = kT[rows, c], vT[rows, c]
             # a start with no temperature match that carries no weight is harmless
-            ok &= okT[rows, c] | (wc <= 0) | (wr <= 0)
+            rok &= okT[rows, c] | (wc <= 0)
             for t_, wt in ((kt, 1 - vt), (kt + 1, vt)):
                 paths.append((r, t_, c))
                 weights.append(wr * wc * wt)
     tp = np.stack([ST["to"][r, t_, c] for r, t_, c in paths], axis=1)
     Xp = np.stack([ST["Xo"][r, t_, c] for r, t_, c in paths], axis=1)
-    W = np.stack(weights, axis=1)
+    W, ok = _rows_fallback(weights, cok, ok)
     okf, D, left = _follow(i, f, tp, Xp, W, dt, end)
     over = np.nonzero(left > 0)[0]
     if len(over):
@@ -461,6 +478,133 @@ def stage_step(lr, T, X, dt, use_frozen=True):
     return on, Xn, left
 
 
+GL3 = np.linspace(0.005, 0.95, 64)   # stage-3 clock levels: the iron group's mass fraction
+HE_MAX3 = 0.5              # stage 3: paths hold their own photodisintegration helium
+O_MAX3 = 0.1               # stage 3: oxygen a cell may still hold once silicon burning is under way
+
+
+def _stage3_levels():
+    """The self-heated silicon-burning records keyed by the iron group's fraction g: each path's
+    continuation past the oxygen stage (Xpo, Tpo at times TAU after it) read at levels GL3 (the
+    first time g reaches each, interpolated between samples; NaN where it never does, or starts
+    above it). Time (tg), composition (Xg) and temperature (Tg) at each level."""
+    if "Xpo" not in ST or ST["Xpo"].ndim != 5:
+        return
+    Xq, Tq, tau = ST["Xpo"], ST["Tpo"], ST["tau"]
+    g = Xq[..., FE].sum(axis=-1)                                   # (r, t, c, Q)
+    gm = np.maximum.accumulate(np.where(np.isfinite(g), g, -np.inf), axis=-1)
+    sh = g.shape[:-1]
+    tg = np.full(sh + (len(GL3),), np.nan)
+    Tg = np.full(sh + (len(GL3),), np.nan)
+    Xg = np.full(sh + (len(GL3), 13), np.nan)
+    for l, v in enumerate(GL3):
+        above = gm >= v
+        k = np.argmax(above, axis=-1)
+        ok = above.any(axis=-1) & (k > 0)
+        k = np.maximum(k, 1)[..., None]
+        ga, gb = np.take_along_axis(gm, k - 1, -1)[..., 0], np.take_along_axis(gm, k, -1)[..., 0]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            f = np.clip((v - ga) / (gb - ga), 0, 1)
+        f = np.where(ok & np.isfinite(f), f, np.nan)
+        tg[..., l] = tau[k[..., 0] - 1] + f * (tau[k[..., 0]] - tau[k[..., 0] - 1])
+        Ta, Tb = np.take_along_axis(Tq, k - 1, -1)[..., 0], np.take_along_axis(Tq, k, -1)[..., 0]
+        Tg[..., l] = Ta + f * (Tb - Ta)
+        Xa = np.take_along_axis(Xq, (k - 1)[..., None], -2)[..., 0, :]
+        Xb = np.take_along_axis(Xq, k[..., None], -2)[..., 0, :]
+        Xg[..., l, :] = Xa + f[..., None] * (Xb - Xa)
+    ST["tg"], ST["Tg"], ST["Xg"] = tg, Tg, Xg
+
+
+_stage3_levels()
+
+
+def _tau_at(Xq, tq):
+    """Rows' compositions at times tq past the oxygen stage's end, from their samples Xq (k, Q,
+    13) at TAU (log-interpolated in time; clamped at the last sample, 1 s, by when the path is at
+    its equilibrium). Returns X and whether the samples used are present."""
+    tau = ST["tau"]
+    lt = np.log(np.maximum(tau, 1e-30))
+    tq = np.clip(tq, 0.0, tau[-1])
+    q = np.clip(np.searchsorted(tau, tq) - 1, 0, len(tau) - 2)
+    g = np.where(q == 0, tq / tau[1], (np.log(np.maximum(tq, 1e-30)) - lt[q]) / (lt[q + 1] - lt[q]))
+    g = np.clip(g, 0, 1)
+    rows = np.arange(len(tq))
+    a, b = Xq[rows, q], Xq[rows, q + 1]
+    ok = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
+    return np.nan_to_num(a) + g[:, None] * np.nan_to_num(b - a), ok
+
+
+def _stage3(lr, T, X, dt):
+    """Silicon burning along the same self-heated paths (each path's own continuation past the
+    oxygen stage): per density row, the start temperature whose path passes through the cell's
+    temperature at its iron-group fraction (for each start C/O), then the starts whose silicon
+    group there brackets the cell's; eight paths, each followed by time from where the cell sits
+    on it. The constant-temperature silicon table (path_step) re-projected a cell onto the path
+    at its current temperature every step, and near equilibrium at T9 6.5-7.7, where the
+    Ni/Fe/He balance moves with temperature, that drifted: one step-test start fell from Ni56
+    0.44 to 0.17 by 1e-3 s (2026-11-29)."""
+    if "tg" not in ST:
+        return np.zeros(len(X), bool), np.zeros_like(X), np.zeros(len(X))
+    lv = 1.0 - GL3                       # a decreasing clock for _level
+    m = len(X)
+    rows = np.arange(m)
+    gcell = X[:, FE].sum(axis=1)
+    i, f = _level(lv, 1.0 - gcell)
+    Gcell = X[:, QSE].sum(axis=1)
+    ir, u, inside = _rho_corners(lr)
+    NT, NC = ST["Tg"].shape[1], ST["Tg"].shape[2]
+    jt, jc = np.arange(NT)[None, :, None], np.arange(NC)[None, None, :]
+    paths, weights, ok, cok = [], [], inside & (gcell >= GL3[0]) & (gcell <= GL3[-1]), []
+    for r, wr in ((ir, 1 - u), (ir + 1, u)):
+        rr, ii = r[:, None, None], i[:, None, None]
+        Ti = ST["Tg"][rr, jt, jc, ii]
+        Tx = Ti + f[:, None, None] * (ST["Tg"][rr, jt, jc, ii + 1] - Ti)               # (m, NT, NC)
+        Gi = ST["Xg"][rr, jt, jc, ii, QSE].sum(axis=-1)
+        Gx = Gi + f[:, None, None] * (ST["Xg"][rr, jt, jc, ii + 1, QSE].sum(axis=-1) - Gi)
+        kT, vT, okT = _bracket(np.moveaxis(Tx, 1, 2), np.repeat(T[:, None], NC, 1))   # (m, NC)
+        Ga = np.take_along_axis(np.moveaxis(Gx, 1, 2), kT[..., None], -1)[..., 0]
+        Gb = np.take_along_axis(np.moveaxis(Gx, 1, 2), kT[..., None] + 1, -1)[..., 0]
+        gc = np.where(okT, (1 - vT) * Ga + vT * Gb, np.nan)
+        k, w, good = _pick(gc, Gcell, G_SLACK)
+        rok = good.copy()
+        cok.append(rok)
+        for c, wc in ((k, 1 - w), (k + 1, w)):
+            kt, vt = kT[rows, c], vT[rows, c]
+            rok &= okT[rows, c] | (wc <= 0)
+            for t_, wt in ((kt, 1 - vt), (kt + 1, vt)):
+                paths.append((r, t_, c))
+                weights.append(wr * wc * wt)
+    W, ok = _rows_fallback(weights, cok, ok)
+    D = np.zeros((m, 13))
+    for p, (r, t_, c) in enumerate(paths):
+        w = W[:, p]
+        use = w > 0
+        tgp = ST["tg"][r, t_, c]                                       # (m, L)
+        t0 = tgp[rows, i] + f * (tgp[rows, i + 1] - tgp[rows, i])      # where the cell sits on this path
+        Xq = ST["Xpo"][r, t_, c]                                       # (m, Q, 13)
+        Xa, oka = _tau_at(Xq, np.nan_to_num(t0))
+        Xb, okb = _tau_at(Xq, np.nan_to_num(t0) + dt)
+        ok &= ~use | (np.isfinite(t0) & oka & okb)
+        D += np.where(use[:, None], w[:, None] * (Xb - Xa), 0.0)
+    return ok, D, np.zeros(m)
+
+
+def stage3_step(lr, T, X, dt):
+    """Stage 3 for each row (carbon and oxygen gone): (on, X', no time left over)."""
+    n = len(X)
+    on, Xn = np.zeros(n, bool), X.copy()
+    # silicon burning well under way may still hold some oxygen (one step-test cell after its
+    # first step: O 0.038, the iron group 0.46, He 0.25): the iron group past the first level,
+    # and oxygen under O_MAX3
+    sel = (X[:, 0] <= HE_MAX3) & (X[:, 1] < C_OFF) & ((X[:, 2] < O_OFF) | ((X[:, 2] < O_MAX3) & (X[:, FE].sum(axis=1) >= GL3[0])))
+    c = np.nonzero(sel)[0]
+    if len(c):
+        ok, D, _ = _stage3(lr[c], T[c], X[c], dt[c])
+        r = c[ok]
+        on[r], Xn[r] = True, _apply(X[r], D[ok])
+    return on, Xn, np.zeros(n)
+
+
 def _si_step(lr, T, X, dt):
     on, Xn = path_step(lr, T, X, dt)
     return on, Xn, np.zeros(len(X))
@@ -486,6 +630,8 @@ def cover_dt(rho, T, X, chunk=2000):
                 lim = np.where(frozen(lr[s], T[s], X[s], np.full(m, d)), d, lim)
         else:
             lim = np.zeros(m)
+        if STAGE3:
+            path |= stage3_step(lr[s], T[s], X[s], tiny)[0]
         path |= _si_step(lr[s], T[s], X[s], tiny)[0]
         out[s] = np.where(path, np.inf, lim)
     return out
@@ -496,7 +642,7 @@ def covered(rho, T, X, chunk=2000):
     lr = np.log10(np.asarray(rho, dtype=np.float64))
     T, X = np.asarray(T, dtype=np.float64), np.asarray(X, dtype=np.float64)
     out = np.zeros(len(X), bool)
-    stages = ([stage_step] if STAGES else []) + [_si_step]
+    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + [_si_step]
     for a in range(0, len(X), chunk):
         s = slice(a, a + chunk)
         dt = np.full(len(X[s]), 1e-12)
@@ -522,7 +668,7 @@ def hybrid_roll(model, rho, X0, T0, dt, steps, record=0):
     n = len(X)
     r_t = torch.tensor(lr, dtype=torch.float32, device=train.dev)
     rho_t = torch.tensor(rho, dtype=torch.float32, device=train.dev)
-    stages = ([stage_step] if STAGES else []) + [_si_step]
+    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + [_si_step]
     dts = np.broadcast_to(np.asarray(dt, dtype=np.float64), (n,)).copy()
     seen = []
     at = set(np.random.default_rng(2).choice(steps, size=min(record, steps), replace=False).tolist()) if record else set()
@@ -534,7 +680,7 @@ def hybrid_roll(model, rho, X0, T0, dt, steps, record=0):
                 k = np.nonzero((rem > 0) & ~moved)[0]
                 if len(k) == 0:
                     continue
-                if st is stage_step:      # self-heated paths: the cell's own temperature
+                if st is not _si_step:    # self-heated paths: the cell's own temperature
                     on, Xb, left = st(lr[k], T[k], X[k], rem[k])
                 else:                     # the silicon path is at constant T: at the step's mean T
                     on, Xb, left = _pc(st, lr[k], X[k], T[k], rem[k], rho[k])
