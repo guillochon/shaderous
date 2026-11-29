@@ -10,6 +10,7 @@ struct PartView {
   lo: vec4<f32>,     // the domain's lower corner relative to the box center; w: the view box's side
   hi: vec4<f32>,     // its upper corner
   mode: vec4<f32>,   // (1 volume view, 0 a map; point radius in pixels; canvas width and height in pixels)
+  samp: vec4<f32>,   // (s, n1, base, 0): instances below n1 draw every s-th of the first base slots, s times as bright; the rest the slots from base on, whole
 }
 
 @group(0) @binding(5) var<storage, read> PPOS: array<vec4<f32>>;
@@ -31,13 +32,17 @@ fn map_axes_p() -> vec2<i32> {
 }
 
 @vertex
-fn part_vs(@builtin(vertex_index) k: u32, @builtin(instance_index) i: u32) -> POut {
+fn part_vs(@builtin(vertex_index) k: u32, @builtin(instance_index) inst: u32) -> POut {
   var out: POut;
   // Off screen unless drawn: past the slots in use, or dead.
   out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
   out.corner = vec2<f32>(0.0);
   out.color = vec4<f32>(0.0);
   out.w = 1.0;
+  let stride = u32(PV.samp.x);
+  let n1 = u32(PV.samp.y);
+  let sampled = inst < n1;
+  let i = select(u32(PV.samp.z) + inst - n1, inst * stride, sampled);
   if (i >= PHEAD[3]) { return out; }
   let flags = bitcast<u32>(PACC[i].w);
   if ((flags & 1u) != 0u) { return out; }
@@ -52,7 +57,8 @@ fn part_vs(@builtin(vertex_index) k: u32, @builtin(instance_index) i: u32) -> PO
   // Particles of mass, fainter the more there are: drawn added, a galaxy's millions would make
   // its disk one white blot over the gas. Each takes 1 / N of 20,000 points' light, so where they
   // crowd (a disk's center) they still add up to bright and where they thin out they fade.
-  if (p.w > 0.0) { col = vec4<f32>(1.0, 0.86, 0.55, 0.6 * min(1.0, 20000.0 / f32(max(PHEAD[3], 1u)))); }
+  // (A sampled particle stands for `stride` of them.)
+  if (p.w > 0.0) { col = vec4<f32>(1.0, 0.86, 0.55, min(0.6 * min(1.0, 20000.0 / f32(max(PHEAD[3], 1u))) * select(1.0, f32(stride), sampled), 0.6)); }
   if ((flags & 4u) != 0u) {
     col = vec4<f32>(1.0, 0.55, 0.2, 0.9);
     radius *= 2.0;

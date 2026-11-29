@@ -499,6 +499,8 @@ export class ParticleSet {
     this.nextId = 0;
     this.writeHead(0);
     if (data) this.add(data);
+    this.base = this.written;
+    this.slotsSeen = this.written;
     if (this.host.sinks) this.resetSinks(data);
   }
 
@@ -574,6 +576,15 @@ export class ParticleSet {
     this.host.device.queue.writeBuffer(this.head, 0, h);
     this.host.device.queue.writeBuffer(this.args, 0, new Uint32Array([Math.ceil(count / 256), 1, 1, 0]));
   }
+
+  /**
+   * The setup's own particles, the first slots (set()): those made on the GPU since (sinks, stars),
+   * and the tools' tracers, come after them. The drawing samples the first and draws the rest
+   * whole (src/render/renderer.ts drawParticles).
+   */
+  base = 0;
+  /** The slots in use when the totals were last read (a lower bound on the count now). */
+  slotsSeen = 0;
 
   /** No particle has been placed and none can be made: the readouts may skip the set. */
   get empty(): boolean {
@@ -670,6 +681,7 @@ export class ParticleSet {
       this.staging.unmap();
       const u = new Uint32Array(a.buffer);
       const slots = u[PART_SUMS + PH_COUNT];
+      this.slotsSeen = Math.max(this.written, slots);
       return {
         count: Math.round(a[0]),
         slots,

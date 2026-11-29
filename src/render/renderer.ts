@@ -366,6 +366,11 @@ export interface ProfileValues {
   solid: Uint8Array;
 }
 
+/** The most of a run's own particles drawn each frame: beyond it they are sampled (drawParticles). */
+const PARTICLES_DRAWN = 250_000;
+/** Slots past the count last read that are drawn too: the particles made since (8192 stars a step at most). */
+const PARTICLE_MARGIN = 65_536;
+
 export class Renderer {
   private device: GPUDevice;
   private ctx: GPUCanvasContext;
@@ -481,7 +486,7 @@ export class Renderer {
     this.rangeBuf = this.device.createBuffer({ size: RANGE_WORDS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.rangeStage = this.device.createBuffer({ size: RANGE_WORDS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.atlasUni = this.device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.partView = this.device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.partView = this.device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.noTube = this.device.createTexture({ label: 'no tubes', size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
     this.fieldLines = new FieldLines(this.device, this.format);
     this.pathTube = new PathTube(this.device);
@@ -1282,7 +1287,15 @@ export class Renderer {
     const lo = [0, 1, 2].map((a) => (a === 2 && c.ndim === 2 ? -box / 2 : -box / 2));
     const hi = lo.map((l) => l + box);
     const dpr = this.fixedSize ? 1 : this.canvas.width / Math.max(1, this.canvas.clientWidth);
-    const view = new Float32Array([...lo, box, ...hi, 0, volume ? 1 : 0, 1.5 * dpr, this.canvas.width, this.canvas.height]);
+    // The setup's own particles (the first `base` slots) sampled: every s-th of them, each s times
+    // as bright, at most PARTICLES_DRAWN of them; a galaxy's millions cost as much to draw as its
+    // gas (2.5 million points took 80 ms of a 220 ms step). What comes after them (sinks, stars
+    // made since, the tools' tracers) drawn whole, up to a margin past the slots last counted.
+    const base = set.base;
+    const s = Math.max(1, Math.ceil(base / PARTICLES_DRAWN));
+    const n1 = Math.ceil(base / s);
+    const tail = Math.max(0, Math.min(set.capacity, Math.max(set.slotsSeen, base) + PARTICLE_MARGIN) - base);
+    const view = new Float32Array([...lo, box, ...hi, 0, volume ? 1 : 0, 1.5 * dpr, this.canvas.width, this.canvas.height, s, n1, base, 0]);
     this.device.queue.writeBuffer(this.partView, 0, view);
     if (this.gParticles?.set !== set) {
       const res = { 0: this.cam, 5: set.pos, 6: set.acc, 7: set.head, 8: this.partView };
@@ -1290,7 +1303,7 @@ export class Renderer {
     }
     rp.setPipeline(volume ? this.pParticlesDepth : this.pParticles);
     rp.setBindGroup(0, volume ? this.gParticles.depth : this.gParticles.flat);
-    rp.draw(6, set.capacity);
+    rp.draw(6, n1 + tail);
   }
 
   /** Volume view: the outline of the mesh's blocks, then the guides through a tool. */

@@ -4434,7 +4434,10 @@ Each component is a Gaussian draw from a seeded generator. The unit test draws 4
 particles: their surface density in rings at 2 to 12 kpc is the Miyamoto-Nagai disk's to 5%,
 their rotation between 0.85 and 1.01 of the circular speed, and their Q at 8 kpc 1.3 to 1.75 for 1.5.
 Particles of mass are drawn fainter the more there are (each $`\min(1, 2\times10^4/N)`$ of the
-usual light), so a disk of millions shows its structure and the gas through it.
+usual light), so a disk of millions shows its structure and the gas through it. Beyond 250,000 of
+the setup's own particles the drawing samples them, every $`s`$-th drawn $`s`$ times as bright;
+what the run adds after them (sinks, stars made since, the tools' tracers) is drawn whole. Drawing
+all 2.5 million of `galaxy`'s took 80 ms of a 220 ms step while the run played; sampled, 3 ms.
 
 | Test (3D, blocks, 156 pc: 256 finest across 40 kpc; 500,000 disk and 125,000 bulge particles; gas at Q = 3) | Measured |
 |---|---|
