@@ -92,7 +92,8 @@ def path_step(lr, T, X, dt):
 
     i, f = locate(pg, p[k])                                    # where the cell is on the path
     l_star = lt[rows, i] + f * (lt[rows, i + 1] - lt[rows, i])
-    j, g = locate(lt, np.log(np.exp(l_star) + dt))             # where it is dt later
+    dk = np.broadcast_to(np.asarray(dt, dtype=np.float64), (len(X),))[k]   # dt: one, or per row
+    j, g = locate(lt, np.log(np.exp(l_star) + dk))             # where it is dt later
     Xk = Xp[k, j] + g[:, None] * (Xp[k, j + 1] - Xp[k, j])
     Xn[k] = np.maximum(Xk, 0)
     return on, Xn
@@ -213,6 +214,20 @@ def stage_step(lr, T, X, dt):
 def _si_step(lr, T, X, dt):
     on, Xn = path_step(lr, T, X, dt)
     return on, Xn, np.zeros(len(X))
+
+
+def covered(rho, T, X, chunk=2000):
+    """Which states a table steps (any stage): the surrogate is trained on the rest."""
+    lr = np.log10(np.asarray(rho, dtype=np.float64))
+    T, X = np.asarray(T, dtype=np.float64), np.asarray(X, dtype=np.float64)
+    out = np.zeros(len(X), bool)
+    stages = ([stage_step] if STAGES else []) + [_si_step]
+    for a in range(0, len(X), chunk):
+        s = slice(a, a + chunk)
+        dt = np.full(len(X[s]), 1e-12)
+        for st in stages:
+            out[s] |= st(lr[s], T[s], X[s], dt)[0]
+    return out
 
 
 def _pc(step, lr, X, T, dt, rho):
