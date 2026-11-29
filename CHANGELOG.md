@@ -92,6 +92,89 @@ What changed in each release of Shaderous. A release's section here is the body 
   filling its lobe started with no field in the tip at L1 that becomes the stream. The taper now
   follows the star as it will settle, solved before the run in the settling's own balance
   (about 1.5 s a star).
+- **One-dimensional runs** (`dim=1`): a row of cells, drawn repeated across the axis. On the
+  uniform grid and the adaptive mesh, in curved geometries, with gravity, species, burning,
+  cooling, viscosity, conduction, compressive driving, comoving coordinates, magnetic fields,
+  implicit pressure, the liquid, radiation, walls, pistons and inflow. Uniform grids go to
+  262,144 cells (past 2048 on blocks with no levels), and zoomed in far enough every cell is a
+  pixel. Brio-Wu matches the published plateau; the radiative shock agrees between 1D, 2D and
+  refined blocks.
+- **Particles** (docs/numerics.md section 27): light tracers and particles with mass on the
+  uniform grid and on blocks, stepped kick-drift-kick with the gas, pulling on the gas, on
+  one another and on point masses (momentum conserved), with totals in the diagnostics. A
+  `cluster` setup part places a Plummer sphere or a uniform ball. The query tool's tracer is now
+  a light particle, no longer one of the 32 point-mass slots.
+- **Sink particles made from the gas** (`physics.sinks`): a cell at the finest level above the
+  threshold (the Jeans density at four cells, unless given), at a potential minimum with
+  converging flow, makes a sink, which then accretes the bound gas within its radius. The same
+  sinks run to run. The query tool reads a star's mass, accretion rate and luminosity; the
+  diagnostics give the stars' count, mass, efficiency, accretion rate and luminosity.
+- **Star-forming molecular clouds**: 1000 M☉ of 10 K gas in a 3 pc sphere, stirred at virial
+  parameter 1, refined on the Jeans length, in pc and km/s. Variants: *Magnetized* (a
+  Kolmogorov tangled field at plasma beta 0.1, `cloud-field` part, with an optional uniform
+  field), *Radiating* (Bell & Lin's ice-grain dust opacity, a solar molecular composition, and
+  sinks that release their accretion luminosity into the gas) and *Magnetized, radiating*. The
+  turbulent cloud puts 88% of its mass in sinks by two free-fall times (validation `cloud-sfe`).
+- **Radiation transport with a magnetic field**, on the uniform grid and on blocks (validation
+  `rad-mhd`).
+- **Galaxies**: a `galaxy` part (logarithmic halo, Miyamoto-Nagai disk, Hernquist bulge, and
+  optional spiral arms in the pattern's frame), and a `galaxy-gas` flow in equilibrium with it,
+  self-gravitating, with a hot halo. A `galaxy` cooling module (Koyama & Inutsuka to Rosen &
+  Bregman), stochastic star formation by the Schmidt law, and supernovae delayed 3-40 Myr by the
+  stars' age. The disk and bulge can be live (`live`: 2.5 million particles). Presets under
+  *Disk galaxy*: axisymmetric and spiral shocks (2D and 3D), self-gravitating gas, a star-forming
+  interstellar medium, and live stars with gas or with the star-forming medium.
+- **Large particle sets drawn as starlight**: past 250,000 particles, each is one pixel adding
+  its mass to the projected surface density, the same at any zoom, every particle drawn
+  (2.5 million cost 3 ms a step). Particles with mass are drawn fainter the more there are.
+- **Refinement zones** (`mesh.zones`; the Setup dialog's Mesh page): spheres, shells and cones
+  about L1 or a star kept at the finest level whatever their gas, with tiers that say which
+  give up blocks first when the budget runs out. *Add binary zones* places the set for a binary.
+- **Start-up damping** (`physics.startDamping`): every cell's velocity damped at a rate that
+  falls smoothly to zero, so what settled stars are still out of balance with is taken away
+  while small instead of ringing through the run.
+- **A star field's edge as a setting** (`field.cut`): the fraction of the central pressure where
+  a dipole or random field stops (0 for the surface; it was fixed at 1%).
+- **The cell's equations in the pinned readout**: the mass, momentum and energy equations the
+  run solves, with only the terms that are on (fluxes, pressure, gravity, cooling, frames,
+  damping zones, sources and sinks, expansion, MHD, burning, radiation, species), each colored
+  by its size against the largest, with a sum that shows when terms balance; sparklines and CSV
+  export. Runs that burn add a graph of the network's 13 nuclei and 16 reactions at the cell,
+  with each reaction's net rate. On phones the readout is a sheet along the bottom.
+- **Twelve presets with exact solutions** from ExactPack, each checked against its solution
+  (validation `exact`): Riemann problems (Einfeldt 1-2-3, stationary contact, slow shock,
+  shock-contact-shock, LeBlanc), the Noh implosion, the uniform collapse, Coggeshall, Mader and
+  EHEP, with the open faces held at the exact solution.
+- **A search box over the preset menu**: a fuzzy match on presets and their variants ("kh",
+  "tidal full"), closest first; the magnifying-glass button opens it ready to type.
+- **Tool hotkeys**: M V T O B G S K R Q P pick up or put away each editing tool; the letter shows
+  on hover.
+- **Share shows a QR code** of the link, for a phone, with the link in a field to copy by hand
+  when the clipboard refuses.
+- **Smoother isosurfaces**: a jump across several contour levels within a cell (a planet's
+  edge) is drawn once at its middle, instead of in terraces following the cells. While a brush
+  tool is in hand, the curve where its ball meets each isosurface is drawn.
+- **A frame that follows a gas-only binary** also holds its center of mass at the origin.
+- **A burning watch** for helium and carbon-oxygen runs: with species he4, c12 and o16 the run
+  stops when a step's nuclear energy passes `switchAt` of a cell's internal energy, and
+  `--from FILE --switch-burn` restarts it with all thirteen species.
+- **Headless runner**: the page's WebGPU errors and warnings go to the log, a WebGPU error or a
+  lost device stops the run at once instead of hanging, and `SHADEROUS_CHROME_ARGS` adds Chrome
+  switches.
+
+### Changed
+
+- **Local timesteps are automatic by default** (`tbins`, choice *Automatic*): cycles of up to
+  16 substeps, paused while they save too little; not with self-gravity, obstacles or particles.
+  A 5-level 3D Sedov run to a fixed time takes 56% less.
+- **Refinement checks are pipelined**: the steps after a check run while its answer comes back
+  from the GPU, instead of waiting for it. A 6-level 2D Sedov run takes 37% less time, a 3D
+  Evrard collapse 30% less.
+- **Block outlines are off by default** in the view (the Blocks checkbox and `blocks=1` still
+  show them).
+- **Firefox draws at the display's full rate while a run steps** (40-48 frames a second before
+  on a 144 Hz display, 144 now).
+- **A new logo**, and a sandbox preset (*Shaderous logo*) that blows gas over the wordmark.
 
 ### Fixed
 
@@ -156,6 +239,24 @@ What changed in each release of Shaderous. A release's section here is the body 
   hydrostatic balance. At a reflecting wall it had raised the balanced wall pressure of a column
   with fewer than 2 cells per scale height, and the top cell fell at Mach 0.002 to 0.08 in a
   sound crossing; it now stays below Mach 10⁻⁴ down to h = 0.6 (docs/numerics.md section 8).
+- **Self-gravity on the adaptive mesh no longer pushes a body on itself.** A body moving across
+  the mesh felt its own pull from where it had been, and refinement boundaries pushed it too: a
+  0.6 M☉ white dwarf at 0.05 lost 2e-3 of its momentum per unit time. Its net force is now kept
+  at zero.
+- **A recorded run is the same as an unrecorded one.** A movie's held frames counted toward the
+  refinement checks, so recorded runs re-meshed at other steps, and right after a re-mesh a held
+  step rewrote the new cells' internal energy. Re-meshes now land at the same step in every run,
+  and a held step leaves every cell as it was.
+- **Session logs replay runs with local timesteps exactly.** Their pauses depended on timing and
+  are now logged.
+- **Large adaptive runs no longer hang.** The network burn past 16,383 leaves, and a 2D mesh
+  with a magnetic field past 65,535, went over WebGPU's dispatch limit and waited on work that
+  never ran.
+- **The headless runner writes large .athdf files** (hundreds of MB) from any page, and no
+  longer keeps every call's result, which ran it out of memory.
+- **The Jeans floor no longer works on the gas's heat.** Cells it held up were drained to the
+  pressure floor or heated; their heat now follows its own adiabat.
+- **A run a script drives shows as running**: the status line says so and Run is held.
 
 ## 0.4.0 (2026-11-23)
 
