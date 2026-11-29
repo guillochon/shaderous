@@ -311,6 +311,7 @@
           "Rsun",
           "au",
           "pc",
+          "kpc",
           "kg",
           "g",
           "Mearth",
@@ -357,6 +358,7 @@
           "Rsun",
           "au",
           "pc",
+          "kpc",
           "kg",
           "g",
           "Mearth",
@@ -403,6 +405,7 @@
           "Rsun",
           "au",
           "pc",
+          "kpc",
           "kg",
           "g",
           "Mearth",
@@ -449,6 +452,7 @@
           "Rsun",
           "au",
           "pc",
+          "kpc",
           "kg",
           "g",
           "Mearth",
@@ -1572,6 +1576,149 @@
    "maxItems": 256,
    "items": {
     "oneOf": [
+     {
+      "type": "object",
+      "title": "Galaxy",
+      "properties": {
+       "kind": {
+        "const": "galaxy"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "halo": {
+        "type": "object",
+        "properties": {
+         "v0": {
+          "type": "number",
+          "title": "Circular speed",
+          "description": "The halo’s circular speed far from its core",
+          "minimum": 0
+         },
+         "rc": {
+          "type": "number",
+          "title": "Core radius",
+          "description": "Inside it the halo’s rotation curve rises linearly",
+          "minimum": 0.000001
+         },
+         "q": {
+          "type": "number",
+          "title": "Flattening",
+          "description": "The axis ratio of its equipotentials: 1 is round",
+          "minimum": 0.5,
+          "maximum": 1.5
+         }
+        },
+        "additionalProperties": false,
+        "title": "Dark halo",
+        "description": "Logarithmic: Phi = v0² / 2 ln(Rc² + R² + z² / q²), a rotation curve rising to v0 beyond the core radius"
+       },
+       "disk": {
+        "type": "object",
+        "properties": {
+         "mass": {
+          "type": "number",
+          "title": "Mass",
+          "description": "The stellar disk’s mass",
+          "minimum": 0
+         },
+         "a": {
+          "type": "number",
+          "title": "Scale length",
+          "description": "Its radial scale",
+          "minimum": 0.000001
+         },
+         "b": {
+          "type": "number",
+          "title": "Scale height",
+          "description": "Its vertical scale",
+          "minimum": 0.000001
+         }
+        },
+        "additionalProperties": false,
+        "title": "Stellar disk",
+        "description": "Miyamoto-Nagai: Phi = -G M / sqrt(R² + (a + sqrt(z² + b²))²)"
+       },
+       "bulge": {
+        "type": "object",
+        "properties": {
+         "mass": {
+          "type": "number",
+          "title": "Mass",
+          "description": "The bulge’s mass",
+          "minimum": 0
+         },
+         "a": {
+          "type": "number",
+          "title": "Scale radius",
+          "description": "Its scale radius",
+          "minimum": 0.000001
+         }
+        },
+        "additionalProperties": false,
+        "title": "Bulge",
+        "description": "Hernquist: Phi = -G M / (r + a)"
+       },
+       "spiral": {
+        "type": "object",
+        "properties": {
+         "strength": {
+          "type": "number",
+          "title": "Strength",
+          "description": "The arms’ radial pull over the circular speed squared at r0 over R: 0.05 is 5%",
+          "minimum": 0,
+          "maximum": 1
+         },
+         "arms": {
+          "type": "integer",
+          "title": "Arms",
+          "description": "How many arms",
+          "minimum": 1,
+          "maximum": 8
+         },
+         "pitch": {
+          "type": "number",
+          "title": "Pitch angle",
+          "description": "The arms’ pitch angle, in degrees: small is tightly wound",
+          "minimum": 1,
+          "maximum": 60
+         },
+         "r0": {
+          "type": "number",
+          "title": "Reference radius",
+          "description": "Where the circular speed the strength is relative to is taken",
+          "minimum": 0.000001
+         },
+         "rIn": {
+          "type": "number",
+          "title": "Inner radius",
+          "description": "Inside it the arms fade away (as R² / (R² + rIn²))",
+          "minimum": 0
+         },
+         "zs": {
+          "type": "number",
+          "title": "Scale height",
+          "description": "In 3D, the arms’ potential falls off with height as 1 / cosh(z / zs); 0 is no falloff",
+          "minimum": 0
+         },
+         "ramp": {
+          "type": "number",
+          "title": "Ramp time",
+          "description": "The arms grow from nothing to full strength over this time (a smooth step), so that the gas is not shocked by their sudden appearance",
+          "minimum": 0
+         }
+        },
+        "additionalProperties": false,
+        "title": "Spiral arms",
+        "description": "A logarithmic spiral potential (Roberts 1969), static in the frame turning at the pattern speed: set the rotating frame’s Ω (z) to the pattern speed. Inside corotation the gas shocks as it enters the arms"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
      {
       "type": "object",
       "title": "Particles",
@@ -3943,6 +4090,84 @@
       ],
       "additionalProperties": false,
       "description": "A first hydrostatic core of protostellar collapse at the middle of the box: molecular gas on one adiabat, in balance with its own gravity, in thin gas at its surface pressure. Past a central density of 3e-9 g/cm^3 its center is above 2000 K, where H2 dissociates, and it collapses. Needs physical units and an equation of state with a temperature (hydrogen and helium)."
+     },
+     {
+      "type": "object",
+      "title": "Flow: Galaxy’s gas disk",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "galaxy-gas"
+       },
+       "sigma0": {
+        "type": "number",
+        "title": "Central surface density",
+        "default": 1.6,
+        "minimum": 1e-12,
+        "maximum": 1000000000000
+       },
+       "rd": {
+        "type": "number",
+        "title": "Scale length",
+        "default": 6,
+        "minimum": 0.000001,
+        "maximum": 1000000
+       },
+       "rIn": {
+        "type": "number",
+        "title": "Inner radius",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1000000
+       },
+       "rOut": {
+        "type": "number",
+        "title": "Outer radius",
+        "default": 15,
+        "minimum": 0.000001,
+        "maximum": 1000000
+       },
+       "cs": {
+        "type": "number",
+        "title": "Sound speed",
+        "default": 0.8,
+        "minimum": 0.000001,
+        "maximum": 1000000
+       },
+       "ambient": {
+        "type": "number",
+        "title": "Ambient gas",
+        "default": 0.0001,
+        "minimum": 1e-12,
+        "maximum": 1
+       },
+       "dampFrom": {
+        "type": "number",
+        "title": "Damping from r",
+        "default": 13,
+        "minimum": 0,
+        "maximum": 1000000
+       },
+       "dampRate": {
+        "type": "number",
+        "title": "Damping rate",
+        "default": 3,
+        "minimum": 0,
+        "maximum": 100
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "Isothermal gas in the galaxy’s potential (a galaxy part), in exact equilibrium: an exponential surface density, in vertical balance with the potential in 3D, on circular orbits with the pressure gradient’s correction, over ambient gas in the same balance. Beyond a radius it is relaxed toward that state, so the gas in the box’s corners does not stream out"
      },
      {
       "type": "object",

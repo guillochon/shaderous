@@ -53,6 +53,7 @@ import { PARTICLE_TESTS } from './particles';
 import { WALL_TESTS } from './walls';
 import { CUT_TESTS } from './cut';
 import { RAD_TESTS } from './radiation';
+import { GALAXY_TESTS } from './galaxy';
 
 export interface TestResult {
   id: string;
@@ -4464,6 +4465,7 @@ export const TESTS: TestDef[] = [
   ...RAD_TESTS,
   // Light particles (validation/particles.ts).
   ...PARTICLE_TESTS,
+  ...GALAXY_TESTS,
 ];
 
 export async function runTest(gpu: Gpu, id: string): Promise<TestResult> {

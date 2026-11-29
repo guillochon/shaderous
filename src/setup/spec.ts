@@ -520,6 +520,28 @@ export interface ObstaclePart {
   refineLevel?: number;
 }
 
+/**
+ * A galaxy's static potential about the box's center, in the plane z = 0 (gravity/galaxy.wgsl;
+ * plans/hybrid-particles.md G4): a logarithmic dark halo of asymptotic circular speed v0, core
+ * radius rc and flattening q; a Miyamoto-Nagai stellar disk of mass `mass`, scale length a and
+ * height b; a Hernquist bulge of mass `mass` and scale a. Any may be left out. Masses in code units
+ * (G from the setup). The gas in it is a flow's (galaxy-gas). At most one.
+ */
+export interface GalaxyPart {
+  kind: 'galaxy';
+  id?: string;
+  halo?: { v0: number; rc: number; q?: number };
+  disk?: { mass: number; a: number; b: number };
+  bulge?: { mass: number; a: number };
+  /**
+   * Spiral arms: a logarithmic spiral potential of `arms` arms of pitch angle `pitch` (degrees),
+   * static in the frame turning at the pattern speed (physics.rotation.omega's z), whose radial pull
+   * at the arms is `strength` of the circular speed squared at r0 over R (5% is usual), tapered
+   * inside rIn, of scale height zs in 3D, ramped up over `ramp` time units.
+   */
+  spiral?: { strength: number; arms: number; pitch: number; r0?: number; rIn?: number; zs?: number; ramp?: number };
+}
+
 export interface FieldPart {
   kind: 'field';
   id?: string;
@@ -594,7 +616,7 @@ export interface TunnelPart {
   rotor?: number;
 }
 
-export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart | ClusterPart;
+export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart | ClusterPart | GalaxyPart;
 export type PartKind = Part['kind'];
 
 /** An option shown with the preset: a path into the document, and how the side bar presents it. */

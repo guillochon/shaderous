@@ -425,6 +425,13 @@ function makePart(doc: SetupSpec, kind: PartKind, ctx: Ctx, opts: PartOpts = {})
       return { kind, id, b: curved(doc) ? [0, r3(g.U(0.05, 0.3)), 0] : (vec(g, 0.3, doc).map(Math.abs) as never) };
     case 'flow':
       return { kind, id, name: opts.flow ?? g.pick(Object.keys(FLOWS)) };
+    case 'galaxy':
+      // A box of about one: a halo with a core a tenth of it, and sometimes a disk and a bulge.
+      return {
+        kind, id, halo: { v0: r3(g.U(0.3, 1)), rc: r3(g.U(0.05, 0.2)) },
+        ...(g.rnd() < 0.5 ? { disk: { mass: r3(g.L(0.02, 0.2)), a: 0.1, b: 0.02 } } : {}),
+        ...(g.rnd() < 0.5 ? { bulge: { mass: r3(g.L(0.01, 0.05)), a: 0.03 } } : {}),
+      };
     case 'cluster':
       return { kind, id, count: g.pick([64, 1000, 20000]), mass: g.pick([0, r3(g.L(0.01, 0.2))]), radius: r3(g.U(0.05, 0.15)), pos: centre(doc, g, 0.15), profile: g.pick(['plummer', 'uniform']) };
   }
@@ -791,6 +798,7 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
   'parts.star.polytrope': (doc, want, _v, ctx) => (want ? !!addPart(doc, 'star', ctx) : (removeWhere(doc, (p) => p.kind === 'star' && p.type === 'polytrope'), true)),
   'parts.star.white-dwarf': (doc, want, _v, ctx) => (want ? !!addPart(doc, 'star', ctx, { type: 'white-dwarf' }) : (removeWhere(doc, (p) => p.kind === 'star' && p.type === 'white-dwarf'), true)),
   'parts.star.planet': (doc, want, _v, ctx) => (want ? !!addPart(doc, 'star', ctx, { type: 'planet' }) : (removeWhere(doc, (p) => p.kind === 'star' && p.type === 'planet'), true)),
+  'parts.galaxy': (doc, want, _v, ctx) => (want ? !!addPart(doc, 'galaxy', ctx) : (removeWhere(doc, (p) => p.kind === 'galaxy'), true)),
   'parts.body': (doc, want, _v, ctx) => (want ? !!addPart(doc, 'mass', ctx) : (removeWhere(doc, (p) => p.kind === 'mass' || p.kind === 'star'), true)),
   'parts.damping': (doc, want) => {
     if (want) return false;

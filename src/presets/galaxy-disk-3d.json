@@ -1,0 +1,49 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy-disk-3d",
+  "extends": "galaxy-disk",
+  "name": "Disk galaxy, 3D",
+  "variant": "Axisymmetric, 3D",
+  "blurb": "The axisymmetric disk galaxy in 3D on the adaptive mesh: the same gas, 8 km/s in the Milky Way-like potential, in vertical balance with it (about 150 pc thick at the Sun's radius), held at the finest level within a few scale heights of the midplane. The gas is tapered away inside 2 kpc, where it would be thinner than the finest cells. Above the disk the isothermal gas thins to nothing; the near-vacuum there is held below 300 km/s. Nothing should happen: it tests the potential's vertical pull and how well the mesh keeps a thin, fast disk turning. Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3.",
+  "domain": {
+    "ndim": 3,
+    "n": 512,
+    "amr": 3,
+    "supports2d": false
+  },
+  "mesh": {
+    "refineDense": 0.05,
+    "refineRho": 0.03
+  },
+  "physics": {
+    "fluff": {
+      "rho": 1e-06,
+      "v": 30
+    }
+  },
+  "parts": [
+    {
+      "kind": "galaxy",
+      "id": "galaxy",
+      "halo": {
+        "v0": 22,
+        "rc": 6
+      },
+      "disk": {
+        "mass": 1720,
+        "a": 3,
+        "b": 0.3
+      },
+      "bulge": {
+        "mass": 430,
+        "a": 0.5
+      }
+    },
+    {
+      "kind": "flow",
+      "name": "galaxy-gas",
+      "rIn": 2
+    }
+  ]
+}

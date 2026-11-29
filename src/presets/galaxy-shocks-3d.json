@@ -1,0 +1,58 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy-shocks-3d",
+  "extends": "galaxy-shocks",
+  "name": "Disk galaxy, spiral shocks, 3D",
+  "variant": "Spiral arms, 3D",
+  "blurb": "The spiral-shock galaxy in 3D on the adaptive mesh: the gas disk in vertical balance with the potential (about 150 pc thick at the Sun's radius), the arms' potential falling off with height over 0.5 kpc, the mesh at its finest level within a few scale heights of the midplane. Inside corotation (10.5 kpc) the gas shocks entering the arms. The gas is tapered away inside 2 kpc, where it would be thinner than the finest cells. Above the disk the isothermal gas thins to nothing; the near-vacuum there is held below 300 km/s. Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3.",
+  "domain": {
+    "ndim": 3,
+    "n": 512,
+    "amr": 3,
+    "supports2d": false
+  },
+  "physics": {
+    "fluff": {
+      "rho": 1e-06,
+      "v": 30
+    }
+  },
+  "mesh": {
+    "refineDense": 0.05,
+    "refineRho": 0.03
+  },
+  "parts": [
+    {
+      "kind": "galaxy",
+      "id": "galaxy",
+      "halo": {
+        "v0": 22,
+        "rc": 6
+      },
+      "disk": {
+        "mass": 1720,
+        "a": 3,
+        "b": 0.3
+      },
+      "bulge": {
+        "mass": 430,
+        "a": 0.5
+      },
+      "spiral": {
+        "strength": 0.05,
+        "arms": 2,
+        "pitch": 15,
+        "r0": 8,
+        "rIn": 1,
+        "zs": 0.5,
+        "ramp": 2.9
+      }
+    },
+    {
+      "kind": "flow",
+      "name": "galaxy-gas",
+      "rIn": 2
+    }
+  ]
+}

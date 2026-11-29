@@ -6,13 +6,15 @@
 // energy of cold, fast debris by hundreds of times its internal energy each step, and the flux
 // form's truncation-level mismatch with the kick would land in E - KE.
 // A rotating frame's centrifugal force (gravity/rot.wgsl) is a potential too, and is added here
-// with the same rules, so every pass that sees the masses sees it.
+// with the same rules, so every pass that sees the masses sees it, and so is a galaxy's static
+// potential (gravity/galaxy.wgsl).
 // Requires P, a binding `BH: Masses` (gravity/ext_bind.wgsl declares one) and gravity/bh.wgsl.
 #include "gravity/bh.wgsl"
 #include "gravity/rot.wgsl"
+#include "gravity/galaxy.wgsl"
 
 fn ext_on() -> bool {
-  return P.bh.z != 0.0 || P.rot.w != 0.0 || P.shear.w != 0.0;
+  return P.bh.z != 0.0 || P.rot.w != 0.0 || P.shear.w != 0.0 || gal_on();
 }
 
 // Acceleration at x: the masses' pull less the frame's own acceleration, and the centrifugal
@@ -25,6 +27,7 @@ fn ext_accel(x: vec3<f32>) -> vec3<f32> {
   // potential, so it is in neither ext_dphi nor ext_phi.)
   if (BH.track.y != 0.0) { g += BH.track.y * vec3<f32>(x.y, -x.x, 0.0); }
   if (P.shear.w != 0.0) { g += tidal_accel(x); }
+  if (gal_on()) { g += gal_accel(x); }
   for (var i = 0u; i < mass_count(); i++) { g += bh_accel(x, BH.list[i]); }
   return g;
 }
@@ -46,6 +49,7 @@ fn ext_accel_wb(x: vec3<f32>, h: f32) -> vec3<f32> {
   if (P.rot.w != 0.0) { g += rot_accel(x); }
   if (BH.track.y != 0.0) { g += BH.track.y * vec3<f32>(x.y, -x.x, 0.0); }
   if (P.shear.w != 0.0) { g += tidal_accel(x); }
+  if (gal_on()) { g += gal_accel_wb(x, h); }
   for (var i = 0u; i < mass_count(); i++) { g += bh_accel_wb(x, BH.list[i], h); }
   return g;
 }
@@ -57,6 +61,7 @@ fn ext_dphi(x: vec3<f32>, d: vec3<f32>, ahead: f32) -> f32 {
   var s = dot(BH.frame.xyz, d);
   if (P.rot.w != 0.0) { s += rot_dphi(x, d); }
   if (P.shear.w != 0.0) { s += tidal_dphi_vertical(x, d); }
+  if (gal_on()) { s += gal_dphi(x, d); }
   for (var i = 0u; i < mass_count(); i++) { s += bh_dphi(BH.list[i], x, d, ahead); }
   return s;
 }
@@ -75,5 +80,6 @@ fn ext_phi(x: vec3<f32>) -> f32 {
   if (!ext_on()) { return 0.0; }
   var t = 0.0;
   if (P.shear.w != 0.0) { t = tidal_phi(x); }
+  if (gal_on()) { t += gal_phi(x); }
   return dot(BH.frame.xyz, x) + rot_phi(x) + t + ext_phi_masses(x, 0.0);
 }

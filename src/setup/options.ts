@@ -229,6 +229,7 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
   'parts.star.planet': { label: 'A planet', of: (s) => count(s, (p) => p.kind === 'star' && p.type === 'planet') > 0 },
   'eos.aneos': { label: 'The ANEOS equation of state (rock, iron and water)', of: (s) => eosKind(s) === 'aneos' },
   'parts.disk': { label: 'A disk', of: (s) => count(s, (p) => p.kind === 'disk') > 0 },
+  'parts.galaxy': { label: 'A galaxy\u2019s potential', of: (s) => count(s, (p) => p.kind === 'galaxy') > 0 },
   'parts.body': { label: 'A point mass or a star', of: (s) => count(s, (p) => p.kind === 'mass' || p.kind === 'star') > 0 },
   'parts.moving': { label: 'An obstacle that moves', of: (s) => parts(s).some((p) => p.kind === 'obstacle' && !!p.motion) },
   'species.any': { label: 'Species', of: (s) => !!s.physics?.species && (s.physics.species === 'aprox13' || (Array.isArray(s.physics.species) && s.physics.species.length > 0)) },
@@ -770,6 +771,40 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
     kind: 'inflow', label: 'Inflow', tip: 'Cells held at their initial state for the whole run: an inlet',
     make: () => ({ kind: 'inflow', shape: { type: 'box', min: [-0.5, -0.5, -0.5], max: [-0.45, 0.5, 0.5] } }),
     fields: [...SHAPE],
+  },
+  galaxy: {
+    kind: 'galaxy', label: 'Galaxy', tip: 'A galaxy\u2019s static potential about the box\u2019s center, in the plane z = 0: a dark halo, a stellar disk and a bulge (plans/hybrid-particles.md G4). Its gas is the galaxy-gas flow', max: 1,
+    excludes: [...NOT_PERIODIC, { fact: 'domain.ndim', is: 1, reason: 'A disk galaxy needs two or three dimensions' }, { fact: 'domain.curvilinear', reason: 'On a Cartesian grid only' }],
+    make: () => ({ kind: 'galaxy', halo: { v0: 22, rc: 6 }, disk: { mass: 1720, a: 3, b: 0.3 }, bulge: { mass: 430, a: 0.5 } }),
+    fields: [
+      P({ path: 'halo', label: 'Dark halo', tip: 'Logarithmic: Phi = v0\u00b2 / 2 ln(Rc\u00b2 + R\u00b2 + z\u00b2 / q\u00b2), a rotation curve rising to v0 beyond the core radius',
+        control: { type: 'group', optional: true, fields: [
+          P({ path: 'v0', label: 'Circular speed', tip: 'The halo\u2019s circular speed far from its core', control: num(0, undefined, { factor: 1.1, quantity: 'velocity' }), default: 22 }),
+          P({ path: 'rc', label: 'Core radius', tip: 'Inside it the halo\u2019s rotation curve rises linearly', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }), default: 6 }),
+          P({ path: 'q', label: 'Flattening', tip: 'The axis ratio of its equipotentials: 1 is round', control: num(0.5, 1.5, { step: 0.05 }), default: 1 }),
+        ] } }),
+      P({ path: 'disk', label: 'Stellar disk', tip: 'Miyamoto-Nagai: Phi = -G M / sqrt(R\u00b2 + (a + sqrt(z\u00b2 + b\u00b2))\u00b2)',
+        control: { type: 'group', optional: true, fields: [
+          P({ path: 'mass', label: 'Mass', tip: 'The stellar disk\u2019s mass', control: num(0, undefined, { factor: 1.25, quantity: 'mass' }), default: 1720 }),
+          P({ path: 'a', label: 'Scale length', tip: 'Its radial scale', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }), default: 3 }),
+          P({ path: 'b', label: 'Scale height', tip: 'Its vertical scale', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }), default: 0.3 }),
+        ] } }),
+      P({ path: 'bulge', label: 'Bulge', tip: 'Hernquist: Phi = -G M / (r + a)',
+        control: { type: 'group', optional: true, fields: [
+          P({ path: 'mass', label: 'Mass', tip: 'The bulge\u2019s mass', control: num(0, undefined, { factor: 1.25, quantity: 'mass' }), default: 430 }),
+          P({ path: 'a', label: 'Scale radius', tip: 'Its scale radius', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }), default: 0.5 }),
+        ] } }),
+      P({ path: 'spiral', label: 'Spiral arms', tip: 'A logarithmic spiral potential (Roberts 1969), static in the frame turning at the pattern speed: set the rotating frame’s Ω (z) to the pattern speed. Inside corotation the gas shocks as it enters the arms',
+        control: { type: 'group', optional: true, fields: [
+          P({ path: 'arms', label: 'Arms', tip: 'How many arms', control: num(1, 8, { integer: true, step: 1 }), default: 2 }),
+          P({ path: 'pitch', label: 'Pitch angle', tip: 'The arms’ pitch angle, in degrees: small is tightly wound', control: num(1, 60, { step: 1 }), default: 15 }),
+          P({ path: 'strength', label: 'Strength', tip: 'The arms’ radial pull over the circular speed squared at r0 over R: 0.05 is 5%', control: num(0, 1, { step: 0.01 }), default: 0.05 }),
+          P({ path: 'r0', label: 'Reference radius', tip: 'Where the circular speed the strength is relative to is taken', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }), default: 8 }),
+          P({ path: 'rIn', label: 'Inner radius', tip: 'Inside it the arms fade away (as R² / (R² + rIn²))', control: num(0, undefined, { step: 0.25, quantity: 'length' }), default: 1 }),
+          P({ path: 'zs', label: 'Scale height', tip: 'In 3D, the arms’ potential falls off with height as 1 / cosh(z / zs); 0 is no falloff', control: num(0, undefined, { step: 0.1, quantity: 'length' }), default: 0.5 }),
+          P({ path: 'ramp', label: 'Ramp time', tip: 'The arms grow from nothing to full strength over this time (a smooth step), so that the gas is not shocked by their sudden appearance', control: num(0, undefined, { step: 0.25, quantity: 'time' }), default: 2.9 }),
+        ] } }),
+    ],
   },
   field: {
     kind: 'field', label: 'Uniform magnetic field', tip: 'A uniform field through the whole box, in units where the magnetic pressure is B² / 2',

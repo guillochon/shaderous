@@ -5,6 +5,7 @@
 // The compiled initial state paints in layers: a whole-box flow or the background, then disks,
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
+import { galaxyOf } from './parts/galaxy';
 import { ASTRO } from '../units/constants';
 import { buildClusters } from './parts/cluster';
 import type { MovingBody } from '../hydro/moving';
@@ -596,6 +597,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     pFloor: ph.floors?.p,
     jeansFloor: ph.jeansFloor,
     jeansCells: ph.jeansCells,
+    galaxy: galaxyOf(spec, base.G),
     sinks: ph.sinks && ph.sinks.on !== false ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max, ...sinkLight(spec) } : undefined,
     supports2d: d.supports2d,
     supports1d: d.supports1d,

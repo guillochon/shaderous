@@ -319,6 +319,8 @@ export interface Problem {
    * (its accretion luminosity: particles/sinks_on.wgsl); starRadius in code units.
    */
   sinks?: { density?: number; radiusCells?: number; max?: number; luminosity?: number; starRadius?: number };
+  /** A galaxy's static potential about the box's center (gravity/galaxy.wgsl): halo, stellar disk and bulge, in code units. */
+  galaxy?: import('../gravity/galaxy').GalaxySpec;
   /**
    * The grid the preset opens on: dimensions, cells per side (the finest level's on an
    * adaptive mesh) and levels of refinement. Picking the preset from the menu switches to it,

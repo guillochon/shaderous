@@ -583,6 +583,27 @@ mass, heats the gas around the forming stars and suppresses further fragmentatio
 
 # Part 2: a spiral galaxy
 
+**Stage 1 built 2026-11-28** (`docs/numerics.md` section 28; GPU tests `galaxy-field`,
+`galaxy-hold`, `galaxy-shocks`; presets `galaxy-disk`, `galaxy-disk-3d`, `galaxy-shocks`,
+`galaxy-shocks-3d`). Departures from G3 and G4:
+
+- **The halo's core is 6 kpc, not 12**: with 12 the circular speed at 8 kpc was 191 km/s; with 6
+  the curve is flat at 230 km/s from 6 to 20 kpc.
+- **The potential is a `galaxy` part and the gas a `galaxy-gas` flow** (not a disk part orbiting the
+  galaxy): the flow's gas is in exact equilibrium with the potential (vertical balance on a table of
+  columns, rotation on cylinders) and brings its own damping zone beyond 13 kpc, which the rotating
+  gas in a square box's corners needs. Parameters live in `P.gal` (four vec4 before the reference
+  state).
+- **The spiral runs in its pattern's frame**, as G8's revision proposed; its ramp's time is the
+  clock's, copied into `P.gal[3].w` after every step (as the scale factor of comoving coordinates).
+  The arms' amplitude is set from the circular speed at a reference radius (8 kpc), not the local one.
+- **Gate A is met**: two orbits at 8 kpc keep the gas's angular momentum to 2e-4 in 2D at 59 and
+  29 pc, and to 0.44% in 3D on blocks at 59 pc (surface density to 0.2% at 8 and 12 kpc, 7% at 4 kpc beside the gas's inner edge). The 3D disk at
+  59 pc fills the default 2.5 GB block budget, and its gas is tapered away inside 2 kpc, where it
+  would be thinner than a cell: gate B (memory per cell) is the binding one for stage 2.
+- Not built: the 1D steady-shock reference (G4.4's stretch); `galaxy-shocks` checks the arms'
+  m = 2 structure and contrast instead.
+
 ## G1. Goal
 
 Simulate an isolated, Milky Way-like disk galaxy whose gas forms spiral arms, in four stages

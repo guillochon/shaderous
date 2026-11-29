@@ -481,7 +481,7 @@ default, and what it does. A number out of its range is held to it when the file
 | `domain.units` | Physical units | an object, which may be left out, in one of 2 shapes: length and mass (`mass`); or length, density and velocity (`density`, `velocity`) | What one code unit is, for a setup that stands for something real: a length and a mass (the time unit then makes G = 1), or a length, a density and a velocity. Without them the setup is scale free and shown in code units |
 | `domain.units.name` | Name | text. Default `custom` | A name for the unit system |
 | `domain.units.length.value` | Length | a number, 1e-300 to 1e+300. Default `1` | This many of the unit beside it are one code unit of length |
-| `domain.units.length.unit` | Length unit | `m`, `cm`, `km`, `Rearth`, `Rsun`, `au`, `pc`. Default `Rsun` | The unit of the length |
+| `domain.units.length.unit` | Length unit | `m`, `cm`, `km`, `Rearth`, `Rsun`, `au`, `pc`, `kpc`. Default `Rsun` | The unit of the length |
 | `domain.units.mass.value` | Mass | a number, 1e-300 to 1e+300. Default `1` | This many of the unit beside it are one code unit of mass |
 | `domain.units.mass.unit` | Mass unit | `kg`, `g`, `Mearth`, `Msun`. Default `Msun` | The unit of the mass |
 | `domain.units.density.value` | Density | a number, 1e-300 to 1e+300. Default `1` | This many of the unit beside it are one code unit of density |
@@ -838,6 +838,30 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `shape.normal` | Normal | `[x, y, z]`. Default `[1,0,0]` | The plane’s normal: the shape is the side the normal points away from |
 | `shape.at` | Plane at | a number. Default `0` | Distance of the plane from the box center, along its normal |
 
+**`galaxy`** (Galaxy). A galaxy’s static potential about the box’s center, in the plane z = 0: a dark halo, a stellar disk and a bulge (plans/hybrid-particles.md G4). Its gas is the galaxy-gas flow. At most 1
+
+| Key | In the dialog | Values | Meaning |
+| --- | --- | --- | --- |
+| `halo` | Dark halo | an object, which may be left out | Logarithmic: Phi = v0² / 2 ln(Rc² + R² + z² / q²), a rotation curve rising to v0 beyond the core radius |
+| `halo.v0` | Circular speed | a number, at least 0. Default `22` | The halo’s circular speed far from its core |
+| `halo.rc` | Core radius | a number, at least 0.000001. Default `6` | Inside it the halo’s rotation curve rises linearly |
+| `halo.q` | Flattening | a number, 0.5 to 1.5. Default `1` | The axis ratio of its equipotentials: 1 is round |
+| `disk` | Stellar disk | an object, which may be left out | Miyamoto-Nagai: Phi = -G M / sqrt(R² + (a + sqrt(z² + b²))²) |
+| `disk.mass` | Mass | a number, at least 0. Default `1720` | The stellar disk’s mass |
+| `disk.a` | Scale length | a number, at least 0.000001. Default `3` | Its radial scale |
+| `disk.b` | Scale height | a number, at least 0.000001. Default `0.3` | Its vertical scale |
+| `bulge` | Bulge | an object, which may be left out | Hernquist: Phi = -G M / (r + a) |
+| `bulge.mass` | Mass | a number, at least 0. Default `430` | The bulge’s mass |
+| `bulge.a` | Scale radius | a number, at least 0.000001. Default `0.5` | Its scale radius |
+| `spiral` | Spiral arms | an object, which may be left out | A logarithmic spiral potential (Roberts 1969), static in the frame turning at the pattern speed: set the rotating frame’s Ω (z) to the pattern speed. Inside corotation the gas shocks as it enters the arms |
+| `spiral.arms` | Arms | a whole number, 1 to 8. Default `2` | How many arms |
+| `spiral.pitch` | Pitch angle | a number, 1 to 60. Default `15` | The arms’ pitch angle, in degrees: small is tightly wound |
+| `spiral.strength` | Strength | a number, 0 to 1. Default `0.05` | The arms’ radial pull over the circular speed squared at r0 over R: 0.05 is 5% |
+| `spiral.r0` | Reference radius | a number, at least 0.000001. Default `8` | Where the circular speed the strength is relative to is taken |
+| `spiral.rIn` | Inner radius | a number, at least 0. Default `1` | Inside it the arms fade away (as R² / (R² + rIn²)) |
+| `spiral.zs` | Scale height | a number, at least 0. Default `0.5` | In 3D, the arms’ potential falls off with height as 1 / cosh(z / zs); 0 is no falloff |
+| `spiral.ramp` | Ramp time | a number, at least 0. Default `2.9` | The arms grow from nothing to full strength over this time (a smooth step), so that the gas is not shocked by their sudden appearance |
+
 **`field`** (Uniform magnetic field). A uniform field through the whole box, in units where the magnetic pressure is B² / 2
 
 | Key | In the dialog | Values | Meaning |
@@ -871,6 +895,7 @@ Its fields are its `name` and that flow's parameters, listed below.
 | `mader-detonation` | Mader detonation. The Mader problem: a slab of explosive along x detonated from a wall at rest at the box’s lower x face (Fickett’s piston-driven detonation with the piston at rest). Behind the detonation, running at its Chapman–Jouguet speed, a Taylor wave brings the products to rest half way back to the wall. The explosive burns by a fast Arrhenius reaction releasing the energy that makes D the CJ speed. The run starts from the exact solution at a time t0, the detonation already under way. Needs the species fuel and ash (fills the box) | `D` 0.8 (Detonation speed); `rho0` 1.875 (Explosive density); `t0` 0.25 (Start time); `ea` 0.05 (Activation temperature); `k` 2000 (Burn rate); `shockburn` true (Burn inside shocks) |
 | `ehep-escape` | Escape of detonation products (EHEP). The escape of detonation products (Fickett and Rivard 1974; gamma = 3): a piston drove a detonation through a slab of explosive with vacuum beyond it. The run starts from the exact solution once the explosive is all burned, at a time of at least length / D: the products escape into the vacuum, their edge moving at D, and a rarefaction runs back to the piston and reflects from it. The piston is an obstacle that slides at its speed, from its face’s position at the start (fills the box) | `D` 0.85 (Detonation speed); `rho0` 1.6 (Explosive density); `up` 0.05 (Piston speed); `at` 0.2 (Piston face); `length` 1 (Explosive length); `start` 1.2 (Start); `vacuum` 0.000001 (Vacuum density) |
 | `first-core` | First core (protostellar). A first hydrostatic core of protostellar collapse at the middle of the box: molecular gas on one adiabat, in balance with its own gravity, in thin gas at its surface pressure. Past a central density of 3e-9 g/cm^3 its center is above 2000 K, where H2 dissociates, and it collapses. Needs physical units and an equation of state with a temperature (hydrogen and helium). (fills the box) | `logrhoc` -7.75 (Central density (log₁₀ g/cm³)); `tad` 10 (Adiabat (K at 10⁻¹³ g/cm³)); `deficit` 0.05 (Pressure deficit); `logamb` -13 (Density outside (log₁₀ g/cm³)) |
+| `galaxy-gas` | Galaxy’s gas disk. Isothermal gas in the galaxy’s potential (a galaxy part), in exact equilibrium: an exponential surface density, in vertical balance with the potential in 3D, on circular orbits with the pressure gradient’s correction, over ambient gas in the same balance. Beyond a radius it is relaxed toward that state, so the gas in the box’s corners does not stream out (fills the box) | `sigma0` 1.6 (Central surface density); `rd` 6 (Scale length); `rIn` 0 (Inner radius); `rOut` 15 (Outer radius); `cs` 0.8 (Sound speed); `ambient` 0.0001 (Ambient gas); `dampFrom` 13 (Damping from r); `dampRate` 3 (Damping rate) |
 | `helium-shell-ignition` | Helium shell with a hot spot. Turns the outermost mass of the first star into helium over a carbon-oxygen core and heats a spot at the base of that shell, on the +z axis. Needs the 13 species of the burning network, the tabulated equation of state and physical units. | `mhe` 0.05 (Helium shell (M☉)); `tign` 3 (Ignition temperature (10⁹ K)); `spot` 300 (Hot spot radius (km)) |
 | `isothermal-collapse` | Turbulent velocity field. Uniform gas in a unit periodic box, stirred by a few long-wavelength velocity modes with random directions and phases. With the preset’s isothermal gas (sound speed 0.1) the default speed is Mach 5. (fills the box) | `rho` 1 (Density); `p` 0.01 (Pressure); `vrms` 0.5 (Rms speed); `modes` 12 (Velocity modes); `seed` 12345 (Random seed) |
 | `jeans` | Jeans-unstable wave. A small adiabatic density wave along x about density 1 and sound speed 1. With one wavelength across a unit box and G = 2 pi it grows at the rate 2 pi; a shorter wave grows more slowly, or oscillates as sound once k^2 passes 4 pi G. (fills the box) | `amp` 0.001 (Amplitude); `modes` 1 (Wavelengths across) |

@@ -1,0 +1,104 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy-disk",
+  "name": "Disk galaxy",
+  "group": "Galaxies",
+  "family": "galaxy",
+  "familyName": "Disk galaxy",
+  "variant": "Axisymmetric, 2D",
+  "blurb": "The gas disk of a Milky Way-like galaxy in its static potential: a dark halo (220 km/s far out, a 6 kpc core), a stellar disk of 4e10 solar masses and a bulge of 1e10: a rotation curve flat at 230 km/s from 6 to 20 kpc. The gas is isothermal at 8 km/s with an exponential surface density of scale length 6 kpc, on circular orbits balanced against gravity and its own pressure gradient. Nothing should happen: it is the test of the potential and of how well the grid keeps a cold, fast disk turning. Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3.",
+  "domain": {
+    "ndim": 2,
+    "n": 1024,
+    "amr": 0,
+    "box": 30,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        3,
+        3,
+        3
+      ],
+      "hi": [
+        3,
+        3,
+        3
+      ]
+    },
+    "units": {
+      "name": "galaxy",
+      "length": {
+        "unit": "kpc",
+        "value": 1
+      },
+      "mass": {
+        "unit": "Msun",
+        "value": 23250000.0
+      }
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 1,
+      "K": 0.64
+    },
+    "gravity": "off",
+    "G": "units",
+    "floors": {
+      "rho": 1e-08
+    }
+  },
+  "parts": [
+    {
+      "kind": "galaxy",
+      "id": "galaxy",
+      "halo": {
+        "v0": 22,
+        "rc": 6
+      },
+      "disk": {
+        "mass": 1720,
+        "a": 3,
+        "b": 0.3
+      },
+      "bulge": {
+        "mass": 430,
+        "a": 0.5
+      }
+    },
+    {
+      "kind": "flow",
+      "name": "galaxy-gas"
+    }
+  ],
+  "run": {
+    "tEnd": null,
+    "tDyn": 2.35
+  },
+  "view": {
+    "field": 0,
+    "log": true
+  },
+  "featured": [
+    {
+      "path": "physics.eosParams.K",
+      "id": "K",
+      "label": "Sound speed squared",
+      "min": 0.01,
+      "max": 25,
+      "factor": 1.25,
+      "tip": "The isothermal gas's cs^2, in units of (10 km/s)^2: 0.64 is 8 km/s. It sets the disk's thickness and its pressure support. Changing it starts the run again"
+    },
+    {
+      "path": "parts.0.halo.v0",
+      "id": "v0",
+      "label": "Halo speed",
+      "min": 0,
+      "max": 50,
+      "factor": 1.1,
+      "tip": "The dark halo's circular speed far out, in units of 10 km/s. Changing it starts the run again"
+    }
+  ]
+}

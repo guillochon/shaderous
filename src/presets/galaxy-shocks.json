@@ -1,0 +1,20 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy-shocks",
+  "extends": "galaxy-disk",
+  "name": "Disk galaxy, spiral shocks",
+  "variant": "Spiral arms, 2D",
+  "blurb": "The disk galaxy's gas in a two-armed spiral potential (pitch 15 degrees, a radial pull 5% of the axisymmetric one) that turns at 22 km/s/kpc, seen in the frame turning with it, where the arms stand still. Inside corotation (10.5 kpc) the gas overtakes the arms and shocks as it enters them: narrow dense lanes on the arms' inner edges, with spurs and branches downstream. The arms grow over one turn of the pattern (2.9 time units). Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3.",
+  "physics": { "rotation": { "omega": [0, 0, 2.2], "centrifugal": true } },
+  "parts": [
+    { "kind": "galaxy", "id": "galaxy", "halo": { "v0": 22, "rc": 6 }, "disk": { "mass": 1720, "a": 3, "b": 0.3 }, "bulge": { "mass": 430, "a": 0.5 }, "spiral": { "strength": 0.05, "arms": 2, "pitch": 15, "r0": 8, "rIn": 1, "zs": 0.5, "ramp": 2.9 } },
+    { "kind": "flow", "name": "galaxy-gas" }
+  ],
+  "featured": [
+    { "path": "parts.0.spiral.arms", "id": "arms", "label": "Arms", "min": 1, "max": 8, "step": 1, "tip": "How many spiral arms. Changing it starts the run again" },
+    { "path": "parts.0.spiral.pitch", "id": "pitch", "label": "Pitch angle", "min": 2, "max": 45, "step": 1, "tip": "The arms' pitch angle in degrees: small is tightly wound. Changing it starts the run again" },
+    { "path": "parts.0.spiral.strength", "id": "strength", "label": "Arm strength", "min": 0, "max": 0.3, "step": 0.01, "tip": "The arms' radial pull as a fraction of the axisymmetric one: 0.05 is 5%. Changing it starts the run again" },
+    { "path": "physics.eosParams.K", "id": "K", "label": "Sound speed squared", "min": 0.01, "max": 25, "factor": 1.25, "tip": "The isothermal gas's cs^2, in units of (10 km/s)^2: 0.64 is 8 km/s. Changing it starts the run again" }
+  ]
+}

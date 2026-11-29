@@ -24,9 +24,9 @@ const WITH: Record<string, Record<string, boolean>> = { 'field-loop.rhoIn': { de
 /**
  * Parameters that only act with a gas that carries an energy, where their preset's does not: the
  * slow flows' Mach number sets an ideal gas's pressure, and a liquid has its own sound speed; the
- * molecular cloud's sound speed sets the pressure of a gas that is not isothermal.
+ * molecular cloud's and the galaxy's gas's sound speed set the pressure of a gas that is not isothermal.
  */
-const WITH_GAS = new Set(['gresho.mach', 'taylor-green.mach', 'shear-layers.mach', 'molecular-cloud.cs']);
+const WITH_GAS = new Set(['gresho.mach', 'taylor-green.mach', 'shear-layers.mach', 'molecular-cloud.cs', 'galaxy-gas.cs']);
 
 /** Everything a setup's flow decides, at sample points: the gas, the field, the burning and the heat. */
 function fingerprint(spec: SetupSpec): string {
@@ -50,8 +50,8 @@ function fingerprint(spec: SetupSpec): string {
       out.push(w.rho, w.vx, w.vy, w.vz, w.p, w.s, w.X, A?.(x, y, z), F ? [F(0, x, y, z), F(1, x, y, z), F(2, x, y, z)] : 0, heat?.(x, y, z, w.rho));
     }
     out.push(problem.burn?.(cfg.params));
-    // a flow's damping zone: its exact solution on the open faces
-    out.push(problem.damping?.wgsl);
+    // a flow's damping zone: its exact solution on the open faces, where it starts and how fast it acts
+    out.push(problem.damping?.wgsl, problem.damping?.radius, problem.damping?.rate);
   }
   return JSON.stringify(out);
 }

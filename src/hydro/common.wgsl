@@ -71,6 +71,7 @@ struct Params {
   kap: vec4<f32>,        // the opacity law's constants (opacity/opacity.ts packOpacity)
   calm: vec4<f32>,       // start-up damping (hydro/damping.wgsl): (rate at the start, time over
                          //   which it falls to zero, 0, 0); zero without
+  gal: array<vec4<f32>, 4>, // a galaxy's static potential (gravity/galaxy.wgsl): halo, disk, bulge, spiral; zeros without
   refx: vec4<f32>,       // the reference state the gas is stored as a deviation from
                          //   (hydro/ref_on.wgsl): (1 if on, the axis it varies along, 0 to 2,
                          //   or 3 where it is uniform, 0, 0); all zero without

@@ -1,4 +1,5 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
+import { packGalaxy } from './gravity/galaxy';
 import { FACE_KEYS, noWallVelocity, OUTFLOW, OUTFLOW_ONLY, PERIODIC, REFLECT, type WallVelocity } from './problems/boundaries';
 import { defaultDrive, type DriveParams, writeDrive } from './hydro/drive';
 import { prepareEosTable } from './eos/tables';
@@ -1740,6 +1741,8 @@ export const PARAM_SCALE_BYTE = (108 + 3) * 4;
  */
 export function syncScale(enc: GPUCommandEncoder, c: SimConfig, clock: GPUBuffer, params: GPUBuffer, bh?: GPUBuffer): void {
   if (cosmologyOf(c)) enc.copyBufferToBuffer(clock, 6 * 4, params, PARAM_SCALE_BYTE, 4);
+  // A galaxy's spiral: the time its ramp is at, the clock's (gravity/galaxy.wgsl P.gal[3].w).
+  if (c.problem.galaxy?.spiral) enc.copyBufferToBuffer(clock, 4, params, PARAM_GAL_TIME_BYTE, 4);
   // A frame that follows a binary: its angular velocity as the point masses' pass last set it
   // (gravity/bh_kick.wgsl follow_binary), into Params.rot.z.
   if (bh && followsBinary(c)) enc.copyBufferToBuffer(bh, MASS_TRACK_BYTE, params, PARAM_ROT_Z_BYTE, 4);
@@ -1822,8 +1825,11 @@ export function unfoldDiagnostics(d: Diagnostics, symmetry: readonly boolean[] |
   return d;
 }
 
+/** Where P.gal[3].w, the time a galaxy's spiral's ramp is at, lies in the Params block. */
+const PARAM_GAL_TIME_BYTE = 4 * (140 + 15);
+
 /** Size of the Params uniform block (hydro/common.wgsl). */
-export const PARAM_BYTES = 576 + 16 * REF_CELLS;
+export const PARAM_BYTES = 640 + 16 * REF_CELLS;
 
 /** Pack the Params block. The layout must match the struct in hydro/common.wgsl. */
 export function packParams(
@@ -1858,7 +1864,7 @@ export function packParams(
   // bit for bit, and computing the steps was wasted work (a 3D Sedov step took 1.66 ms with them
   // and 1.32 without, a 2D Kelvin-Helmholtz step 0.28 and 0.23, on an RTX 3080). Point masses
   // placed during a run turn it on with the next write of this block.
-  const potential = c.gravity !== 'off' || x.masses > 0 || rotationOf(c)[3] !== 0 || !!c.problem.shear || uniformField(c).some((g) => g !== 0);
+  const potential = c.gravity !== 'off' || x.masses > 0 || rotationOf(c)[3] !== 0 || !!c.problem.shear || !!c.problem.galaxy || uniformField(c).some((g) => g !== 0);
   const wb = c.wellBalanced && eosHasEnergy(c.eos) && !cosmologyOf(c) && potential;
   u.set([c.n, x.selfGravity || x.masses > 0 ? 1 : 0, c.gravity === 'isolated' || !x.selfGravity || spherical(c) ? 1 : 0, (c.gravEnergyFlux && !cosmologyOf(c) ? 1 : 0) | (x.solids ? 2 : 0) | (x.sources ? 4 : 0) | (wb ? 8 : 0) | (c.problem.refineMasses && c.amrLevels > 0 ? 16 : 0) | (c.problem.mhd ? 32 : 0) | (x.gravCorrection ? 64 : 0) | (c.isentropicRecon && c.eos === 'ideal' ? 128 : 0)], 36);
   f.set(
@@ -1908,8 +1914,10 @@ export function packParams(
   // Start-up damping (hydro/damping.wgsl P.calm): off unless both its rate and its time are positive.
   const sd = c.startDamping;
   f.set(sd && sd.rate > 0 && sd.time > 0 ? [sd.rate, sd.time, 0, 0] : [0, 0, 0, 0], 136);
+  // A galaxy's static potential (gravity/galaxy.wgsl P.gal), or zeros.
+  f.set(packGalaxy(c.problem.galaxy), 140);
   // The reference state the gas is stored as its deviation from (hydro/refstate.ts), or none.
-  packReference(f, 140, x.ref ?? null);
+  packReference(f, 156, x.ref ?? null);
   return buf;
 }
 
@@ -3385,7 +3393,7 @@ export class Sim implements Simulation {
     const selfGravity = this.selfGravity;
     // (A rotating frame needs the correction pass for its centrifugal kick and closing turn, and
     // comoving coordinates for the second half of the expansion drag.)
-    const anyGravity = this.fieldOn || uniformField(this.cfg).some((g) => g !== 0) || rotating(this.cfg) || !!cosmologyOf(this.cfg);
+    const anyGravity = this.fieldOn || uniformField(this.cfg).some((g) => g !== 0) || rotating(this.cfg) || !!cosmologyOf(this.cfg) || !!this.cfg.problem.galaxy;
     syncScale(enc, this.cfg, this.clock, this.params, this.bh);
     for (let i = 0; i < count; i++) {
       const p = this.cur;

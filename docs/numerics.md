@@ -38,6 +38,7 @@ precision, are pointed out where they occur.
 25. [ANEOS materials and planets](#25-aneos-materials-and-planets)
 26. [Bodies in a stream](#26-bodies-in-a-stream)
 27. [Light particles and sinks](#27-light-particles-and-sinks)
+28. [A galaxy's potential](#28-a-galaxys-potential)
 28. [References](#references)
 
 ---
@@ -4183,6 +4184,92 @@ filled the default block budget by two free-fall times, as the isothermal one at
 an imposed spiral potential, a self-gravitating gas disk, the interstellar medium with star
 formation and feedback, and a live stellar disk of particles).
 
+## 28. A galaxy's potential
+
+A static galactic potential about the box's center, in the plane $`z = 0`$ (`src/gravity/galaxy.wgsl`,
+float64 mirror `src/gravity/galaxy.ts`; plans/hybrid-particles.md part 2, stage 1): the setup's
+`galaxy` part, with three components, any of which may be left out,
+
+```math
+\Phi = \tfrac12 v_0^2\ln\!\big(R_c^2 + R^2 + z^2/q^2\big)
+\;-\; \frac{GM_d}{\sqrt{R^2 + \big(a + \sqrt{z^2 + b^2}\big)^2}}
+\;-\; \frac{GM_b}{r + a_b},
+```
+
+a logarithmic dark halo, a [Miyamoto & Nagai (1975)][MN1975] stellar disk and a
+[Hernquist (1990)][Hernquist1990] bulge. It is added to the point masses' pull by
+`gravity/ext.wgsl` in its three forms, so every pass that kicks the gas, reconstructs it in
+balance (§8), limits the step or draws the potential sees it, and so do light particles (§27).
+
+**Differences without cancellation.** Between neighboring cells the potential changes by about
+$`10^{-3}`$ of itself, and float32's rounding of each value would be a tenth of that change. Each
+component's difference $`\Phi(x + d) - \Phi(x)`$ is instead formed from the difference of a
+quadratic form computed from the displacement itself,
+$`(x + d)^2 - x^2 = d\,(2x + d)`$: the halo's is $`v_0^2\,\mathrm{atanh}\,u`$ with
+$`u = \Delta Q/(2Q_0 + \Delta Q)`$, $`Q = R_c^2 + R^2 + z^2/q^2`$ (a series where $`u`$ is small); the
+disk's is the Plummer form of `gravity/bh.wgsl` in $`Q = R^2 + (a + s)^2`$ with
+$`s_1 - s_0 = (z_1^2 - z_0^2)/(s_0 + s_1)`$; the bulge's is $`GM\,\Delta r/((r_0 + a)(r_1 + a))`$ with
+$`\Delta r = \Delta(r^2)/(r_0 + r_1)`$. The unit tests hold the float64 mirror of these forms to
+the plain difference to $`10^{-10}`$ of the potential.
+
+**The gas** (`setup/parts/flows/galaxy.ts`, the `galaxy-gas` flow): isothermal at $`c_s`$, an
+exponential surface density $`\Sigma_0 e^{-R/R_d}`$ tapered inside $`R_\mathrm{in}`$ and outside
+$`R_\mathrm{out}`$, in 3D in vertical balance at every radius,
+$`\rho = \rho_\mathrm{mid}(R)\,e^{-(\Phi(R, z) - \Phi(R, 0))/c_s^2}`$, with $`\rho_\mathrm{mid}`$ set
+on a table of 2048 radii so that the column is $`\Sigma`$. The rotation
+$`v_\phi^2 = R\,\partial_R\Phi(R, 0) + c_s^2\,d\ln\rho_\mathrm{mid}/d\ln R`$ balances the radial
+forces at every height, because $`\partial_R\ln\rho`$ at height $`z`$ differs from the midplane's by
+exactly the difference of the potential's radial pull over $`c_s^2`$: the disk rotates on
+cylinders, exactly. The ambient gas is the same balance at $`10^{-4}`$ of the midplane density at
+one scale length. In 3D each cell takes the mean of its density over its height on the finest
+level: near the center the gas is thinner than a cell, and a sample at the cell's center (with an
+even number of cells the midplane is a face) missed it altogether. Beyond 13 kpc the gas is relaxed
+toward this state (§19's damping zone, at three times per local orbit at the box's edge): the
+rotating gas in the corners of a square box otherwise streams out through its faces.
+
+**The reference galaxy** (code units kpc, $`10`$ km/s, $`G = 1`$: a mass unit of
+$`2.325\times10^7\,M_\odot`$ and a time unit of 98 Myr): $`v_0 = 220`$ km/s, $`R_c = 6`$ kpc,
+$`M_d = 4\times10^{10}\,M_\odot`$ ($`a = 3`$, $`b = 0.3`$ kpc), $`M_b = 10^{10}\,M_\odot`$
+($`a_b = 0.5`$ kpc): a rotation curve flat at 230 km/s from 6 to 20 kpc. (The plan's $`R_c = 12`$
+kpc gave only 191 km/s at the Sun's radius.) The gas: 8 km/s, $`\Sigma_0 = 1.6`$ (37 $`M_\odot`$
+pc⁻²), $`R_d = 6`$ kpc, out to 15 kpc, about 150 pc thick at 8 kpc. Presets `galaxy-disk` (2D,
+1024², 29 pc), `galaxy-disk-3d` (blocks, 512 finest, 59 pc, the gas tapered away inside 2 kpc,
+where it would be thinner than a cell), and the same with spiral arms.
+
+**Spiral arms** ([Roberts 1969][Roberts1969]): $`m`$ logarithmic arms of pitch angle $`i`$,
+
+```math
+\Phi_\mathrm{sp} = f(t)\,A_0\,\frac{R^2}{R^2 + R_\mathrm{in}^2}\,\frac{\cos\!\big(m(\phi - \cot i\,\ln R)\big)}{\cosh(z/z_s)},\qquad
+A_0 = \epsilon\,v_c(r_0)^2\,\tan i\,/\,m,
+```
+
+whose radial pull at the arms is $`\epsilon`$ of a flat curve's. The run is in the frame turning
+with the pattern (§22's rotating frame, $`\Omega = \Omega_p`$ about $`z`$), where the arms stand
+still: no pass needs the time, except for the ramp $`f(t)`$, a smooth step from 0 to 1 over one
+turn of the pattern so that the gas is not shocked by arms appearing at once. Its time is the
+clock's, copied into `P.gal[3].w` after every step and at the start of every batch, as comoving
+coordinates copy the scale factor. The gas starts with the frame's $`\Omega R`$ taken off.
+`galaxy-shocks`: two arms of pitch 15°, 5% of the radial pull, $`\Omega_p = 22`$ km/s/kpc
+(corotation at 10.5 kpc).
+
+**Results** (desktop GPU, 2026-11-28).
+
+| Test | Measured |
+|---|---|
+| `galaxy-field`: tracers on the potential's circular orbits at 2, 8 and 14 kpc, one orbit at 8 kpc | radius kept to $`5\times10^{-5}`$ (2D, uniform) and $`1.2\times10^{-3}`$ (3D, blocks); angle to $`1.3\times10^{-4}`$ and $`6\times10^{-4}`$ rad |
+| `galaxy-hold`, 2D, two orbits at 8 kpc: angular momentum inside 12 kpc | $`2.0\times10^{-4}`$ at 512 cells (59 pc), $`1.8\times10^{-4}`$ at 1024 (29 pc) |
+| the same: $`\Sigma`$ at 4, 8, 12 kpc | $`2\times10^{-5}`$, $`4\times10^{-5}`$, $`4\times10^{-3}`$ (the last beside the damping zone) |
+| `galaxy-hold`, 3D on blocks (59 pc in the disk), two orbits | angular momentum $`4.4\times10^{-3}`$; $`\Sigma`$ at 4, 8, 12 kpc $`-7.4\%`$ (beside the gas's inner edge at 2 kpc), $`-0.2\%`$, $`+0.2\%`$ |
+| `galaxy-shocks`, 512², two turns of the pattern: the ring at 6 kpc | its density's $`m = 2`$ amplitude 0.20 of its mean, $`m = 1`$ and 3 at $`10^{-5}`$, largest over least 2.1; the axisymmetric disk's 1.009 |
+
+A Cartesian grid keeps this cold disk (Mach 29 at 8 kpc) turning far better than feared: the plan's
+gate A, the angular momentum drift that would fix stage 2's resolution, is met at 59 pc. One orbit
+at 8 kpc costs 3478 steps and 4 s at 1024² in 2D, and 2900 steps and 30 s in 3D on blocks at 59 pc.
+At 59 pc the 3D disk inside 15 kpc fills the default 2.5 GB block budget (some 1900 blocks), two
+blocks thick because the midplane falls on a block boundary: finer 3D runs need more memory, as the
+plan's gate B expects. Above the 3D disk the isothermal gas thins to the density floor; the
+near-vacuum falls onto the disk, held below 300 km/s by the tenuous-gas limits (`hydro/fluff.wgsl`).
+
 ## References
 
 [Jacobson2013]: https://doi.org/10.1145/2461912.2461916
@@ -4283,6 +4370,9 @@ formation and feedback, and a live stellar disk of particles).
 [BellLin1994]: https://doi.org/10.1086/174206
 [Offner2009]: https://doi.org/10.1088/0004-637x/703/1/131
 [KKM2011]: https://doi.org/10.1088/0004-637x/740/2/74
+[MN1975]: https://doi.org/10.1093/pasj/27.4.533
+[Hernquist1990]: https://doi.org/10.1086/168845
+[Roberts1969]: https://doi.org/10.1086/150177
 [vanLeer1974]: https://doi.org/10.1016/0021-9991(74)90019-9
 [vanLeer1977]: https://doi.org/10.1016/0021-9991(77)90095-X
 [vanLeer1979]: https://doi.org/10.1016/0021-9991(79)90145-1
