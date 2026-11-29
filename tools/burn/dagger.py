@@ -11,6 +11,7 @@ the way back from its own mistakes.
 
     tools/burn/.venv/Scripts/python tools/burn/dagger.py <model.pt> <round> [states]
 """
+import os
 import sys
 import time
 from multiprocessing import Pool
@@ -23,7 +24,10 @@ from gen_data import TIMES, workers
 
 
 def init():
-    """Each worker compiles the network (numba, 30-80 s) before any burn's wall-clock limit."""
+    """Each worker compiles the network (numba, 30-80 s) before any burn's wall-clock limit,
+    pinned to the performance cores (gen_data.pin_fast_cores)."""
+    from gen_data import pin_fast_cores
+    pin_fast_cores()
     import burner
     burner.burn(burner.composition(c12=0.5, o16=0.5), 1e7, 3e9, 1e-6)
 
@@ -50,7 +54,15 @@ def main():
     k0 = np.where(rng.random(len(pick)) < 0.5, 0, rng.integers(0, X.shape[1] - 1, size=len(pick)))
     dt = 10 ** rng.uniform(-8, -2, size=len(pick))
     t0 = time.time()
-    Xend, _, seen = train.roll(model, rho[pick], X[pick, k0], T[pick, k0], dt, 400, record=8)
+    if os.environ.get("BURN_OFFTABLE") == "1":
+        # the surrogate inside the hybrid step (qse_proto): the states the hybrid visits, where
+        # the tables hand cells to the surrogate. Fewer rollouts: a hybrid step is slower
+        import qse_proto
+        pick, k0, dt = pick[:len(pick) // 3], k0[:len(pick) // 3], dt[:len(pick) // 3]
+        Xend, _, seen = qse_proto.hybrid_roll(model, rho[pick], X[pick, k0], T[pick, k0], dt, 400, record=8)
+        Xend = torch.tensor(Xend)
+    else:
+        Xend, _, seen = train.roll(model, rho[pick], X[pick, k0], T[pick, k0], dt, 400, record=8)
     r = torch.cat([s[0] for s in seen]).cpu().numpy()
     Ts = torch.cat([s[1] for s in seen]).cpu().numpy()
     Xs = torch.cat([s[2] for s in seen]).cpu().numpy().astype(np.float64)

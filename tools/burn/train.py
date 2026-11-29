@@ -652,26 +652,68 @@ def load(names=None):
     return rho[keep], X[keep], T[keep], t
 
 
+def load_cover(names=None):
+    """For the trajectories load() returns, in its order: per state, the longest step the hybrid's
+    tables take from it (qse_proto.cover_dt). Cached beside each data file as <name>.cover.npy,
+    computed when missing or older than the tables."""
+    import qse_proto
+    tabs = max((HERE / f).stat().st_mtime for f in ("qsestages.npz", "qsetable.npz"))
+    files = sorted(f for f in DATA.glob("*.npz") if f.name != "fuel_pool.npz" and (names is None or f.name in names))
+    out = []
+    for f in files:
+        c = f.with_suffix(".cover.npy")
+        p = np.load(f)
+        X, T = p["X"].astype(np.float64), p["T"]
+        if not c.exists() or c.stat().st_mtime < tabs:
+            n, k = X.shape[:2]
+            t0 = time.time()
+            cv = qse_proto.cover_dt(np.repeat(p["rho"], k), np.nan_to_num(T).reshape(-1),
+                                    np.nan_to_num(X).reshape(-1, X.shape[2])).reshape(n, k)
+            np.save(c, cv)
+            print(f"{c.name}: {np.isinf(cv).mean():.2f} on a path, {((cv > 0) & np.isfinite(cv)).mean():.2f} frozen; "
+                  f"{time.time() - t0:.0f} s", flush=True)
+        cv = np.load(c)
+        keep = np.isfinite(T).all(axis=1) & np.isfinite(X).all(axis=(1, 2))
+        out.append(cv[keep])
+    return np.concatenate(out)
+
+
 Q64 = Q.double()
 
 
 class Pairs:
-    def __init__(self, rho, X, T, t):
+    def __init__(self, rho, X, T, t, cover=None):
         self.log_rho = torch.tensor(np.log10(rho), dtype=torch.float32, device=dev)
         self.X = torch.tensor(X, dtype=torch.float64, device=dev)
         self.log_T = torch.tensor(np.log10(np.clip(T, 1e7, 2e10)), dtype=torch.float32, device=dev)
         self.t = torch.tensor(t, dtype=torch.float64, device=dev)
         self.n, self.k = X.shape[0], X.shape[1]
+        # BURN_OFFTABLE: only pairs the hybrid step gives the surrogate (load_cover)
+        self.cover = None if cover is None else torch.tensor(cover, dtype=torch.float64, device=dev)
+
+    def _draw(self, b, fresh):
+        """(trajectory, start, end) for b pairs; with a cover, only pairs whose step from the
+        start is longer than any table takes (drawn 4 at a time and filtered)."""
+        m = b if self.cover is None else 4 * b
+        while True:
+            tr = torch.randint(0, self.n, (m,), device=dev)
+            i = torch.randint(0, self.k - 1, (m,), device=dev)
+            i = torch.where(torch.rand(m, device=dev) < fresh, torch.zeros_like(i), i)
+            j = i + 1 + (torch.rand(m, device=dev) * (self.k - 1 - i).float()).long()
+            if self.cover is None:
+                return tr, i, j
+            ok = (self.t[j] - self.t[i]) > self.cover[tr, i]
+            if ok.sum() >= b:
+                k = torch.nonzero(ok).squeeze(1)[:b]
+                return tr[k], i[k], j[k]
+            m *= 2
 
     def sample(self, b, fresh=0.0):
         """b pairs: inputs, and the reference's change in composition and energy released
         (1e18 erg/g), both taken in double precision. A share `fresh` of them start at a
         trajectory's first state (fresh fuel, or the mixture as it was made), which is 1 time
         in 74 otherwise."""
-        tr = torch.randint(0, self.n, (b,), device=dev)
-        i = torch.randint(0, self.k - 1, (b,), device=dev)
-        i = torch.where(torch.rand(b, device=dev) < fresh, torch.zeros_like(i), i)
-        j = i + 1 + (torch.rand(b, device=dev) * (self.k - 1 - i).float()).long()
+        tr, i, j = self._draw(b, fresh)
         dt = (self.t[j] - self.t[i]).float()
         D = self.X[tr, j] - self.X[tr, i]
         inputs = (self.log_rho[tr], self.log_T[tr, i], torch.log10(dt), self.X[tr, i].float())
@@ -683,10 +725,7 @@ class Pairs:
     def sample_unrolled(self, b, fresh=0.0):
         """As sample(), with the temperature at the start and the density as well, for an
         unrolled stretch of steps."""
-        tr = torch.randint(0, self.n, (b,), device=dev)
-        i = torch.randint(0, self.k - 1, (b,), device=dev)
-        i = torch.where(torch.rand(b, device=dev) < fresh, torch.zeros_like(i), i)
-        j = i + 1 + (torch.rand(b, device=dev) * (self.k - 1 - i).float()).long()
+        tr, i, j = self._draw(b, fresh)
         D = self.X[tr, j] - self.X[tr, i]
         return self.log_rho[tr], self.log_T[tr, i], (self.t[j] - self.t[i]).float(), self.X[tr, i].float(), D.float(), (D * Q64).sum(dim=1).float()
 
@@ -950,8 +989,12 @@ def main():
     idx = rng.permutation(len(rho))
     nval = len(rho) // 20
     va, tr = idx[:nval], idx[nval:]
-    train, val = Pairs(rho[tr], X[tr], T[tr], t), Pairs(rho[va], X[va], T[va], t)
-    print(f"{len(tr)} training and {nval} validation trajectories, {X.shape[1]} times each, on {dev}")
+    # BURN_OFFTABLE=1: train only on the pairs the hybrid step leaves to the surrogate (qse_proto)
+    cov = load_cover() if os.environ.get("BURN_OFFTABLE") == "1" else None
+    train = Pairs(rho[tr], X[tr], T[tr], t, None if cov is None else cov[tr])
+    val = Pairs(rho[va], X[va], T[va], t, None if cov is None else cov[va])
+    print(f"{len(tr)} training and {nval} validation trajectories, {X.shape[1]} times each, on {dev}"
+          + ("" if cov is None else f"; off-table pairs only ({np.isinf(cov).mean():.2f} of states on a path)"))
 
     model = (FluxBurner if arch == "flux" else Burner)(width, depth, arch).to(dev)
     if init:
