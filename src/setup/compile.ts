@@ -31,8 +31,8 @@ import type { SimConfig } from '../sim';
  * document asks for when it says nothing, a preset from its document included (configFor).
  */
 export const TIME_BINS_AUTO = -1;
-import { COMPOSITIONS, composition, type Composition } from '../units/composition';
-import { codeG, toCode, type UnitSystem } from '../units/units';
+import { COMPOSITIONS, composition, meanMolecularWeight, type Composition } from '../units/composition';
+import { codeG, kelvinPerCodeT, toCode, type UnitSystem } from '../units/units';
 import { buildBodies, partIds, partQuantity, starPotential, type Bodies } from './parts/bodies';
 import { buildDisk, checkDiskFormulas, sumDisks, type BuiltDisk } from './parts/disk';
 import { flowValues, type FaceFn, type FlowContext, type FlowDef, type FlowInitContext, type InitFn, type PotentialFn } from './parts/flow';
@@ -384,6 +384,24 @@ function settlingOfSetup(spec: SetupSpec, eos: Eos): Settling {
   };
 }
 
+/**
+ * Stars by the Schmidt law (Problem.stars) in code units, and the particles they need: the
+ * supernovae's energy and heating jump from physical units where the setup leaves them out
+ * (1e51 erg per 100 solar masses; 10^7.5 K at the composition's mean molecular weight).
+ */
+function starsOf(spec: SetupSpec): { stars?: Problem['stars']; particleCapacity?: number } {
+  const s = spec.physics?.stars;
+  if (!s || s.on === false) return {};
+  const { units } = scales(spec);
+  const comp = namedComposition(spec.physics?.composition);
+  const snEnergy = s.snEnergy ?? (units ? toCode(units, 'specificEnergy', 1e44 / (100 * ASTRO.Msun)) : 0);
+  const snHeat = s.snHeat ?? (units ? 10 ** 7.5 / kelvinPerCodeT(units, meanMolecularWeight(comp ?? COMPOSITIONS.solarNeutral)) : 0);
+  return {
+    stars: { density: s.density, tMax: s.temperature, efficiency: s.efficiency ?? 0.01, mass: s.mass, snEnergy, snHeat },
+    particleCapacity: s.capacity ?? 1 << 20,
+  };
+}
+
 /** The sinks' accretion luminosity (Problem.sinks): f_acc and the stars' radius in code units, 2.5 solar radii by default with units. */
 function sinkLight(spec: SetupSpec): { luminosity?: number; starRadius?: number } {
   const s = spec.physics?.sinks;
@@ -598,6 +616,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     jeansFloor: ph.jeansFloor,
     jeansCells: ph.jeansCells,
     galaxy: galaxyOf(spec, base.G),
+    ...starsOf(spec),
     sinks: ph.sinks && ph.sinks.on !== false ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max, ...sinkLight(spec) } : undefined,
     supports2d: d.supports2d,
     supports1d: d.supports1d,

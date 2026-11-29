@@ -13,6 +13,7 @@ const PF_FIXED = 2u;    // held where it is
 const PF_SINK = 4u;     // accretes gas (particles/accrete.wgsl)
 const PF_TOOL = 8u;     // placed by a tool, drawn with a marker of its own
 const PF_GONE = 16u;    // (with PF_DEAD) removed by a tool, not lost through a face
+const PF_STAR = 32u;    // a star made from the gas by the Schmidt law (particles/sinks_on.wgsl): it takes no gas
 
 // HEAD words (atomics; the first three are unused: the dispatch counts are a buffer of their own).
 const PH_COUNT = 3u;    // slots in use

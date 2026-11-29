@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defaultEosParams, makeEos } from '../../src/eos/eos';
-import { coolRate, defaultCoolingParams, integrateCooling, ismBalanceDensity, packCooling } from '../../src/cooling/cooling';
+import { coolRate, defaultCoolingParams, galaxyCoolingParams, galaxyLambda, GALAXY_GAMMA, integrateCooling, ismBalanceDensity, ismLambda, packCooling } from '../../src/cooling/cooling';
+import { gravityUnits } from '../../src/units/units';
+import { ASTRO } from '../../src/units/constants';
+import { COMPOSITIONS, meanMolecularWeight } from '../../src/units/composition';
 import { balanceTemperature } from '../../src/presets/names';
 import { binaryMasses } from '../../src/presets/names';
 import { configFor, initialMasses, MASS_FLOATS, packMasses, unpackMasses } from '../../src/sim';
@@ -92,5 +95,33 @@ describe('point masses', () => {
         expect(a.gm * a.vel[i] + b.gm * b.vel[i]).toBeCloseTo(0, 12);
       }
     }
+  });
+});
+
+describe('the galaxy cooling module', () => {
+  it('joins Koyama & Inutsuka to Rosen & Bregman, continuously, near 9000 K', () => {
+    // Rosen & Bregman's power laws meet at 1e5 and 4e7 K.
+    const g = (t: number) => galaxyLambda(t) * GALAXY_GAMMA;
+    expect(g(1e5 * (1 - 1e-9)) / g(1e5 * (1 + 1e-9))).toBeCloseTo(1, 2);
+    expect(g(4e7 * (1 - 1e-9)) / g(4e7 * (1 + 1e-9))).toBeCloseTo(1, 2);
+    // The peak near 1e5 K, about 1e-21 erg cm^3/s; bremsstrahlung rising past 4e7 K.
+    expect(g(1e5)).toBeCloseTo(1e-21, 22);
+    expect(g(1e8)).toBeGreaterThan(g(4e7));
+    // Below 8000 K, Koyama & Inutsuka's; the crossing is between 8000 and 10000 K, without a jump.
+    expect(galaxyLambda(5000)).toBe(ismLambda(5000));
+    let jump = 0;
+    for (let t = 8000; t < 12000; t += 10) jump = Math.max(jump, Math.abs(Math.log(galaxyLambda(t + 10) / galaxyLambda(t))));
+    expect(jump).toBeLessThan(0.05);
+  });
+
+  it('takes its constants from the galaxy presets’ units', () => {
+    const u = gravityUnits('galaxy', 1e3 * ASTRO.pc, 2.325e7 * ASTRO.Msun);
+    const p = galaxyCoolingParams(u, meanMolecularWeight(COMPOSITIONS.solarNeutral), 0.7381);
+    // 2.325e7 Msun per kpc^3 is 1.57e-24 g/cm^3: 0.69 hydrogen atoms per cm^3 for X = 0.738.
+    expect(p.nH).toBeCloseTo(0.694, 2);
+    // (10 km/s)^2 per unit of mu m_u / k.
+    expect(p.tUnit / 1.5e4).toBeCloseTo(1, 1);
+    // Gamma = 2e-26 erg/s against 1.57e-12 erg/cm^3 per 3.09e15 s.
+    expect(p.heat).toBeCloseTo(39.3, 0);
   });
 });

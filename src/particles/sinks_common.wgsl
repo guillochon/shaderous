@@ -16,6 +16,9 @@
 //          of them. They are made into sinks after the kick, in the order of their keys, by one
 //          thread (particles/sink_finalize.wgsl args), so a sink's slot and its particle's place do
 //          not depend on the order the cells ran in, and a run is the same every time.
+//   the stars, STAR_MAX of STAR_WORDS words: the star particles the kick makes this step by the
+//          Schmidt law (particles/sinks_on.wgsl), each its position, mass and momentum (f32 bits),
+//          HEAD[PH_STARS] of them, made into particles after it (particles/sink_finalize.wgsl stars)
 //   the claims, one word a cell: the nearest sink within its accretion radius (particles/sink_claim.wgsl),
 //          as (distance in 2^-20 of the accretion radius << 12) | sink; SINK_NONE for none. The kick
 //          resets each cell's word as it reads it.
@@ -31,11 +34,17 @@ const INFO_WORDS = 8u;
 const PH_CAND = 9u;
 const CAND_MAX = 64u;
 const CAND_WORDS = 8u;
+const PH_STARS = 10u;       // stars recorded this step
+const PH_STARS_MADE = 11u;  // stars made since the run started
+const STAR_MAX = 8192u;
+const STAR_WORDS = 8u;
 
 struct SinkParams {
   a: vec4<f32>,   // (threshold density, accretion radius, G, finest cell size)
   b: vec4<f32>,   // (fixed-point units per unit mass, per unit momentum, 1 to make sinks, dimensions)
   c: vec4<u32>,   // (most sinks, particle capacity, f_acc / R_* as f32 bits (0: no accretion luminosity), 0)
+  d: vec4<f32>,   // stars by the Schmidt law: (least density, most temperature, efficiency per free-fall time, a star's mass); zeros without
+  e: vec4<f32>,   // their supernovae: (energy per unit mass formed, the temperature a heated cell is raised by, 0, 0)
 }
 
 @group(0) @binding(82) var<storage, read_write> SB: array<atomic<u32>>;
@@ -51,8 +60,11 @@ fn info_base() -> u32 {
 fn cand_base() -> u32 {
   return SP.c.x * (1u + SACC_WORDS + INFO_WORDS);
 }
-fn claim_base() -> u32 {
+fn star_base() -> u32 {
   return cand_base() + CAND_MAX * CAND_WORDS;
+}
+fn claim_base() -> u32 {
+  return star_base() + STAR_MAX * STAR_WORDS;
 }
 fn sink_index(s: u32) -> u32 {
   return atomicLoad(&SB[s]);

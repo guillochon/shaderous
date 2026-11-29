@@ -4257,9 +4257,9 @@ coordinates copy the scale factor. The gas starts with the frame's $`\Omega R`$ 
 | Test | Measured |
 |---|---|
 | `galaxy-field`: tracers on the potential's circular orbits at 2, 8 and 14 kpc, one orbit at 8 kpc | radius kept to $`5\times10^{-5}`$ (2D, uniform) and $`1.2\times10^{-3}`$ (3D, blocks); angle to $`1.3\times10^{-4}`$ and $`6\times10^{-4}`$ rad |
-| `galaxy-hold`, 2D, two orbits at 8 kpc: angular momentum inside 12 kpc | $`2.0\times10^{-4}`$ at 512 cells (59 pc), $`1.8\times10^{-4}`$ at 1024 (29 pc) |
+| `galaxy-hold`, 2D, two orbits at 8 kpc: angular momentum inside 12 kpc | $`3.5\times10^{-4}`$ at 256 cells (117 pc), $`2.0\times10^{-4}`$ at 512 (59 pc); $`1.8\times10^{-4}`$ at 1024 (29 pc) when the test ran there |
 | the same: $`\Sigma`$ at 4, 8, 12 kpc | $`2\times10^{-5}`$, $`4\times10^{-5}`$, $`4\times10^{-3}`$ (the last beside the damping zone) |
-| `galaxy-hold`, 3D on blocks (59 pc in the disk), two orbits | angular momentum $`4.4\times10^{-3}`$; $`\Sigma`$ at 4, 8, 12 kpc $`-7.4\%`$ (beside the gas's inner edge at 2 kpc), $`-0.2\%`$, $`+0.2\%`$ |
+| `galaxy-hold`, 3D on blocks, two orbits | at 117 pc in the disk (the test, to keep it short): angular momentum $`5.1\times10^{-3}`$, $`\Sigma`$ at 4, 8, 12 kpc $`-5.0\%`$, $`-0.5\%`$, $`+0.2\%`$; at 59 pc: $`4.4\times10^{-3}`$, $`-7.4\%`$ (beside the gas's inner edge at 2 kpc), $`-0.2\%`$, $`+0.2\%`$ |
 | `galaxy-shocks`, 512², two turns of the pattern: the ring at 6 kpc | its density's $`m = 2`$ amplitude 0.20 of its mean, $`m = 1`$ and 3 at $`10^{-5}`$, largest over least 2.1; the axisymmetric disk's 1.009 |
 
 A Cartesian grid keeps this cold disk (Mach 29 at 8 kpc) turning far better than feared: the plan's
@@ -4303,8 +4303,75 @@ mass kept to $`10^{-3}`$ (the faces). By then the inner disk, which has turned s
 grown flocculent, sheared arms that break into clumps; the outer disk is still nearly smooth.
 39 pc in the same slab would take some eight times the blocks: a 24 GB card, as the plan expected.
 
+### The interstellar medium (stage 3)
+
+`galaxy-ism` is `galaxy-gas` with an energy equation (ideal gas, $`\gamma = 5/3`$, solar neutral
+composition, so a fixed $`\mu = 1.27`$), cooling to the hot phase, stars by the Schmidt law and
+their supernovae.
+
+**Cooling** (`cooling: 'galaxy'`, `src/cooling/galaxy.wgsl`) is
+$`\dot e = \Gamma n\,(1 - n\Lambda(T)/\Gamma)`$ with $`\Gamma = 2\times10^{-26}`$ erg s⁻¹ per hydrogen:
+[Koyama & Inutsuka 2002][Koyama2002] below 8000 K, and above it the lesser of theirs and the
+piecewise power law of [Rosen & Bregman 1995][RB1995] ($`\Lambda/\Gamma = 2.31\times10^{-10}T^{2.867}`$
+to $`10^5`$ K, $`8.9\times10^{7}\,T^{-0.65}`$ to $`4\times10^7`$ K, $`0.161\,T^{1/2}`$ above; continuous
+at the joints to a part in $`10^3`$, peaking near $`10^{-21}`$ erg cm³ s⁻¹ at $`10^5`$ K). Below `tFloor`
+(100 K in the preset) the gas is heated but does not cool. With physical units, the heating per
+unit density in code units, the kelvin per code temperature and the hydrogen per code density come
+from the units and the composition (`galaxyCoolingParams`), so the coefficients are not set by hand.
+The coolest gas the disk reaches (about 30 K at 156 pc) is set by the Jeans floor's pressure, not
+by the curve.
+
+**Stars** are made in the sinks' second-kick pass (§27), the sink threshold set out of reach:
+a cell denser than `density` (1.5 code, about 1 H cm⁻³; at 156 pc the Jeans floor holds denser
+gas off), colder than `temperature` (0.1 code, 1500 K: gas that has cooled, not the initial
+disk's warm phase, which otherwise all qualified at once and made a starburst in the first step)
+and converging ($`\nabla\cdot v < 0`$, the sinks' test) makes, with probability
+$`p = \epsilon_\mathrm{ff}\,(\Delta t / t_\mathrm{ff})\,(m_\mathrm{cell}/m_*)`$, a star particle of
+$`m_* = \min(\texttt{mass}, m_\mathrm{cell}/2)`$ ($`10^4\,M_\odot`$ in the preset, a stellar
+population, not a star), taking that mass and its momentum from the cell
+([Stinson et al. 2006][Stinson2006]). $`t_\mathrm{ff} = \sqrt{3\pi/32G\rho}`$ and
+$`\epsilon_\mathrm{ff} = 0.01`$. The random number is a PCG hash of the cell's key and the step
+count, so a run repeats and does not depend on the order of the threads. Candidates go into a
+region of the sinks' buffer (8192 a step); a pass after the sinks' finalize appends them to the
+particle set (flag `PF_STAR`), and they then move as light particles with mass, in the potential
+and the gas's gravity, and are deposited like any other. Unlike sinks they take no more gas.
+The diagnostics' star rows count both kinds; with populations, Ṁ★ is the star formation rate.
+
+**Supernovae** release $`10^{51}`$ erg per $`100\,M_\odot`$ formed (`snEnergy`, per unit mass) in the
+cell where and when the star forms: there is no delay. Spread evenly at 156 pc the heat would
+radiate before it does work, so it is stochastic ([Dalla Vecchia & Schaye 2012][DVS2012]): if the
+energy raises the cell's temperature by less than `snHeat` ($`10^{7.5}`$ K), the cell is raised by
+`snHeat` with the probability that makes the mean energy right (a second hash), and otherwise it
+takes the energy. A hot, tenuous halo would otherwise be heated past what the step can carry:
+`fluff` caps the specific internal energy (3200 code, $`5\times10^7`$ K) and speed in gas below
+$`10^{-6}`$ code.
+
+**The halo** (`haloT`, `haloRho` in the gas-disk flow) is isothermal gas at `haloT` (66 code,
+$`10^6`$ K) in balance with the static potential, $`\rho = \rho_h\exp(-(\Phi - \Phi_0)/T_h)`$, at rest in
+the inertial frame, in place of the cold ambient gas: densities and pressures add where it meets
+the disk, and the two share momentum by mass. The damping zone holds it as its target too; its
+target temperature is the two's by mass and its density no lower than the floor (a target
+thinner than the floor, its pressure floored, asked for an enormous temperature and heated the
+box's corners). The halo falls on the center (the potential's core is not the halo's), which
+heats the inner kiloparsec to a few $`10^7`$ K.
+
+| Test | Measured |
+|---|---|
+| `sf-uniform`: 64³ periodic box, $`\rho = 1`$, $`G = 1`$, $`\epsilon_\mathrm{ff} = 0.1`$, stars of a tenth of a cell, $`t = 0.01`$ (one step) | star mass $`0.973`$ of $`\epsilon M t/t_\mathrm{ff}`$ in the interior (3873 stars, Poisson $`\pm1.6\%`$; the two layers beside the periodic seam, where the contracting flow collides, rightly make none); supernova energy gained $`1.009`$ of its expectation (10 per unit mass, less the energy the stars took with their gas) |
+
+`galaxy-ism` at 156 pc (256 finest, three levels): the disk cools to a cold phase in its first
+tens of Myr and makes stars steadily, 873 populations ($`8.7\times10^6\,M_\odot`$) by 59 Myr, about
+$`0.15\,M_\odot`$ yr⁻¹ (low for the Milky Way: at this resolution the Jeans floor keeps the gas from
+the densities where it would make more); gas and stars together keep the mass to $`10^{-3}`$. The
+step falls to about $`3.6\times10^{-4}`$ of the code unit (35 kyr), set by the supernova-heated gas
+(up to $`5\times10^7`$ K). At 78 pc (512 finest, four levels, 5 GB) the disk fills 3424 blocks.
+
+
 ## References
 
+[RB1995]: https://ui.adsabs.harvard.edu/abs/1995ApJ...440..634R
+[Stinson2006]: https://doi.org/10.1111/j.1365-2966.2006.11097.x
+[DVS2012]: https://doi.org/10.1111/j.1365-2966.2012.21704.x
 [Jacobson2013]: https://doi.org/10.1145/2461912.2461916
 [Barill2018]: https://doi.org/10.1145/3197517.3201337
 [ThompsonLauson1972]: https://github.com/isale-code/M-ANEOS/tree/master/docs
@@ -4424,6 +4491,7 @@ grown flocculent, sheared arms that break into clumps; the outer disk is still n
 - Čada, M., & Torrilhon, M. (2009). Compact third-order limiter functions for finite volume methods. Journal of Computational Physics 228, 4118. [doi:10.1016/j.jcp.2009.02.020](https://doi.org/10.1016/j.jcp.2009.02.020)
 - Canup, R. M. (2004). Simulations of a late lunar-forming impact. Icarus 168, 433. [doi:10.1016/j.icarus.2003.09.028](https://doi.org/10.1016/j.icarus.2003.09.028)
 - Chandrasekhar, S. (1935). The Highly Collapsed Configurations of a Stellar Mass (Second Paper). MNRAS 95, 207. [doi:10.1093/mnras/95.3.207](https://doi.org/10.1093/mnras/95.3.207)
+- Dalla Vecchia, C., & Schaye, J. (2012). Simulating galactic outflows with thermal supernova feedback. MNRAS 426, 140. [doi:10.1111/j.1365-2966.2012.21704.x](https://doi.org/10.1111/j.1365-2966.2012.21704.x)
 - Davis, S. F. (1988). Simplified Second-Order Godunov-Type Methods. SIAM Journal on Scientific and Statistical Computing 9, 445. [doi:10.1137/0909030](https://doi.org/10.1137/0909030)
 - de Val-Borro, M., et al. (2006). A comparative study of disc-planet interaction. MNRAS 370, 529. [doi:10.1111/j.1365-2966.2006.10488.x](https://doi.org/10.1111/j.1365-2966.2006.10488.x)
 - Eggleton, P. P. (1983). Approximations to the radii of Roche lobes. ApJ 268, 368. [doi:10.1086/160960](https://doi.org/10.1086/160960)
@@ -4469,6 +4537,7 @@ grown flocculent, sheared arms that break into clumps; the outer disk is still n
 - Noh, W. F. (1987). Errors for calculations of strong shocks using an artificial viscosity and an artificial heat flux. Journal of Computational Physics 72, 78. [doi:10.1016/0021-9991(87)90074-X](https://doi.org/10.1016/0021-9991(87)90074-X)
 - Liska, R., & Wendroff, B. (2003). Comparison of several difference schemes on 1D and 2D test problems for the Euler equations. SIAM Journal on Scientific Computing 25, 995. [doi:10.1137/S1064827502402120](https://doi.org/10.1137/S1064827502402120)
 - Roe, P. L. (1986). Characteristic-based schemes for the euler equations. Annual Review of Fluid Mechanics 18, 337. [doi:10.1146/annurev.fl.18.010186.002005](https://doi.org/10.1146/annurev.fl.18.010186.002005)
+- Rosen, A., & Bregman, J. N. (1995). Global Models of the Interstellar Medium in Disk Galaxies. ApJ 440, 634. [1995ApJ...440..634R](https://ui.adsabs.harvard.edu/abs/1995ApJ...440..634R)
 - Ross, S., Gordon, G. J., & Bagnell, J. A. (2011). A reduction of imitation learning and structured prediction to no-regret online learning. AISTATS 2011. [arXiv:1011.0686](https://arxiv.org/abs/1011.0686)
 - Saha, M. N. (1920). Ionization in the Solar Chromosphere. Philosophical Magazine 40, 472. [doi:10.1080/14786441008636148](https://doi.org/10.1080/14786441008636148)
 - Sedov, L. I. (1959). Similarity and Dimensional Methods in Mechanics. Academic Press. [link](https://ui.adsabs.harvard.edu/abs/1959sdmm.book.....S)
@@ -4481,6 +4550,7 @@ grown flocculent, sheared arms that break into clumps; the outer disk is still n
 - Stewart, S. T. (2026). pyaneos: an oracle-validated Python port of M-ANEOS (v1.0). Zenodo. [doi:10.5281/zenodo.20736271](https://doi.org/10.5281/zenodo.20736271)
 - Stewart, S. T., et al. (2019). Equation of State Model Forsterite-ANEOS-SLVTv1.0G1: Documentation and Comparisons. Zenodo. [doi:10.5281/zenodo.3478631](https://doi.org/10.5281/zenodo.3478631)
 - Stewart, S. T., et al. (2020). The shock physics of giant impacts: Key requirements for the equations of state. AIP Conference Proceedings 2272, 080003. [arXiv:1910.04687](https://arxiv.org/abs/1910.04687)
+- Stinson, G., et al. (2006). Star formation and feedback in smoothed particle hydrodynamic simulations. I. Isolated galaxies. MNRAS 373, 1074. [doi:10.1111/j.1365-2966.2006.11097.x](https://doi.org/10.1111/j.1365-2966.2006.11097.x)
 - Stone, J. M., et al. (2020). The Athena++ Adaptive Mesh Refinement Framework: Design and Magnetohydrodynamic Solvers. ApJS 249, 4. [doi:10.3847/1538-4365/ab929b](https://doi.org/10.3847/1538-4365/ab929b)
 - Taylor, G. (1950). The Formation of a Blast Wave by a Very Intense Explosion. I. Theoretical Discussion. Proceedings of the Royal Society of London Series A 201, 159. [doi:10.1098/rspa.1950.0049](https://doi.org/10.1098/rspa.1950.0049)
 - Thompson, S. L., & Lauson, H. S. (1972). Improvements in the Chart D radiation-hydrodynamic code III: Revised analytic equations of state. Sandia National Laboratories. [In the M-ANEOS repository](https://github.com/isale-code/M-ANEOS/tree/master/docs)

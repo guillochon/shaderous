@@ -20,7 +20,7 @@ for (const id of PRESET_IDS) {
 }
 
 /** Parameters that only act with another switched on: what to switch on to try them. */
-const WITH: Record<string, Record<string, boolean | number>> = { 'field-loop.rhoIn': { dense: true }, 'galaxy-gas.seed': { perturb: 0.01 } };
+const WITH: Record<string, Record<string, boolean | number>> = { 'field-loop.rhoIn': { dense: true }, 'galaxy-gas.seed': { perturb: 0.01 }, 'galaxy-gas.haloRho': { haloT: 50 } };
 /**
  * Parameters that only act with a gas that carries an energy, where their preset's does not: the
  * slow flows' Mach number sets an ideal gas's pressure, and a liquid has its own sound speed; the

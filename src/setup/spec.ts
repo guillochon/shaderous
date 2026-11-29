@@ -195,6 +195,15 @@ export interface PhysicsSpec {
    * units; absent, 2.5 solar radii with physical units.
    */
   sinks?: { on?: boolean; density?: number; radius?: number; max?: number; luminosity?: number; starRadius?: number };
+  /**
+   * Stars by the Schmidt law (Problem.stars): with `on`, gas denser than `density` and no hotter
+   * than `temperature` (code units) that converges makes star particles of `mass` at the mean rate
+   * `efficiency` rho / t_ff (0.01 by default); their supernovae, `snEnergy` per unit mass formed
+   * (code units), heat the cell they form in by `snHeat` in temperature, stochastically. Needs
+   * self-gravity, 3D and an equation of state with an energy. Without `snEnergy` with physical
+   * units: 1e51 erg per 100 solar masses, and `snHeat` 10^7.5 K.
+   */
+  stars?: { on?: boolean; density: number; temperature: number; efficiency?: number; mass: number; snEnergy?: number; snHeat?: number; capacity?: number };
   vcycles?: number;
   gravEnergyFlux?: boolean;
   composition?: CompositionSpec;

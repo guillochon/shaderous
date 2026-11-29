@@ -195,7 +195,7 @@ export const defaultView = (): ViewState => ({
   sliceAxis: 2,
   slicePos: 0.5,
   minRho: 0,
-  opacity: 40,
+  opacity: 100,
   yaw: 0.7,
   pitch: 0.45,
   dist: 2.6,

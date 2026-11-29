@@ -6,7 +6,7 @@
 //   self-gravity's field, sum of m phi / 2 (needs the field: particles/potential_*.wgsl),
 //   9-11 the force of self-gravity's field on them, sum of m g (amr/gravity/self_force.wgsl takes
 //   the net force of self-gravity on gas and particles together off the field),
-//   12 the live sinks (PF_SINK), 13 their mass, 14 the sum of their masses squared (whose rate of
+//   12 the live sinks (PF_SINK) and stars (PF_STAR), 13 their mass, 14 the sum of their masses squared (whose rate of
 //   change is twice the sum of M Mdot, for the accretion luminosity), 15 the largest sink's mass
 #include "hydro/common.wgsl"
 #include "particles/common.wgsl"
@@ -59,7 +59,7 @@ fn partial(@builtin(local_invocation_index) l: u32, @builtin(workgroup_id) wg: v
     }
     let v = VEL[i].xyz;
     let m = p.w;
-    if ((f & PF_SINK) != 0u) {
+    if ((f & (PF_SINK | PF_STAR)) != 0u) {
       sk += vec2<f32>(1.0, m);
       sq = vec2<f32>(sq.x + m * m, max(sq.y, m));
     }

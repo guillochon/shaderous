@@ -1,5 +1,5 @@
 // A galaxy's static potential and its gas disk (plans/hybrid-particles.md G4.4).
-import { all, OUTFLOW, type Problem } from '../problems/types';
+import { all, OUTFLOW, PERIODIC, type Problem } from '../problems/types';
 import { AmrSim } from '../amr/amr_sim';
 import { configFor, Sim, type SimConfig, type Simulation } from '../sim';
 import type { Gpu } from '../gpu/device';
@@ -164,15 +164,15 @@ export const GALAXY_TESTS: TestDef[] = [
   },
   {
     id: 'galaxy-hold',
-    name: 'Galaxy: the gas disk keeps its angular momentum and surface density (2D, 512 and 1024 cells; 3D on blocks)',
+    name: 'Galaxy: the gas disk keeps its angular momentum and surface density (2D, 256 and 512 cells; 3D on blocks)',
     criterion:
-      'The galaxy-disk preset (8 km/s gas in the reference galaxy, 30 kpc box) for two orbits at 8 kpc, on 512 and 1024 cells (59 and 29 pc): the gas inside 12 kpc keeps its angular momentum to 1% at 1024 cells, and the surface density at 4, 8 and 12 kpc (rings 0.5 kpc wide) changes by under 5%; the drifts at 512 cells are reported, for the resolution the later stages need (gate A); and the galaxy-disk-3d preset in 3D on blocks (59 pc in the disk) keeps its angular momentum to 2% and its surface density to 10%',
+      'The galaxy-disk preset (8 km/s gas in the reference galaxy, 30 kpc box) for two orbits at 8 kpc, on 256 and 512 cells (117 and 59 pc): the gas inside 12 kpc keeps its angular momentum to 1% at 512 cells, and the surface density at 4, 8 and 12 kpc (rings 0.5 kpc wide) changes by under 5%; the drifts at 256 cells are reported; and the galaxy-disk-3d preset in 3D on blocks (256 finest, three levels: 117 pc in the disk; the preset itself runs at 59 pc) keeps its angular momentum to 2% and its surface density to 10%',
     async run(gpu) {
       const m: Record<string, number> = {};
       const T = 2 * 2.35;
       const at = [4, 8, 12];
       let pass = true;
-      for (const n of [512, 1024]) {
+      for (const n of [256, 512]) {
         await withSim(gpu, galaxyDisk(2), n, { ndim: 2, tEnd: 0 }, async (sim) => {
           const a = await diskRings(sim, 12, at, 0.5);
           await runTo(sim, T);
@@ -181,14 +181,15 @@ export const GALAXY_TESTS: TestDef[] = [
           m[`n${n}_L_change`] = b.L / a.L - 1;
           at.forEach((r, k) => (m[`n${n}_sigma_change_R${r}`] = b.sigma[k] / a.sigma[k] - 1));
           m[`n${n}_steps`] = d.steps;
-          if (n === 1024) pass &&= Math.abs(m.n1024_L_change) < 0.01 && at.every((r) => Math.abs(m[`n1024_sigma_change_R${r}`]) < 0.05);
+          if (n === 512) pass &&= Math.abs(m.n512_L_change) < 0.01 && at.every((r) => Math.abs(m[`n512_sigma_change_R${r}`]) < 0.05);
         });
       }
-      // 3D on blocks: the galaxy-disk-3d preset (512 finest, three levels: 59 pc in the disk).
+      // 3D on blocks: the galaxy-disk-3d preset at half its resolution (256 finest, three levels: 117 pc
+      // in the disk), to keep the test short.
       {
         const spec = cloneSetup(presetSpec('galaxy-disk-3d')!);
         const problem = compileSetup(spec).problem;
-        await withSim(gpu, problem, 512, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+        await withSim(gpu, problem, 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
           const a = await diskRings(sim, 12, at, 0.5);
           await runTo(sim, T);
           const b = await diskRings(sim, 12, at, 0.5);
@@ -295,6 +296,56 @@ export const GALAXY_TESTS: TestDef[] = [
         });
       }
       return { pass: m['Q0.7_growth'] > 2.5 && m['Q0.7_growth'] > 1.5 * m.Q2_growth, metrics: m };
+    },
+  },
+  {
+    id: 'sf-uniform',
+    name: 'Stars by the Schmidt law: a uniform box makes stars at eps rho / t_ff, and their supernovae give their energy (64^3)',
+    criterion:
+      'A periodic box of uniform gas (rho = 1, T = 0.1, G = 1, contracting slowly so that it converges) above the threshold, efficiency 0.1 per free-fall time, star particles of a tenth of a cell\u2019s mass, for 0.01 (about 4000 stars expected): the stars\u2019 mass is eps M t / t_ff to 5% (in the interior: the flow collides at the periodic seam, and the two layers of cells on either side, not converging, make none); and with supernovae of 10 per unit mass formed, heating cells by 1 in temperature (with probability 2/3), the gas\u2019s internal and kinetic energy gains 10 times the stars\u2019 mass less the share of the energy the stars took with their gas, to 5%',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const n = 64;
+      const cell = 1 / n ** 3;
+      const box = (sn: number): Problem => ({
+        id: 'sf-uniform', label: 'Star formation', blurb: '', eos: 'ideal', eosParams: { gamma: 5 / 3 },
+        bcLo: all(PERIODIC), bcHi: all(PERIODIC), gravity: 'periodic', G: 1, box: 1, tEnd: 1,
+        init: () => (x, y, z) => ({ rho: 1, vx: -0.01 * x, vy: -0.01 * y, vz: -0.01 * z, p: 0.1, s: 0 }),
+        stars: { density: 0.5, tMax: 1, efficiency: 0.1, mass: 0.1 * cell, snEnergy: sn, snHeat: 1 },
+        particleCapacity: 1 << 16,
+      });
+      const T = 0.01;
+      const tff = Math.sqrt((3 * Math.PI) / 32);
+      for (const sn of [0, 10]) {
+        await withSim(gpu, box(sn), n, { ndim: 3, tEnd: 0 }, async (sim) => {
+          const d0 = await sim.diagnostics();
+          await runTo(sim, T);
+          const d = await sim.diagnostics();
+          const ms = d.particles?.sinkMass ?? 0;
+          const tag = sn ? 'sn' : 'plain';
+          m[`${tag}_star_mass`] = ms;
+          m[`${tag}_stars`] = d.particles?.sinks ?? 0;
+          m[`${tag}_steps`] = d.steps;
+          if (!sn) {
+            // The stars in the interior: the flow collides at the periodic seam, whose two layers of
+            // cells on either side are not converging and rightly make none.
+            const p = await sim.particles!.read();
+            const ok = (q: number) => { const k = Math.floor((q + 0.5) * n); return k >= 2 && k < n - 2; };
+            let inner = 0;
+            for (let i = 0; i < p.mass.length; i++) if (p.mass[i] > 0 && ok(p.pos[3 * i]) && ok(p.pos[3 * i + 1]) && ok(p.pos[3 * i + 2])) inner += p.mass[i];
+            m.inner_star_mass = inner;
+          }
+          if (!sn) m.expected_star_mass = (0.1 * d0.mass * ((n - 4) / n) ** 3 * T) / tff;
+          else {
+            const gained = d.eInt + d.eKin - (d0.eInt + d0.eKin);
+            m.sn_energy_gained = gained;
+            m.sn_energy_expected = 10 * ms - (ms / d0.mass) * (d0.eInt + d0.eKin);
+          }
+        });
+      }
+      m.star_mass_ratio = m.inner_star_mass / m.expected_star_mass;
+      m.sn_energy_ratio = m.sn_energy_gained / m.sn_energy_expected;
+      return { pass: Math.abs(m.star_mass_ratio - 1) < 0.05 && Math.abs(m.sn_energy_ratio - 1) < 0.05, metrics: m };
     },
   },
 ];

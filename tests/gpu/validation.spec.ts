@@ -18,7 +18,7 @@ const TESTS = [
   'thin-plate-blocks', 'turbine-blocks', 'force-balance', 'force-balance-moving', 'cylinder-forces', 'sphere-drag', 'piston', 'galilean-drag', 'mesh-vs-shape', 'rotor-frame',
   'cut-rest', 'cut-balance', 'cut-galilean-rest', 'cut-airfoil', 'cut-cylinder-re40', 'cut-sphere-re100', 'cut-turbine', 'cut-turbine-span', 'cut-turbine-sense', 'cut-sections-check', 'cut-sections', 'cut-sections-box', 'cut-sections-dt',
   'rad-restart', 'rad-off', 'rad-equilibrium', 'rad-f32', 'rad-streaming', 'rad-diffusion', 'rad-shadow', 'rad-advect', 'rad-implicit', 'rad-marshak', 'rad-star', 'rad-shock', 'rad-cooling-sphere', 'rad-blocks-diffusion', 'rad-blocks-advect', 'rad-blocks-cooling-sphere', 'rad-blocks-star', 'rad-blocks-restart', 'rad-mhd',
-  'tracer-orbit', 'tracer-faces', 'tracer-in-star', 'particles-two-body', 'particles-plummer', 'particles-heavy-light', 'particles-momentum', 'particles-blocks', 'particles-self-force', 'particles-restart', 'sink-collapse', 'sink-luminosity', 'cloud-sfe', 'galaxy-field', 'galaxy-hold', 'galaxy-shocks', 'galaxy-sg-hold', 'galaxy-toomre',
+  'tracer-orbit', 'tracer-faces', 'tracer-in-star', 'particles-two-body', 'particles-plummer', 'particles-heavy-light', 'particles-momentum', 'particles-blocks', 'particles-self-force', 'particles-restart', 'sink-collapse', 'sink-luminosity', 'cloud-sfe', 'galaxy-field', 'galaxy-hold', 'galaxy-shocks', 'galaxy-sg-hold', 'galaxy-toomre', 'sf-uniform',
 ];
 
 // One worker (playwright.config.ts), in order; a failure does not skip the tests after it.

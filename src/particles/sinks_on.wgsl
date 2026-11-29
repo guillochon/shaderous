@@ -11,6 +11,17 @@
 //   creation checks less their Jeans and bound tests). Two cells that
 //   pass in one step make two sinks; no merging (plans/hybrid-particles.md non-goals).
 //
+// Stars by the Schmidt law (SP.d; plans/hybrid-particles.md 3.7's stochastic rule and G6.2): where
+// no sink takes the gas, a cell denser than SP.d.x, no hotter than SP.d.y and converging makes a
+// star particle of mass m = min(SP.d.w, half the cell's gas) with the probability
+// eps_ff (dt / t_ff) (rho V / m) that gives the mean rate rho_* = eps_ff rho / t_ff, from a hash of
+// the cell's key and the step count (the same run makes the same stars). The star takes its mass
+// and its share of the momentum and energy, and is made after the pass (particles/sink_finalize.wgsl
+// stars). Its supernovae, SP.e.x per unit mass formed, are released at once as heat in the gas the
+// cell keeps, stochastically (Dalla Vecchia & Schaye 2012, MNRAS 426, 140): the cell is raised by
+// SP.e.y in temperature with the probability that gives the mean energy (all of it when that is
+// more than the jump), since heat spread evenly at this resolution radiates away before it does work.
+//
 // With an accretion luminosity (SP.c.z, f_acc / R_*), gas of mass dm that a sink of mass M takes
 // releases f_acc G M dm / R_* as heat in the gas the cell keeps (the gas then radiates it in the
 // step's radiation sweeps): the light of the protostar the sink stands for, released where its
@@ -38,6 +49,73 @@ fn sk_vel(c: vec3<i32>) -> vec3<f32> {
   return w.yzw / max(w.x, 1e-30);
 }
 
+// The divergence of the velocity at cell c (l of its block), one-sided at a block's edge.
+fn sk_div(c: vec3<i32>, l: vec3<i32>, h: f32, axes: i32) -> f32 {
+  var div = 0.0;
+  for (var a = 0; a < axes; a++) {
+    var e = vec3<i32>(0);
+    e[a] = 1;
+    let up = sk_in(l + e);
+    let down = sk_in(l - e);
+    if (up && down) { div += (sk_vel(c + e)[a] - sk_vel(c - e)[a]) / (2.0 * h); }
+    else if (up) { div += (sk_vel(c + e)[a] - sk_vel(c)[a]) / h; }
+    else if (down) { div += (sk_vel(c)[a] - sk_vel(c - e)[a]) / h; }
+  }
+  return div;
+}
+
+// A uniform number in [0, 1) from two words (a PCG hash).
+fn sk_rand(a: u32, b: u32) -> f32 {
+  var h = a * 747796405u + b * 2891336453u + 2891336453u;
+  h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+  h = (h >> 22u) ^ h;
+  return f32(h >> 8u) / 16777216.0;
+}
+
+// A star by the Schmidt law in the cell, and its supernovae's heat (above): what is left of its state.
+fn sk_star(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
+  var out = SinkLeft(u1, u2);
+  let rho = u1.x;
+  if (!(SP.d.x > 0.0) || !(rho > SP.d.x)) { return out; }
+  if (eos_temperature(rho, u2.y) > SP.d.y) { return out; }
+  let flat = SP.b.w < 3.0;
+  if (sk_div(c, l, h, select(3, 2, flat)) >= 0.0) { return out; }
+  let vol = h * h * select(h, 1.0, flat);
+  let cellMass = rho * vol;
+  let m = min(SP.d.w, 0.5 * cellMass);
+  let tff = sqrt(3.0 * 3.14159265 / (32.0 * SP.a.z * rho));
+  let p = SP.d.z * (dt / tff) * (cellMass / m);
+  let key = sk_key(slot, l);
+  let steps = u32(clock.steps);
+  if (sk_rand(key, steps) >= p) { return out; }
+  let k = atomicAdd(&HEAD[PH_STARS], 1u);
+  if (k >= STAR_MAX) { return out; }
+  let o = star_base() + k * STAR_WORDS;
+  let mom = u1.yzw * (m / rho);
+  atomicStore(&SB[o], bitcast<u32>(x.x));
+  atomicStore(&SB[o + 1u], bitcast<u32>(x.y));
+  atomicStore(&SB[o + 2u], bitcast<u32>(x.z));
+  atomicStore(&SB[o + 3u], bitcast<u32>(m));
+  atomicStore(&SB[o + 4u], bitcast<u32>(mom.x));
+  atomicStore(&SB[o + 5u], bitcast<u32>(mom.y));
+  atomicStore(&SB[o + 6u], bitcast<u32>(mom.z));
+  let f = 1.0 - m / cellMass;
+  out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
+  out.u2 = vec4<f32>(u2.x * f, u2.y * f, u2.z * f, u2.w);
+  // The supernovae: the cell raised by SP.e.y with the probability that gives the mean energy.
+  let esn = SP.e.x * m / vol;
+  if (esn > 0.0) {
+    let rn = out.u1.x;
+    let e0 = out.u2.y;
+    let jump = eos_eint_from_T(rn, eos_temperature(rn, e0) + SP.e.y) - e0;
+    var heat = 0.0;
+    if (!(jump > 0.0) || esn >= jump) { heat = esn; }
+    else if (sk_rand(key ^ 0x9e3779b9u, steps) < esn / jump) { heat = jump; }
+    out.u2 = vec4<f32>(out.u2.x + heat, out.u2.y + heat, out.u2.zw);
+  }
+  return out;
+}
+
 // The cell at texel c (leaf `slot`, cell l of it; on the uniform grid slot is -1 and l is c), at x,
 // of size h, in a step of dt: what is left of its state (u2's E without the field's energy).
 fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
@@ -46,7 +124,8 @@ fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i3
   if (!(dt > 0.0)) { return out; }
   let rho = u1.x;
   let thr = SP.a.x;
-  if (!(rho > thr)) { return out; }
+  // Below the sinks' threshold (or without sinks): a star by the Schmidt law, if any.
+  if (!(rho > thr)) { return sk_star(u1, u2, c, slot, l, x, h, dt); }
   let excess = rho - thr;
   let flat = SP.b.w < 3.0;
   let vol = h * h * select(h, 1.0, flat);
@@ -62,21 +141,17 @@ fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i3
   } else if (SP.b.z > 0.0 && sk_finest(slot)) {
     let phi0 = textureLoad(G, c, 0).w;
     var minimum = true;
-    var div = 0.0;
     let axes = select(3, 2, flat);
     for (var a = 0; a < axes; a++) {
       var e = vec3<i32>(0);
       e[a] = 1;
       if (sk_phi_in(l + e) && textureLoad(G, c + e, 0).w <= phi0) { minimum = false; }
       if (sk_phi_in(l - e) && textureLoad(G, c - e, 0).w < phi0) { minimum = false; }
-      // (A cell at the edge of its block has its state's neighbor on one side alone: one-sided there.)
-      let up = sk_in(l + e);
-      let down = sk_in(l - e);
-      if (up && down) { div += (sk_vel(c + e)[a] - sk_vel(c - e)[a]) / (2.0 * h); }
-      else if (up) { div += (sk_vel(c + e)[a] - sk_vel(c)[a]) / h; }
-      else if (down) { div += (sk_vel(c)[a] - sk_vel(c - e)[a]) / h; }
     }
+    // (A cell at the edge of its block has its state's neighbor on one side alone: one-sided there.)
+    let div = sk_div(c, l, h, axes);
     if (minimum && div < 0.0) {
+      // (The sinks' own test of converging flow, as sk_div finds it.)
       // A candidate: made into a sink after the kick (particles/sink_finalize.wgsl), with what it takes here.
       let k = atomicAdd(&HEAD[PH_CAND], 1u);
       if (k < CAND_MAX) {
@@ -98,6 +173,7 @@ fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i3
       return out;
     }
   }
+  if (claim == SINK_NONE) { return sk_star(u1, u2, c, slot, l, x, h, dt); }
   if (take > 0.0 && s != SINK_NONE) {
     let f = (rho - take) / rho;
     sink_give(s, take * vol, u1.yzw * (take / rho) * vol);

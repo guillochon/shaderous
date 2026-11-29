@@ -30,6 +30,12 @@
 // (kappa the potential's, without the gas). `perturb` multiplies the density by 1 + perturb n(x, y),
 // n a smooth random field of values between -1 and 1 on a lattice of 0.25 kpc, the same at every
 // resolution for a seed: the seed of the disk's arms.
+//
+// With `haloT` (an equation of state with an energy: plans/hybrid-particles.md G6.1) the gas around
+// the disk is a hot halo instead of the cold ambient gas: isothermal at that temperature (p / rho),
+// at rest in the inertial frame, in balance with the potential, rho = haloRho exp(-(Phi - Phi(0)) / T);
+// where the disk and the halo overlap their densities and pressures add, and they share momentum by
+// mass.
 import type { FlowContext, FlowDef } from '../flow';
 import { galaxyOf } from '../galaxy';
 import { expDiskVc2, galaxyAccel, galaxyKappa2, galaxyPhi, galaxyVc2, type GalaxySpec } from '../../../gravity/galaxy';
@@ -46,7 +52,7 @@ const SG_HEIGHTS = 400;
 /** The seed field's lattice spacing (kpc in the galaxy presets' units). */
 const SEED_LATTICE = 0.25;
 
-interface GalaxyGas { sigma0: number; rd: number; rIn: number; rOut: number; cs: number; ambient: number; dampFrom: number; dampRate: number; toomre: number; perturb: number; seed: number }
+interface GalaxyGas { sigma0: number; rd: number; rIn: number; rOut: number; cs: number; ambient: number; dampFrom: number; dampRate: number; toomre: number; perturb: number; seed: number; haloT: number; haloRho: number }
 
 /** The vertical profile rho(z) / rho_mid at one radius with the gas's own pull: its heights' extent and values. */
 interface Column { zMax: number; f: Float64Array }
@@ -172,7 +178,11 @@ function gasDisk(ctx: FlowContext, q: GalaxyGas) {
   };
   // The gas's own radial pull: Freeman's thin exponential disk.
   const vcGas2 = (R: number) => (self ? expDiskVc2(ctx.G, sigma0, q.rd, R) : 0);
-  return { g, three, cs2, amb: q.ambient * at(q.rd).rho, at, rMax, omega: ctx.spec.physics?.rotation?.omega?.[2] ?? 0, self, profileAt, vcGas2 };
+  // A hot halo (haloT) takes the place of the cold ambient gas.
+  const hot = q.haloT > 0 && q.haloRho > 0;
+  const phi0 = galaxyPhi(g, 0, 0, 0);
+  const halo = (x: number, y: number, z: number) => (hot ? q.haloRho * Math.exp(-(galaxyPhi(g, x, y, z) - phi0) / q.haloT) : 0);
+  return { g, three, cs2, amb: hot ? 0 : q.ambient * at(q.rd).rho, at, rMax, omega: ctx.spec.physics?.rotation?.omega?.[2] ?? 0, self, profileAt, vcGas2, hot, halo, phi0 };
 }
 
 /** The damping zone's target: the initial state, from a coarse table of rho_mid beyond dampFrom. */
@@ -212,9 +222,19 @@ fn damping_target(x: vec3<f32>, t: f32) -> DampTarget {
   let cs2 = ${f32(d.cs2)};
   let m = gal_mid(R);
   let base = m.x + ${f32(d.amb)};
-  ${d.three ? 'let rho = base * exp(-gal_dphi(vec3<f32>(x.xy, 0.0), vec3<f32>(0.0, 0.0, x.z)) / cs2);' : 'let rho = base;'}
-  let v = sqrt(max(gal_vc2(R) + m.z + cs2 * R * m.y / base, 0.0)) - ${f32(d.omega)} * R;
-  return DampTarget(rate, rho, vec3<f32>(-v * x.y / R, v * x.x / R, 0.0), cs2 * rho);
+  ${d.three ? 'let disk = base * exp(-gal_dphi(vec3<f32>(x.xy, 0.0), vec3<f32>(0.0, 0.0, x.z)) / cs2);' : 'let disk = base;'}
+  let vd = sqrt(max(gal_vc2(R) + m.z + cs2 * R * m.y / max(base, 1e-30), 0.0)) - ${f32(d.omega)} * R;
+  ${d.hot ? `let hot = ${f32(q.haloRho)} * exp(-(gal_phi(x) - ${f32(d.phi0)}) / ${f32(q.haloT)});` : 'let hot = 0.0;'}
+  let both = disk + hot;
+  // The target's temperature, the two's by mass (the halo's where both have thinned to nothing),
+  // and its density no lower than the floor: a target thinner than the floor, its pressure then
+  // floored, asked for an enormous temperature, which heated the box's corners to the tenuous gas's
+  // cap and set the step.
+  let tt = select(${d.hot ? f32(q.haloT) : 'cs2'}, (cs2 * disk + ${f32(q.haloT)} * hot) / both, both > 1e-30);
+  let rho = max(both, P.rho_floor);
+  // (The halo at rest in the inertial frame: -Omega R in a rotating one.)
+  let v = select(0.0, (disk * vd - hot * ${f32(d.omega)} * R) / both, both > 1e-30);
+  return DampTarget(rate, rho, vec3<f32>(-v * x.y / R, v * x.x / R, 0.0), tt * rho);
 }
 `;
 }
@@ -237,10 +257,12 @@ const galaxyGas: FlowDef<GalaxyGas> = {
     toomre: { label: 'Toomre Q at 8 kpc', default: 0, min: 0, max: 100, step: 0.1, tip: 'If set, the central surface density is the one that makes the gas’s Q = cs κ / (π G Σ) this at 8 kpc (κ the potential’s): below about 1 a self-gravitating disk breaks into arms and clumps. 0: the central surface density above' },
     perturb: { label: 'Seed perturbations', default: 0, min: 0, max: 0.5, step: 0.01, tip: 'The density is multiplied by 1 plus this times a smooth random field between -1 and 1 (on a 0.25 kpc lattice, the same at every resolution): the seed of the arms a self-gravitating disk grows' },
     seed: { label: 'Random seed', default: 1, min: 1, max: 4294967295, step: 1, tip: 'Which random seed field' },
+    haloT: { label: 'Hot halo temperature', default: 0, min: 0, max: 1e12, step: 10, tip: 'With an equation of state with an energy: the gas around the disk is a hot halo at this temperature (code units, p / ρ), at rest, in balance with the potential, instead of the cold ambient gas. 0: none' },
+    haloRho: { label: 'Hot halo density', default: 1e-3, min: 0, max: 1e12, factor: 2, tip: 'The hot halo’s density at the center, where its balance would extrapolate it' },
   },
   init: (ctx, q) => {
     const d = gasDisk(ctx, q);
-    const { g, three, cs2, amb, at, omega, self, profileAt, vcGas2 } = d;
+    const { g, three, cs2, amb, at, omega, self, profileAt, vcGas2, halo } = d;
     const dz = ctx.box / ctx.n;
     /** The vertical profile: exp(-(Phi(R, z) - Phi(R, 0)) / cs^2), or with self-gravity the shot one. */
     const shape = self ? (x: number, y: number, z: number) => profileAt(Math.hypot(x, y), z) : (x: number, y: number, z: number) => Math.exp(-(galaxyPhi(g as GalaxySpec, x, y, z) - galaxyPhi(g, x, y, 0)) / cs2);
@@ -275,10 +297,14 @@ const galaxyGas: FlowDef<GalaxyGas> = {
       let rho = three ? base * vertical(x, y, z) : base;
       if (seedField) rho *= 1 + q.perturb * seedField(x, y);
       // v^2 = R dPhi/dR (the potential's and, with self-gravity, the gas's own) + cs^2 R dln(rho_mid + ambient)/dR, on cylinders.
-      const v2 = galaxyVc2(g, R) + vcGas2(R) + (R > 0 ? (cs2 * R * m.slope) / base : 0);
+      // (Where there is no disk gas and no cold ambient gas, inside a hole with a hot halo, no pressure term: not 0 / 0.)
+      const v2 = galaxyVc2(g, R) + vcGas2(R) + (R > 0 && base > 0 ? (cs2 * R * m.slope) / base : 0);
       const v = Math.sqrt(Math.max(v2, 0)) - omega * R;
-      const c = R > 0 ? v / R : 0;
-      return { rho, vx: -c * y, vy: c * x, vz: 0, p: rho * cs2, s: m.rho > 10 * amb ? 1 : 0 };
+      // A hot halo: added, at rest in the inertial frame; the two share momentum by mass.
+      const h = halo(x, y, z);
+      const total = rho + h;
+      const c = R > 0 && total > 0 ? (rho * v - h * omega * R) / (total * R) : 0;
+      return { rho: total, vx: -c * y, vy: c * x, vz: 0, p: rho * cs2 + h * q.haloT, s: m.rho > 10 * amb && m.rho > 0 && rho > h ? 1 : 0 };
     };
   },
   damping: (ctx, q) => (q.dampRate > 0 && q.dampFrom < ctx.box / 2 ? { wgsl: dampingWgsl(ctx, q, gasDisk(ctx, q)), radius: q.dampFrom, rate: q.dampRate } : undefined),

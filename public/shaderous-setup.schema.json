@@ -582,7 +582,8 @@
      "enum": [
       "off",
       "power",
-      "ism"
+      "ism",
+      "galaxy"
      ],
      "title": "Cooling function",
      "description": "Optically thin radiative cooling (and heating) of the gas"
@@ -1028,6 +1029,61 @@
        "title": "Protostar radius",
        "description": "The radius R_* of the protostar a sink stands for, which sets its accretion luminosity f_acc G M Mdot / R_*. Empty: 2.5 solar radii (physical units needed)",
        "minimum": 0
+      }
+     },
+     "additionalProperties": false
+    },
+    "stars": {
+     "type": "object",
+     "properties": {
+      "on": {
+       "type": "boolean",
+       "title": "Star formation",
+       "description": "Stars by the Schmidt law: gas denser than the threshold, no hotter than the temperature below, and converging makes star particles at the mean rate efficiency × ρ / t_ff, each taking its mass from the cell; their supernovae heat the cell they form in at once, stochastically (Dalla Vecchia & Schaye 2012). Changing it starts the run again"
+      },
+      "density": {
+       "type": "number",
+       "title": "Star formation density",
+       "description": "Gas denser than this may make stars",
+       "minimum": 0
+      },
+      "temperature": {
+       "type": "number",
+       "title": "Star formation temperature",
+       "description": "Gas hotter than this makes no stars (code temperature, p / ρ)",
+       "minimum": 0
+      },
+      "efficiency": {
+       "type": "number",
+       "title": "Efficiency per free-fall time",
+       "description": "The share of the gas made into stars per free-fall time: 0.01 is usual",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "mass": {
+       "type": "number",
+       "title": "Star particle mass",
+       "description": "The mass of each star particle (at most half the gas of the cell that makes it)",
+       "minimum": 0
+      },
+      "snEnergy": {
+       "type": "number",
+       "title": "Supernova energy per mass",
+       "description": "The supernovae’s energy per unit mass of stars formed, in code units. Empty: 1e51 erg per 100 solar masses (physical units needed); 0 is none",
+       "minimum": 0
+      },
+      "snHeat": {
+       "type": "number",
+       "title": "Supernova heating jump",
+       "description": "A cell the supernovae heat is raised by this in temperature (code units), with the probability that gives their energy. Empty: 10^7.5 K",
+       "minimum": 0
+      },
+      "capacity": {
+       "type": "integer",
+       "title": "Most star particles",
+       "description": "How many star particles the run can hold (16 bytes each per buffer, four buffers)",
+       "minimum": 1024,
+       "maximum": 16777216
       }
      },
      "additionalProperties": false
@@ -4181,6 +4237,20 @@
         "default": 1,
         "minimum": 1,
         "maximum": 4294967295
+       },
+       "haloT": {
+        "type": "number",
+        "title": "Hot halo temperature",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1000000000000
+       },
+       "haloRho": {
+        "type": "number",
+        "title": "Hot halo density",
+        "default": 0.001,
+        "minimum": 0,
+        "maximum": 1000000000000
        }
       },
       "required": [

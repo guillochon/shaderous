@@ -24,7 +24,7 @@ import { clipSegment, lockLine, distanceAt, distances, drawProfilePlot, MAX_PROF
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, importance, rampColor, type Equation } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
-import { PF_DEAD, PF_FIXED, PF_SINK } from '../particles/particles';
+import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR } from '../particles/particles';
 import { type CellProbe, configFor, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, Sim, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
@@ -4462,15 +4462,21 @@ let pinStar: { pos: number[]; vel: number[]; mass: number; gone: boolean; mdot: 
 let pinStarHist: { t: number; m: number }[] = [];
 /** Readings of a pinned star's mass its accretion rate is taken over. */
 const STAR_RATE_READINGS = 8;
-/** The run's stars (sink particles) as last read, for the query tool to find under the pointer: slot, position from the box center, mass. */
-let starsSeen: { slot: number; pos: number[]; mass: number }[] = [];
+/**
+ * The run's stars as last read, for the query tool to find under the pointer: slot, position from
+ * the box center, mass, and whether it is a stellar population made by the Schmidt law (PF_STAR,
+ * which takes no gas) rather than a sink that keeps accreting.
+ */
+let starsSeen: { slot: number; pos: number[]; mass: number; population: boolean }[] = [];
+/** The run makes stars of either kind: sinks, or stellar populations by the Schmidt law. */
+const hasStars = () => !!cfg?.problem.sinks || !!cfg?.problem.stars;
 let starsAsked = 0;
 let starsBusy = false;
 
 /** Read the run's stars again (twice a second at most), while the query tool is in hand. */
 function refreshStars(now: number) {
   const s = sim;
-  if (!s?.particles || !cfg?.problem.sinks || starsBusy || now - starsAsked < 500 || tool !== 'query') return;
+  if (!s?.particles || !hasStars() || starsBusy || now - starsAsked < 500 || tool !== 'query') return;
   starsBusy = true;
   starsAsked = now;
   s.particles
@@ -4479,7 +4485,7 @@ function refreshStars(now: number) {
       if (s !== sim) return;
       const out: typeof starsSeen = [];
       for (let i = 0; i < p.mass.length; i++)
-        if ((p.flags[i] & PF_SINK) !== 0 && (p.flags[i] & PF_DEAD) === 0) out.push({ slot: i, pos: [p.pos[3 * i], p.pos[3 * i + 1], p.pos[3 * i + 2]], mass: p.mass[i] });
+        if ((p.flags[i] & (PF_SINK | PF_STAR)) !== 0 && (p.flags[i] & PF_DEAD) === 0) out.push({ slot: i, pos: [p.pos[3 * i], p.pos[3 * i + 1], p.pos[3 * i + 2]], mass: p.mass[i], population: (p.flags[i] & PF_STAR) !== 0 });
       starsSeen = out;
     })
     .catch(() => {})
@@ -4769,17 +4775,20 @@ function showQuery(thing: Thing | null, c: CellProbe | null, x: number, y: numbe
     const source = 'source' in thing ? thing.source : 'mass' in thing ? sources.find((q) => q.carrier === thing.mass) : undefined;
     const light = 'tracer' in thing ? pinTracer : null;
     if ('star' in thing) {
-      // A star: a sink particle made from the gas, which keeps taking it.
+      // A star: a sink particle made from the gas, which keeps taking it; or a stellar population
+      // made by the Schmidt law (a galaxy's: thousands of stars born together), which takes none.
       const pinned = !!pin && 'star' in pin && pin.star === thing.star;
       const seen = starsSeen.find((q) => q.slot === thing.star);
       const st = pinned && pinStar ? pinStar : seen ? { pos: seen.pos, vel: null as number[] | null, mass: seen.mass, mdot: NaN } : null;
-      title = `Star ${thing.star + 1}${c ? ` in cell (${c.index.join(', ')})` : ''}`;
-      owner = 'Star';
+      const population = !!seen?.population;
+      title = `${population ? 'Stellar population' : 'Star'} ${thing.star + 1}${c ? ` in cell (${c.index.join(', ')})` : ''}`;
+      owner = population ? 'Population' : 'Star';
       if (st) {
         num('mass', 'Mass', st.mass, 'mass');
         const total = lastDiag?.particles?.sinkMass ?? 0;
         if (total > 0) num('star-share', 'Share of the stars', st.mass / total, null, `${fmt3((100 * st.mass) / total)}%`);
-        if (pinned) {
+        if (population) txt('star-kind', 'Kind', 'born at once by the Schmidt law; takes no gas');
+        else if (pinned) {
           if (Number.isFinite(st.mdot)) num('star-mdot', 'Accretion rate', st.mdot, [1, 0, -1] as Measure);
           else txt('star-mdot', 'Accretion rate', 'measuring\u2026 (while the run goes on)');
           const k = starLight();
@@ -6306,10 +6315,10 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['E esc', 'Radiation energy that has left through the open faces of the box since the run started', 'e_escaped'],
   ['T rad', 'Largest radiation temperature, (E / a)^(1/4), of any cell', 't_rad_max'],
   ['ĉ slow', 'Cells where the gas’s speed plus its sound speed is over a third of the reduced speed of light: raise the reduced speed of light if this is not zero', 'chat_slow_cells', true],
-  ['N★', 'Stars: sink particles made from the gas, which keep taking it', 'stars', true],
+  ['N★', 'Stars made from the gas: sink particles, which keep taking it, or (a galaxy\u2019s) stellar populations born at once by the Schmidt law', 'stars', true],
   ['M★', 'Mass in stars', 'star_mass'],
   ['SFE', 'Star formation efficiency: the stars’ share of the mass in the box, gas and stars', 'sfe'],
-  ['Ṁ★', 'Rate the stars gain mass, all together, averaged over the time since the readout before', 'star_mdot'],
+  ['Ṁ★', 'Rate the stars gain mass, all together, averaged over the time since the readout before: with stellar populations, the star formation rate', 'star_mdot'],
   ['L★', 'The stars’ accretion luminosity, all together: f_acc G Σ M Ṁ / R_*, averaged over the time since the readout before', 'star_lum'],
   ['★ max', 'Mass of the most massive star', 'star_mass_max'],
   ['E mag', 'Magnetic energy, the sum of B² / 2 over the cells (code units: B_Gauss = √(4π) B)', 'e_mag'],
@@ -6380,7 +6389,7 @@ let starPrev: { t: number; mass: number; m2: number; mdot: number; lum: number }
  */
 function starValues(d: Diagnostics): number[] {
   const p = d.particles;
-  if (!p || !cfg?.problem.sinks) return new Array<number>(STAR_ROWS).fill(NaN);
+  if (!p || !hasStars()) return new Array<number>(STAR_ROWS).fill(NaN);
   let mdot = NaN;
   let lum = NaN;
   if (starPrev && d.t > starPrev.t) {
@@ -6571,7 +6580,7 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     if (c.col === BURN_COL) show = burn;
     else if (c.col === LIQUID_COL) show = cfg?.eos === 'liquid';
     else if (radCol(c.col)) show = rad;
-    else if (starCol(c.col)) show = !!cfg?.problem.sinks && (c.col !== STAR_LUM_COL || starLight() > 0);
+    else if (starCol(c.col)) show = hasStars() && (c.col !== STAR_LUM_COL || starLight() > 0);
     else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
     else continue;
     for (const el of [c.dt, c.dd, c.spark]) el.style.display = show ? '' : 'none';
@@ -6726,7 +6735,7 @@ function exportDiagnostics() {
   const burns = !!burnSpec(cfg);
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (!!cfg.problem.sinks && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');

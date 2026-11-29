@@ -19,6 +19,8 @@ export const PF_FIXED = 2;
 export const PF_SINK = 4;
 export const PF_TOOL = 8;
 export const PF_GONE = 16;
+/** a star made from the gas by the Schmidt law (Problem.stars): it takes no gas */
+export const PF_STAR = 32;
 /** HEAD words (particles/common.wgsl). */
 const PH_COUNT = 3;
 const PH_NEXT_ID = 7;
@@ -31,7 +33,7 @@ const SACC_WORDS = 16;
 /** Words of each sink's copy for the second kick (particles/sinks_common.wgsl INFO_WORDS). */
 const INFO_WORDS = 8;
 /** The candidates' words (particles/sinks_common.wgsl CAND_MAX x CAND_WORDS). */
-const CAND_WORDS_ALL = 64 * 8;
+const CAND_WORDS_ALL = 64 * 8 + 8192 * 8;
 const OUT_WORDS = PART_SUMS + 8;
 const PU_BYTES = 80;
 /** The deposit's fixed point: a density of the reference is this many units (particles/deposit_uniform.wgsl). */
@@ -105,6 +107,8 @@ export interface SinkHost {
   make: boolean;
   /** f_acc / R_*: the accretion energy per unit G M dm a sink releases as heat (0: none; particles/sinks_on.wgsl) */
   light?: number;
+  /** stars by the Schmidt law and their supernovae (Problem.stars; particles/sinks_on.wgsl sk_star) */
+  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number };
 }
 
 /** What a grid hands the particles: its shared buffers and where to read self-gravity's field. */
@@ -167,6 +171,8 @@ export class ParticleSet {
   private pFill?: GPUComputePipeline;
   private pClaim?: GPUComputePipeline;
   private pFinalize?: GPUComputePipeline;
+  private pStars?: GPUComputePipeline;
+  private gStars?: GPUBindGroup;
   /** One particle appended on the GPU (particles/append.wgsl): a tool's tracer. */
   private pAppend?: GPUComputePipeline;
   private gAppend?: GPUBindGroup;
@@ -218,7 +224,7 @@ export class ParticleSet {
     if (host.sinks) {
       const k = host.sinks;
       this.sinkBuf = d.createBuffer({ label: 'sinks, their sums and the claims', size: 4 * (k.max * (1 + SACC_WORDS + INFO_WORDS) + CAND_WORDS_ALL + Math.max(1, k.cells)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-      this.sp = d.createBuffer({ label: 'sink params', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      this.sp = d.createBuffer({ label: 'sink params', size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.writeSinkParams();
     }
     const depCells = host.depositCells ?? (host.depositSlots ? host.depositSlots * 4096 : 0);
@@ -244,13 +250,18 @@ export class ParticleSet {
     const G = this.host.G ?? 1;
     const mRef = k.threshold * h ** this.host.ndim;
     const cs = Math.sqrt((16 * G * h * h * k.threshold) / Math.PI);
-    const b = new ArrayBuffer(48);
+    const b = new ArrayBuffer(80);
     const f = new Float32Array(b);
     const u = new Uint32Array(b);
     f.set([k.threshold, k.radius, G, h], 0);
     f.set([2 ** 31 / mRef, 2 ** 31 / (mRef * Math.max(100 * cs, 1e-30)), k.make ? 1 : 0, this.host.ndim], 4);
     u.set([Math.min(k.max, 4096), this.capacity, 0, 0], 8);
     f.set([k.light ?? 0], 10);
+    const st = k.stars;
+    if (st) {
+      f.set([st.density, st.tMax, st.efficiency, st.mass], 12);
+      f.set([st.snEnergy, st.snHeat, 0, 0], 16);
+    }
     this.host.device.queue.writeBuffer(this.sp!, 0, b);
   }
 
@@ -281,6 +292,12 @@ export class ParticleSet {
     pass.setPipeline(this.pFinalize);
     pass.setBindGroup(0, this.gFinalize!);
     pass.dispatchWorkgroups(Math.ceil(Math.min(this.host.sinks!.max, 4096) / 64));
+    if (this.host.sinks!.stars) {
+      // The stars the kick recorded (at most 8192 a step: particles/sinks_common.wgsl STAR_MAX).
+      pass.setPipeline(this.pStars!);
+      pass.setBindGroup(0, this.gStars!);
+      pass.dispatchWorkgroups(8192 / 64);
+    }
     pass.setPipeline(this.pArgs!);
     pass.setBindGroup(0, this.gArgs!);
     pass.dispatchWorkgroups(1);
@@ -369,11 +386,12 @@ export class ParticleSet {
     if (this.host.sinks) {
       const grid = { psinkgrid: this.host.sinks.blocks ? 'particles/sinkgrid_blocks.wgsl' : 'particles/sinkgrid_uniform.wgsl' };
       const claim = assemble('particles/sink_claim.wgsl', grid);
-      [this.pFill, this.pClaim, this.pFinalize, this.pArgs, this.pSinkFlag] = await Promise.all([
+      [this.pFill, this.pClaim, this.pFinalize, this.pArgs, this.pStars, this.pSinkFlag] = await Promise.all([
         computePipeline(d, claim, 'sink claims cleared', undefined, 'fill'),
         computePipeline(d, claim, 'sink claims'),
         computePipeline(d, assemble('particles/sink_finalize.wgsl'), 'sinks given what they took'),
         computePipeline(d, assemble('particles/sink_finalize.wgsl'), 'particle dispatch after sinks', undefined, 'args'),
+        computePipeline(d, assemble('particles/sink_finalize.wgsl'), 'stars made', undefined, 'stars'),
         this.host.sinks.blocks ? computePipeline(d, assemble('particles/sink_flag.wgsl'), 'sinks refined') : Promise.resolve(undefined),
       ]);
     }
@@ -407,6 +425,7 @@ export class ParticleSet {
       this.gClaim = bindGroup(d, this.pClaim!, { ...base, ...sinks, ...field });
       this.gFinalize = bindGroup(d, this.pFinalize!, { ...base, ...sinks });
       this.gArgs = bindGroup(d, this.pArgs!, { ...base, ...sinks, 86: this.args });
+      this.gStars = bindGroup(d, this.pStars!, { ...base, ...sinks });
       this.sinkFlags = undefined;
     }
     if (this.dep) {

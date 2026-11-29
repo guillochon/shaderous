@@ -139,11 +139,12 @@ by `npm run gen`.
 | `fu` | Settings | Max specific energy. Largest internal energy per unit mass tenuous gas may have. 0 is no cap |
 | `fv` | Settings | Max speed. Largest speed tenuous gas may have. 0 is no cap |
 | `fva` | Settings | Max Alfvén speed. With a magnetic field: largest Alfvén speed \|B\| / √ρ anywhere. Where the field is stronger than that for the gas it threads, mass is added at rest until it is not. Not conservative. 0 is no cap |
-| `cool` | Settings | Cooling function: off, power, ism. Optically thin radiative cooling (and heating) of the gas |
+| `cool` | Settings | Cooling function: off, power, ism, galaxy. Optically thin radiative cooling (and heating) of the gas |
 | `crate` | Settings | Coefficient Λ₀. Power law: the cooling rate per unit volume is ρ² Λ₀ T^α |
 | `calpha` | Settings | Exponent of T. Power law: the exponent α of T in the cooling rate (1/2 is bremsstrahlung) |
 | `cheat` | Settings | Heating rate. Heating per unit mass (power law), or the heating rate at unit density (interstellar) |
 | `ctunit` | Settings | Kelvin per unit T. Interstellar: kelvin per code unit of temperature (code density is atoms per cm³) |
+| `cnh` | Settings | Hydrogen per unit density. Galaxy: hydrogen atoms per cm³ per code unit of density (with physical units, from them and the composition) |
 | `ctfloor` | Settings | Temperature floor. Gas at or below this temperature does not cool |
 | `rad` | Settings | Radiation transport: off, m1. Gray radiation transport with the M1 closure: the radiation’s energy and flux, carried with the gas, streaming and diffusing between cells, and trading heat and momentum with the gas through its opacity (docs/numerics.md section 24). Cartesian coordinates, on the uniform grid or the adaptive mesh (all blocks then take one timestep), with or without a magnetic field |
 | `kap` | Settings | Opacity: constant, electron, kramers, dust. How opaque the gas is to the radiation, per unit mass: a constant, electron scattering, Kramers’ free-free absorption with electron scattering, or dust (κ ∝ T², the ice grains of cold molecular gas). With physical units the scattering, Kramers and dust constants come from the units and composition |

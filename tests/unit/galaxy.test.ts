@@ -88,3 +88,21 @@ describe('a thin exponential disk', () => {
     expect(expDiskVc2(1, sigma0, rd, 23.999 * rd) / expDiskVc2(1, sigma0, rd, 24.001 * rd)).toBeCloseTo(1, 3);
   });
 });
+
+describe('the galaxy presets’ initial states', () => {
+  it('are finite everywhere, the axis above a hole in the disk too', async () => {
+    const { presetSpec } = await import('../../src/presets/index');
+    const { compileSetup } = await import('../../src/setup/compile');
+    const { configFor } = await import('../../src/sim');
+    const { makeEos } = await import('../../src/eos/eos');
+    for (const id of ['galaxy-disk', 'galaxy-disk-3d', 'galaxy-gas', 'galaxy-ism']) {
+      const problem = compileSetup(presetSpec(id)!).problem;
+      const cfg = configFor(problem, 128, { ndim: problem.supports2d === false ? 3 : 2 });
+      const at = problem.init(128, makeEos(cfg.eos, cfg.eosParams), cfg.ndim, cfg.params);
+      for (const [x, y, z] of [[0, 0, 0], [0.1, 0.1, 9], [-0.2, 0.1, -15], [8, 0, 0], [0, 19, 19], [1, 1, 0.05]]) {
+        const w = at(x, y, cfg.ndim === 3 ? z : 0);
+        for (const v of [w.rho, w.vx, w.vy, w.vz, w.p]) expect(Number.isFinite(v), `${id} at (${x}, ${y}, ${z})`).toBe(true);
+      }
+    }
+  }, 60_000);
+});

@@ -25,6 +25,29 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   POS[i] = vec4<f32>(POS[i].xyz, mn);
 }
 
+// The stars the kick recorded (particles/sinks_on.wgsl sk_star), one thread each, made into
+// particles in the slots after those in use (their order is the threads', which changes nothing a
+// particle does). A star with no room is lost, its gas already taken.
+@compute @workgroup_size(64)
+fn stars(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let s = gid.x;
+  if (s >= min(atomicLoad(&HEAD[PH_STARS]), STAR_MAX)) { return; }
+  let idx = atomicAdd(&HEAD[PH_COUNT_S], 1u);
+  if (idx >= SP.c.y) {
+    atomicSub(&HEAD[PH_COUNT_S], 1u);
+    return;
+  }
+  let id = atomicAdd(&HEAD[PH_NEXT_ID_S], 1u);
+  let o = star_base() + s * STAR_WORDS;
+  let w = array<f32, 7>(
+    bitcast<f32>(atomicLoad(&SB[o])), bitcast<f32>(atomicLoad(&SB[o + 1u])), bitcast<f32>(atomicLoad(&SB[o + 2u])),
+    bitcast<f32>(atomicLoad(&SB[o + 3u])), bitcast<f32>(atomicLoad(&SB[o + 4u])), bitcast<f32>(atomicLoad(&SB[o + 5u])), bitcast<f32>(atomicLoad(&SB[o + 6u])));
+  let m = w[3];
+  POS[idx] = vec4<f32>(w[0], w[1], w[2], m);
+  VEL[idx] = vec4<f32>(vec3<f32>(w[4], w[5], w[6]) / max(m, 1e-30), bitcast<f32>(id));
+  ACC[idx] = vec4<f32>(0.0, 0.0, 0.0, bitcast<f32>(PF_STAR));
+}
+
 fn cand_f(k: u32, w: u32) -> f32 {
   return bitcast<f32>(atomicLoad(&SB[cand_base() + k * CAND_WORDS + w]));
 }
@@ -62,6 +85,9 @@ fn args() {
     info_set(sn, vec4<f32>(x, dm), vec4<f32>(v, 0.0));
   }
   atomicStore(&HEAD[PH_CAND], 0u);
+  // The stars made this step (stars, run before this), counted, and their list cleared.
+  atomicAdd(&HEAD[PH_STARS_MADE], min(atomicLoad(&HEAD[PH_STARS]), STAR_MAX));
+  atomicStore(&HEAD[PH_STARS], 0u);
   let np = part_count();
   ARGS[0] = (np + 255u) / 256u;
   ARGS[1] = 1u;

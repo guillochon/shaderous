@@ -319,6 +319,13 @@ export interface Problem {
    * (its accretion luminosity: particles/sinks_on.wgsl); starRadius in code units.
    */
   sinks?: { density?: number; radiusCells?: number; max?: number; luminosity?: number; starRadius?: number };
+  /**
+   * Stars by the Schmidt law (particles/sinks_on.wgsl sk_star): gas denser than `density`, no
+   * hotter than `tMax` (code temperature) and converging makes star particles of mass `mass` at the
+   * mean rate `efficiency` rho / t_ff; their supernovae, `snEnergy` per unit mass formed, heat the
+   * cell at once, by `snHeat` in temperature with the probability that gives that energy.
+   */
+  stars?: { density: number; tMax: number; efficiency: number; mass: number; snEnergy: number; snHeat: number };
   /** A galaxy's static potential about the box's center (gravity/galaxy.wgsl): halo, stellar disk and bulge, in code units. */
   galaxy?: import('../gravity/galaxy').GalaxySpec;
   /**

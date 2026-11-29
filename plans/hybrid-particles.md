@@ -3,13 +3,13 @@
 Status: not started. Two plans merged 2026-11-18, both written 2026-11-15: thousands of
 gravitating particles, and a spiral galaxy, whose last stage was the same machinery.
 
-**Built 2026-11-28: part 1's steps 1 to 9** (`docs/numerics.md` section 27 is the description
+**Built 2026-11-28: part 1's steps 1 to 10** (step 10 with the galaxy's stage 3; `docs/numerics.md` section 27 is the description
 as built; GPU tests `tracer-*`, `particles-*`, `sink-collapse`, `cloud-sfe`). Step 3 in part: the
 query tool's pinned tracer is a light particle wherever the run carries particles (every Cartesian
 2D or 3D run carries a set of 4096 for the tools; on blocks, not with local timesteps), but a moving
 source still rides a heavy massless particle (hydro/sources.wgsl reads it in the update, which
 would need the particles' buffers bound), and the sink tool stays heavy as planned. Not built:
-step 10 (stochastic stars), step 11 (preview lumps, drawing by age), the cluster tool (step 5's;
+step 11 (preview lumps, drawing by age), the cluster tool (step 5's;
 the `cluster` setup part is built), the block sort of 3.6, and ambipolar diffusion for the
 magnetized cloud (section 9.5; the magnetized cloud itself is built). Departures:
 
@@ -612,6 +612,25 @@ GPU reduction in the panel and the API; the Freeman potential check is folded in
 `galaxy-sg-hold` (the rotation's balance against the solved field, kept to 0.9%). **Gate B**: 3424
 blocks (5 GB of GPU memory) and 7.9 minutes for two orbits at 8 kpc on the desktop GPU; 39 pc
 needs some eight times the blocks.
+
+**Stage 3 built 2026-11-28** (numerics section 28's last part; GPU test `sf-uniform`; preset
+`galaxy-ism`; part 1's step 10 with it). As G6 but:
+- Cooling is its own module (`cooling: 'galaxy'`): Koyama & Inutsuka joined at 8000 K to the
+  piecewise power law of Rosen & Bregman (1995) instead of a fit to Sutherland & Dopita (the two
+  agree to a factor of two or so; no metallicity scale). Its coefficients come from the units and
+  the composition; the mean molecular weight is fixed.
+- The stars are particles at once (step 10's rule, made in the sinks' second-kick pass), not a
+  ledger: they keep their mass in the simulation, orbit, and pull, so the mass loss G6.2 warned of
+  is gone; they take no more gas. They are stellar populations of 10^4 M_sun at 156 pc.
+- The thresholds are set by the resolution: density above 1.5 code (about 1 cm^-3; the Jeans floor
+  holds denser gas off at 156 pc) and temperature below 0.1 code (1500 K: gas that has cooled; at
+  10^4 K the whole initial disk qualified and made a starburst at once).
+- Supernovae go off where and when their stars form: no delay, no spread over a population's
+  lifetime.
+- The halo is hot (10^6 K) and hydrostatic in the static potential, and falls on the center,
+  heating the inner kiloparsec to a few 10^7 K; tenuous gas is capped at 5 x 10^7 K.
+- Not built: `sn-remnant` and `galaxy-ks` (the Kennicutt-Schmidt check; the production run's
+  star formation rate is reported instead); the unit-level SFR test is `sf-uniform` on the GPU.
 
 ## G1. Goal
 

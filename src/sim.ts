@@ -21,7 +21,7 @@ import { comovingEosSlot, defaultEosParams, eosForMoments, eosHasEnergy, hheUnsu
 import { PF_CLOSED, PF_OPEN, PF_PERIODIC, PressureSolver } from './pressure/multigrid';
 import { cellMark, isSelfGravity, problemUnits, sizedProblem, type Bc3, type ForceRef, type GravityMode, type PointMass, type Problem } from './problems/types';
 import { createBurnPass, type AnyBurnSpec, type Burner } from './burn/burn';
-import { COOLING_MODULES, defaultCoolingParams, packCooling, type CoolingKind, type CoolingParams } from './cooling/cooling';
+import { COOLING_MODULES, defaultCoolingParams, galaxyCoolingParams, packCooling, type CoolingKind, type CoolingParams } from './cooling/cooling';
 import type { Restart } from './io/snapshot';
 import { heatCells, inFrame, placedSettling, Settler, settlingOf, SETTLE_ROUNDS, SETTLE_TOL, type PlacedStar, type SettleCells, type Settling } from './problems/settle';
 import { laneEmdenCached, polytropeK } from './problems/lane_emden';
@@ -37,7 +37,7 @@ import { spherical, sphGrid, sphParams } from './spherical';
 import { hubble, omegaK, scaleFactor, type Cosmology } from './cosmo';
 import { codeLightSpeed, defaultOpacityParams, OPACITY_MODULES, packOpacity, physicalOpacity, type OpacityKind, type OpacityParams } from './opacity/opacity';
 import { packRadiation, radiationOn, radiationUnsupported, syncRadiationEos, type RadiationKind, type RadSolver } from './radiation/radiation';
-import { COMPOSITIONS } from './units/composition';
+import { COMPOSITIONS, meanMolecularWeight } from './units/composition';
 import { RadPasses, type RadDiagnostics } from './radiation/passes';
 import { ParticleSet, DEFAULT_PARTICLE_CAPACITY, particleMassMax, particleMassSum, type ParticleData, type ParticleHost, type ParticleTotals, type SinkHost } from './particles/particles';
 import { diffusionFlux, splitPressure } from './radiation/init';
@@ -725,7 +725,7 @@ export function configFor(problem: Problem, n: number, over: Partial<SimConfig> 
     startDamping: { ...(problem.startDamping ?? { rate: 0, time: 0 }) },
     jeansRefine: 16,
     cooling: problem.cooling ?? 'off',
-    coolParams: { ...defaultCoolingParams(), ...problem.coolParams },
+    coolParams: { ...defaultCoolingParams(), ...physicalCooling(problem, params), ...problem.coolParams },
     viscosity: problem.viscosity ?? 0,
     conductivity: problem.conductivity ?? 0,
     resistivity: problem.resistivity ?? 0,
@@ -751,6 +751,7 @@ export function configFor(problem: Problem, n: number, over: Partial<SimConfig> 
 export function unitConstants(c: SimConfig): void {
   const units = problemUnits(c.problem, c.params);
   const comp = c.problem.composition;
+  c.coolParams = { ...c.coolParams, ...physicalCooling(c.problem, c.params), ...c.problem.coolParams };
   Object.assign(c.eosParams, physicalEosParams(units, comp), c.problem.eosParams, materialEosParams(c.problem.species));
   const oldC = c.radC;
   c.radC = c.problem.radC ?? codeLightSpeed(units);
@@ -759,6 +760,19 @@ export function unitConstants(c: SimConfig): void {
   // The radiation constant is the equation of state's new one (moved to radA with radiation on).
   if (!(c.eosParams.arad > 0)) c.radA = 0;
   Object.assign(c, syncRadiationEos(c));
+}
+
+/**
+ * The galaxy cooling module's constants (cooling/galaxy.wgsl) from a problem's units and
+ * composition: its heating rate, kelvin per code unit of temperature and hydrogen atoms per cm^3
+ * per code unit of density. Nothing without units or for another module.
+ */
+function physicalCooling(problem: Problem, params: Record<string, number>): Partial<CoolingParams> {
+  const units = problemUnits(problem, params);
+  if (problem.cooling !== 'galaxy' || !units) return {};
+  const comp = problem.composition ?? COMPOSITIONS.solarNeutral;
+  const X = comp.species.reduce((s, sp, i) => s + (sp.name === 'h1' || sp.name === 'h2' ? comp.X[i] : 0), 0);
+  return galaxyCoolingParams(units, meanMolecularWeight(comp), X);
 }
 
 /**
@@ -845,7 +859,7 @@ export function cylindricalUnsupported(c: SimConfig): string | null {
  */
 /** The run has light particles (particles/particles.ts): its problem's, or sinks made from the gas. */
 export function particlesOn(c: SimConfig): boolean {
-  return !!c.problem.particles || !!c.problem.sinks;
+  return !!c.problem.particles || !!c.problem.sinks || !!c.problem.stars;
 }
 
 /**
@@ -889,12 +903,15 @@ const soundAtCenter = new Map<string, number>();
 
 /** What the sinks need of a grid of finest cell dxf: null without sinks. */
 export function sinkHost(c: SimConfig, dxf: number, cells: number, blocks: boolean): SinkHost | undefined {
+  const stars = c.problem.stars && makeEos(c.eos, c.eosParams).hasEnergy ? c.problem.stars : undefined;
+  // Stars without sinks: the sinks' machinery with no sink to make or feed (its threshold out of reach).
+  if (!c.problem.sinks) return stars ? { threshold: 3e38, radius: 2.5 * dxf, max: 1, cells, blocks, make: false, light: 0, stars } : undefined;
   const thr = sinkThreshold(c, dxf);
   if (thr === null) return undefined;
   const s = c.problem.sinks!;
   // (The accretion luminosity heats the gas: with an energy equation only.)
   const light = s.luminosity! > 0 && s.starRadius! > 0 && makeEos(c.eos, c.eosParams).hasEnergy ? s.luminosity! / s.starRadius! : 0;
-  return { threshold: thr, radius: (s.radiusCells ?? 2.5) * dxf, max: Math.min(4096, s.max ?? 4096), cells, blocks, make: true, light };
+  return { threshold: thr, radius: (s.radiusCells ?? 2.5) * dxf, max: Math.min(4096, s.max ?? 4096), cells, blocks, make: true, light, ...(stars ? { stars } : {}) };
 }
 
 /**

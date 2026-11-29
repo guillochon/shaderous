@@ -15,7 +15,8 @@
   "cooling": [
    "off",
    "power",
-   "ism"
+   "ism",
+   "galaxy"
   ],
   "riemann": [
    "hllc",
@@ -170,7 +171,7 @@
   {
    "key": "cool",
    "group": "settings",
-   "about": "Cooling function: off, power, ism"
+   "about": "Cooling function: off, power, ism, galaxy"
   },
   {
    "key": "crate",
@@ -191,6 +192,11 @@
    "key": "ctunit",
    "group": "settings",
    "about": "Kelvin per unit T"
+  },
+  {
+   "key": "cnh",
+   "group": "settings",
+   "about": "Hydrogen per unit density"
   },
   {
    "key": "ctfloor",

@@ -1,0 +1,91 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "galaxy-ism",
+  "extends": "galaxy-gas",
+  "name": "Disk galaxy, star-forming interstellar medium",
+  "variant": "Cooling, stars, supernovae",
+  "blurb": "The self-gravitating gas disk with an interstellar medium that cools and heats, from 100 K to the hot coronal phase (Koyama & Inutsuka's curve joined to Rosen & Bregman's), inside a hot halo at a million kelvin, forming stars and blowing supernovae. Gas denser than 1 hydrogen atom per cm3, cooler than 1500 K (gas that has cooled out of the warm phase) and converging makes star particles of 10^4 solar masses, 1% of it per free-fall time on average; their supernovae, 10^51 erg per 100 solar masses formed, heat the gas they form in to 3x10^7 K, stochastically, so that the heat does work before it radiates away. The disk cools into cold clouds, which form stars, whose supernovae stir and heat the gas. Units: kpc and 10 km/s, one time unit 98 Myr; an orbit at 8 kpc takes 2.3. Gas thinner than 1e-6 is held below 300 km/s and 3x10^7 K. Set the GPU memory to 5 GB or more.",
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "composition": "solarNeutral",
+    "cooling": "galaxy",
+    "coolParams": {
+      "tFloor": 0.0066
+    },
+    "stars": {
+      "on": true,
+      "density": 1.5,
+      "temperature": 0.1,
+      "efficiency": 0.01,
+      "mass": 0.00043
+    },
+    "fluff": {
+      "rho": 1e-06,
+      "u": 3200,
+      "v": 30
+    }
+  },
+  "parts": [
+    {
+      "kind": "galaxy",
+      "id": "galaxy",
+      "halo": {
+        "v0": 22,
+        "rc": 6
+      },
+      "disk": {
+        "mass": 1720,
+        "a": 3,
+        "b": 0.3
+      },
+      "bulge": {
+        "mass": 430,
+        "a": 0.5
+      }
+    },
+    {
+      "kind": "flow",
+      "name": "galaxy-gas",
+      "toomre": 1.2,
+      "perturb": 0.01,
+      "seed": 1,
+      "rIn": 2,
+      "dampFrom": 17,
+      "haloT": 66,
+      "haloRho": 0.01
+    }
+  ],
+  "featured": [
+    {
+      "path": "parts.1.toomre",
+      "id": "Q",
+      "label": "Toomre Q at 8 kpc",
+      "min": 0.3,
+      "max": 5,
+      "step": 0.1,
+      "tip": "The gas's Toomre stability parameter at 8 kpc, through its surface density. Changing it starts the run again"
+    },
+    {
+      "path": "physics.stars.efficiency",
+      "id": "eff",
+      "label": "Star formation efficiency",
+      "min": 0,
+      "max": 0.2,
+      "step": 0.005,
+      "tip": "The share of the dense, cold gas made into stars per free-fall time. Changing it starts the run again"
+    },
+    {
+      "path": "physics.stars.density",
+      "id": "sfrho",
+      "label": "Star formation density",
+      "min": 0.1,
+      "max": 100,
+      "factor": 1.5,
+      "tip": "Gas denser than this (code units: 0.69 hydrogen atoms per cm3 each) may make stars. Changing it starts the run again"
+    }
+  ]
+}
