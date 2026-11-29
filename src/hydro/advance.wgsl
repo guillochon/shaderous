@@ -42,6 +42,22 @@ fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: v
 
   g_kphi = swirl_ke(rho, mom);
   var en = dual_energy(rho, 0.5 * dot(mom, mom) / rho, E, eint);
+  // A cell the Jeans floor holds up: the floor is a pressure for the dynamics, not heat. Its
+  // pressure does work in the fluxes and in p dV, many times the gas's own heat where the floor is
+  // far above it, so an expanding cell lost all its heat in a few steps (to the pressure floor:
+  // galaxy-ism's cold disk read 1e-15 in places) and a compressing one gained the floor's work.
+  // There the heat follows its own adiabat, e ~ rho^gamma (gamma from the sound speed), and the
+  // total is rebuilt from it.
+  if (EOS_HAS_ENERGY && P.jeans_floor > 0.0) {
+    let rho0 = max(u1.x, P.rho_floor);
+    let e0 = max(u2.y, eos_eint_from_p(rho0, P.p_floor));
+    let pth = eos_pressure(rho0, e0);
+    if (jeans_pressure(rho0) > pth) {
+      let cs = eos_sound_speed(rho0, pth);
+      let ei = e0 * pow(rho / rho0, cs * cs * rho0 / pth);
+      en = vec2<f32>(0.5 * dot(mom, mom) / rho + ei, ei);
+    }
+  }
   var mout = mom;
   let tame = tame_fluff(rho, mom, en.y);
   if (tame.changed) {

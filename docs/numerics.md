@@ -319,7 +319,12 @@ catch what remains. The number of floored cells is a diagnostic shown in the int
 
 **Jeans floor** (optional). Adds pressure where needed so that the Jeans length
 $`\lambda_J = \sqrt{\pi c_s^2/(G\rho)}`$ is resolved by at least $`N_J \ge 4`$ cells, the
-condition of [Truelove et al. (1997)][Truelove1997].
+condition of [Truelove et al. (1997)][Truelove1997]. The added pressure is for the dynamics
+alone: with an energy equation, a cell the floor holds up keeps its own heat on its adiabat,
+$`e \propto \rho^\gamma`$ ($`\gamma`$ from the sound speed), in place of the advected energy and its
+$`p\,dV`$ work, which carry the floor's pressure. Where the floor is far above the gas's own
+pressure that work is many times the heat: an expanding cell lost all of it in a few steps
+(`galaxy-ism`'s cold disk read $`10^{-15}`$ in places) and a compressing one gained the floor's work.
 
 ### Deviations from a reference
 
@@ -4318,8 +4323,7 @@ at the joints to a part in $`10^3`$, peaking near $`10^{-21}`$ erg cm³ s⁻¹ a
 (100 K in the preset) the gas is heated but does not cool. With physical units, the heating per
 unit density in code units, the kelvin per code temperature and the hydrogen per code density come
 from the units and the composition (`galaxyCoolingParams`), so the coefficients are not set by hand.
-The coolest gas the disk reaches (about 30 K at 156 pc) is set by the Jeans floor's pressure, not
-by the curve.
+The coolest gas sits near the floor: about 200 K at 78 pc.
 
 **Stars** are made in the sinks' second-kick pass (§27), the sink threshold set out of reach:
 a cell denser than `density` (1.5 code, about 1 H cm⁻³; at 156 pc the Jeans floor holds denser
