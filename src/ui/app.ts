@@ -22,7 +22,7 @@ import type { Block } from '../amr/tree';
 import { boxFrac, fracPos, gridDims } from '../domain';
 import { clipSegment, lockLine, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
-import { cellEquations, importance, rampColor, type Equation } from './terms';
+import { cellEquations, importance, rampColor, type Equation, type TermSphere } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
 import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR } from '../particles/particles';
 import { type CellProbe, configFor, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, Sim, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
@@ -39,7 +39,7 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, physicalEosParams, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { familyById, FIELD_MENU, LORENTZ_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
-import { curvedView, sphFromView, sphToView, spherical } from '../spherical';
+import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { backgroundCss, cameraFrame, defaultView, mirrorComputed, mirrorShown, Renderer, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
@@ -659,15 +659,12 @@ function syncTools() {
   // A point mass in 1D would be a sheet or a line: not one the run's gravity knows.
   const noSink = cfg?.ndim === 1 ? 'Point masses are not available in 1D' : '';
   if (noSink && tool === 'sink') tool = null;
-  // A spherical run's cells are not along straight lines of the box.
-  const noProfile = cfg && spherical(cfg) && cfg.ndim > 1 ? 'Profiles are not available on a spherical grid yet' : '';
-  if (noProfile && tool === 'profile') tool = null;
   for (const t of TOOLS) {
     const b = $<HTMLButtonElement>(`tool-${t.kind}`);
     b.hidden = (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink);
     b.setAttribute('aria-pressed', String(tool === t.kind));
-    b.disabled = (t.kind === 'temperature' && noTemp) || (t.kind === 'star' && !!noStar) || (t.kind === 'obstacle' && !!noObstacle) || (t.kind === 'profile' && !!noProfile) || (t.kind === 'sink' && !!noSink);
-    b.title = !b.disabled ? toolTitle(t) : t.kind === 'star' ? noStar : t.kind === 'obstacle' ? noObstacle : t.kind === 'profile' ? noProfile : t.kind === 'sink' ? noSink : 'This equation of state ties the temperature to the density';
+    b.disabled = (t.kind === 'temperature' && noTemp) || (t.kind === 'star' && !!noStar) || (t.kind === 'obstacle' && !!noObstacle) || (t.kind === 'sink' && !!noSink);
+    b.title = !b.disabled ? toolTitle(t) : t.kind === 'star' ? noStar : t.kind === 'obstacle' ? noObstacle : t.kind === 'sink' ? noSink : 'This equation of state ties the temperature to the density';
   }
   canvas.classList.toggle('tool', tool !== null);
   // The tool's settings slide out under its own button, pushing the buttons below it down.
@@ -3595,7 +3592,7 @@ let profileShown = 0;
  * The points along the lines on show, one after another, as last laid out (profileLine()), what
  * they were laid out for, and where each line's lie among them.
  */
-let profileLineCache: { key: string; points: Float32Array<ArrayBuffer>; lines: { a: Vec3; b: Vec3; s: Float64Array; at: number; n: number }[] } | null = null;
+let profileLineCache: { key: string; points: Float32Array<ArrayBuffer>; lines: { a: Vec3; b: Vec3; s: Float64Array; off?: Uint8Array; at: number; n: number }[] } | null = null;
 /** When the lines were last sampled (performance.now()). */
 let profileAt = 0;
 /** The distance hovered (code length), in the plot or on a line (`line`, -1 from the plot); null: none. */
@@ -3634,6 +3631,11 @@ async function gasDepth(px: number, py: number): Promise<number | null> {
 
 /** The point of the box under a canvas point at a depth (ignored in a plane), z 0 in 2D. */
 function profilePoint(px: number, py: number, depth: number): Vec3 {
+  // (A 2D spherical run's slice: a point off the grid is moved onto it, to its nearest radius.)
+  if (flatSphere() && flatView()) {
+    const v = locateInView(px, py, depth).pos;
+    return [...sphFromViewClamped(cfg, v[0], v[1]), 0];
+  }
   const p = locate(px, py, depth).pos;
   if (cfg.ndim < 3) p[2] = 0;
   return p;
@@ -3932,7 +3934,7 @@ function drawProfileLine() {
       let ticks = '';
       for (let k = 1; k < 10; k++) {
         // Each tenth of the line, as the box holds it: foreshortened as the view sees it.
-        const c = at(p.a.map((v, j) => v + (k / 10) * (p.b[j] - v)));
+        const c = at(profileAlong(p.a, p.b, k / 10));
         const h = k === 5 ? 5 : 3;
         ticks += `M${c.x - h * nx} ${c.y - h * ny}L${c.x + h * nx} ${c.y + h * ny}`;
       }
@@ -3940,7 +3942,7 @@ function drawProfileLine() {
       const d = samplesOf(p, 0);
       if (profileHover && d && d.length > 0 && profileHover.s <= d.length) {
         const t = profileHover.s / d.length;
-        const c = at(p.a.map((v, j) => v + t * (p.b[j] - v)));
+        const c = at(profileAlong(p.a, p.b, t));
         g += `<circle class="mark" cx="${c.x}" cy="${c.y}" r="4" />`;
       }
       g += `<circle class="end start" cx="${A.x}" cy="${A.y}" r="5" /><circle class="end" cx="${B.x}" cy="${B.y}" r="5" />`;
@@ -3965,13 +3967,43 @@ function drawProfileLine() {
   if (html !== profileLineDrawn) $('profile-line').innerHTML = profileLineDrawn = html;
 }
 
+/** The slice view of a 2D spherical run, whose profile lines are straight in its (R, z) half-plane. */
+const flatSphere = () => !!cfg && spherical(cfg) && cfg.ndim === 2;
+
+/** A line's solid flags with its samples off the grid (profileLine's `off`) counted as solid: left out of the plot. */
+function offGrid(solid: Uint8Array, off?: Uint8Array): Uint8Array {
+  if (!off || !off.some(Boolean)) return solid;
+  return Uint8Array.from(solid, (v, i) => (v || off[i] ? 1 : 0));
+}
+
+/** The point a fraction t of the way along a line (box fractions): along the half-plane's straight line in a 2D spherical run. */
+function profileAlong(a: Vec3, b: Vec3, t: number): number[] {
+  if (flatSphere()) return [...sphLinePoint(cfg, a, b, t).f, 0];
+  return a.map((v, j) => v + t * (b[j] - v));
+}
+
 /** Ask for the lines on show to be sampled on the next frame. */
 function requestProfile() {
   profileWanted = true;
 }
 
 /** The points along a line, and their distances from its start in code length: `n`, or two a finest cell. */
-function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<ArrayBuffer>; s: Float64Array } {
+function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<ArrayBuffer>; s: Float64Array; off?: Uint8Array } {
+  if (flatSphere()) {
+    // A 2D spherical run: straight in the (R, z) half-plane the slice draws, its distance in
+    // code length there; samples in the hole inside r_min or beyond r_max are marked (off).
+    const [pa, pb] = [sphPlane(cfg, a[0], a[1]), sphPlane(cfg, b[0], b[1])];
+    const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    const count = sampleCount(Math.max(len / (cfg.problem.box / cfg.n), Math.hypot((b[0] - a[0]) * cfg.n, (b[1] - a[1]) * cfg.n)), n);
+    const points = new Float32Array(4 * count);
+    const off = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const q = sphLinePoint(cfg, a, b, count > 1 ? i / (count - 1) : 0);
+      points.set([q.f[0], q.f[1], 0, 0], 4 * i);
+      off[i] = q.on ? 0 : 1;
+    }
+    return { points, s: distances(pa, pb, count), off };
+  }
   const dims = gridDims(cfg);
   const cells = Math.hypot(...[0, 1, 2].map((k) => (b[k] - a[k]) * dims[k]));
   const count = sampleCount(cells, n);
@@ -3993,7 +4025,7 @@ function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<Array
 function encodeFrameProfile(now: number, enc: GPUCommandEncoder, s: Simulation): (() => void) | null {
   if (!profiles.length || building || s !== sim) return null;
   if (profilePop.hidden && !profileOpenPending) return null;
-  if (profiles.some((p) => p.dims !== cfg.ndim) || (spherical(cfg) && cfg.ndim > 1)) {
+  if (profiles.some((p) => p.dims !== cfg.ndim)) {
     closeProfile();
     return null;
   }
@@ -4015,7 +4047,7 @@ function encodeFrameProfile(now: number, enc: GPUCommandEncoder, s: Simulation):
     const lines = laid.map((l) => {
       points.set(l.points, 4 * at);
       const n = l.s.length;
-      const out = { a: l.a, b: l.b, s: l.s, at, n };
+      const out = { a: l.a, b: l.b, s: l.s, off: l.off, at, n };
       at += n;
       return out;
     });
@@ -4056,7 +4088,7 @@ function encodeFrameProfile(now: number, enc: GPUCommandEncoder, s: Simulation):
           // A field not read this time keeps what it had.
           const fresh: ProfileSamples[] = [];
           got.forEach((q, k) => {
-            if (q) fresh.push({ a: l.a, b: l.b, ...opts[k], s: l.s, length: l.s[l.n - 1], values: cut(q.values), levels: cut(q.levels), solid: cut(q.solid) });
+            if (q) fresh.push({ a: l.a, b: l.b, ...opts[k], s: l.s, length: l.s[l.n - 1], values: cut(q.values), levels: cut(q.levels), solid: offGrid(cut(q.solid), l.off) });
           });
           p.data = [...fresh, ...p.data.filter((d) => !fresh.some((f) => f.field === d.field && f.species === d.species))];
         });
@@ -4075,7 +4107,7 @@ async function profileOf(s: Simulation, a: Vec3, b: Vec3, o: { field: number; sp
   const count = line.s.length;
   const pts = Array.from({ length: count }, (_, i) => line.points.subarray(4 * i, 4 * i + 3));
   const r = await renderer.profile(s, pts, o);
-  return { a: [...a] as Vec3, b: [...b] as Vec3, ...o, s: line.s, length: line.s[count - 1], ...r };
+  return { a: [...a] as Vec3, b: [...b] as Vec3, ...o, s: line.s, length: line.s[count - 1], ...r, solid: offGrid(r.solid, line.off) };
 }
 
 /** The name of a field (a mass fraction by its species), as projected when it is. */
@@ -4392,7 +4424,7 @@ function drawProfilePop() {
   const foot = profilePop.querySelector('.foot')!;
   const lu = u.label('length');
   const len = (v: number) => `${fmt3(v * ls)}${lu ? ` ${lu}` : ''}`;
-  const pos = (q: Vec3) => `(${[0, 1, 2].slice(0, cfg.ndim).map((k) => fmt3(fracPos(cfg, q[k], k) * ls)).join(', ')})`;
+  const pos = (q: Vec3) => `(${(flatSphere() ? sphPlane(cfg, q[0], q[1]) : [0, 1, 2].slice(0, cfg.ndim).map((k) => fracPos(cfg, q[k], k))).map((v) => fmt3(v * ls)).join(', ')})`;
   let html: string;
   const several = profiles.length > 1;
   if (profileHover && series.length) {
@@ -4435,7 +4467,6 @@ async function apiProfile(o: { from?: number[]; to?: number[]; field?: string | 
   const s = sim;
   if (!s) throw new Error('no simulation is loaded');
   // (A 1D spherical run's profiles are radial, sampled along r alone: plans/one-dimensional.md.)
-  if (spherical(cfg) && cfg.ndim > 1) throw new Error('profiles are not available on a spherical grid yet');
   let a: Vec3;
   let b: Vec3;
   const onShow = o.from === undefined && o.to === undefined;
@@ -5121,26 +5152,42 @@ function massSinkRate(pos: number[]): number {
 
 /** The pinned cell's equations, to the queryView. */
 function setEquations(c: CellProbe) {
-  if (cylindrical(cfg) || spherical(cfg)) return queryView.setEquations(null, 'Equations are shown on Cartesian grids only');
+  if (cylindrical(cfg)) return queryView.setEquations(null, 'Equations are shown on Cartesian and spherical grids only');
   const ce = cellEos(c);
+  // A spherical run: the centers of the cell and its neighbors along r and theta (the probe's code
+  // positions: x is r itself, or its logarithm's fraction, y is theta pi / box), no frame, sources
+  // or point-mass pulls of their own (the monopole field holds those).
+  const sphere = spherical(cfg) ? sphGrid(cfg) : null;
+  const sph: TermSphere | null = sphere
+    ? (() => {
+        const box = cfg.problem.box;
+        const span = Math.log(sphere.rMax / sphere.rMin);
+        const rOf = (xc: number) => (sphere.dlog > 0 ? sphere.rMin * Math.exp(((xc - sphere.rMin) / box) * span) : xc);
+        const off = [-1, 0, 1];
+        return {
+          r: off.map((o) => rOf(c.pos[0] + o * c.dx)) as [number, number, number],
+          theta: off.map((o) => (cfg.ndim === 1 ? Math.PI / 2 : (Math.PI * (c.pos[1] + o * c.dx)) / box)) as [number, number, number],
+        };
+      })()
+    : null;
   const rot = rotationOf(cfg);
   const fd = lastDiag?.frame;
   const omega = [rot[0], rot[1], fd ? fd.omega : rot[2]];
   const shear = cfg.problem.shear;
   const cosmo = cosmologyOf(cfg);
   const list = cellEquations({
-    ndim: cfg.ndim, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, eosAt: ce.at, gext: cfg.gext,
-    masses: massesNow().filter((m) => !m.massless).map((m) => ({ gm: m.gm, pos: m.pos, soft: m.soft })),
+    ndim: cfg.ndim, sph, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, eosAt: ce.at, gext: cfg.gext,
+    masses: sph ? [] : massesNow().filter((m) => !m.massless).map((m) => ({ gm: m.gm, pos: m.pos, soft: m.soft })),
     cooling: cfg.cooling, coolParams: cfg.coolParams, calm: calmRate(lastDiag?.t ?? 0),
     resistivity: cfg.resistivity,
     radiation: radiationOn(cfg) ? { c: cfg.radC, chat: cfg.radChat, a: cfg.radA, localC: cfg.radLocalC, opacity: (rho, T) => meanOpacity(cfg.opacity, cfg.opacityParams, rho, T) } : null,
     species: cfg.problem.species?.length ? { names: cfg.problem.species, burnRates: runBurnRates() } : null,
-    frame: {
+    frame: sph ? null : {
       omega, centrifugal: rot[3] !== 0, omegaDot: fd?.omegaDot ?? 0, accel: c.stencil?.frameAccel ?? [0, 0, 0],
       shear: shear ? { omega: shear.omega, q: shear.q, stratified: !!shear.stratified } : null,
     },
-    sources: sources.map((q) => ({ ...sourceWeight(q, c.pos), rate: q.rate, decay: q.decay })),
-    sinkRate: massSinkRate(c.pos),
+    sources: sph ? [] : sources.map((q) => ({ ...sourceWeight(q, c.pos), rate: q.rate, decay: q.decay })),
+    sinkRate: sph ? 0 : massSinkRate(c.pos),
     hubble: cosmo ? hubble(cosmo, lastDiag?.scale ?? 1) : 0,
   });
   queryView.setEquations(list);

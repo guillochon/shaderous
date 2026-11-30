@@ -121,6 +121,42 @@ export function sphToView(c: SphereShape, fx: number, fy: number): [number, numb
 }
 
 /**
+ * sphFromView for a point that may lie off the grid: moved onto it (R no less than 0, r from
+ * r_min to just short of r_max, along the ray from the origin) rather than refused.
+ */
+export function sphFromViewClamped(c: SphereShape, a: number, b: number): [number, number] {
+  const g = sphGrid(c);
+  const f = g.rMin / g.rMax;
+  let R = Math.max(0, 2 * a);
+  let z = 2 * b - 1;
+  let rho = Math.hypot(R, z);
+  if (!(rho > 1e-12)) [R, z, rho] = [f, 0, f];
+  const k = Math.min(1 - 1e-9, Math.max(f, rho)) / rho;
+  [R, z, rho] = [R * k, z * k, rho * k];
+  const fx = g.dlog > 0 ? Math.log(rho / f) / Math.log(1 / f) : (rho - f) / (1 - f);
+  return [Math.min(Math.max(fx, 0), 1 - 1e-9), Math.min(Math.atan2(R, z) / Math.PI, 1 - 1e-9)];
+}
+
+/**
+ * A 2D spherical run's profile line, which is straight in the (R, z) half-plane the slice view
+ * draws: the cell fractions of the point a fraction t of the way from `a` to `b` (cell fractions),
+ * and whether that point is on the grid (not in the hole inside r_min, nor beyond r_max).
+ */
+export function sphLinePoint(c: SphereShape, a: readonly number[], b: readonly number[], t: number): { f: [number, number]; on: boolean } {
+  const [pa, pb] = [sphToView(c, a[0], a[1]), sphToView(c, b[0], b[1])];
+  const v = [pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1])];
+  const on = sphFromView(c, v[0], v[1]);
+  return { f: on ?? sphFromViewClamped(c, v[0], v[1]), on: !!on };
+}
+
+/** The point (R, z) of the half-plane at cell fractions, in code length. */
+export function sphPlane(c: SphereShape, fx: number, fy: number): [number, number] {
+  const [a, b] = sphToView(c, fx, fy);
+  const rMax = sphGrid(c).rMax;
+  return [2 * a * rMax, (2 * b - 1) * rMax];
+}
+
+/**
  * A spherical run's setup at code positions, as the block grid places its cells (amr/init_cpu.ts):
  * code x runs from r_min over the box, uniform in the fraction u = (x - r_min) / box, which is r
  * itself on a uniform grid and r_min (r_max / r_min)^u on a logarithmic one; code y runs over the

@@ -253,3 +253,66 @@ describe('equation terms of the query readout', () => {
     expect(rampColor(1)).toBe('rgb(255, 224, 102)');
   });
 });
+
+describe('equation terms on a spherical (r, theta) grid', () => {
+  // Cells at r = 2 + i * 0.2 (uniform), theta = pi / 2 + j * 0.1, from primitives given as functions of (r, theta).
+  const R0 = 2;
+  const TH0 = Math.PI / 2 - 0.4;
+  const geo = { r: [R0 - 0.2, R0, R0 + 0.2] as [number, number, number], theta: [TH0 - 0.1, TH0, TH0 + 0.1] as [number, number, number] };
+  function sph(rho: (r: number, t: number) => number, v: (r: number, t: number) => number[], p: (r: number, t: number) => number): CellStencil {
+    const s: CellStencil = { u1: new Array(27).fill(null), u2: new Array(27).fill(null), g: [0, 0, 0] };
+    for (let j = -1; j <= 1; j++) {
+      for (let i = -1; i <= 1; i++) {
+        const n = i + 1 + 3 * (j + 1) + 9;
+        const [r, t] = [geo.r[i + 1], geo.theta[j + 1]];
+        const [d, u] = [rho(r, t), v(r, t)];
+        const eint = eos.eintFromP(d, p(r, t));
+        s.u1[n] = [d, d * u[0], d * u[1], d * u[2]];
+        s.u2[n] = [eint + 0.5 * d * (u[0] ** 2 + u[1] ** 2 + u[2] ** 2), eint, 0, 0];
+      }
+    }
+    return s;
+  }
+  const sphInput = (st: CellStencil) => input(st, { ndim: 2, sph: geo, dx: 0.2 });
+
+  it('a flow rho v_r = C / r^2 carries nothing in or out', () => {
+    const x = sphInput(sph(() => 1, (r) => [3 / (r * r), 0, 0], () => 1));
+    expect(termOf(x, 'mass', 'mass-flux')!.size).toBeLessThan(1e-9);
+  });
+
+  it('a uniform expansion v = r / 2 empties the cell at 3 rho / 2', () => {
+    // div (r r_hat / 2) = 3 / 2 exactly: r^2 F_r = r^3 / 2 is differenced over the uneven radii.
+    const x = sphInput(sph(() => 2, (r) => [r / 2, 0, 0], () => 1));
+    expect(termOf(x, 'mass', 'mass-flux')!.value[0]).toBeCloseTo(-3, 1);
+  });
+
+  it('the pressure gradient is d P / d r along r and (1 / r) d P / d theta along theta', () => {
+    const x = sphInput(sph(() => 1, () => [0, 0, 0], (r, t) => 5 + 2 * r + 3 * t));
+    const [fr, ft, fp] = termOf(x, 'momentum', 'pressure')!.value;
+    expect(fr).toBeCloseTo(-2, 8);
+    expect(ft).toBeCloseTo(-3 / R0, 8);
+    expect(fp).toBeCloseTo(0, 12);
+  });
+
+  it('swirl v_phi: the centrifugal push rho v^2 / r on r and rho v^2 cot(theta) / r on theta', () => {
+    const w = 0.7;
+    const x = sphInput(sph(() => 2, () => [0, 0, w], () => 1));
+    const f = termOf(x, 'momentum', 'mom-flux')!.value;
+    expect(f[0]).toBeCloseTo((2 * w * w) / R0, 12);
+    expect(f[1]).toBeCloseTo((2 * w * w * Math.cos(TH0)) / Math.sin(TH0) / R0, 12);
+    expect(Math.abs(f[2])).toBeLessThan(1e-12);
+  });
+
+  it('a 1D run takes no theta derivatives: radial terms alone', () => {
+    const st = sph(() => 1, () => [0, 0, 0], (r) => 5 + 2 * r);
+    for (const n of [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]) {
+      st.u1[n] = null;
+      st.u2[n] = null;
+    }
+    st.u1[12] = sph(() => 1, () => [0, 0, 0], (r) => 5 + 2 * r).u1[12];
+    st.u2[12] = sph(() => 1, () => [0, 0, 0], (r) => 5 + 2 * r).u2[12];
+    const one = input(st, { ndim: 1, sph: { r: geo.r, theta: [Math.PI / 2, Math.PI / 2, Math.PI / 2] }, dx: 0.2 });
+    expect(termOf(one, 'momentum', 'pressure')!.value[0]).toBeCloseTo(-2, 8);
+    expect(termOf(one, 'momentum', 'pressure')!.value[1]).toBeCloseTo(0, 12);
+  });
+});

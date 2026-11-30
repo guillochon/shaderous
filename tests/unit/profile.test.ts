@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clipSegment, decodeProfileLines, distanceAt, distances, encodeProfileLines, MAX_PROFILES, plotLength, profileCsv, resolveField, sampleCount, sampleNear, samplePoints, seriesRange, ticks, valueRange, PLOT_MARGIN } from '../../src/ui/profile';
+import { sphFromView, sphLinePoint, sphPlane } from '../../src/spherical';
 import { decodeLink, encodeLink, viewDefaults, type LinkReport } from '../../src/ui/link';
 import { configFor } from '../../src/sim';
 import { problemOf } from '../../src/presets/lookup';
@@ -189,5 +190,36 @@ describe('profile lines in a link', () => {
     expect(back.profiles).toBeUndefined();
     expect(back.n).toBe(256);
     expect(report.ignored.join()).toMatch(/^prof=/);
+  });
+});
+
+describe('profile lines on a 2D spherical grid', () => {
+  // The slice view's square is 2 r_max across: R = 2a r_max, z = (2b - 1) r_max.
+  const sph = (log: boolean) => ({ problem: { box: 3, geometry: 'spherical', sphere: { rMin: 1, log } }, n: 64, ndim: 2 });
+  for (const log of [false, true]) {
+    it(`is straight in the (R, z) half-plane (${log ? 'logarithmic' : 'uniform'} r)`, () => {
+      const c = sph(log);
+      const a = sphFromView(c, 0.3, 0.5)!;
+      const b = sphFromView(c, 0.0001, 0.75)!;
+      const [pa, pb] = [sphPlane(c, a[0], a[1]), sphPlane(c, b[0], b[1])];
+      const mid = sphLinePoint(c, a, b, 0.5);
+      expect(mid.on).toBe(true);
+      const pm = sphPlane(c, mid.f[0], mid.f[1]);
+      expect(pm[0]).toBeCloseTo((pa[0] + pb[0]) / 2, 4);
+      expect(pm[1]).toBeCloseTo((pa[1] + pb[1]) / 2, 4);
+      const e0 = sphLinePoint(c, a, b, 0);
+      expect(e0.f[0]).toBeCloseTo(a[0], 6);
+      expect(e0.f[1]).toBeCloseTo(a[1], 6);
+    });
+  }
+
+  it('marks samples in the hole inside r_min as off the grid, with cell fractions kept on it', () => {
+    const c = sph(false);
+    const a = sphFromView(c, 0.05, 0.8)!;
+    const b = sphFromView(c, 0.05, 0.2)!;
+    expect(sphLinePoint(c, a, b, 0).on).toBe(true);
+    const mid = sphLinePoint(c, a, b, 0.5);
+    expect(mid.on).toBe(false);
+    expect(mid.f.every((v) => v >= 0 && v < 1)).toBe(true);
   });
 });

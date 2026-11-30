@@ -37,8 +37,20 @@ export interface TermRadiation {
   opacity: (rho: number, T: number) => { planck: number; rosseland: number };
 }
 
+/**
+ * A spherical (r, theta) run's geometry at the cell (docs/numerics.md section 22): the vector
+ * components are (v_r, v_theta, v_phi), and the derivatives take the metric. The centers of the
+ * cell and of its neighbors along each axis, at offsets -1, 0, +1 (a 1D run's theta is pi / 2).
+ */
+export interface TermSphere {
+  r: [number, number, number];
+  theta: [number, number, number];
+}
+
 export interface TermInput {
   ndim: 1 | 2 | 3;
+  /** a spherical run's geometry; without it the grid is Cartesian */
+  sph?: TermSphere | null;
   dx: number;
   stencil: CellStencil;
   /** cell center, relative to the box center */
@@ -180,6 +192,14 @@ const slot = (o: number[]) => o[0] + 1 + 3 * (o[1] + 1) + 9 * (o[2] + 1);
  * Cells for which `usable` is false count as missing.
  */
 function deriv(c: (Prim | null)[], f: (q: Prim) => number, a: number, dx: number, usable: (q: Prim) => boolean = () => true): number {
+  return derivAlong(c, a, f, [-dx, 0, dx], usable);
+}
+
+/**
+ * d f / d x along axis a at the center, where the cells at offsets -1, 0, +1 lie at coordinates
+ * `xs` (not evenly, on a spherical grid), and f may depend on the offset (a metric factor).
+ */
+function derivAlong(c: (Prim | null)[], a: number, f: (q: Prim, offset: number) => number, xs: readonly number[], usable: (q: Prim) => boolean = () => true): number {
   const lo = [0, 0, 0];
   const hi = [0, 0, 0];
   lo[a] = -1;
@@ -188,9 +208,9 @@ function deriv(c: (Prim | null)[], f: (q: Prim) => number, a: number, dx: number
   const m = pick(c[slot(lo)]);
   const z = c[13]!;
   const p = pick(c[slot(hi)]);
-  if (m && p) return diff(f(p), f(m)) / (2 * dx);
-  if (p) return diff(f(p), f(z)) / dx;
-  if (m) return diff(f(z), f(m)) / dx;
+  if (m && p) return diff(f(p, 1), f(m, -1)) / (xs[2] - xs[0]);
+  if (p) return diff(f(p, 1), f(z, 0)) / (xs[2] - xs[1]);
+  if (m) return diff(f(z, 0), f(m, -1)) / (xs[1] - xs[0]);
   return 0;
 }
 
@@ -246,11 +266,37 @@ export function cellEquations(x: TermInput): Equation[] | null {
   const axes = x.ndim;
   const mhd = !!x.stencil.b && z.hasB;
   const withB = (q: Prim) => q.hasB;
+  // A spherical run: the divergence of a flux F is (r^-k) d(r^k F_r) / dr + (r sin^l)^-1 d(sin^l F_theta) / d theta,
+  // with k = 2 and l = 1 for a scalar's, and for a vector's component b of a tensor T: k = 3 for the
+  // components along theta and phi (the T_r b / r of the tensor's divergence folded in), l = 2 for phi.
+  const sph = x.sph ?? null;
+  const [r0, th0] = sph ? [sph.r[1], sph.theta[1]] : [0, 0];
+  const cot0 = sph ? Math.cos(th0) / Math.sin(th0) : 0;
+  const sdiv = (flux: (q: Prim, a: number) => number, k: number, l: number, usable?: (q: Prim) => boolean) => {
+    let s = derivAlong(c, 0, (q, o) => sph!.r[o + 1] ** k * flux(q, 0), sph!.r, usable) / r0 ** k;
+    if (axes > 1) s += derivAlong(c, 1, (q, o) => Math.sin(sph!.theta[o + 1]) ** l * flux(q, 1), sph!.theta, usable) / (r0 * Math.sin(th0) ** l);
+    return s;
+  };
   // The divergence of a flux whose component along axis a is flux(q, a).
   const div = (flux: (q: Prim, a: number) => number, usable?: (q: Prim) => boolean) => {
+    if (sph) return sdiv(flux, 2, 1, usable);
     let s = 0;
     for (let a = 0; a < axes; a++) s += deriv(c, (q) => flux(q, a), a, x.dx, usable);
     return s;
+  };
+  // The divergence of the momentum flux rho v v, component b: the curvature terms of a vector's.
+  const momDiv = (b: number) => {
+    if (!sph) return div((q, a) => q.rho * q.v[a] * q.v[b]);
+    const T = (q: Prim, a: number, d: number) => q.rho * q.v[a] * q.v[d];
+    if (b === 0) return sdiv((q, a) => T(q, a, 0), 2, 1) - (T(z, 1, 1) + T(z, 2, 2)) / r0;
+    if (b === 1) return sdiv((q, a) => T(q, a, 1), 3, 1) - (cot0 * T(z, 2, 2)) / r0;
+    return sdiv((q, a) => T(q, a, 2), 3, 2);
+  };
+  // The gradient of the pressure, component a: d / d r, and (1 / r) d / d theta, in a spherical run.
+  const gradP = (a: number) => {
+    if (a >= axes) return 0;
+    if (sph) return derivAlong(c, a, (q) => q.p, a === 0 ? sph.r : sph.theta) / (a === 0 ? 1 : r0);
+    return deriv(c, (q) => q.p, a, x.dx);
   };
   // All three components, in 2D too: a 2D run may carry v_z and B_z, though nothing varies along z.
   const vec = (f: (a: number) => number) => [0, 1, 2].map(f);
@@ -334,8 +380,8 @@ export function cellEquations(x: TermInput): Equation[] | null {
   const lorentz = mhd ? [0, 1, 2].map((b) => div((q, a) => q.b[a] * q.b[b] - (a === b ? 0.5 * dot(q.b, q.b) : 0), withB)) : null;
   out.push(
     equation('momentum', dt(row(RHO, V)), [
-      term('mom-flux', row(mo('−'), DIV, paren(RHO, V, V)), 'momentum carried in or out', vec((b) => -div((q, a) => q.rho * q.v[a] * q.v[b]))),
-      term('pressure', row(mo('−'), mo('∇'), mi('P')), 'gas pressure gradient', vec((a) => (a < axes ? -deriv(c, (q) => q.p, a, x.dx) : 0))),
+      term('mom-flux', row(mo('−'), DIV, paren(RHO, V, V)), 'momentum carried in or out', vec((b) => -momDiv(b))),
+      term('pressure', row(mo('−'), mo('∇'), mi('P')), 'gas pressure gradient', vec((a) => -gradP(a))),
       lorentz ? term('lorentz', row(mo('+'), paren(CURL, B), mo('×'), B), 'magnetic force (tension and pressure)', lorentz) : null,
       gOn ? term('gravity', row(mo('+'), RHO, bold('g')), 'gravity', vec((a) => z.rho * g[a])) : null,
       radForce ? term('rad-force', row(mo('+'), frac(row(sub(mi('κ'), mi('R')), RHO), mi('c')), bold('F')), 'radiation pressure on the gas', radForce) : null,
