@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { exactRiemannSr, type SrState1D } from '../../src/reference/riemann_exact_sr';
 import { exactRiemann } from '../../src/reference/riemann_exact';
 import {
-  closedForm, guessZ, hlleFlux, lorentz, physFlux, primToCons, recover, waveSpeeds, waveSpeedsTextbook,
+  closedForm, entropyOf, guessZ, hlleFlux, lorentz, physFlux, primToCons, recover, recoverEntropy, waveSpeeds, waveSpeedsTextbook,
   type SrPrim, type V3,
 } from '../../src/reference/sr';
 import { RefSr } from '../../src/reference/sr_hydro';
@@ -256,5 +256,39 @@ describe('RefSr, the float64 step', () => {
         expect(m.u[0]).toBeCloseTo(-q.u[0], 9);
       }
     expect(s.floored).toBe(0);
+  });
+});
+
+describe('stage 3: cold fast flow', () => {
+  const coldBeam = (entropy: boolean) => {
+    const N = 64;
+    const W = 10;
+    const v = Math.sqrt(1 - 1 / (W * W));
+    const p0 = (g53 - 1) * 1e-6;
+    const r0 = (x: number) => 1 + 0.5 * Math.sin(2 * Math.PI * x) ** 2;
+    const s = new RefSr({ nx: N, ny: 1, dx: 1 / N, gamma: g53, cfl: 0.4, bc: ['periodic', 'periodic'], predictor: 'conserved', limiter: 'mc', f32: true, entropy, pFloor: 1e-14 });
+    s.init((x) => ({ rho: r0(x), u: [W * v, 0, 0], p: p0 }));
+    s.run(1 / v);
+    let dev = 0;
+    for (let i = 0; i < N; i++) dev = Math.max(dev, Math.abs(s.prim(i, 0).p / p0 - 1));
+    return { dev, cells: s.entropyCells };
+  };
+
+  it('a cold beam at W = 10 keeps its pressure to 1% with the entropy, and loses it without', () => {
+    // eps = 1e-6, where single precision resolves eps to about 1.5e-5 at W = 10.
+    const on = coldBeam(true);
+    expect(on.dev).toBeLessThan(0.01);
+    expect(on.cells).toBeGreaterThan(0);
+    expect(coldBeam(false).dev).toBeGreaterThan(1);
+  });
+
+  it('the entropy closure recovers a cold state exactly where the energy cannot', () => {
+    const q = { rho: 2, u: [9.9, 1, 0] as V3, p: 1e-7 };
+    const c = primToCons(q, g53);
+    // (Started, as the shaders start it, from the energy's own recovery.)
+    const r = recoverEntropy(c, entropyOf(q.rho, q.p, g53), g53, { pFloor: 1e-30, guess: Math.hypot(...recover(c, g53, { pFloor: 1e-30 }).u) });
+    expect(Math.abs(r.rho / 2 - 1)).toBeLessThan(1e-9);
+    expect(Math.abs(r.p / 1e-7 - 1)).toBeLessThan(1e-8);
+    expect(Math.abs(lorentz(r.u) / lorentz(q.u) - 1)).toBeLessThan(1e-9);
   });
 });

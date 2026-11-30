@@ -7,7 +7,7 @@
 // Each cell stores (D, S, tau) and e = rho eps, the recovered internal energy density; the
 // primitives (rho, u, p) of every pass come from the closed form (sr.ts closedForm), the
 // iterative recovery runs once per new state with the cell's last e as its guess.
-import { closedForm, guessZ, hlleFlux, primToCons, recover, waveSpeeds, type SrCons, type SrPrim, type V3 } from './sr';
+import { closedForm, entropyOf, guessZ, hlleFlux, primToCons, recover, recoverEntropy, SR_ETA, waveSpeeds, type SrCons, type SrPrim, type V3 } from './sr';
 
 export type SrBc = 'periodic' | 'outflow' | 'reflect';
 
@@ -25,6 +25,10 @@ export interface RefSrConfig {
   rhoFloor?: number;
   pFloor?: number;
   wMax?: number;
+  /** stage 3: the pressure from the advected entropy where the recovered heat is unresolved (hydro/sr.wgsl) */
+  entropy?: boolean;
+  /** the shock detector's pressure jump (SimConfig.shockThresh) */
+  shockThresh?: number;
 }
 
 const LIM = {
@@ -82,9 +86,11 @@ export class RefSr {
   floored = 0;
   /** cells taken to first order by the predictor's checks, over the run */
   firstOrder = 0;
+  /** cell updates whose pressure came from the entropy (stage 3), over the run */
+  entropyCells = 0;
 
   constructor(c: RefSrConfig) {
-    this.c = { rhoFloor: 1e-10, pFloor: 1e-12, ...c };
+    this.c = { rhoFloor: 1e-10, pFloor: 1e-12, shockThresh: 0.5, ...c };
     this.U = new Float64Array(c.nx * c.ny * 6);
   }
 
@@ -172,6 +178,20 @@ export class RefSr {
     const P: SrPrim[] = [];
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) P.push(this.prim(i, j));
     const N = nx * ny;
+    // The predictor's shock flag (hydro/predictor.wgsl): converging flow with a large pressure jump.
+    const shock = new Uint8Array(N);
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        let conv = 0;
+        let jump = 0;
+        for (let n = 0; n < nd; n++) {
+          const qm = this.primAt(P, i - (n === 0 ? 1 : 0), j - (n === 1 ? 1 : 0));
+          const qp = this.primAt(P, i + (n === 0 ? 1 : 0), j + (n === 1 ? 1 : 0));
+          conv += qp.u[n] - qm.u[n];
+          jump = Math.max(jump, Math.abs(qp.p - qm.p) / Math.min(qp.p, qm.p));
+        }
+        shock[j * nx + i] = conv < 0 && jump > this.c.shockThresh! ? 1 : 0;
+      }
     // Limited slopes per axis, and the half-step state.
     const slope: Wv[][] = [[], []];
     const half: SrPrim[] = new Array(N);
@@ -210,7 +230,21 @@ export class RefSr {
           }
           const s = { D: U[0], S: [U[1], U[2], U[3]] as V3, tau: U[4] };
           const e = this.cons(i, j).e;
-          const r = recover(s, gamma, { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, wMax: this.c.wMax, guess: guessZ(s, e, gamma), f32: this.c.f32 });
+          let r = recover(s, gamma, { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, wMax: this.c.wMax, guess: guessZ(s, e, gamma), f32: this.c.f32 });
+          // Stage 3: cold fast gas takes its half step's pressure from the entropy, carried half a
+          // step along v with the differences of sigma across the cell's faces.
+          const u2h = r.u[0] ** 2 + r.u[1] ** 2 + r.u[2] ** 2;
+          if (this.c.entropy && !shock[id] && (r.floored || r.e / r.rho < SR_ETA * u2h)) {
+            const q0 = P[id];
+            const W0 = Math.sqrt(1 + q0.u[0] ** 2 + q0.u[1] ** 2 + q0.u[2] ** 2);
+            let sig = entropyOf(q0.rho, q0.p, gamma);
+            for (let n = 0; n < nd; n++) {
+              const sl = slope[n][id];
+              const dsig = entropyOf(q0.rho + 0.5 * sl[0], q0.p + 0.5 * sl[4], gamma) - entropyOf(q0.rho - 0.5 * sl[0], q0.p - 0.5 * sl[4], gamma);
+              sig -= h * (q0.u[n] / W0) * dsig;
+            }
+            r = recoverEntropy(s, Math.max(sig, 0), gamma, { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, f32: this.c.f32, guess: guessZ(s, e, gamma) });
+          }
           // As hydro/predictor.wgsl: first order where the recovery floored, or where a face of the
           // half step (its state plus half the slope) would not be positive.
           let fall = 0;
@@ -269,7 +303,7 @@ export class RefSr {
       if (refl >= 0) w[1 + refl] = -w[1 + refl];
       return fromW(w);
     };
-    const dU = new Float64Array(N * 5);
+    const dU = new Float64Array(N * 6);
     for (let n = 0; n < nd; n++) {
       const ex = n === 0 ? 1 : 0;
       const ey = n === 1 ? 1 : 0;
@@ -289,14 +323,15 @@ export class RefSr {
             l = { rho: Math.max(l.rho, lo[0]), u: l.u, p: Math.max(l.p, lo[1]) };
             r = { rho: Math.max(r.rho, lo[0]), u: r.u, p: Math.max(r.p, lo[1]) };
             const F = hlleFlux(l, r, gamma, n);
-            const fv = [F.D, F.S[0], F.S[1], F.S[2], F.tau];
+            // (and the entropy, D sigma, carried by the mass flux from its upwind side)
+            const fv = [F.D, F.S[0], F.S[1], F.S[2], F.tau, F.D * (F.D >= 0 ? entropyOf(l.rho, l.p, gamma) : entropyOf(r.rho, r.p, gamma))];
             const idl = b >= 0 && a >= 0 ? b * nx + a : -1;
             const ir = a + ex;
             const jr = b + ey;
             const idr = ir < nx && jr < ny ? jr * nx + ir : -1;
-            for (let k = 0; k < 5; k++) {
-              if (idl >= 0 && a < nx && b < ny) dU[idl * 5 + k] -= fv[k];
-              if (idr >= 0) dU[idr * 5 + k] += fv[k];
+            for (let k = 0; k < 6; k++) {
+              if (idl >= 0 && a < nx && b < ny) dU[idl * 6 + k] -= fv[k];
+              if (idr >= 0) dU[idr * 6 + k] += fv[k];
             }
           }
         }
@@ -307,11 +342,25 @@ export class RefSr {
         const id = j * nx + i;
         const o = this.cons(i, j);
         const s: SrCons = {
-          D: o.D + k0 * dU[id * 5],
-          S: [o.S[0] + k0 * dU[id * 5 + 1], o.S[1] + k0 * dU[id * 5 + 2], o.S[2] + k0 * dU[id * 5 + 3]],
-          tau: o.tau + k0 * dU[id * 5 + 4],
+          D: o.D + k0 * dU[id * 6],
+          S: [o.S[0] + k0 * dU[id * 6 + 1], o.S[1] + k0 * dU[id * 6 + 2], o.S[2] + k0 * dU[id * 6 + 3]],
+          tau: o.tau + k0 * dU[id * 6 + 4],
         };
-        const r = recover(s, gamma, { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, wMax: this.c.wMax, guess: guessZ(s, o.e, gamma), f32: this.c.f32 });
+        const opts = { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, wMax: this.c.wMax, guess: guessZ(s, o.e, gamma), f32: this.c.f32 };
+        let r = recover(s, gamma, opts);
+        if (this.c.entropy && !shock[id]) {
+          // Stage 3: the entropy carried with D, from the cell's own sigma and the net flux.
+          const q0 = P[id];
+          const Ds = o.D * entropyOf(q0.rho, q0.p, gamma) + k0 * dU[id * 6 + 5];
+          const u2 = r.u[0] ** 2 + r.u[1] ** 2 + r.u[2] ** 2;
+          if (r.floored || r.e / r.rho < SR_ETA * u2) {
+            r = recoverEntropy(s, Ds / Math.max(s.D, this.c.rhoFloor!), gamma, opts);
+            this.entropyCells++;
+            // (tau rebuilt from the primitives: the energy is not conserved in this cell.)
+            this.store(i, j, primToCons(r, gamma), r.e);
+            continue;
+          }
+        }
         if (r.floored) this.floored++;
         // A cell held by a floor or the limit stores the state its primitives give.
         const back = r.floored ? primToCons(r, gamma) : s;

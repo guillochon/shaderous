@@ -5,7 +5,7 @@ Status (2026-11-30): stage 1 built (the float64 reference, `src/reference/sr.ts`
 [What the prototype found](#what-the-prototype-found). Formulas, published values and citations
 were checked against the papers (step 1 of the order of work) and corrected where they were
 wrong. Stage 2 built on the uniform grid, with the parts of stage 0 it needs ("As built", 6.8).
-Stages 3 to 5 not built.
+Stage 3 built (7.1). Stages 4 and 5 not built.
 
 Goal: gas at any speed below light on a flat metric, in the existing MUSCL-Hancock scheme,
 tested against the relativistic shock tubes and blast waves that have exact solutions.
@@ -393,13 +393,13 @@ every existing GPU test still passes with `SR = false`.
   | `sr-recovery` | above the f32 limit of section 3: W and rho within 1.2e-3 of float64 (the f32 mirror: 8e-4, hot gas at W = 40), p within 0.4%; below it W and rho within 0.8%; closed form 2.8e-4 |
   | `sr-sod` | L1 0.0095 along x, y and z (0.0096), equal to 1e-6 |
   | `sr-blast-1` | L1 0.0216 at 512 cells (0.0221), shock 0.55 cells from exact, no floored cell |
-  | `sr-blast-2` | L1 0.072 (0.076), shell peak 8.3 of 10.42 (8.2), shock 1.7 cells ahead (1.9) |
+  | `sr-blast-2` | L1 0.076 (0.076), shell peak 8.17 of 10.42 (8.17), shock 1.9 cells ahead (1.9) |
   | `sr-diagonal` | L1 along (1, 1) 0.64 of that along x at 256^2 |
   | `sr-transverse` | v_t = 0.9: L1 0.096 (0.098), shock speed 0.46% fast (0.48%) |
   | `sr-newtonian` | against the Newtonian scheme: mean density difference 1.2e-4, largest 1.5e-3 at the contact |
   | `sr-advection` | order 2.02 and 2.01 at v = 0.9 and 0.99; pressure uniform to 3.5e-5 and 2.4e-4 |
   | `sr-conservation` | D, S, tau to 1e-8 over 300 steps at W = 5 |
-  | `sr-reference` | GPU against float64 after 20 steps: 3e-6 in rho and p, 9e-6 in u |
+  | `sr-reference` | GPU against float64 after 20 steps: 2.6e-6 in rho, 6.6e-6 in u, 4.6e-7 in p |
   | `sr-blast-2d` | mirror images in x and y equal to the bit; across the diagonal 3e-3 (below) |
   | `sr-wall` | D and tau to 1e-5 between reflecting walls, through the reflection |
 
@@ -431,6 +431,31 @@ The counterpart of dual energy, in the slot the Newtonian scheme already uses fo
   that cell.
 - Tests: a cold beam ($`\varepsilon = 10^{-6}`$, $`W = 10`$) crossing a periodic box keeps its
   pressure to 1%; the two blast waves are unchanged to rounding (no cell takes the fallback).
+
+### 7.1 As built
+
+2026-11-30. As above, with three changes found on the way, all in `hydro/sr.wgsl` and its
+float64 mirror (`reference/sr.ts` `recoverEntropy`, `reference/sr_hydro.ts` option `entropy`):
+
+- **The switch** is eps < `SR_ETA` u^2 with `SR_ETA` = 1e-3, or a recovery that floored, away
+  from cells the predictor flags as shocks. Stage 1's table says eps comes out of the recovery
+  with an absolute error near 1.5e-7 u^2 (the least eps kept to 1% goes as u^2: 1e-9 at
+  u^2 = 1e-4, 6e-5 at u^2 = 3, 1.5e-3 at 99), so this is where eps is off by more than about
+  1.5e-4 of itself.
+- **The predictor needs it too.** With the update alone, the half step's recovery of a cold cell
+  still made a noisy pressure, the face states carried it, and the entropy each face carries
+  (the upwind face state's p / rho^gamma) took the noise in: the cold beam's pressure stayed 56
+  times off. The predictor now takes the closure as well, with sigma carried half a step along v
+  by its differences across the cell's faces; the beam then holds 3.5e-4 in the f32 reference.
+- **The solve.** `sr_recover_entropy` brackets the root in [r / h(W = 1), r] (h falls as z grows,
+  and h >= 1). Writing it showed a flaw in both recoveries: a Newton step that landed exactly on
+  an end of the bracket (as one does once the root is found, the root being that end) was taken
+  for one outside it and bisected away, so the last of the 8 steps could be a bisection. Now
+  the ends count as inside. On the GPU this moved the second blast wave's L1 from 0.072 to 0.076,
+  now the float64 reference's to four digits.
+- **Tests:** `sr-cold-beam` (GPU: pressure uniform to 3e-3, 128 cells, eps = 1e-6, W = 10, once
+  round a periodic box); unit tests of the same in the f32 reference (1% with the entropy, more
+  than 100% without). Both blast waves take no entropy cell; their GPU results are unchanged.
 
 ## 8. Stage 4: adaptive mesh
 

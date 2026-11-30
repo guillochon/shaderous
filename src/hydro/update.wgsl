@@ -385,6 +385,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   }
   net.mom.x += src_r;
   if (spherical()) { net.mom.y += src_t; }
+  // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
+  if (SR) {
+    g_sr_sigma = sr_entropy(w0.a.x, w0.b.x);
+    g_sr_shock = p0.b.z;
+  }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
   if (has_sources()) { nw = apply_sources(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt); }
   nw = apply_damping(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt, clock.t);

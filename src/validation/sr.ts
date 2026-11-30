@@ -416,6 +416,29 @@ export const SR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'sr-cold-beam',
+    name: 'Special relativity: a cold beam at W = 10 (stage 3)',
+    criterion: 'eps = 1e-6 (single precision resolves eps to about 1.5e-5 at W = 10) with a density pulse at uniform pressure, once round a periodic box, 128 cells: pressure uniform to 1% (the f32 reference: 3.5e-4; without the entropy, 100 times off); the blast waves take no entropy cell (sr-blast-1, sr-blast-2)',
+    async run(gpu) {
+      const W = 10;
+      const v = Math.sqrt(1 - 1 / (W * W));
+      const p0 = (G53 - 1) * 1e-6;
+      const r0 = (x: number) => 1 + 0.5 * Math.sin(2 * Math.PI * x) ** 2;
+      const pr = srProblem('sr-cold-beam', 1 / v, (x) => at(r0(x), p0, v), 'periodic');
+      return withSim(gpu, pr, 128, { ...SR, ndim: 1, pFloor: 1e-14 }, async (sim) => {
+        const steps = await sim.runToEnd();
+        const q = await primsOf(sim);
+        let dev = 0;
+        let l1 = 0;
+        q.forEach((c, i) => {
+          dev = Math.max(dev, Math.abs(c.p / p0 - 1));
+          l1 += Math.abs(c.rho - r0((i + 0.5) / 128 - 0.5)) / 128;
+        });
+        return { pass: dev < 0.01, metrics: { pressure_deviation: dev, l1_density: l1, steps } };
+      });
+    },
+  },
+  {
     id: 'sr-wall',
     name: 'Special relativity: a blast wave reflected off walls',
     criterion: 'The first blast wave between reflecting walls, 512 cells, to t = 1.0 (the shock reflects at t = 0.6): D and tau conserved to 1e-5 (none through the walls); no floored cells',

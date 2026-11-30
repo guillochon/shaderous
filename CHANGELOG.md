@@ -15,11 +15,13 @@ What changed in each release of Shaderous. A release's section here is the body 
   (D, S, tau) with the proper internal energy beside it; the primitives come from it in closed
   form, and from a bracketed Newton solve where a step makes a new state; the flux is HLLE. On
   the relativistic blast waves of Martí & Müller the GPU's density errors are those of a float64
-  version of the same scheme (first blast wave at 512 cells 0.022, the second 0.072 with its
-  shell peaking at 8.3 of 10.42), and with a tangential speed of 0.9 the shock runs within 0.5%
-  of its exact speed. For the ideal gas with gamma at most 2, without gravity, cooling, burning,
-  species or a magnetic field, so far. The display still shows the conserved density D and
-  S / D for the velocity.
+  version of the same scheme (first blast wave at 512 cells 0.022, the second 0.076 with its
+  shell peaking at 8.2 of 10.42), and with a tangential speed of 0.9 the shock runs within 0.5%
+  of its exact speed. Cold fast gas, whose heat single precision cannot hold in the energy,
+  takes its pressure from its entropy instead: a beam at W = 10 with eps = 1e-6 keeps its
+  pressure to 0.3%, where without it the pressure is 100 times off. For the ideal gas with
+  gamma at most 2, without gravity, cooling, burning, species or a magnetic field, so far. The
+  display still shows the conserved density D and S / D for the velocity.
 
 - **A reference state** (Solver: Reference state; `physics.reference`, link key `ref`): the gas
   is stored as its difference from a state at rest in hydrostatic balance, built from the

@@ -2,7 +2,8 @@
 // frame where x is the face normal. Each side's `v` holds u = W v; its sound speed, enthalpy and
 // stored state are formed here (hydro/sr.wgsl), so `cs` and `eint` of the Side are not read.
 // m, mom and e are the fluxes of D, S and tau; vn the normal velocity of the HLL state, for the
-// passes that read a face's velocity. w_hll is ignored: HLLE has no contact to blend away.
+// passes that read a face's velocity, ei the flux of D sigma (stage 3). w_hll is ignored: HLLE
+// has no contact to blend away.
 fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
   let n = vec3<f32>(1.0, 0.0, 0.0);
   let wl = sr_speeds(l.rho, l.v, l.p, n);
@@ -28,7 +29,8 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
     let dh = (sr * ur.D - sl * ul.D - (fr.D - fl.D)) * inv;
     out.vn = out.m / max(dh, 1.0e-30);
   }
-  out.ei = 0.0;
+  // The entropy per unit rest mass, carried with D from the upwind side (stage 3, hydro/sr.wgsl).
+  out.ei = out.m * select(sr_entropy(r.rho, r.p), sr_entropy(l.rho, l.p), out.m >= 0.0);
   out.s = out.m * select(r.s, l.s, out.m >= 0.0);
   out.d = vec4<f32>(0.0);
   return out;

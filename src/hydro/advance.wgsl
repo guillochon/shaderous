@@ -29,12 +29,24 @@ fn advance_dev(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kic
  * recovery, its e stored. A cell held by a floor or the speed limit stores the state its
  * primitives give.
  */
-fn sr_advance(u1: vec4<f32>, u2: vec4<f32>, dm: f32, dmom: vec3<f32>, de: f32, ds: f32) -> NewState {
+// Stage 3: the cell's entropy and shock flag at the start of the step, which the update sets
+// before advance (hydro/update.wgsl).
+var<private> g_sr_sigma: f32 = 0.0;
+var<private> g_sr_shock: f32 = 0.0;
+fn sr_advance(u1: vec4<f32>, u2: vec4<f32>, dm: f32, dmom: vec3<f32>, de: f32, ds: f32, dsig: f32) -> NewState {
   let D = u1.x + dm;
   let S = u1.yzw + dmom;
   let tau = u2.x + de;
   let sc = u2.z + ds;
-  let r = sr_recover(D, S, tau, u2.y);
+  var r = sr_recover(D, S, tau, u2.y);
+  // Cold fast gas away from shocks: the pressure from the entropy carried with D. tau is then
+  // rebuilt from the primitives, and the energy is not conserved in this cell.
+  if (g_sr_shock < 0.5 && sr_cold(r)) {
+    let sig = max((u1.x * g_sr_sigma + dsig) / max(D, P.rho_floor), 0.0);
+    r = sr_recover_entropy(D, S, sig, length(r.u));
+    let s = sr_state(r.rho, r.u, r.p);
+    return NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, r.e, sc, 0.0));
+  }
   if (r.floored) {
     let s = sr_state(r.rho, r.u, r.p);
     // (The scalar keeps its value per unit rest mass.)
@@ -53,7 +65,7 @@ fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: v
   let dtdx = g_dt / g_dx;
   // Special relativity: no kicks, no p dV, no dual energy or tenuous-gas limits (the recovery's
   // floors and speed limit take their place).
-  if (SR) { return sr_advance(u1, u2, dtdx * net.m, dtdx * net.mom, dtdx * net.e, dtdx * net.s); }
+  if (SR) { return sr_advance(u1, u2, dtdx * net.m, dtdx * net.mom, dtdx * net.e, dtdx * net.s, dtdx * net.ei); }
   let rho = max(u1.x + dtdx * net.m, P.rho_floor);
   let mom = u1.yzw + kick + dtdx * net.mom;
   let E = u2.x + ekick + dtdx * (net.e + dw);

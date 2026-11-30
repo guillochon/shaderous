@@ -174,7 +174,7 @@ export function recover(c: SrCons, gamma: number, o: RecoverOptions = {}): Recov
     const df = 1 + (r * gamma * deps) / (s.h * s.h);
     let zn = z - s.f / df;
     // Outside the bracket (or no slope to follow): bisect.
-    if (!(zn > lo && zn < hi)) zn = mid(lo, hi);
+    if (!(zn >= lo && zn <= hi)) zn = mid(lo, hi);
     z = fr(zn);
   }
   const s = evalF(z);
@@ -252,4 +252,55 @@ export function hlleFlux(l: SrPrim, r: SrPrim, gamma: number, n: number): SrFlux
     S: [0, 1, 2].map((i) => mix(fl.S[i], fr.S[i], ul.S[i], ur.S[i])) as V3,
     tau: mix(fl.tau, fr.tau, ul.tau, ur.tau),
   };
+}
+
+/**
+ * Stage 3 (plans/special-relativity.md 7): where the recovered heat is below what single
+ * precision resolves, eps < SR_ETA u^2 (measured in stage 1: eps comes out of the recovery with an
+ * error near 1.5e-7 u^2, so this is where it is wrong by more than about 1.5e-4 of itself), and
+ * the cell is not at a shock, the pressure is taken from the advected entropy instead.
+ */
+export const SR_ETA = 1e-3;
+
+/** Entropy per unit rest mass, sigma = p / rho^gamma. */
+export const entropyOf = (rho: number, p: number, gamma: number) => p / Math.pow(rho, gamma);
+
+/**
+ * Recovery from (D, S) and the entropy sigma: the closure p = sigma rho^gamma in place of eps(z).
+ * f(z) = z - r / h, h = 1 + gamma / (gamma - 1) sigma rho^(gamma - 1), rho = D / W. h falls as z
+ * grows, and h >= 1, so the root is in [r / h(W = 1), r].
+ */
+export function recoverEntropy(c: SrCons, sigma: number, gamma: number, o: RecoverOptions = {}): Recovered {
+  const fr = o.f32 ? Math.fround : (x: number) => x;
+  const rhoFloor = o.rhoFloor ?? 1e-12;
+  const pFloor = o.pFloor ?? 1e-14;
+  const iters = o.iters ?? SR_ITERS;
+  const D = Math.max(c.D, rhoFloor);
+  const sn = Math.sqrt(dot(c.S, c.S));
+  const r = fr(sn / D);
+  const k = gamma / (gamma - 1);
+  const hOf = (z: number) => {
+    const W = fr(Math.sqrt(1 + z * z));
+    const rho = fr(D / W);
+    return { W, rho, h: fr(1 + k * sigma * Math.pow(rho, gamma - 1)) };
+  };
+  let lo = fr(r / hOf(0).h);
+  let hi = r;
+  let z = o.guess !== undefined && o.guess > lo && o.guess < hi ? o.guess : 0.5 * (lo + hi);
+  for (let i = 0; i < iters; i++) {
+    const s = hOf(z);
+    const f = fr(z - r / s.h);
+    if (f > 0) hi = z;
+    else lo = z;
+    // h' = gamma sigma rho^(gamma - 2) drho/dz, drho/dz = -D z / W^3
+    const dh = gamma * sigma * Math.pow(s.rho, gamma - 2) * (-D * z) / (s.W * s.W * s.W);
+    let zn = z - f / (1 + (r * dh) / (s.h * s.h));
+    if (!(zn >= lo && zn <= hi)) zn = 0.5 * (lo + hi);
+    z = fr(zn);
+  }
+  const s = hOf(z);
+  const p = Math.max(fr(sigma * Math.pow(s.rho, gamma)), pFloor);
+  const zs = sn > 0 ? z / sn : 0;
+  const u: V3 = [fr(c.S[0] * zs), fr(c.S[1] * zs), fr(c.S[2] * zs)];
+  return { rho: Math.max(s.rho, rhoFloor), u, p, e: fr(p / (gamma - 1)), floored: false, residual: 0 };
 }

@@ -54,14 +54,27 @@ fn sr_half(q: Q, s: Q, n: vec3<f32>) -> SrFlux {
   let fm = sr_flux(q.a.x - 0.5 * s.a.x, q.a.yzw - 0.5 * s.a.yzw, q.b.x - 0.5 * s.b.x, n);
   return SrFlux(fp.D - fm.D, fp.S - fm.S, fp.tau - fm.tau);
 }
+// The entropy's difference across the cell along one axis, from the faces' density and pressure.
+fn sr_dsigma(q: Q, s: Q) -> f32 {
+  return sr_entropy(q.a.x + 0.5 * s.a.x, q.b.x + 0.5 * s.b.x) - sr_entropy(q.a.x - 0.5 * s.a.x, q.b.x - 0.5 * s.b.x);
+}
 fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q {
   let h = 0.5 * g_dt / g_dx;
   let s0 = sr_state(q.a.x, q.a.yzw, q.b.x);
   let dx = sr_half(q, sx, vec3<f32>(1.0, 0.0, 0.0));
   let dy = sr_half(q, sy, vec3<f32>(0.0, 1.0, 0.0));
   let dz = sr_half(q, sz, vec3<f32>(0.0, 0.0, 1.0));
-  let r = sr_recover(s0.D - h * (dx.D + dy.D + dz.D), s0.S - h * (dx.S + dy.S + dz.S), s0.tau - h * (dx.tau + dy.tau + dz.tau), s0.e);
+  let Dh = s0.D - h * (dx.D + dy.D + dz.D);
+  let Sh = s0.S - h * (dx.S + dy.S + dz.S);
+  var r = sr_recover(Dh, Sh, s0.tau - h * (dx.tau + dy.tau + dz.tau), s0.e);
   let v = q.a.yzw / sqrt(1.0 + dot(q.a.yzw, q.a.yzw));
+  // Stage 3: cold fast gas away from shocks takes its half step's pressure from the entropy,
+  // carried half a step along v with its differences across the cell's faces.
+  if (shock < 0.5 && sr_cold(r)) {
+    let ds = vec3<f32>(sr_dsigma(q, sx), sr_dsigma(q, sy), sr_dsigma(q, sz));
+    let sig = max(sr_entropy(q.a.x, q.b.x) - h * dot(v, ds), 0.0);
+    r = sr_recover_entropy(Dh, Sh, sig, length(r.u));
+  }
   let a = vec4<f32>(r.rho, r.u);
   let b = vec2<f32>(r.p, q.b.y - h * dot(v, vec3<f32>(sx.b.y, sy.b.y, sz.b.y)));
   // Positivity of the face states, as below; and a recovery that floored.

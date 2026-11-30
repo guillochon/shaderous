@@ -155,7 +155,7 @@ fn sr_recover(D0: f32, S: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
       var de = q * z / Wi - r + (2.0 * z * (1.0 + Wi) - z * z * z / Wi) / ((1.0 + Wi) * (1.0 + Wi));
       if (ei <= 0.0) { de = 0.0; }
       var zn = z - f / (1.0 + r * g * de / (h * h));
-      if (!(zn > lo && zn < hi)) { zn = select(0.5 * (lo + hi), sqrt(lo * hi), lo > 0.0); }
+      if (!(zn >= lo && zn <= hi)) { zn = select(0.5 * (lo + hi), sqrt(lo * hi), lo > 0.0); }
       z = zn;
     }
     W = sqrt(1.0 + z * z);
@@ -166,4 +166,47 @@ fn sr_recover(D0: f32, S: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
   if (!(p >= P.p_floor)) { p = P.p_floor; floored = true; }
   let u = select(vec3<f32>(0.0), S * (z / sn), sn > 0.0);
   return SrRecovered(rho, u, p, p / (g - 1.0), floored);
+}
+
+// Stage 3 (plans/special-relativity.md 7): cold fast gas. The recovered eps carries an error near
+// 1.5e-7 u^2 in single precision (stage 1's table); where eps < SR_ETA u^2, and the cell is not at
+// a shock, the pressure comes from the entropy sigma = p / rho^gamma instead, which the fluxes
+// carry with D (Flux.ei, hydro/riemann/sr_hlle.wgsl).
+const SR_ETA: f32 = 1.0e-3;
+
+fn sr_entropy(rho: f32, p: f32) -> f32 { return p / pow(max(rho, 1.0e-30), sr_gamma()); }
+
+// Whether a recovery's heat is below what single precision resolves.
+fn sr_cold(r: SrRecovered) -> bool {
+  return r.floored || r.e < SR_ETA * r.rho * dot(r.u, r.u);
+}
+
+// Recovery from (D, S) and the entropy: the closure p = sigma rho^gamma in place of eps(z).
+// f(z) = z - r / h, h = 1 + gamma / (gamma - 1) sigma rho^(gamma - 1), rho = D / W: h falls as z
+// grows and h >= 1, so the root is in [r / h(W = 1), r]. `z0` is a start inside it if it is.
+fn sr_recover_entropy(D0: f32, S: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered {
+  let g = sr_gamma();
+  let k = g / (g - 1.0);
+  let D = max(D0, P.rho_floor);
+  let sn = length(S);
+  let r = sn / D;
+  var lo = r / (1.0 + k * sigma * pow(D, g - 1.0));
+  var hi = r;
+  var z = select(0.5 * (lo + hi), z0, z0 > lo && z0 < hi);
+  for (var i = 0; i < SR_ITERS; i++) {
+    let W = sqrt(1.0 + z * z);
+    let rho = D / W;
+    let h = 1.0 + k * sigma * pow(rho, g - 1.0);
+    let f = z - r / h;
+    if (f > 0.0) { hi = z; } else { lo = z; }
+    let dh = -g * sigma * pow(rho, g - 2.0) * D * z / (W * W * W);
+    var zn = z - f / (1.0 + r * dh / (h * h));
+    if (!(zn >= lo && zn <= hi)) { zn = 0.5 * (lo + hi); }
+    z = zn;
+  }
+  let W = sqrt(1.0 + z * z);
+  let rho = max(D / W, P.rho_floor);
+  let p = max(sigma * pow(rho, g), P.p_floor);
+  let u = select(vec3<f32>(0.0), S * (z / sn), sn > 0.0);
+  return SrRecovered(rho, u, p, p / (g - 1.0), false);
 }
