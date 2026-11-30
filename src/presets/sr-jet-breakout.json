@@ -11,6 +11,7 @@
   "domain": {
     "ndim": 2,
     "n": 512,
+    "amr": 0,
     "box": 4,
     "supports2d": true,
     "geometry": "spherical",

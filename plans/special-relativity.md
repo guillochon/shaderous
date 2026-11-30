@@ -498,7 +498,7 @@ float64 mirror (`reference/sr.ts` `recoverEntropy`, `reference/sr_hydro.ts` opti
   which grew small blasts in its emptied center, the uniform grid none). Limited linear
   prolongation of D, S and tau, each with its own slope, is conservative but ill-conditioned in
   fast hot gas: the heat is a difference of order 1 / (2 W^2) between tau + D and |S| (3e-4 at
-  W = 40), and mismatched slopes recovered as single cells at up to 2000 times their neighbors'
+  W = 40), and mismatched slopes recovered as single cells at 30 to 90 times their neighbors'
   pressure; where |S| came out above tau + D, the closed form gave |u| of 1e15, and the run ended
   with 8 times its mass and energies of 1e18. Now (`amr/cons.wgsl` `sr_child_ok`) a child is taken
   only if it recovers without a floor, with a pressure within half the least and twice the
@@ -601,7 +601,13 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   reaching W = 23 (W_0 h_0 = 25), and the cocoon follows. Its two jets are not each other's
   mirror cell for cell: the cocoon is turbulent, and last-bit differences between theta and
   pi - theta grow; the test asks their reaches to agree to 10%.
-- Not done: spherical runs on the adaptive mesh with special relativity.
+- **On the adaptive mesh** too: `amr/update.wgsl` takes the same sources and `amr/assemble.wgsl`
+  the same step; the face weights, lever arms and flux matching of the Newtonian spherical blocks
+  carry the rest. `sr-sph-amr-blast` (2 levels, 256^2 finest: the shell at the uniform grid's
+  radius, 0.277461 on both, on every ray alike; D to 1e-8) and `sr-jet-breakout-amr` (2 levels,
+  512^2 finest, logarithmic: the jets out of the star at 1.29 and 1.41). Preset
+  `sr-jet-breakout-amr` (1024^2 finest, 2 levels); `sr-jet-breakout` now sets `amr: 0`, for a
+  link that had refinement on opened it on blocks, which were refused then.
 
 ## 10. Validation tests
 

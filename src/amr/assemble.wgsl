@@ -136,7 +136,13 @@ fn main(
           let sg = blk_sph(inv.slot, inv.l);
           let h = sph_rate_h(sg);
           rate = (abs(w.w1.y) + w.w2.y) * h.x + (abs(w.w1.z) + w.w2.y) * h.y;
-          geo = sph_accel(sg, w.w1.yzw, g_dx);
+          // (Special relativity: hydro/rates.wgsl's, each axis's fastest wave over its own length.)
+          var va = w.w1.yzw;
+          if (SR) {
+            rate = sr_rate_sph(abs(w.w1.x), w.w1.yzw, w.w2.x, h);
+            va = w.w1.yzw / sqrt(1.0 + dot(w.w1.yzw, w.w1.yzw));
+          }
+          geo = sph_accel(sg, va, g_dx);
         }
         // Radiation: at most P.rad2.x sweeps of P.rad2.y dx / (d chat) a step, dx the cell's own
         // (hydro/clock.wgsl has the uniform grid's), as a rate the step's Courant number divides.

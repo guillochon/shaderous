@@ -123,7 +123,7 @@ function polytrope(): Problem {
  * The leaves of a spherical run on blocks, each cell with its level's grid (sphGrid at the
  * level's cells per side) and its indices on that level.
  */
-async function leafCells(sim: AmrSim) {
+export async function leafCells(sim: AmrSim) {
   const c = await sim.readLeaves();
   const box = sim.cfg.problem.box;
   const rMin = sim.cfg.problem.sphere!.rMin;

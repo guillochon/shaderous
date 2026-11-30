@@ -11,6 +11,7 @@ import { RefSr } from '../reference/sr_hydro';
 import { OUTFLOW } from '../problems/boundaries';
 import { all, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
 import { problemById } from '../presets/index';
+import { leafCells } from './sph';
 import { PARAM_BYTES, type Sim, type SimConfig } from '../sim';
 import { withAmr, withSim, type TestDef } from './tests';
 import type { LeafCells } from '../amr/amr_sim';
@@ -568,7 +569,7 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-amr-blast-2d',
     name: 'Special relativity: the 2D blast on three levels of refinement, its emptied center',
-    criterion: 'The sr-blast-2d preset at 2048 finest cells, 3 levels, to t = 0.3: within r = 0.1, where the gas has run out at the speed limit, no cell above 20 times the median pressure (before prolongation was checked, single cells reached 2000 times it and went off as small blasts; the uniform grid has none); D conserved to 1e-5; no cell faster than the speed limit',
+    criterion: 'The sr-blast-2d preset at 2048 finest cells, 3 levels, to t = 0.3: within r = 0.1, where the gas has run out at the speed limit, no cell above 20 times the median pressure (before prolongation was checked, single cells reached 30 to 90 times their neighbors’ pressure, the center’s largest up to 38,000 times its median by t = 0.24, and went off as small blasts; the uniform grid has none); D conserved to 1e-5; no cell faster than the speed limit',
     async run(gpu) {
       const pr = problemById('sr-blast-2d');
       return withAmr(gpu, pr, 2048, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, amrLevels: 3, tEnd: 0.3 }, async (sim) => {
@@ -699,6 +700,81 @@ export const SR_TESTS: TestDef[] = [
         return {
           pass: north > 1 && south > 1 && Math.abs(north / south - 1) < 0.1 && d.maxMach <= 50.1,
           metrics: { reach_north: north, reach_south: south, hemisphere_asymmetry: asym / big, max_lorentz: d.maxMach, floored: d.floored, steps },
+        };
+      });
+    },
+  },
+  {
+    id: 'sr-sph-amr-blast',
+    name: 'Special relativity: a spherical blast on blocks',
+    criterion: 'The blast of sr-sph-blast in 2D (r, theta) on an adaptive mesh of 2 levels, 256^2 finest, to t = 0.2: along 64 rays the shell (the density’s peak) within a finest cell of the uniform 256^2 grid’s mean radius, the rays within a finest cell of each other; D conserved to 1e-6 (none leaves by then); no cell faster than the speed limit; the mesh rebuilt as the shell moves',
+    async run(gpu) {
+      const blast = (r: number) => at(1, r < 0.1 ? 100 : 0.01);
+      const pr = sphProblem('sr-sph-amr-blast', 0.2, 0.005, 0.5, (r) => blast(r));
+      const n = 256;
+      const dxf = 0.5 / n;
+      const uni = await withSim(gpu, pr, n, { ...SR, riemann: 'hllc', ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        let sum = 0;
+        for (let j = 0; j < n; j++) {
+          let ip = 0;
+          for (let i = 0; i < n; i++) if (q[j * n + i].rho > q[j * n + ip].rho) ip = i;
+          sum += 0.005 + (ip + 0.5) * dxf;
+        }
+        return sum / n;
+      });
+      return withAmr(gpu, pr, n, { ...SR, riemann: 'hllc', ndim: 2, amrLevels: 2 }, async (sim) => {
+        const total = async () => {
+          const { c, cells } = await leafCells(sim);
+          return cells.reduce((m, { g, i, j, q }) => m + c.u1[4 * q] * g.volume(i, j), 0);
+        };
+        const m0 = await total();
+        const steps = await sim.runToEnd();
+        const m1 = await total();
+        const d = await sim.diagnostics();
+        const { c, cells } = await leafCells(sim);
+        const radii: number[] = [];
+        for (let k = 0; k < 64; k++) {
+          const th = ((k + 0.5) / 64) * Math.PI + 1e-7;
+          const ray = cells.filter(({ g, j }) => g.thetaFace(j) <= th && th < g.thetaFace(j + 1));
+          let best = ray[0];
+          for (const cell of ray) {
+            const rho = (x: typeof cell) => closedForm({ D: c.u1[4 * x.q], S: [c.u1[4 * x.q + 1], c.u1[4 * x.q + 2], c.u1[4 * x.q + 3]], tau: c.u2[4 * x.q] }, c.u2[4 * x.q + 1], G53).rho;
+            if (rho(cell) > rho(best)) best = cell;
+          }
+          radii.push(best.g.r(best.i));
+        }
+        const mean = radii.reduce((a, b) => a + b, 0) / radii.length;
+        const spread = Math.max(...radii) - Math.min(...radii);
+        const dm = Math.abs(m1 / m0 - 1);
+        return {
+          pass: Math.abs(mean - uni) <= dxf && spread <= dxf + 1e-9 && dm < 1e-6 && d.maxMach <= 50.1 && sim.regrids >= 1,
+          metrics: { shell_blocks: mean, shell_uniform: uni, difference_finest_cells: (mean - uni) / dxf, spread_finest_cells: spread / dxf, D_drift: dm, max_lorentz: d.maxMach, regrids: sim.regrids, steps },
+        };
+      });
+    },
+  },
+  {
+    id: 'sr-jet-breakout-amr',
+    name: 'Special relativity: the jet breaking out of a star, on blocks',
+    criterion: 'The sr-jet-breakout preset on an adaptive mesh of 2 levels, 512^2 finest (logarithmic in r), to t = 2: the jet’s gas (the passive scalar above 1/2) has left the star along both poles, the two reaches within 25% of each other (measured 9%: the cocoon is turbulent, and the two hemispheres’ eddies differ, more on blocks, whose re-meshes follow each), no cell faster than the speed limit',
+    async run(gpu) {
+      const pr = problemById('sr-jet-breakout');
+      return withAmr(gpu, pr, 512, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, amrLevels: 2, tEnd: 2 }, async (sim) => {
+        const steps = await sim.runToEnd();
+        const d = await sim.diagnostics();
+        const { c, cells } = await leafCells(sim);
+        let north = 0;
+        let south = 0;
+        for (const { g, i, j, q } of cells) {
+          if (c.u2[4 * q + 2] / c.u1[4 * q] <= 0.5) continue;
+          if (g.thetaFace(j) === 0) north = Math.max(north, g.r(i));
+          if (Math.abs(g.thetaFace(j + 1) - Math.PI) < 1e-9) south = Math.max(south, g.r(i));
+        }
+        return {
+          pass: north > 1 && south > 1 && Math.abs(north / south - 1) < 0.25 && d.maxMach <= 50.1,
+          metrics: { reach_north: north, reach_south: south, max_lorentz: d.maxMach, leaf_blocks: sim.tree.stats().leaves, regrids: sim.regrids, floored: d.floored, steps },
         };
       });
     },

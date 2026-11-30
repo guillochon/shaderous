@@ -432,6 +432,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
       let pt = vec2<f32>(face_pressure(sy.lo, 1), face_pressure(sy.hi, 1));
       src_r = (g.h.x - g.wr.x) * pr.x + (g.wr.y - g.h.x) * pr.y + rho * (v.y * v.y + v.z * v.z) * g.ir;
       src_t = (g.h.y - g.wt.x) * pt.x + (g.wt.y - g.h.y) * pt.y + rho * v.z * v.z * (g.wt.y - g.wt.x);
+      // Special relativity: as on the uniform grid (hydro/update.wgsl), S v in place of rho v v
+      // and the half step's own pressure. (No per-block timesteps with it: AmrSim.timeBins.)
+      if (SR) {
+        let st = sr_state(p0.a.x, p0.a.yzw, p0.b.x);
+        let vv = p0.a.yzw / sqrt(1.0 + dot(p0.a.yzw, p0.a.yzw));
+        src_r = (g.wr.y - g.wr.x) * p0.b.x + (st.S.y * vv.y + st.S.z * vv.z) * g.ir;
+        src_t = (g.wt.y - g.wt.x) * (p0.b.x + st.S.z * vv.z);
+      }
     }
     fx.lo = sph_face(fx.lo, g.wr.x, vec3<f32>(1.0, g.lr.x, g.lr.x));
     fx.hi = sph_face(fx.hi, g.wr.y, vec3<f32>(1.0, g.lr.y, g.lr.y));

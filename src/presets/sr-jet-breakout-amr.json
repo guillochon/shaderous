@@ -1,0 +1,63 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-jet-breakout-amr",
+  "name": "Jet breaking out of a star: adaptive mesh",
+  "group": "Special relativity",
+  "family": "sr-jet-breakout",
+  "familyName": "Jet breaking out of a star",
+  "variant": "Adaptive mesh",
+  "blurb": "The jet breaking out of a star on the adaptive mesh: 1024 cells in r and in theta at the finest of two levels of refinement, which follows the jet, its cocoon and the shock it drives into the star. One timestep for all blocks.",
+  "domain": {
+    "ndim": 2,
+    "n": 1024,
+    "box": 4,
+    "supports2d": true,
+    "geometry": "spherical",
+    "rMin": 0.02,
+    "logR": true,
+    "bc": {
+      "lo": [
+        2,
+        2,
+        0
+      ],
+      "hi": [
+        1,
+        2,
+        0
+      ]
+    },
+    "amr": 2
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "special",
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-14
+    },
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "jet-breakout"
+    }
+  ],
+  "run": {
+    "tEnd": 3.5,
+    "checkpointDt": 0.05
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}
