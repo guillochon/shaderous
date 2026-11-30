@@ -10,6 +10,7 @@ import { closedForm, guessZ, lorentz, primToCons, recover, type SrPrim, type V3 
 import { RefSr } from '../reference/sr_hydro';
 import { OUTFLOW } from '../problems/boundaries';
 import { all, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
+import { problemById } from '../presets/index';
 import { PARAM_BYTES, type Sim, type SimConfig } from '../sim';
 import { withAmr, withSim, type TestDef } from './tests';
 import type { LeafCells } from '../amr/amr_sim';
@@ -27,6 +28,15 @@ const srProblem = (id: string, tEnd: number, init: (x: number, y: number, z: num
 };
 // (HLLE, the flux these tests' thresholds and the float64 reference were set with; sr-hllc takes HLLC.)
 const SR: Partial<SimConfig> = { relativity: 'special', riemann: 'hll', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
+
+/** A spherical (r, theta) problem from r = rMin to rMin + box: its init takes (r, theta). */
+const sphProblem = (id: string, tEnd: number, rMin: number, box: number, init: (r: number, theta: number) => Prim, log = false): Problem =>
+  ({
+    ...srProblem(id, tEnd, (r, th) => init(r, th)),
+    box, geometry: 'spherical', sphere: { rMin, log },
+    bcLo: [REFLECT, REFLECT, PERIODIC], bcHi: [OUTFLOW, REFLECT, PERIODIC],
+    bc2d: { lo: [REFLECT, REFLECT, PERIODIC], hi: [OUTFLOW, REFLECT, PERIODIC] },
+  }) as Problem;
 
 /** A state of the setup: proper density, velocity (not u) and pressure. */
 const at = (rho: number, p: number, vx = 0, vy = 0, vz = 0): Prim => ({ rho, vx, vy, vz, p, s: 0 });
@@ -551,6 +561,117 @@ export const SR_TESTS: TestDef[] = [
         return {
           pass: worst < 1e-6 && flux.mismatched === 0 && flux.worstCoarseFine < 1e-6 && sim.regrids >= 1 && d1.floored === 0,
           metrics: { ...drift, same_level_faces: flux.faces, same_level_mismatched: flux.mismatched, coarse_fine_faces: flux.coarseFine, coarse_fine_worst: flux.worstCoarseFine, regrids: sim.regrids, leaf_blocks: sim.tree.stats().leaves, floored: d1.floored, steps },
+        };
+      });
+    },
+  },
+  {
+    id: 'sr-sph-rest',
+    name: 'Special relativity: gas at rest in spherical coordinates',
+    criterion: 'Uniform gas at rest (rho 1, p 1) on a 2D (r, theta) grid from r = 0.05 to 1.05, 128^2 cells, uniform and logarithmic in r, 200 steps: the largest |u| stays below 1e-6 (the geometric pressure source balances the faces’ pressures)',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      for (const log of [false, true]) {
+        await withSim(gpu, sphProblem('sr-sph-rest', 1e9, 0.05, 1, () => at(1, 1), log), 128, { ...SR, ndim: 2 }, async (sim) => {
+          await stepN(sim, 200);
+          const q = await primsOf(sim);
+          const u = Math.max(...q.map((c) => Math.hypot(...c.u)));
+          metrics[log ? 'max_u_logarithmic' : 'max_u_uniform'] = u;
+          pass &&= u < 1e-6;
+        });
+      }
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'sr-sph-blast',
+    name: 'Special relativity: a spherical blast in (r), (r, theta) and 3D Cartesian',
+    criterion: 'p = 100 inside r = 0.1 in gas at rho 1, p 0.01, to t = 0.2: the shell (the density’s peak) at the same radius in a 1D spherical run (512 cells in r from 0.005 to 0.505), a 2D (r, theta) run (256^2) and a 3D Cartesian one (128^3, radial average), to 2 Cartesian cells; the 2D run’s shell at one radius on every ray to half a cell; no cell above the speed limit (W = 50). (The center empties to 1e-7 of the density, and its gas reaches the limit in all three: their floored counts are reported, not judged)',
+    async run(gpu) {
+      const blast = (r: number) => at(1, r < 0.1 ? 100 : 0.01);
+      const peakAt = (r: number[], rho: number[]) => r[rho.indexOf(Math.max(...rho))];
+      const r1 = await withSim(gpu, sphProblem('sr-sph-blast', 0.2, 0.005, 0.5, (r) => blast(r)), 512, { ...SR, ndim: 1 }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        const d = await sim.diagnostics();
+        return { r: peakAt(q.map((_, i) => 0.005 + (i + 0.5) * (0.5 / 512)), q.map((c) => c.rho)), floored: d.floored, w: d.maxMach, pmin: Math.min(...q.map((c) => c.p)), rmin: Math.min(...q.map((c) => c.rho)) };
+      });
+      const r2 = await withSim(gpu, sphProblem('sr-sph-blast', 0.2, 0.005, 0.5, (r) => blast(r)), 256, { ...SR, ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        const d = await sim.diagnostics();
+        const rs: number[] = [];
+        for (let j = 0; j < 256; j++) {
+          const row = q.slice(j * 256, j * 256 + 256);
+          rs.push(peakAt(row.map((_, i) => 0.005 + (i + 0.5) * (0.5 / 256)), row.map((c) => c.rho)));
+        }
+        return { r: rs.reduce((a, b) => a + b, 0) / rs.length, spread: Math.max(...rs) - Math.min(...rs), floored: d.floored, w: d.maxMach, pmin: Math.min(...q.map((c) => c.p)), rmin: Math.min(...q.map((c) => c.rho)) };
+      });
+      const n3 = 128;
+      const r3o = await withSim(gpu, srProblem('sr-sph-blast-3d', 0.2, (x, y, z) => blast(Math.hypot(x, y, z))), n3, { ...SR, ndim: 3 }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        const nb = 64;
+        const sum = new Float64Array(nb);
+        const cnt = new Float64Array(nb);
+        for (let k = 0; k < n3; k++)
+          for (let j = 0; j < n3; j++)
+            for (let i = 0; i < n3; i++) {
+              const rr = Math.hypot((i + 0.5) / n3 - 0.5, (j + 0.5) / n3 - 0.5, (k + 0.5) / n3 - 0.5);
+              const b = Math.floor(rr / (0.5 / nb));
+              if (b < nb) {
+                sum[b] += q[(k * n3 + j) * n3 + i].rho;
+                cnt[b]++;
+              }
+            }
+        const prof = Array.from(sum, (v, b) => (cnt[b] ? v / cnt[b] : 0));
+        const d = await sim.diagnostics();
+        return { r: peakAt(prof.map((_, b) => (b + 0.5) * (0.5 / nb)), prof), floored: d.floored, w: d.maxMach };
+      });
+      const dx3 = 1 / n3;
+      const r3 = r3o.r;
+      return {
+        pass: Math.abs(r1.r - r3) < 2 * dx3 && Math.abs(r2.r - r3) < 2 * dx3 && Math.abs(r1.r - r2.r) < 2 * dx3 && r2.spread <= 0.5 * (0.5 / 256) + 1e-9 && Math.max(r1.w, r2.w, r3o.w) <= 50.1,
+        metrics: { shell_1d_spherical: r1.r, shell_2d_spherical: r2.r, shell_3d_cartesian: r3, shell_2d_spread_over_rays: r2.spread, floored_1d: r1.floored, floored_2d: r2.floored, floored_3d: r3o.floored, max_lorentz_1d: r1.w, max_lorentz_2d: r2.w, max_lorentz_3d: r3o.w, min_p_1d: r1.pmin, min_rho_1d: r1.rmin, min_p_2d: r2.pmin, min_rho_2d: r2.rmin },
+      };
+    },
+  },
+  {
+    id: 'sr-jet-breakout',
+    name: 'Special relativity: the jet breaking out of a star (preset)',
+    criterion: 'The sr-jet-breakout preset on 256^2 (r, theta) cells to t = 2: the jet’s gas (the passive scalar above 1/2) has left the star (r > 1) along both poles, the two jets’ reaches agree to 10% (not cell by cell: the cocoon is turbulent, and the last-bit differences of theta and pi - theta grow into different eddies; sr-sph-blast checks the smooth case, the same shell on every ray), and no cell is faster than the speed limit (W <= 50.1)',
+    async run(gpu) {
+      const pr = problemById('sr-jet-breakout');
+      const n = 256;
+      return withSim(gpu, pr, n, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, tEnd: 2 }, async (sim) => {
+        const steps = await sim.runToEnd();
+        const { u1, u2 } = await sim.readState();
+        const q = await primsOf(sim);
+        const d = await sim.diagnostics();
+        const box = pr.box;
+        const rMin = pr.sphere!.rMin;
+        const dl = Math.log((rMin + box) / rMin) / n;
+        const rOf = (i: number) => rMin * Math.exp((i + 0.5) * dl);
+        // The jet's reach along each pole: the outermost cell of the first theta row (and the last) holding its gas.
+        const reach = (j: number) => {
+          let r = 0;
+          for (let i = 0; i < n; i++) if (u2[4 * (j * n + i) + 2] / u1[4 * (j * n + i)] > 0.5) r = rOf(i);
+          return r;
+        };
+        let big = 0;
+        let asym = 0;
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n; i++) {
+            const a = q[j * n + i].rho;
+            big = Math.max(big, a);
+            asym = Math.max(asym, Math.abs(a - q[(n - 1 - j) * n + i].rho));
+          }
+        const north = reach(0);
+        const south = reach(n - 1);
+        return {
+          pass: north > 1 && south > 1 && Math.abs(north / south - 1) < 0.1 && d.maxMach <= 50.1,
+          metrics: { reach_north: north, reach_south: south, hemisphere_asymmetry: asym / big, max_lorentz: d.maxMach, floored: d.floored, steps },
         };
       });
     },

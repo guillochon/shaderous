@@ -717,6 +717,16 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
     return true;
   },
   'physics.eos': (doc, want, value, ctx) => (setEos(doc, want ? String(value) : 'ideal', ctx.g), true),
+  // Special relativity, with what it needs itself: the ideal gas with gamma at most 2, and no gravity.
+  'physics.relativity': (doc, want, value, ctx) => {
+    const ph = (doc.physics ??= {});
+    if (!want || value === 'off') return delete ph.relativity, true;
+    ph.relativity = 'special';
+    setEos(doc, 'ideal', ctx.g);
+    ph.eosParams = { ...ph.eosParams, gamma: Math.min(ph.eosParams?.gamma ?? 5 / 3, 2) };
+    ph.gravity = 'off';
+    return true;
+  },
   'eos.energy': (doc, want, _v, ctx) => (setEos(doc, want ? 'ideal' : ctx.g.pick(['barotropic', 'liquid']), ctx.g), true),
   'eos.tabulated': (doc, want, _v, ctx) => (setEos(doc, want ? ctx.g.pick(['helmholtz', 'hhe']) : 'ideal', ctx.g), true),
   'eos.degenerate': (doc, want, _v, ctx) => (setEos(doc, want ? 'degenerate' : 'ideal', ctx.g), true),

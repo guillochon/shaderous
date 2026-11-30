@@ -558,6 +558,35 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   Kelvin-Helmholtz preset, the jet's cocoon.
 - Every preset runs with it (the default); both jets to their end on 512^2.
 
+### 9.3 As built: spherical runs
+
+2026-11-30. Special relativity in 2D (and 1D) spherical (r, theta) runs, on the uniform grid.
+
+- **Update** (`hydro/update.wgsl`): the geometric momentum sources with S v in place of rho v v,
+  (w_+ - w_-) (p + ...) from the half step's own pressure. The Newtonian sources take the faces'
+  pressures from the flux as mom - m vn, which is not the pressure of a relativistic flux (S_n is
+  not D v_n); with the cell's own, uniform pressure is in balance to the bit. The face areas and
+  lever arms carry D, tau and the angular momenta as they are.
+- **Predictor**: the conserved-form half step takes its face states from the slopes as they are
+  and scales each axis's flux difference by dx over the cell's length; the geometric terms of the
+  divergence, (2 G_r + cot G_theta) / r for each density with flux G, and the curvature of S v
+  for the momenta.
+- **Step**: each axis's fastest wave over its own length (`sr_rate_sph`).
+- **The entropy recovery had no speed limit**: emptied gas at a blast's center reached W = 75 in
+  every geometry. It is now capped at W_max as the energy's is.
+- **Tests:** `sr-sph-rest` (gas at rest to |u| < 4e-7, uniform and logarithmic r);
+  `sr-sph-blast` (a spherical blast's shell at r = 0.280 in 1D spherical, 0.277 in 2D, 0.270 in
+  3D Cartesian at 128^3, within 1.3 Cartesian cells; the same on every ray of the 2D run);
+  `sr-jet-breakout`.
+- **Flow `jet-breakout`** (`setup/parts/flows/jet_breakout.ts`) and preset `sr-jet-breakout`: a
+  cold star, rho_s (r / R)^-n (1 - r / R)^m, n = 2, m = 3, p = 1e-3 rho, in gas at 1e-6; a hot
+  jet (W_0 = 5, h_0 = 5, rho_j = 1, Gamma = 4/3) held in cones of 10 degrees about both poles
+  out to r = 0.05; 512^2 cells, logarithmic in r from 0.02 to 4. It breaks out at t of about 1.5,
+  reaching W = 23 (W_0 h_0 = 25), and the cocoon follows. Its two jets are not each other's
+  mirror cell for cell: the cocoon is turbulent, and last-bit differences between theta and
+  pi - theta grow; the test asks their reaches to agree to 10%.
+- Not done: spherical runs on the adaptive mesh with special relativity.
+
 ## 10. Validation tests
 
 In `src/validation/sr.ts`, a group "Special relativity" on the validation page. Thresholds are

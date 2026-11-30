@@ -284,8 +284,10 @@ export function recoverEntropy(c: SrCons, sigma: number, gamma: number, o: Recov
     const rho = fr(D / W);
     return { W, rho, h: fr(1 + k * sigma * Math.pow(rho, gamma - 1)) };
   };
-  let lo = fr(r / hOf(0).h);
-  let hi = r;
+  // (Capped at the speed limit, as recover() is.)
+  const zMax = Math.sqrt((o.wMax ?? SR_W_MAX) ** 2 - 1);
+  let lo = Math.min(fr(r / hOf(0).h), zMax);
+  let hi = Math.min(r, zMax);
   let z = o.guess !== undefined && o.guess > lo && o.guess < hi ? o.guess : 0.5 * (lo + hi);
   for (let i = 0; i < iters; i++) {
     const s = hOf(z);
@@ -302,7 +304,7 @@ export function recoverEntropy(c: SrCons, sigma: number, gamma: number, o: Recov
   const p = Math.max(fr(sigma * Math.pow(s.rho, gamma)), pFloor);
   const zs = sn > 0 ? z / sn : 0;
   const u: V3 = [fr(c.S[0] * zs), fr(c.S[1] * zs), fr(c.S[2] * zs)];
-  return { rho: Math.max(s.rho, rhoFloor), u, p, e: fr(p / (gamma - 1)), floored: false, residual: 0 };
+  return { rho: Math.max(s.rho, rhoFloor), u, p, e: fr(p / (gamma - 1)), floored: z >= zMax * 0.9999, residual: 0 };
 }
 
 /**

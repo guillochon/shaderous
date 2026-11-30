@@ -192,8 +192,12 @@ fn sr_recover_entropy(D0: f32, S: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered
   let D = max(D0, P.rho_floor);
   let sn = length(S);
   let r = sn / D;
-  var lo = r / (1.0 + k * sigma * pow(D, g - 1.0));
-  var hi = r;
+  // (Capped at the speed limit, as sr_recover is: a root beyond z_max is held there, the state
+  // then rebuilt from the primitives by the caller. Without the cap, emptied gas at the center of
+  // a blast reached W = 75.)
+  let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
+  var lo = min(r / (1.0 + k * sigma * pow(D, g - 1.0)), zmax);
+  var hi = min(r, zmax);
   var z = select(0.5 * (lo + hi), z0, z0 > lo && z0 < hi);
   for (var i = 0; i < SR_ITERS; i++) {
     let W = sqrt(1.0 + z * z);
@@ -210,7 +214,7 @@ fn sr_recover_entropy(D0: f32, S: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered
   let rho = max(D / W, P.rho_floor);
   let p = max(sigma * pow(rho, g), P.p_floor);
   let u = select(vec3<f32>(0.0), S * (z / sn), sn > 0.0);
-  return SrRecovered(rho, u, p, p / (g - 1.0), false);
+  return SrRecovered(rho, u, p, p / (g - 1.0), z >= zmax * 0.9999);
 }
 
 // Stage 4 (plans/special-relativity.md 8): a state the block grid made by interpolation or
@@ -223,4 +227,13 @@ fn sr_prim_made(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   let r = sr_recover(u1.x, u1.yzw, u2.x, u2.y);
   if (sr_cold(r)) { return sr_prim(u1, u2); }
   return SrPrim(r.rho, r.u, r.p, sr_cs(r.rho, r.p), r.e);
+}
+
+// A spherical (r, theta) run's rate (plans/special-relativity.md, "Spherical runs"): along r and
+// along theta, each axis's fastest wave over that axis's own length (h: dx over it,
+// hydro/common.wgsl sph_rate_h); none along the azimuth.
+fn sr_rate_sph(rho: f32, u: vec3<f32>, p: f32, h: vec2<f32>) -> f32 {
+  let ar = sr_speeds(rho, u, p, vec3<f32>(1.0, 0.0, 0.0));
+  let at = sr_speeds(rho, u, p, vec3<f32>(0.0, 1.0, 0.0));
+  return max(abs(ar.x), abs(ar.y)) * h.x + max(abs(at.x), abs(at.y)) * h.y;
 }

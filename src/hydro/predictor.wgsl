@@ -54,6 +54,7 @@ fn sr_half(q: Q, s: Q, n: vec3<f32>) -> SrFlux {
   let fm = sr_flux(q.a.x - 0.5 * s.a.x, q.a.yzw - 0.5 * s.a.yzw, q.b.x - 0.5 * s.b.x, n);
   return SrFlux(fp.D - fm.D, fp.S - fm.S, fp.tau - fm.tau);
 }
+fn sr_scale(f: SrFlux, k: f32) -> SrFlux { return SrFlux(f.D * k, f.S * k, f.tau * k); }
 // The entropy's difference across the cell along one axis, from the faces' density and pressure.
 fn sr_dsigma(q: Q, s: Q) -> f32 {
   return sr_entropy(q.a.x + 0.5 * s.a.x, q.b.x + 0.5 * s.b.x) - sr_entropy(q.a.x - 0.5 * s.a.x, q.b.x - 0.5 * s.b.x);
@@ -61,17 +62,35 @@ fn sr_dsigma(q: Q, s: Q) -> f32 {
 fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q {
   let h = 0.5 * g_dt / g_dx;
   let s0 = sr_state(q.a.x, q.a.yzw, q.b.x);
-  let dx = sr_half(q, sx, vec3<f32>(1.0, 0.0, 0.0));
-  let dy = sr_half(q, sy, vec3<f32>(0.0, 1.0, 0.0));
-  let dz = sr_half(q, sz, vec3<f32>(0.0, 0.0, 1.0));
-  let Dh = s0.D - h * (dx.D + dy.D + dz.D);
-  let Sh = s0.S - h * (dx.S + dy.S + dz.S);
-  var r = sr_recover(Dh, Sh, s0.tau - h * (dx.tau + dy.tau + dz.tau), s0.e);
+  // (A spherical run: each axis's difference over its own cell length, g_hr; 1 elsewhere.)
+  let dx = sr_scale(sr_half(q, sx, vec3<f32>(1.0, 0.0, 0.0)), g_hr.x);
+  let dy = sr_scale(sr_half(q, sy, vec3<f32>(0.0, 1.0, 0.0)), g_hr.y);
+  let dz = sr_scale(sr_half(q, sz, vec3<f32>(0.0, 0.0, 1.0)), g_hr.z);
+  var Dh = s0.D - h * (dx.D + dy.D + dz.D);
+  var Sh = s0.S - h * (dx.S + dy.S + dz.S);
+  var Th = s0.tau - h * (dx.tau + dy.tau + dz.tau);
   let v = q.a.yzw / sqrt(1.0 + dot(q.a.yzw, q.a.yzw));
+  // A spherical run: the divergence's geometric terms, with k = dt/2 times the cell's average of
+  // 1/r and ct = cot(theta). For a density q with flux G, (2 G_r + ct G_theta) / r; for the
+  // momenta, also the curvature of S v: S_r loses S_theta v_theta + S_phi v_phi, S_theta gains
+  // ct S_phi v_phi (the pressure's own terms are in the flux differences above).
+  if (spherical()) {
+    let k = 0.5 * g_dt / g_dx * g_sph_geo.x;
+    let ct = g_sph_geo.y;
+    let dg = 2.0 * v.x + ct * v.y;
+    Dh -= k * s0.D * dg;
+    Th -= k * (2.0 * (s0.S.x - s0.D * v.x) + ct * (s0.S.y - s0.D * v.y));
+    Sh -= k * vec3<f32>(
+      s0.S.x * dg - (s0.S.y * v.y + s0.S.z * v.z),
+      s0.S.y * (dg + v.x) - ct * s0.S.z * v.z,
+      s0.S.z * (dg + v.x + ct * v.y),
+    );
+  }
+  var r = sr_recover(Dh, Sh, Th, s0.e);
   // Stage 3: cold fast gas away from shocks takes its half step's pressure from the entropy,
   // carried half a step along v with its differences across the cell's faces.
   if (shock < 0.5 && sr_cold(r)) {
-    let ds = vec3<f32>(sr_dsigma(q, sx), sr_dsigma(q, sy), sr_dsigma(q, sz));
+    let ds = vec3<f32>(sr_dsigma(q, sx), sr_dsigma(q, sy), sr_dsigma(q, sz)) * g_hr;
     let sig = max(sr_entropy(q.a.x, q.b.x) - h * dot(v, ds), 0.0);
     r = sr_recover_entropy(Dh, Sh, sig, length(r.u));
   }
@@ -139,6 +158,9 @@ fn predictor(q: Q, xm0: Q, xp0: Q, ym0: Q, yp0: Q, zm0: Q, zp0: Q, g: vec3<f32>,
     s[a] = Q(sa.a * mask[a], sa.b * mask[a]);
   }
   // A spherical run: per unit dx, its cells being g_hr[a] times shorter along each axis.
+  // (Special relativity takes the slopes as they are, across the cell, for its face states,
+  // and scales their flux differences instead: sr_predictor.)
+  let su = s;
   if (spherical()) {
     for (var a = 0; a < 3; a++) { s[a] = Q(s[a].a * g_hr[a], s[a].b * g_hr[a]); }
   }
@@ -173,7 +195,7 @@ fn predictor(q: Q, xm0: Q, xp0: Q, ym0: Q, yp0: Q, zm0: Q, zp0: Q, g: vec3<f32>,
     jump = max(abs(xp.b.x - xm.b.x), max(abs(yp.b.x - ym.b.x), abs(zp.b.x - zm.b.x))) / (q.a.x * q.b.z * q.b.z);
   }
   let shock = select(0.0, 1.0, conv < 0.0 && jump > P.shock_thresh);
-  if (SR) { return sr_predictor(q, sx, sy, sz, shock, fall, big); }
+  if (SR) { return sr_predictor(q, su[0], su[1], su[2], shock, fall, big); }
 
   // Predictor in primitive form, plus half a gravity kick.
   let h = 0.5 * g_dt / g_dx;

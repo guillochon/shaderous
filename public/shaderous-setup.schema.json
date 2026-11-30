@@ -4510,6 +4510,110 @@
      },
      {
       "type": "object",
+      "title": "Flow: Relativistic jet breaking out of a star",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "jet-breakout"
+       },
+       "rStar": {
+        "type": "number",
+        "title": "Star radius",
+        "default": 1,
+        "minimum": 0.001,
+        "maximum": 1000000
+       },
+       "rhoStar": {
+        "type": "number",
+        "title": "Star density at its radius scale",
+        "default": 1,
+        "minimum": 1e-12,
+        "maximum": 1000000000000
+       },
+       "slope": {
+        "type": "number",
+        "title": "Density slope n",
+        "default": 2,
+        "minimum": 0,
+        "maximum": 3
+       },
+       "edge": {
+        "type": "number",
+        "title": "Edge power m",
+        "default": 3,
+        "minimum": 0,
+        "maximum": 6
+       },
+       "pStar": {
+        "type": "number",
+        "title": "Star pressure / density",
+        "default": 0.001,
+        "minimum": 1e-8,
+        "maximum": 1
+       },
+       "rhoOut": {
+        "type": "number",
+        "title": "Density outside",
+        "default": 0.000001,
+        "minimum": 1e-14,
+        "maximum": 1
+       },
+       "thetaJet": {
+        "type": "number",
+        "title": "Opening half-angle (degrees)",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 45
+       },
+       "rJet": {
+        "type": "number",
+        "title": "Nozzle radius",
+        "default": 0.05,
+        "minimum": 0.0001,
+        "maximum": 0.5
+       },
+       "lorentz": {
+        "type": "number",
+        "title": "Lorentz factor at the base",
+        "default": 5,
+        "minimum": 1.01,
+        "maximum": 49
+       },
+       "enthalpy": {
+        "type": "number",
+        "title": "Specific enthalpy at the base",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 100
+       },
+       "rhoJet": {
+        "type": "number",
+        "title": "Jet density",
+        "default": 1,
+        "minimum": 1e-12,
+        "maximum": 1000000
+       },
+       "bipolar": {
+        "type": "boolean",
+        "title": "Both poles",
+        "default": true
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "For a spherical (r, theta) run with special relativity: a cold star at rest, its density falling as a power of r and to nothing at its surface, in thin gas; a hot relativistic jet held in a cone about the z axis at the star’s center, which bores through the star, inflates a cocoon and breaks out of its surface."
+     },
+     {
+      "type": "object",
       "title": "Flow: Kelvin-Helmholtz shear layer",
       "properties": {
        "kind": {

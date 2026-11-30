@@ -78,7 +78,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
       let sg = sph_cell(c.x, c.y);
       let h = sph_rate_h(sg);
       rate = (abs(w.w1.y) + w.w2.y) * h.x + (abs(w.w1.z) + w.w2.y) * h.y;
-      acc += sph_accel(sg, w.w1.yzw, g_dx);
+      // (Special relativity: each axis's fastest wave over its own length, and the geometric
+      // acceleration of v = u / W.)
+      var va = w.w1.yzw;
+      if (SR) {
+        rate = sr_rate_sph(w.w1.x, w.w1.yzw, w.w2.x, h);
+        va = w.w1.yzw / sqrt(1.0 + dot(w.w1.yzw, w.w1.yzw));
+      }
+      acc += sph_accel(sg, va, g_dx);
     }
     // Solid cells hold no gas to keep stable; a moving body's cells count, with their body's
     // velocity in their momentum, so that the body crosses at most the Courant fraction of a cell.

@@ -20,7 +20,9 @@ for (const id of PRESET_IDS) {
 }
 
 /** Parameters that only act with another switched on: what to switch on to try them. */
-const WITH: Record<string, Record<string, boolean | number>> = { 'field-loop.rhoIn': { dense: true }, 'galaxy-gas.seed': { perturb: 0.01 }, 'galaxy-gas.haloRho': { haloT: 50 } };
+// (The breakout's nozzle is a few cells of a fine grid: on the 32 cells the fingerprint samples,
+// its cone shows only once it reaches out.)
+const WITH: Record<string, Record<string, boolean | number>> = { 'field-loop.rhoIn': { dense: true }, 'galaxy-gas.seed': { perturb: 0.01 }, 'galaxy-gas.haloRho': { haloT: 50 }, 'jet-breakout.thetaJet': { rJet: 0.5 } };
 /**
  * Parameters that only act with a gas that carries an energy, where their preset's does not: the
  * slow flows' Mach number sets an ideal gas's pressure, and a liquid has its own sound speed; the
