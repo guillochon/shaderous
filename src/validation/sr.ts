@@ -566,6 +566,33 @@ export const SR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'sr-amr-blast-2d',
+    name: 'Special relativity: the 2D blast on three levels of refinement, its emptied center',
+    criterion: 'The sr-blast-2d preset at 2048 finest cells, 3 levels, to t = 0.3: within r = 0.1, where the gas has run out at the speed limit, no cell above 20 times the median pressure (before prolongation was checked, single cells reached 2000 times it and went off as small blasts; the uniform grid has none); D conserved to 1e-5; no cell faster than the speed limit',
+    async run(gpu) {
+      const pr = problemById('sr-blast-2d');
+      return withAmr(gpu, pr, 2048, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, amrLevels: 3, tEnd: 0.3 }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        const steps = await sim.runToEnd();
+        const d1 = await sim.diagnostics();
+        const c = await sim.readLeaves();
+        const ps: number[] = [];
+        for (let q = 0; q < c.count; q++) {
+          if (Math.hypot(c.x[q], c.y[q]) >= 0.1) continue;
+          ps.push((G53 - 1) * c.u2[4 * q + 1]);
+        }
+        ps.sort((a, b) => a - b);
+        const med = ps[ps.length >> 1];
+        const worst = ps[ps.length - 1] / med;
+        const dm = Math.abs(d1.mass / d0.mass - 1);
+        return {
+          pass: worst < 20 && dm < 1e-5 && d1.maxMach <= 50.1,
+          metrics: { center_max_over_median_pressure: worst, center_median_pressure: med, D_drift: dm, max_lorentz: d1.maxMach, regrids: sim.regrids, steps },
+        };
+      });
+    },
+  },
+  {
     id: 'sr-sph-rest',
     name: 'Special relativity: gas at rest in spherical coordinates',
     criterion: 'Uniform gas at rest (rho 1, p 1) on a 2D (r, theta) grid from r = 0.05 to 1.05, 128^2 cells, uniform and logarithmic in r, 200 steps: the largest |u| stays below 1e-6 (the geometric pressure source balances the faces’ pressures)',

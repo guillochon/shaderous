@@ -494,6 +494,22 @@ float64 mirror (`reference/sr.ts` `recoverEntropy`, `reference/sr_hydro.ts` opti
   re-meshes; 84% of the uniform grid's cells, the rarefaction and shell spanning three quarters
   of the box by then), `sr-amr-conservation` (a dense square at 0.8 c across 2 levels, periodic:
   D, S, tau to 2e-7, same-level fluxes to the bit, coarse-fine to 5e-7).
+- **Prolongation is checked** (found from a run of `sr-blast-2d` at 2048 finest on 3 levels,
+  which grew small blasts in its emptied center, the uniform grid none). Limited linear
+  prolongation of D, S and tau, each with its own slope, is conservative but ill-conditioned in
+  fast hot gas: the heat is a difference of order 1 / (2 W^2) between tau + D and |S| (3e-4 at
+  W = 40), and mismatched slopes recovered as single cells at up to 2000 times their neighbors'
+  pressure; where |S| came out above tau + D, the closed form gave |u| of 1e15, and the run ended
+  with 8 times its mass and energies of 1e18. Now (`amr/cons.wgsl` `sr_child_ok`) a child is taken
+  only if it recovers without a floor, with a pressure within half the least and twice the
+  greatest of its parent's and the parent's neighbors', and W at most a tenth above theirs; else
+  the parent's state (piecewise constant: conservative and admissible). A re-mesh decides for all
+  of a parent's children alike; a ghost from a coarser block for itself. The closed form also
+  caps |u| at the speed limit, for any state no gas has. `sr-amr-blast-2d` checks it: within
+  r = 0.1 at t = 0.3, the largest pressure 2.4 times the median (D drift 0).
+- **The speed limit no longer makes heat.** Held at W_max with its tau, a cell turned the kinetic
+  energy above the limit into heat; it now takes the lesser of that heat and the internal energy
+  it had before (the e0 every caller passes), so the limit only takes energy away.
 - Preset `sr-jet-amr`: the W = 7 jet at 2048 finest, 3 levels, to its end in about a minute and a
   half on an RTX 3080 class GPU, 33% to 53% of the uniform grid's cells.
 

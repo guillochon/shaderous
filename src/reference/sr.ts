@@ -75,6 +75,8 @@ export interface RecoverOptions {
   f32?: boolean;
   /** a starting z = W v (the closed form with the last known internal energy), used if inside the bracket */
   guess?: number;
+  /** the internal energy density before (the shaders' e0): a cell held at the speed limit keeps it */
+  e0?: number;
 }
 
 export interface Recovered extends SrPrim {
@@ -151,13 +153,15 @@ export function recover(c: SrCons, gamma: number, o: RecoverOptions = {}): Recov
   // its geometric middle unless a guess inside it is given.
   const mid = (a: number, b: number) => (a > 0 ? Math.sqrt(a * b) : 0.5 * (a + b));
   if (hi === zMax && evalF(zMax).f < 0) {
-    // The speed limit: faster than W_max. The cell is held at W_max with its tau, and |S|
-    // reduced to what that speed and tau give: with r' = h z, eps solves
-    // eps (1 + gamma z^2) = W q - z^2 W / (1 + W).
+    // The speed limit: faster than W_max. The cell is held at W_max, its state to be rebuilt from
+    // these primitives, with the lesser of the heat its tau gives (|S| reduced to match) and the
+    // internal energy it had before (o.e0): the limit only ever takes energy away (hydro/sr.wgsl
+    // sr_recover).
     const z = zMax;
     const W = wMax;
-    const eps = Math.max(fr((W * q - (z * z * W) / (1 + W)) / (1 + gamma * z * z)), 0);
     const rho = Math.max(fr(D / W), rhoFloor);
+    const etau = Math.max(fr((W * q - (z * z * W) / (1 + W)) / (1 + gamma * z * z)), 0);
+    const eps = o.e0 !== undefined ? Math.min(etau, Math.max(o.e0, 0) / rho) : etau;
     const p = Math.max(fr((gamma - 1) * rho * eps), pFloor);
     const sn = Math.sqrt(dot(S, S));
     const u: V3 = [fr((S[0] / sn) * z), fr((S[1] / sn) * z), fr((S[2] / sn) * z)];

@@ -75,7 +75,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (cylindrical()) { g_cyl_ic = f32(blk_coord(src).x * BS + lc.x) + 0.5; }
     if (spherical()) { g_sph_pro = sph_centroid(bt(src, 0u), (blk_coord(src) * BS + lc).xy); }
-    let s = prolong_slopes(uc, cons_from_w(c - ex), cons_from_w(c + ex), ym, yp, zm, zp);
+    let xm = cons_from_w(c - ex);
+    let xp = cons_from_w(c + ex);
+    var s = prolong_slopes(uc, xm, xp, ym, yp, zm, zp);
+    // Special relativity: the parent's own state for all its children where any of them would
+    // recover outside the neighborhood (amr/cons.wgsl sr_child_ok). Every child's invocation
+    // decides alike, from the same parent: the children still sum to it.
+    if (SR) {
+      let b = sr_bounds(uc, xm, xp, ym, yp, zm, zp);
+      var ok = true;
+      for (var k = 0; k < select(2, 1, is2d()); k++) {
+        for (var j = 0; j < kids_y(); j++) {
+          for (var i = 0; i < 2; i++) { ok = ok && sr_child_ok(prolong_child(uc, s, vec3<i32>(i, j, k)), b); }
+        }
+      }
+      if (!ok) { s.f = 0.0; }
+    }
     u = prolong_child(uc, s, l & vec3<i32>(1));
     // The total energy: each child's own kinetic energy and its interpolated internal energy,
     // plus one offset shared by all the children that keeps their mean the coarse cell's.
@@ -148,7 +163,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // Special relativity (plans/special-relativity.md 8): a cell made by interpolation or
   // averaging stores the internal energy its state recovers to (hydro/sr.wgsl sr_prim_made).
-  if (SR && kind >= 2 && u.b.w <= 0.5) { u.b.y = sr_prim_made(u.a, u.b).e; }
+  // A child prolonged in near-vacuum at the speed limit, where |S| is within a hair of tau + D,
+  // can come out with |S| > tau + D, which no gas has (D, S and tau are interpolated each on its
+  // own). Where its recovery had to floor or limit it, it stores the state of the recovered
+  // primitives instead: admissible, at the price of conservation in that cell. (Unchecked, such
+  // a cell made gas at |u| = 1e15 whose fluxes created mass and energy: a 2D blast on 3 levels
+  // ended with 8 times its mass, plumes of dense gas in its emptied center.)
+  if (SR && kind >= 2 && u.b.w <= 0.5) {
+    let r = sr_recover(u.a.x, u.a.yzw, u.b.x, u.b.y);
+    if (r.floored) {
+      let st = sr_state(r.rho, r.u, r.p);
+      let sc = u.b.z / max(u.a.x, P.rho_floor);
+      u = Cons(vec4<f32>(st.D, st.S), vec4<f32>(st.tau, r.e, sc * st.D, u.b.w));
+    } else {
+      u.b.y = sr_prim_made(u.a, u.b).e;
+    }
+  }
   let c = atl(blk_origin(inv.slot), l);
   textureStore(O1, c, u.a);
   textureStore(O2, c, u.b);

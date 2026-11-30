@@ -160,6 +160,13 @@ describe('state, closed form and recovery', () => {
     expect(lorentz(r.u)).toBeCloseTo(50, 8);
     const back = primToCons(r, g53);
     expect(back.tau).toBeCloseTo(c.tau, 6 - Math.log10(c.tau));
+    // With the internal energy it had before: the lesser of that and tau's, so never more energy.
+    for (const e0 of [c.e, 1e3 * c.e, 0]) {
+      const kept = recover(c, g53, { e0 });
+      expect(lorentz(kept.u)).toBeCloseTo(50, 8);
+      expect(kept.e).toBeLessThanOrEqual(Math.max(e0, 0) + 1e-12);
+      expect(primToCons(kept, g53).tau).toBeLessThanOrEqual(c.tau * (1 + 1e-12));
+    }
     // hot fast gas has k = |S| / (tau + D) near 1 at moderate speed: no limit there
     const hot = primToCons({ rho: 1, u: withW(10, dirs[1]), p: 1000 }, 2);
     expect(recover(hot, 2, { guess: guessZ(hot, hot.e, 2) }).floored).toBe(false);

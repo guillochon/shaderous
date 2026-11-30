@@ -352,7 +352,7 @@ export class RefSr {
           S: [o.S[0] + k0 * dU[id * 6 + 1], o.S[1] + k0 * dU[id * 6 + 2], o.S[2] + k0 * dU[id * 6 + 3]],
           tau: o.tau + k0 * dU[id * 6 + 4],
         };
-        const opts = { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, wMax: this.c.wMax, guess: guessZ(s, o.e, gamma), f32: this.c.f32 };
+        const opts = { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, wMax: this.c.wMax, guess: guessZ(s, o.e, gamma), f32: this.c.f32, e0: o.e };
         let r = recover(s, gamma, opts);
         if (this.c.entropy && !shock[id]) {
           // Stage 3: the entropy carried with D, from the cell's own sigma and the net flux.

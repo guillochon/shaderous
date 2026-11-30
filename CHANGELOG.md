@@ -201,6 +201,11 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Fixed
 
+- **Relativistic runs on the adaptive mesh** no longer grow small blasts in near-vacuum (a 2D
+  blast at 2048 finest on 3 levels, in its emptied center): cells made by refining fast hot gas,
+  whose heat is a small difference of its conserved energy and momentum, are checked against
+  their neighbors and take their parent's state where interpolation would invent heat. Gas held
+  at the speed limit no longer turns the excess kinetic energy into heat either.
 - The scan that finds which bindings a pass uses (gpu/reach.ts) took the `/*` of a line comment
   ("cooling/*.wgsl" in hydro/common.wgsl) for the start of a block comment. Nothing closed it
   until now, so nothing was dropped; any later `*/` in a shader would have cut the uniform block

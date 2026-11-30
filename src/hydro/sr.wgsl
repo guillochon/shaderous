@@ -47,7 +47,10 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   let p = (g - 1.0) * e;
   let Q = u2.x + D + p;
   let s = length(u1.yzw);
-  let den = sqrt(max((Q - s) * (Q + s), 1.0e-30));
+  // (No faster than the speed limit: a state with |S| at or above Q, which no gas has but an
+  // interpolation can make, would otherwise come out at |u| of 1e15. The cap holds |u| <= z_max.)
+  let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
+  let den = max(sqrt(max((Q - s) * (Q + s), 0.0)), max(s / zmax, 1.0e-30));
   let u = u1.yzw / den;
   let W = sqrt(1.0 + dot(u, u));
   let rho = max(D / W, P.rho_floor);
@@ -132,14 +135,21 @@ fn sr_recover(D0: f32, S: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
   var z: f32;
   var W: f32;
   var eps: f32;
-  // The speed limit: the root beyond z_max. Held at W_max with its tau, |S| reduced to match:
-  // eps (1 + gamma z^2) = W q - z^2 W / (1 + W).
+  // The speed limit: the root beyond z_max. Held at W_max, the caller rebuilding its state from
+  // these primitives, with the lesser of two heats: the one that keeps its tau (|S| reduced to
+  // match: eps (1 + gamma z^2) = W q - z^2 W / (1 + W)) and the internal energy it had before
+  // (e0), so that the limit only ever takes energy away. With tau's alone, as this first did,
+  // the kinetic energy above the limit became heat: in the emptied center of a 2D blast, where
+  // the gas runs into the limit, hot spots that went off as small blasts. With e0's alone, gas
+  // that had been slower and hotter took its heat to W = 50, where tau holds e W^2: pressures of
+  // 1e17.
   let Wm = SR_W_MAX;
   let em = max(Wm * q - zmax * r + zmax * zmax / (1.0 + Wm), 0.0);
   if (hi >= zmax && zmax - r / (1.0 + g * em) < 0.0) {
     z = zmax;
     W = Wm;
-    eps = max((Wm * q - zmax * zmax * Wm / (1.0 + Wm)) / (1.0 + g * zmax * zmax), 0.0);
+    let etau = max((Wm * q - zmax * zmax * Wm / (1.0 + Wm)) / (1.0 + g * zmax * zmax), 0.0);
+    eps = min(etau, max(e0, 0.0) / max(D / Wm, P.rho_floor));
     floored = true;
   } else {
     // Start: the closed form with the internal energy from before.

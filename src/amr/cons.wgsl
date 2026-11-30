@@ -122,3 +122,34 @@ fn prolong_child(uc: Cons, s: Slopes, par: vec3<i32>) -> Cons {
     uc.b + off.x * sx.b + off.y * sy.b + off.z * sz.b,
   );
 }
+
+// Special relativity (plans/special-relativity.md 8): limited linear prolongation of D, S and tau,
+// each with its own slope, is conservative but ill-conditioned in fast hot gas. There the heat is
+// a difference of tau + D and |S| of order 1 / (2 W^2) of them (3e-4 at W = 40), and mismatched
+// slopes of the three recover as gas far hotter, or slower, than any around it: in a 2D blast on 3
+// levels, single cells at 50 times their neighbors' pressure, which went off as small blasts in
+// its emptied center. A child is accepted only if it recovers without a floor, with a pressure
+// within half the least and twice the greatest of the coarse cell's and its neighbors' (b.xy),
+// and a Lorentz factor no greater than theirs by more than a tenth (b.z); otherwise the coarse
+// cell's own state is taken (piecewise constant: conservative, and the coarse cell's admissible
+// state). (pmin, pmax, Wmax) over the coarse cell and its neighbors:
+fn sr_bounds_add(b: vec3<f32>, u: Cons) -> vec3<f32> {
+  let w = sr_prim(u.a, u.b);
+  let W = sqrt(1.0 + dot(w.u, w.u));
+  return vec3<f32>(min(b.x, w.p), max(b.y, w.p), max(b.z, W));
+}
+fn sr_bounds(uc: Cons, xm: MaybeCons, xp: MaybeCons, ym: MaybeCons, yp: MaybeCons, zm: MaybeCons, zp: MaybeCons) -> vec3<f32> {
+  var b = sr_bounds_add(vec3<f32>(3.0e38, 0.0, 1.0), uc);
+  if (xm.ok) { b = sr_bounds_add(b, xm.u); }
+  if (xp.ok) { b = sr_bounds_add(b, xp.u); }
+  if (ym.ok) { b = sr_bounds_add(b, ym.u); }
+  if (yp.ok) { b = sr_bounds_add(b, yp.u); }
+  if (zm.ok) { b = sr_bounds_add(b, zm.u); }
+  if (zp.ok) { b = sr_bounds_add(b, zp.u); }
+  return b;
+}
+fn sr_child_ok(ch: Cons, b: vec3<f32>) -> bool {
+  let r = sr_recover(ch.a.x, ch.a.yzw, ch.b.x, ch.b.y);
+  let W = sqrt(1.0 + dot(r.u, r.u));
+  return !r.floored && r.p >= 0.5 * b.x && r.p <= 2.0 * b.y && W <= 1.1 * b.z;
+}

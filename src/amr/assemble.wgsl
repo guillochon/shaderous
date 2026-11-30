@@ -69,7 +69,10 @@ fn from_coarse(slot: i32, l: vec3<i32>, cs: i32) -> Cons {
   }
   if (cylindrical()) { g_cyl_ic = f32(gc.x) + 0.5; }
   if (spherical()) { g_sph_pro = sph_centroid(bt(cs, 0u), gc.xy); }
-  let u = prolong(v[0].u, v[1], v[2], v[3], v[4], v[5], v[6], gf & vec3<i32>(1));
+  var u = prolong(v[0].u, v[1], v[2], v[3], v[4], v[5], v[6], gf & vec3<i32>(1));
+  // (Special relativity: the coarse cell's own state where the interpolated one recovers outside
+  // its neighborhood, amr/cons.wgsl sr_child_ok.)
+  if (SR && !sr_child_ok(u, sr_bounds(v[0].u, v[1], v[2], v[3], v[4], v[5], v[6]))) { u = v[0].u; }
   g_cyl_ic = 0.0;
   return u;
 }
