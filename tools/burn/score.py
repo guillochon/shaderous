@@ -6,6 +6,7 @@ targeted trajectories (targets_test.npz, gen_targets.py) by kind.
     tools/burn/.venv/Scripts/python tools/burn/score.py model.pt ... [--json out.json]
 """
 import json
+import os
 import sys
 
 import numpy as np
@@ -26,13 +27,30 @@ class Half(torch.nn.Module):
         return self.net(x.half()).float()
 
 
+# BURN_OFFTABLE=1: score models inside the hybrid step (qse_proto.hybrid_roll), which is where a
+# model trained on the off-table pairs runs: alone it is no longer trained on the 57% of states the
+# tables take, and the plain rollouts ranked such models below their parent (round 40: 0.44-0.64
+# against 36a's 0.35) for errors the hybrid never makes.
+HYBRID = os.environ.get("BURN_OFFTABLE") == "1"
+
+
+def roll(model, rho, X, T, dts, steps):
+    """A rollout as train.roll returns it: the surrogate alone, or inside the hybrid step."""
+    if not HYBRID:
+        return train.roll(model, rho, X, T, dts, steps)
+    import qse_proto
+    Xh, Th = qse_proto.hybrid_roll(model, np.asarray(rho, dtype=np.float64), np.asarray(X, dtype=np.float64),
+                                   np.asarray(T, dtype=np.float64), np.asarray(dts, dtype=np.float64), steps)
+    return torch.tensor(Xh), torch.tensor(Th), None
+
+
 def errs(model, rho, X, T, t, dt=1e-3):
     """L1 error at each CHECK time (rows) for each trajectory (columns)."""
     Xc, Tc, done, out = X[:, 0], T[:, 0], 0.0, []
     for tc in CHECK:
         k = int(np.argmin(np.abs(t - tc)))
         steps = max(1, int(round((t[k] - done) / dt)))
-        Xm, Tm, _ = train.roll(model, rho, Xc, Tc, np.full(len(rho), (t[k] - done) / steps), steps)
+        Xm, Tm, _ = roll(model, rho, Xc, Tc, np.full(len(rho), (t[k] - done) / steps), steps)
         Xc, Tc, done = Xm.cpu().numpy(), Tm.cpu().numpy(), t[k]
         out.append(np.abs(Xc - X[:, k]).sum(axis=1))
     return np.array(out)
@@ -47,7 +65,7 @@ def score(name, gen, t, tt):
         res["general_p99"] = [float(q) for q in np.quantile(e, 0.99, axis=1)]
         res["general_p50_1s"] = float(np.median(e[-1]))
         k = int(np.argmin(np.abs(t - 0.03)))
-        Xm, _, _ = train.roll(m, gen[0], gen[1][:, 0], gen[2][:, 0], np.full(len(gen[0]), t[k] / 3000), 3000)
+        Xm, _, _ = roll(m, gen[0], gen[1][:, 0], gen[2][:, 0], np.full(len(gen[0]), t[k] / 3000), 3000)
         es = np.abs(Xm.cpu().numpy() - gen[1][:, k]).sum(axis=1)
         res["small_steps"] = [float(np.median(es)), float(np.quantile(es, 0.99))]
         if tt is not None:
