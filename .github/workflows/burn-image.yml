@@ -18,9 +18,12 @@ permissions:
   contents: read
   packages: write
 
+# Queued, not cancelled: a run cancelled while pushing leaves ghcr.io with a half-uploaded blob,
+# and the next run's push of it then fails ("blob upload invalid", 2026-11-30). GitHub keeps only
+# the newest pending run, so pushes in quick succession still build once after the current one.
 concurrency:
   group: burn-image
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   image:
