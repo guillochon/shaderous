@@ -659,10 +659,10 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   both poles; the gas inside the star holds 0.65 of its heat without cooling (0.68 to 0.67 for
   rates 0.03 to 1). The reach on the axis alone is noisy (1.1 to 2.7 across rates, not in
   order), so the test takes it over the 10 degrees about each pole.
-  Cooling also made cold fast gas at the cocoon's edge, whose heat recovered from $`	au`$ and
+  Cooling also made cold fast gas at the cocoon's edge, whose heat recovered from $`\tau`$ and
   $`|\mathbf{S}|`$ after cooling came out at the pressure floor (11 cells at 512^2 by $`t = 2.5`$,
   none with cooling off): `sr_cooling` now keeps such cells' velocity and takes the cooled $`e`$
-  where $`arepsilon < 10^{-3}u^2`$, as the update's entropy path does. 3 cells remain, in gas
+  where $`\varepsilon < 10^{-3}u^2`$, as the update's entropy path does. 3 cells remain, in gas
   at $`T \sim 10^{-8}`$, far under the cooling floor: open, the cold gas's own heat, not the rate.
 
 ## 10. Validation tests
