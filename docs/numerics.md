@@ -326,6 +326,22 @@ $`p\,dV`$ work, which carry the floor's pressure. Where the floor is far above t
 pressure that work is many times the heat: an expanding cell lost all of it in a few steps
 (`galaxy-ism`'s cold disk read $`10^{-15}`$ in places) and a compressing one gained the floor's work.
 
+**Why not double precision.** WGSL has no 64-bit float type, so the simulator runs in
+single precision throughout. Double precision could only be emulated. Double-float arithmetic
+holds each value as an unevaluated sum of two floats, built from error-free transforms
+(Dekker's and Knuth's TwoSum and TwoProduct). It gives about 48 bits of mantissa but keeps
+single precision's exponent range, and costs some 10 to 20 times as much per operation, twice
+the memory and twice the bandwidth. The Ozaki-scheme emulation of [Mazumder et al. (2026)][Mazumder2026]
+reaches double precision for matrix products only, through tensor-core GEMMs that WebGPU does not
+expose, and a hydrodynamics step does element-wise arithmetic. Shaderous instead keeps
+compensations only for the quantities that a step changes by less than single precision can
+resolve. Kahan summation (`kahan1`, `kahan3` in `hydro/common.wgsl`) covers the clock, the
+shearing box's offset, and a sink's mass, momentum and angular momentum. An exact two-term sum
+covers the face magnetic field (`two_sum` in `mhd/update.wgsl`). The compiler must not simplify
+a compensation that is algebraically zero: Metal's did, so each goes through `opaque`
+(`hydro/common.wgsl`). The dual energy above and the reference state below handle the
+remaining cancellations.
+
 ### Deviations from a reference
 
 `hydro/ref_on.wgsl`, `hydro/refstate.ts`; `physics.reference` in a setup. Single precision holds
@@ -2002,6 +2018,20 @@ than 10 ms is split into network steps.
   matter over longer times (carbon simmering before a Chandrasekhar-mass explosion, the
   cooling of a merger remnant), and electron captures, not thermal neutrinos, matter in
   nuclear statistical equilibrium above about $`10^9`$ g cm$`^{-3}`$.
+- **Evaluation cost.** One network step is 61 × 130 + 3 × 130 × 130 + 130 × 54, about
+  66,000 multiply-adds per burning cell, some 2 TFLOP if every cell of a $`256^3`$ grid burns.
+  `hydro/burn_net_core.wgsl` evaluates the whole network in one invocation per cell. The
+  activations are function-scope arrays indexed at run time, which the compilers place in local
+  memory, and every weight is read from a storage buffer for every cell. Across cells this work
+  is a batched matrix product: burning cells × 130 by 130 × 130 per layer, with weights shared
+  by every cell. That is the shape a tiled GEMM in workgroup memory handles, and the shape
+  tensor cores take. The weights are already half precision. Tensor cores need half-precision
+  activations as well, whose effect on the logged rate inputs has not been measured. WGSL
+  reaches tensor cores only through subgroup matrices, which were still a proposal in 2026 and
+  experimental in Chromium. The rest of the simulator does not have this shape. Fluxes,
+  updates, multigrid and particle deposits are stencils limited by memory traffic. The
+  multipole moments are a reduction, and their evaluation on the boundary a small matrix-vector
+  product.
 
 ## 21. Ideal MHD
 
@@ -4557,6 +4587,7 @@ whose star particles join the live disk) carry 2 million disk and 500,000 bulge 
 [Saha1920]: https://doi.org/10.1080/14786441008636148
 [Tomida2013]: https://doi.org/10.1088/0004-637X/763/1/6
 [Masunaga2000]: https://doi.org/10.1086/308439
+[Mazumder2026]: https://arxiv.org/abs/2609.37693
 [Sedov1959]: https://ui.adsabs.harvard.edu/abs/1959sdmm.book.....S
 [Smith2023]: https://doi.org/10.3847/1538-4357/acbaff
 [Springel2005]: https://doi.org/10.1111/j.1365-2966.2005.09655.x
