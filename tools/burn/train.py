@@ -990,6 +990,12 @@ FEAT_LAYERS = os.environ.get("BURN_FEAT_LAYERS", "last")
 # every step (an SVD in double precision per matched layer), matching all four layers ran at a
 # fifth of the speed of plain training (round x2, 2026-11-30).
 FEAT_EVERY = int(os.environ.get("BURN_FEAT_EVERY", "25"))
+# BURN_FEAT_ALPHA > 0: whitened Procrustes (Vernij's "Plato's Imprint", 2026-11-30): both layers'
+# principal axes are damped by (eigenvalue + gamma mean eigenvalue)^(-alpha/2) before the rotation
+# is fitted, and the map recolors into the student's spectrum, so a few dominant directions
+# cannot take the rotation over. 0 is the plain rotation; BURN_FEAT_GAMMA the damping.
+FEAT_ALPHA = float(os.environ.get("BURN_FEAT_ALPHA", "0"))
+FEAT_GAMMA = float(os.environ.get("BURN_FEAT_GAMMA", "0.01"))
 _feat_fit = {}
 _feat_step = [0]
 
@@ -1006,25 +1012,45 @@ def hidden(model, log_rho, log_T, log_dt, X):
     return out
 
 
+def _procrustes_map(Zs, Zt):
+    """The map M (teacher width by student width) that takes the teacher's centered layer Zt to
+    the student's Zs, Zt M ~ Zs: a scaled rotation, whitened when FEAT_ALPHA > 0. Fitted in double
+    precision on the CPU (width-by-width matrices: about a millisecond; on the GPU about 90)."""
+    Zs64, Zt64 = Zs.double(), Zt.double()
+    C = (Zt64.T @ Zs64).cpu()                                  # teacher width by student width
+    if FEAT_ALPHA <= 0:
+        U, S, Vh = torch.linalg.svd(C, full_matrices=False)
+        sc = S.sum() / (Zt64 ** 2).sum().cpu().clamp_min(1e-30)
+        M = sc * (U @ Vh)
+    else:
+        et, Vt = torch.linalg.eigh((Zt64.T @ Zt64).cpu())
+        es, Vs = torch.linalg.eigh((Zs64.T @ Zs64).cpu())
+        et, es = et.clamp_min(0), es.clamp_min(0)
+        dt = (et + FEAT_GAMMA * et.mean()).clamp_min(1e-30) ** (-FEAT_ALPHA / 2)
+        ds = (es + FEAT_GAMMA * es.mean()).clamp_min(1e-30) ** (-FEAT_ALPHA / 2)
+        U, S, Vh = torch.linalg.svd((dt[:, None] * (Vt.T @ C @ Vs)) * ds[None, :], full_matrices=False)
+        M0 = Vt @ (dt[:, None] * (U @ Vh) / ds[None, :]) @ Vs.T
+        T = Zt64.cpu() @ M0
+        M = M0 * ((T * Zs64.cpu()).sum() / (T ** 2).sum().clamp_min(1e-30))
+    return M.float().to(Zs.device)
+
+
 def procrustes_loss(Zs, Zt, key=None):
-    """|Zs - s Zt R^T|^2 / |Zs|^2 on centered rows, at the rotation R (student width by teacher
-    width, orthonormal rows or columns) and scale s that minimize it, both held fixed in the
-    gradient (at the minimum that is exact). 0 when the student's layer is a rotated, scaled copy
-    of the teacher's; scale-invariant in the student, so shrinking its features gains nothing."""
+    """|Zs - Zt M|^2 / |Zs|^2 on centered rows, M the scaled rotation (whitened if FEAT_ALPHA > 0)
+    that best maps the teacher's layer onto the student's (_procrustes_map), held fixed in the
+    gradient (for the plain rotation, at its minimum, that is exact) and refitted every FEAT_EVERY
+    steps. 0 when the student's layer is a rotated, scaled copy of the teacher's; scale-invariant in
+    the student, so shrinking its features gains nothing."""
     Zs = Zs - Zs.mean(dim=0, keepdim=True)
     Zt = Zt - Zt.mean(dim=0, keepdim=True)
     if key is None or key not in _feat_fit or _feat_step[0] % FEAT_EVERY == 0:
         with torch.no_grad():
-            # the SVD of a width-by-width matrix: on the CPU, where it takes about a millisecond
-            # (on the GPU, in double precision, about 90)
-            U, S, Vh = torch.linalg.svd((Zs.T.double() @ Zt.double()).cpu(), full_matrices=False)
-            R = (U @ Vh).float().to(Zs.device)
-            sc = (S.sum() / (Zt.double() ** 2).sum().cpu().clamp_min(1e-30)).float().to(Zs.device)
+            M = _procrustes_map(Zs, Zt)
         if key is not None:
-            _feat_fit[key] = (R, sc)
+            _feat_fit[key] = M
     else:
-        R, sc = _feat_fit[key]
-    return ((Zs - sc * Zt @ R.T) ** 2).sum() / (Zs ** 2).sum().clamp_min(1e-30)
+        M = _feat_fit[key]
+    return ((Zs - Zt @ M) ** 2).sum() / (Zs ** 2).sum().clamp_min(1e-30)
 
 
 def feature_loss(model, teacher, inputs):
