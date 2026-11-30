@@ -39,6 +39,44 @@ const sphProblem = (id: string, tEnd: number, rMin: number, box: number, init: (
     bc2d: { lo: [REFLECT, REFLECT, PERIODIC], hi: [OUTFLOW, REFLECT, PERIODIC] },
   }) as Problem;
 
+/** An axisymmetric (R, z) problem, R from 0 to box, z across it: its init takes (R, z), velocities (v_R, v_z, v_phi). */
+const cylProblem = (id: string, tEnd: number, init: (R: number, z: number) => Prim, wallR = false): Problem =>
+  ({
+    ...srProblem(id, tEnd, (R, z) => init(R, z)),
+    geometry: 'cylindrical',
+    bcLo: [REFLECT, PERIODIC, PERIODIC], bcHi: [wallR ? REFLECT : OUTFLOW, PERIODIC, PERIODIC],
+  }) as Problem;
+
+/** Ring totals of a uniform (R, z) run: D, R S_phi and tau, each weighed by R (the ring's volume). */
+async function cylTotals(sim: Sim): Promise<number[]> {
+  const { u1, u2 } = await sim.readState();
+  const n = sim.cfg.n;
+  const t = [0, 0, 0];
+  for (let q = 0; q < u1.length / 4; q++) {
+    const R = ((q % n) + 0.5) / n;
+    t[0] += R * u1[4 * q];
+    t[1] += R * R * u1[4 * q + 3];
+    t[2] += R * u2[4 * q];
+  }
+  return t;
+}
+
+/** The radius of the density's peak, from cells (or leaves) at (R, z) binned in r = hypot(R, z). */
+function shellOf(R: ArrayLike<number>, z: ArrayLike<number>, rho: number[], bin: number, rMax: number): number {
+  const nb = Math.floor(rMax / bin);
+  const sum = new Float64Array(nb);
+  const cnt = new Float64Array(nb);
+  for (let q = 0; q < rho.length; q++) {
+    const b = Math.floor(Math.hypot(R[q], z[q]) / bin);
+    if (b < nb) {
+      sum[b] += rho[q];
+      cnt[b]++;
+    }
+  }
+  const prof = Array.from(sum, (v, b) => (cnt[b] ? v / cnt[b] : 0));
+  return (prof.indexOf(Math.max(...prof)) + 0.5) * bin;
+}
+
 /** A state of the setup: proper density, velocity (not u) and pressure. */
 const at = (rho: number, p: number, vx = 0, vy = 0, vz = 0): Prim => ({ rho, vx, vy, vz, p, s: 0 });
 
@@ -666,6 +704,38 @@ export const SR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'sr-jet-axisymmetric',
+    name: 'Special relativity: the axisymmetric jet (preset)',
+    criterion: 'The sr-jet-axisymmetric preset on 256^2 cells to t = 1: the head of the beam (the furthest cell on the axis holding the beam’s gas, the passive scalar above 1/2) advances at the speed of one-dimensional momentum balance, beta_j / (1 + 1 / sqrt(eta h_b W^2 / h_a)) for these densities (0.42), to 15%; the beam keeps W = 7 to 1% just past the nozzle; no cell above the speed limit',
+    async run(gpu) {
+      const pr = problemById('sr-jet-axisymmetric');
+      const n = 256;
+      return withSim(gpu, pr, n, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, tEnd: 1 }, async (sim) => {
+        const steps = await sim.runToEnd();
+        const { u1, u2 } = await sim.readState();
+        const q = await primsOf(sim);
+        const d = await sim.diagnostics();
+        const dx = 1 / n;
+        let head = -0.5;
+        for (let j = 0; j < n; j++) if (u2[4 * (j * n) + 2] / u1[4 * (j * n)] > 0.5) head = (j + 0.5) * dx - 0.5;
+        // The 1D estimate: h = 1 + Gamma / (Gamma - 1) p / rho in the beam and around it.
+        const G = 5 / 3;
+        const hb = 1 + (G / (G - 1)) * 0.0006 / 0.01;
+        const ha = 1 + (G / (G - 1)) * 0.0006;
+        const vj = 0.989743318611;
+        const W = 1 / Math.sqrt(1 - vj * vj);
+        const vh = vj / (1 + 1 / Math.sqrt((0.01 * hb * W * W) / ha));
+        const speed = (head + 0.48) / 1;
+        const jn = Math.floor((-0.48 + 0.5) / dx) + 3;
+        const Wb = Math.sqrt(1 + q[jn * n].u[1] ** 2);
+        return {
+          pass: Math.abs(speed / vh - 1) < 0.15 && Math.abs(Wb / W - 1) < 0.01 && d.maxMach <= 50.1,
+          metrics: { head_speed: speed, momentum_balance_speed: vh, beam_lorentz: Wb, max_lorentz: d.maxMach, steps },
+        };
+      });
+    },
+  },
+  {
     id: 'sr-jet-breakout',
     name: 'Special relativity: the jet breaking out of a star (preset)',
     criterion: 'The sr-jet-breakout preset on 256^2 (r, theta) cells to t = 2: the jet’s gas (the passive scalar above 1/2) has left the star (r > 1) along both poles, the two jets’ reaches agree to 10% (not cell by cell: the cocoon is turbulent, and the last-bit differences of theta and pi - theta grow into different eddies; sr-sph-blast checks the smooth case, the same shell on every ray), and no cell is faster than the speed limit (W <= 50.1)',
@@ -865,6 +935,97 @@ export const SR_TESTS: TestDef[] = [
       });
       pass &&= m.blocks_levels > 1;
       return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'sr-cyl-rest',
+    name: 'Special relativity: gas at rest in axisymmetric (R, z) coordinates',
+    criterion: 'Uniform gas at rest (rho 1, p 1) in (R, z), 128^2 cells, 200 steps: the largest |u| stays below 1e-6 (the source p / R balances the radial faces’ weighed pressures)',
+    async run(gpu) {
+      return withSim(gpu, cylProblem('sr-cyl-rest', 1e9, () => at(1, 1)), 128, { ...SR, ndim: 2 }, async (sim) => {
+        await stepN(sim, 200);
+        const q = await primsOf(sim);
+        const umax = Math.max(...q.map((c) => Math.hypot(...c.u)));
+        return { pass: umax < 1e-6, metrics: { max_u: umax } };
+      });
+    },
+  },
+  {
+    id: 'sr-cyl-blast',
+    name: 'Special relativity: a spherical blast in (R, z), on the grid and on blocks',
+    criterion: 'The blast of sr-sph-blast (p = 100 inside r = 0.1 in gas at rho 1, p 0.01, to t = 0.2) centered on the axis in (R, z), 512^2 over R in [0, 1] (z periodic; the shell stays clear of the boundaries), and on two levels at 512^2 finest: the shell (the peak of the density binned in r) within 2 cells of the 1D spherical run’s (512 cells in r from 0.005 to 0.505); the blocks’ shell within a cell of the grid’s; D conserved to 1e-5 on both; no cell above the speed limit',
+    async run(gpu) {
+      const blast = (r: number) => at(1, r < 0.1 ? 100 : 0.01);
+      const n = 512;
+      const dx = 1 / n;
+      const r1 = await withSim(gpu, sphProblem('sr-sph-blast', 0.2, 0.005, 0.5, (r) => blast(r)), 512, { ...SR, ndim: 1 }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        const rho = q.map((c) => c.rho);
+        return 0.005 + (rho.indexOf(Math.max(...rho)) + 0.5) * (0.5 / 512);
+      });
+      const pr = cylProblem('sr-cyl-blast', 0.2, (R, z) => blast(Math.hypot(R, z)));
+      const m: Record<string, number> = { shell_1d_spherical: r1 };
+      await withSim(gpu, pr, n, { ...SR, ndim: 2 }, async (sim) => {
+        const a = await cylTotals(sim);
+        await sim.runToEnd();
+        const b = await cylTotals(sim);
+        const q = await primsOf(sim);
+        const Rs = q.map((_, k) => ((k % n) + 0.5) * dx);
+        const zs = q.map((_, k) => (Math.floor(k / n) + 0.5) * dx - 0.5);
+        const d = await sim.diagnostics();
+        Object.assign(m, { shell_grid: shellOf(Rs, zs, q.map((c) => c.rho), dx, 0.45), grid_D_drift: Math.abs(b[0] / a[0] - 1), grid_max_lorentz: d.maxMach });
+      });
+      await withAmr(gpu, pr, n, { ...SR, ndim: 2, amrLevels: 2 }, async (sim) => {
+        const tot = (c: LeafCells) => { let t = 0; for (let q = 0; q < c.count; q++) t += c.u1[4 * q] * c.x[q] * c.dx[q] * c.dx[q]; return t; };
+        const c0 = await sim.readLeaves();
+        await sim.runToEnd();
+        const c1 = await sim.readLeaves();
+        const d = await sim.diagnostics();
+        Object.assign(m, { shell_blocks: shellOf(c1.x, c1.y, leafRho(c1), dx, 0.45), blocks_D_drift: Math.abs(tot(c1) / tot(c0) - 1), blocks_max_lorentz: d.maxMach, blocks_levels: new Set(Array.from(c1.dx)).size });
+      });
+      const pass = Math.abs(m.shell_grid - r1) < 2 * dx && Math.abs(m.shell_blocks - m.shell_grid) <= dx + 1e-9 && m.grid_D_drift < 1e-5 && m.blocks_D_drift < 1e-5 && Math.max(m.grid_max_lorentz, m.blocks_max_lorentz) <= 50.1 && m.blocks_levels > 1;
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'sr-cyl-swirl',
+    name: 'Special relativity: a swirl at v_phi up to 0.9 in (R, z), conserved',
+    criterion: 'Gas rotating at v_phi = 0.9 sin^2(pi R) (W up to 2.3), varying along z, between the axis and a wall at R = 1, z periodic, 128^2, 300 steps: D, the angular momentum R S_phi and tau summed over the rings each to 1e-5; no floored cells',
+    async run(gpu) {
+      const pr = cylProblem('sr-cyl-swirl', 1e9, (R, z) => at(1 + 0.3 * Math.cos(2 * Math.PI * z), 1, 0, 0, 0.9 * Math.sin(Math.PI * Math.min(R, 1)) ** 2), true);
+      return withSim(gpu, pr, 128, { ...SR, ndim: 2 }, async (sim) => {
+        const a = await cylTotals(sim);
+        await stepN(sim, 300);
+        const b = await cylTotals(sim);
+        const d = await sim.diagnostics();
+        const drift = a.map((x, k) => Math.abs(b[k] / x - 1));
+        return { pass: Math.max(...drift) < 1e-5 && d.floored === 0, metrics: { D: drift[0], angular_momentum: drift[1], tau: drift[2], floored: d.floored, max_lorentz: d.maxMach, t: d.t } };
+      });
+    },
+  },
+  {
+    id: 'sr-cyl-balance',
+    name: 'Special relativity: a rotating column in balance in (R, z)',
+    criterion: 'rho 1, p = 1 + 2 R^2, and u_phi = 2 R / sqrt(h) (so that dp/dR = S_phi v_phi / R; v_phi 0.57 at the wall, W 1.2), between the axis and a wall at R = 1, z periodic, 128^2, to t = 1: the largest |u_R| stays below 1e-3 and u_phi within 1e-3 of its start, inside R = 0.9 (without the S_phi v_phi term the gas falls toward the axis at u_phi^2 / R)',
+    async run(gpu) {
+      const G = G53;
+      const uphi = (R: number) => 2 * R / Math.sqrt(1 + (G / (G - 1)) * (1 + 2 * R * R));
+      const pr = cylProblem('sr-cyl-balance', 1, (R) => { const u = uphi(R); return at(1, 1 + 2 * R * R, 0, 0, u / Math.sqrt(1 + u * u)); }, true);
+      return withSim(gpu, pr, 128, { ...SR, ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        let ur = 0;
+        let dphi = 0;
+        q.forEach((c, k) => {
+          const R = ((k % 128) + 0.5) / 128;
+          if (R > 0.9) return;
+          ur = Math.max(ur, Math.abs(c.u[0]));
+          dphi = Math.max(dphi, Math.abs(c.u[2] - uphi(R)));
+        });
+        const d = await sim.diagnostics();
+        return { pass: ur < 1e-3 && dphi < 1e-3 && d.floored === 0, metrics: { max_u_R: ur, max_u_phi_change: dphi, t: d.t, floored: d.floored } };
+      });
     },
   },
 ];

@@ -128,7 +128,8 @@ fn main(
         // A spherical run: per axis over its own cell length (hydro/rates.wgsl).
         var geo = 0.0;
         if (cylindrical()) {
-          let t = cyl_dt_terms(w.w1.yzw, w.w2.y, blk_pos(inv.slot, inv.l).x / g_dx, g_dx);
+          var t = cyl_dt_terms(w.w1.yzw, w.w2.y, blk_pos(inv.slot, inv.l).x / g_dx, g_dx);
+          if (SR) { t = sr_cyl_dt_terms(abs(w.w1.x), w.w1.yzw, w.w2.x, blk_pos(inv.slot, inv.l).x / g_dx, g_dx); }
           rate += t.x;
           geo = t.y;
         }

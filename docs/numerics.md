@@ -4599,6 +4599,16 @@ every ghost interpolated from a coarser block or averaged from a finer one takes
 from the recovery, or from the closed form where the gas is too cold for it. Fluxes at
 refinement faces are matched as in §17. Per-block timesteps (§18) are off.
 
+**Curvilinear coordinates.** Spherical $`(r, \theta)`$ and axisymmetric $`(R, z)`$ runs weigh
+the faces as the Newtonian ones do (§§22, 23); what changes are the geometric sources, which take
+$`\mathbf{S}\mathbf{v}`$ in place of $`\rho\mathbf{v}\mathbf{v}`$ and the half step's own pressure
+in place of the faces' (a relativistic flux's pressure is not $`F_{S_n} - F_D v_n`$). In $`(R, z)`$
+the radial source is $`(p + S_\phi v_\phi)/R`$; the half step adds to the divergence the terms
+$`F_R/R`$ of $`D`$, $`\tau`$ and $`\mathbf{S}`$, less $`S_\phi v_\phi/R`$ for $`S_R`$ and with
+$`S_\phi`$'s counted twice (its conserved form is $`R S_\phi`$). The radial axis's fastest wave
+sets the step next to the axis, as $`|v_R| + c_s`$ does for Newtonian gas. Species ride on $`D`$,
+as the passive scalar does.
+
 **Validation** (`src/validation/sr.ts`, group *Special relativity*; exact solutions from
 `src/reference/riemann_exact_sr.ts`, [Martí & Müller 1994][MM1994], with tangential velocities
 [Pons et al. 2000][Pons2000]):
@@ -4617,6 +4627,11 @@ refinement faces are matched as in §17. Per-block timesteps (§18) are off.
 | blocks without refinement against the uniform grid | equal |
 | blast wave 2 on 3 levels | the uniform grid's results, on 84% of its cells |
 | a square at 0.8 crossing 2 levels, periodic | $`D`$, $`\mathbf{S}`$, $`\tau`$ to $`2\times10^{-7}`$ |
+| species carried at 0.9 in hot gas ($`h \approx 3.5`$) | L1 $`2.4\times10^{-4}`$; the passive scalar's to $`1.5\times10^{-6}`$ |
+| gas at rest in $`(R, z)`$, 200 steps | $`\lvert\mathbf{u}\rvert < 8.3\times10^{-7}`$ |
+| a column rotating in balance in $`(R, z)`$, $`W`$ to 1.2, $`t = 1`$ | $`u_R`$ $`1.2\times10^{-4}`$, $`u_\phi`$ to $`5\times10^{-5}`$ |
+| spherical blast in $`(R, z)`$ against 1D spherical | shell at 0.2783 (1D 0.2799), the same on 2 levels |
+| axisymmetric jet, $`W = 7`$ | head at 0.443, momentum balance 0.424 |
 
 Single precision limits the speed to $`W = 50`$, and a 2D blast keeps its mirror symmetries to
 the bit but its diagonal one only to $`3\times10^{-3}`$ (most likely fused multiply-adds that

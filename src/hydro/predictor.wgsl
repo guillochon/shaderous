@@ -86,6 +86,16 @@ fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q
       s0.S.z * (dg + v.x + ct * v.y),
     );
   }
+  // An axisymmetric (R, z) run, with (x, y, z) = (R, z, phi) and k = dt/2 over the cell's
+  // radius: the divergence's F_R / R for each density, and for the momenta also the curvature
+  // of S v: S_R loses S_phi v_phi, and S_phi (whose conserved form is R S_phi) gains its flux
+  // a second time.
+  if (g_cyl_r > 0.0) {
+    let k = 0.5 * g_dt / (g_cyl_r * g_dx);
+    Dh -= k * s0.D * v.x;
+    Th -= k * (s0.S.x - s0.D * v.x);
+    Sh -= k * vec3<f32>(s0.S.x * v.x - s0.S.z * v.z, s0.S.y * v.x, 2.0 * s0.S.z * v.x);
+  }
   var r = sr_recover(Dh, Sh, Th, s0.e);
   // Stage 3: cold fast gas away from shocks takes its half step's pressure from the entropy,
   // carried half a step along v with its differences across the cell's faces.

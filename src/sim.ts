@@ -1044,7 +1044,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (!relativistic(c)) return null;
   if (c.eos !== 'ideal') return 'for the ideal gas only, so far';
   if (!(c.eosParams.gamma > 1 && c.eosParams.gamma <= 2)) return 'gamma must be above 1 and at most 2 (the sound speed stays below light)';
-  if (c.problem.geometry === 'cylindrical' || c.problem.shear || cosmologyOf(c)) return 'in Cartesian or spherical coordinates only, without a shearing box or comoving coordinates';
+  if (c.problem.shear || cosmologyOf(c)) return 'not in a shearing box or comoving coordinates';
   if (isSelfGravity(c.gravity) || uniformField(c).some((v) => v !== 0) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? []).length > 0 || c.problem.galaxy) return 'not with gravity of any kind: Newtonian gravity with relativistic gas is not consistent';
   if (c.problem.mhd || radiationOn(c)) return 'not with a magnetic field or radiation';
   if (implicitPressure(c)) return 'with explicit pressure only';

@@ -620,6 +620,19 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   carried at 0.9 in gas at $`p = 1`$, L1 $`2.4\times10^{-4}`$ from the start and $`1.5\times10^{-6}`$
   from the passive scalar; the 2D blast with a ring of a third species, on the grid and on two
   levels: each species' mass to $`1.6\times10^{-7}`$, the fractions summing to 1 to $`2\times10^{-7}`$.
+- **Axisymmetric (R, z).** As 9.3 for $`(r, \theta)`$: the update's radial source is
+  $`(p + S_\phi v_\phi)/R`$ from the half step (`sr_cyl_src`), and the half step adds the
+  divergence's $`F_R/R`$ for $`D`$, $`\tau`$ and $`\mathbf{S}`$, with the curvature of
+  $`\mathbf{S}\mathbf{v}`$ ($`S_R`$ loses $`S_\phi v_\phi/R`$; $`S_\phi`$, conserved as
+  $`R S_\phi`$, takes its flux twice). The step: `sr_cyl_dt_terms`, `cyl_dt_terms` with the
+  radial axis's fastest wave and $`v_\phi = u_\phi/W`$. The face weights, the blocks' ring
+  weights and prolongation's centroid shift are the Newtonian ones. Tests: `sr-cyl-rest`
+  ($`|\mathbf{u}|`$ $`8.3\times10^{-7}`$ after 200 steps), `sr-cyl-blast` (the shell at 0.2783
+  against the 1D spherical 0.2799, the same on blocks; $`D`$ to $`4\times10^{-9}`$),
+  `sr-cyl-swirl` ($`R S_\phi`$ to $`8\times10^{-8}`$ at $`v_\phi`$ up to 0.9), `sr-cyl-balance` (a
+  column rotating in balance, $`p = 1 + 2R^2`$: $`u_R`$ $`1.2\times10^{-4}`$ at $`t = 1`$), and
+  `sr-jet-axisymmetric` (preset: the $`W = 7`$ beam as a round jet, its head at 0.443 against
+  0.424 from one-dimensional momentum balance).
 
 ## 10. Validation tests
 
@@ -668,7 +681,7 @@ held to the bit, 9).
 - Relativistic MHD.
 - Gravity. Newtonian gravity with relativistic gas is not consistent; it waits for a metric.
 - Equations of state other than the ideal gas (12, decision 2).
-- Axisymmetric and spherical grids. Jets are the obvious use; it is its own stage after 5,
+- (Axisymmetric and spherical grids: done, 9.3 and 9.4.) Was: jets are the obvious use; it is its own stage after 5,
   with the geometric sources in $`\rho h u_\phi^2`$.
 - Lorentz factors above about 100 (section 3).
 

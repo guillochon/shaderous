@@ -70,7 +70,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     // acceleration, less the field's that balances it in a column at rest, is one.
     acc = max(acc, length(pp_gradient(c) / (P.dx * w.w1.x) - g_load(c) * select(0.0, 1.0, P.ohm.y > 0.0)) * select(0.0, 1.0, P.ohm.y > 0.0));
     if (cylindrical()) {
-      let t = cyl_dt_terms(w.w1.yzw, w.w2.y, f32(c.x) + 0.5, g_dx);
+      var t = cyl_dt_terms(w.w1.yzw, w.w2.y, f32(c.x) + 0.5, g_dx);
+      if (SR) { t = sr_cyl_dt_terms(w.w1.x, w.w1.yzw, w.w2.x, f32(c.x) + 0.5, g_dx); }
       rate += t.x;
       acc += t.y;
     }

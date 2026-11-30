@@ -242,6 +242,23 @@ fn sr_prim_made(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
 // A spherical (r, theta) run's rate (plans/special-relativity.md, "Spherical runs"): along r and
 // along theta, each axis's fastest wave over that axis's own length (h: dx over it,
 // hydro/common.wgsl sph_rate_h); none along the azimuth.
+// An axisymmetric (R, z) run: hydro/common.wgsl cyl_dt_terms with the radial axis's fastest
+// wave in place of |v_R| + c_s, and the azimuthal speed v_phi = u_phi / W.
+fn sr_cyl_dt_terms(rho: f32, u: vec3<f32>, p: f32, rc: f32, dx: f32) -> vec2<f32> {
+  let wr = 1.0 + 0.5 / rc;
+  let a = sr_speeds(rho, u, p, vec3<f32>(1.0, 0.0, 0.0));
+  let vp = u.z / sqrt(1.0 + dot(u, u));
+  return vec2<f32>(max(abs(a.x), abs(a.y)) * (wr - 1.0), vp * vp / (rc * dx) * wr);
+}
+// The radial momentum's geometric source in (R, z): (p + S_phi v_phi) / R, R in cells (rc), from
+// the half step's primitives (rho, u, p). The half step's own pressure, not the faces' (the face
+// pressure of a relativistic flux is not mom - m v_n): where it is uniform the faces carry exactly
+// it, and their weighed difference p / R cancels this to rounding.
+fn sr_cyl_src(rho: f32, u: vec3<f32>, p: f32, rc: f32) -> f32 {
+  let st = sr_state(rho, u, p);
+  let vp = u.z / sqrt(1.0 + dot(u, u));
+  return (p + st.S.z * vp) / rc;
+}
 fn sr_rate_sph(rho: f32, u: vec3<f32>, p: f32, h: vec2<f32>) -> f32 {
   let ar = sr_speeds(rho, u, p, vec3<f32>(1.0, 0.0, 0.0));
   let at = sr_speeds(rho, u, p, vec3<f32>(0.0, 1.0, 0.0));

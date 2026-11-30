@@ -408,6 +408,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     let w = cyl_weights(gl.x);
     let ps = 0.5 * (face_pressure(fx.lo, 0) + face_pressure(fx.hi, 0));
     src_r = (ps + p0.a.x * p0.a.w * p0.a.w) / (f32(gl.x) + 0.5);
+    if (SR) { src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(gl.x) + 0.5); }
     fx.lo = cyl_face(fx.lo, w.x);
     fx.hi = cyl_face(fx.hi, w.y);
   }

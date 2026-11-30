@@ -580,7 +580,6 @@ export const OPTIONS: Option[] = [
       { fact: 'pressure.implicit', reason: 'With explicit pressure only' },
       { fact: 'magnetic', reason: 'Not with a magnetic field' },
       { fact: 'radiation', reason: 'Not with radiation' },
-      { fact: 'domain.geometry', is: 'cylindrical', reason: 'In Cartesian or spherical (r, theta) coordinates, so far' },
       { fact: 'gravity.self', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },
       { fact: 'gravity.uniform', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },
       { fact: 'parts.body', reason: 'Not with stars or point masses (gravity)' },

@@ -31,7 +31,8 @@ What changed in each release of Shaderous. A release's section here is the body 
   with a cold variant at W = 10 whose pressure comes from its entropy, and one on the adaptive
   mesh at 2048 cells across; and a jet breaking out of a star, in 2D spherical (r, theta)
   coordinates, on the uniform grid and on the adaptive mesh (special relativity now runs in
-  spherical coordinates).
+  spherical coordinates); and the W = 7 jet as a round jet in axisymmetric (R, z) coordinates
+  (special relativity now runs in (R, z) too, on the uniform grid and on blocks).
 
 - **A reference state** (Solver: Reference state; `physics.reference`, link key `ref`): the gas
   is stored as its difference from a state at rest in hydrostatic balance, built from the
