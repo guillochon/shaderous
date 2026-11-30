@@ -986,6 +986,12 @@ UNROLL_NS = [int(v) for v in os.environ.get("BURN_UNROLL_NS", "2,4,8,16,32").spl
 # layer to the teacher's at the same relative depth).
 FEAT = float(os.environ.get("BURN_FEAT", "0"))
 FEAT_LAYERS = os.environ.get("BURN_FEAT_LAYERS", "last")
+# The rotation and scale are refitted every BURN_FEAT_EVERY steps and held in between: fitted on
+# every step (an SVD in double precision per matched layer), matching all four layers ran at a
+# fifth of the speed of plain training (round x2, 2026-11-30).
+FEAT_EVERY = int(os.environ.get("BURN_FEAT_EVERY", "25"))
+_feat_fit = {}
+_feat_step = [0]
 
 
 def hidden(model, log_rho, log_T, log_dt, X):
@@ -1000,17 +1006,24 @@ def hidden(model, log_rho, log_T, log_dt, X):
     return out
 
 
-def procrustes_loss(Zs, Zt):
+def procrustes_loss(Zs, Zt, key=None):
     """|Zs - s Zt R^T|^2 / |Zs|^2 on centered rows, at the rotation R (student width by teacher
     width, orthonormal rows or columns) and scale s that minimize it, both held fixed in the
     gradient (at the minimum that is exact). 0 when the student's layer is a rotated, scaled copy
     of the teacher's; scale-invariant in the student, so shrinking its features gains nothing."""
     Zs = Zs - Zs.mean(dim=0, keepdim=True)
     Zt = Zt - Zt.mean(dim=0, keepdim=True)
-    with torch.no_grad():
-        U, S, Vh = torch.linalg.svd(Zs.T.double() @ Zt.double(), full_matrices=False)
-        R = (U @ Vh).float()
-        sc = (S.sum() / (Zt.double() ** 2).sum().clamp_min(1e-30)).float()
+    if key is None or key not in _feat_fit or _feat_step[0] % FEAT_EVERY == 0:
+        with torch.no_grad():
+            # the SVD of a width-by-width matrix: on the CPU, where it takes about a millisecond
+            # (on the GPU, in double precision, about 90)
+            U, S, Vh = torch.linalg.svd((Zs.T.double() @ Zt.double()).cpu(), full_matrices=False)
+            R = (U @ Vh).float().to(Zs.device)
+            sc = (S.sum() / (Zt.double() ** 2).sum().cpu().clamp_min(1e-30)).float().to(Zs.device)
+        if key is not None:
+            _feat_fit[key] = (R, sc)
+    else:
+        R, sc = _feat_fit[key]
     return ((Zs - sc * Zt @ R.T) ** 2).sum() / (Zs ** 2).sum().clamp_min(1e-30)
 
 
@@ -1022,7 +1035,9 @@ def feature_loss(model, teacher, inputs):
         pairs = [(hs[k], ht[min(len(ht) - 1, round((k + 1) * len(ht) / len(hs)) - 1)]) for k in range(len(hs))]
     else:
         pairs = [(hs[-1], ht[-1])]
-    return sum(procrustes_loss(a, b) for a, b in pairs) / len(pairs)
+    loss = sum(procrustes_loss(a, b, k) for k, (a, b) in enumerate(pairs)) / len(pairs)
+    _feat_step[0] += 1
+    return loss
 
 
 @torch.no_grad()
