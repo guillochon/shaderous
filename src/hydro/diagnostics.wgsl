@@ -57,9 +57,18 @@ fn red_cell(c: vec3<i32>) -> Red {
   var mom = u1.yzw;
   if (spherical()) {
     let g = sph_cell(c.x, c.y);
-    let ct = cos((f32(c.y) + 0.5) * P.sph.z);
+    let ct = cos(P.sph.w + (f32(c.y) + 0.5) * P.sph.z);
     x = g.r * P.dx * vec3<f32>(g.st, ct, 0.0);
     mom = vec3<f32>(u1.y * g.st + u1.z * ct, u1.y * ct - u1.z * g.st, u1.w);
+    // 3D (plans/spherical-3d.md): Cartesian, phi from -pi/2; the (r, theta, phi) basis turned.
+    if (P.dims.z > 1u) {
+      let ph = -1.5707963 + (f32(c.z) + 0.5) * 3.14159265 / f32(P.dims.z);
+      let cp = cos(ph);
+      let sp = sin(ph);
+      x = g.r * P.dx * vec3<f32>(g.st * cp, g.st * sp, ct);
+      let mR = u1.y * g.st + u1.z * ct;
+      mom = vec3<f32>(mR * cp - u1.w * sp, mR * sp + u1.w * cp, u1.y * ct - u1.z * g.st);
+    }
   }
   egrav -= rho * dot(P.gext.xyz, x) * dv;
   // A rotating frame's centrifugal potential: the total energy is then the Jacobi integral,

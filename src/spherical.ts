@@ -1,10 +1,12 @@
 /**
  * Spherical (r, theta) runs (Problem.geometry 'spherical', docs/numerics.md section 22): the
  * grid's geometry on the CPU, as hydro/common.wgsl (sph_cell, sph_volume) has it on the GPU.
- * Code x is r from rMin to rMin + box, uniform or logarithmic; y is theta from 0 to pi.
+ * Code x is r from rMin to rMin + box, uniform or logarithmic; y is theta from 0 to pi. In 3D
+ * (plans/spherical-3d.md) y is theta from the cut theta_c to pi - theta_c, and z is phi from
+ * -pi/2 to pi/2.
  */
 export interface SphereShape {
-  problem: { box: number; geometry?: string; sphere?: { rMin: number; log?: boolean } };
+  problem: { box: number; geometry?: string; sphere?: { rMin: number; log?: boolean; thetaCut?: number } };
   n: number;
   ndim: number;
 }
@@ -18,6 +20,9 @@ export interface SphGrid {
   /** the step in ln r, or 0 for uniform spacing */
   dlog: number;
   dtheta: number;
+  /** 3D: the cut theta_c (the half-angle of the cones about the poles left out), and the step in phi; 0 in 2D */
+  thetaCut: number;
+  dphi: number;
   /** radius of face i (0 to n) */
   rFace(i: number): number;
   /** radius of cell i's center (the geometric mean of its faces' on a logarithmic grid) */
@@ -25,13 +30,15 @@ export interface SphGrid {
   /** theta of cell j's center, and of face j */
   theta(j: number): number;
   thetaFace(j: number): number;
-  /** the volume of cell (i, j), the azimuth's 2 pi included */
+  /** phi of cell k's center (3D) */
+  phi(k: number): number;
+  /** the volume of cell (i, j), the azimuth's 2 pi included (in 3D, its step in phi) */
   volume(i: number, j: number): number;
   /** the volume of the shell of cells i */
   shell(i: number): number;
 }
 
-export const spherical = (c: SphereShape): boolean => c.problem.geometry === 'spherical' && c.ndim < 3;
+export const spherical = (c: SphereShape): boolean => c.problem.geometry === 'spherical';
 
 export function sphGrid(c: SphereShape): SphGrid {
   const n = c.n;
@@ -40,20 +47,25 @@ export function sphGrid(c: SphereShape): SphGrid {
   const log = !!c.problem.sphere?.log;
   const dlog = log ? Math.log(rMax / rMin) / n : 0;
   const dr = c.problem.box / n;
-  // (A 1D run's one theta cell spans the sphere: plans/one-dimensional.md.)
-  const dtheta = c.ndim === 1 ? Math.PI : Math.PI / n;
+  // (A 1D run's one theta cell spans the sphere: plans/one-dimensional.md. A 3D one leaves out
+  // cones of half-angle theta_c about the poles, and covers phi from -pi/2 to pi/2.)
+  const thetaCut = c.ndim === 3 ? (c.problem.sphere?.thetaCut ?? 0) : 0;
+  const dtheta = c.ndim === 1 ? Math.PI : (Math.PI - 2 * thetaCut) / n;
+  const dphi = c.ndim === 3 ? Math.PI / n : 0;
   const rFace = (i: number) => (log ? rMin * Math.exp(i * dlog) : rMin + i * dr);
   const r = (i: number) => (log ? rMin * Math.exp((i + 0.5) * dlog) : rMin + (i + 0.5) * dr);
-  const thetaFace = (j: number) => j * dtheta;
-  const theta = (j: number) => (j + 0.5) * dtheta;
+  const thetaFace = (j: number) => thetaCut + j * dtheta;
+  const theta = (j: number) => thetaCut + (j + 0.5) * dtheta;
+  const phi = (k: number) => -0.5 * Math.PI + (k + 0.5) * dphi;
   // (r_+^3 - r_-^3) / 3 and cos(theta_-) - cos(theta_+), in closed forms.
   const v3 = (i: number) => {
     const rc = r(i);
     return log ? (2 / 3) * rc ** 3 * Math.sinh(1.5 * dlog) : rc * rc * dr + dr ** 3 / 12;
   };
-  const volume = (i: number, j: number) => 2 * Math.PI * v3(i) * 2 * Math.sin(theta(j)) * Math.sin(dtheta / 2);
-  const shell = (i: number) => 4 * Math.PI * v3(i);
-  return { n, dx: dr, rMin, rMax, dlog, dtheta, rFace, r, theta, thetaFace, volume, shell };
+  const volume = (i: number, j: number) => (dphi > 0 ? dphi : 2 * Math.PI) * v3(i) * 2 * Math.sin(theta(j)) * Math.sin(dtheta / 2);
+  // (In 3D, the shell's cells as the grid has them: its cones and the other half in phi left out.)
+  const shell = (i: number) => (dphi > 0 ? Math.PI * 2 * Math.cos(thetaCut) : 4 * Math.PI) * v3(i);
+  return { n, dx: dr, rMin, rMax, dlog, dtheta, thetaCut, dphi, rFace, r, theta, thetaFace, phi, volume, shell };
 }
 
 /** Params.sph and Params.sph2 (hydro/common.wgsl): zero unless the run is spherical. */
@@ -63,7 +75,8 @@ export function sphParams(c: SphereShape): number[] {
   const D = g.dlog;
   const consts = D > 0 ? [Math.exp(D / 2), 3 / (2 * Math.sinh(1.5 * D)), Math.sinh(D), 2 * Math.sinh(D / 2)] : [0, 0, 0, 0];
   // r_min / dx: the uniform grid's r_c / dx is this + i + 1/2, the logarithmic one's this e^((i + 1/2) D).
-  return [g.rMin / g.dx, D, g.dtheta, 1, ...consts];
+  // (w: the cut theta_c, 0 in 2D.)
+  return [g.rMin / g.dx, D, g.dtheta, g.thetaCut, ...consts];
 }
 
 /*
@@ -169,5 +182,7 @@ export function sphSetup<T>(c: SphereShape, fn: (x: number, y: number, z: number
   const box = c.problem.box;
   const span = Math.log(g.rMax / g.rMin);
   const r = (x: number) => (g.dlog > 0 ? g.rMin * Math.exp(((x - g.rMin) / box) * span) : x);
+  // (In 3D, theta from the cut, and code z, from -box/2 to box/2, is phi from -pi/2 to pi/2.)
+  if (c.ndim === 3) return (x, y, z) => fn(r(x), g.thetaCut + ((Math.PI - 2 * g.thetaCut) * y) / box, (Math.PI * z) / box);
   return (x, y, z) => fn(r(x), (Math.PI * y) / box, z);
 }

@@ -259,8 +259,14 @@ fn sr_cyl_src(rho: f32, u: vec3<f32>, p: f32, rc: f32) -> f32 {
   let vp = u.z / sqrt(1.0 + dot(u, u));
   return (p + st.S.z * vp) / rc;
 }
-fn sr_rate_sph(rho: f32, u: vec3<f32>, p: f32, h: vec2<f32>) -> f32 {
+fn sr_rate_sph(rho: f32, u: vec3<f32>, p: f32, h: vec2<f32>, hp: f32) -> f32 {
   let ar = sr_speeds(rho, u, p, vec3<f32>(1.0, 0.0, 0.0));
   let at = sr_speeds(rho, u, p, vec3<f32>(0.0, 1.0, 0.0));
-  return max(abs(ar.x), abs(ar.y)) * h.x + max(abs(at.x), abs(at.y)) * h.y;
+  var rate = max(abs(ar.x), abs(ar.y)) * h.x + max(abs(at.x), abs(at.y)) * h.y;
+  // (3D: and along phi, over the phi length hp; plans/spherical-3d.md.)
+  if (hp > 0.0) {
+    let ap = sr_speeds(rho, u, p, vec3<f32>(0.0, 0.0, 1.0));
+    rate += max(abs(ap.x), abs(ap.y)) * hp;
+  }
+  return rate;
 }

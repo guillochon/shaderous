@@ -816,9 +816,11 @@ export function withSymmetry(cfg: SimConfig, want: readonly boolean[] | undefine
   const allowed = fieldOk ? (cfg.problem.symmetry?.axes ?? [false, false, false]) : [false, false, false];
   const sym = [0, 1, 2].map((a) => !!want?.[a] && allowed[a] && a < cfg.ndim) as [boolean, boolean, boolean];
   // (An axisymmetric run's lower x face is its axis, which reflects as such a plane does.)
-  const bcLo = cfg.bcLo.map((b, a) => (sym[a] || (a === 0 && cylindrical(cfg)) || (a === 1 && spherical(cfg)) ? REFLECT : b)) as Bc3;
+  // (A 3D spherical run's phi faces bound the half of space x > 0: plans/spherical-3d.md.)
+  const sph3 = spherical(cfg) && cfg.ndim === 3;
+  const bcLo = cfg.bcLo.map((b, a) => (sym[a] || (a === 0 && cylindrical(cfg)) || (a === 1 && spherical(cfg)) || (a === 2 && sph3) ? REFLECT : b)) as Bc3;
   // (A spherical run's theta faces are both its axis: they reflect, v_phi odd across them.)
-  const bcHi = cfg.bcHi.map((b, a) => (a === 1 && spherical(cfg) ? REFLECT : b)) as Bc3;
+  const bcHi = cfg.bcHi.map((b, a) => ((a === 1 && spherical(cfg)) || (a === 2 && sph3) ? REFLECT : b)) as Bc3;
   return { ...cfg, symmetry: sym, bcLo, bcHi };
 }
 
@@ -1199,9 +1201,17 @@ export { spherical } from './spherical';
  */
 export function sphericalUnsupported(c: SimConfig): string | null {
   if (c.problem.geometry !== 'spherical') return null;
-  if (c.ndim === 3) return 'a spherical run is two-dimensional, in (r, theta), or one-dimensional, in r';
   const s = c.problem.sphere;
   if (!s || !(s.rMin > 0)) return 'a spherical run needs an inner radius above zero';
+  // 3D (plans/spherical-3d.md): phi from -pi/2 to pi/2 between reflecting faces, the poles cut
+  // out; hydrodynamics, special relativity, species and cooling.
+  if (c.ndim === 3) {
+    const cut = s.thetaCut ?? 0;
+    if (!(cut > 0 && cut < 0.5)) return 'a 3D spherical run leaves out cones about the poles: their half-angle must be above 0 and below about 28 degrees';
+    if (isSelfGravity(c.gravity) || uniformField(c).some((g) => g !== 0) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? []).length > 0) return 'gravity is not available in 3D spherical runs yet';
+    if (radiationOn(c)) return 'radiation is not available in 3D spherical runs yet';
+    if (c.amrLevels > 0) return 'a 3D spherical run is on the uniform grid only, so far';
+  }
   if (c.problem.mhd) return 'magnetic fields are not available in spherical runs yet';
   if (c.viscosity > 0 || c.conductivity > 0) return 'viscosity and conduction are not available in spherical runs yet';
   for (const m of c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? [])
@@ -2998,7 +3008,8 @@ export class Sim implements Simulation {
     // The equations of state of the cells' compositions, one for each (eosForMoments).
     let eosOf: ((k: readonly number[]) => Eos) | undefined;
     for (let k = 0; k < nz; k++) {
-      const z = nz === 1 ? 0 : (k + 0.5) * this.dx + lo[2];
+      // (A 3D spherical run's third coordinate is phi.)
+      const z = nz === 1 ? 0 : sph ? sph.phi(k) : (k + 0.5) * this.dx + lo[2];
       for (let j = 0; j < ny; j++) {
         // (A spherical run's init takes (r, theta).)
         // (A 1D run's line is y = z = 0, as a 2D run's plane is z = 0.)

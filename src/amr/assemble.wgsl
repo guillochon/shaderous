@@ -137,10 +137,12 @@ fn main(
           let sg = blk_sph(inv.slot, inv.l);
           let h = sph_rate_h(sg);
           rate = (abs(w.w1.y) + w.w2.y) * h.x + (abs(w.w1.z) + w.w2.y) * h.y;
+          // (3D: and along phi; plans/spherical-3d.md.)
+          if (sg.wp > 0.0) { rate += (abs(w.w1.w) + w.w2.y) * sg.wp; }
           // (Special relativity: hydro/rates.wgsl's, each axis's fastest wave over its own length.)
           var va = w.w1.yzw;
           if (SR) {
-            rate = sr_rate_sph(abs(w.w1.x), w.w1.yzw, w.w2.x, h);
+            rate = sr_rate_sph(abs(w.w1.x), w.w1.yzw, w.w2.x, h, sg.wp);
             va = w.w1.yzw / sqrt(1.0 + dot(w.w1.yzw, w.w1.yzw));
           }
           geo = sph_accel(sg, va, g_dx);

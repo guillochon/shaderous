@@ -60,8 +60,9 @@ struct Params {
   shear: vec4<f32>,      // shearing box (Problem.shear): (Omega, q, 1 if stratified, 1); all zero
                          //   otherwise
   sph: vec4<f32>,        // a spherical (r, theta) run (Problem.geometry): (r_min / dx, the step in
-                         //   ln r on a logarithmic grid or 0 on a uniform one, the step in theta, 1);
-                         //   all zero otherwise
+                         //   ln r on a logarithmic grid or 0 on a uniform one, the step in theta,
+                         //   the cut theta_c: 0 in 2D, in 3D the half-angle of the cones about the
+                         //   poles that are not in the grid, plans/spherical-3d.md); all zero otherwise
   sph2: vec4<f32>,       // its logarithmic grid's constants, in double precision on the CPU:
                          //   (e^(D/2), 3 / (2 sinh(3D/2)), sinh D, 2 sinh(D/2)), D the step in ln r
   rad: vec4<f32>,        // radiation (radiation/radiation.ts): (c, reduced speed chat, radiation
@@ -217,6 +218,8 @@ fn spherical() -> bool {
 struct SphCell {
   wr: vec2<f32>,  // the radial faces' weights, area * dx / volume, lower and upper
   wt: vec2<f32>,  // the polar faces' weights (exactly 0 on a pole)
+  wp: f32,        // 3D: the azimuthal faces' weight, the same for both (0 in 2D)
+  hp: f32,        // 3D: dx over the cell's length along phi, its volume over that face's area (1 in 2D)
   lr: vec2<f32>,  // lever arms of the radial faces over the cell's: r_-/r_c, r_+/r_c
   lt: vec2<f32>,  // and of the polar faces about the axis: sin(theta_-)/sin(theta_c), ...
   h: vec2<f32>,   // dx over the cell's length along r and along theta
@@ -226,30 +229,38 @@ struct SphCell {
   st: f32,        // sin(theta_c)
 }
 // The grid a spherical cell's geometry is taken on: (r_min / dx, the step in ln r or 0, the step
-// in theta) of its level, its cells along theta, and its logarithmic constants (P.sph2's). The
-// uniform grid's is Params' own (sph_grid); a block's level is sph_level's.
-struct SphGrid { r0: f32, d: f32, dt: f32, nt: i32, k: vec4<f32> }
+// in theta) of its level, its cells along theta, its logarithmic constants (P.sph2's), and in 3D
+// the cut theta_c and the step in phi (plans/spherical-3d.md: phi over [-pi/2, pi/2], so pi over
+// the cells along it; 0 in 2D). The uniform grid's is Params' own (sph_grid); a block's level is
+// sph_level's.
+struct SphGrid { r0: f32, d: f32, dt: f32, nt: i32, k: vec4<f32>, t0: f32, dp: f32 }
+// The step in phi of a grid of n cells along it: 0 in 2D (a body of revolution).
+fn sph_dphi(n: i32) -> f32 {
+  // (The run's axes, P.geom.y: on blocks P.dims is the atlas, not the cells.)
+  return select(0.0, 3.14159265 / f32(n), P.geom.y > 2.5);
+}
 fn sph_grid() -> SphGrid {
-  return SphGrid(P.sph.x, P.sph.y, P.sph.z, i32(P.dims.y), P.sph2);
+  return SphGrid(P.sph.x, P.sph.y, P.sph.z, i32(P.dims.y), P.sph2, P.sph.w, sph_dphi(i32(P.dims.z)));
 }
 // The grid `c` levels coarser than P.sph's (the finest of a block grid, P.n cells per side):
 // r_min / dx halved, the steps doubled per level. The logarithmic constants come from
 // s = sinh(D/2) by doubling, s' = 2 s sqrt(1 + s^2), which cancels nothing: e^(D/2) = c + s,
 // sinh D = 2 s c, sinh(3D/2) = s (3 + 4 s^2), with c = sqrt(1 + s^2). At c = 0, Params' own.
 fn sph_level(c: i32) -> SphGrid {
-  if (c <= 0) { return SphGrid(P.sph.x, P.sph.y, P.sph.z, select(i32(P.n), 1, P.dims.y == 1u), P.sph2); }
+  if (c <= 0) { return SphGrid(P.sph.x, P.sph.y, P.sph.z, select(i32(P.n), 1, P.dims.y == 1u), P.sph2, P.sph.w, sph_dphi(i32(P.n))); }
   let f = f32(1 << u32(c));
   var s = 0.5 * P.sph2.w;
   for (var m = 0; m < c; m++) { s = 2.0 * s * sqrt(1.0 + s * s); }
   let ch = sqrt(1.0 + s * s);
   let k = vec4<f32>(ch + s, 1.5 / max(s * (3.0 + 4.0 * s * s), 1.0e-30), 2.0 * s * ch, 2.0 * s);
   // (A 1D run's one theta cell spans the sphere on every level: plans/one-dimensional.md.)
-  if (P.dims.y == 1u) { return SphGrid(P.sph.x / f, P.sph.y * f, P.sph.z, 1, k); }
-  return SphGrid(P.sph.x / f, P.sph.y * f, P.sph.z * f, i32(P.n) >> u32(c), k);
+  if (P.dims.y == 1u) { return SphGrid(P.sph.x / f, P.sph.y * f, P.sph.z, 1, k, 0.0, 0.0); }
+  return SphGrid(P.sph.x / f, P.sph.y * f, P.sph.z * f, i32(P.n) >> u32(c), k, P.sph.w, sph_dphi(i32(P.n)) * f);
 }
-// sin(theta) of the polar face j (0 to n), formed from the nearer pole so that both are exactly 0.
+// sin(theta) of the polar face j (0 to n), formed from the nearer pole so that both are exactly 0
+// (in 3D, from the nearer cut, theta_c from its pole).
 fn sph_sin_face_g(j: i32, q: SphGrid) -> f32 {
-  return sin(f32(min(j, q.nt - j)) * q.dt);
+  return sin(q.t0 + f32(min(j, q.nt - j)) * q.dt);
 }
 fn sph_sin_face(j: i32) -> f32 {
   return sph_sin_face_g(j, sph_grid());
@@ -280,14 +291,22 @@ fn sph_cell_g(i: i32, j: i32, q: SphGrid) -> SphCell {
     g.h.x = 1.0 / (rc * q.k.w);
   }
   let jm = min(j, q.nt - 1 - j);
-  let tc = (f32(j) + 0.5) * q.dt;
-  g.st = sin((f32(jm) + 0.5) * q.dt);
+  let tc = q.t0 + (f32(j) + 0.5) * q.dt;
+  g.st = sin(q.t0 + (f32(jm) + 0.5) * q.dt);
   g.cot = cos(tc) / g.st;
   let s = vec2<f32>(sph_sin_face_g(j, q), sph_sin_face_g(j + 1, q));
   g.lt = s / g.st;
   // dcos(theta) = 2 sin(theta_c) sin(dtheta / 2).
   g.wt = g.ir * s / (2.0 * g.st * sin(0.5 * q.dt));
   g.h.y = g.ir / q.dt;
+  // 3D: a phi face's area over the volume, (dx <1/r>) dtheta / (dcos dphi); and the cell's
+  // length along phi taken as that, its volume over the face's area (plans/spherical-3d.md 2).
+  g.wp = 0.0;
+  g.hp = 1.0;
+  if (q.dp > 0.0) {
+    g.wp = g.ir * q.dt / (2.0 * g.st * sin(0.5 * q.dt) * q.dp);
+    g.hp = g.wp;
+  }
   return g;
 }
 fn sph_cell(i: i32, j: i32) -> SphCell {
@@ -323,11 +342,11 @@ fn sph_v3(i: i32, q: SphGrid) -> f32 {
 }
 fn sph_dcos(j: i32, q: SphGrid) -> f32 {
   let jm = min(j, q.nt - 1 - j);
-  return 2.0 * sin((f32(jm) + 0.5) * q.dt) * sin(0.5 * q.dt);
+  return 2.0 * sin(q.t0 + (f32(jm) + 0.5) * q.dt) * sin(0.5 * q.dt);
 }
-// The volume of cell (i, j) of cell size dx, the azimuth's 2 pi included.
+// The volume of cell (i, j) of cell size dx: the azimuth's 2 pi included in 2D, its step in 3D.
 fn sph_volume_g(i: i32, j: i32, q: SphGrid, dx: f32) -> f32 {
-  return 6.2831853 * sph_v3(i, q) * sph_dcos(j, q) * dx * dx * dx;
+  return select(6.2831853, q.dp, q.dp > 0.0) * sph_v3(i, q) * sph_dcos(j, q) * dx * dx * dx;
 }
 fn sph_volume(i: i32, j: i32) -> f32 {
   return sph_volume_g(i, j, sph_grid(), P.dx);
@@ -488,8 +507,9 @@ fn bc_map(c0: vec3<i32>) -> Mapped {
       m.flip *= bc_vsign(k, a);
       // Across the axis of an axisymmetric run the swirl v_phi changes sign too, and so does
       // the azimuthal field B_phi.
-      // (Both poles of a spherical run are such axes.)
-      if ((!up && P.sym[a] == 2u) || (a == 1 && spherical())) {
+      // (Both poles of a spherical run are such axes; in 3D its polar faces are walls at the
+      // cuts, not axes, and v_phi does not change sign there: plans/spherical-3d.md.)
+      if ((!up && P.sym[a] == 2u) || (a == 1 && spherical() && P.sph.w == 0.0)) {
         m.flip.z = -m.flip.z;
         m.bflip.z = -m.bflip.z;
       }

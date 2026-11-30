@@ -154,6 +154,13 @@
      "title": "Logarithmic in r",
      "description": "A spherical (r, theta) run: cells spaced evenly in ln r, so that they stay about as long as they are wide, rather than evenly in r"
     },
+    "thetaCut": {
+     "type": "number",
+     "title": "Polar cut (degrees)",
+     "description": "A 3D spherical run (r, theta, phi): the half-angle of the cones about the poles (the z axis) left out of the grid, their surfaces reflecting walls. The grid covers the half of space x > 0 (phi from -90 to 90 degrees, the plane x = 0 a plane of symmetry), best resolved about the equator, where a jet along x goes. Wider cuts allow longer steps: the cells next to them are sin(cut) as wide in phi as at the equator",
+     "minimum": 1,
+     "maximum": 28
+    },
     "bc": {
      "type": "object",
      "properties": {

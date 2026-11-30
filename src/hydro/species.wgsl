@@ -30,9 +30,10 @@ fn axis_inflow(c: vec3<i32>, axis: i32, cells: array<array<vec4<f32>, NG>, 5>, a
   let e = unit(axis);
   var fw = vec2<f32>(1.0);
   if (cylindrical() && axis == 0) { fw = cyl_weights(c.x); }
-  if (spherical() && axis < 2) {
+  if (spherical()) {
     let g = sph_cell(c.x, c.y);
-    fw = select(g.wt, g.wr, axis == 0);
+    // (3D: the phi faces' weight, plans/spherical-3d.md.)
+    if (axis < 2) { fw = select(g.wt, g.wr, axis == 0); } else if (g.wp > 0.0) { fw = vec2<f32>(g.wp); }
   }
   for (var side = 0; side < 2; side++) {
     // Face between cells k = side - 1 and k = side (index side + 1 and side + 2).

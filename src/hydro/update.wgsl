@@ -320,6 +320,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     fx.hi = sph_face(fx.hi, g.wr.y, vec3<f32>(1.0, g.lr.y, g.lr.y));
     fy.lo = sph_face(fy.lo, g.wt.x, vec3<f32>(1.0, 1.0, g.lt.x));
     fy.hi = sph_face(fy.hi, g.wt.y, vec3<f32>(1.0, 1.0, g.lt.y));
+    // 3D: the phi faces, the same weight on both, and no lever arm (r sin(theta) is the same
+    // across them): plans/spherical-3d.md 2.
+    if (g.wp > 0.0) {
+      fz.lo = sph_face(fz.lo, g.wp, vec3<f32>(1.0));
+      fz.hi = sph_face(fz.hi, g.wp, vec3<f32>(1.0));
+    }
   }
   if (DEBUG_FLUX) {
     textureStore(O1, c, vec4<f32>(fx.lo.m, fx.hi.m, fy.lo.m, fy.hi.m));

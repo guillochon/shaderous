@@ -13,6 +13,7 @@ import { COSMO_TESTS } from './cosmo';
 import { SHEAR_TESTS } from './shear';
 import { CYL_TESTS } from './cyl';
 import { SPH_TESTS } from './sph';
+import { SPH3D_TESTS } from './sph3d';
 import { EXACT_TESTS } from './exact';
 import { SR_TESTS } from './sr';
 
@@ -371,6 +372,7 @@ export const FRAME_TESTS: TestDef[] = [
   ...SHEAR_TESTS,
   ...CYL_TESTS,
   ...SPH_TESTS,
+  ...SPH3D_TESTS,
   ...EXACT_TESTS,
   ...SR_TESTS,
 ];

@@ -646,7 +646,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     supports1d: d.supports1d,
     symmetry: d.symmetric ? { axes: mirrorAxes(d.symmetric), mhd: d.symmetricField ?? false } : undefined,
     geometry: d.geometry === 'cylindrical' || d.geometry === 'spherical' ? d.geometry : undefined,
-    sphere: d.geometry === 'spherical' ? { rMin: d.rMin ?? 0.01, log: d.logR ?? false } : undefined,
+    sphere: d.geometry === 'spherical' ? { rMin: d.rMin ?? 0.01, log: d.logR ?? false, thetaCut: ((d.thetaCut ?? 10) * Math.PI) / 180 } : undefined,
     bc2d: d.bc2d,
     wallVelocity: d.wallVelocity ? { ...d.wallVelocity } : undefined,
     fluff: fl ? { rho: fl.rho ?? 0, u: fl.u ?? 0, v: fl.v ?? 0, ...(fl.va !== undefined ? { va: fl.va } : {}) } : undefined,
@@ -752,6 +752,19 @@ export function compileSetup(input: SetupSpec): Compiled {
     init: (n, eos, ndim, params, levels) => {
       const f = initOf(at(params), n, eos, ndim, levels);
       if (d.geometry !== 'spherical') return f;
+      // A 3D spherical run's cells are at (r, theta, phi) (plans/spherical-3d.md): the setup's
+      // Cartesian (x, y, z), its velocities turned to (v_r, v_theta, v_phi).
+      if (ndim === 3)
+        return (r, th, ph) => {
+          const st = Math.sin(th);
+          const ct = Math.cos(th);
+          const sp = Math.sin(ph);
+          const cp = Math.cos(ph);
+          const w = f(r * st * cp, r * st * sp, r * ct);
+          const vr = (w.vx * cp + w.vy * sp) * st + w.vz * ct;
+          const vt = (w.vx * cp + w.vy * sp) * ct - w.vz * st;
+          return { ...w, vx: vr, vy: vt, vz: w.vy * cp - w.vx * sp };
+        };
       // A spherical run's cells are at (r, theta): the setup's (R, z) and velocities in (v_R, v_z, v_phi).
       return (r, th) => {
         const sn = Math.sin(th);

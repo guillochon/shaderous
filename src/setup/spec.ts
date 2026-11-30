@@ -87,9 +87,14 @@ export interface DomainSpec {
    * 'spherical' (2D, in (r, theta)): the inner radius, above zero, and whether the cells are
    * spaced evenly in ln r (`logR`) rather than in r. The box side is the outer radius; x is r,
    * y is theta from 0 to pi, the third velocity v_phi. Parts are placed in (R, z) = (x, y) as
-   * in an axisymmetric run, and their velocities given in (v_R, v_z, v_phi).
+   * in an axisymmetric run, and their velocities given in (v_R, v_z, v_phi). In 3D
+   * (plans/spherical-3d.md) theta runs from `thetaCut` (degrees, default 10) to 180 less it, the
+   * cones about the poles left out, and z is phi from -90 to 90 degrees: the half of space x > 0,
+   * the plane x = 0 a plane of symmetry. Parts are then placed at their Cartesian (x, y, z), and
+   * their velocities given in (v_x, v_y, v_z).
    */
   rMin?: number;
+  thetaCut?: number;
   logR?: boolean;
   /**
    * The mirrors this run uses (some of `symmetric`): each mirrored axis's domain is then
