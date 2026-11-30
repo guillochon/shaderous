@@ -633,9 +633,15 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   column rotating in balance, $`p = 1 + 2R^2`$: $`u_R`$ $`1.2\times10^{-4}`$ at $`t = 1`$), and
   `sr-jet-axisymmetric` (preset: the $`W = 7`$ beam as a round jet, its head at 0.443 against
   0.424 from one-dimensional momentum balance).
-- **Per-block timesteps.** Nothing of their own: the deposit pass's `advance` is `sr_advance`,
-  which recovers the cell after the faster side's second-half fluxes (with the entropy path for
-  cold gas), and a stale neighbor's ghost is predicted in place from primitives as any other.
+- **Per-block timesteps.** The deposit pass's `advance` is `sr_advance`, which recovers the cell
+  after the faster side's second-half fluxes (with the entropy path for cold gas), and a stale
+  neighbor's ghost is predicted in place from primitives as any other. One piece was Newtonian:
+  a block half way through its step gives its ghosts from its half-step prediction
+  (`amr/mid_on.wgsl` `mid_cons`), which built $`\rho\mathbf{v}`$ and $`e + \rho v^2/2`$ from what
+  is $`(\rho, \mathbf{u}, p)`$ under special relativity: far off in $`\tau`$ for fast gas, and the
+  W = 7 jet on blocks floored 419 cells by $`t = 0.5`$ (the blast waves of the first tests, whose
+  slow blocks hold slow gas, did not show it). It now takes `sr_state`, and `sr-amr-bins` runs
+  that jet to $`t = 0.5`$ asking for no floored cell (115 before the fix).
   The spherical sources take the half step's pressure, the whole step's worth at the block's
   own update, which the faces' halves sum to. `sr-amr-bins` (timeBins 3): blast wave 2 on 3
   levels L1 0.079, shell 8.16, shock 1.9 cells (as with one step), $`\tau`$ to $`8\times10^{-8}`$,
@@ -672,9 +678,9 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   shock only raises it). At 512^2 then no floored cell at any time to $`t = 3.5`$, with or without
   cooling, and the coldest gas at $`T \approx 4\times10^{-5}`$. Every other test's numbers are
   unchanged but `sr-amr-blast-2d`'s center (2.4 to 3.1 times its median pressure, under 20) and the
-  block breakout's turbulent jet. That one floors cells inside its beam ($`u \approx 20`$) with
-  or without the rule, by amounts that jump with how steps land on the checkpoints: 6, 6, 73, 66,
-  0, 56 at $`t`$ = 0.5 to 2 before, 1, 0, 4, 0, 0, 45 after. Open.
+  block breakout's turbulent jet. That one floored cells inside its beam with or without the
+  rule: the per-block timesteps' half-step ghosts (above), now fixed; with them and without, no
+  floored cell at any checkpoint to $`t = 3`$.
 
 ## 10. Validation tests
 

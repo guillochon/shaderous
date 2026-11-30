@@ -651,7 +651,7 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-amr-bins',
     name: 'Special relativity: per-block timesteps on the adaptive mesh',
-    criterion: 'With blocks stepping up to 8 times less often than the fastest (timeBins 3): the second blast wave on 3 levels (1D, 512 finest, t = 0.4) with L1 < 0.1, the shell above 7 and the shock within 2.5 finest cells, as with one timestep; D and tau to 1e-6; the 2D blast (sr-blast-2d, 1024 finest, 3 levels, t = 0.3) with no cell in its emptied center (r < 0.1) above 20 times the median pressure and D to 1e-5; the spherical blast on 2 levels (256^2 finest) with its shell within a finest cell of the one-timestep run’s on 64 rays, D to 1e-6; slow blocks in a bin above 0 in all three, and fewer block updates than with one timestep',
+    criterion: 'With blocks stepping up to 8 times less often than the fastest (timeBins 3): the second blast wave on 3 levels (1D, 512 finest, t = 0.4) with L1 < 0.1, the shell above 7 and the shock within 2.5 finest cells, as with one timestep; D and tau to 1e-6; the 2D blast (sr-blast-2d, 1024 finest, 3 levels, t = 0.3) with no cell in its emptied center (r < 0.1) above 20 times the median pressure and D to 1e-5; the spherical blast on 2 levels (256^2 finest) with its shell within a finest cell of the one-timestep run’s on 64 rays, D to 1e-6; the sr-jet-amr preset (W = 7, 2048 finest, 4 levels) to t = 0.5 with no floored cell (a slower neighbor’s ghosts, rebuilt from its half-step prediction as Newtonian gas, were far off in tau for fast gas: 419 cells floored); slow blocks in a bin above 0 in all four, and fewer block updates than with one timestep',
     async run(gpu) {
       const bins = { timeBins: 3, timeBinsAlways: true };
       const m: Record<string, number> = {};
@@ -733,6 +733,14 @@ export const SR_TESTS: TestDef[] = [
       const worst = Math.max(...binned.radii.map((r, k) => Math.abs(r - one.radii[k])));
       Object.assign(m, { sph_shell_difference_finest_cells: worst / dxf, sph_D_drift: binned.dm, sph_top_bin: binned.top, sph_share_of_updates: binned.share });
       pass &&= worst <= dxf + 1e-9 && binned.dm < 1e-6 && binned.top > 0 && binned.share < 1;
+      // The W = 7 jet, whose fast beam borders slower blocks.
+      await withAmr(gpu, problemById('sr-jet-amr'), 2048, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, amrLevels: 3, tEnd: 0.5, ...bins }, async (sim) => {
+        await sim.runToEnd();
+        const d = await sim.diagnostics();
+        const work = await sim.binWork();
+        Object.assign(m, { jet_floored: d.floored, jet_max_lorentz: d.maxMach, jet_top_bin: await topBin(sim), jet_share_of_updates: work.updates / work.single });
+      });
+      pass &&= m.jet_floored === 0 && m.jet_top_bin > 0 && m.jet_share_of_updates < 1;
       return { pass, metrics: m };
     },
   },
