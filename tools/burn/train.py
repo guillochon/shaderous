@@ -23,6 +23,8 @@ initial weights and the batches (the split into training and validation stays fi
 teacher (a larger trained model) and `teach` > 0, each step also fits the teacher's steps from
 states near the batch's (perturbed in density, temperature, step and composition, and mixed
 with each other as a front mixes fuel and ash), where it has no reference trajectory.
+With a teacher and BURN_FEAT > 0, the student's hidden layers are also trained toward the
+teacher's, rotated into the student's basis (feature_loss).
 """
 import copy
 import math
@@ -972,6 +974,55 @@ UNROLL_REL = float(os.environ.get("BURN_UNROLL_REL", "0"))
 UNROLL_NS = [int(v) for v in os.environ.get("BURN_UNROLL_NS", "2,4,8,16,32").split(",")]
 
 
+# Rotation-aligned feature distillation (BURN_FEAT, a weight; needs a teacher): the student's
+# hidden layers are trained toward the teacher's, each after the orthogonal map and scale that
+# best fit the teacher's layer to the student's on the batch (orthogonal Procrustes, as Hazy
+# Research's "Plato's key" maps one model's hidden states into another's, 2026-11-25). Two
+# networks trained apart can hold the same information in rotated coordinates, so the student is
+# asked for the teacher's information, not its basis; a wider teacher's layer is projected onto
+# the student's width. BURN_FEAT_LAYERS: "last" (the last hidden layer) or "all" (each student
+# layer to the teacher's at the same relative depth).
+FEAT = float(os.environ.get("BURN_FEAT", "0"))
+FEAT_LAYERS = os.environ.get("BURN_FEAT_LAYERS", "last")
+
+
+def hidden(model, log_rho, log_T, log_dt, X):
+    """The model's hidden layers' outputs (after each activation) for these inputs."""
+    rates = True if isinstance(model, FluxBurner) else model.rates
+    h = features(log_rho, log_T, log_dt, X.clamp_min(0.0), rates)
+    out = []
+    for layer in model.net[:-1]:
+        h = layer(h)
+        if isinstance(layer, nn.SiLU):
+            out.append(h)
+    return out
+
+
+def procrustes_loss(Zs, Zt):
+    """|Zs - s Zt R^T|^2 / |Zs|^2 on centered rows, at the rotation R (student width by teacher
+    width, orthonormal rows or columns) and scale s that minimize it, both held fixed in the
+    gradient (at the minimum that is exact). 0 when the student's layer is a rotated, scaled copy
+    of the teacher's; scale-invariant in the student, so shrinking its features gains nothing."""
+    Zs = Zs - Zs.mean(dim=0, keepdim=True)
+    Zt = Zt - Zt.mean(dim=0, keepdim=True)
+    with torch.no_grad():
+        U, S, Vh = torch.linalg.svd(Zs.T.double() @ Zt.double(), full_matrices=False)
+        R = (U @ Vh).float()
+        sc = (S.sum() / (Zt.double() ** 2).sum().clamp_min(1e-30)).float()
+    return ((Zs - sc * Zt @ R.T) ** 2).sum() / (Zs ** 2).sum().clamp_min(1e-30)
+
+
+def feature_loss(model, teacher, inputs):
+    hs = hidden(model, *inputs)
+    with torch.no_grad():
+        ht = hidden(teacher, *inputs)
+    if FEAT_LAYERS == "all":
+        pairs = [(hs[k], ht[min(len(ht) - 1, round((k + 1) * len(ht) / len(hs)) - 1)]) for k in range(len(hs))]
+    else:
+        pairs = [(hs[-1], ht[-1])]
+    return sum(procrustes_loss(a, b) for a, b in pairs) / len(pairs)
+
+
 @torch.no_grad()
 def nearby(r, Tl, dt, X0):
     """States near a batch's: the inputs a teacher labels for the student."""
@@ -1077,6 +1128,9 @@ def main():
         if tpairs is not None:
             tr_, T0_, T1_, ld_, Xp, diff, ediff = tpairs.sample(4096)
             loss = loss + jw * log_loss(model(tr_, T1_, ld_, Xp) - model(tr_, T0_, ld_, Xp), diff, ediff)
+        if teacher is not None and FEAT > 0:
+            l_f = feature_loss(model, teacher, (r[:4096], Tl[:4096], dt[:4096], X0[:4096]))
+            loss = loss + FEAT * l_f
         if teacher is not None and teach > 0:
             near = nearby(r[:4096], Tl[:4096], dt[:4096], X0[:4096])
             with torch.no_grad():
@@ -1119,7 +1173,8 @@ def main():
                     pe.lerp_(p, 1.0 - EMA_DECAY)
         sched.step()
         if (s + 1) % min(5000, max(500, steps // 10)) == 0 or s == 0:
-            print(f"step {s + 1}: loss {loss.item():.4g}  val {evaluate(model, val)}  {time.time() - t0:.0f} s", flush=True)
+            fl = f"  feat {l_f.item():.3f}" if teacher is not None and FEAT > 0 else ""
+            print(f"step {s + 1}: loss {loss.item():.4g}{fl}  val {evaluate(model, val)}  {time.time() - t0:.0f} s", flush=True)
     with torch.random.fork_rng():
         torch.manual_seed(12345)
         print("last weights:    ", evaluate(model, val))
