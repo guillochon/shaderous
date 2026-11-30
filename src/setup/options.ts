@@ -571,12 +571,11 @@ export const OPTIONS: Option[] = [
       { fact: 'parts.damping', reason: 'Not with damping zones, so far' },
       { fact: 'reference.blocked' },
     ] },
-  { path: 'physics.relativity', label: 'Relativity', tip: 'Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision). The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, so far, shows the conserved density D = W rho, and S / D for the velocity. For the ideal gas with gamma at most 2, on the uniform grid, without gravity, cooling, burning, species or a magnetic field', page: 'solver',
+  { path: 'physics.relativity', label: 'Relativity', tip: 'Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh (one timestep for all blocks). The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, so far, shows the conserved density D = W rho, and S / D for the velocity. For the ideal gas with gamma at most 2, without gravity, cooling, burning, species or a magnetic field', page: 'solver',
     control: pick({ value: 'off', label: 'Off (Newtonian)' }, { value: 'special', label: 'Special' }),
     apply: 'restart', default: 'off', linkKey: 'sr', cfg: 'relativity',
     requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas, so far' }],
     excludes: [
-      { fact: 'mesh.adaptive', reason: 'On the uniform grid only, so far' },
       { fact: 'pressure.implicit', reason: 'With explicit pressure only' },
       { fact: 'magnetic', reason: 'Not with a magnetic field' },
       { fact: 'radiation', reason: 'Not with radiation' },

@@ -84,13 +84,15 @@ fn sr_speeds(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> vec2<f32> {
 
 // The sum over the run's axes of each axis's fastest wave: the timestep's signal rate per dx.
 fn sr_rate(rho: f32, u: vec3<f32>, p: f32) -> f32 {
+  // (The run's axes, P.geom.y: the block grid's P.dims are not its cells.)
+  let nd = u32(P.geom.y + 0.5);
   let ax = sr_speeds(rho, u, p, vec3<f32>(1.0, 0.0, 0.0));
   var r = vec3<f32>(max(abs(ax.x), abs(ax.y)), 0.0, 0.0);
-  if (P.dims.y > 1u) {
+  if (nd > 1u) {
     let ay = sr_speeds(rho, u, p, vec3<f32>(0.0, 1.0, 0.0));
     r.y = max(abs(ay.x), abs(ay.y));
   }
-  if (P.dims.z > 1u) {
+  if (nd > 2u) {
     let az = sr_speeds(rho, u, p, vec3<f32>(0.0, 0.0, 1.0));
     r.z = max(abs(az.x), abs(az.y));
   }
@@ -209,4 +211,16 @@ fn sr_recover_entropy(D0: f32, S: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered
   let p = max(sigma * pow(rho, g), P.p_floor);
   let u = select(vec3<f32>(0.0), S * (z / sn), sn > 0.0);
   return SrRecovered(rho, u, p, p / (g - 1.0), false);
+}
+
+// Stage 4 (plans/special-relativity.md 8): a state the block grid made by interpolation or
+// averaging (a ghost cell from a coarser or finer block, a cell a re-mesh wrote) has an internal
+// energy that is not the recovery of its (D, S, tau): the average of e is not the e of the
+// average. Its primitives come from the recovery instead, started from that e; where the gas is
+// too cold for the energy to hold its heat (sr_cold), from the closed form with that e, as the
+// interpolated entropy would have it.
+fn sr_prim_made(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
+  let r = sr_recover(u1.x, u1.yzw, u2.x, u2.y);
+  if (sr_cold(r)) { return sr_prim(u1, u2); }
+  return SrPrim(r.rho, r.u, r.p, sr_cs(r.rho, r.p), r.e);
 }

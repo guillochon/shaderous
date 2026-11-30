@@ -11,6 +11,7 @@ import { eosForMoments, makeEos } from '../eos/eos';
 import { burnIndicator, burnIndices, isNetworkBurn } from '../burn/burn';
 import { cellMark, type Prim } from '../problems/types';
 import { burnSpec, implicitPressure, type SimConfig } from '../sim';
+import { primToCons } from '../reference/sr';
 import { packSpecies, SPECIES_JUMP_SCALE } from '../species/species';
 import { hydrogenParticles, mixMoments, type Moments } from '../species/mixture';
 import { blockFaces } from '../mhd/amr_mhd';
@@ -319,6 +320,25 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
         u2[o + 1] = c.pressure === 'implicit' && !eos.hasEnergy ? p : eint;
         u2[o + 2] = w.rho * w.s;
         u2[o + 3] = mark;
+        // Special relativity (plans/special-relativity.md 8): the state (D, S, tau) of the setup's
+        // (rho, v, p), and e beside it, as the uniform grid's (sim.ts).
+        if (c.relativity === 'special') {
+          const vx = w.vx * go;
+          const vy = w.vy * go;
+          const vz = w.vz * go;
+          const v2 = vx * vx + vy * vy + vz * vz;
+          if (!(v2 < 1)) throw new Error(`Special relativity: gas moves at ${Math.sqrt(v2).toPrecision(4)}, not below the speed of light (1 in code units)`);
+          const Wl = 1 / Math.sqrt(1 - v2);
+          const st = primToCons({ rho: w.rho, u: [Wl * vx, Wl * vy, Wl * vz], p }, c.eosParams.gamma);
+          u1[o] = st.D;
+          u1[o + 1] = st.S[0];
+          u1[o + 2] = st.S[1];
+          u1[o + 3] = st.S[2];
+          u2[o] = st.tau;
+          u2[o + 1] = st.e;
+          u2[o + 2] = st.D * w.s;
+          mass += (st.D - w.rho) * vol;
+        }
         if (sp) packSpecies(sp, o, blockCells * 4, G, w.rho, w.X);
       }
   // (One-sided differences at the block's own faces.)

@@ -41,7 +41,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { lineGravity, implicitPressure, relativistic, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cosmologyUnsupported, shearUnsupported, cylindrical, cylindricalUnsupported, sphericalUnsupported, symmetryUnsupported, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -1055,6 +1055,8 @@ export class AmrSim implements Simulation {
     // Light particles step with the whole mesh: their deposit must be in every solve, and
     // within a cycle the potential is solved block by block (plans/hybrid-particles.md 3.3).
     if (particlesOn(this.cfg)) return 0;
+    // Nor special relativity, so far (plans/special-relativity.md 8): its tests are of one step for all.
+    if (relativistic(this.cfg)) return 0;
     const most = isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS;
     if (this.cfg.timeBins === TIME_BINS_AUTO) {
       // Automatic: cycles of up to 16 substeps, wherever per-block timesteps are available. The
@@ -4085,7 +4087,7 @@ export class AmrSim implements Simulation {
     const d = this.device;
     if (!this.pBake) {
       const h = hydroSlots(c);
-      const code = assemble('amr/field.wgsl', { eos: h.eos, cooling: COOLING_MODULES[c.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity });
+      const code = assemble('amr/field.wgsl', { eos: h.eos, cooling: COOLING_MODULES[c.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, relativity: h.relativity });
       this.pBake = await computePipeline(d, code, 'view bake', { BAKED: 1 }, 'bake');
     }
     const n = batch.levels.length;

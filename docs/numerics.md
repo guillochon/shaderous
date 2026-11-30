@@ -39,6 +39,7 @@ precision, are pointed out where they occur.
 26. [Bodies in a stream](#26-bodies-in-a-stream)
 27. [Light particles and sinks](#27-light-particles-and-sinks)
 28. [A galaxy's potential](#28-a-galaxys-potential)
+29. [Special relativity](#29-special-relativity)
 28. [References](#references)
 
 ---
@@ -4507,6 +4508,127 @@ The presets `galaxy` (the gas disk at Q = 1.2) and `galaxy-live-ism` (the star-f
 whose star particles join the live disk) carry 2 million disk and 500,000 bulge particles at
 78 pc.
 
+
+## 29. Special relativity
+
+Gas at any speed below light on a flat metric, in units with $`c = 1`$ (`src/hydro/sr.wgsl`;
+float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.ts`;
+plans/special-relativity.md). The setup's `physics.relativity: "special"` turns it on: the ideal
+gas with $`\Gamma \le 2`$ (so that the sound speed stays below light), on the uniform grid or the
+adaptive mesh with one timestep for all blocks, without gravity (Newtonian gravity with
+relativistic gas is not consistent), cooling, burning, species or a magnetic field.
+
+**Equations and stored state.** With $`W = (1 - v^2)^{-1/2}`$, $`h = 1 + \varepsilon + p/\rho`$,
+
+```math
+D = \rho W, \qquad \mathbf{S} = \rho h W^2\,\mathbf{v}, \qquad \tau = \rho h W^2 - p - D,
+```
+
+```math
+\partial_t D + \nabla\cdot(D\mathbf{v}) = 0, \qquad
+\partial_t \mathbf{S} + \nabla\cdot(\mathbf{S}\mathbf{v} + p\,\mathsf{I}) = 0, \qquad
+\partial_t \tau + \nabla\cdot(\mathbf{S} - D\mathbf{v}) = 0 .
+```
+
+These take the Newtonian state's place: `U1 = (D, S)`, `U2 = (tau, e, D s, solid)`, with
+$`e = \rho\varepsilon`$ the proper internal energy density the last recovery found. $`\tau`$ leaves
+out the rest mass, so that slow gas keeps its pressure in float32, and is formed term by term,
+$`\tau = Du^2/(W + 1) + eW^2 + pu^2`$, with no cancellation. The primitives' velocity is
+$`\mathbf{u} = W\mathbf{v}`$: its limited slopes cannot make a face faster than light, and
+$`W = \sqrt{1 + u^2}`$ needs no $`1 - v^2`$, which has no bits left in float32 above $`W`$ of a few
+hundred.
+
+**Primitives in closed form.** Every load of a cell turns its state into primitives (§4), so the
+iterative recovery cannot run there. With the stored $`e`$, $`p = (\Gamma - 1)e`$ and
+$`Q = \tau + D + p = \rho hW^2`$, $`(Q - |\mathbf{S}|)(Q + |\mathbf{S}|) = (\rho hW)^2`$:
+
+```math
+\mathbf{u} = \mathbf{S}\big/\sqrt{(Q - |\mathbf{S}|)(Q + |\mathbf{S}|)}, \qquad \rho = D/W .
+```
+
+**Recovery** where a step makes a new state (the update, the predictor's half step, a re-mesh,
+a ghost cell the block grid interpolates or averages): the bracketed root find of
+[Galeazzi et al. (2013)][Galeazzi2013], appendix C. With $`q = \tau/D`$, $`r = |\mathbf{S}|/D`$,
+the unknown $`z = Wv`$:
+$`\varepsilon(z) = Wq - zr + z^2/(1 + W)`$ (no rest-mass cancellation), $`h = 1 + \Gamma\varepsilon`$,
+$`f(z) = z - r/h`$, whose root lies between $`z(k/2)`$ and $`z(k)`$, $`k = r/(1 + q)`$. Eight
+safeguarded Newton steps (bisection in $`\log z`$ where a step leaves the bracket; the bracket's
+ends count as inside), started from the closed form with the cell's $`e`$ from before. A cell
+faster than $`W_\max = 50`$ is held there with its $`\tau`$, $`|\mathbf{S}|`$ reduced to match.
+
+**Single precision's limits** (measured on the float64 code with every operation rounded):
+$`\varepsilon`$ comes out of the recovery with an absolute error near $`1.5\times10^{-7}u^2`$, so
+the least $`\varepsilon`$ it keeps to 1% is $`10^{-9}`$ at $`v = 0.01`$, $`6\times10^{-5}`$ at
+$`W = 2`$, $`1.5\times10^{-3}`$ at $`W = 10`$ and $`3\times10^{-2}`$ at $`W = 50`$; at $`W = 100`$
+hot gas with $`\Gamma \ge 5/3`$ is lost whatever its heat, because rounding the stored state
+moves its exact recovery (hence $`W_\max = 50`$). The closed form holds $`W`$ and $`\rho`$ to 1%
+down to $`\varepsilon = 10^{-10}`$ at any $`W`$ to 300.
+
+**Cold fast gas.** Where the recovered $`\varepsilon < 10^{-3}u^2`$ and the cell is not flagged as a
+shock, its pressure comes from the entropy $`\sigma = p/\rho^\Gamma`$, carried with $`D`$ (the flux
+of $`D\sigma`$ takes the upwind face state's $`\sigma`$): the root find runs again with
+$`h = 1 + \tfrac{\Gamma}{\Gamma - 1}\sigma\rho^{\Gamma - 1}`$, $`\rho = D/W`$, and $`\tau`$ is rebuilt
+from the primitives, so the energy is not conserved in that cell. The predictor's half step
+takes it too, with $`\sigma`$ carried half a step along $`\mathbf{v}`$: with the update alone, the
+half step's noisy pressure reached the faces and the entropy they carry. A beam at $`W = 10`$
+with $`\varepsilon = 10^{-6}`$ keeps its pressure to $`3\times10^{-3}`$, where the energy alone
+leaves it a hundred times off.
+
+**Wave speeds, step and predictor.** Along a face normal, with
+$`\sigma_s = c_s^2/[W^2(1 - c_s^2)]`$, $`c_s^2 = \Gamma p/(\rho h)`$,
+$`\lambda_\pm = (v_n \pm \sqrt{\sigma_s(1 + \sigma_s - v_n^2)})/(1 + \sigma_s)`$, the textbook speeds
+written without $`1 - v^2`$. The step's rate is the sum over the axes of each one's fastest wave,
+added smallest first so that a flow along any axis takes the same step to the bit. The
+Hancock half step is in conserved form, $`\mathbf{U} - \tfrac{\Delta t}{2\Delta x}\sum_d[\mathbf{F}_d(\mathbf{W} + \tfrac12\Delta_d\mathbf{W}) - \mathbf{F}_d(\mathbf{W} - \tfrac12\Delta_d\mathbf{W})]`$,
+then one recovery: it needs no Jacobian, and in the float64 prototype it was as accurate as the
+primitive form of [Mignone et al. (2005)][MPB2005] (second order on the isentropic wave of
+[Zhang & MacFadyen (2006)][ZM2006], slightly smaller errors on the blast waves).
+
+**Fluxes.** HLLC by default, [Mignone & Bodo (2005)][MB2005]'s: the contact speed is the smaller
+root of $`F_E^{hll}\lambda^2 - (E^{hll} + F_m^{hll})\lambda + m^{hll} = 0`$ ($`E = \tau + D`$, $`m`$ the
+normal momentum), taken as $`2m/(b + \sqrt{b^2 - 4F_Em})`$, $`p^* = F_m^{hll} - F_E^{hll}\lambda^*`$, the
+star states formed as differences from the outer state as the Newtonian HLLC's are (§6), and
+blended toward HLLE at flagged shocks. The HLL choice is HLLE ([Schneider et al. 1993][Schneider1993]).
+A contact at rest is held to $`10^{-6}`$; across one sheared at $`\pm0.9`$, float32's rounding grows
+to $`7\times10^{-2}`$ (float64: $`3\times10^{-8}`$; HLLE: 0.6).
+
+**Adaptive mesh.** Restriction and prolongation act on $`(D, \mathbf{S}, \tau)`$, which they conserve;
+the averaged $`e`$ is then no recovery of the new state, so every cell a re-mesh writes and
+every ghost interpolated from a coarser block or averaged from a finer one takes its primitives
+from the recovery, or from the closed form where the gas is too cold for it. Fluxes at
+refinement faces are matched as in §17. Per-block timesteps (§18) are off.
+
+**Validation** (`src/validation/sr.ts`, group *Special relativity*; exact solutions from
+`src/reference/riemann_exact_sr.ts`, [Martí & Müller 1994][MM1994], with tangential velocities
+[Pons et al. 2000][Pons2000]):
+
+| test | result |
+|---|---|
+| blast wave 1 ([Martí & Müller 2003][MM2003]), 512 cells | L1 0.022 (float64: 0.022), shock within 0.6 cells |
+| blast wave 2, 512 cells | L1 0.076, shell 8.2 of 10.42, shock 1.9 cells ahead (float64 the same) |
+| blast wave 2, tangential speed 0.9 | L1 0.096, shock speed 0.5% fast |
+| Sod along x, y, z (64³) | L1 0.0095, the three equal to $`10^{-6}`$ |
+| GPU against the float64 step, 2D blast, 20 steps | $`3\times10^{-6}`$ in $`\rho`$ and $`p`$, $`7\times10^{-6}`$ in $`u`$ |
+| advection at 0.9 and 0.99 | second order; pressure uniform to $`2\times10^{-4}`$ |
+| conservation at $`W = 5`$, 300 steps | $`10^{-8}`$ |
+| Newtonian limit (sound speeds 0.01) | mean density difference $`1.2\times10^{-4}`$ |
+| cold beam ($`W = 10`$, $`\varepsilon = 10^{-6}`$) | pressure uniform to $`3\times10^{-3}`$ |
+| blocks without refinement against the uniform grid | equal |
+| blast wave 2 on 3 levels | the uniform grid's results, on 84% of its cells |
+| a square at 0.8 crossing 2 levels, periodic | $`D`$, $`\mathbf{S}`$, $`\tau`$ to $`2\times10^{-7}`$ |
+
+Single precision limits the speed to $`W = 50`$, and a 2D blast keeps its mirror symmetries to
+the bit but its diagonal one only to $`3\times10^{-3}`$ (most likely fused multiply-adds that
+round the x and y faces differently).
+
+[Galeazzi2013]: https://doi.org/10.1103/PhysRevD.88.064009
+[MPB2005]: https://doi.org/10.1086/430905
+[ZM2006]: https://doi.org/10.1086/500792
+[MB2005]: https://doi.org/10.1111/j.1365-2966.2005.09546.x
+[Schneider1993]: https://doi.org/10.1006/jcph.1993.1056
+[MM1994]: https://doi.org/10.1017/S0022112094003344
+[Pons2000]: https://doi.org/10.1017/S0022112000001439
+[MM2003]: https://doi.org/10.12942/lrr-2003-7
 
 ## References
 

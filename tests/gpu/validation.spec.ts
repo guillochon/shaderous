@@ -12,7 +12,7 @@ const TESTS = [
   'cyl-rest', 'cyl-conserve', 'cyl-sedov', 'cyl-sink', 'cyl-blocks', 'cyl-sphere', 'cyl-evrard', 'cyl-sphere-blocks', 'cyl-evrard-blocks', 'cyl-mirror', 'cyl-species', 'cyl-noh', 'cyl-bondi', 'cyl-torus', 'cyl-mhd', 'cyl-column', 'cyl-star', 'cyl-swirl',
   'sph-rest', 'sph-conserve', 'sph-sedov', 'sph-species', 'sph-polytrope', 'sph-bondi', 'sph-blocks', 'sph-polytrope-blocks', 'sph-swirl', 'sph-second-collapse',
   'exact-riemann', 'exact-noh', 'exact-noh-cartesian', 'exact-uniform-collapse', 'exact-coggeshall', 'exact-detonation',
-  'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-wall',
+  'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-amr-unrefined', 'sr-amr-blast', 'sr-amr-conservation', 'sr-wall',
   'liquid-eos', 'liquid-gresho', 'liquid-taylor-green', 'liquid-cavity', 'liquid-amr',
   'aneos-eos', 'planet-rest', 'giant-impact',
   'psplit-solver', 'psplit-gresho', 'psplit-2d-3d', 'psplit-taylor-green', 'psplit-cavity', 'psplit-obstacle', 'psplit-balance', 'psplit-acoustic', 'psplit-amr-unrefined', 'psplit-amr-gresho', 'psplit-amr-regrid', 'psplit-amr-3d', 'psplit-amr-shear', 'psplit-gas-gresho', 'psplit-amr-gas', 'psplit-sod', 'psplit-amr-sod', 'psplit-moving-jump', 'psplit-amr-balance', 'psplit-amr-field', 'psplit-species', 'psplit-species-eos', 'psplit-gas-balance', 'psplit-gas-polytrope', 'psplit-gas-star-vacuum', 'psplit-gas-star-moving', 'psplit-amr-polytrope', 'psplit-masses', 'psplit-amr-wake',

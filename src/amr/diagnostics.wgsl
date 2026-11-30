@@ -113,5 +113,24 @@ fn red_cell(c: vec3<i32>) -> Red {
   r1[21] = rho * dv * x.y;
   r1[22] = rho * dv * x.z;
   r1[23] = textureLoad(HEAT, a, 0).x * dv;
+  // Special relativity: as hydro/diagnostics.wgsl has it.
+  if (SR) {
+    let w = sr_prim(u1, u2);
+    let W = sqrt(1.0 + dot(w.u, w.u));
+    let sp = length(w.u) / W;
+    r1[0] = u1.x * dv;
+    r1[4] = (u2.x - w.e) * dv;
+    r1[5] = w.e * dv;
+    r1[7] = W;
+    r1[8] = select(0.0, 1.0, w.rho <= P.rho_floor * 1.0001 || w.p <= P.p_floor * 1.0001 || W >= SR_W_MAX * 0.999);
+    r1[10] = w.rho;
+    r1[11] = w.rho;
+    r1[14] = u2.z / max(u1.x, P.rho_floor);
+    r1[15] = r1[14];
+    r1[16] = w.p;
+    r1[17] = w.p;
+    r1[18] = sp;
+    r1[19] = sp;
+  }
   return r1;
 }

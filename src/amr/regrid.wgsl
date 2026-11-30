@@ -33,6 +33,11 @@ fn cons_from_w(c: vec3<i32>) -> MaybeCons {
   var w1 = textureLoad(W1, c, 0);
   w1.x = abs(w1.x);   // negative marks a solid cell
   let w2 = textureLoad(W2, c, 0);
+  // (Special relativity: the stored state of (rho, u, p), hydro/sr.wgsl.)
+  if (SR) {
+    let s = sr_state(w1.x, w1.yzw, w2.x);
+    return MaybeCons(Cons(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, s.e, s.D * w2.z, 0.0)), true);
+  }
   let m = w1.x * w1.yzw;
   return MaybeCons(Cons(vec4<f32>(w1.x, m), vec4<f32>(w2.w + 0.5 * dot(m, w1.yzw), w2.w, w1.x * w2.z, 0.0)), true);
 }
@@ -94,7 +99,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
     ke *= kids_w();
-    u.b.x = 0.5 * dot(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor) + u.b.y + (uc.b.x - uc.b.y - ke);
+    // (Special relativity keeps the interpolated tau, which conserves it; its e is recovered below.)
+    if (!SR) { u.b.x = 0.5 * dot(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor) + u.b.y + (uc.b.x - uc.b.y - ke); }
     let pb = PAINT[2u + u32(inv.slot)];
     if (pb > 0u) {
       let li = u32((l.z * BS + l.y) * BS + l.x);
@@ -102,7 +108,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let m = (PAINT[PAINT[0] + (pb - 1u) * words + (li >> 2u)] >> (8u * (li & 3u))) & 255u;
       if (m > 0u) {
         // Covered: at rest, as the gas kept inside an obstacle is.
-        u.b.x -= 0.5 * dot(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor);
+        // (Special relativity: at rest, tau is its internal energy and D its density.)
+        if (SR) {
+          let w = sr_prim_made(u.a, u.b);
+          u.a.x = w.rho;
+          u.b.x = w.e;
+          u.b.y = w.e;
+        }
+        u.b.x -= select(0.5 * dot(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor), 0.0, SR);
         u.a = vec4<f32>(u.a.x, 0.0, 0.0, 0.0);
         u.b.w = f32(m);
       } else if (u.b.w >= 0.5 && ((PAINT[1] >> u32(round(u.b.w))) & 1u) != 0u) {
@@ -133,6 +146,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = atl(blk_origin(src), l);
     u = Cons(textureLoad(U1, c, 0), textureLoad(U2, c, 0));
   }
+  // Special relativity (plans/special-relativity.md 8): a cell made by interpolation or
+  // averaging stores the internal energy its state recovers to (hydro/sr.wgsl sr_prim_made).
+  if (SR && kind >= 2 && u.b.w <= 0.5) { u.b.y = sr_prim_made(u.a, u.b).e; }
   let c = atl(blk_origin(inv.slot), l);
   textureStore(O1, c, u.a);
   textureStore(O2, c, u.b);

@@ -1,0 +1,101 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-jet-amr",
+  "name": "Relativistic jet: adaptive mesh",
+  "group": "Special relativity",
+  "family": "sr-jet",
+  "familyName": "Relativistic jet",
+  "variant": "W = 7, adaptive mesh",
+  "blurb": "The W = 7 jet on the adaptive mesh: 2048 cells across at the finest of three levels of refinement, which follows the beam, its bow shock and the cocoon’s mixing layer, where the uniform 512 grid smears them. One timestep for all blocks (per-block timesteps are not yet available with special relativity).",
+  "domain": {
+    "ndim": 2,
+    "n": 2048,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    },
+    "amr": 3
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "special",
+    "floors": {
+      "p": 1e-12
+    },
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "background": {
+    "rho": 1,
+    "p": 0.0006
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "beam",
+      "shape": {
+        "type": "box",
+        "min": [
+          null,
+          -0.03,
+          null
+        ],
+        "max": [
+          -0.48,
+          0.03,
+          null
+        ]
+      },
+      "rho": 0.01,
+      "p": 0.0006,
+      "v": [
+        0.989743318611,
+        0,
+        0
+      ],
+      "s": 1
+    },
+    {
+      "kind": "inflow",
+      "id": "nozzle",
+      "shape": {
+        "type": "box",
+        "min": [
+          null,
+          -0.03,
+          null
+        ],
+        "max": [
+          -0.48,
+          0.03,
+          null
+        ]
+      }
+    }
+  ],
+  "run": {
+    "tEnd": 2.2,
+    "checkpointDt": 0.05
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

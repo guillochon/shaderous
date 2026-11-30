@@ -5,7 +5,7 @@ Status (2026-11-30): stage 1 built (the float64 reference, `src/reference/sr.ts`
 [What the prototype found](#what-the-prototype-found). Formulas, published values and citations
 were checked against the papers (step 1 of the order of work) and corrected where they were
 wrong. Stage 2 built on the uniform grid, with the parts of stage 0 it needs ("As built", 6.8).
-Stage 3 built (7.1); of stage 5 the display, the presets (9.1) and HLLC (9.2). Stage 4 and `docs/numerics.md` not done.
+Stage 3 built (7.1); stage 4 (8.1); stage 5: the display, the presets (9.1), HLLC (9.2) and `docs/numerics.md` section 29. Not done: per-block timesteps, `docs/api.md`'s note on what probe, slice and stats return, and the open items of 6.8 and 9.2.
 
 Goal: gas at any speed below light on a flat metric, in the existing MUSCL-Hancock scheme,
 tested against the relativistic shock tubes and blast waves that have exact solutions.
@@ -472,6 +472,31 @@ float64 mirror (`reference/sr.ts` `recoverEntropy`, `reference/sr_hydro.ts` opti
   boundary conserves $`D`$, $`\mathbf{S}`$ and $`\tau`$ to rounding; uniform against blocks
   to $`10^{-5}`$, as the Newtonian test has it.
 
+### 8.1 As built
+
+2026-11-30.
+
+- **Primitives of made states.** `hydro/sr.wgsl` `sr_prim_made` (and `hydro/prim.wgsl`
+  `prim_from_made`): the recovery, started from the state's own e, or the closed form where the
+  gas is too cold for it (`sr_cold`). `amr/assemble.wgsl` takes it for every ghost that is not a
+  copy of a leaf cell (interpolated from a coarser block, restricted from a finer one), and
+  `amr/regrid.wgsl` stores its e for every cell it prolongs or restricts. Prolongation keeps the
+  interpolated tau (it conserves it), not the Newtonian rebuild of E from KE and e, and rebuilds
+  the neighbors' states for its slopes from (rho, u, p) with `sr_state`.
+- `amr/update.wgsl` hands stage 3 its inputs; `amr/diagnostics.wgsl`, `amr/field.wgsl`'s
+  gradients and `amr/init_cpu.ts` as on the uniform grid; the step's rate takes the run's axes
+  from P.geom.y (`sr_rate`), the block grid's P.dims not being its cells.
+- **Per-block timesteps are off** for a relativistic run (`AmrSim.timeBins`): not tested with them.
+- `amr/flag.wgsl` needed nothing: its indicators read the assembled primitives, the proper ones.
+- **Tests:** `sr-amr-unrefined` (blocks without refinement equal to the uniform grid, to 0 in D,
+  the same 199 steps), `sr-amr-blast` (the second blast wave on 3 levels at 512 finest: L1
+  0.0764, shell 8.17, shock 1.9 cells ahead, all the uniform grid's; D and tau to 1e-7; 63
+  re-meshes; 84% of the uniform grid's cells, the rarefaction and shell spanning three quarters
+  of the box by then), `sr-amr-conservation` (a dense square at 0.8 c across 2 levels, periodic:
+  D, S, tau to 2e-7, same-level fluxes to the bit, coarse-fine to 5e-7).
+- Preset `sr-jet-amr`: the W = 7 jet at 2048 finest, 3 levels, to its end in about a minute and a
+  half on an RTX 3080 class GPU, 33% to 53% of the uniform grid's cells.
+
 ## 9. Stage 5: HLLC, display, presets, docs
 
 - `hydro/riemann/sr_hllc.wgsl`: [Mignone & Bodo (2005)][MignoneBodo2005], blended toward HLLE
@@ -507,6 +532,11 @@ float64 mirror (`reference/sr.ts` `recoverEntropy`, `reference/sr_hydro.ts` opti
   300: its beam takes its pressure from the entropy). Each sets the MC limiter and CFL 0.4,
   the scheme the tests check: with the defaults (Koren, 0.8) the transverse blast wave's shell
   peaked at 17.7 against its exact 14.6; with them, 14.8.
+
+### 9.0 Docs
+
+`docs/numerics.md` section 29 (appended, not inserted after 22 as first planned: that would
+have renumbered sections 23 to 28, which other pages cite by number).
 
 ### 9.2 As built: HLLC
 

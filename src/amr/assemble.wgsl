@@ -97,7 +97,11 @@ fn main(
         comp_use(k);
         comp_store(c, k);
       }
-      var w = prim_from_cons(u.a, u.b);
+      // (A ghost interpolated from a coarser block or restricted from a finer one: under special
+      // relativity, its primitives recovered, its averaged internal energy being no recovery.)
+      let made = s.kind != 0 || !blk_leaf(s.slot) || mid_block(s.slot);
+      var w: Prims;
+      if (SR && made) { w = prim_from_made(u.a, u.b); } else { w = prim_from_cons(u.a, u.b); }
       // The primitives have no spare component: a solid cell is marked by a negative density.
       let solid = u.b.w > 0.5;
       w.w1 = vec4<f32>(select(w.w1.x, -w.w1.x, solid), src_velocity(w.w1.yzw, s));
@@ -116,6 +120,8 @@ fn main(
         let signal = sqrt(w.w2.y * w.w2.y * snd * snd + cr2);
         if (RAD_RATE) { w.w2.y = sqrt(w.w2.y * w.w2.y + cr2); }
         var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * signal + diff_speed(abs(w.w1.x), w.w2.w);
+        // (Special relativity: each axis's fastest wave, summed: hydro/sr.wgsl.)
+        if (SR) { rate = sr_rate(abs(w.w1.x), w.w1.yzw, w.w2.x); }
         // A spherical run: per axis over its own cell length (hydro/rates.wgsl).
         var geo = 0.0;
         if (cylindrical()) {

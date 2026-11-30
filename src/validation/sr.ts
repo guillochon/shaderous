@@ -11,7 +11,8 @@ import { RefSr } from '../reference/sr_hydro';
 import { OUTFLOW } from '../problems/boundaries';
 import { all, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
 import { PARAM_BYTES, type Sim, type SimConfig } from '../sim';
-import { withSim, type TestDef } from './tests';
+import { withAmr, withSim, type TestDef } from './tests';
+import type { LeafCells } from '../amr/amr_sim';
 
 const G53 = 5 / 3;
 
@@ -51,6 +52,9 @@ async function totals(sim: Sim): Promise<number[]> {
   }
   return t;
 }
+
+/** Proper density of each leaf cell of a block grid. */
+const leafRho = (c: LeafCells) => Array.from({ length: c.count }, (_, q) => closedForm({ D: c.u1[4 * q], S: [c.u1[4 * q + 1], c.u1[4 * q + 2], c.u1[4 * q + 3]], tau: c.u2[4 * q] }, c.u2[4 * q + 1], G53).rho);
 
 /** Step a run exactly n times. */
 async function stepN(sim: Sim, n: number) {
@@ -474,6 +478,81 @@ export const SR_TESTS: TestDef[] = [
         pass: c0.worst < 1e-5 && ch.worst < 1e-4 && ct.worst < 0.1 && ce.spread > 0 && lc < 1.05 * le,
         metrics: { contact_worst: c0.worst, contact_tangential_05_worst: ch.worst, contact_tangential_09_worst: ct.worst, hlle_contact_cells_spread: ce.spread, blast_l1_hllc: lc, blast_l1_hlle: le },
       };
+    },
+  },
+  {
+    id: 'sr-amr-unrefined',
+    name: 'Special relativity: blocks without refinement against the uniform grid (stage 4)',
+    criterion: 'The Sod tube of sr-sod in 2D on 128^2 cells: the stored D of every cell within 1e-5 of the uniform grid’s, relative, in the same number of steps (as amr-unrefined: two sets of shaders, so not to the bit)',
+    async run(gpu) {
+      const n = 128;
+      const pr = srProblem('sr-amr-unrefined', 0.4, (x) => (x < 0 ? at(1, 1) : at(0.125, 0.1)));
+      const uni = await withSim(gpu, pr, n, { ...SR, ndim: 2 }, async (sim) => ({ steps: await sim.runToEnd(), u1: (await sim.readState()).u1 }));
+      const blk = await withAmr(gpu, pr, n, { ...SR, ndim: 2, amrLevels: 0 }, async (sim) => ({ steps: await sim.runToEnd(), cells: await sim.readLeaves() }));
+      let rel = 0;
+      for (let q = 0; q < blk.cells.count; q++) {
+        const at2 = (v: number) => Math.round((v + 0.5) * n - 0.5);
+        const u = uni.u1[(at2(blk.cells.y[q]) * n + at2(blk.cells.x[q])) * 4];
+        rel = Math.max(rel, Math.abs(blk.cells.u1[q * 4] - u) / Math.abs(u));
+      }
+      return { pass: rel < 1e-5 && blk.steps === uni.steps && blk.cells.count === n * n, metrics: { max_relative_difference: rel, steps_blocks: blk.steps, steps_uniform: uni.steps } };
+    },
+  },
+  {
+    id: 'sr-amr-blast',
+    name: 'Special relativity: the second blast wave on three levels of refinement (stage 4)',
+    criterion: '1D, 512 cells at the finest of 3 levels, t = 0.4: L1 density error < 0.1 (the uniform 512 grid: 0.076), the shell peaking above 7 of its 10.42 (uniform: 8.2), shock within 2.5 finest cells of the exact 0.3947 (measured: the uniform grid’s numbers, 0.076, 8.17 and 1.9 cells), on fewer than 90% of the uniform grid’s cells (the rarefaction and the shell span three quarters of the box by t = 0.4: measured 84%); D and tau drift < 1e-6 (none leaves the box by t = 0.4); no floored cells; the mesh rebuilt as the shell moves',
+    async run(gpu) {
+      return withAmr(gpu, srProblem('sr-amr-blast', 0.4, tubeInit(BLAST2.L, BLAST2.R)), 512, { ...SR, ndim: 1, amrLevels: 3 }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        const steps = await sim.runToEnd();
+        const d1 = await sim.diagnostics();
+        const c = await sim.readLeaves();
+        const rho = leafRho(c);
+        const ex = exactRiemannSr(BLAST2.L, BLAST2.R, G53);
+        let err = 0;
+        let len = 0;
+        const pts: [number, number][] = [];
+        for (let q = 0; q < c.count; q++) {
+          err += Math.abs(rho[q] - ex(c.x[q] / 0.4).rho) * c.dx[q];
+          len += c.dx[q];
+          pts.push([c.x[q], rho[q]]);
+        }
+        pts.sort((a, b) => a[0] - b[0]);
+        const peak = Math.max(...rho);
+        const shock = rightCrossing(pts.map((p) => p[1]), pts.map((p) => p[0]), 0.5 * (peak + 1));
+        const exact = 0.4 * ex.speeds.rHead;
+        const dm = Math.abs(d1.mass / d0.mass - 1);
+        const de = Math.abs(d1.eTot / d0.eTot - 1);
+        const l1 = err / len;
+        const frac = c.count / 512;
+        return {
+          pass: l1 < 0.1 && peak > 7 && Math.abs(shock - exact) < 2.5 / 512 && frac < 0.9 && dm < 1e-6 && de < 1e-6 && d1.floored === 0 && sim.regrids >= 1,
+          metrics: { l1, shell_peak: peak, shock_error_finest_cells: (shock - exact) * 512, fraction_of_uniform_cells: frac, D_drift: dm, tau_drift: de, floored: d1.floored, regrids: sim.regrids, steps },
+        };
+      });
+    },
+  },
+  {
+    id: 'sr-amr-conservation',
+    name: 'Special relativity: conservation across refinement boundaries (stage 4)',
+    criterion: 'A dense square (rho 10 in 1, p = 1) moving at 0.8 c along the diagonal of a periodic 2D box, 256 finest cells, 2 levels, to t = 0.5: D, S and tau conserved to 1e-6 of their size; fluxes equal to the bit between same-level blocks and to 1e-6 across refinement boundaries; the mesh rebuilt as the square moves',
+    async run(gpu) {
+      const v = 0.8 / Math.SQRT2;
+      const pr = srProblem('sr-amr-conservation', 0.5, (x, y) => at(Math.abs(x) < 0.15 && Math.abs(y) < 0.15 ? 10 : 1, 1, v, v), 'periodic');
+      return withAmr(gpu, pr, 256, { ...SR, ndim: 2, amrLevels: 2 }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        const steps = await sim.runToEnd();
+        const d1 = await sim.diagnostics();
+        const flux = await sim.fluxMismatch();
+        const ps = Math.hypot(...d0.momentum);
+        const drift = { D: Math.abs(d1.mass / d0.mass - 1), Sx: Math.abs(d1.momentum[0] - d0.momentum[0]) / ps, Sy: Math.abs(d1.momentum[1] - d0.momentum[1]) / ps, tau: Math.abs(d1.eTot / d0.eTot - 1) };
+        const worst = Math.max(drift.D, drift.Sx, drift.Sy, drift.tau);
+        return {
+          pass: worst < 1e-6 && flux.mismatched === 0 && flux.worstCoarseFine < 1e-6 && sim.regrids >= 1 && d1.floored === 0,
+          metrics: { ...drift, same_level_faces: flux.faces, same_level_mismatched: flux.mismatched, coarse_fine_faces: flux.coarseFine, coarse_fine_worst: flux.worstCoarseFine, regrids: sim.regrids, leaf_blocks: sim.tree.stats().leaves, floored: d1.floored, steps },
+        };
+      });
     },
   },
   {

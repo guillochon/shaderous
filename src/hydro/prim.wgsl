@@ -23,6 +23,16 @@ fn prim_dev(u1: vec4<f32>, u2: vec4<f32>, r: vec4<f32>) -> Prims {
   return Prims(vec4<f32>(rd, v), vec4<f32>(pd, eos_sound_speed(rho, p), u2.z / rho, u2.y));
 }
 
+// The primitives of a state the block grid interpolated or averaged (amr/assemble.wgsl): under
+// special relativity, recovered (hydro/sr.wgsl sr_prim_made); otherwise as prim_from_cons.
+fn prim_from_made(u1: vec4<f32>, u2: vec4<f32>) -> Prims {
+  if (SR) {
+    let w = sr_prim_made(u1, u2);
+    return Prims(vec4<f32>(w.rho, w.u), vec4<f32>(w.p, w.cs, u2.z / max(u1.x, P.rho_floor), w.e));
+  }
+  return prim_from_cons(u1, u2);
+}
+
 fn prim_from_cons(u1: vec4<f32>, u2: vec4<f32>) -> Prims {
   // Special relativity (hydro/sr.wgsl): the closed form, from the stored internal energy; the
   // velocity slot holds u = W v and the sound speed is the relativistic one.

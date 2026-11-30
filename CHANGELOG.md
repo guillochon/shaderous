@@ -10,8 +10,9 @@ What changed in each release of Shaderous. A release's section here is the body 
 ### Added
 
 - **Special relativity** (Solver: Relativity; `physics.relativity`, link key `sr`): gas at any
-  speed below light, c = 1 in code units, up to a Lorentz factor of 50, on the uniform grid in
-  1D, 2D and 3D (plans/special-relativity.md, stage 2). The stored state is the conserved
+  speed below light, c = 1 in code units, up to a Lorentz factor of 50, on the uniform grid and
+  the adaptive mesh (one timestep for all blocks) in 1D, 2D and 3D (plans/special-relativity.md;
+  docs/numerics.md section 29). The stored state is the conserved
   (D, S, tau) with the proper internal energy beside it; the primitives come from it in closed
   form, and from a bracketed Newton solve where a step makes a new state; the flux is HLLE. On
   the relativistic blast waves of Martí & Müller the GPU's density errors are those of a float64
@@ -27,7 +28,8 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **Presets for it** (group *Special relativity*): Martí & Müller's two blast waves and the
   second with a tangential velocity of 0.9 (1D), a 2D blast, a relativistic Kelvin-Helmholtz
   layer, and a jet driven at W = 7 into gas a hundred times denser (bow shock, cocoon, backflow)
-  with a cold variant at W = 10 whose pressure comes from its entropy.
+  with a cold variant at W = 10 whose pressure comes from its entropy, and one on the adaptive
+  mesh at 2048 cells across.
 
 - **A reference state** (Solver: Reference state; `physics.reference`, link key `ref`): the gas
   is stored as its difference from a state at rest in hydrostatic balance, built from the

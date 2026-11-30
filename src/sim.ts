@@ -1034,7 +1034,8 @@ export const relativistic = (c: SimConfig): boolean => c.relativity === 'special
 
 /**
  * Why a run cannot be special-relativistic as configured, or null (plans/special-relativity.md
- * 6.6): the ideal gas with gamma at most 2, on the uniform grid, in Cartesian coordinates, with
+ * 6.6): the ideal gas with gamma at most 2, on the uniform grid or blocks (without per-block
+ * timesteps: AmrSim.timeBins), in Cartesian coordinates, with
  * obstacles, mirror symmetry and any of the box faces, and with none of the physics that has no
  * relativistic form here yet. Gravity waits for a metric: Newtonian gravity with relativistic
  * gas is not consistent.
@@ -1043,7 +1044,6 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (!relativistic(c)) return null;
   if (c.eos !== 'ideal') return 'for the ideal gas only, so far';
   if (!(c.eosParams.gamma > 1 && c.eosParams.gamma <= 2)) return 'gamma must be above 1 and at most 2 (the sound speed stays below light)';
-  if (onBlocks(c)) return `on the uniform grid only, so far (${UNIFORM_TEXTURE} cells a side at most, no refinement)`;
   if (c.problem.geometry || c.problem.shear || cosmologyOf(c)) return 'in Cartesian coordinates only, without a shearing box or comoving coordinates';
   if (isSelfGravity(c.gravity) || uniformField(c).some((v) => v !== 0) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? []).length > 0 || c.problem.galaxy) return 'not with gravity of any kind: Newtonian gravity with relativistic gas is not consistent';
   if (c.problem.mhd || radiationOn(c)) return 'not with a magnetic field or radiation';

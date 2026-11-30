@@ -123,6 +123,8 @@ override BAKED: u32 = 0u;
 
 fn neighbor(c: vec3<i32>) -> vec4<f32> {
   let w = textureLoad(W1, c, 0);
+  // (Special relativity: the primitives hold u = W v.)
+  if (SR) { return vec4<f32>(w.yzw / sqrt(1.0 + dot(w.yzw, w.yzw)), max(abs(w.x), P.rho_floor)); }
   return vec4<f32>(w.yzw, max(abs(w.x), P.rho_floor));
 }
 

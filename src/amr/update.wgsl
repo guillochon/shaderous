@@ -523,6 +523,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   var net = net_inflow_heated(fx, fy, fz, w0.a.yzw);
   net.mom.x += src_r;
   if (spherical()) { net.mom.y += src_t; }
+  // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
+  if (SR) {
+    g_sr_sigma = sr_entropy(abs(w0.a.x), w0.b.x);
+    g_sr_shock = p0.b.z;
+  }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
   if (g_deposit) {
     // The kicks, sources and cooling of this step were applied when it started.
