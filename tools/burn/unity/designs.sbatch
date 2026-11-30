@@ -6,10 +6,10 @@
 #
 #   sbatch --export=ALL,TAG=d1,DESIGNS="flow2f:128:4:0 flow2f:256:4:0" tools/burn/unity/designs.sbatch
 #
-# DESIGNS: arch:width:depth:seed per run (train.py's arch, width, depth and seed). STEPS: training
+# DESIGNS: arch:width:depth:seed[:lr] per run (train.py's arch, width, depth, seed and learning
+# rate, default 2e-3: at 2e-3 a 256x4 flow2f never learned, loss 4.4 at step 70000). STEPS: training
 # steps (default 200000; a round's fine-tune is 30000). The rest is a round's variant a (hard 4,
-# rel 0.3, fresh 0.2, aux 1, logw 1, resw 0.3, no unroll, teacher, overshoot or slope terms) at
-# train.py's from-scratch learning rate, 2e-3. Models: tools/burn/model_design_<TAG>_<design>.pt;
+# rel 0.3, fresh 0.2, aux 1, logw 1, resw 0.3, no unroll, teacher, overshoot or slope terms). Models: tools/burn/model_design_<TAG>_<design>.pt;
 # logs beside them; the scores at the end of designs-<job>.log.
 #SBATCH --job-name=burn-designs
 #SBATCH --partition=umd-cscdr-gpu
@@ -33,11 +33,12 @@ run() { apptainer exec --nv --bind "$W:$W" "$SIF" env PYTHONIOENCODING=utf-8 "$@
 models=()
 pids=()
 for d in $DESIGNS; do
-  IFS=: read -r arch width depth seed <<< "$d"
-  m=model_design_${TAG}_${arch}_${width}x${depth}_s${seed}.pt
+  IFS=: read -r arch width depth seed lr <<< "$d"
+  lr=${lr:-2e-3}
+  m=model_design_${TAG}_${arch}_${width}x${depth}_s${seed}_lr${lr}.pt
   models+=("$m")
   echo "$(date +%T) start $m"
-  run python -u train.py "$STEPS" "$width" "$depth" 4 "$m" 0.3 0.2 "$arch" 1 - 0 2e-3 1 0.3 "$seed" - 0 0 0 \
+  run python -u train.py "$STEPS" "$width" "$depth" 4 "$m" 0.3 0.2 "$arch" 1 - 0 "$lr" 1 0.3 "$seed" - 0 0 0 \
     > "${m%.pt}.log" 2>&1 &
   pids+=($!)
 done
