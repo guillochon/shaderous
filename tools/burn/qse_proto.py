@@ -41,6 +41,7 @@ CO_ON = 0.03               # carbon + oxygen below this: on the path (the table'
 
 ST = dict(np.load(train.HERE / "qsestages.npz"))        # stages 1 and 2 (qse_stages_table.py)
 STAGES = os.environ.get("QSE_STAGES", "1") != "0"
+SI_TABLE = os.environ.get("QSE_SI", "1") != "0"   # 0: no constant-temperature silicon table
 STAGE3 = os.environ.get("QSE_STAGE3", "0") == "1"   # 1: the self-heated silicon stage (experimental: 2 of 3 worst step-test starts improve, it overshoots Ni56; off by default)
 C_OFF = float(ST["c_off"])  # carbon below this: stage 2
 O_OFF = 0.02               # oxygen below this: stage 3 (the silicon path starts at C + O < 0.02)
@@ -632,7 +633,8 @@ def cover_dt(rho, T, X, chunk=2000):
             lim = np.zeros(m)
         if STAGE3:
             path |= stage3_step(lr[s], T[s], X[s], tiny)[0]
-        path |= _si_step(lr[s], T[s], X[s], tiny)[0]
+        if SI_TABLE:
+            path |= _si_step(lr[s], T[s], X[s], tiny)[0]
         out[s] = np.where(path, np.inf, lim)
     return out
 
@@ -642,7 +644,7 @@ def covered(rho, T, X, chunk=2000):
     lr = np.log10(np.asarray(rho, dtype=np.float64))
     T, X = np.asarray(T, dtype=np.float64), np.asarray(X, dtype=np.float64)
     out = np.zeros(len(X), bool)
-    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + [_si_step]
+    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + ([_si_step] if SI_TABLE else [])
     for a in range(0, len(X), chunk):
         s = slice(a, a + chunk)
         dt = np.full(len(X[s]), 1e-12)
@@ -668,7 +670,7 @@ def hybrid_roll(model, rho, X0, T0, dt, steps, record=0):
     n = len(X)
     r_t = torch.tensor(lr, dtype=torch.float32, device=train.dev)
     rho_t = torch.tensor(rho, dtype=torch.float32, device=train.dev)
-    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + [_si_step]
+    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + ([_si_step] if SI_TABLE else [])
     dts = np.broadcast_to(np.asarray(dt, dtype=np.float64), (n,)).copy()
     seen = []
     at = set(np.random.default_rng(2).choice(steps, size=min(record, steps), replace=False).tolist()) if record else set()
