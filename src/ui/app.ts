@@ -22,7 +22,7 @@ import type { Block } from '../amr/tree';
 import { boxFrac, fracPos, gridDims } from '../domain';
 import { clipSegment, lockLine, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
-import { cellEquations, importance, rampColor, type Equation, type TermSphere } from './terms';
+import { cellEquations, importance, rampColor, type Equation, type TermCylinder, type TermSphere } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
 import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR } from '../particles/particles';
 import { type CellProbe, configFor, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, Sim, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
@@ -5152,11 +5152,12 @@ function massSinkRate(pos: number[]): number {
 
 /** The pinned cell's equations, to the queryView. */
 function setEquations(c: CellProbe) {
-  if (cylindrical(cfg)) return queryView.setEquations(null, 'Equations are shown on Cartesian and spherical grids only');
   const ce = cellEos(c);
   // A spherical run: the centers of the cell and its neighbors along r and theta (the probe's code
   // positions: x is r itself, or its logarithm's fraction, y is theta pi / box), no frame, sources
   // or point-mass pulls of their own (the monopole field holds those).
+  // An axisymmetric run: the cylindrical radius of the cell and its neighbors (code x is R).
+  const cyl: TermCylinder | null = cylindrical(cfg) ? { R: [-1, 0, 1].map((o) => c.pos[0] + o * c.dx) as [number, number, number] } : null;
   const sphere = spherical(cfg) ? sphGrid(cfg) : null;
   const sph: TermSphere | null = sphere
     ? (() => {
@@ -5176,7 +5177,7 @@ function setEquations(c: CellProbe) {
   const shear = cfg.problem.shear;
   const cosmo = cosmologyOf(cfg);
   const list = cellEquations({
-    ndim: cfg.ndim, sph, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, eosAt: ce.at, gext: cfg.gext,
+    ndim: cfg.ndim, sph, cyl, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, eosAt: ce.at, gext: cfg.gext,
     masses: sph ? [] : massesNow().filter((m) => !m.massless).map((m) => ({ gm: m.gm, pos: m.pos, soft: m.soft })),
     cooling: cfg.cooling, coolParams: cfg.coolParams, calm: calmRate(lastDiag?.t ?? 0),
     resistivity: cfg.resistivity,

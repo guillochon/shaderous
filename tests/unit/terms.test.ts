@@ -316,3 +316,43 @@ describe('equation terms on a spherical (r, theta) grid', () => {
     expect(termOf(one, 'momentum', 'pressure')!.value[1]).toBeCloseTo(0, 12);
   });
 });
+
+describe('equation terms on an axisymmetric (R, z) grid', () => {
+  // Cells at R = 2 + i * 0.2 and z = j * 0.2: primitives as functions of (R, z).
+  const R = [1.8, 2, 2.2] as [number, number, number];
+  function cylStencil(rho: (r: number, z: number) => number, v: (r: number, z: number) => number[], p: (r: number, z: number) => number): CellStencil {
+    const s: CellStencil = { u1: new Array(27).fill(null), u2: new Array(27).fill(null), g: [0, 0, 0] };
+    for (let j = -1; j <= 1; j++) {
+      for (let i = -1; i <= 1; i++) {
+        const n = i + 1 + 3 * (j + 1) + 9;
+        const [d, u] = [rho(R[i + 1], j * 0.2), v(R[i + 1], j * 0.2)];
+        const eint = eos.eintFromP(d, p(R[i + 1], j * 0.2));
+        s.u1[n] = [d, d * u[0], d * u[1], d * u[2]];
+        s.u2[n] = [eint + 0.5 * d * (u[0] ** 2 + u[1] ** 2 + u[2] ** 2), eint, 0, 0];
+      }
+    }
+    return s;
+  }
+  const cylInput = (st: CellStencil) => input(st, { ndim: 2, cyl: { R }, dx: 0.2, pos: [2, 0, 0] });
+
+  it('a flow rho v_R = C / R carries nothing in or out', () => {
+    const x = cylInput(cylStencil(() => 1, (r) => [3 / r, 0, 0], () => 1));
+    expect(termOf(x, 'mass', 'mass-flux')!.size).toBeLessThan(1e-9);
+  });
+
+  it('a uniform expansion v_R = R / 2 with v_z = z empties the cell at 2 rho', () => {
+    // div = (1 / R) d(R^2 / 2) / dR + 1 = 2.
+    const x = cylInput(cylStencil(() => 1, (r, z) => [r / 2, z, 0], () => 1));
+    expect(termOf(x, 'mass', 'mass-flux')!.value[0]).toBeCloseTo(-2, 1);
+  });
+
+  it('swirl v_phi pushes outward at rho v^2 / R; a pressure gradient is d P / d R and d P / d z', () => {
+    const w = 0.7;
+    const f = termOf(cylInput(cylStencil(() => 2, () => [0, 0, w], () => 1)), 'momentum', 'mom-flux')!.value;
+    expect(f[0]).toBeCloseTo((2 * w * w) / 2, 12);
+    expect(Math.abs(f[1]) + Math.abs(f[2])).toBeLessThan(1e-12);
+    const g = termOf(cylInput(cylStencil(() => 1, () => [0, 0, 0], (r, z) => 5 + 2 * r + 3 * z)), 'momentum', 'pressure')!.value;
+    expect(g[0]).toBeCloseTo(-2, 8);
+    expect(g[1]).toBeCloseTo(-3, 8);
+  });
+});

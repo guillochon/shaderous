@@ -47,8 +47,18 @@ export interface TermSphere {
   theta: [number, number, number];
 }
 
+/**
+ * An axisymmetric (R, z) run's geometry at the cell: the vector components are (v_R, v_z, v_phi).
+ * The cylindrical radius of the cell and of its neighbors along R, at offsets -1, 0, +1.
+ */
+export interface TermCylinder {
+  R: [number, number, number];
+}
+
 export interface TermInput {
   ndim: 1 | 2 | 3;
+  /** an axisymmetric run's geometry (its magnetic terms are left out) */
+  cyl?: TermCylinder | null;
   /** a spherical run's geometry; without it the grid is Cartesian */
   sph?: TermSphere | null;
   dx: number;
@@ -264,7 +274,8 @@ export function cellEquations(x: TermInput): Equation[] | null {
   const X = z.rx.map((r) => r / z.rho);
   const eos = x.eosAt && X.length ? x.eosAt(X) : x.eos;
   const axes = x.ndim;
-  const mhd = !!x.stencil.b && z.hasB;
+  const cyl = x.cyl ?? null;
+  const mhd = !!x.stencil.b && z.hasB && !cyl;
   const withB = (q: Prim) => q.hasB;
   // A spherical run: the divergence of a flux F is (r^-k) d(r^k F_r) / dr + (r sin^l)^-1 d(sin^l F_theta) / d theta,
   // with k = 2 and l = 1 for a scalar's, and for a vector's component b of a tensor T: k = 3 for the
@@ -277,8 +288,16 @@ export function cellEquations(x: TermInput): Equation[] | null {
     if (axes > 1) s += derivAlong(c, 1, (q, o) => Math.sin(sph!.theta[o + 1]) ** l * flux(q, 1), sph!.theta, usable) / (r0 * Math.sin(th0) ** l);
     return s;
   };
+  // An axisymmetric run: (R^-k) d(R^k F_R) / dR + d F_z / d z, with k = 1 for a scalar's flux and
+  // for the components of a tensor along R and z, k = 2 for phi (the T_R phi / R folded in).
+  const cdiv = (flux: (q: Prim, a: number) => number, k: number, usable?: (q: Prim) => boolean) => {
+    let s = derivAlong(c, 0, (q, o) => cyl!.R[o + 1] ** k * flux(q, 0), cyl!.R, usable) / cyl!.R[1] ** k;
+    if (axes > 1) s += deriv(c, (q) => flux(q, 1), 1, x.dx, usable);
+    return s;
+  };
   // The divergence of a flux whose component along axis a is flux(q, a).
   const div = (flux: (q: Prim, a: number) => number, usable?: (q: Prim) => boolean) => {
+    if (cyl) return cdiv(flux, 1, usable);
     if (sph) return sdiv(flux, 2, 1, usable);
     let s = 0;
     for (let a = 0; a < axes; a++) s += deriv(c, (q) => flux(q, a), a, x.dx, usable);
@@ -286,8 +305,9 @@ export function cellEquations(x: TermInput): Equation[] | null {
   };
   // The divergence of the momentum flux rho v v, component b: the curvature terms of a vector's.
   const momDiv = (b: number) => {
-    if (!sph) return div((q, a) => q.rho * q.v[a] * q.v[b]);
+    if (!sph && !cyl) return div((q, a) => q.rho * q.v[a] * q.v[b]);
     const T = (q: Prim, a: number, d: number) => q.rho * q.v[a] * q.v[d];
+    if (cyl) return b === 0 ? cdiv((q, a) => T(q, a, 0), 1) - T(z, 2, 2) / cyl.R[1] : cdiv((q, a) => T(q, a, b), b === 2 ? 2 : 1);
     if (b === 0) return sdiv((q, a) => T(q, a, 0), 2, 1) - (T(z, 1, 1) + T(z, 2, 2)) / r0;
     if (b === 1) return sdiv((q, a) => T(q, a, 1), 3, 1) - (cot0 * T(z, 2, 2)) / r0;
     return sdiv((q, a) => T(q, a, 2), 3, 2);
@@ -295,6 +315,7 @@ export function cellEquations(x: TermInput): Equation[] | null {
   // The gradient of the pressure, component a: d / d r, and (1 / r) d / d theta, in a spherical run.
   const gradP = (a: number) => {
     if (a >= axes) return 0;
+    if (cyl && a === 0) return derivAlong(c, 0, (q) => q.p, cyl.R);
     if (sph) return derivAlong(c, a, (q) => q.p, a === 0 ? sph.r : sph.theta) / (a === 0 ? 1 : r0);
     return deriv(c, (q) => q.p, a, x.dx);
   };
