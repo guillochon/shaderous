@@ -47,8 +47,13 @@ fn sr_cooling(st: NewState, dt: f32) -> NewState {
   let S = st.u1.yzw + W * w.u * dq;
   let tau = st.u2.x + W * W * dq;
   let r = sr_recover(st.u1.x, S, tau, e1);
-  if (r.floored) {
-    // (The cooled state at the cell's own velocity, which the recovery could not find.)
+  // Cold fast gas (eps below SR_ETA u^2, as the update's entropy path has it): its heat is a
+  // difference of tau and |S| far below their rounding, and recovered from them it came out at
+  // the pressure floor (fast ejecta of sr-jet-breakout-cooling at T = 1e-13, under a cooling
+  // floor of 1e-3). It keeps its velocity and takes the cooled e; the momentum this leaves out,
+  // of order e / rho of S's change, is below what the state resolves anyway.
+  if (r.floored || e1 < SR_ETA * w.rho * dot(w.u, w.u)) {
+    // (The cooled state at the cell's own velocity.)
     let s = sr_state(w.rho, w.u, (sr_gamma() - 1.0) * e1);
     return NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, e1, st.u2.zw));
   }

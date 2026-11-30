@@ -1,0 +1,15 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-jet-breakout-cooling",
+  "extends": "sr-jet-breakout",
+  "name": "Jet breaking out of a star: cooling cocoon, three gases",
+  "variant": "Cooling, three gases",
+  "blurb": "The jet breaking out of a star, with the shocked stellar gas of its cocoon radiating (optically thin, a bremsstrahlung-like rate rho^2 T^(1/2), computed in each cell's own frame over its proper time; the cold star and medium below their own temperature do not cool) and three passive species marking the gas by where it started: the jet's, the star's and the medium's. The cocoon radiates about a third of its heat by the time the jet is out of the star; the species show the star's gas mixing into the cocoon and carried out behind the head.",
+  "physics": {
+    "cooling": "power",
+    "coolParams": { "rate": 0.3, "alpha": 0.5, "heat": 0, "tFloor": 0.001 },
+    "species": ["jet", "star", "medium"]
+  },
+  "view": { "field": 0, "log": true, "mode": "slice" }
+}

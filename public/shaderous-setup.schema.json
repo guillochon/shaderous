@@ -4610,7 +4610,7 @@
        "name"
       ],
       "additionalProperties": false,
-      "description": "For a spherical (r, theta) run with special relativity: a cold star at rest, its density falling as a power of r and to nothing at its surface, in thin gas; a hot relativistic jet held in a cone about the z axis at the star’s center, which bores through the star, inflates a cocoon and breaks out of its surface."
+      "description": "For a spherical (r, theta) run with special relativity: a cold star at rest, its density falling as a power of r and to nothing at its surface, in thin gas; a hot relativistic jet held in a cone about the z axis at the star’s center, which bores through the star, inflates a cocoon and breaks out of its surface. With species named jet, star and medium, each marks the gas that starts there."
      },
      {
       "type": "object",

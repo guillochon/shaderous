@@ -12,6 +12,7 @@ import { OUTFLOW } from '../problems/boundaries';
 import { all, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
 import { problemById } from '../presets/index';
 import { leafCells } from './sph';
+import { sphGrid } from '../spherical';
 import { PARAM_BYTES, type Sim, type SimConfig } from '../sim';
 import { withAmr, withSim, type TestDef } from './tests';
 import type { AmrSim, LeafCells } from '../amr/amr_sim';
@@ -884,6 +885,77 @@ export const SR_TESTS: TestDef[] = [
         return {
           pass: Math.abs(speed / vh - 1) < 0.15 && Math.abs(Wb / W - 1) < 0.01 && d.maxMach <= 50.1,
           metrics: { head_speed: speed, momentum_balance_speed: vh, beam_lorentz: Wb, max_lorentz: d.maxMach, steps },
+        };
+      });
+    },
+  },
+  {
+    id: 'sr-jet-breakout-cooling',
+    name: 'Special relativity: the jet breaking out of a star with a cooling cocoon and three species (preset)',
+    criterion: 'The sr-jet-breakout-cooling preset and the standard one on 256^2 (r, theta) cells to t = 3.5: the species jet, star and medium sum to 1 within 1e-5 and lie in [-1e-4, 1 + 1e-4] at every cell; the medium’s species mass (X D over the cells’ volumes) kept to 1e-4 (none has reached the outer boundary), the star’s to 1e-3 (star gas the cocoon pushes into the nozzle’s held cells leaves the grid there: 1.7e-4 with the cooling off, 4e-4 with it); the jet’s gas (the passive scalar above 1/2) out of the star within 10 degrees of both poles (taken over the cone: the cocoon is turbulent, and the reach on the axis alone varied from 1.1 to 2.7 with the cooling rate, not in order); the gas inside the star holding under 0.8 of the heat it has without cooling (the cocoon radiates; measured 0.68, 0.65 and 0.67 at rates of 0.03, 0.3 and 1); no cell above the speed limit',
+    async run(gpu) {
+      const n = 256;
+      const over = { relativity: 'special' as const, limiter: 'mc' as const, cfl: 0.4, ndim: 2 as const, tEnd: 3.5 };
+      // Heat (proper internal energy e, weighed by W for the lab volume) inside the star, outside the nozzle.
+      const heatIn = (sim: Sim, u1: Float32Array, u2: Float32Array) => {
+        const g = sphGrid(sim.cfg);
+        let h = 0;
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n; i++) {
+            const r = g.r(i);
+            if (r < 0.1 || r > 1) continue;
+            const q = j * n + i;
+            const pr = closedForm({ D: u1[4 * q], S: [u1[4 * q + 1], u1[4 * q + 2], u1[4 * q + 3]], tau: u2[4 * q] }, u2[4 * q + 1], 4 / 3);
+            h += u2[4 * q + 1] * Math.sqrt(1 + pr.u[0] ** 2 + pr.u[1] ** 2 + pr.u[2] ** 2) * g.volume(i, j);
+          }
+        return h;
+      };
+      // The jet's reach: the outermost cell within 10 degrees of a pole (north: theta near 0) holding its gas.
+      const reachOf = (sim: Sim, u1: Float32Array, u2: Float32Array, north: boolean) => {
+        const g = sphGrid(sim.cfg);
+        let r = 0;
+        for (let j = 0; j < n; j++) {
+          const th = ((j + 0.5) / n) * Math.PI;
+          if ((north ? th : Math.PI - th) > Math.PI / 18) continue;
+          for (let i = 0; i < n; i++) if (u2[4 * (j * n + i) + 2] / u1[4 * (j * n + i)] > 0.5) r = Math.max(r, g.r(i));
+        }
+        return r;
+      };
+      const plain = await withSim(gpu, problemById('sr-jet-breakout'), n, over, async (sim) => {
+        await sim.runToEnd();
+        const { u1, u2 } = await sim.readState();
+        return heatIn(sim, u1, u2);
+      });
+      return withSim(gpu, problemById('sr-jet-breakout-cooling'), n, over, async (sim) => {
+        const g = sphGrid(sim.cfg);
+        const vol = (q: number) => g.volume(q % n, Math.floor(q / n));
+        const mass = (X: Float32Array[], u1: Float32Array) => X.map((x) => x.reduce((t, v, q) => t + v * u1[4 * q] * vol(q), 0));
+        const a = mass(await sim.readSpecies(), (await sim.readState()).u1);
+        const steps = await sim.runToEnd();
+        const { u1, u2 } = await sim.readState();
+        const X = await sim.readSpecies();
+        const b = mass(X, u1);
+        let sum = 0;
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let q = 0; q < X[0].length; q++) {
+          sum = Math.max(sum, Math.abs(X[0][q] + X[1][q] + X[2][q] - 1));
+          for (const x of X) {
+            lo = Math.min(lo, x[q]);
+            hi = Math.max(hi, x[q]);
+          }
+        }
+        const d = await sim.diagnostics();
+        const heat = heatIn(sim, u1, u2);
+        const m = {
+          sum_error: sum, min: lo, max: hi,
+          star_mass_drift: Math.abs(b[1] / a[1] - 1), medium_mass_drift: Math.abs(b[2] / a[2] - 1), jet_mass_growth: b[0] / a[0],
+          reach_north: reachOf(sim, u1, u2, true), reach_south: reachOf(sim, u1, u2, false),
+          heat_in_star: heat, heat_in_star_without_cooling: plain, heat_ratio: heat / plain, max_lorentz: d.maxMach, floored: d.floored, steps,
+        };
+        return {
+          pass: sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && m.star_mass_drift < 1e-3 && m.medium_mass_drift < 1e-4 && m.jet_mass_growth > 1 && m.reach_north > 1 && m.reach_south > 1 && m.heat_ratio < 0.8 && d.maxMach <= 50.1,
+          metrics: m,
         };
       });
     },

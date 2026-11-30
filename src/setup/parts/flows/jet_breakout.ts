@@ -7,7 +7,8 @@
 // reach W_0 h_0 once its heat has turned into motion. No gravity: the jet is far above escape
 // speed, and Newtonian gravity with relativistic gas is not consistent.
 // Positions come as (R, z) and velocities go out as (v_R, v_z, v_phi), as for every part of a
-// spherical run (setup/spec.ts DomainSpec.geometry).
+// spherical run (setup/spec.ts DomainSpec.geometry). A run with species named jet, star or medium
+// gets each where it starts (passive tracers, which mix in the cocoon).
 import type { FlowDef } from '../flow';
 
 interface Breakout {
@@ -28,7 +29,7 @@ interface Breakout {
 const breakout: FlowDef<Breakout & Record<string, number | boolean>> = {
   name: 'jet-breakout',
   label: 'Relativistic jet breaking out of a star',
-  tip: 'For a spherical (r, theta) run with special relativity: a cold star at rest, its density falling as a power of r and to nothing at its surface, in thin gas; a hot relativistic jet held in a cone about the z axis at the star’s center, which bores through the star, inflates a cocoon and breaks out of its surface.',
+  tip: 'For a spherical (r, theta) run with special relativity: a cold star at rest, its density falling as a power of r and to nothing at its surface, in thin gas; a hot relativistic jet held in a cone about the z axis at the star’s center, which bores through the star, inflates a cocoon and breaks out of its surface. With species named jet, star and medium, each marks the gas that starts there.',
   wholeBox: true,
   requires: [
     { fact: 'domain.geometry', is: 'spherical', reason: 'A jet from a star’s center: for a spherical (r, theta) run' },
@@ -50,6 +51,10 @@ const breakout: FlowDef<Breakout & Record<string, number | boolean>> = {
   },
   init: (ctx, q) => {
     const gamma = ctx.eos.params.gamma;
+    // Mass fractions of the species jet, star and medium, where the run has them (others 0).
+    const names = ctx.species ?? [];
+    const tracers = ['jet', 'star', 'medium'].some((k) => names.includes(k));
+    const X = (which: string) => (tracers ? names.map((k) => (k === which ? 1 : 0)) : undefined);
     const th0 = (q.thetaJet * Math.PI) / 180;
     const W0 = q.lorentz;
     const v0 = Math.sqrt(1 - 1 / (W0 * W0));
@@ -67,10 +72,10 @@ const breakout: FlowDef<Breakout & Record<string, number | boolean>> = {
       if (inCone && r <= q.rJet) {
         const s = Math.sin(th);
         const c = Math.cos(th);
-        return { rho: q.rhoJet, vx: v0 * s, vy: v0 * c, vz: 0, p: pJet, s: 1, fixed: true };
+        return { rho: q.rhoJet, vx: v0 * s, vy: v0 * c, vz: 0, p: pJet, s: 1, fixed: true, X: X('jet') };
       }
       const rho = star(r);
-      return { rho, vx: 0, vy: 0, vz: 0, p: q.pStar * rho, s: 0 };
+      return { rho, vx: 0, vy: 0, vz: 0, p: q.pStar * rho, s: 0, X: X(r < q.rStar ? 'star' : 'medium') };
     };
   },
 };

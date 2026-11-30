@@ -650,6 +650,20 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   Newtonian decay to $`6\times10^{-6}`$ (blocks $`2.5\times10^{-5}`$); at 0.9, against a float64 RK4
   of $`d(\tau, S)/dt = -\Lambda(W, u)`$, $`e`$ 0.8697 against 0.8704 and $`u`$ 2.3890 against 2.3884
   (from 2.065: lab-uniform gas is not the boosted rest-frame decay, which would leave $`e`$ at 1.02).
+- **Preset `sr-jet-breakout-cooling`**: the breakout with $`\Lambda = 0.3\rho^2T^{1/2}`$ down to
+  $`T = 10^{-3}`$ (the star's and medium's own temperature, so only shocked gas cools) and the
+  species jet, star and medium, which the `jet-breakout` flow fills where a run has them. Test
+  `sr-jet-breakout-cooling` (256^2, $`t = 3.5`$): fractions sum to 1 to $`2\times10^{-7}`$; the
+  medium's mass to $`6\times10^{-7}`$, the star's to $`4\times10^{-4}`$ (star gas the cocoon pushes into
+  the nozzle's held cells leaves there: $`1.7\times10^{-4}`$ with cooling off); out of the star at
+  both poles; the gas inside the star holds 0.65 of its heat without cooling (0.68 to 0.67 for
+  rates 0.03 to 1). The reach on the axis alone is noisy (1.1 to 2.7 across rates, not in
+  order), so the test takes it over the 10 degrees about each pole.
+  Cooling also made cold fast gas at the cocoon's edge, whose heat recovered from $`	au`$ and
+  $`|\mathbf{S}|`$ after cooling came out at the pressure floor (11 cells at 512^2 by $`t = 2.5`$,
+  none with cooling off): `sr_cooling` now keeps such cells' velocity and takes the cooled $`e`$
+  where $`arepsilon < 10^{-3}u^2`$, as the update's entropy path does. 3 cells remain, in gas
+  at $`T \sim 10^{-8}`$, far under the cooling floor: open, the cold gas's own heat, not the rate.
 
 ## 10. Validation tests
 
