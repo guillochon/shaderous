@@ -988,8 +988,10 @@ FEAT = float(os.environ.get("BURN_FEAT", "0"))
 FEAT_LAYERS = os.environ.get("BURN_FEAT_LAYERS", "last")
 # The rotation and scale are refitted every BURN_FEAT_EVERY steps and held in between: fitted on
 # every step (an SVD in double precision per matched layer), matching all four layers ran at a
-# fifth of the speed of plain training (round x2, 2026-11-30).
-FEAT_EVERY = int(os.environ.get("BURN_FEAT_EVERY", "25"))
+# fifth of the speed of plain training (round x2, 2026-11-30); with a 1024-wide teacher, four such
+# students on one node, each on all 32 cores, ran 15 times slower than plain training (x3).
+# BURN_FEAT_THREADS caps the CPU threads (default 4).
+FEAT_EVERY = int(os.environ.get("BURN_FEAT_EVERY", "100"))
 # BURN_FEAT_ALPHA > 0: whitened Procrustes (Vernij's "Plato's Imprint", 2026-11-30): both layers'
 # principal axes are damped by (eigenvalue + gamma mean eigenvalue)^(-alpha/2) before the rotation
 # is fitted, and the map recolors into the student's spectrum, so a few dominant directions
@@ -1000,10 +1002,12 @@ _feat_fit = {}
 _feat_step = [0]
 
 
-def hidden(model, log_rho, log_T, log_dt, X):
-    """The model's hidden layers' outputs (after each activation) for these inputs."""
-    rates = True if isinstance(model, FluxBurner) else model.rates
-    h = features(log_rho, log_T, log_dt, X.clamp_min(0.0), rates)
+def hidden(model, log_rho, log_T, log_dt, X, h=None):
+    """The model's hidden layers' outputs (after each activation) for these inputs (or for their
+    features h, when given: a student and teacher of one kind share them)."""
+    if h is None:
+        rates = True if isinstance(model, FluxBurner) else model.rates
+        h = features(log_rho, log_T, log_dt, X.clamp_min(0.0), rates)
     out = []
     for layer in model.net[:-1]:
         h = layer(h)
@@ -1019,9 +1023,13 @@ def _procrustes_map(Zs, Zt):
     Zs64, Zt64 = Zs.double(), Zt.double()
     C = (Zt64.T @ Zs64).cpu()                                  # teacher width by student width
     if FEAT_ALPHA <= 0:
-        U, S, Vh = torch.linalg.svd(C, full_matrices=False)
-        sc = S.sum() / (Zt64 ** 2).sum().cpu().clamp_min(1e-30)
-        M = sc * (U @ Vh)
+        # the polar factor of C, C (C^T C)^(-1/2) = U V^T of its SVD, from the eigenvectors of the
+        # student-width C^T C (a far smaller problem than C's SVD for a wide teacher)
+        e, V = torch.linalg.eigh(C.T @ C)
+        sv = e.clamp_min(0).sqrt()
+        inv = torch.where(sv > 1e-12 * sv.max(), 1.0 / sv.clamp_min(1e-300), torch.zeros_like(sv))
+        sc = sv.sum() / (Zt64 ** 2).sum().cpu().clamp_min(1e-30)
+        M = sc * (C @ (V * inv[None, :]) @ V.T)
     else:
         et, Vt = torch.linalg.eigh((Zt64.T @ Zt64).cpu())
         es, Vs = torch.linalg.eigh((Zs64.T @ Zs64).cpu())
@@ -1054,9 +1062,12 @@ def procrustes_loss(Zs, Zt, key=None):
 
 
 def feature_loss(model, teacher, inputs):
-    hs = hidden(model, *inputs)
+    rs = True if isinstance(model, FluxBurner) else model.rates
+    rt = True if isinstance(teacher, FluxBurner) else teacher.rates
+    f = features(*inputs[:3], inputs[3].clamp_min(0.0), rs)
+    hs = hidden(model, *inputs, h=f)
     with torch.no_grad():
-        ht = hidden(teacher, *inputs)
+        ht = hidden(teacher, *inputs, h=f.detach() if rt == rs else None)
     if FEAT_LAYERS == "all":
         pairs = [(hs[k], ht[min(len(ht) - 1, round((k + 1) * len(ht) / len(hs)) - 1)]) for k in range(len(hs))]
     else:
@@ -1108,6 +1119,8 @@ def main():
         from patch import TPairs
         tpairs = TPairs(HERE / "tpairs.npz")
     torch.manual_seed(seed)
+    if teacher is not None and FEAT > 0:
+        torch.set_num_threads(int(os.environ.get("BURN_FEAT_THREADS", "4")))
     tag = f"w{width}d{depth}h{hard:g}"
     rho, X, T, t = load()
     rng = np.random.default_rng(1)
