@@ -7,8 +7,9 @@ The bibliography files stay as written: this script never rewrites them.
     python util/check_citations.py                 # also check every entry online
     python util/check_citations.py --source open   # Crossref and arXiv even with an ADS token
 
-Online, each entry is checked against ADS when ADS_TOKEN is set (in the
-environment or in .env at the repo root): by DOI, then arXiv id, then first
+Online, each entry is checked against SciX (the successor to ADS, same API) when
+a token is set: SCIX_API_TOKEN, ADS_TOKEN or ADS_DEV_KEY, in the environment or in
+.env at the paper root or the repository root above it: by DOI, then arXiv id, then first
 author, year and title. That run writes paper/bibcodes.json and a raw ADS export
 to paper/ads_export_raw.bib for comparison (gitignored; not the bibliography).
 Without a token, or with --source open, entries with a DOI are checked against
@@ -24,6 +25,8 @@ import os
 import re
 import sys
 import time
+import difflib
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,7 +37,8 @@ from paperconf import PAPER, ROOT, bibs, flatten, utf8_stdout
 
 BIBCODES_PATH = PAPER / "bibcodes.json"
 EXPORT_PATH = PAPER / "ads_export_raw.bib"
-ADS_API = "https://api.adsabs.harvard.edu/v1"
+ADS_API = os.environ.get("SCIX_API_BASE", "https://api.adsabs.harvard.edu/v1")
+TOKEN_VARS = ("SCIX_API_TOKEN", "ADS_TOKEN", "ADS_DEV_KEY")
 USER_AGENT = "paper-template-check-citations/1.0"
 
 CITE = re.compile(r"\\(?:no)?cite[a-zA-Z]*\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]*)\}")
@@ -56,6 +60,13 @@ def load_env(path: Path) -> None:
             continue
         key, value = line.split("=", 1)
         os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
+def ads_token() -> str:
+    for name in TOKEN_VARS:
+        if os.environ.get(name):
+            return os.environ[name]
+    return ""
 
 
 def parse_fields(body: str) -> dict[str, str]:
@@ -159,9 +170,22 @@ def cite_keys() -> list[str]:
 
 
 def norm(value: str) -> str:
+    value = re.sub(r"<[^>]+>", "", value)
+    value = re.sub(r"\\['\"`^~=.]\s*\{?\\([ij])\}?", r"\1", value)  # dotless i, j
+    value = re.sub(r"\\['\"`^~=.]\s*\{?([a-zA-Z])\}?", r"\1", value)  # TeX accents
+    value = unicodedata.normalize("NFKD", value)
+    value = "".join(c for c in value if not unicodedata.combining(c))
     value = re.sub(r"\\[a-zA-Z]+", "", value)
     value = re.sub(r"[{}$~\\]", "", value).lower()
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", value).split())
+
+
+def same_title(a: str, b: str) -> bool:
+    """Equal up to markup, accents, small typos, or one title extending the other."""
+    a, b = norm(a), norm(b)
+    if not a or not b:
+        return True
+    return a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() >= 0.9
 
 
 def doi_of(fields: dict[str, str]) -> str:
@@ -188,7 +212,7 @@ def compare(fields: dict[str, str], found: dict) -> list[str]:
     page = found.get("page") or ""
     if fields.get("pages") and page and norm(fields["pages"].split("-")[0]) != norm(page.split("-")[0]):
         issues.append(f"page {fields['pages']}->{page}")
-    if norm(fields.get("title", ""))[:40] != norm(found.get("title", ""))[:40]:
+    if not same_title(fields.get("title", ""), found.get("title", "")):
         issues.append(f'TITLE: "{found.get("title", "")}"')
     first = norm(first_author(fields))
     if first and first not in norm(found.get("first_author", "")):
@@ -203,7 +227,7 @@ def compare(fields: dict[str, str], found: dict) -> list[str]:
 
 def ads_request(method: str, path: str, payload: dict | None = None, params: dict | None = None):
     url = ADS_API + path
-    headers = {"Authorization": "Bearer " + os.environ["ADS_TOKEN"]}
+    headers = {"Authorization": "Bearer " + ads_token()}
     data = None
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -262,19 +286,37 @@ def ads_record(doc: dict) -> dict:
 
 def validate_ads(entries: dict) -> list[str]:
     bibcodes: dict[str, str] = {}
-    problems = []
+    problems, unverified = [], []
     for key, (_kind, fields, _source) in entries.items():
         docs, how = ads_find(fields)
         time.sleep(0.1)
-        if not docs:
+        doc = None
+        issues: list[str] = []
+        if docs:
+            docs.sort(key=lambda doc: (doc.get("doctype") == "eprint",))
+            doc = docs[0]
+            record = ads_record(doc)
+            if how == "arxiv" and not fields.get("journal", "").lower().startswith("arxiv"):
+                for name in ("year", "volume", "page"):  # an eprint record predates the published paper
+                    record.pop(name, None)
+            issues = compare(fields, record)
+        label = doc["bibcode"] if doc else "-"
+        if issues or not doc:
+            # ADS may lack the record or have it wrong; the DOI registry is the arbiter.
+            registry_issues, source = registry_check(fields)
+            if registry_issues is not None:
+                issues, how, label = registry_issues, source, label if doc else source
+            elif not doc and not doi_of(fields):
+                print(f"{key:<28} {'UNVERIFIED':<22} no ADS record and no DOI; check by hand")
+                unverified.append(key)
+                continue
+        if not doc and label in ("-",):
             print(f"{key:<28} {'NOT FOUND':<22} {how:<12} {fields.get('title', '')}")
             problems.append(key)
             continue
-        docs.sort(key=lambda doc: (doc.get("doctype") == "eprint",))
-        doc = docs[0]
-        issues = compare(fields, ads_record(doc))
-        print(f"{key:<28} {doc['bibcode']:<22} {how:<12} {'; '.join(issues) if issues else 'OK'}")
-        bibcodes[key] = doc["bibcode"]
+        print(f"{key:<28} {label:<22} {how:<12} {'; '.join(issues) if issues else 'OK'}")
+        if doc:
+            bibcodes[key] = doc["bibcode"]
         if issues:
             problems.append(key)
     BIBCODES_PATH.write_text(json.dumps(dict(sorted(bibcodes.items())), indent=2) + "\n", encoding="utf-8")
@@ -289,7 +331,8 @@ def validate_ads(entries: dict) -> list[str]:
             "% this file: the hand-written entries are the source of truth.\n\n"
         )
         EXPORT_PATH.write_text(header + exported["export"], encoding="utf-8")
-    print(f"checked {len(entries)} against ADS; problems {len(problems)}")
+    print(f"checked {len(entries) - len(unverified)} against SciX and DOI registries; "
+          f"problems {len(problems)}; unverified {len(unverified)}")
     return problems
 
 
@@ -326,6 +369,8 @@ def crossref_record(doi: str) -> dict | None:
     parts = issued.get("date-parts") or [[None]]
     authors = msg.get("author") or [{}]
     first = authors[0].get("family") or authors[0].get("name") or ""
+    if authors[0].get("given"):  # some records swap family and given name
+        first += " " + authors[0]["given"]
     return {
         "title": " ".join(re.sub(r"<[^>]+>", "", (msg.get("title") or [""])[0]).split()),
         "year": parts[0][0],
@@ -334,6 +379,37 @@ def crossref_record(doi: str) -> dict | None:
         "page": msg.get("page") or msg.get("article-number") or "",
         "doi": msg.get("DOI", ""),
     }
+
+
+def datacite_record(doi: str) -> dict | None:
+    raw = get("https://api.datacite.org/dois/" + urllib.parse.quote(doi, safe="/"))
+    if raw is None:
+        return None
+    attrs = json.loads(raw)["data"]["attributes"]
+    creators = attrs.get("creators") or [{}]
+    return {
+        "title": " ".join(((attrs.get("titles") or [{}])[0].get("title") or "").split()),
+        "year": attrs.get("publicationYear"),
+        "first_author": creators[0].get("familyName") or creators[0].get("name") or "",
+        "doi": attrs.get("doi", ""),
+    }
+
+
+def registry_check(fields: dict[str, str]) -> tuple[list[str] | None, str]:
+    """Check an entry by DOI against Crossref, then DataCite. None when neither knows it."""
+    doi = doi_of(fields)
+    if not doi:
+        return None, ""
+    try:
+        for how, lookup in (("crossref", crossref_record), ("datacite", datacite_record)):
+            record = lookup(doi)
+            if record:
+                if how == "datacite":  # software and data records: version, page and volume do not apply
+                    record = {k: v for k, v in record.items() if k in ("title", "year", "first_author")}
+                return compare(fields, record), how
+    except Unreachable:
+        return None, ""
+    return None, ""
 
 
 def arxiv_record(eprint: str) -> dict | None:
@@ -416,16 +492,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--keys", action="store_true", help="check citation keys only; no network")
     parser.add_argument("--source", choices=["auto", "ads", "open"], default="auto",
-                        help="auto: ADS if ADS_TOKEN is set, else Crossref and arXiv")
+                        help="auto: SciX if a token is set, else Crossref and arXiv")
     args = parser.parse_args()
-    load_env(ROOT / ".env")
+    for env in (ROOT / ".env", ROOT.parent / ".env"):
+        load_env(env)
     entries, duplicates = load_bibs()
     problems = check_keys(entries, duplicates)
     if args.keys:
         return 1 if problems else 0
-    use_ads = args.source == "ads" or (args.source == "auto" and os.environ.get("ADS_TOKEN"))
-    if args.source == "ads" and not os.environ.get("ADS_TOKEN"):
-        raise SystemExit("ADS_TOKEN is not set. Put it in .env (https://ui.adsabs.harvard.edu/user/settings/token).")
+    use_ads = args.source == "ads" or (args.source == "auto" and ads_token())
+    if args.source == "ads" and not ads_token():
+        raise SystemExit("No SciX token. Put SCIX_API_TOKEN in .env (https://scixplorer.org/user/settings/token).")
     problems.extend(validate_ads(entries) if use_ads else validate_open(entries))
     return 1 if problems else 0
 
