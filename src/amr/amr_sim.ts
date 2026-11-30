@@ -1055,8 +1055,6 @@ export class AmrSim implements Simulation {
     // Light particles step with the whole mesh: their deposit must be in every solve, and
     // within a cycle the potential is solved block by block (plans/hybrid-particles.md 3.3).
     if (particlesOn(this.cfg)) return 0;
-    // Nor special relativity, so far (plans/special-relativity.md 8): its tests are of one step for all.
-    if (relativistic(this.cfg)) return 0;
     const most = isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS;
     if (this.cfg.timeBins === TIME_BINS_AUTO) {
       // Automatic: cycles of up to 16 substeps, wherever per-block timesteps are available. The

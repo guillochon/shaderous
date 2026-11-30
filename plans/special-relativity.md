@@ -633,6 +633,14 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   column rotating in balance, $`p = 1 + 2R^2`$: $`u_R`$ $`1.2\times10^{-4}`$ at $`t = 1`$), and
   `sr-jet-axisymmetric` (preset: the $`W = 7`$ beam as a round jet, its head at 0.443 against
   0.424 from one-dimensional momentum balance).
+- **Per-block timesteps.** Nothing of their own: the deposit pass's `advance` is `sr_advance`,
+  which recovers the cell after the faster side's second-half fluxes (with the entropy path for
+  cold gas), and a stale neighbor's ghost is predicted in place from primitives as any other.
+  The spherical sources take the half step's pressure, the whole step's worth at the block's
+  own update, which the faces' halves sum to. `sr-amr-bins` (timeBins 3): blast wave 2 on 3
+  levels L1 0.079, shell 8.16, shock 1.9 cells (as with one step), $`\tau`$ to $`8\times10^{-8}`$,
+  86% of the block updates; the 2D blast's emptied center at 4.6 times its median pressure; the
+  spherical blast's shell on every ray where one timestep puts it, on 51% of the updates.
 
 ## 10. Validation tests
 

@@ -14,7 +14,7 @@ import { problemById } from '../presets/index';
 import { leafCells } from './sph';
 import { PARAM_BYTES, type Sim, type SimConfig } from '../sim';
 import { withAmr, withSim, type TestDef } from './tests';
-import type { LeafCells } from '../amr/amr_sim';
+import type { AmrSim, LeafCells } from '../amr/amr_sim';
 
 const G53 = 5 / 3;
 
@@ -580,6 +580,94 @@ export const SR_TESTS: TestDef[] = [
           metrics: { l1, shell_peak: peak, shock_error_finest_cells: (shock - exact) * 512, fraction_of_uniform_cells: frac, D_drift: dm, tau_drift: de, floored: d1.floored, regrids: sim.regrids, steps },
         };
       });
+    },
+  },
+  {
+    id: 'sr-amr-bins',
+    name: 'Special relativity: per-block timesteps on the adaptive mesh',
+    criterion: 'With blocks stepping up to 8 times less often than the fastest (timeBins 3): the second blast wave on 3 levels (1D, 512 finest, t = 0.4) with L1 < 0.1, the shell above 7 and the shock within 2.5 finest cells, as with one timestep; D and tau to 1e-6; the 2D blast (sr-blast-2d, 1024 finest, 3 levels, t = 0.3) with no cell in its emptied center (r < 0.1) above 20 times the median pressure and D to 1e-5; the spherical blast on 2 levels (256^2 finest) with its shell within a finest cell of the one-timestep run’s on 64 rays, D to 1e-6; slow blocks in a bin above 0 in all three, and fewer block updates than with one timestep',
+    async run(gpu) {
+      const bins = { timeBins: 3, timeBinsAlways: true };
+      const m: Record<string, number> = {};
+      let pass = true;
+      const topBin = async (sim: AmrSim) => {
+        const b = await sim.readBins();
+        return Math.max(...sim.tree.leaves().map((l) => b[l.slot]));
+      };
+      // 1D: the second blast wave.
+      await withAmr(gpu, srProblem('sr-amr-bins-1d', 0.4, tubeInit(BLAST2.L, BLAST2.R)), 512, { ...SR, ndim: 1, amrLevels: 3, ...bins }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        await sim.runToEnd();
+        const d1 = await sim.diagnostics();
+        const c = await sim.readLeaves();
+        const rho = leafRho(c);
+        const ex = exactRiemannSr(BLAST2.L, BLAST2.R, G53);
+        let err = 0;
+        let len = 0;
+        const pts: [number, number][] = [];
+        for (let q = 0; q < c.count; q++) {
+          err += Math.abs(rho[q] - ex(c.x[q] / 0.4).rho) * c.dx[q];
+          len += c.dx[q];
+          pts.push([c.x[q], rho[q]]);
+        }
+        pts.sort((a, b) => a[0] - b[0]);
+        const peak = Math.max(...rho);
+        const shock = rightCrossing(pts.map((x) => x[1]), pts.map((x) => x[0]), 0.5 * (peak + 1));
+        const work = await sim.binWork();
+        Object.assign(m, {
+          blast_l1: err / len, blast_shell_peak: peak, blast_shock_error_finest_cells: (shock - 0.4 * ex.speeds.rHead) * 512,
+          blast_D_drift: Math.abs(d1.mass / d0.mass - 1), blast_tau_drift: Math.abs(d1.eTot / d0.eTot - 1), blast_floored: d1.floored,
+          blast_top_bin: await topBin(sim), blast_share_of_updates: work.updates / work.single,
+        });
+      });
+      pass &&= m.blast_l1 < 0.1 && m.blast_shell_peak > 7 && Math.abs(m.blast_shock_error_finest_cells) < 2.5 && m.blast_D_drift < 1e-6 && m.blast_tau_drift < 1e-6 && m.blast_floored === 0 && m.blast_top_bin > 0 && m.blast_share_of_updates < 1;
+      // 2D: the emptied center of sr-blast-2d.
+      await withAmr(gpu, problemById('sr-blast-2d'), 1024, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, amrLevels: 3, tEnd: 0.3, ...bins }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        await sim.runToEnd();
+        const d1 = await sim.diagnostics();
+        const c = await sim.readLeaves();
+        const ps: number[] = [];
+        for (let q = 0; q < c.count; q++) if (Math.hypot(c.x[q], c.y[q]) < 0.1) ps.push((G53 - 1) * c.u2[4 * q + 1]);
+        ps.sort((a, b) => a - b);
+        const work = await sim.binWork();
+        Object.assign(m, {
+          blast2d_center_max_over_median_pressure: ps[ps.length - 1] / ps[ps.length >> 1], blast2d_D_drift: Math.abs(d1.mass / d0.mass - 1),
+          blast2d_max_lorentz: d1.maxMach, blast2d_top_bin: await topBin(sim), blast2d_share_of_updates: work.updates / work.single,
+        });
+      });
+      pass &&= m.blast2d_center_max_over_median_pressure < 20 && m.blast2d_D_drift < 1e-5 && m.blast2d_max_lorentz <= 50.1 && m.blast2d_top_bin > 0 && m.blast2d_share_of_updates < 1;
+      // Spherical (r, theta): the shell along 64 rays, with and without bins.
+      const pr = sphProblem('sr-amr-bins-sph', 0.2, 0.005, 0.5, (r) => at(1, r < 0.1 ? 100 : 0.01));
+      const n = 256;
+      const dxf = 0.5 / n;
+      const shellOn = async (over: Partial<SimConfig>) =>
+        withAmr(gpu, pr, n, { ...SR, riemann: 'hllc', ndim: 2, amrLevels: 2, ...over }, async (sim) => {
+          const total = async () => {
+            const { c, cells } = await leafCells(sim);
+            return cells.reduce((t, { g, i, j, q }) => t + c.u1[4 * q] * g.volume(i, j), 0);
+          };
+          const m0 = await total();
+          await sim.runToEnd();
+          const m1 = await total();
+          const { c, cells } = await leafCells(sim);
+          const rhoOf = (q: number) => closedForm({ D: c.u1[4 * q], S: [c.u1[4 * q + 1], c.u1[4 * q + 2], c.u1[4 * q + 3]], tau: c.u2[4 * q] }, c.u2[4 * q + 1], G53).rho;
+          const radii: number[] = [];
+          for (let k = 0; k < 64; k++) {
+            const th = ((k + 0.5) / 64) * Math.PI + 1e-7;
+            const ray = cells.filter(({ g, j }) => g.thetaFace(j) <= th && th < g.thetaFace(j + 1));
+            let best = ray[0];
+            for (const cell of ray) if (rhoOf(cell.q) > rhoOf(best.q)) best = cell;
+            radii.push(best.g.r(best.i));
+          }
+          return { radii, dm: Math.abs(m1 / m0 - 1), top: await topBin(sim), share: (await sim.binWork()).updates / (await sim.binWork()).single };
+        });
+      const one = await shellOn({});
+      const binned = await shellOn(bins);
+      const worst = Math.max(...binned.radii.map((r, k) => Math.abs(r - one.radii[k])));
+      Object.assign(m, { sph_shell_difference_finest_cells: worst / dxf, sph_D_drift: binned.dm, sph_top_bin: binned.top, sph_share_of_updates: binned.share });
+      pass &&= worst <= dxf + 1e-9 && binned.dm < 1e-6 && binned.top > 0 && binned.share < 1;
+      return { pass, metrics: m };
     },
   },
   {

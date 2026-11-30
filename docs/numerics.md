@@ -4515,7 +4515,7 @@ Gas at any speed below light on a flat metric, in units with $`c = 1`$ (`src/hyd
 float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.ts`;
 plans/special-relativity.md). The setup's `physics.relativity: "special"` turns it on: the ideal
 gas with $`\Gamma \le 2`$ (so that the sound speed stays below light), on the uniform grid or the
-adaptive mesh with one timestep for all blocks, without gravity (Newtonian gravity with
+adaptive mesh (with per-block timesteps), without gravity (Newtonian gravity with
 relativistic gas is not consistent), cooling, burning or a magnetic field. Species ride on
 $`D`$, as the passive scalar does (plans/special-relativity.md 9.4).
 
@@ -4597,7 +4597,8 @@ to $`7\times10^{-2}`$ (float64: $`3\times10^{-8}`$; HLLE: 0.6).
 the averaged $`e`$ is then no recovery of the new state, so every cell a re-mesh writes and
 every ghost interpolated from a coarser block or averaged from a finer one takes its primitives
 from the recovery, or from the closed form where the gas is too cold for it. Fluxes at
-refinement faces are matched as in §17. Per-block timesteps (§18) are off.
+refinement faces are matched as in §17, and across bins as in §18: the deposit pass recovers its
+cells as the update does.
 
 **Curvilinear coordinates.** Spherical $`(r, \theta)`$ and axisymmetric $`(R, z)`$ runs weigh
 the faces as the Newtonian ones do (§§22, 23); what changes are the geometric sources, which take
@@ -4632,6 +4633,7 @@ as the passive scalar does.
 | a column rotating in balance in $`(R, z)`$, $`W`$ to 1.2, $`t = 1`$ | $`u_R`$ $`1.2\times10^{-4}`$, $`u_\phi`$ to $`5\times10^{-5}`$ |
 | spherical blast in $`(R, z)`$ against 1D spherical | shell at 0.2783 (1D 0.2799), the same on 2 levels |
 | axisymmetric jet, $`W = 7`$ | head at 0.443, momentum balance 0.424 |
+| per-block timesteps (up to 8 times apart): blast wave 2, 2D blast, spherical blast | L1 0.079; center 4.6 times its median pressure; shell as with one step |
 
 Single precision limits the speed to $`W = 50`$, and a 2D blast keeps its mirror symmetries to
 the bit but its diagonal one only to $`3\times10^{-3}`$ (most likely fused multiply-adds that
