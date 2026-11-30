@@ -1,8 +1,10 @@
 # Plan: special-relativistic hydrodynamics
 
-Status (2026-11-20): proposed, nothing built. Formulas, published test values and citations
-below are from memory; step 1 of the order of work checks each against its paper before any
-shader is written.
+Status (2026-11-30): stage 1 built (the float64 reference, `src/reference/sr.ts`,
+`riemann_exact_sr.ts`, `sr_hydro.ts`, tests in `tests/unit/sr.test.ts`); its findings are in
+[What the prototype found](#what-the-prototype-found). Formulas, published values and citations
+were checked against the papers (step 1 of the order of work) and corrected where they were
+wrong. Stages 0 and 2 to 5 not built.
 
 Goal: gas at any speed below light on a flat metric, in the existing MUSCL-Hancock scheme,
 tested against the relativistic shock tubes and blast waves that have exact solutions.
@@ -126,11 +128,17 @@ with the root in $`\left[\tfrac{k/2}{\sqrt{1 - k^2/4}},\ \tfrac{k}{\sqrt{1 - k^2
 The form of $`\varepsilon`$ has no rest-mass cancellation, so it reduces to
 $`E/\rho - \tfrac12 v^2`$ as the speed falls.
 
-- Before the solve: $`D`$ floored, $`\tau`$ floored, and $`\mathbf{S}`$ scaled down where
-  $`k`$ exceeds the value of a speed limit (a Lorentz factor of 100 to start; 3). Each counts
-  as a floored cell in the existing diagnostic.
-- The solve: a fixed number of safeguarded steps (Newton inside the bracket, bisection when it
-  leaves). The count is set in stage 1 with the state rounded to single precision.
+- Before the solve: $`D`$ floored and $`\tau`$ floored. The speed limit (a Lorentz factor of
+  50; 3) caps the bracket at $`z_\max`$; where the root lies beyond it ($`f(z_\max) < 0`$),
+  the cell is held at $`W_\max`$ with its $`\tau`$ and $`|\mathbf{S}|`$ reduced to match
+  ($`\varepsilon(1 + \Gamma z^2) = Wq - z^2W/(1 + W)`$). Each counts as a floored cell in the
+  existing diagnostic. (Not, as first written, $`\mathbf{S}`$ scaled where $`k`$ exceeds the
+  limit's speed: $`k`$ bounds $`v`$ from above but is no measure of it. Hot gas has $`k`$ near 1
+  at moderate speed, and that rule slowed it.)
+- The solve: 8 safeguarded steps (Newton inside the bracket, bisection in $`\log z`$ when it
+  leaves), started from the closed form of 2.3 with the cell's internal energy from before the
+  step. The bracket is widened by $`10^{-6}`$ each way: cold gas has its root at $`z(k)`$
+  itself.
 - After: the pressure floor, as `prim_from_cons` applies it now.
 
 One module, `hydro/sr.wgsl`, holds 2.1 to 2.4 and the wave speeds, with a float64 mirror in
@@ -154,17 +162,28 @@ Estimates, to be replaced by measurements from stage 1 (`Math.fround` on the sta
 
 **Speed.** $`\mathbf{u}`$ holds any Lorentz factor. The closed form of 2.3 needs
 $`Q - |\mathbf{S}| \approx Q/2W^2`$ resolved against the rounding of $`Q`$, $`6\times10^{-8}`$:
-1% in $`W`$ at $`W \approx 300`$, nothing left near 3000. The speed limit of 2.4 starts at 100.
+1% in $`W`$ at $`W \approx 300`$, nothing left near 3000. The recovery gives out sooner (the
+table below): the speed limit of 2.4 is 50.
 
 **Heat.** The recovery takes $`\varepsilon`$ as the small difference of $`Wq`$ and $`zr`$. An
-error of $`\delta`$ in the stored state becomes about $`W^2\delta`$ in $`\varepsilon`$:
+error of $`\delta`$ in the stored state becomes about $`W^2\delta`$ in $`\varepsilon`$.
+Measured in stage 1 (state rounded to `f32`, every operation of the recovery rounded, 8 steps,
+three densities, eight directions; pressure, $`W`$ and $`\rho`$ each to 1%):
 
-| $`W`$ | least $`\varepsilon`$ recovered to 1% |
+| $`W`$ | least $`\varepsilon`$ recovered to 1%, $`\Gamma = 5/3`$ ($`4/3`$; $`2`$) |
 |---|---|
-| slow gas, $`v = 0.01`$ | about $`10^{-9}`$ ($`10^{-5}`$ of the kinetic energy, as in the Newtonian scheme) |
-| 2 | about $`10^{-4}`$ |
-| 10 | about $`10^{-3}`$ |
-| 50 | about $`10^{-2}`$ |
+| 1.00005 ($`v = 0.01`$) | $`10^{-9}`$ (the same) |
+| 1.02 | $`6\times10^{-7}`$ ($`10^{-6}`$; $`6\times10^{-7}`$) |
+| 2 | $`6\times10^{-5}`$ ($`3\times10^{-5}`$; $`3\times10^{-5}`$) |
+| 10 | $`10^{-3}`$ to $`2\times10^{-3}`$ (the same) |
+| 50 | $`3\times10^{-2}`$ to $`6\times10^{-2}`$ (the same; none at $`\Gamma = 2`$) |
+| 100 | none ($`0.1`$ to $`0.3`$; none) |
+
+The failures at $`W \ge 50`$ for $`\Gamma = 2`$, and at 100 for $`5/3`$, are of the state, not of
+the solver: hot fast gas has $`k = |\mathbf{S}|/(\tau + D)`$ within $`10^{-7}`$ of 1, and
+rounding the stored state to `f32` moves the exact recovery of it (in float64) from $`W = 99`$
+to 60. The closed form of 2.3 with the stored $`e`$ has no such trouble: it holds $`W`$ and
+$`\rho`$ to 1% down to $`\varepsilon = 10^{-10}`$ at every $`W`$ to 300.
 
 The two test problems sit well inside this (their fast gas is shocked and hot). A cold jet at
 $`W = 10`$ does not, which is what stage 3 is for.
@@ -221,6 +240,37 @@ on small 1D and 2D grids. It decides:
 
 Deliverable: the reference passes 10.1 and 10.2 in float64, and this file records the choices
 and the measured single-precision limits.
+
+### What the prototype found
+
+Stage 1, 2026-11-30. The float64 reference is `src/reference/sr.ts` (2.1 to 2.5),
+`riemann_exact_sr.ts` (the exact solution, with tangential velocities) and `sr_hydro.ts`
+(`RefSr`, the step on 1D and 2D grids, either predictor, the stored state optionally rounded to
+`f32` after each step); `tests/unit/sr.test.ts` holds what follows.
+
+- **The exact solver.** Checked by the jump conditions across its shocks ($`V_s[U] = [F]`$ for
+  $`D`$, both momenta and $`\tau`$, with tangential speeds to 0.99), by entropy and $`hWv_t`$
+  along its rarefactions, by the Newtonian solver at speeds below 0.01, and by an independent
+  solver for both blast waves (10.1).
+- **The predictor: the conserved form.** Both are second order (the smooth wave of 10.2: 1.6,
+  2.2, 2.2 from 80 to 640 cells for the conserved form, 1.7, 2.1, 2.2 for the primitive one;
+  advection at 0.9 and 0.99, 1.8 to 2.2 for either). L1 density errors at 400 cells, conserved
+  against primitive: first blast wave $`2.72\times10^{-2}`$ against $`2.68\times10^{-2}`$,
+  second $`8.9\times10^{-2}`$ against $`9.4\times10^{-2}`$ (shell peaks 7.39 and 7.23 of
+  10.42); the wave $`7.2\times10^{-5}`$ against $`9.2\times10^{-5}`$ at 640. Neither took the
+  first-order fallback in any of these. The conserved form needs no Jacobian, which settles it.
+- **First order**, for comparison: the blast waves' errors are 5 and 2.4 times larger.
+- **Single precision.** Both blast waves with the stored state rounded to `f32` after every
+  step and every operation of the recovery rounded: the same L1 errors to four digits, no
+  floored cell. The limits of the recovery are the table of section 3; the speed limit is 50.
+- **Iterations.** With the closed-form guess, 8 steps converge everywhere in the test grid
+  ($`W`$ to 49, $`\varepsilon`$ from $`10^{-8}`$ to $`10^3`$, $`\Gamma`$ from 4/3 to 2);
+  without one, cold fast gas needs up to 16. Every place the GPU recovers a state has an
+  internal energy from before it (the cell's stored $`e`$), so the shader takes the guess and
+  8 steps.
+- **The shock flag's HLL blend** has no role with HLLE alone; kept for stage 5.
+- **Advection's pressure** is uniform only to $`10^{-4}`$ to $`10^{-3}`$ in float64
+  (`sr-advection` in 10.2, corrected).
 
 ## 6. Stage 2: the scheme on the uniform grid
 
@@ -366,14 +416,15 @@ set from stage 1; the exact values below come from the exact solver, not from th
 |---|---|---|
 | `sr-sod` | $`(\rho, p) = (1, 1)`$ against $`(0.125, 0.1)`$ | L1 density error against the exact solution, along x, y and z, and equal along the three to rounding |
 | `sr-blast-1` | $`(10, 13.33)`$ against $`(1, 10^{-6})`$; post-shock speed about 0.71 | L1 error; shock position within a cell; no floored cells |
-| `sr-blast-2` | $`(1, 1000)`$ against $`(1, 0.01)`$; post-shock speed about 0.96, shell about 1% of the box | L1 error; shock position within a cell; peak density of the shell above a fraction set in stage 1 |
+| `sr-blast-2` | $`(1, 1000)`$ against $`(1, 0.01)`$; post-shock speed about 0.96, shell about 1% of the box | L1 error; shock position within a cell; peak density of the shell above a fraction set in stage 1 (HLLE at 400 cells: 7.4 of 10.42) |
 | `sr-diagonal` | `sr-blast-1` along (1, 1, 0) | L1 error within a factor of the axis-aligned run's |
 | `sr-transverse` | `sr-blast-2` with tangential speeds 0, 0.9 and 0.99 on the right side ([Pons et al. 2000][Pons2000]) | L1 error; the shock's speed within 1% |
 
-The published intermediate states (pressure 1.45 and speed 0.714 for the first blast wave,
-18.6 and 0.960 for the second, shell density 10.75) are quoted from
-[Martí & Müller (2003)][Marti2003] from memory, and are what the exact solver's unit test
-checks first.
+The intermediate states (pressure 1.448 and speed 0.714 for the first blast wave, shell
+density 5.07, shock speed 0.828; 18.6 and 0.9604 for the second, shell density 10.42, shock
+speed 0.9868) are the exact solver's, and agree with an independent solver written to check
+it. [Martí & Müller (2003)][Marti2003] quote the speeds (0.72 and 0.83; 0.960 and 0.986) and,
+for the second, a shell density of "10.6", a rounded figure. (This file first said 10.75.)
 
 ### 10.2 Limits, order and conservation (stage 2)
 
@@ -381,8 +432,8 @@ checks first.
 |---|---|
 | `sr-recovery` | the WGSL recovery and closed form against the float64 mirror over the grid of section 5 (a test shader like `eos/eos_test.wgsl`) |
 | `sr-newtonian` | the Sod tube with pressures scaled by $`10^{-4}`$ (speeds near 0.01): density within $`10^{-3}`$ of the Newtonian run's, cell by cell |
-| `sr-advection` | a density pulse in uniform pressure carried at $`v = 0.9`$ and $`0.99`$ once round a periodic box: the Newtonian `advection` test's error bound; pressure uniform to $`10^{-5}`$ |
-| `sr-wave` | a smooth isentropic wave ([Zhang & MacFadyen 2006][Zhang2006]) at 64, 128, 256 cells: second order |
+| `sr-advection` | a density pulse in uniform pressure carried at $`v = 0.9`$ and $`0.99`$ once round a periodic box: second order; pressure uniform to $`2\times10^{-3}`$ (the float64 reference's own deviation is $`10^{-4}`$ to $`10^{-3}`$ at 128 and 256 cells: HLLE smears the density, and with it $`h`$, into the momentum; $`10^{-5}`$ was not reachable) |
+| `sr-wave` | the isentropic simple wave of [Zhang & MacFadyen (2006)][Zhang2006]: $`\rho = 1 + \alpha((x/L)^2 - 1)^4`$ for $`\lvert x\rvert < L`$, $`p = K\rho^\Gamma`$, $`v`$ from the Riemann invariant $`J_-`$ with $`v = 0`$ where $`\rho = 1`$; $`\alpha = 1`$, $`L = 0.3`$, $`K = 100`$, $`\Gamma = 5/3`$, $`-0.35 \le x \le 1`$, $`t = 0.8`$; the exact solution by characteristics. 80 to 640 cells: second order (the reference: 1.6, 2.2, 2.2) |
 | `sr-conservation` | $`D`$, $`\mathbf{S}`$, $`\tau`$ to rounding over 1000 steps of a periodic flow at $`W = 5`$; both cells of every face agree to the bit (`DEBUG_FLUX`) |
 | `sr-reference` | the GPU against `RefSr` cell by cell after 20 steps of a 2D blast, to $`10^{-5}`$ |
 | `sr-blast-2d` | a 2D blast ($`p = 1000`$ inside radius 0.1, 0.01 outside): quadrants equal to rounding, no floored cells, the same in one layer of a 3D grid |
@@ -439,15 +490,15 @@ or spherical-like grids. Two of its choices do not carry over as they are:
    internal energy then needs the equation of state inverted. Recommended: $`e`$ now; revisit
    with the first request for another equation of state (the approximate Synge gas of
    [Ryu et al. 2006][Ryu2006] is the likely one).
-3. **Predictor** (6.3): settled by stage 1.
-4. **The speed limit** (2.4): 100 unless stage 1's rounding tests say lower.
+3. **Predictor** (6.3): settled by stage 1, the conserved form.
+4. **The speed limit** (2.4): settled by stage 1, at 50.
 
 ## 13. Order of work
 
 1. Check the formulas, published values, citations and links of this file against the papers
-   (section 14's list); correct the file.
+   (section 14's list); correct the file. (Done.)
 2. Stage 0, pushed alone, with the full GPU suite as its test.
-3. Stage 1; record its findings here as a section "What the prototype found".
+3. Stage 1; record its findings here as a section "What the prototype found". (Done.)
 4. Stage 2: `hydro/sr.wgsl` and `sr-recovery` first, then the flux, the update, the
    predictor, the timestep; tests of 10.1 and 10.2.
 5. Stages 3, 4, 5 in that order. Each ends with its tests and an "As built" section here.
@@ -457,7 +508,8 @@ below-normal priority.
 
 ## 14. References
 
-From memory; step 1 of the order of work verifies them.
+Checked 2026-11-30 against Crossref (authors, year, volume, first page, DOI) and, for Galeazzi
+et al., the arXiv source (appendix C holds the recovery, with the bracket of 2.4).
 
 - [Del Zanna & Bucciantini (2002)][DelZanna2002], A&A 390, 1177: 2D relativistic tests.
 - [Galeazzi, Kastaun, Rezzolla & Font (2013)][Galeazzi2013], Phys. Rev. D 88, 064009: the
@@ -474,8 +526,9 @@ From memory; step 1 of the order of work verifies them.
   tangential velocities.
 - [Ryu, Chattopadhyay & Choi (2006)][Ryu2006], ApJS 166, 410: an equation of state between
   $`\Gamma = 5/3`$ and $`4/3`$.
-- Schneider et al. (1993), J. Comput. Phys. 105, 92: HLLE for relativistic gas.
-- White, Stone & Gammie (2016), ApJS 225, 22: the same pieces in a curved metric.
+- [Schneider, Katscher, Rischke, Waldhauser, Maruhn & Munz (1993)][Schneider1993], J. Comput.
+  Phys. 105, 92: HLLE for relativistic gas.
+- [White, Stone & Gammie (2016)][White2016], ApJS 225, 22: the same pieces in a curved metric.
 - [Zhang & MacFadyen (2006)][Zhang2006], ApJS 164, 255: the smooth-wave test.
 
 [DelZanna2002]: https://doi.org/10.1051/0004-6361:20020776
@@ -487,4 +540,6 @@ From memory; step 1 of the order of work verifies them.
 [MignonePlewaBodo2005]: https://doi.org/10.1086/430905
 [Pons2000]: https://doi.org/10.1017/S0022112000001439
 [Ryu2006]: https://doi.org/10.1086/505937
+[Schneider1993]: https://doi.org/10.1006/jcph.1993.1056
+[White2016]: https://doi.org/10.3847/0067-0049/225/2/22
 [Zhang2006]: https://doi.org/10.1086/500792
