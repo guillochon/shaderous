@@ -13,7 +13,11 @@ is up, the temperature follows the energy released so far (train.heat) and the r
 the next stage. The silicon path is at constant temperature, taken at the mean of the
 temperatures before and after its step (predictor-corrector).
 Whatever time is left where no table applies goes to the surrogate. QSE_STAGES=0 leaves stages 1
-and 2 to the surrogate (the hybrid as first built).
+and 2 to the surrogate (the hybrid as first built); stage 1 is off unless QSE_CARBON=1 (CARBON).
+
+Each table's step is blended with the rest of the hybrid's by a weight that falls smoothly to 0
+at the table's gates (blend bands, _blend), so the step is continuous where a gate flips; the
+tables are tried in the order tables() gives, any number of them.
 
 A stage-3 step of dt for a cell in the path's range (valid table point, C + O < CO_ON, p >= 0):
   1. g = the iron group's mass fraction; p = (g - g0) / (g_eq - g0) at the cell's (rho, T), bilinear
@@ -42,6 +46,15 @@ HE_SLACK_SI = 0.05         # and helium within this of the path's
 
 ST = dict(np.load(train.HERE / "qsestages.npz"))        # stages 1 and 2 (qse_stages_table.py)
 STAGES = os.environ.get("QSE_STAGES", "1") != "0"
+# Stage 1 is off by default (QSE_CARBON=1 turns it on): with 36a, the surrogate beat the carbon
+# paths on single steps everywhere (boundary_check.py: path L1 p50 0.03-0.07, surrogate
+# 0.01-0.04), and in the step test the hybrid without stages 1-2 had C/O p90 0.13-0.29 at steps
+# 3e-6 to 3e-4 s against 0.22-0.45 with them, Ni56 spread p90 0.10 against 0.17. Stage 2 stays: it
+# helps Si/S ash with oxygen left at long steps (step test p90 0.55 / 0.84 at 1e-4 / 1e-3 s
+# against 0.65 / 0.97 without it). score.py, blended, all stages / stage 2 only / none: general
+# p99 0.30 0.28 0.28 0.47 / 0.28 0.28 0.27 0.47 / 0.28 0.28 0.28 0.47, hot C/O p50 0.16 / 0.14 /
+# 0.14, the rest alike (2026-11-30).
+CARBON = os.environ.get("QSE_CARBON", "0") == "1"
 SI_TABLE = os.environ.get("QSE_SI", "1") != "0"   # 0: no constant-temperature silicon table
 STAGE3 = os.environ.get("QSE_STAGE3", "0") == "1"   # 1: the self-heated silicon stage (experimental: 2 of 3 worst step-test starts improve, it overshoots Ni56; off by default)
 C_OFF = float(ST["c_off"])  # carbon below this: stage 2
@@ -52,17 +65,53 @@ T9_ON1 = 2.0               # stage 1 only from this temperature: ignition itself
 BIG_STEP = 0.5             # stages 1-2 take a step only if it burns at least this share of the fuel
 O_SLACK = 0.06             # stage 1: a cell may hold this much more oxygen than its nearest path
 
+# Blend bands (2026-11-30). Each table's step carries a weight w in [0, 1], and the hybrid takes
+# w times the table's step plus 1 - w times the rest of the hybrid's (the tables after it, then the
+# surrogate; _blend). Each gate's weight falls smoothly to 0 at the gate, inside the region the
+# table takes, so a table never takes a state it refused before and the step is continuous
+# across every gate: with switches, a cell on either side of a gate took steps differing by the
+# whole table-surrogate gap (the half-fuel gate: L1 0.04-0.06 median, 0.15 p90). The values
+# below are where each gate's weight reaches 1 (its 0 is the gate itself).
+BIG_STEP_1 = 0.7           # stages 1-2: share of the stage's fuel burnt in the step
+T9_ON1_1 = 2.2             # stage 1: temperature (GK)
+HE_MAX_1 = 0.005           # stage 1 and frozen: helium
+HE_MAX2_1 = 0.08           # stage 2: helium
+SLACK_1 = 0.5              # matches within slack (O_SLACK, G_SLACK, HE_SLACK_SI): share of the slack
+EDGE_1 = 0.1               # table grids: grid cells from the edge (narrow: past the silicon table's density
+                           # edge the surrogate is poor, and half a cell there lost two hot C/O starts at
+                           # 1.1-1.2e6 g/cc, L1 0.03 -> 1.3 over 3000 steps of 1e-5 s)
+
+
+def ramp(x, zero, one):
+    """Smoothstep weight, 0 at x = zero and 1 at x = one (in either order), with a continuous
+    derivative at both ends."""
+    s = np.clip((np.asarray(x, dtype=np.float64) - zero) / (one - zero), 0.0, 1.0)
+    return s * s * (3.0 - 2.0 * s)
+
+
+def _edge(f, n):
+    """Weight for a fractional grid index f on a grid of n nodes: 0 at (and past) either edge, 1
+    from EDGE_1 cells in."""
+    return ramp(np.minimum(f, n - 1 - f), 0.0, EDGE_1)
+
 
 def _corners(lr, t9):
-    """Bilinear weights and indices into the table, and whether all four corners are valid."""
-    fi = np.clip((lr - LR[0]) / (LR[1] - LR[0]), 0, len(LR) - 1.000001)
-    fj = np.clip((t9 - T9G[0]) / (T9G[1] - T9G[0]), 0, len(T9G) - 1.000001)
+    """Bilinear weights and indices into the table, and a weight for how far the cell's square
+    is valid: the corners without a path are dropped and the others' weights renormalized, and
+    the weight is the dropped corners' complement (0 at an invalid node, so continuous; a cell's
+    square with one invalid corner used to be refused outright), times the grid-edge ramps."""
+    fi0 = (lr - LR[0]) / (LR[1] - LR[0])
+    fj0 = (t9 - T9G[0]) / (T9G[1] - T9G[0])
+    fi = np.clip(fi0, 0, len(LR) - 1.000001)
+    fj = np.clip(fj0, 0, len(T9G) - 1.000001)
     i, j = fi.astype(int), fj.astype(int)
     u, v = fi - i, fj - j
-    ok = TAB["valid"][i, j] & TAB["valid"][i + 1, j] & TAB["valid"][i, j + 1] & TAB["valid"][i + 1, j + 1]
-    inside = (lr >= LR[0]) & (lr <= LR[-1]) & (t9 >= T9G[0]) & (t9 <= T9G[-1])
-    w = [((1 - u) * (1 - v), i, j), (u * (1 - v), i + 1, j), ((1 - u) * v, i, j + 1), (u * v, i + 1, j + 1)]
-    return w, ok & inside
+    V = TAB["valid"]
+    w = [((1 - u) * (1 - v) * V[i, j], i, j), (u * (1 - v) * V[i + 1, j], i + 1, j),
+         ((1 - u) * v * V[i, j + 1], i, j + 1), (u * v * V[i + 1, j + 1], i + 1, j + 1)]
+    s = sum(c for c, _, _ in w)
+    w = [(c / np.where(s > 0, s, 1.0), a, b) for c, a, b in w]
+    return w, s * _edge(fi0, len(LR)) * _edge(fj0, len(T9G))
 
 
 def _lerp(name, w):
@@ -70,18 +119,23 @@ def _lerp(name, w):
     return sum(c.reshape(c.shape + (1,) * (a.ndim - 2)) * np.nan_to_num(a[i, j]) for c, i, j in w)
 
 
+CO_ON_1 = 0.02             # silicon table: carbon + oxygen where its weight reaches 1 (the paths start here)
+P_ON_1 = 0.02              # and progress along the path
+
+
 def path_step(lr, T, X, dt):
-    """For each row: (on_path, X') with X' the composition after dt along the path at temperature T."""
-    w, ok = _corners(lr, T / 1e9)
+    """For each row: (w, X') with X' the composition after dt along the path at temperature T and
+    w the table's weight (0 off the path; blend bands)."""
+    w, wv = _corners(lr, T / 1e9)
     g0, ge = _lerp("g0", w), _lerp("ge", w)
     tp, Xp = _lerp("t", w), _lerp("X", w)                 # (n, P), (n, P, 13)
     g = X[:, FE].sum(axis=1)
     p = (g - g0) / np.where(ge > g0, ge - g0, np.inf)
-    on = ok & (p >= 0) & (ge > g0) & (X[:, 1] + X[:, 2] < CO_ON)
+    wt = np.where(ge > g0, wv, 0.0) * ramp(p, 0.0, P_ON_1) * ramp(X[:, 1] + X[:, 2], CO_ON, CO_ON_1)
     Xn = X.copy()
-    k = np.nonzero(on)[0]
+    k = np.nonzero(wt > 0)[0]
     if len(k) == 0:
-        return on, Xn
+        return wt, Xn
     rows = np.arange(len(k))
     # each row's progress at its own nodes, from the stored compositions (the table samples the
     # first time past each nominal level, so a node's progress sits a little past PS; using PS would
@@ -108,10 +162,9 @@ def path_step(lr, T, X, dt):
     # it (helium-rich fuel passes C + O < CO_ON, and the table put pure helium at 2.6e6 g/cc on a
     # C/O path: L1 1.7 at 3 ms against the surrogate's 0.02-0.16, 2026-11-30)
     he_path = Xp[k, i, 0] + f * (Xp[k, i + 1, 0] - Xp[k, i, 0])
-    near = np.abs(X[k, 0] - he_path) <= HE_SLACK_SI
-    on[k[~near]] = False
-    Xn[k[near]] = np.maximum(Xk[near], 0)
-    return on, Xn
+    wt[k] *= ramp(np.abs(X[k, 0] - he_path), HE_SLACK_SI, SLACK_1 * HE_SLACK_SI)
+    Xn[k] = np.maximum(Xk, 0)
+    return wt, Xn
 
 
 def heat_np(X0, X1, rho, T):
@@ -172,6 +225,12 @@ def _rho_corners(lr):
     fi = np.clip(fi, 0, len(LRs) - 1.000001)
     i = fi.astype(int)
     return i, fi - i, inside
+
+
+def _rho_edge(lr):
+    """The stage tables' grid-edge weight in density (blend bands)."""
+    LRs = ST["log_rho"]
+    return _edge((lr - LRs[0]) / (LRs[1] - LRs[0]), len(LRs))
 
 
 def _level(lv, x):
@@ -264,6 +323,7 @@ def _stage1(lr, T, X, dt):
     rows = np.arange(m)
     i, f = _level(lv, x)
     ir, u, inside = _rho_corners(lr)
+    soft = np.zeros(m)
     NT, NC = ST["Tc"].shape[1], ST["Tc"].shape[2]
     jt, jc = np.arange(NT)[None, :, None], np.arange(NC)[None, None, :]
     paths, weights, ok, cok = [], [], inside.copy(), []
@@ -292,6 +352,8 @@ def _stage1(lr, T, X, dt):
         w = np.where(top, 1.0, w)
         rok = good.copy()                 # this density row's own match
         cok.append(rok)
+        # blend band: a cell past every start's oxygen fades out across the slack
+        soft = soft + wr * rok * np.where(top, ramp(o - ob, O_SLACK, SLACK_1 * O_SLACK), 1.0)
         for c, wc in ((k, 1 - w), (k + 1, w)):
             kt, vt = kT[rows, c], vT[rows, c]
             for t_, wt in ((kt, 1 - vt), (kt + 1, vt)):
@@ -304,8 +366,8 @@ def _stage1(lr, T, X, dt):
     _carry_on(paths, W, tp[:, :, end], Xp[:, :, end], D, left)
     # only steps that burn through most of the stage: shorter ones are the surrogate's, which
     # does them better (the table's advantage is long steps, where the surrogate fails)
-    ok &= -D[:, 1] >= BIG_STEP * x
-    return ok & okf, D, left
+    soft *= _rho_edge(lr) * ramp(-D[:, 1] / np.maximum(x, 1e-30), BIG_STEP, BIG_STEP_1)
+    return ok & okf, D, left, soft
 
 
 def _carry_on(paths, W, t_end, X_end, D, left):
@@ -367,6 +429,16 @@ def _pick(vals, v, slack):
 
 
 G_SLACK = 0.08             # stage 2: a cell's silicon group may differ this much from its nearest path's
+
+
+def _gap(vals, v):
+    """How far v lies outside every adjacent pair of values that brackets it along the last
+    axis (0 when one does; else the distance to the nearest value; inf with none)."""
+    a, b = vals[:, :-1], vals[:, 1:]
+    with np.errstate(invalid="ignore"):
+        br = (np.isfinite(a) & np.isfinite(b) & ((a - v[:, None]) * (b - v[:, None]) <= 0) & (a != b)).any(axis=1)
+    d = np.abs(np.where(np.isfinite(vals), vals, np.inf) - v[:, None]).min(axis=1)
+    return np.where(br, 0.0, d)
 QSE = slice(5, 9)          # Si28 to Ca40: what oxygen burns into, and what sets a path apart
 
 
@@ -382,6 +454,7 @@ def _stage2(lr, T, X, dt):
     i, f = _level(lv, X[:, 2])
     gcell = X[:, QSE].sum(axis=1)
     ir, u, inside = _rho_corners(lr)
+    soft = np.zeros(m)
     NT, NC = ST["To"].shape[1], ST["To"].shape[2]
     jt, jc = np.arange(NT)[None, :, None], np.arange(NC)[None, None, :]
     paths, weights, ok, cok = [], [], inside.copy(), []
@@ -405,6 +478,8 @@ def _stage2(lr, T, X, dt):
             for t_, wt in ((kt, 1 - vt), (kt + 1, vt)):
                 paths.append((r, t_, c))
                 weights.append(wr * wc * wt)
+        # blend band: a cell matched to its nearest start (no pair brackets it) fades out across the slack
+        soft = soft + wr * rok * ramp(_gap(gc, gcell), G_SLACK, SLACK_1 * G_SLACK)
     tp = np.stack([ST["to"][r, t_, c] for r, t_, c in paths], axis=1)
     Xp = np.stack([ST["Xo"][r, t_, c] for r, t_, c in paths], axis=1)
     W, ok = _rows_fallback(weights, cok, ok)
@@ -427,8 +502,9 @@ def _stage2(lr, T, X, dt):
         kk = over[has]
         D[kk] += post[has]
         left[kk] = 0.0
-    ok &= -D[:, 2] >= BIG_STEP * X[:, 2]        # as stage 1: only steps through most of the stage
-    return ok & okf, D, left
+    # as stage 1: only steps through most of the stage
+    soft *= _rho_edge(lr) * ramp(-D[:, 2] / np.maximum(X[:, 2], 1e-30), BIG_STEP, BIG_STEP_1)
+    return ok & okf, D, left, soft
 
 
 def _apply(X, D):
@@ -454,49 +530,59 @@ FROZEN_DT = 1.0            # and the step no longer than this (the frozen limits
 
 
 def frozen(lr, T, X, dt):
-    """States that do not burn over dt (reference network, 1 s: carbon-free ash, O/Ne and Si
-    groups change by less than 1e-8 at T9 < 1.0, and by 2e-6 at T9 < 1.5 up to rho 1e9; carbon
-    by k X_C^2 dt, k at the table's coldest column bounding anything colder)."""
+    """The weight of the frozen step (no change) for each row: states that do not burn over dt
+    (reference network, 1 s: carbon-free ash, O/Ne and Si groups change by less than 1e-8 at
+    T9 < 1.0, and by 2e-6 at T9 < 1.5 up to rho 1e9), with blend bands inside each limit."""
     t9 = T / 1e9
-    LRs, Ts = ST["log_rho"], ST["T9"]
-    fi = np.clip((lr - LRs[0]) / (LRs[1] - LRs[0]), 0, len(LRs) - 1.000001)
-    fj = np.clip((t9 - Ts[0]) / (Ts[1] - Ts[0]), 0, len(Ts) - 1.000001)
-    i, j = fi.astype(int), fj.astype(int)
-    u, v = fi - i, fj - j
-    lk = ((1 - u) * (1 - v) * LOGK[i, j] + u * (1 - v) * LOGK[i + 1, j]
-          + (1 - u) * v * LOGK[i, j + 1] + u * v * LOGK[i + 1, j + 1])
-    cool = (t9 < 1.0) | ((t9 < 1.5) & (lr <= 9.0))
+    LRs = ST["log_rho"]
+    cool = np.maximum(ramp(t9, 1.0, 0.95), ramp(t9, 1.5, 1.45) * ramp(lr, 9.0, 8.9))
     # carbon-bearing cells are not frozen however slow a step's burning: zeroing every step also
     # stops the slow heating that ends in ignition (fresh C/O at 3.7e8 g/cc and T9 0.66 burned out
     # by 30 ms in the reference and never in the hybrid: L1 1.98, 2026-11-30)
-    return ((X[:, 0] <= HE_MAX) & cool & (lr >= LRs[0]) & (lr <= LRs[-1]) & (dt <= FROZEN_DT)
-            & (X[:, 1] < C_OFF))
+    return (ramp(X[:, 0], HE_MAX, HE_MAX_1) * cool * _edge((lr - LRs[0]) / (LRs[1] - LRs[0]), len(LRs))
+            * ramp(np.log(np.maximum(dt, 1e-300)), np.log(FROZEN_DT), np.log(0.5 * FROZEN_DT))
+            * ramp(X[:, 1], C_OFF, 0.5 * C_OFF))
 
 
-def stage_step(lr, T, X, dt, use_frozen=True):
-    """Stages 1 and 2 for each row, along self-heated paths through the cell's own temperature:
-    (on, X', time left over at the stage's end). Frozen states (frozen()) are on and unchanged."""
+# The tables, each (lr, T, X, dt, rho) -> (w, X', time left over at the stage's end): w its weight
+# in the blend (0 where it does not apply), X' its step where w > 0. hybrid_roll tries them in order.
+
+def frozen_table(lr, T, X, dt, rho):
+    return frozen(lr, T, X, dt), X.copy(), np.zeros(len(X))
+
+
+def _path_table(fn, wsel, lr, T, X, dt):
+    """A self-heated stage (_stage1, _stage2) on the rows with wsel > 0, its weight wsel times
+    the stage's own (its matches and gates; 0 where it finds no paths)."""
     n = len(X)
-    on, Xn, left = np.zeros(n, bool), X.copy(), np.zeros(n)
-    if use_frozen:
-        on |= frozen(lr, T, X, dt)
-    # Helium: stage 1's limit keeps helium-rich fuel off the C/O paths; by oxygen burning the
-    # paths themselves hold the helium that photodisintegration frees (a cell leaving carbon
-    # burning at 1e9 g/cc and T9 6.8 has over 1%), so stage 2 allows up to HE_MAX2.
-    free = ~on
-    # stage 1 from T9_ON1 up: near ignition the time to run away is too sensitive to the state for
-    # the table's grid (0.1 GK in start temperature, 0.05 in start carbon): fresh C/O at 6.8e7 g/cc
-    # and T9 1.51 runs away within 3 ms, but the nearest paths took 9-49 ms to burn the next 2%
-    # of carbon and the cell never ignited (L1 2.0; the surrogate, trained on ignitions: 0.02)
-    for sel, fn in ((free & (X[:, 0] <= HE_MAX) & (X[:, 1] >= C_OFF) & (T >= T9_ON1 * 1e9), _stage1),
-                    (free & (X[:, 0] <= HE_MAX2) & (X[:, 1] < C_OFF) & (X[:, 2] >= O_OFF), _stage2)):
-        c = np.nonzero(sel)[0]
-        if len(c) == 0:
-            continue
-        ok, D, lf = fn(lr[c], T[c], X[c], dt[c])
+    w, Xn, left = np.zeros(n), X.copy(), np.zeros(n)
+    c = np.nonzero(wsel > 0)[0]
+    if len(c):
+        ok, D, lf, soft = fn(lr[c], T[c], X[c], dt[c])
         r = c[ok]
-        on[r], Xn[r], left[r] = True, _apply(X[r], D[ok]), lf[ok]
-    return on, Xn, left
+        w[r] = wsel[r] * soft[ok]
+        Xn[r], left[r] = _apply(X[r], D[ok]), lf[ok]
+    return w, Xn, left
+
+
+def carbon_table(lr, T, X, dt, rho):
+    """Stage 1 along self-heated paths through the cell's own temperature. From T9_ON1 up: near
+    ignition the time to run away is too sensitive to the state for the table's grid (0.1 GK in
+    start temperature, 0.05 in start carbon): fresh C/O at 6.8e7 g/cc and T9 1.51 runs away
+    within 3 ms, but the nearest paths took 9-49 ms to burn the next 2% of carbon and the cell
+    never ignited (L1 2.0; the surrogate, trained on ignitions: 0.02). Helium: HE_MAX keeps
+    helium-rich fuel off the C/O paths."""
+    wsel = (ramp(X[:, 0], HE_MAX, HE_MAX_1) * ramp(X[:, 1], C_OFF, 1.5 * C_OFF)
+            * ramp(T / 1e9, T9_ON1, T9_ON1_1))
+    return _path_table(_stage1, wsel, lr, T, X, dt)
+
+
+def oxygen_table(lr, T, X, dt, rho):
+    """Stage 2. By oxygen burning the paths themselves hold the helium photodisintegration frees
+    (a cell leaving carbon burning at 1e9 g/cc and T9 6.8 has over 1%), so it allows up to HE_MAX2."""
+    wsel = (ramp(X[:, 0], HE_MAX2, HE_MAX2_1) * ramp(X[:, 1], C_OFF, 0.5 * C_OFF)
+            * ramp(X[:, 2], O_OFF, 1.5 * O_OFF))
+    return _path_table(_stage2, wsel, lr, T, X, dt)
 
 
 GL3 = np.linspace(0.005, 0.95, 64)   # stage-3 clock levels: the iron group's mass fraction
@@ -610,10 +696,11 @@ def _stage3(lr, T, X, dt):
     return ok, D, np.zeros(m)
 
 
-def stage3_step(lr, T, X, dt):
-    """Stage 3 for each row (carbon and oxygen gone): (on, X', no time left over)."""
+def stage3_table(lr, T, X, dt, rho):
+    """Stage 3 (carbon and oxygen gone), experimental and off by default (QSE_STAGE3): its gates
+    have no blend bands yet (weight 0 or 1); no time left over."""
     n = len(X)
-    on, Xn = np.zeros(n, bool), X.copy()
+    w, Xn = np.zeros(n), X.copy()
     # silicon burning well under way may still hold some oxygen (one step-test cell after its
     # first step: O 0.038, the iron group 0.46, He 0.25): the iron group past the first level,
     # and oxygen under O_MAX3
@@ -622,108 +709,138 @@ def stage3_step(lr, T, X, dt):
     if len(c):
         ok, D, _ = _stage3(lr[c], T[c], X[c], dt[c])
         r = c[ok]
-        on[r], Xn[r] = True, _apply(X[r], D[ok])
-    return on, Xn, np.zeros(n)
+        w[r], Xn[r] = 1.0, _apply(X[r], D[ok])
+    return w, Xn, np.zeros(n)
 
 
-def _si_step(lr, T, X, dt):
-    on, Xn = path_step(lr, T, X, dt)
-    return on, Xn, np.zeros(len(X))
+def silicon_table(lr, T, X, dt, rho):
+    """The constant-temperature silicon path (path_step), at the mean of the temperatures before
+    and after its step (predictor-corrector); its weight the smaller of the two evaluations'."""
+    w1, Xa = path_step(lr, T, X, dt)
+    Ta = T.copy()
+    k = np.nonzero(w1 > 0)[0]
+    if len(k):
+        Ta[k] = heat_np(X[k], Xa[k], rho[k], T[k])
+    w2, Xb = path_step(lr, 0.5 * (T + Ta), X, dt)
+    return np.minimum(w1, w2), Xb, np.zeros(len(X))
+
+
+def tables():
+    """The tables the hybrid blends, in the order it tries them."""
+    return (([frozen_table] + ([carbon_table] if CARBON else []) + [oxygen_table] if STAGES else [])
+            + ([stage3_table] if STAGE3 else [])
+            + ([silicon_table] if SI_TABLE else []))
+
+
+def table_weights(rho, T, X, dt, chunk=2000):
+    """Each table's own weight for each row at step dt (n, tables), before the blend: a table
+    later in the list gets only what the earlier ones leave (1 - their weights)."""
+    lr = np.log10(np.asarray(rho, dtype=np.float64))
+    rho = np.asarray(rho, dtype=np.float64)
+    T, X = np.asarray(T, dtype=np.float64), np.asarray(X, dtype=np.float64)
+    dt = np.broadcast_to(np.asarray(dt, dtype=np.float64), (len(X),))
+    tabs = tables()
+    out = np.zeros((len(X), len(tabs)))
+    for a in range(0, len(X), chunk):
+        s = slice(a, a + chunk)
+        for t_, tab in enumerate(tabs):
+            out[s, t_] = tab(lr[s], T[s], X[s], dt[s], rho[s])[0]
+    return out
 
 
 def cover_dt(rho, T, X, chunk=2000):
-    """Per state, the longest step a table takes from it: inf where a path does (stages 1-3, any
-    step), the frozen limit where it is frozen (frozen()), 0 where only the surrogate applies.
-    A training pair from the state over dt is the surrogate's when dt > cover_dt."""
+    """Per state, the longest step the tables take from it whole (weight 1, no surrogate in the
+    blend): inf where a path does at any step (stages 3 and the silicon table; stages 1-2 take
+    only long steps, so a tiny one never counts), the frozen limit where it is frozen, 0 where the
+    surrogate has a share. A training pair from the state over dt is the surrogate's when
+    dt > cover_dt."""
     lr = np.log10(np.asarray(rho, dtype=np.float64))
+    rho = np.asarray(rho, dtype=np.float64)
     T, X = np.asarray(T, dtype=np.float64), np.asarray(X, dtype=np.float64)
     out = np.zeros(len(X))
+    paths = [t for t in tables() if t is not frozen_table]
     for a in range(0, len(X), chunk):
         s = slice(a, a + chunk)
         m = len(X[s])
         tiny = np.full(m, 1e-12)
         path = np.zeros(m, bool)
+        for tab in paths:
+            path |= tab(lr[s], T[s], X[s], tiny, rho[s])[0] >= 1
+        lim = np.zeros(m)
         if STAGES:
-            path |= stage_step(lr[s], T[s], X[s], tiny, use_frozen=False)[0]
-            # the frozen limit: the step at which the carbon burned reaches FROZEN_DX
-            lim = np.zeros(m)
             for d in np.logspace(-12, 0, 49):
-                lim = np.where(frozen(lr[s], T[s], X[s], np.full(m, d)), d, lim)
-        else:
-            lim = np.zeros(m)
-        if STAGE3:
-            path |= stage3_step(lr[s], T[s], X[s], tiny)[0]
-        if SI_TABLE:
-            path |= _si_step(lr[s], T[s], X[s], tiny)[0]
+                lim = np.where(frozen(lr[s], T[s], X[s], np.full(m, d)) >= 1, d, lim)
         out[s] = np.where(path, np.inf, lim)
     return out
 
 
-def covered(rho, T, X, chunk=2000):
-    """Which states a table steps (any stage): the surrogate is trained on the rest."""
-    lr = np.log10(np.asarray(rho, dtype=np.float64))
-    T, X = np.asarray(T, dtype=np.float64), np.asarray(X, dtype=np.float64)
-    out = np.zeros(len(X), bool)
-    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + ([_si_step] if SI_TABLE else [])
-    for a in range(0, len(X), chunk):
-        s = slice(a, a + chunk)
-        dt = np.full(len(X[s]), 1e-12)
-        for st in stages:
-            out[s] |= st(lr[s], T[s], X[s], dt)[0]
+def _net(model, lr, rho, X, T, tau):
+    """The surrogate's change of composition over tau for each row (tau > 0)."""
+    Xt = torch.tensor(X, dtype=torch.float32, device=train.dev)
+    with torch.no_grad():
+        D = model(torch.tensor(lr, dtype=torch.float32, device=train.dev),
+                  torch.log10(torch.tensor(T, dtype=torch.float32, device=train.dev)),
+                  torch.tensor(np.log10(tau), dtype=torch.float32, device=train.dev), Xt)
+        return D.double().cpu().numpy()
+
+
+def _blend(model, tabs, lr, rho, X, T, tau, k=0, passes=2):
+    """Change of composition over a step of tau from each row's (X, T): table k's with its weight w,
+    and the rest of the hybrid (tables k + 1 on, then the surrogate) with 1 - w. Where a table's
+    stage ends within the step, the time left goes through the hybrid again from the first table
+    (carbon -> oxygen -> silicon can all happen in one step), up to `passes` more times, then to
+    the surrogate. Rows inside a blend band take both branches; the others one. The change is
+    returned, not the new fractions: the surrogate's, in single precision, kept as it is (its
+    fractions' difference would carry rounding of 3e-8 a step, whose energy ignites cool dense
+    C/O: one test trajectory, C/O with 11% He at 1.4e8 g/cc and 0.22 GK, went from L1 0.02 to
+    1.9 over 3000 steps of 1e-5 s, 2026-11-30)."""
+    if k == len(tabs):
+        return _net(model, lr, rho, X, T, tau)
+    w, Xt, left = tabs[k](lr, T, X, tau, rho)
+    out = np.zeros_like(X)
+    a = np.nonzero(w > 0)[0]
+    if len(a):
+        Da = Xt[a] - X[a]               # double: the tables' fractions are, so no float rounding
+        g = np.nonzero(left[a] > 0)[0]
+        if len(g):
+            r = a[g]
+            Ta = heat_np(X[r], Xt[r], rho[r], T[r])
+            Xg = np.maximum(Xt[r] + _blend(model, tabs, lr[r], rho[r], Xt[r], Ta, left[r],
+                                           0 if passes > 0 else len(tabs), passes - 1), 0.0)
+            Da[g] = Xg - X[r]
+        out[a] = w[a, None] * Da
+    b = np.nonzero(w < 1)[0]
+    if len(b):
+        out[b] += (1 - w[b, None]) * _blend(model, tabs, lr[b], rho[b], X[b], T[b], tau[b], k + 1, passes)
     return out
 
 
-def _pc(step, lr, X, T, dt, rho):
-    """A table step at the mean of the temperatures before and after it."""
-    on, Xa, _ = step(lr, T, X, dt)
-    Ta = heat_np(X, Xa, rho, T)
-    on2, Xb, left = step(lr, 0.5 * (T + Ta), X, dt)
-    return on & on2, Xb, left
-
-
 def hybrid_roll(model, rho, X0, T0, dt, steps, record=0):
-    """The hybrid step applied `steps` times with step dt (one, or per row). Returns the final
-    (X, T) and, if record > 0, that many states visited on the way, as train.roll does (dagger)."""
+    """The hybrid step applied `steps` times with step dt (one, or per row): the tables blended
+    with the surrogate (_blend), the temperature following the energy released (heat_np, which
+    depends only on the step's start and end). Returns the final (X, T) and, if record > 0, that
+    many states visited on the way, as train.roll does (dagger)."""
     rho = np.asarray(rho, dtype=np.float64)
     lr = np.log10(rho)
     X, T = np.array(X0, dtype=np.float64), np.array(T0, dtype=np.float64)
     n = len(X)
-    r_t = torch.tensor(lr, dtype=torch.float32, device=train.dev)
-    rho_t = torch.tensor(rho, dtype=torch.float32, device=train.dev)
-    stages = ([stage_step] if STAGES else []) + ([stage3_step] if STAGE3 else []) + ([_si_step] if SI_TABLE else [])
+    tabs = tables()
     dts = np.broadcast_to(np.asarray(dt, dtype=np.float64), (n,)).copy()
     seen = []
     at = set(np.random.default_rng(2).choice(steps, size=min(record, steps), replace=False).tolist()) if record else set()
     for s in range(steps):
-        rem = dts.copy()
-        for _pass in range(3):        # carbon -> oxygen -> silicon can all happen in one step
-            moved = np.zeros(n, bool)
-            for st in stages:
-                k = np.nonzero((rem > 0) & ~moved)[0]
-                if len(k) == 0:
-                    continue
-                if st is not _si_step:    # self-heated paths: the cell's own temperature
-                    on, Xb, left = st(lr[k], T[k], X[k], rem[k])
-                else:                     # the silicon path is at constant T: at the step's mean T
-                    on, Xb, left = _pc(st, lr[k], X[k], T[k], rem[k], rho[k])
-                if not on.any():
-                    continue
-                kk = k[on]
-                T[kk] = heat_np(X[kk], Xb[on], rho[kk], T[kk])
-                X[kk], rem[kk] = Xb[on], left[on]
-                moved[kk] = True
-            if not moved.any():
-                break
-        o = np.nonzero(rem > 0)[0]      # where no table applies: the surrogate, for the time left
-        if len(o):
-            Xt = torch.tensor(X[o], dtype=torch.float32, device=train.dev)
-            Tt = torch.tensor(T[o], dtype=torch.float32, device=train.dev)
-            ld = torch.tensor(np.log10(rem[o]), dtype=torch.float32, device=train.dev)
-            with torch.no_grad():
-                D = model(r_t[o], torch.log10(Tt), ld, Xt)
-                X1 = (Xt + D).clamp_min(0.0)
-                T1 = train.heat(D, X1, rho_t[o], Tt)
-            X[o], T[o] = X1.double().cpu().numpy(), T1.double().cpu().numpy()
+        D = _blend(model, tabs, lr, rho, X, T, dts)
+        # fractions kept in single precision, as the simulator (and train.roll) keeps them: a
+        # surrogate step is then the same to the bit as the switched hybrid's, whose float32
+        # sum this rounding reproduces; kept in double, the rounding differences alone moved
+        # hot dense O-rich trajectories by up to L1 0.6 either way over 3000 steps of 1e-5 s
+        Xn = np.maximum(X + D, 0.0).astype(np.float32).astype(np.float64)
+        with torch.no_grad():
+            T = train.heat(torch.tensor(D, dtype=torch.float32, device=train.dev),
+                           torch.tensor(Xn, dtype=torch.float32, device=train.dev),
+                           torch.tensor(rho, dtype=torch.float32, device=train.dev),
+                           torch.tensor(T, dtype=torch.float32, device=train.dev)).double().cpu().numpy()
+        X = Xn
         if s in at:
             seen.append(tuple(torch.tensor(a.copy(), dtype=torch.float32) for a in (rho, T, X)))
     return (X, T, seen) if record else (X, T)
