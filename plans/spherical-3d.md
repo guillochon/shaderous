@@ -103,6 +103,20 @@ $`\cos\theta`$):
   Newtonian scheme does not hold mirror images to rounding in 3D). The 2D spherical tests and
   the relativistic jets give the numbers they did.
 
+## 3.2 As built: stage 2
+
+Most of the block grid needed nothing: a block's level grid (`sph_level`) takes the cut and the
+$`\phi`$ step (doubled per level, like the other steps), restriction's child weights cover
+$`\phi`$ as the equal pair they are, prolongation needs no shift along $`\phi`$, and the matched
+fluxes' fine-face areas already split radial faces (by $`\Delta\cos\theta`$) from the others (by
+$`r`$), which a $`\phi`$ face's area varies with as a polar face's does. Added: the $`\phi`$ faces
+in the block update and species pass, `g_hr.z` in the block predictor and species half step,
+the block boundary's axis rule (walls at the cuts), Cartesian diagnostics.
+`sph3d-blocks`: the blast at the origin on two levels (64 finest) puts its shell at the uniform
+grid's 0.30781 on all 4096 finest rays; the off-center ball on two levels to $`t = 0.05`$ keeps
+mass and energy to $`2\times10^{-9}`$ and $`3\times10^{-8}`$ with one timestep, $`2\times10^{-9}`$
+and $`4\times10^{-8}`$ with blocks in bins up to 2, across two re-meshes.
+
 ## 4. Not covered
 
 The polar axis itself (a jet along it, gas through it), self-gravity, magnetic fields and

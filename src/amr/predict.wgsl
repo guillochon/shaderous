@@ -95,7 +95,8 @@ fn predict_cell(slot: i32, l: vec3<i32>, mask: vec3<f32>, g: vec3<f32>) -> Q {
   // A spherical run: the cell's lengths and geometric terms, at its global indices on its level.
   if (spherical()) {
     let sg = blk_sph(slot, l);
-    g_hr = vec3<f32>(sg.h, 1.0);
+    // (3D: the phi length's ratio too; 1 in 2D.)
+    g_hr = vec3<f32>(sg.h, sg.hp);
     g_sph_geo = vec2<f32>(sg.ir, sg.cot);
   }
   let q = load_q(c);

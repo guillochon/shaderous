@@ -1210,7 +1210,6 @@ export function sphericalUnsupported(c: SimConfig): string | null {
     if (!(cut > 0 && cut < 0.5)) return 'a 3D spherical run leaves out cones about the poles: their half-angle must be above 0 and below about 28 degrees';
     if (isSelfGravity(c.gravity) || uniformField(c).some((g) => g !== 0) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? []).length > 0) return 'gravity is not available in 3D spherical runs yet';
     if (radiationOn(c)) return 'radiation is not available in 3D spherical runs yet';
-    if (c.amrLevels > 0) return 'a 3D spherical run is on the uniform grid only, so far';
   }
   if (c.problem.mhd) return 'magnetic fields are not available in spherical runs yet';
   if (c.viscosity > 0 || c.conductivity > 0) return 'viscosity and conduction are not available in spherical runs yet';

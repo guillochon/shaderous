@@ -25,10 +25,11 @@ fn predict_x(slot: i32, l: vec3<i32>, mask: vec3<f32>) -> array<vec4<f32>, NG> {
   if (w.x < 0.0) { return x; }
   let h = 0.5 * clock.dt / cell_dx(blk_dx(slot), clock.ah);
   // (A spherical run's cells are dx / h long along r and theta: hydro/species_predict.wgsl.)
-  var hs = vec2<f32>(1.0);
+  var hs = vec3<f32>(1.0);
   if (spherical()) {
     let gl = blk_coord(slot) * BS + l;
-    hs = sph_cell_g(gl.x, select(gl.y, 0, is1d()), blk_sph_grid(slot)).h;
+    let g = sph_cell_g(gl.x, select(gl.y, 0, is1d()), blk_sph_grid(slot));
+    hs = vec3<f32>(g.h, g.hp);
   }
   // (Special relativity: W1 holds u = W v, not v.)
   var vel = w.yzw;
@@ -39,7 +40,7 @@ fn predict_x(slot: i32, l: vec3<i32>, mask: vec3<f32>) -> array<vec4<f32>, NG> {
     var e = vec3<i32>(0);
     e[a] = 1;
     let s = slopes(load_sx(c - e), x, load_sx(c + e));
-    let ha = select(h, h * hs[min(a, 1)], a < 2);
+    let ha = h * hs[a];
     for (var g = 0u; g < NG; g++) { xh[g] -= ha * vel[a] * s[g]; }
   }
   return xh;

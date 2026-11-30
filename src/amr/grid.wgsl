@@ -210,8 +210,9 @@ fn ghost_src(slot: i32, l: vec3<i32>) -> Src {
     s.flip = bc_vsign(k, axis);
     s.bflip = bc_bsign_at(k, axis, upper);
     // Across the axis of an axisymmetric run v_phi and B_phi change sign, as in hydro/common.wgsl
-    // bc_map. (Both poles of a spherical run are such axes.)
-    if (bc_wall(k) && ((!upper && P.sym[axis] == 2u) || (spherical() && axis == 1))) {
+    // bc_map. (Both poles of a spherical run are such axes; a 3D one's polar faces are walls at
+    // its cuts, plans/spherical-3d.md.)
+    if (bc_wall(k) && ((!upper && P.sym[axis] == 2u) || (spherical() && axis == 1 && P.sph.w == 0.0))) {
       s.flip.z = -s.flip.z;
       s.bflip.z = -s.bflip.z;
     }

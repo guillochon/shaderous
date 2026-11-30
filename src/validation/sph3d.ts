@@ -5,7 +5,8 @@
 import { REFLECT, type Prim, type Problem } from '../problems/types';
 import type { Sim, SimConfig } from '../sim';
 import { sphGrid } from '../spherical';
-import { withSim, type TestDef } from './tests';
+import { withAmr, withSim, type TestDef } from './tests';
+import type { AmrSim } from '../amr/amr_sim';
 
 const CUT = (10 * Math.PI) / 180;
 
@@ -21,12 +22,11 @@ const at = (rho: number, p: number, vr = 0, vt = 0, vp = 0): Prim => ({ rho, vx:
 const OPEN: Partial<SimConfig> = { ndim: 3, limiter: 'mc' };
 
 /** Step a run exactly n times. */
-async function stepN(sim: Sim, n: number) {
-  for (let k = 0; k < n; k++) {
-    sim.writeParams();
-    sim.step();
-  }
-  await sim.readState();
+async function stepN(sim: Sim | AmrSim, n: number) {
+  const enc = sim.device.createCommandEncoder();
+  sim.encodeSteps(enc, n);
+  sim.device.queue.submit([enc.finish()]);
+  await sim.device.queue.onSubmittedWorkDone();
 }
 
 /** Totals of mass and energy over the cells, with their volumes. */
@@ -61,6 +61,36 @@ async function shellRays(sim: Sim, ndim: 2 | 3) {
       radii.push(g.r(best));
     }
   return { mean: radii.reduce((a, b) => a + b, 0) / radii.length, spread: Math.max(...radii) - Math.min(...radii) };
+}
+
+/** A 3D spherical block grid's leaves: each cell's level grid and (i, j, k) on it. */
+async function leaves3(sim: AmrSim) {
+  const c = await sim.readLeaves();
+  const box = sim.cfg.problem.box;
+  const rMin = sim.cfg.problem.sphere!.rMin;
+  const grids = new Map<number, ReturnType<typeof sphGrid>>();
+  const cells: { g: ReturnType<typeof sphGrid>; i: number; j: number; k: number; q: number }[] = [];
+  for (let q = 0; q < c.count; q++) {
+    const n = Math.round(box / c.dx[q]);
+    let g = grids.get(n);
+    if (!g) grids.set(n, (g = sphGrid({ problem: sim.cfg.problem, n, ndim: 3 })));
+    const at = (x: number, lo: number) => Math.round((x - lo) / c.dx[q] - 0.5);
+    cells.push({ g, i: at(c.x[q], rMin), j: at(c.y[q], 0), k: at(c.z[q], -box / 2), q });
+  }
+  return { c, cells };
+}
+
+/** Totals of mass and energy over the leaves. */
+async function leafTotals(sim: AmrSim) {
+  const { c, cells } = await leaves3(sim);
+  let m = 0;
+  let e = 0;
+  for (const { g, i, j, q } of cells) {
+    const dv = g.volume(i, j);
+    m += c.u1[4 * q] * dv;
+    e += c.u2[4 * q] * dv;
+  }
+  return { m, e };
 }
 
 export const SPH3D_TESTS: TestDef[] = [
@@ -171,6 +201,60 @@ export const SPH3D_TESTS: TestDef[] = [
         metrics.cartesian_y_mirror_error = worst / peak;
       });
       pass &&= metrics.phi_mirror_error < 2 * metrics.cartesian_y_mirror_error;
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'sph3d-blocks',
+    name: 'Spherical 3D on blocks: a blast at the origin and one off it',
+    criterion: 'The blast of sph3d-blast on two levels, 64 cells finest: its shell on every leaf ray (theta, phi) at the uniform grid’s radius, to a finest cell; the off-center ball of sph3d-offcenter (at phi = 0.4) on two levels to t = 0.05, with one timestep and with blocks stepping up to 4 times apart (some in a bin above 0): mass and energy over the leaves conserved to 1e-6',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      const n = 64;
+      const dr = 1 / n;
+      const blast = (r: number) => at(1, r < 0.15 ? 100 : 0.01);
+      await withAmr(gpu, ball(0.05, 1.05, false, (r) => blast(r), { tEnd: 0.03 }), n, { ...OPEN, amrLevels: 1 }, async (sim) => {
+        await sim.runToEnd();
+        const { c, cells } = await leaves3(sim);
+        // The density's peak along each finest-level ray: leaves of the finest grid, by (j, k).
+        const fine = cells.filter((x) => x.g.n === n);
+        const best = new Map<number, { r: number; rho: number }>();
+        for (const x of fine) {
+          const key = x.k * n + x.j;
+          const rho = c.u1[4 * x.q];
+          const b = best.get(key);
+          if (!b || rho > b.rho) best.set(key, { r: x.g.r(x.i), rho });
+        }
+        const radii = [...best.values()].map((b) => b.r);
+        metrics.blocks_shell = radii.reduce((a, b) => a + b, 0) / radii.length;
+        metrics.blocks_shell_spread_cells = (Math.max(...radii) - Math.min(...radii)) / dr;
+        metrics.blocks_rays = radii.length;
+        metrics.blocks_levels = new Set(Array.from(c.dx)).size;
+        metrics.blast_regrids = sim.regrids;
+      });
+      // The uniform grid's, as sph3d-blast measures it: 0.30781.
+      pass &&= Math.abs(metrics.blocks_shell - 0.3078125) <= dr && metrics.blocks_shell_spread_cells <= 1 && metrics.blocks_levels > 1;
+      const c0 = [0.5 * Math.cos(0.4), 0.5 * Math.sin(0.4), 0];
+      const off = (r: number, th: number, ph: number) => at(1, Math.hypot(r * Math.sin(th) * Math.cos(ph) - c0[0], r * Math.sin(th) * Math.sin(ph) - c0[1], r * Math.cos(th)) < 0.1 ? 100 : 0.01);
+      for (const bins of [0, 2]) {
+        await withAmr(gpu, ball(0.05, 1.05, false, off, { tEnd: 0.05 }), n, { ...OPEN, amrLevels: 1, timeBins: bins, timeBinsAlways: bins > 0 }, async (sim) => {
+          const a = await leafTotals(sim);
+          const steps = await sim.runToEnd();
+          const b = await leafTotals(sim);
+          const tag = bins ? 'bins' : 'one_step';
+          metrics[`${tag}_mass_drift`] = Math.abs(b.m / a.m - 1);
+          metrics[`${tag}_energy_drift`] = Math.abs(b.e / a.e - 1);
+          metrics[`${tag}_regrids`] = sim.regrids;
+          metrics[`${tag}_steps`] = steps;
+          pass &&= metrics[`${tag}_mass_drift`] < 1e-6 && metrics[`${tag}_energy_drift`] < 1e-6;
+          if (bins) {
+            const b2 = await sim.readBins();
+            metrics.bins_top = Math.max(...sim.tree.leaves().map((l) => b2[l.slot]));
+            pass &&= metrics.bins_top > 0;
+          }
+        });
+      }
       return { pass, metrics };
     },
   },

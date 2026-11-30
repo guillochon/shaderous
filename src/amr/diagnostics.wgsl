@@ -68,9 +68,18 @@ fn red_cell(c: vec3<i32>) -> Red {
   if (spherical()) {
     let g = blk_sph(slot, l);
     let q = blk_sph_grid(slot);
-    let ct = cos((f32(blk_coord(slot).y * BS + l.y) + 0.5) * q.dt);
+    let ct = cos(q.t0 + (f32(blk_coord(slot).y * BS + l.y) + 0.5) * q.dt);
     x = g.r * dx * vec3<f32>(g.st, ct, 0.0);
     mom = vec3<f32>(u1.y * g.st + u1.z * ct, u1.y * ct - u1.z * g.st, u1.w);
+    // 3D (plans/spherical-3d.md): Cartesian, phi from -pi/2 (hydro/diagnostics.wgsl).
+    if (q.dp > 0.0) {
+      let ph = -1.5707963 + (f32(blk_coord(slot).z * BS + l.z) + 0.5) * q.dp;
+      let cp = cos(ph);
+      let sp = sin(ph);
+      x = g.r * dx * vec3<f32>(g.st * cp, g.st * sp, ct);
+      let mR = u1.y * g.st + u1.z * ct;
+      mom = vec3<f32>(mR * cp - u1.w * sp, mR * sp + u1.w * cp, u1.y * ct - u1.z * g.st);
+    }
   }
   // Potential energy in the uniform external field, measured from the box center.
   var egrav = -rho * dot(P.gext.xyz, x) * dv;
