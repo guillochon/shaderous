@@ -1448,15 +1448,18 @@ function bindRecord() {
     const mbit = +$<HTMLSelectElement>('rec-bitrate').value;
     const wasRunning = running;
     recordProgress = null;
-    api
-      .record({
+    // Nothing loaded yet (Autoload off, or a build still going): load it first, paused, then record.
+    const ready = pending ? loadPending(false) : Promise.resolve();
+    ready
+      .then(() => queue)
+      .then(() => api.record({
         ...(cadence.value === 'time' ? { dt } : { every }),
         fps: +$<HTMLSelectElement>('rec-fps').value,
         width,
         height,
         bitrate: mbit > 0 ? mbit * 1e6 : undefined,
         overlays: { colorbar: $<HTMLInputElement>('rec-colorbar').checked, triad: $<HTMLInputElement>('rec-triad').checked, status: $<HTMLInputElement>('rec-status').checked },
-      })
+      }))
       .then((r) => {
         notice(`saved ${r.name}: ${r.frames} frames, ${r.seconds.toFixed(1)} s, ${(r.bytes / 1e6).toFixed(1)} MB`);
         if (wasRunning && r.stopped === 'stopped' && !finished) {
@@ -1839,12 +1842,12 @@ function restartOrWait(replay = false) {
 /**
  * Load what waits for Run. `play`: whether the run then plays; left out, as Autoplay has it.
  */
-function loadPending(play?: boolean) {
+function loadPending(play?: boolean): Promise<void> {
   const p = pending;
-  if (!p) return;
+  if (!p) return Promise.resolve();
   pending = null;
   const job = p.pick ? build(p.pick.id, p.pick.n, p.pick.ndim, p.pick.levels, p.keepPhysics, undefined, undefined, false, p.pick.params, p.pick.settings) : restartRun(true);
-  job.then(() => {
+  return job.then(() => {
     if (play !== undefined && sim) running = play;
     if (cfg) syncControls();
   });
