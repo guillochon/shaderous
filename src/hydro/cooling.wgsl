@@ -25,8 +25,38 @@ fn cool_edot(rho: f32, eint: f32) -> f32 {
 
 fn apply_cooling(st: NewState, dt: f32) -> NewState {
   if (!COOLING || !EOS_HAS_ENERGY) { return st; }
-  let rho = st.u1.x;
+  if (SR) { return sr_cooling(st, dt); }
   let e0 = st.u2.y;
+  let e = cool_integrate(st.u1.x, e0, dt);
+  if (!(e == e)) { return st; }
+  return NewState(st.u1, vec4<f32>(st.u2.x + (e - e0), e, st.u2.zw));
+}
+
+// Special relativity (plans/special-relativity.md 9.4): the gas cools in its own frame, its
+// proper internal energy e at fixed proper density over the proper time dt / W, losing dq = e' - e
+// per unit proper volume. Radiated isotropically there, the loss takes 4-momentum dq u^mu per unit
+// proper volume, of which the lab frame's (whose volume is 1 / W of it) holds W dq u^mu: tau gains
+// W^2 dq and S gains W u dq, D none. The primitives then come from the recovery, started from e'.
+fn sr_cooling(st: NewState, dt: f32) -> NewState {
+  let w = sr_prim(st.u1, st.u2);
+  let W = sqrt(1.0 + dot(w.u, w.u));
+  let e1 = cool_integrate(w.rho, w.e, dt / W);
+  if (!(e1 == e1)) { return st; }
+  let dq = e1 - w.e;
+  if (dq == 0.0) { return st; }
+  let S = st.u1.yzw + W * w.u * dq;
+  let tau = st.u2.x + W * W * dq;
+  let r = sr_recover(st.u1.x, S, tau, e1);
+  if (r.floored) {
+    // (The cooled state at the cell's own velocity, which the recovery could not find.)
+    let s = sr_state(w.rho, w.u, (sr_gamma() - 1.0) * e1);
+    return NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, e1, st.u2.zw));
+  }
+  return NewState(vec4<f32>(st.u1.x, S), vec4<f32>(tau, r.e, st.u2.zw));
+}
+
+// The internal energy (per unit volume) of gas at density rho after cooling for dt.
+fn cool_integrate(rho: f32, e0: f32, dt: f32) -> f32 {
   // Never below the pressure floor, nor (by cooling) below the temperature floor.
   let emin = eos_eint_from_p(rho, P.p_floor);
   let efloor = max(emin, eos_eint_from_T(rho, P.cool.w));
@@ -48,6 +78,5 @@ fn apply_cooling(st: NewState, dt: f32) -> NewState {
     e = max(en, emin);
     left -= h;
   }
-  if (!(e == e)) { return st; }
-  return NewState(st.u1, vec4<f32>(st.u2.x + (e - e0), e, st.u2.zw));
+  return e;
 }

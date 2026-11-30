@@ -21,7 +21,8 @@ What changed in each release of Shaderous. A release's section here is the body 
   of its exact speed. Cold fast gas, whose heat single precision cannot hold in the energy,
   takes its pressure from its entropy instead: a beam at W = 10 with eps = 1e-6 keeps its
   pressure to 0.3%, where without it the pressure is 100 times off. For the ideal gas with
-  gamma at most 2, without gravity, burning or a magnetic field, so far; species ride on D. The
+  gamma at most 2, without gravity, burning or a magnetic field, so far; species ride on D, and
+  optically thin cooling acts in the gas's own frame. The
   view shows the proper density and pressure, the velocity v, the relativistic Mach number and
   a new field, the Lorentz factor. The flux is the relativistic HLLC of Mignone & Bodo by default
   (it holds a contact at rest where HLLE spreads it), HLLE with the HLL choice.

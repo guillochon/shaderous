@@ -530,6 +530,71 @@ export const SR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'sr-cooling',
+    name: 'Special relativity: optically thin cooling, at rest and at 0.9',
+    criterion: 'Uniform periodic gas (rho 1, p 1, gamma 5/3) with Lambda = rho^2 T^(1/2), 32^2, to t = 1.2: at rest its internal energy follows the Newtonian decay T^(1/2) = 1 - t / 3 to 0.1% (uniform grid and blocks); moving at 0.9 (W 2.29) its proper internal energy and u follow a float64 integration of d(tau, S)/dt = -Lambda (W, u) (the loss -Lambda u^mu of gas radiating isotropically in its own frame: dilated by W, and taking momentum with the energy) to 1% and 1e-3, with D unchanged to 1e-6',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const cool = { cooling: 'power', coolParams: { rate: 1, alpha: 0.5, heat: 0, tFloor: 0 } } as Partial<Problem>;
+      const tEnd = 1.2;
+      const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+      // At rest: the Newtonian law (validation/tests.ts 'cooling').
+      const expected = 1.5 * (1 - tEnd / 3) ** 2;
+      const rest = { ...srProblem('sr-cooling-rest', tEnd, () => at(1, 1), 'periodic'), ...cool } as Problem;
+      await withSim(gpu, rest, 32, { ...SR, ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        const { u2 } = await sim.readState();
+        const e: number[] = [];
+        for (let o = 0; o < u2.length; o += 4) e.push(u2[o + 1]);
+        m.rest_decay_error = Math.abs(mean(e) / expected - 1);
+      });
+      await withAmr(gpu, rest, 32, { ...SR, ndim: 2, amrLevels: 1 }, async (sim) => {
+        await sim.runToEnd();
+        const c = await sim.readLeaves();
+        const e: number[] = [];
+        for (let q = 0; q < c.count; q++) e.push(c.u2[4 * q + 1]);
+        m.rest_decay_error_blocks = Math.abs(mean(e) / expected - 1);
+      });
+      pass &&= m.rest_decay_error < 1e-3 && m.rest_decay_error_blocks < 1e-3;
+      // At 0.9: the float64 integration, RK4 in lab time.
+      const v = 0.9;
+      const s0 = primToCons({ rho: 1, u: [v / Math.sqrt(1 - v * v), 0, 0], p: 1 }, G53);
+      const rate = (tau: number, S: number) => {
+        const r = recover({ D: s0.D, S: [S, 0, 0], tau }, G53);
+        const W = Math.sqrt(1 + r.u[0] * r.u[0]);
+        const edot = -r.rho * r.rho * Math.sqrt(Math.max(r.p / r.rho, 0));
+        return [W * edot, r.u[0] * edot];
+      };
+      let tau = s0.tau;
+      let S = s0.S[0];
+      const nSteps = 20000;
+      const h = tEnd / nSteps;
+      for (let k = 0; k < nSteps; k++) {
+        const k1 = rate(tau, S);
+        const k2 = rate(tau + 0.5 * h * k1[0], S + 0.5 * h * k1[1]);
+        const k3 = rate(tau + 0.5 * h * k2[0], S + 0.5 * h * k2[1]);
+        const k4 = rate(tau + h * k3[0], S + h * k3[1]);
+        tau += (h / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+        S += (h / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
+      }
+      const ref = recover({ D: s0.D, S: [S, 0, 0], tau }, G53);
+      const moving = { ...srProblem('sr-cooling-moving', tEnd, () => at(1, 1, v), 'periodic'), ...cool } as Problem;
+      await withSim(gpu, moving, 32, { ...SR, ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        const { u1 } = await sim.readState();
+        const e = mean(q.map((c) => c.p / (G53 - 1)));
+        const ux = mean(q.map((c) => c.u[0]));
+        let dD = 0;
+        for (let o = 0; o < u1.length; o += 4) dD = Math.max(dD, Math.abs(u1[o] / s0.D - 1));
+        Object.assign(m, { moving_e: e, moving_e_float64: ref.e, moving_e_error: Math.abs(e / ref.e - 1), moving_u: ux, moving_u_float64: ref.u[0], moving_u_error: Math.abs(ux - ref.u[0]), moving_u_start: v / Math.sqrt(1 - v * v), D_change: dD, proper_time_decay_at_fixed_u: 1.5 * (1 - tEnd / Math.sqrt(1 / (1 - v * v)) / 3) ** 2 });
+      });
+      pass &&= m.moving_e_error < 0.01 && m.moving_u_error < 1e-3 && m.D_change < 1e-6;
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'sr-amr-unrefined',
     name: 'Special relativity: blocks without refinement against the uniform grid (stage 4)',
     criterion: 'The Sod tube of sr-sod in 2D on 128^2 cells: the stored D of every cell within 1e-5 of the uniform grid’s, relative, in the same number of steps (as amr-unrefined: two sets of shaders, so not to the bit)',

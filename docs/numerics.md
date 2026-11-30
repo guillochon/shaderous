@@ -4516,8 +4516,8 @@ float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.
 plans/special-relativity.md). The setup's `physics.relativity: "special"` turns it on: the ideal
 gas with $`\Gamma \le 2`$ (so that the sound speed stays below light), on the uniform grid or the
 adaptive mesh (with per-block timesteps), without gravity (Newtonian gravity with
-relativistic gas is not consistent), cooling, burning or a magnetic field. Species ride on
-$`D`$, as the passive scalar does (plans/special-relativity.md 9.4).
+relativistic gas is not consistent), burning or a magnetic field. Species ride on $`D`$, as the
+passive scalar does, and cooling acts in the gas's own frame (plans/special-relativity.md 9.4).
 
 **Equations and stored state.** With $`W = (1 - v^2)^{-1/2}`$, $`h = 1 + \varepsilon + p/\rho`$,
 
@@ -4610,6 +4610,14 @@ $`S_\phi`$'s counted twice (its conserved form is $`R S_\phi`$). The radial axis
 sets the step next to the axis, as $`|v_R| + c_s`$ does for Newtonian gas. Species ride on $`D`$,
 as the passive scalar does.
 
+**Cooling.** The gas cools in its own frame: its proper internal energy at fixed proper density
+over the proper time $`\Delta t/W`$, by the integrator of §10, losing $`\Delta q`$ per unit
+proper volume. Radiated isotropically there, the loss is the four-force $`-\Lambda u^\mu`$, so
+$`\tau`$ changes by $`W^2\Delta q`$ and $`\mathbf{S}`$ by $`W\mathbf{u}\,\Delta q`$, $`D`$ not at
+all, and the recovery finds the primitives. Gas uniform in the lab frame and moving does not
+simply cool on a dilated clock: the loss takes momentum with the energy, and $`u`$ grows as the
+enthalpy falls.
+
 **Validation** (`src/validation/sr.ts`, group *Special relativity*; exact solutions from
 `src/reference/riemann_exact_sr.ts`, [Martí & Müller 1994][MM1994], with tangential velocities
 [Pons et al. 2000][Pons2000]):
@@ -4633,6 +4641,7 @@ as the passive scalar does.
 | a column rotating in balance in $`(R, z)`$, $`W`$ to 1.2, $`t = 1`$ | $`u_R`$ $`1.2\times10^{-4}`$, $`u_\phi`$ to $`5\times10^{-5}`$ |
 | spherical blast in $`(R, z)`$ against 1D spherical | shell at 0.2783 (1D 0.2799), the same on 2 levels |
 | axisymmetric jet, $`W = 7`$ | head at 0.443, momentum balance 0.424 |
+| cooling $`\Lambda = \rho^2 T^{1/2}`$ at rest; at 0.9 against a float64 integration | $`6\times10^{-6}`$; $`e`$ to $`7\times10^{-4}`$, $`u`$ to $`6\times10^{-4}`$ |
 | per-block timesteps (up to 8 times apart): blast wave 2, 2D blast, spherical blast | L1 0.079; center 4.6 times its median pressure; shell as with one step |
 
 Single precision limits the speed to $`W = 50`$, and a 2D blast keeps its mirror symmetries to

@@ -641,6 +641,15 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   levels L1 0.079, shell 8.16, shock 1.9 cells (as with one step), $`\tau`$ to $`8\times10^{-8}`$,
   86% of the block updates; the 2D blast's emptied center at 4.6 times its median pressure; the
   spherical blast's shell on every ray where one timestep puts it, on 51% of the updates.
+- **Optically thin cooling** (`hydro/cooling.wgsl` `sr_cooling`). The gas cools in its own frame:
+  $`e`$ at fixed $`\rho`$ over $`\Delta t/W`$, by the Newtonian integrator (`cool_integrate`),
+  losing $`\Delta q`$ per unit proper volume; the four-force $`-\Lambda u^\mu`$ of isotropic
+  emission then gives $`\Delta\tau = W^2\Delta q`$, $`\Delta\mathbf{S} = W\mathbf{u}\,\Delta q`$, and
+  the recovery starts from the cooled $`e`$ (a floored recovery takes the cooled state at the
+  cell's own $`\mathbf{u}`$). `sr-cooling` ($`\Lambda = \rho^2 T^{1/2}`$, $`t = 1.2`$): at rest the
+  Newtonian decay to $`6\times10^{-6}`$ (blocks $`2.5\times10^{-5}`$); at 0.9, against a float64 RK4
+  of $`d(\tau, S)/dt = -\Lambda(W, u)`$, $`e`$ 0.8697 against 0.8704 and $`u`$ 2.3890 against 2.3884
+  (from 2.065: lab-uniform gas is not the boosted rest-frame decay, which would leave $`e`$ at 1.02).
 
 ## 10. Validation tests
 

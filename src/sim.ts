@@ -1034,9 +1034,9 @@ export const relativistic = (c: SimConfig): boolean => c.relativity === 'special
 
 /**
  * Why a run cannot be special-relativistic as configured, or null (plans/special-relativity.md
- * 6.6): the ideal gas with gamma at most 2, on the uniform grid or blocks (without per-block
- * timesteps: AmrSim.timeBins), in Cartesian coordinates, with
- * obstacles, mirror symmetry and any of the box faces, and with none of the physics that has no
+ * 6.6, 9.4): the ideal gas with gamma at most 2, on the uniform grid or blocks, in Cartesian,
+ * axisymmetric or spherical coordinates, with obstacles, mirror symmetry, any of the box faces,
+ * species and cooling, and with none of the physics that has no
  * relativistic form here yet. Gravity waits for a metric: Newtonian gravity with relativistic
  * gas is not consistent.
  */
@@ -1049,7 +1049,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (c.problem.mhd || radiationOn(c)) return 'not with a magnetic field or radiation';
   if (implicitPressure(c)) return 'with explicit pressure only';
   if (c.reference !== 'off') return 'not with a reference state';
-  if (c.viscosity > 0 || conducts(c) || c.cooling !== 'off' || burnSpec(c)) return 'not with viscosity, conduction, cooling or burning';
+  if (c.viscosity > 0 || conducts(c) || burnSpec(c)) return 'not with viscosity, conduction or burning';
   if (rotationOf(c).some((v) => v !== 0) || c.problem.frame) return 'not in a rotating or accelerating frame';
   if (c.problem.damping || c.driving.accel > 0 || (c.startDamping?.rate ?? 0) > 0) return 'not with damping zones, driving or start-up damping';
   if (c.problem.moving?.length || c.cutCells || particlesOn(c) || c.problem.debris) return 'not with moving obstacles, partly filled cells, particles or debris tallies';

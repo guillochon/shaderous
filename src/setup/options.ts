@@ -255,11 +255,11 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
   },
   // What special-relativistic gas does not take yet (sim.ts relativityUnsupported).
   'relativity.blocked': {
-    label: 'Cooling, burning, viscosity, conduction, driving, a rotating or accelerating frame, start-up damping, moving obstacles, partly filled cells, particles or debris tallies',
+    label: 'Burning, viscosity, conduction, driving, a rotating or accelerating frame, start-up damping, moving obstacles, partly filled cells, particles or debris tallies',
     of: (s) => {
       const ph = s.physics ?? {};
       const om = ph.rotation?.omega ?? [0, 0, 0];
-      return (ph.cooling ?? 'off') !== 'off' || !!ph.burn || (ph.viscosity ?? 0) > 0 || (ph.conductivity ?? 0) > 0 || (ph.driving?.accel ?? 0) > 0 ||
+      return !!ph.burn || (ph.viscosity ?? 0) > 0 || (ph.conductivity ?? 0) > 0 || (ph.driving?.accel ?? 0) > 0 ||
         om.some((v) => v !== 0) || (ph.frame ?? 'inertial') !== 'inertial' || (ph.startDamping?.rate ?? 0) > 0 || !!ph.cutCells;
     },
   },
@@ -572,7 +572,7 @@ export const OPTIONS: Option[] = [
       { fact: 'parts.damping', reason: 'Not with damping zones, so far' },
       { fact: 'reference.blocked' },
     ] },
-  { path: 'physics.relativity', label: 'Relativity', tip: 'Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical (r, theta) coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, so far, shows the conserved density D = W rho, and S / D for the velocity. For the ideal gas with gamma at most 2, without gravity, cooling, burning or a magnetic field. Species ride on the conserved density D', page: 'solver',
+  { path: 'physics.relativity', label: 'Relativity', tip: 'Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical (r, theta) coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, so far, shows the conserved density D = W rho, and S / D for the velocity. For the ideal gas with gamma at most 2, without gravity, burning or a magnetic field. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time', page: 'solver',
     control: pick({ value: 'off', label: 'Off (Newtonian)' }, { value: 'special', label: 'Special' }),
     apply: 'restart', default: 'off', linkKey: 'sr', cfg: 'relativity',
     requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas, so far' }],
