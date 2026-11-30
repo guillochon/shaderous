@@ -4610,6 +4610,11 @@ $`S_\phi`$'s counted twice (its conserved form is $`R S_\phi`$). The radial axis
 sets the step next to the axis, as $`|v_R| + c_s`$ does for Newtonian gas. Species ride on $`D`$,
 as the passive scalar does.
 
+At a shock the entropy path is off, for the jump conditions need the energy, except where the
+recovery leaves cold gas with less entropy than it carried in: a shock only raises it, so that
+heat was lost to the energy's errors (in cooled shocked gas at Mach 20 they are as large as the
+heat), and the carried entropy is taken.
+
 **Cooling.** The gas cools in its own frame: its proper internal energy at fixed proper density
 over the proper time $`\Delta t/W`$, by the integrator of §10, losing $`\Delta q`$ per unit
 proper volume. Radiated isotropically there, the loss is the four-force $`-\Lambda u^\mu`$, so

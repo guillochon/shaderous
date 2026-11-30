@@ -41,8 +41,13 @@ fn sr_advance(u1: vec4<f32>, u2: vec4<f32>, dm: f32, dmom: vec3<f32>, de: f32, d
   var r = sr_recover(D, S, tau, u2.y);
   // Cold fast gas away from shocks: the pressure from the entropy carried with D. tau is then
   // rebuilt from the primitives, and the energy is not conserved in this cell.
-  if (g_sr_shock < 0.5 && sr_cold(r)) {
-    let sig = max((u1.x * g_sr_sigma + dsig) / max(D, P.rho_floor), 0.0);
+  // At a shock too, where the gas is cold and the recovery leaves it with less entropy than it
+  // carried in: a shock only raises the entropy, so that heat was lost to the energy's errors,
+  // which in gas at Mach 20 and more are as large as its heat. (Radiative shocks in
+  // sr-jet-breakout-cooling: dense shocked gas cooled to its floor at u ~ 1 fell to T = 1e-13,
+  // 1e10 under the floor, and hit the pressure floor; with this, none does.)
+  let sig = max((u1.x * g_sr_sigma + dsig) / max(D, P.rho_floor), 0.0);
+  if (sr_cold(r) && (g_sr_shock < 0.5 || r.p < sig * pow(max(r.rho, 1.0e-30), sr_gamma()))) {
     r = sr_recover_entropy(D, S, sig, length(r.u));
     let s = sr_state(r.rho, r.u, r.p);
     return NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, r.e, sc, 0.0));

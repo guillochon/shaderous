@@ -892,7 +892,7 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-jet-breakout-cooling',
     name: 'Special relativity: the jet breaking out of a star with a cooling cocoon and three species (preset)',
-    criterion: 'The sr-jet-breakout-cooling preset and the standard one on 256^2 (r, theta) cells to t = 3.5: the species jet, star and medium sum to 1 within 1e-5 and lie in [-1e-4, 1 + 1e-4] at every cell; the medium’s species mass (X D over the cells’ volumes) kept to 1e-4 (none has reached the outer boundary), the star’s to 1e-3 (star gas the cocoon pushes into the nozzle’s held cells leaves the grid there: 1.7e-4 with the cooling off, 4e-4 with it); the jet’s gas (the passive scalar above 1/2) out of the star within 10 degrees of both poles (taken over the cone: the cocoon is turbulent, and the reach on the axis alone varied from 1.1 to 2.7 with the cooling rate, not in order); the gas inside the star holding under 0.8 of the heat it has without cooling (the cocoon radiates; measured 0.68, 0.65 and 0.67 at rates of 0.03, 0.3 and 1); no cell above the speed limit',
+    criterion: 'The sr-jet-breakout-cooling preset and the standard one on 256^2 (r, theta) cells to t = 3.5: the species jet, star and medium sum to 1 within 1e-5 and lie in [-1e-4, 1 + 1e-4] at every cell; the medium’s species mass (X D over the cells’ volumes) kept to 1e-4 (none has reached the outer boundary), the star’s to 1e-3 (star gas the cocoon pushes into the nozzle’s held cells leaves the grid there: 1.7e-4 with the cooling off, 4e-4 with it); the jet’s gas (the passive scalar above 1/2) out of the star within 10 degrees of both poles (taken over the cone: the cocoon is turbulent, and the reach on the axis alone varied from 1.1 to 2.7 with the cooling rate, not in order); the gas inside the star holding under 0.8 of the heat it has without cooling (the cocoon radiates; measured 0.68, 0.65 and 0.67 at rates of 0.03, 0.3 and 1); no cell above the speed limit; no cell at a floor (cooled shocked gas at Mach 20 lost its heat to the energy’s errors at its radiative shocks and reached the pressure floor, until the update took the carried entropy there where the recovery gave less: hydro/advance.wgsl sr_advance)',
     async run(gpu) {
       const n = 256;
       const over = { relativity: 'special' as const, limiter: 'mc' as const, cfl: 0.4, ndim: 2 as const, tEnd: 3.5 };
@@ -954,7 +954,7 @@ export const SR_TESTS: TestDef[] = [
           heat_in_star: heat, heat_in_star_without_cooling: plain, heat_ratio: heat / plain, max_lorentz: d.maxMach, floored: d.floored, steps,
         };
         return {
-          pass: sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && m.star_mass_drift < 1e-3 && m.medium_mass_drift < 1e-4 && m.jet_mass_growth > 1 && m.reach_north > 1 && m.reach_south > 1 && m.heat_ratio < 0.8 && d.maxMach <= 50.1,
+          pass: sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && m.star_mass_drift < 1e-3 && m.medium_mass_drift < 1e-4 && m.jet_mass_growth > 1 && m.reach_north > 1 && m.reach_south > 1 && m.heat_ratio < 0.8 && d.maxMach <= 50.1 && d.floored === 0,
           metrics: m,
         };
       });

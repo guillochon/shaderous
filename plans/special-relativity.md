@@ -662,8 +662,19 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   Cooling also made cold fast gas at the cocoon's edge, whose heat recovered from $`\tau`$ and
   $`|\mathbf{S}|`$ after cooling came out at the pressure floor (11 cells at 512^2 by $`t = 2.5`$,
   none with cooling off): `sr_cooling` now keeps such cells' velocity and takes the cooled $`e`$
-  where $`\varepsilon < 10^{-3}u^2`$, as the update's entropy path does. 3 cells remain, in gas
-  at $`T \sim 10^{-8}`$, far under the cooling floor: open, the cold gas's own heat, not the rate.
+  where $`\varepsilon < 10^{-3}u^2`$, as the update's entropy path does. That left 3 cells, in gas
+  at $`T \sim 10^{-8}`$, far under the cooling floor. They were the update's: dense shocked star
+  gas ($`\rho \approx 90`$, $`u \approx 1`$) cooled to the floor is at Mach 20, its heat 0.5% of
+  $`\tau`$, and the energy's errors at its radiative shocks are as large as that heat; the entropy
+  path, off at shocks, could not catch it (by $`t = 1`$, 444 sampled points under $`T = 10^{-5}`$).
+  Raising $`\eta`$ to $`10^{-2}`$ cut that to 20 but still floored at shocks. The fix: at a shock
+  too, cold gas whose recovery has less entropy than it carried in takes the carried entropy (a
+  shock only raises it). At 512^2 then no floored cell at any time to $`t = 3.5`$, with or without
+  cooling, and the coldest gas at $`T \approx 4\times10^{-5}`$. Every other test's numbers are
+  unchanged but `sr-amr-blast-2d`'s center (2.4 to 3.1 times its median pressure, under 20) and the
+  block breakout's turbulent jet. That one floors cells inside its beam ($`u \approx 20`$) with
+  or without the rule, by amounts that jump with how steps land on the checkpoints: 6, 6, 73, 66,
+  0, 56 at $`t`$ = 0.5 to 2 before, 1, 0, 4, 0, 0, 45 after. Open.
 
 ## 10. Validation tests
 
