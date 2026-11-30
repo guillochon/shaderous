@@ -661,7 +661,9 @@ def load_cover(names=None):
     tables take from it (qse_proto.cover_dt). Cached beside each data file as <name>.cover.npy,
     computed when missing or older than the tables or the data file."""
     import qse_proto
-    tabs = max((HERE / f).stat().st_mtime for f in ("qsestages.npz", "qsetable.npz"))
+    # stale when older than the tables or the hybrid's code (the blend bands changed which states
+    # count as the tables', 2026-11-30)
+    tabs = max((HERE / f).stat().st_mtime for f in ("qsestages.npz", "qsetable.npz", "qse_proto.py"))
     files = sorted(f for f in DATA.glob("*.npz") if f.name != "fuel_pool.npz" and (names is None or f.name in names))
     out = []
     for f in files:
