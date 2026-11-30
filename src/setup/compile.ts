@@ -568,11 +568,22 @@ export function compileSetup(input: SetupSpec): Compiled {
   // A flow's own (its exact solution on the open faces); the shader decides where by position.
   for (const f of flows) if (f.def.damping) damping = f.def.damping(flowCtx(spec, d.ndim ?? 3), f.values as never) ?? damping;
 
+  // The field is built once for each parameters and dimensions, not on every call: the adaptive
+  // mesh asks for it once per block (amr/amr_mhd.ts blockFaces), and building it (the stars, a
+  // cloud's random field summed on its lattice: 0.3 s) for each of hundreds of blocks held loads
+  // at their initial conditions for minutes (random test seeds 20342 and 20381).
+  let fieldKey: string | undefined;
+  let field: ReturnType<typeof fieldOf> | undefined;
+  const fieldFor = (params: Record<string, number>, ndim: 1 | 2 | 3) => {
+    const key = `${ndim} ${JSON.stringify(params)}`;
+    if (key !== fieldKey) [fieldKey, field] = [key, fieldOf(at(params), ndim)];
+    return field!;
+  };
   const mhd: MhdSpec | undefined =
     kinds.potential || kinds.face
       ? {
-          ...(kinds.potential ? { potential: (params: Record<string, number>, ndim: 1 | 2 | 3) => fieldOf(at(params), ndim).potential! } : {}),
-          ...(kinds.face ? { face: (params: Record<string, number>, ndim: 1 | 2 | 3) => fieldOf(at(params), ndim).face! } : {}),
+          ...(kinds.potential ? { potential: (params: Record<string, number>, ndim: 1 | 2 | 3) => fieldFor(params, ndim).potential! } : {}),
+          ...(kinds.face ? { face: (params: Record<string, number>, ndim: 1 | 2 | 3) => fieldFor(params, ndim).face! } : {}),
         }
       : undefined;
 
@@ -627,7 +638,10 @@ export function compileSetup(input: SetupSpec): Compiled {
     ...starsOf(spec),
     // (Room for the live stars as well as the stars the gas makes.)
     ...(liveCount(spec) > 0 ? { particleCapacity: liveCount(spec) + (starsOf(spec).particleCapacity ?? 0) } : {}),
-    sinks: ph.sinks && ph.sinks.on !== false ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max, ...sinkLight(spec) } : undefined,
+    // On only with `on`, as the option table has it (default off) and the check reads it: a
+    // `sinks` of settings alone made sinks the check had not asked self-gravity for (random test
+    // seed 20153).
+    sinks: ph.sinks?.on === true ? { density: ph.sinks.density, radiusCells: ph.sinks.radius, max: ph.sinks.max, ...sinkLight(spec) } : undefined,
     supports2d: d.supports2d,
     supports1d: d.supports1d,
     symmetry: d.symmetric ? { axes: mirrorAxes(d.symmetric), mhd: d.symmetricField ?? false } : undefined,

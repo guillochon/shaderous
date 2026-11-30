@@ -7173,6 +7173,11 @@ function tick(now: number) {
       updateRange(d);
       showDiagnostics(d, s);
       showDensityCut();
+    }).catch((e) => {
+      // A run replaced while its readout was mapping (a load destroys it, and its staging
+      // buffers with it): the readout is moot, not an error (random test seed 20104, after a run
+      // with sinks whose totals are read back after the gas's).
+      if (s === sim) reportError(e);
     });
     if (now - rateMark.time > 500) {
       stepRate = ((stepsSubmitted - rateMark.steps) * 1000) / (now - rateMark.time);

@@ -22,7 +22,7 @@ import { speciesNuclides } from '../species/mixture';
 import { MAX_AMR_LEVELS } from '../amr/tree';
 import { AXES, MESH_ANCHORS, REFINE_MODES, TUNNEL_FLOORS, TUNNEL_SIDES } from './spec';
 import { CLUSTER_PROFILES, CLUSTER_VELOCITIES, DISK_HEIGHTS, DISK_PROFILES, FRAMES, getPath, MESH_UPS, ORBIT_TYPES, SHAPE_TYPES, STAR_FIELD_TAPERS, STAR_FIELD_TYPES, STAR_TYPES, type Part, type PartKind, type SetupSpec } from './spec';
-import { DENSITY_UNITS, LENGTH_UNITS, MASS_UNITS, VELOCITY_UNITS } from './units';
+import { DEFAULT_UNITS, DENSITY_UNITS, LENGTH_UNITS, MASS_UNITS, VELOCITY_UNITS } from './units';
 
 
 export type Value = string | number | boolean;
@@ -380,13 +380,13 @@ export const OPTIONS: Option[] = [
       fields: [
       { path: 'name', label: 'Name', tip: 'A name for the unit system', page: 'domain', control: { type: 'text' }, apply: 'live', default: 'custom' },
       { path: 'length.value', label: 'Length', tip: 'This many of the unit beside it are one code unit of length', page: 'domain', control: num(1e-300, 1e300, { factor: 2 }), apply: 'restart', default: 1 },
-      { path: 'length.unit', label: 'Length unit', tip: 'The unit of the length', page: 'domain', control: pick(...LENGTH_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: 'Rsun' },
+      { path: 'length.unit', label: 'Length unit', tip: 'The unit of the length', page: 'domain', control: pick(...LENGTH_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: DEFAULT_UNITS.length },
       { path: 'mass.value', label: 'Mass', tip: 'This many of the unit beside it are one code unit of mass', page: 'domain', control: num(1e-300, 1e300, { factor: 2 }), apply: 'restart', default: 1 },
-      { path: 'mass.unit', label: 'Mass unit', tip: 'The unit of the mass', page: 'domain', control: pick(...MASS_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: 'Msun' },
+      { path: 'mass.unit', label: 'Mass unit', tip: 'The unit of the mass', page: 'domain', control: pick(...MASS_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: DEFAULT_UNITS.mass },
       { path: 'density.value', label: 'Density', tip: 'This many of the unit beside it are one code unit of density', page: 'domain', control: num(1e-300, 1e300, { factor: 2 }), apply: 'restart', default: 1 },
-      { path: 'density.unit', label: 'Density unit', tip: 'The unit of the density', page: 'domain', control: pick(...DENSITY_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: 'g/cm3' },
+      { path: 'density.unit', label: 'Density unit', tip: 'The unit of the density', page: 'domain', control: pick(...DENSITY_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: DEFAULT_UNITS.density },
       { path: 'velocity.value', label: 'Velocity', tip: 'This many of the unit beside it are one code unit of velocity', page: 'domain', control: num(1e-300, 1e300, { factor: 2 }), apply: 'restart', default: 1 },
-      { path: 'velocity.unit', label: 'Velocity unit', tip: 'The unit of the velocity', page: 'domain', control: pick(...VELOCITY_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: 'km/s' },
+      { path: 'velocity.unit', label: 'Velocity unit', tip: 'The unit of the velocity', page: 'domain', control: pick(...VELOCITY_UNITS.map((u): [Value, string] => [u, u])), apply: 'restart', default: DEFAULT_UNITS.velocity },
     ] } },
 
   // ---- boundaries ----
@@ -755,6 +755,10 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
   },
   obstacle: {
     kind: 'obstacle', label: 'Obstacle', tip: 'A solid body the gas reflects off',
+    // A shearing box's x faces are periodic with a shift along y that grows with time: a solid
+    // across them meets its own image shifted, gas against solid (random test seed 20151: a
+    // band across the box gained mass, then its timestep collapsed).
+    excludes: [{ fact: 'physics.shear', reason: 'Not in a shearing box: its x faces would meet the obstacle shifted along y' }],
     make: () => ({ kind: 'obstacle', shape: { type: 'box', min: [-0.1, -0.1, -0.1], max: [0.1, 0.1, 0.1] } }),
     fields: [
       ...SHAPE,

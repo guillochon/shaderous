@@ -36,6 +36,13 @@ const INDICATOR_CHUNK = 8;
 const LEAF_CHUNK = 16;
 /** A worker that has not loaded and answered within this long is taken as broken. */
 const READY_MS = 30_000;
+/**
+ * Workers that send nothing for this long while chunks are out are taken as stuck: the pool is
+ * dropped and the start built on the page. A chunk takes well under a second; without this a
+ * worker that never answered held a load at "Setting up the initial conditions" for good (random
+ * test seed 20342, twice in a 500-run batch, a magnetized radiating cloud on 256^3).
+ */
+const STALL_MS = 60_000;
 
 let pool: Worker[] | null | undefined;
 let runs = 0;
@@ -154,10 +161,21 @@ export class InitRun {
       let open = 0;
       let failed = false;
       const off: (() => void)[] = [];
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
       const finish = (err?: Error) => {
+        clearTimeout(watchdog);
         for (const f of off) f();
         if (err) reject(err);
         else resolve();
+      };
+      // Started again by every reply: silence past STALL_MS with chunks out ends the queue.
+      const watch = () => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => {
+          if (failed || open === 0) return;
+          failed = true;
+          finish(new Error(`workers sent nothing for ${STALL_MS / 1000} s`));
+        }, STALL_MS);
       };
       const jobs = new Map<number, T[]>();
       const feed = (w: Worker) => {
@@ -176,6 +194,7 @@ export class InitRun {
         const onMsg = (e: MessageEvent<InitReply>) => {
           const m = e.data;
           if (failed || m.key !== this.key || !jobs.has(m.job)) return;
+          watch();
           if (m.kind === 'error') {
             failed = true;
             return finish(new Error(m.message));
@@ -190,15 +209,23 @@ export class InitRun {
           failed = true;
           finish(new Error(e.message || 'worker error'));
         };
+        // A reply that could not be read on this side: its chunk would never be answered.
+        const onBadMsg = () => {
+          failed = true;
+          finish(new Error('a worker’s reply could not be read'));
+        };
         w.addEventListener('message', onMsg);
         w.addEventListener('error', onErr);
+        w.addEventListener('messageerror', onBadMsg);
         off.push(() => {
           w.removeEventListener('message', onMsg);
           w.removeEventListener('error', onErr);
+          w.removeEventListener('messageerror', onBadMsg);
         });
       }
       if (items.length === 0) return finish();
       for (const w of this.ws) feed(w);
+      watch();
     });
   }
 

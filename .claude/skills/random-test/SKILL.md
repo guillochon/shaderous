@@ -44,6 +44,9 @@ npm run random-test -- --coverage 3000 --seed 1000      # no browser: what the s
   4 GB; 3D grids are capped at 256³ on blocks and 128³ uniform.
 - The runner serves the page itself with reloads off, so other edits do not kill a batch;
   `--url http://localhost:PORT` runs against a page that is already up. `--headed` shows it.
+- A run that has not answered after `--run-timeout` seconds (default 180) is recorded as an
+  error, with what the page was showing, and the next run starts on a fresh page: one stuck run
+  no longer holds a batch for good. A failed screenshot is noted and the batch goes on.
 - A run takes 5 to 25 s; 96 runs about 15 to 20 minutes. Generating takes 60 to 100 ms a
   document (the page's check builds the stars).
 - `--coverage N` prints how many of the features N documents reach, how many pairs of the main
@@ -98,6 +101,12 @@ implicit pressure; gamma 1 outside the barotropic gas; units that carried the eq
 state's constants past 32-bit numbers; face-defined fields in (R, z)), plus MHD on the adaptive
 mesh with species that set the equation of state (the blocks' MHD passes now read each cell's composition), the magnetic diagnostics' missing
 composition binding, a star field without beta, and a radiation readback racing a reload.
+The second 500-run batch (29 November 2026, seeds 20000 to 20499) flagged 10, all fixed: a
+`sinks` object without `on` compiled as sinks on; an obstacle in a shearing box; a cloud's
+random field cut by a periodic face (div B of order one); a unit given without its value
+(NaN everywhere); the field rebuilt for every block of the adaptive mesh (0.3 s a block: loads
+held for minutes, and the init workers given a watchdog); the readout loop's uncaught readback
+of a run being replaced; and a curved preset made Cartesian on its 512-cell grid (9.3 GB).
 Open issues it found are on GitHub (label them `random-test`). When a new failure is real,
 fix it, add a validation test that would have caught it (`src/validation/*.ts`, listed in
 `tests/gpu/validation.spec.ts`), and rerun the seeds that found it.

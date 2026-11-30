@@ -26,6 +26,8 @@
 //                      server started for the run
 //   --coverage N       generate N documents from the seed and report the features of the option
 //                      table they reach (coverage.json in --out), without running any
+//   --run-timeout S    a run that has not answered after S seconds (default 180) is recorded as
+//                      an error and the page is opened again for the next
 //
 // Exit status 1 when any run errored, was refused by the page, or was flagged with more than
 // floors or a high Mach number.
@@ -81,22 +83,44 @@ if (coverageOnly) {
 }
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'random-test.js');
-const session = await openSession({ setup: 'problem=sod-x&dim=2&n=128', gpuMemory, headed: args.includes('--headed'), interactive: true, url: opt('url', undefined) });
-const { page } = session;
-await page.addScriptTag({ path: script });
+// A run's own steps stop at 25 s (random-test.js), but a page can stop answering altogether (a
+// load or a readback that never settles, the GPU process wedged after hundreds of runs: seed
+// 20342 of a 500-run batch waited for good, then ran in 25 s on a fresh page). Past this, the
+// run is an error and the next starts on a fresh page.
+const runTimeoutMs = Number(opt('run-timeout', 180)) * 1000;
+const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`no answer in ${ms / 1000} s`)), ms))]);
+const open = async () => {
+  const s = await openSession({ setup: 'problem=sod-x&dim=2&n=128', gpuMemory, headed: args.includes('--headed'), interactive: true, url: opt('url', undefined) });
+  await s.page.addScriptTag({ path: script });
+  return s;
+};
+let session = await open();
 
 const rows = [];
 try {
   for (let i = 0; i < seeds.length; i++) {
     const seed = seeds[i];
     const g = make(seed, i);
-    const row = await page.evaluate(([gg, n]) => window.randomTest.runDoc(gg, { steps: n }), [g, steps]);
+    const { page } = session;
+    let row;
+    try {
+      row = await within(page.evaluate(([gg, n]) => window.randomTest.runDoc(gg, { steps: n }), [g, steps]), runTimeoutMs);
+    } catch (e) {
+      // What the page was doing, if it still answers at all.
+      const stage = await within(page.evaluate(() => document.getElementById('loading-text')?.textContent ?? ''), 5000).catch(() => '(no answer)');
+      row = { seed: g.seed, mode: g.mode, preset: g.preset, features: g.features.join(','), error: `timed out: ${e.message} (page showing: ${stage || 'nothing'})` };
+      await within(session.close(), 20_000).catch(() => {});
+      session = await open();
+    }
     row.doc = g.doc;
     rows.push(row);
     const what = `${g.preset ? `${g.preset} + ` : ''}${g.tried.filter((t) => t.ok).map((t) => t.id).join(', ') || '(as is)'}`;
     const note = row.error ? `ERROR ${row.error}` : row.skipped ? `skipped (${row.skipped})` : (row.flags ?? []).join(', ') || 'ok';
     console.log(`${String(i + 1).padStart(4)}/${seeds.length} seed ${seed} ${what}: ${note}`);
-    if (shotEvery > 0 && (i + 1) % shotEvery === 0 && !row.skipped && !row.error) await page.screenshot({ path: path.join(out, `run-${seed}.png`) });
+    // (A screenshot that times out, the page busy or the GPU shared, is no reason to end the batch.)
+    if (shotEvery > 0 && (i + 1) % shotEvery === 0 && !row.skipped && !row.error) {
+      await session.page.screenshot({ path: path.join(out, `run-${seed}.png`) }).catch((e) => console.log(`  (no screenshot of seed ${seed}: ${String(e.message).split('\n')[0]})`));
+    }
     fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(rows, null, 1));
   }
 } finally {

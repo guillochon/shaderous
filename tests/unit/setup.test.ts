@@ -188,6 +188,24 @@ describe('the setup compiler', () => {
     const { problem } = compileSetup(spec!);
     expect(problem.masses!({}, 1, 0.01, 3)).toHaveLength(1);
   });
+
+  it('builds a field once for its parameters, not for every block that asks (random test seeds 20342, 20381)', () => {
+    const { spec } = readSetup({ ...emptySetup(), domain: { ndim: 3, n: 64, amr: 1, box: 8 }, parts: [{ kind: 'flow', name: 'cloud-field', radius: 3 }] });
+    const mhd = compileSetup(spec!).problem.mhd!;
+    const a = mhd.potential!({}, 3);
+    expect(mhd.potential!({}, 3)).toBe(a);
+    expect(mhd.potential!({}, 2)).not.toBe(a);
+    const b = mhd.potential!({}, 3);
+    expect(b(0.1, 0.2, 0.3)).toEqual(a(0.1, 0.2, 0.3));
+  });
+
+  it('makes sinks only with `on`, as the check reads it (random test seed 20153)', () => {
+    const sinks = (s: object) => compileSetup({ ...emptySetup(), physics: { sinks: s } } as SetupSpec).problem.sinks;
+    expect(sinks({})).toBeUndefined();
+    expect(sinks({ max: 8 })).toBeUndefined();
+    expect(sinks({ on: false, max: 8 })).toBeUndefined();
+    expect(sinks({ on: true, max: 8 })?.max).toBe(8);
+  });
 });
 
 describe('setups no preset has', () => {

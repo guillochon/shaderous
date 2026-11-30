@@ -50,6 +50,29 @@ describe('checkSetup', () => {
     expect(has(flow('first-core', { domain: { ndim: 3, n: 64, units: { length: { unit: 'au', value: 1 }, mass: { unit: 'Msun', value: 1 } } } }), /needs physical units/i)).toBe(false);
   });
 
+  it('finds a random field’s sphere cut by a periodic face (random test seeds 20118, 20167)', () => {
+    const doc = (radius: number, bc: number) => setup({ domain: { ndim: 3, n: 64, amr: 0, box: 1, bc: { lo: [bc, bc, bc], hi: [bc, bc, bc] } } }, [{ kind: 'flow', name: 'cloud-field', radius }]);
+    expect(has(texts(doc(3, 0), 'error'), /reaches past a periodic face/)).toBe(true);
+    expect(has(texts(doc(0.45, 0), 'error'), /reaches past a periodic face/)).toBe(false);
+    expect(has(texts(doc(3, 1), 'error'), /reaches past a periodic face/)).toBe(false);
+  });
+
+  it('takes a unit given without its value as one of it (random test seed 20380)', () => {
+    const units = { name: 'custom', length: { value: 1, unit: 'Rsun' }, density: { value: 1, unit: 'g/cm3' }, velocity: { value: 1, unit: 'km/s' }, mass: { unit: 'g' } };
+    const doc = setup({ domain: { ndim: 3, n: 128, amr: 0, box: 1, bc: { lo: [2, 2, 2], hi: [1, 2, 2] }, units: units as never }, physics: { eos: 'helmholtz', gravity: 'off', G: 0, composition: 'carbonOxygen', species: 'aprox13' } }, [{ kind: 'flow', name: 'co-ignition' }]);
+    // A gram per cubic solar radius: white dwarf matter is some 1e36 code units, which the flow says.
+    expect(has(texts(doc, 'error'), /too far from 1 for the GPU/)).toBe(true);
+    const { mass: _m, ...flow } = units;
+    expect(has(texts({ ...doc, domain: { ...doc.domain, units: flow as never } }, 'error'), /too far from 1/)).toBe(false);
+  });
+
+  it('finds an obstacle in a shearing box (random test seed 20151)', () => {
+    const band: Part = { kind: 'obstacle', id: 'o', shape: { type: 'half', normal: [0, 1, 0], at: -0.333 } };
+    const doc = (shear: boolean) => setup({ domain: { ndim: 2, n: 128, amr: 0, box: 1 }, physics: { eos: 'ideal', ...(shear ? { shear: { omega: 1, q: 1.5 } } : {}) } }, [band]);
+    expect(has(texts(doc(true), 'error'), /not in a shearing box/i)).toBe(true);
+    expect(has(texts(doc(false), 'error'), /not in a shearing box/i)).toBe(false);
+  });
+
   it('finds a planet whose core is not among the run’s materials (random test seed 10031)', () => {
     const units = { length: { unit: 'Rearth', value: 1 }, mass: { unit: 'Mearth', value: 1 } };
     const planet: Part = { kind: 'star', id: 'p', type: 'planet', mass: 1, material: 'pyrolite', coreMaterial: 'fe85si15' };

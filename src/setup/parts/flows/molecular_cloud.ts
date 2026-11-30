@@ -13,6 +13,7 @@
 // points. The mean velocity inside the cloud is taken off, and the rest scaled to the alpha asked.
 import type { FlowDef, PotentialFn } from '../flow';
 import { seeded } from '../cluster';
+import { PERIODIC } from '../../../problems/boundaries';
 
 const LATTICE = 96;
 
@@ -200,6 +201,14 @@ const cloudFieldFlow: FlowDef<CloudField> = {
     seed: { label: 'Random seed', default: 1, min: 1, max: 4294967295, step: 1, tip: 'Which field: each seed gives another' },
   },
   potential: (_ctx, q) => cloudField(q),
+  // Its potential falls to zero at the sphere's surface, not at the box's faces: a sphere that
+  // reaches past a periodic face is cut there, its potential differs across the face, and the
+  // field starts with a divergence of order one (random test seeds 20118 and 20167).
+  issues: (ctx, q) => {
+    const bc = ctx.spec.domain?.bc;
+    const periodic = [0, 1, 2].some((a) => bc?.lo?.[a] === PERIODIC || bc?.hi?.[a] === PERIODIC);
+    return periodic && q.radius > ctx.box / 2 ? `the random field’s sphere (radius ${q.radius}) reaches past a periodic face of the box (half-width ${ctx.box / 2}): make it smaller, or the faces it crosses open` : null;
+  },
 };
 
 const molecularCloud: FlowDef<Cloud> = {

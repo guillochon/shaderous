@@ -303,6 +303,9 @@ function setGeometry(doc: SetupSpec, geometry: 'cartesian' | 'cylindrical' | 'sp
     if (was !== 'cartesian') {
       const b = g.pick([0, 1, 2]);
       setFaces(doc, [b, b, b], [b, b, b]);
+      // A curved run's grid (512 cells along r) made a Cartesian box of the same side that
+      // needed 9.3 GB (seed 20470: the second collapse with a uniform field): held to the caps.
+      clampGrid(doc);
     }
     return;
   }
