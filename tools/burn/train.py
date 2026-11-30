@@ -697,12 +697,32 @@ class Pairs:
         self.log_T = torch.tensor(np.log10(np.clip(T, 1e7, 2e10)), dtype=torch.float32, device=dev)
         self.t = torch.tensor(t, dtype=torch.float64, device=dev)
         self.n, self.k = X.shape[0], X.shape[1]
-        # BURN_OFFTABLE: only pairs the hybrid step gives the surrogate (load_cover)
+        # BURN_OFFTABLE: pairs the hybrid step gives the surrogate (load_cover), a share
+        # BURN_OFFSHARE of each batch (1: only those; below 1, the rest drawn from all pairs)
         self.cover = None if cover is None else torch.tensor(cover, dtype=torch.float64, device=dev)
+        self.share = float(os.environ.get("BURN_OFFSHARE", "1"))
 
     def _draw(self, b, fresh):
-        """(trajectory, start, end) for b pairs; with a cover, only pairs whose step from the
-        start is longer than any table takes (drawn 4 at a time and filtered)."""
+        """(trajectory, start, end) for b pairs; with a cover, a share self.share of them only
+        pairs whose step from the start is longer than any table takes (drawn 4 at a time and
+        filtered), the rest from all pairs. Excluding the tables' pairs outright made the
+        surrogate worse inside the hybrid (rounds 40-41, 2026-11-30): the hybrid still hands it
+        such states (time left after a stage, cells a table turns away, the tables' edges)."""
+        if self.cover is not None and self.share < 1:
+            bo = int(round(b * self.share))
+            cov, self.cover = self.cover, None
+            try:
+                ta, ia, ja = self._draw(b - bo, fresh)
+            finally:
+                self.cover = cov
+            if bo == 0:
+                return ta, ia, ja
+            sh, self.share = self.share, 1.0
+            try:
+                tb, ib, jb = self._draw(bo, fresh)
+            finally:
+                self.share = sh
+            return torch.cat([ta, tb]), torch.cat([ia, ib]), torch.cat([ja, jb])
         m = b if self.cover is None else 4 * b
         while True:
             tr = torch.randint(0, self.n, (m,), device=dev)
@@ -1003,7 +1023,7 @@ def main():
     train = Pairs(rho[tr], X[tr], T[tr], t, None if cov is None else cov[tr])
     val = Pairs(rho[va], X[va], T[va], t, None if cov is None else cov[va])
     print(f"{len(tr)} training and {nval} validation trajectories, {X.shape[1]} times each, on {dev}"
-          + ("" if cov is None else f"; off-table pairs only ({np.isinf(cov).mean():.2f} of states on a path)"))
+          + ("" if cov is None else f"; off-table pairs {train.share:.0%} of each batch ({np.isinf(cov).mean():.2f} of states on a path)"))
 
     model = (FluxBurner if arch == "flux" else Burner)(width, depth, arch).to(dev)
     if init:

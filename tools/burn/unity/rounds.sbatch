@@ -6,6 +6,8 @@
 #   W=/work/pi_rfisher1_umassd_edu/guilloch_access-ci_org/burn-train   (git clone of the repo)
 #   copy tools/burn/data/, the parent model, targets_test.npz, tpairs.npz (and stepref.npz) there
 #   sbatch --export=ALL,FIRST=40,PARENT=model_dagger_36a.pt,HOURS=0 tools/burn/unity/rounds.sbatch
+# BURN_OFFTABLE=1 trains on the pairs the hybrid leaves to the surrogate; BURN_OFFSHARE=0.5 makes
+# them half of each batch (the rest from all pairs): excluding the rest (share 1) made it worse.
 #
 # BURN_UNROLL above about 0.05 collapses training (plans/kushnir-feedback.md, exps A and B; at 0.3
 # round 40 reached loss 19 and val X_l1 2.0 by step 3000, 2026-11-30): plain rounds use 0.
