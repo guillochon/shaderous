@@ -609,6 +609,18 @@ HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons
   `sr-jet-breakout-amr` (1024^2 finest, 2 levels); `sr-jet-breakout` now sets `amr: 0`, for a
   link that had refinement on opened it on blocks, which were refused then.
 
+### 9.4 As built: combinations
+
+- **Species.** They ride on $`D`$, as the passive scalar does: the species pass's mass flux is
+  the flux of $`D`$ already, and its density the stored $`D`$. Three places took $`\rho`$ or
+  $`\mathbf{S}/D`$ for granted: the initial state packs $`X D`$, not $`X\rho`$; the species
+  predictor's velocity is $`\mathbf{u}/W`$ from the closed form (uniform grid) or from the stored
+  $`\mathbf{u}`$ (blocks), where $`\mathbf{S}/D = hW\mathbf{v}`$ carried hot gas's species
+  3.5 times too far; and the species pipelines take the relativity slot. `sr-species`: a pulse
+  carried at 0.9 in gas at $`p = 1`$, L1 $`2.4\times10^{-4}`$ from the start and $`1.5\times10^{-6}`$
+  from the passive scalar; the 2D blast with a ring of a third species, on the grid and on two
+  levels: each species' mass to $`1.6\times10^{-7}`$, the fractions summing to 1 to $`2\times10^{-7}`$.
+
 ## 10. Validation tests
 
 In `src/validation/sr.ts`, a group "Special relativity" on the validation page. Thresholds are

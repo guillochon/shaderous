@@ -339,7 +339,8 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
           u2[o + 2] = st.D * w.s;
           mass += (st.D - w.rho) * vol;
         }
-        if (sp) packSpecies(sp, o, blockCells * 4, G, w.rho, w.X);
+        // (Special relativity: the species ride on D = rho W.)
+        if (sp) packSpecies(sp, o, blockCells * 4, G, c.relativity === 'special' ? u1[o] : w.rho, w.X);
       }
   // (One-sided differences at the block's own faces.)
   if (rad) diffusionFlux({ ...c, bcLo: [1, 1, 1] }, [BS, rows, depth], dx, rad, radRho!, radT!, radGiven!);

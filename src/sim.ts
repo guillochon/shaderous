@@ -1050,7 +1050,6 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (implicitPressure(c)) return 'with explicit pressure only';
   if (c.reference !== 'off') return 'not with a reference state';
   if (c.viscosity > 0 || conducts(c) || c.cooling !== 'off' || burnSpec(c)) return 'not with viscosity, conduction, cooling or burning';
-  if ((c.problem.species?.length ?? 0) > 0) return 'not with species, so far';
   if (rotationOf(c).some((v) => v !== 0) || c.problem.frame) return 'not in a rotating or accelerating frame';
   if (c.problem.damping || c.driving.accel > 0 || (c.startDamping?.rate ?? 0) > 0) return 'not with damping zones, driving or start-up damping';
   if (c.problem.moving?.length || c.cutCells || particlesOn(c) || c.problem.debris) return 'not with moving obstacles, partly filled cells, particles or debris tallies';
@@ -2849,7 +2848,7 @@ export class Sim implements Simulation {
     }
     if (this.speciesGroups > 0) {
       // (And the geometry: a spherical run's species are weighed by its cells' faces, hydro/species.wgsl.)
-      const ns = { species_n: speciesConst(this.speciesGroups), comp: slots.comp, geometry: slots.geometry };
+      const ns = { species_n: speciesConst(this.speciesGroups), comp: slots.comp, geometry: slots.geometry, relativity: slots.relativity };
       [this.pSpeciesPredict, this.pSpecies] = await Promise.all([
         computePipeline(d, assemble('hydro/species_predict.wgsl', ns), 'species half step'),
         computePipeline(d, assemble('hydro/species.wgsl', ns), 'species'),
@@ -3072,7 +3071,8 @@ export class Sim implements Simulation {
             dev.eint[o / 4] = eint;
             dev.ke[o / 4] = 0.5 * w.rho * (w.vx * w.vx + w.vy * w.vy + w.vz * w.vz) * go;
           }
-          if (G) packSpecies(sp, o, cells * 4, G, w.rho, w.X);
+          // (Special relativity: the species ride on D = rho W, as the passive scalar does.)
+          if (G) packSpecies(sp, o, cells * 4, G, sr ? u1[o] : w.rho, w.X);
           mass += w.rho;
         }
       }

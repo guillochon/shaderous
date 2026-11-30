@@ -30,6 +30,9 @@ fn predict_x(slot: i32, l: vec3<i32>, mask: vec3<f32>) -> array<vec4<f32>, NG> {
     let gl = blk_coord(slot) * BS + l;
     hs = sph_cell_g(gl.x, select(gl.y, 0, is1d()), blk_sph_grid(slot)).h;
   }
+  // (Special relativity: W1 holds u = W v, not v.)
+  var vel = w.yzw;
+  if (SR) { vel = w.yzw / sqrt(1.0 + dot(w.yzw, w.yzw)); }
   let nax = blk_axes();
   for (var a = 0; a < nax; a++) {
     if (mask[a] == 0.0) { continue; }
@@ -37,7 +40,7 @@ fn predict_x(slot: i32, l: vec3<i32>, mask: vec3<f32>) -> array<vec4<f32>, NG> {
     e[a] = 1;
     let s = slopes(load_sx(c - e), x, load_sx(c + e));
     let ha = select(h, h * hs[min(a, 1)], a < 2);
-    for (var g = 0u; g < NG; g++) { xh[g] -= ha * w.yzw[a] * s[g]; }
+    for (var g = 0u; g < NG; g++) { xh[g] -= ha * vel[a] * s[g]; }
   }
   return xh;
 }

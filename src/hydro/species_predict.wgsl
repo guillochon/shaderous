@@ -15,7 +15,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var xh = x;
   if (!held(c)) {
     let u = textureLoad(U1, c, 0);
-    let v = u.yzw / max(u.x, P.rho_floor);
+    var v = u.yzw / max(u.x, P.rho_floor);
+    // (Special relativity: u.yzw is S, not rho v. The velocity is u / W from the closed form.)
+    if (SR) {
+      let w = sr_prim(u, textureLoad(U2, c, 0));
+      v = w.u / sqrt(1.0 + dot(w.u, w.u));
+    }
     let h = 0.5 * clock.dt / cell_dx(P.dx, clock.ah);
     // (A spherical run's cells are dx / h long along r and theta: sph_cell. The polar step
     // taken as dx overshot the face values, and clipping them moved mass between species.)

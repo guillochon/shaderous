@@ -796,4 +796,75 @@ export const SR_TESTS: TestDef[] = [
       });
     },
   },
+  {
+    id: 'sr-species',
+    name: 'Special relativity: species carried at 0.9, on the uniform grid and on blocks',
+    criterion: 'Two species, a pulse and the rest, in hot gas (p = 1, so h near 3.5; a velocity taken as S / D would carry them 3.5 times too far) moving at 0.9 once round a periodic 1D box of 128 cells: the pulse L1 < 3e-3 of the start and within 1e-3 of the passive scalar carrying the same profile; the 2D blast (sr-blast-2d, 256^2, and on two levels at 256^2 finest) with a third species in a ring: on both, each species keeps its mass (summed X D) to 1e-5, the fractions sum to 1 within 1e-5 and lie in [-1e-4, 1 + 1e-4]',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const prof = (x: number) => 0.5 + 0.4 * Math.sin(2 * Math.PI * x);
+      const tube: Problem = { ...srProblem('sr-species-1d', 1 / 0.9, (x) => ({ ...at(1, 1, 0.9), s: prof(x), X: [prof(x), 1 - prof(x)] }), 'periodic'), species: ['a', 'b'] };
+      await withSim(gpu, tube, 128, { ...SR, ndim: 1 }, async (sim) => {
+        await sim.runToEnd();
+        const X = await sim.readSpecies();
+        const { u1, u2 } = await sim.readState();
+        let l1 = 0;
+        let vs = 0;
+        for (let i = 0; i < 128; i++) {
+          l1 += Math.abs(X[0][i] - prof((i + 0.5) / 128 - 0.5)) / 128;
+          vs = Math.max(vs, Math.abs(X[0][i] - u2[4 * i + 2] / u1[4 * i]));
+        }
+        Object.assign(m, { tube_l1: l1, tube_vs_scalar: vs });
+        pass &&= l1 < 3e-3 && vs < 1e-3;
+      });
+      const base = problemById('sr-blast-2d');
+      const blast: Problem = {
+        ...base, id: 'sr-species-blast', species: ['a', 'b', 'c'],
+        init: (cells, eos, ndim, params) => {
+          const f = base.init(cells, eos, ndim, params);
+          return (x, y, z) => {
+            const ring = 0.5 * (1 - Math.tanh((Math.abs(Math.hypot(x, y) - 0.25) - 0.05) / 0.01));
+            return { ...f(x, y, z), X: [0.7 * (1 - ring), 0.3, 0.7 * ring] };
+          };
+        },
+      };
+      const judge = (tag: string, X0: Float32Array[], X1: Float32Array[], D0: (q: number) => number, D1: (q: number) => number, dv0: (q: number) => number, dv1: (q: number) => number) => {
+        const mass = (X: Float32Array[], D: (q: number) => number, dv: (q: number) => number) => X.map((x) => x.reduce((t, v, q) => t + v * D(q) * dv(q), 0));
+        const a = mass(X0, D0, dv0);
+        const b = mass(X1, D1, dv1);
+        let sum = 0;
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let q = 0; q < X1[0].length; q++) {
+          sum = Math.max(sum, Math.abs(X1[0][q] + X1[1][q] + X1[2][q] - 1));
+          for (const x of X1) {
+            lo = Math.min(lo, x[q]);
+            hi = Math.max(hi, x[q]);
+          }
+        }
+        const drift = Math.max(...b.map((v, i) => Math.abs(v / a[i] - 1)));
+        Object.assign(m, { [`${tag}_sum_error`]: sum, [`${tag}_min`]: lo, [`${tag}_max`]: hi, [`${tag}_species_mass_drift`]: drift });
+        pass &&= sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && drift < 1e-5;
+      };
+      await withSim(gpu, blast, 256, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, tEnd: 0.3 }, async (sim) => {
+        const s0 = await sim.readState();
+        const X0 = await sim.readSpecies();
+        await sim.runToEnd();
+        const s1 = await sim.readState();
+        judge('uniform', X0, await sim.readSpecies(), (q) => s0.u1[4 * q], (q) => s1.u1[4 * q], () => 1, () => 1);
+      });
+      await withAmr(gpu, blast, 256, { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 2, amrLevels: 2, tEnd: 0.3 }, async (sim) => {
+        const c0 = await sim.readLeaves();
+        const X0 = await sim.readLeafSpecies();
+        await sim.runToEnd();
+        const c1 = await sim.readLeaves();
+        const leaf = (c: typeof c0) => (q: number) => c.dx[q] * c.dx[q];
+        judge('blocks', X0, await sim.readLeafSpecies(), (q) => c0.u1[4 * q], (q) => c1.u1[4 * q], leaf(c0), leaf(c1));
+        m.blocks_levels = new Set(Array.from(c1.dx)).size;
+      });
+      pass &&= m.blocks_levels > 1;
+      return { pass, metrics: m };
+    },
+  },
 ];

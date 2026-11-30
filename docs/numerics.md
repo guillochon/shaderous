@@ -4516,7 +4516,8 @@ float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.
 plans/special-relativity.md). The setup's `physics.relativity: "special"` turns it on: the ideal
 gas with $`\Gamma \le 2`$ (so that the sound speed stays below light), on the uniform grid or the
 adaptive mesh with one timestep for all blocks, without gravity (Newtonian gravity with
-relativistic gas is not consistent), cooling, burning, species or a magnetic field.
+relativistic gas is not consistent), cooling, burning or a magnetic field. Species ride on
+$`D`$, as the passive scalar does (plans/special-relativity.md 9.4).
 
 **Equations and stored state.** With $`W = (1 - v^2)^{-1/2}`$, $`h = 1 + \varepsilon + p/\rho`$,
 
