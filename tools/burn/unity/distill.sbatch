@@ -7,8 +7,8 @@
 #
 #   sbatch --export=ALL,TAG=x1,TEACHER=model_design_d3_flow2f_256x4_s0_lr7e-4.pt,RUNS="out:0:last:1 feat:1:last:0" tools/burn/unity/distill.sbatch
 #
-# RUNS: name:feat:layers:teach per student (BURN_FEAT, BURN_FEAT_LAYERS last|all, train.py's
-# teach weight). STUDENT: width x depth (default 128x4); STEPS (default 200000); LR (default
+# RUNS: name:feat:layers:teach[:alpha] per student (BURN_FEAT, BURN_FEAT_LAYERS last|all, train.py's
+# teach weight, BURN_FEAT_ALPHA: whitening, default 0). STUDENT: width x depth (default 128x4); STEPS (default 200000); LR (default
 # 2e-3). The rest as designs.sbatch (a round's variant a, from scratch). Models:
 # tools/burn/model_distill_<TAG>_<name>.pt; the scores at the end of distill-<job>.log.
 #SBATCH --job-name=burn-distill
@@ -38,11 +38,12 @@ width=${STUDENT%x*}; depth=${STUDENT#*x}
 models=()
 pids=()
 for d in $RUNS; do
-  IFS=: read -r name feat layers teach <<< "$d"
+  IFS=: read -r name feat layers teach alpha <<< "$d"
+  alpha=${alpha:-0}
   m=model_distill_${TAG}_${name}.pt
   models+=("$m")
-  echo "$(date +%T) start $m (feat $feat on $layers layers, teach $teach, teacher $TEACHER)"
-  run env BURN_FEAT="$feat" BURN_FEAT_LAYERS="$layers" python -u train.py "$STEPS" "$width" "$depth" 4 "$m" \
+  echo "$(date +%T) start $m (feat $feat on $layers layers, whitening $alpha, teach $teach, teacher $TEACHER)"
+  run env BURN_FEAT="$feat" BURN_FEAT_LAYERS="$layers" BURN_FEAT_ALPHA="$alpha" python -u train.py "$STEPS" "$width" "$depth" 4 "$m" \
     0.3 0.2 flow2f 1 - 0 "$LR" 1 0.3 0 "$TEACHER" "$teach" 0 0 > "${m%.pt}.log" 2>&1 &
   pids+=($!)
 done
