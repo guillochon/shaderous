@@ -395,7 +395,7 @@ test('the preset list opens folded, but for the group of the preset that runs', 
   const groups = () => dialog(page).locator('.sd-group').evaluateAll((ds) => ds.map((d) => [d.querySelector('summary')!.textContent, (d as HTMLDetailsElement).open]));
   expect(await groups()).toEqual([
     ['Instabilities', false], ['Slow flows', false], ['Shocks and blasts', false], ['Radiation', false], ['Stars and planets', false], ['Gravitational collapse', false],
-    ['Binaries and encounters', false], ['Accretion disks', true], ['Magnetic fields', false], ['Tests and sandbox', false],
+    ['Binaries and encounters', false], ['Accretion disks', true], ['Galaxies', false], ['Magnetic fields', false], ['Special relativity', false], ['Tests and sandbox', false],
   ]);
   await expect(dialog(page).locator('.sd-entry.sd-current')).toHaveText('Binary accretion');
   await expect(dialog(page).locator('.sd-entry', { hasText: 'Rayleigh-Taylor' })).toBeHidden();

@@ -206,6 +206,11 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Fixed
 
+- **A run no longer falls to one step a batch** (a tenth of its speed, until paused and played
+  again) after the window comes back from the background or the view is zoomed: the steps per
+  batch now come from GPU timestamps of the steps themselves, where the device has them, not from
+  when the browser reports work done, which counted the frames drawn and the GPU's idle waits.
+
 - **Relativistic runs on the adaptive mesh** no longer grow small blasts in near-vacuum (a 2D
   blast at 2048 finest on 3 levels, in its emptied center): cells made by refining fast hot gas,
   whose heat is a small difference of its conserved energy and momentum, are checked against

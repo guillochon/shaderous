@@ -4,7 +4,7 @@ import { decodeLink, DEFAULT_SETUP, encodeLink, snapshotSettings, viewDefaults, 
 import { initGpu, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileProgress, endLoadStage, forgetCompileSetup, loadStage, resetCompileCount, setLoadStage, watchLoading } from '../gpu/progress';
 import { allocationSurvived, autoBudget, GB, lastCrash, memoryBudget, setAdapter, setUserBudget, userBudget, forgetCrashes } from '../gpu/memory';
-import { frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
+import { batchClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
 import { capture, restartFrom } from '../io/capture';
 import { canPickFolder, checkpointIndex, download, downloadBlob, downloadSink, nextCheckpoint, pickFolder, type CheckpointSink } from '../io/checkpoints';
 import { maxLevel, type Snapshot } from '../io/snapshot';
@@ -6883,7 +6883,9 @@ let batch = 1; // steps per batch
 let queued = 0; // batches submitted and not yet reported done
 let queuedSteps = 0; // the steps in them
 let resuming = false; // stepping is held, waiting on a refinement check
-let msPerStep = 0; // GPU time per step, render included, measured from completed batches
+// GPU time per step: from the batches' own timestamps where the device has them
+// (gpu/timing.ts batchClock); else from when completed batches are reported, render included.
+let msPerStep = 0;
 let busyMs = 0; // GPU time and steps since msPerStep was last updated
 let busySteps = 0;
 let lastDone = 0; // when the last batch was reported done
@@ -6977,16 +6979,24 @@ function pump() {
   while (s && s === sim && !building && !resuming && running && !driving && !finished && !queueFull()) {
     const enc = gpu.device.createCommandEncoder();
     const timed = frameTiming.open();
+    const slot = batchClock.begin(enc);
     // An adaptive run may take fewer steps than asked: it ends a batch at each refinement check,
     // and holds back while the flow is too far ahead of the mesh. Submit whatever it encoded
     // even so: that can include a re-mesh.
     // Steps may go on behind a refinement check, held on the GPU if it re-meshes (AmrSim): as
     // many as cover the time its answer takes to come back, and the page to act on it.
     const taken = s.encodeSteps(enc, batch, false, msPerStep > 0 ? Math.ceil((pollMs + SPEC_MS) / msPerStep) : 2);
+    if (slot >= 0) batchClock.end(enc, slot);
     if (timed) frameTiming.close(enc, taken);
     gpu.device.queue.submit([enc.finish()]);
     s.submitted();
     if (timed) frameTiming.submitted();
+    if (slot >= 0) {
+      batchClock.read(slot).then((ms) => {
+        if (ms === null || !taken || s !== sim) return;
+        countBusy(ms, taken);
+      });
+    }
     if (!taken) {
       // Held for a refinement check: go on the moment it is answered (or at the next refresh,
       // for any other hold, such as a star still settling).
@@ -7010,23 +7020,35 @@ function pump() {
       const now = performance.now();
       if (s !== sim) return;
       // The batch could start once submitted and once the work before it was done.
-      busyMs += now - Math.max(t0, lastDone);
-      busySteps += taken;
+      const lastDoneBefore = lastDone;
       // Batches reported together count as one report; a gap after a pause is capped at pollMs.
       if (lastDone && now - lastDone > 0.5) {
         const gap = Math.min(now - lastDone, pollMs);
         reportMs = reportMs ? 0.9 * reportMs + 0.1 * gap : gap;
       }
       lastDone = now;
-      if (busyMs > 4 * batchMs() && busySteps > 0) {
-        const m = busyMs / busySteps;
-        msPerStep = msPerStep ? 0.5 * (msPerStep + m) : m;
-        batch = Math.min(MAX_BATCH, Math.max(1, Math.round(batchMs() / msPerStep)));
-        busyMs = busySteps = 0;
-      }
+      // (With the batch clock the batch's own GPU time counts instead: countBusy above.)
+      if (!batchClock.available()) countBusy(now - Math.max(t0, lastDoneBefore), taken);
       pump();
     });
     // A short batch (an adaptive run ends one at each refinement check) just goes on to the next.
+  }
+}
+
+/**
+ * Add a batch's GPU time to the estimate of the time per step, and size the batch from it once
+ * enough has been seen. Timed by the page (no batch clock), one sample at most doubles the
+ * estimate, so that a single slow frame does not shrink the batch to a step at once.
+ */
+function countBusy(ms: number, steps: number) {
+  busyMs += ms;
+  busySteps += steps;
+  if (busyMs > 4 * batchMs() && busySteps > 0) {
+    let m = busyMs / busySteps;
+    if (!batchClock.available() && msPerStep) m = Math.min(m, 2 * msPerStep);
+    msPerStep = msPerStep ? 0.5 * (msPerStep + m) : m;
+    batch = Math.min(MAX_BATCH, Math.max(1, Math.round(batchMs() / msPerStep)));
+    busyMs = busySteps = 0;
   }
 }
 

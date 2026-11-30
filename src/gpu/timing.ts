@@ -213,10 +213,74 @@ class TimedPass {
 
 let timer: GpuTimer | null = null;
 
+/**
+ * The GPU time of a batch of steps alone, for the stepping loop's batch size (ui/app.ts pump):
+ * a timestamp before the batch's work and one after, in an empty pass each, read back when they
+ * land. Timed from the page instead, by when the browser reports the work done, a batch's time
+ * also held the frames drawn between batches and the GPU's idle time waiting on the report:
+ * one slow frame (the first after the window came back, a zoom) made steps look 30 times
+ * slower, the batch fell to one step, and with so little queued the GPU then idled between
+ * reports, which kept the estimate there (100 steps/s for 1000, until a pause emptied the queue).
+ * A few slots, reused; a batch submitted while all are out is not timed.
+ */
+const CLOCK_SLOTS = 8;
+class BatchClock {
+  private set: GPUQuerySet;
+  private resolve: GPUBuffer;
+  private staging: GPUBuffer[] = [];
+  private free: number[] = [];
+  constructor(private device: GPUDevice) {
+    this.set = device.createQuerySet({ label: 'batch clock', type: 'timestamp', count: 2 * CLOCK_SLOTS });
+    // (resolveQuerySet's destination offset is a multiple of 256.)
+    this.resolve = device.createBuffer({ label: 'batch clock resolve', size: 256 * CLOCK_SLOTS, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    for (let i = 0; i < CLOCK_SLOTS; i++) {
+      this.staging.push(device.createBuffer({ label: 'batch clock readback', size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
+      this.free.push(i);
+    }
+  }
+  /** Stamp the start of a batch: its slot, or -1 when none is free. */
+  begin(enc: GPUCommandEncoder): number {
+    const slot = this.free.pop();
+    if (slot === undefined) return -1;
+    enc.beginComputePass({ label: 'batch start', timestampWrites: { querySet: this.set, beginningOfPassWriteIndex: 2 * slot } }).end();
+    return slot;
+  }
+  /** Stamp the end of the batch begun in `slot`, and copy both out. */
+  end(enc: GPUCommandEncoder, slot: number) {
+    enc.beginComputePass({ label: 'batch end', timestampWrites: { querySet: this.set, endOfPassWriteIndex: 2 * slot + 1 } }).end();
+    enc.resolveQuerySet(this.set, 2 * slot, 2, this.resolve, 256 * slot);
+    enc.copyBufferToBuffer(this.resolve, 256 * slot, this.staging[slot], 0, 16);
+  }
+  /** After the encoder is submitted: the batch's GPU milliseconds, or null if they did not come back sensibly. */
+  read(slot: number): Promise<number | null> {
+    const buf = this.staging[slot];
+    return buf
+      .mapAsync(GPUMapMode.READ)
+      .then(() => {
+        const t = new BigInt64Array(buf.getMappedRange());
+        const ms = Number(t[1] - t[0]) / 1e6;
+        buf.unmap();
+        return ms > 0 && ms < 60000 ? ms : null;
+      })
+      .catch(() => null)
+      .finally(() => this.free.push(slot));
+  }
+}
+let clock: BatchClock | null = null;
+
 /** Set up timing for a device that has the timestamp-query feature (see initGpu). */
 export function initTiming(device: GPUDevice) {
   timer = device.features.has('timestamp-query') ? new GpuTimer(device) : null;
+  clock = device.features.has('timestamp-query') ? new BatchClock(device) : null;
 }
+
+/** The batch clock's hooks: begin before encoding a batch's steps, end after, read once submitted. */
+export const batchClock = {
+  available: () => clock !== null,
+  begin: (enc: GPUCommandEncoder) => clock?.begin(enc) ?? -1,
+  end: (enc: GPUCommandEncoder, slot: number) => clock?.end(enc, slot),
+  read: (slot: number) => clock?.read(slot) ?? Promise.resolve(null),
+};
 
 export function timingAvailable(): boolean {
   return timer !== null;
