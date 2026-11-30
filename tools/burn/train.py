@@ -105,6 +105,8 @@ def reaclib_sets(name):
 
 
 RATE_SETS = [torch.tensor(reaclib_sets(f), dtype=torch.float32, device=dev) for f, _ in RATE_INPUTS]
+# made once: a tensor made inside a CUDA graph's capture (train.roll) fails it ('flux' models, 2026-11-30)
+A_F32 = torch.tensor(A, dtype=torch.float32, device=dev)
 
 
 def rate_features(log_rho, log_T, X):
@@ -112,7 +114,7 @@ def rate_features(log_rho, log_T, X):
     X / A), clipped and scaled to about [-1, 1]. A few exponentials per reaction."""
     T9 = torch.pow(10.0, log_T - 9.0).clamp(0.01, 10.0)
     basis = torch.stack([torch.ones_like(T9), 1 / T9, T9 ** (-1 / 3), T9 ** (1 / 3), T9, T9 ** (5 / 3), torch.log(T9)], dim=1)
-    Y = X.clamp_min(0.0) / torch.tensor(A, dtype=torch.float32, device=dev)
+    Y = X.clamp_min(0.0) / A_F32
     out = []
     for (_, react), sets in zip(RATE_INPUTS, RATE_SETS):
         ln_lam = torch.logsumexp(basis @ sets.T, dim=1)    # sum of the sets' rates
@@ -228,7 +230,7 @@ def full_rate_terms_reference(log_rho, log_T, X):
     rho = torch.pow(10.0, log_rho)
     T9 = (T * 1e-9).clamp(0.01, 10.0)
     basis = torch.stack([torch.ones_like(T9), 1 / T9, T9 ** (-1 / 3), T9 ** (1 / 3), T9, T9 ** (5 / 3), torch.log(T9)], dim=1)
-    Y = X.clamp_min(0.0) / torch.tensor(A, dtype=torch.float32, device=dev)
+    Y = X.clamp_min(0.0) / A_F32
     scr = {k: screen5(T, rho, Y.clamp_min(1e-30), v) for k, v in SCREEN_PAIRS.items()}
     lnY = torch.log(Y + 1e-30)
     out = []
