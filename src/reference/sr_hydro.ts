@@ -7,7 +7,7 @@
 // Each cell stores (D, S, tau) and e = rho eps, the recovered internal energy density; the
 // primitives (rho, u, p) of every pass come from the closed form (sr.ts closedForm), the
 // iterative recovery runs once per new state with the cell's last e as its guess.
-import { closedForm, entropyOf, guessZ, hlleFlux, primToCons, recover, recoverEntropy, SR_ETA, waveSpeeds, type SrCons, type SrPrim, type V3 } from './sr';
+import { closedForm, entropyOf, guessZ, hllcFlux, hlleFlux, primToCons, recover, recoverEntropy, SR_ETA, waveSpeeds, type SrCons, type SrPrim, type V3 } from './sr';
 
 export type SrBc = 'periodic' | 'outflow' | 'reflect';
 
@@ -29,6 +29,8 @@ export interface RefSrConfig {
   entropy?: boolean;
   /** the shock detector's pressure jump (SimConfig.shockThresh) */
   shockThresh?: number;
+  /** the flux: HLLE, or HLLC blended toward HLLE next to flagged shocks (hydro/riemann/sr_hllc.wgsl) */
+  riemann?: 'hlle' | 'hllc';
 }
 
 const LIM = {
@@ -322,7 +324,11 @@ export class RefSr {
             const lo = [0.5 * Math.min(hl.rho, hr.rho), 0.5 * Math.min(hl.p, hr.p)];
             l = { rho: Math.max(l.rho, lo[0]), u: l.u, p: Math.max(l.p, lo[1]) };
             r = { rho: Math.max(r.rho, lo[0]), u: r.u, p: Math.max(r.p, lo[1]) };
-            const F = hlleFlux(l, r, gamma, n);
+            // (HLLC takes HLLE where either cell is flagged as a shock, as the GPU blends it.)
+            const [ia, ja] = this.map(a, b);
+            const [ib, jb] = this.map(a + ex, b + ey);
+            const w = Math.max(shock[ja * nx + ia], shock[jb * nx + ib]);
+            const F = this.c.riemann === 'hllc' ? hllcFlux(l, r, gamma, n, w) : hlleFlux(l, r, gamma, n);
             // (and the entropy, D sigma, carried by the mass flux from its upwind side)
             const fv = [F.D, F.S[0], F.S[1], F.S[2], F.tau, F.D * (F.D >= 0 ? entropyOf(l.rho, l.p, gamma) : entropyOf(r.rho, r.p, gamma))];
             const idl = b >= 0 && a >= 0 ? b * nx + a : -1;

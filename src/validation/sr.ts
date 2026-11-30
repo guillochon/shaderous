@@ -24,7 +24,8 @@ const srProblem = (id: string, tEnd: number, init: (x: number, y: number, z: num
     init: () => init,
   } as Problem;
 };
-const SR: Partial<SimConfig> = { relativity: 'special', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
+// (HLLE, the flux these tests' thresholds and the float64 reference were set with; sr-hllc takes HLLC.)
+const SR: Partial<SimConfig> = { relativity: 'special', riemann: 'hll', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
 
 /** A state of the setup: proper density, velocity (not u) and pressure. */
 const at = (rho: number, p: number, vx = 0, vy = 0, vz = 0): Prim => ({ rho, vx, vy, vz, p, s: 0 });
@@ -436,6 +437,43 @@ export const SR_TESTS: TestDef[] = [
         });
         return { pass: dev < 0.01, metrics: { pressure_deviation: dev, l1_density: l1, steps } };
       });
+    },
+  },
+  {
+    id: 'sr-hllc',
+    name: 'Special relativity: HLLC (Mignone & Bodo)',
+    criterion: 'A contact at rest ((rho, p) = (1, 1) against (0.1, 1)), 0.5 time units on 256 cells: held to 1e-5 (measured 1.1e-6, the rounding of each half step’s pressure; to the bit in float64), where HLLE spreads it over 10 cells; with tangential velocities +-0.5 across it to 1e-4, +-0.9 to 0.1 (the float64 reference holds 3e-8 at 0.9, but with only its state rounded to f32, 1.4e-2: single precision’s rounding grows across a strongly sheared contact; HLLE: 0.6); the first blast wave at 512 cells within 5% of HLLE’s L1 error (its contact rides with the shock: the float64 reference gives the same error with either)',
+    async run(gpu) {
+      const HLLC = { ...SR, ndim: 1 as const, riemann: 'hllc' as const };
+      const contact = (riemann: 'hll' | 'hllc', vt: number) =>
+        withSim(gpu, srProblem('sr-hllc-contact', 0.5, (x) => (x < 0 ? at(1, 1, 0, vt) : at(0.1, 1, 0, -vt))), 256, { ...HLLC, riemann }, async (sim) => {
+          await sim.runToEnd();
+          const q = await primsOf(sim);
+          let spread = 0;
+          let worst = 0;
+          q.forEach((c, i) => {
+            const want = i < 128 ? 1 : 0.1;
+            worst = Math.max(worst, Math.abs(c.rho - want));
+            if (Math.abs(c.rho - want) > 1e-3) spread++;
+          });
+          return { spread, worst };
+        });
+      const c0 = await contact('hllc', 0);
+      const ch = await contact('hllc', 0.5);
+      const ct = await contact('hllc', 0.9);
+      const ce = await contact('hll', 0);
+      const blast = async (riemann: 'hll' | 'hllc') => (await withSim(gpu, srProblem('sr-hllc-blast', 0.4, tubeInit(BLAST1.L, BLAST1.R)), 512, { ...HLLC, riemann }, async (sim) => {
+        await sim.runToEnd();
+        const q = await primsOf(sim);
+        const ex = exactRiemannSr(BLAST1.L, BLAST1.R, G53);
+        return l1Of(q.map((c) => c.rho), q.map((_, i) => (i + 0.5) / 512 - 0.5), ex, 0.4);
+      }));
+      const lc = await blast('hllc');
+      const le = await blast('hll');
+      return {
+        pass: c0.worst < 1e-5 && ch.worst < 1e-4 && ct.worst < 0.1 && ce.spread > 0 && lc < 1.05 * le,
+        metrics: { contact_worst: c0.worst, contact_tangential_05_worst: ch.worst, contact_tangential_09_worst: ct.worst, hlle_contact_cells_spread: ce.spread, blast_l1_hllc: lc, blast_l1_hlle: le },
+      };
     },
   },
   {

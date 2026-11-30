@@ -304,3 +304,53 @@ export function recoverEntropy(c: SrCons, sigma: number, gamma: number, o: Recov
   const u: V3 = [fr(c.S[0] * zs), fr(c.S[1] * zs), fr(c.S[2] * zs)];
   return { rho: Math.max(s.rho, rhoFloor), u, p, e: fr(p / (gamma - 1)), floored: false, residual: 0 };
 }
+
+/**
+ * HLLC flux along axis n (Mignone & Bodo 2005, MNRAS 364, 126), blended toward HLLE by wHll
+ * (the shock flag, as hydro/riemann/hllc.wgsl blends). With E = tau + D and m the normal
+ * momentum, the contact speed solves F_E^hll l^2 - (E^hll + F_m^hll) l + m^hll = 0 (the smaller
+ * root, taken in the form that holds as F_E^hll goes to 0), and p* = F_m^hll - F_E^hll l*. The star
+ * states are formed as their differences from the outer state, with k = (l* - v_n) / (S - l*), so
+ * that nothing large cancels: a contact at rest carries no mass to the bit.
+ */
+export function hllcFlux(l: SrPrim, r: SrPrim, gamma: number, n: number, wHll = 0): SrFlux {
+  const [lm, lp] = waveSpeeds(l, n, gamma);
+  const [rm, rp] = waveSpeeds(r, n, gamma);
+  const sl = Math.min(lm, rm);
+  const sr = Math.max(lp, rp);
+  const fl = physFlux(l, gamma, n);
+  const fr = physFlux(r, gamma, n);
+  if (sl >= 0) return fl;
+  if (sr <= 0) return fr;
+  const ul = primToCons(l, gamma);
+  const ur = primToCons(r, gamma);
+  const inv = 1 / (sr - sl);
+  const hll = (a: number, b: number, ua: number, ub: number) => (sr * a - sl * b + sl * sr * (ub - ua)) * inv;
+  const st = (ua: number, ub: number, a: number, b: number) => (sr * ub - sl * ua - (b - a)) * inv;
+  const hlle: SrFlux = { D: hll(fl.D, fr.D, ul.D, ur.D), S: [0, 1, 2].map((i) => hll(fl.S[i], fr.S[i], ul.S[i], ur.S[i])) as V3, tau: hll(fl.tau, fr.tau, ul.tau, ur.tau) };
+  // HLL state and flux of E = tau + D and of the normal momentum.
+  const E = st(ul.tau + ul.D, ur.tau + ur.D, fl.tau + fl.D, fr.tau + fr.D);
+  const FE = hll(fl.tau + fl.D, fr.tau + fr.D, ul.tau + ul.D, ur.tau + ur.D);
+  const m = st(ul.S[n], ur.S[n], fl.S[n], fr.S[n]);
+  const Fm = hll(fl.S[n], fr.S[n], ul.S[n], ur.S[n]);
+  const b = E + Fm;
+  const disc = Math.sqrt(Math.max(b * b - 4 * FE * m, 0));
+  const ls = (2 * m) / (b + disc);
+  const ps = Fm - FE * ls;
+  // The side the contact leaves the face on.
+  const left = ls >= 0;
+  const q = left ? l : r;
+  const u = left ? ul : ur;
+  const f = left ? fl : fr;
+  const S = left ? sl : sr;
+  const W = lorentz(q.u);
+  const vn = q.u[n] / W;
+  const k = (ls - vn) / (S - ls);
+  const dD = u.D * k;
+  const dS: V3 = [u.S[0] * k, u.S[1] * k, u.S[2] * k];
+  dS[n] += (ps - q.p) / (S - ls);
+  const dE = (u.tau + u.D) * k + (ps * ls - q.p * vn) / (S - ls);
+  const c: SrFlux = { D: f.D + S * dD, S: [0, 1, 2].map((i) => f.S[i] + S * dS[i]) as V3, tau: f.tau + S * (dE - dD) };
+  const mix = (a: number, b2: number) => a + (b2 - a) * wHll;
+  return { D: mix(c.D, hlle.D), S: [0, 1, 2].map((i) => mix(c.S[i], hlle.S[i])) as V3, tau: mix(c.tau, hlle.tau) };
+}

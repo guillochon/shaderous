@@ -1352,8 +1352,8 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     eos: cosmologyOf(c) ? comovingEosSlot(c.eos, shaderFiles) : EOS_MODULES[c.eos],
     // With implicit pressure the flux is advection's alone (hydro/riemann/advect.wgsl), and the
     // predictor takes the last solve's pressure gradient (hydro/predictor.wgsl).
-    // (Special relativity takes its own HLLE: hydro/riemann/sr_hlle.wgsl.)
-    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? 'hydro/riemann/sr_hlle.wgsl' : `hydro/riemann/${c.riemann}.wgsl`,
+    // (Special relativity takes its own: HLLC, Mignone & Bodo's, for both HLLC choices, and HLLE for HLL.)
+    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? (c.riemann === 'hll' ? 'hydro/riemann/sr_hlle.wgsl' : 'hydro/riemann/sr_hllc.wgsl') : `hydro/riemann/${c.riemann}.wgsl`,
     // Special-relativistic gas (hydro/sr.wgsl), or Newtonian.
     relativity: `const SR = ${relativistic(c)};\n`,
     // (PSPLIT_CENTER: the time-centered step of pressure/theta.wgsl, on the uniform grid and on blocks.)

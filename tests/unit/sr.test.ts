@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { exactRiemannSr, type SrState1D } from '../../src/reference/riemann_exact_sr';
 import { exactRiemann } from '../../src/reference/riemann_exact';
 import {
-  closedForm, entropyOf, guessZ, hlleFlux, lorentz, physFlux, primToCons, recover, recoverEntropy, waveSpeeds, waveSpeedsTextbook,
+  closedForm, entropyOf, guessZ, hllcFlux, hlleFlux, lorentz, physFlux, primToCons, recover, recoverEntropy, waveSpeeds, waveSpeedsTextbook,
   type SrPrim, type V3,
 } from '../../src/reference/sr';
 import { RefSr } from '../../src/reference/sr_hydro';
@@ -290,5 +290,54 @@ describe('stage 3: cold fast flow', () => {
     expect(Math.abs(r.rho / 2 - 1)).toBeLessThan(1e-9);
     expect(Math.abs(r.p / 1e-7 - 1)).toBeLessThan(1e-8);
     expect(Math.abs(lorentz(r.u) / lorentz(q.u) - 1)).toBeLessThan(1e-9);
+  });
+});
+
+describe('stage 5: HLLC (Mignone & Bodo 2005)', () => {
+  it('is the physical flux for equal states and the upwind one for supersonic flow, as HLLE', () => {
+    const q = { rho: 2, u: [0.5, -0.3, 0.2] as V3, p: 0.7 };
+    for (const n of [0, 1, 2]) {
+      const f = physFlux(q, g53, n);
+      const h = hllcFlux(q, q, g53, n);
+      expect(h.D).toBeCloseTo(f.D, 12);
+      expect(h.tau).toBeCloseTo(f.tau, 12);
+      for (const i of [0, 1, 2]) expect(h.S[i]).toBeCloseTo(f.S[i], 12);
+    }
+    const fast = { rho: 1, u: [10, 0, 0] as V3, p: 0.01 };
+    const slow = { rho: 1, u: [9, 0, 0] as V3, p: 0.01 };
+    expect(hllcFlux(fast, slow, g53, 0)).toEqual(physFlux(fast, g53, 0));
+    // Fully blended, it is HLLE.
+    const l = { rho: 1, u: [0.3, 0.1, 0] as V3, p: 1 };
+    const r = { rho: 0.2, u: [-0.2, 0, 0.4] as V3, p: 0.1 };
+    const a = hllcFlux(l, r, g53, 0, 1);
+    const b = hlleFlux(l, r, g53, 0);
+    expect(a.D).toBeCloseTo(b.D, 14);
+    expect(a.tau).toBeCloseTo(b.tau, 14);
+  });
+
+  it('carries no mass across a contact at rest, with any tangential velocity', () => {
+    for (const vt of [0, 0.5, 0.9]) {
+      const W = 1 / Math.sqrt(1 - vt * vt);
+      const f = hllcFlux({ rho: 1, u: [0, W * vt, 0], p: 1 }, { rho: 0.1, u: [0, -W * vt, 0], p: 1 }, g53, 0);
+      expect(f.D).toBe(0);
+      expect(f.S[0]).toBeCloseTo(1, 14);
+    }
+    const s = new RefSr({ nx: 64, ny: 1, dx: 1 / 64, gamma: g53, cfl: 0.4, bc: ['outflow', 'outflow'], predictor: 'conserved', limiter: 'mc', riemann: 'hllc' });
+    s.init((x) => ({ rho: x < 0.5 ? 1 : 0.1, u: [0, 0, 0], p: 1 }));
+    s.run(0.5);
+    for (let i = 0; i < 64; i++) expect(s.prim(i, 0).rho).toBe(i < 32 ? 1 : 0.1);
+  });
+
+  it('keeps the blast waves as HLLE does (their contacts ride with the shocks)', () => {
+    const run = (riemann: 'hlle' | 'hllc') => {
+      const s = new RefSr({ nx: 200, ny: 1, dx: 1 / 200, gamma: g53, cfl: 0.4, bc: ['outflow', 'outflow'], predictor: 'conserved', limiter: 'mc', riemann });
+      s.init((x) => (x < 0.5 ? { rho: 10, u: [0, 0, 0], p: 40 / 3 } : { rho: 1, u: [0, 0, 0], p: 1e-6 }));
+      s.run(0.4);
+      const ex = exactRiemannSr(st(10, 40 / 3), st(1, 1e-6), g53);
+      let l1 = 0;
+      for (let i = 0; i < 200; i++) l1 += Math.abs(s.prim(i, 0).rho - ex(((i + 0.5) / 200 - 0.5) / 0.4).rho) / 200;
+      return l1;
+    };
+    expect(run('hllc')).toBeLessThan(1.05 * run('hlle'));
   });
 });

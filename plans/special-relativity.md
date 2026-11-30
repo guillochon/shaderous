@@ -5,7 +5,7 @@ Status (2026-11-30): stage 1 built (the float64 reference, `src/reference/sr.ts`
 [What the prototype found](#what-the-prototype-found). Formulas, published values and citations
 were checked against the papers (step 1 of the order of work) and corrected where they were
 wrong. Stage 2 built on the uniform grid, with the parts of stage 0 it needs ("As built", 6.8).
-Stage 3 built (7.1); of stage 5 the display and the presets (9.1). Stage 4 and the rest of 5 not built.
+Stage 3 built (7.1); of stage 5 the display, the presets (9.1) and HLLC (9.2). Stage 4 and `docs/numerics.md` not done.
 
 Goal: gas at any speed below light on a flat metric, in the existing MUSCL-Hancock scheme,
 tested against the relativistic shock tubes and blast waves that have exact solutions.
@@ -507,6 +507,26 @@ float64 mirror (`reference/sr.ts` `recoverEntropy`, `reference/sr_hydro.ts` opti
   300: its beam takes its pressure from the entropy). Each sets the MC limiter and CFL 0.4,
   the scheme the tests check: with the defaults (Koren, 0.8) the transverse blast wave's shell
   peaked at 17.7 against its exact 14.6; with them, 14.8.
+
+### 9.2 As built: HLLC
+
+2026-11-30. `hydro/riemann/sr_hllc.wgsl`, mirrored by `reference/sr.ts` `hllcFlux`: Mignone &
+Bodo's HLLC, the contact speed as the smaller root of their quadratic in the form
+2 m / (b + sqrt(b^2 - 4 F_E m)) (no division by F_E^hll), the star states formed as differences
+from the outer state with k = (l* - v_n) / (S - l*) as the Newtonian HLLC forms them, and blended
+toward HLLE by the cells' shock flags. In a relativistic run both HLLC choices of the solver
+menu select it (the default) and HLL selects HLLE. The validation tests of 10.1 and 10.2 keep
+HLLE (`riemann: 'hll'`), with which their thresholds and the float64 comparisons were set.
+
+- `sr-hllc`: a contact at rest held to 1.1e-6 (the float64 step: to the bit; HLLE spreads it
+  over 10 cells); with tangential velocities +-0.5 across it, 7.9e-6; at +-0.9, 6.7e-2. The float64
+  step holds that one to 3e-8, but with only its stored state rounded to f32, 1.4e-2: rounding
+  grows across a strongly sheared contact. Open: whether a reformulation keeps the tangential
+  momentum's rounding out of the star pressure (HLLE at 0.9: 0.6).
+- The blast waves gain nothing from it (first blast wave, L1 0.0219 against 0.0221): their
+  contacts ride with their shocks. Its gain is on slow contacts and shear: the relativistic
+  Kelvin-Helmholtz preset, the jet's cocoon.
+- Every preset runs with it (the default); both jets to their end on 512^2.
 
 ## 10. Validation tests
 

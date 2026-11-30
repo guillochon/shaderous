@@ -22,7 +22,8 @@ What changed in each release of Shaderous. A release's section here is the body 
   pressure to 0.3%, where without it the pressure is 100 times off. For the ideal gas with
   gamma at most 2, without gravity, cooling, burning, species or a magnetic field, so far. The
   view shows the proper density and pressure, the velocity v, the relativistic Mach number and
-  a new field, the Lorentz factor.
+  a new field, the Lorentz factor. The flux is the relativistic HLLC of Mignone & Bodo by default
+  (it holds a contact at rest where HLLE spreads it), HLLE with the HLL choice.
 - **Presets for it** (group *Special relativity*): Martí & Müller's two blast waves and the
   second with a tangential velocity of 0.9 (1D), a 2D blast, a relativistic Kelvin-Helmholtz
   layer, and a jet driven at W = 7 into gas a hundred times denser (bow shock, cocoon, backflow)
