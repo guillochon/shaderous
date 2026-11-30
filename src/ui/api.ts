@@ -536,6 +536,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   // frame, and should not start again from batches of one step each time.
   const paces = new WeakMap<Simulation, { msPerStep: number; dt: number; grow: number }>();
 
+  /** Runs (and a recording) holding the simulation: the page's Run and Step buttons are off while any does. */
+  let drivers = 0;
   async function run(opts: RunInternal = {}): Promise<RunResult> {
     const s = current();
     const cfg = app.cfg();
@@ -544,6 +546,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     if (steps === undefined && until === undefined && frameAt === undefined) throw new Error('run() needs `steps`, `until`, or both');
     if (steps !== undefined && !(steps >= 0)) throw new Error('`steps` must be a number of steps, 0 or more');
     app.setRunning(false);
+    drivers++;
     app.setDriving(true);
     const t0 = performance.now();
     const stopWas = cfg.tStop;
@@ -709,7 +712,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         await drain().catch(() => {});
         app.rearm(d.t);
       }
-      app.setDriving(false);
+      // A recording runs between its frames: the buttons stay as they are until it ends.
+      if (--drivers === 0) app.setDriving(false);
     }
   }
 
@@ -878,7 +882,17 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     app.setRunning(false);
     app.setRecording(size);
     let stopped: RecordResult['stopped'] = 'stopped';
-    let d = await waitPrepared(s, t0, opts.timeoutMs);
+    let d: Diagnostics;
+    try {
+      d = await waitPrepared(s, t0, opts.timeoutMs);
+    } catch (e) {
+      recording = null;
+      app.setRecording(null);
+      await writer.cancel();
+      throw e;
+    }
+    drivers++;
+    app.setDriving(true);
     const startSteps = d.steps;
     let frameSteps = -1;
     const frame = async () => {
@@ -941,6 +955,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         s.writeParams();
       }
       app.setRecording(null);
+      if (--drivers === 0) app.setDriving(false);
       app.draw(null);
     }
     const bytes = await writer.finish();
