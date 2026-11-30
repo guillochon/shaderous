@@ -120,7 +120,11 @@ def _lerp(name, w):
 
 
 CO_ON_1 = 0.02             # silicon table: carbon + oxygen where its weight reaches 1 (the paths start here)
-P_ON_1 = 0.02              # and progress along the path
+P_OFF = -0.02              # and progress along the path: weight 0 here, 1 from the path's start (0)
+# The progress band lies outside the table's old region, unlike the other bands: a cell just short
+# of the path's start takes the path from its start, in part. Inside (weight 1 only from p 0.02),
+# Si/S starts spent their early silicon burning in the band, partly in the surrogate's hands, and
+# the Ni56 spread across steps 3e-6 to 1e-3 s went from p90 0.07 to 0.24 (2026-11-30).
 
 
 def path_step(lr, T, X, dt):
@@ -131,7 +135,7 @@ def path_step(lr, T, X, dt):
     tp, Xp = _lerp("t", w), _lerp("X", w)                 # (n, P), (n, P, 13)
     g = X[:, FE].sum(axis=1)
     p = (g - g0) / np.where(ge > g0, ge - g0, np.inf)
-    wt = np.where(ge > g0, wv, 0.0) * ramp(p, 0.0, P_ON_1) * ramp(X[:, 1] + X[:, 2], CO_ON, CO_ON_1)
+    wt = np.where(ge > g0, wv, 0.0) * ramp(p, P_OFF, 0.0) * ramp(X[:, 1] + X[:, 2], CO_ON, CO_ON_1)
     Xn = X.copy()
     k = np.nonzero(wt > 0)[0]
     if len(k) == 0:
