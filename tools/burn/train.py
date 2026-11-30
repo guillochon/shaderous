@@ -669,10 +669,19 @@ def load_cover(names=None):
             t0 = time.time()
             cv = qse_proto.cover_dt(np.repeat(p["rho"], k), np.nan_to_num(T).reshape(-1),
                                     np.nan_to_num(X).reshape(-1, X.shape[2])).reshape(n, k)
-            np.save(c, cv)
+            # written whole, then renamed: a round's variants start together and compute the same
+            # missing caches, and one read another's half-written file (round 41a, 2026-11-30)
+            tmp = c.with_name(f"{c.stem}.{os.getpid()}.tmp.npy")
+            np.save(tmp, cv)
+            os.replace(tmp, c)
             print(f"{c.name}: {np.isinf(cv).mean():.2f} on a path, {((cv > 0) & np.isfinite(cv)).mean():.2f} frozen; "
                   f"{time.time() - t0:.0f} s", flush=True)
-        cv = np.load(c)
+        try:
+            cv = np.load(c)
+        except (ValueError, OSError):    # caught mid-write by another process: compute it here
+            n, k = X.shape[:2]
+            cv = qse_proto.cover_dt(np.repeat(p["rho"], k), np.nan_to_num(T).reshape(-1),
+                                    np.nan_to_num(X).reshape(-1, X.shape[2])).reshape(n, k)
         keep = np.isfinite(T).all(axis=1) & np.isfinite(X).all(axis=(1, 2))
         out.append(cv[keep])
     return np.concatenate(out)
