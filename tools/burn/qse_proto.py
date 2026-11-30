@@ -38,6 +38,7 @@ TAB = dict(np.load(train.HERE / "qsetable.npz"))   # decompressed once: an NpzFi
 LR, T9G, PS = TAB["log_rho"], TAB["T9"], TAB["p"]
 FE = slice(9, 13)          # the iron group, the path's progress variable (qse_table.py)
 CO_ON = 0.03               # carbon + oxygen below this: on the path (the table's paths start at 0.02)
+HE_SLACK_SI = 0.05         # and helium within this of the path's
 
 ST = dict(np.load(train.HERE / "qsestages.npz"))        # stages 1 and 2 (qse_stages_table.py)
 STAGES = os.environ.get("QSE_STAGES", "1") != "0"
@@ -47,6 +48,8 @@ C_OFF = float(ST["c_off"])  # carbon below this: stage 2
 O_OFF = 0.02               # oxygen below this: stage 3 (the silicon path starts at C + O < 0.02)
 HE_MAX = 0.01              # stage 1: more helium than this goes to the surrogate (fresh fuel holds none)
 HE_MAX2 = 0.1              # stage 2: the paths' own photodisintegration helium is allowed
+T9_ON1 = 2.0               # stage 1 only from this temperature: ignition itself is the surrogate's
+BIG_STEP = 0.5             # stages 1-2 take a step only if it burns at least this share of the fuel
 O_SLACK = 0.06             # stage 1: a cell may hold this much more oxygen than its nearest path
 
 
@@ -101,7 +104,13 @@ def path_step(lr, T, X, dt):
     dk = np.broadcast_to(np.asarray(dt, dtype=np.float64), (len(X),))[k]   # dt: one, or per row
     j, g = locate(lt, np.log(np.exp(l_star) + dk))             # where it is dt later
     Xk = Xp[k, j] + g[:, None] * (Xp[k, j + 1] - Xp[k, j])
-    Xn[k] = np.maximum(Xk, 0)
+    # The path is burned C/O: a cell whose helium differs from the path's where it sits is not on
+    # it (helium-rich fuel passes C + O < CO_ON, and the table put pure helium at 2.6e6 g/cc on a
+    # C/O path: L1 1.7 at 3 ms against the surrogate's 0.02-0.16, 2026-11-30)
+    he_path = Xp[k, i, 0] + f * (Xp[k, i + 1, 0] - Xp[k, i, 0])
+    near = np.abs(X[k, 0] - he_path) <= HE_SLACK_SI
+    on[k[~near]] = False
+    Xn[k[near]] = np.maximum(Xk[near], 0)
     return on, Xn
 
 
@@ -293,6 +302,9 @@ def _stage1(lr, T, X, dt):
     W, ok = _rows_fallback(weights, cok, ok)
     okf, D, left = _follow(i, f, tp, Xp, W, dt, end)
     _carry_on(paths, W, tp[:, :, end], Xp[:, :, end], D, left)
+    # only steps that burn through most of the stage: shorter ones are the surrogate's, which
+    # does them better (the table's advantage is long steps, where the surrogate fails)
+    ok &= -D[:, 1] >= BIG_STEP * x
     return ok & okf, D, left
 
 
@@ -415,6 +427,7 @@ def _stage2(lr, T, X, dt):
         kk = over[has]
         D[kk] += post[has]
         left[kk] = 0.0
+    ok &= -D[:, 2] >= BIG_STEP * X[:, 2]        # as stage 1: only steps through most of the stage
     return ok & okf, D, left
 
 
@@ -453,8 +466,11 @@ def frozen(lr, T, X, dt):
     lk = ((1 - u) * (1 - v) * LOGK[i, j] + u * (1 - v) * LOGK[i + 1, j]
           + (1 - u) * v * LOGK[i, j + 1] + u * v * LOGK[i + 1, j + 1])
     cool = (t9 < 1.0) | ((t9 < 1.5) & (lr <= 9.0))
+    # carbon-bearing cells are not frozen however slow a step's burning: zeroing every step also
+    # stops the slow heating that ends in ignition (fresh C/O at 3.7e8 g/cc and T9 0.66 burned out
+    # by 30 ms in the reference and never in the hybrid: L1 1.98, 2026-11-30)
     return ((X[:, 0] <= HE_MAX) & cool & (lr >= LRs[0]) & (lr <= LRs[-1]) & (dt <= FROZEN_DT)
-            & (np.exp(lk) * X[:, 1] ** 2 * dt < FROZEN_DX))
+            & (X[:, 1] < C_OFF))
 
 
 def stage_step(lr, T, X, dt, use_frozen=True):
@@ -468,7 +484,11 @@ def stage_step(lr, T, X, dt, use_frozen=True):
     # paths themselves hold the helium that photodisintegration frees (a cell leaving carbon
     # burning at 1e9 g/cc and T9 6.8 has over 1%), so stage 2 allows up to HE_MAX2.
     free = ~on
-    for sel, fn in ((free & (X[:, 0] <= HE_MAX) & (X[:, 1] >= C_OFF), _stage1),
+    # stage 1 from T9_ON1 up: near ignition the time to run away is too sensitive to the state for
+    # the table's grid (0.1 GK in start temperature, 0.05 in start carbon): fresh C/O at 6.8e7 g/cc
+    # and T9 1.51 runs away within 3 ms, but the nearest paths took 9-49 ms to burn the next 2%
+    # of carbon and the cell never ignited (L1 2.0; the surrogate, trained on ignitions: 0.02)
+    for sel, fn in ((free & (X[:, 0] <= HE_MAX) & (X[:, 1] >= C_OFF) & (T >= T9_ON1 * 1e9), _stage1),
                     (free & (X[:, 0] <= HE_MAX2) & (X[:, 1] < C_OFF) & (X[:, 2] >= O_OFF), _stage2)):
         c = np.nonzero(sel)[0]
         if len(c) == 0:
