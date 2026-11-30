@@ -655,7 +655,7 @@ def load(names=None):
 def load_cover(names=None):
     """For the trajectories load() returns, in its order: per state, the longest step the hybrid's
     tables take from it (qse_proto.cover_dt). Cached beside each data file as <name>.cover.npy,
-    computed when missing or older than the tables."""
+    computed when missing or older than the tables or the data file."""
     import qse_proto
     tabs = max((HERE / f).stat().st_mtime for f in ("qsestages.npz", "qsetable.npz"))
     files = sorted(f for f in DATA.glob("*.npz") if f.name != "fuel_pool.npz" and (names is None or f.name in names))
@@ -664,7 +664,7 @@ def load_cover(names=None):
         c = f.with_suffix(".cover.npy")
         p = np.load(f)
         X, T = p["X"].astype(np.float64), p["T"]
-        if not c.exists() or c.stat().st_mtime < tabs:
+        if not c.exists() or c.stat().st_mtime < max(tabs, f.stat().st_mtime):   # stale: older than the tables or its data
             n, k = X.shape[:2]
             t0 = time.time()
             cv = qse_proto.cover_dt(np.repeat(p["rho"], k), np.nan_to_num(T).reshape(-1),
