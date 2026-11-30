@@ -1,5 +1,6 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
 import { packGalaxy } from './gravity/galaxy';
+import { primToCons } from './reference/sr';
 import { FACE_KEYS, noWallVelocity, OUTFLOW, OUTFLOW_ONLY, PERIODIC, REFLECT, type WallVelocity } from './problems/boundaries';
 import { defaultDrive, type DriveParams, writeDrive } from './hydro/drive';
 import { prepareEosTable } from './eos/tables';
@@ -224,6 +225,13 @@ export interface SimConfig {
    * size. The ideal gas on the uniform grid (refUnsupported).
    */
   reference: RefKind;
+  /**
+   * Special-relativistic gas, c = 1 in code units (plans/special-relativity.md; hydro/sr.wgsl):
+   * the stored state is (D, S, tau) with the proper internal energy beside it, the velocity of
+   * the primitives u = W v, and the flux HLLE. The ideal gas on the uniform grid, with none of
+   * the physics that has no relativistic form here yet (relativityUnsupported).
+   */
+  relativity: 'off' | 'special';
   /**
    * The density reconstructed along the adiabat (hydro/q.wgsl isen_on, P.flags bit 7): what is
    * limited is each neighbor's density brought to the cell's pressure adiabatically, so that a
@@ -707,6 +715,7 @@ export function configFor(problem: Problem, n: number, over: Partial<SimConfig> 
     wellBalanced: true,
     pressure: 'explicit',
     reference: 'off',
+    relativity: 'off',
     isentropicRecon: true,
     cutCells: false,
     pressureCycles: 3,
@@ -973,6 +982,7 @@ export function refusal(c: SimConfig): string | null {
     ['Partly filled cells', cutUnsupported(c)],
     ['Hydrogen and helium', hheUnsupported(c.eos, c.eosParams, c.problem.composition?.name)],
     ['Particles', particlesUnsupported(c)],
+    ['Special relativity', relativityUnsupported(c)],
   ];
   const hit = why.find(([, w]) => w);
   return hit ? `${hit[0]}: ${hit[1]}` : null;
@@ -1016,6 +1026,34 @@ export function oneDimUnsupported(c: SimConfig): string | null {
   // spherical run's, at its center, is one (sphericalUnsupported).
   if (c.problem.geometry !== 'spherical' && (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim).length ?? 0) > 0) return 'point masses sit only at a spherical run’s center in 1D';
   if ((c.problem.setup?.parts ?? []).some((p) => p.kind === 'star')) return 'stars are not available in 1D';
+  return null;
+}
+
+/** The gas is special-relativistic (SimConfig.relativity, hydro/sr.wgsl). */
+export const relativistic = (c: SimConfig): boolean => c.relativity === 'special';
+
+/**
+ * Why a run cannot be special-relativistic as configured, or null (plans/special-relativity.md
+ * 6.6): the ideal gas with gamma at most 2, on the uniform grid, in Cartesian coordinates, with
+ * obstacles, mirror symmetry and any of the box faces, and with none of the physics that has no
+ * relativistic form here yet. Gravity waits for a metric: Newtonian gravity with relativistic
+ * gas is not consistent.
+ */
+export function relativityUnsupported(c: SimConfig): string | null {
+  if (!relativistic(c)) return null;
+  if (c.eos !== 'ideal') return 'for the ideal gas only, so far';
+  if (!(c.eosParams.gamma > 1 && c.eosParams.gamma <= 2)) return 'gamma must be above 1 and at most 2 (the sound speed stays below light)';
+  if (onBlocks(c)) return `on the uniform grid only, so far (${UNIFORM_TEXTURE} cells a side at most, no refinement)`;
+  if (c.problem.geometry || c.problem.shear || cosmologyOf(c)) return 'in Cartesian coordinates only, without a shearing box or comoving coordinates';
+  if (isSelfGravity(c.gravity) || uniformField(c).some((v) => v !== 0) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? []).length > 0 || c.problem.galaxy) return 'not with gravity of any kind: Newtonian gravity with relativistic gas is not consistent';
+  if (c.problem.mhd || radiationOn(c)) return 'not with a magnetic field or radiation';
+  if (implicitPressure(c)) return 'with explicit pressure only';
+  if (c.reference !== 'off') return 'not with a reference state';
+  if (c.viscosity > 0 || conducts(c) || c.cooling !== 'off' || burnSpec(c)) return 'not with viscosity, conduction, cooling or burning';
+  if ((c.problem.species?.length ?? 0) > 0) return 'not with species, so far';
+  if (rotationOf(c).some((v) => v !== 0) || c.problem.frame) return 'not in a rotating or accelerating frame';
+  if (c.problem.damping || c.driving.accel > 0 || (c.startDamping?.rate ?? 0) > 0) return 'not with damping zones, driving or start-up damping';
+  if (c.problem.moving?.length || c.cutCells || particlesOn(c) || c.problem.debris) return 'not with moving obstacles, partly filled cells, particles or debris tallies';
   return null;
 }
 
@@ -1314,7 +1352,10 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     eos: cosmologyOf(c) ? comovingEosSlot(c.eos, shaderFiles) : EOS_MODULES[c.eos],
     // With implicit pressure the flux is advection's alone (hydro/riemann/advect.wgsl), and the
     // predictor takes the last solve's pressure gradient (hydro/predictor.wgsl).
-    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : `hydro/riemann/${c.riemann}.wgsl`,
+    // (Special relativity takes its own HLLE: hydro/riemann/sr_hlle.wgsl.)
+    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? 'hydro/riemann/sr_hlle.wgsl' : `hydro/riemann/${c.riemann}.wgsl`,
+    // Special-relativistic gas (hydro/sr.wgsl), or Newtonian.
+    relativity: `const SR = ${relativistic(c)};\n`,
     // (PSPLIT_CENTER: the time-centered step of pressure/theta.wgsl, on the uniform grid and on blocks.)
     psplit: `const PSPLIT = ${implicitPressure(c)};\nconst PSPLIT_LAG = ${implicitPressure(c)};\nconst PSPLIT_CENTER = ${implicitPressure(c)};\n`,
     psplit_grad: implicitPressure(c) ? 'pressure/predict_on.wgsl' : 'pressure/predict_off.wgsl',
@@ -1883,7 +1924,9 @@ export function packParams(
   // placed during a run turn it on with the next write of this block.
   const potential = c.gravity !== 'off' || x.masses > 0 || rotationOf(c)[3] !== 0 || !!c.problem.shear || !!c.problem.galaxy || uniformField(c).some((g) => g !== 0);
   const wb = c.wellBalanced && eosHasEnergy(c.eos) && !cosmologyOf(c) && potential;
-  u.set([c.n, x.selfGravity || x.masses > 0 ? 1 : 0, c.gravity === 'isolated' || !x.selfGravity || spherical(c) ? 1 : 0, (c.gravEnergyFlux && !cosmologyOf(c) ? 1 : 0) | (x.solids ? 2 : 0) | (x.sources ? 4 : 0) | (wb ? 8 : 0) | (c.problem.refineMasses && c.amrLevels > 0 ? 16 : 0) | (c.problem.mhd ? 32 : 0) | (x.gravCorrection ? 64 : 0) | (c.isentropicRecon && c.eos === 'ideal' ? 128 : 0)], 36);
+  // (Bit 7, the density along the adiabat, not for special-relativistic gas: its scheme is the
+  // plain reconstruction of the float64 reference, reference/sr_hydro.ts.)
+  u.set([c.n, x.selfGravity || x.masses > 0 ? 1 : 0, c.gravity === 'isolated' || !x.selfGravity || spherical(c) ? 1 : 0, (c.gravEnergyFlux && !cosmologyOf(c) ? 1 : 0) | (x.solids ? 2 : 0) | (x.sources ? 4 : 0) | (wb ? 8 : 0) | (c.problem.refineMasses && c.amrLevels > 0 ? 16 : 0) | (c.problem.mhd ? 32 : 0) | (x.gravCorrection ? 64 : 0) | (c.isentropicRecon && c.eos === 'ideal' && !relativistic(c) ? 128 : 0)], 36);
   f.set(
     [
       x.dx,
@@ -2951,6 +2994,7 @@ export class Sim implements Simulation {
     // internal energy and kinetic energy in double precision, which the reference is built from
     // and taken from before anything is rounded to single precision.
     const dev = refOn(c) ? { rho: new Float64Array(cells), eint: new Float64Array(cells), ke: new Float64Array(cells) } : null;
+    const sr = relativistic(c);
     this.ref = null;
     // The equations of state of the cells' compositions, one for each (eosForMoments).
     let eosOf: ((k: readonly number[]) => Eos) | undefined;
@@ -3005,6 +3049,24 @@ export class Sim implements Simulation {
           u2[o + 1] = eint;
           u2[o + 2] = w.rho * w.s;
           u2[o + 3] = mark;
+          // Special relativity: the state (D, S, tau) of the setup's (rho, v, p), and e beside it.
+          if (sr) {
+            const vx = w.vx * go;
+            const vy = w.vy * go;
+            const vz = w.vz * go;
+            const v2 = vx * vx + vy * vy + vz * vz;
+            if (!(v2 < 1)) throw new Error(`Special relativity: the gas at (${x.toPrecision(3)}, ${y.toPrecision(3)}, ${z.toPrecision(3)}) moves at ${Math.sqrt(v2).toPrecision(4)}, not below the speed of light (1 in code units)`);
+            const W = 1 / Math.sqrt(1 - v2);
+            const s = primToCons({ rho: w.rho, u: [W * vx, W * vy, W * vz], p }, c.eosParams.gamma);
+            u1[o] = s.D;
+            u1[o + 1] = s.S[0];
+            u1[o + 2] = s.S[1];
+            u1[o + 3] = s.S[2];
+            u2[o] = s.tau;
+            u2[o + 1] = s.e;
+            u2[o + 2] = s.D * w.s;
+            mass += s.D - w.rho;
+          }
           if (dev) {
             dev.rho[o / 4] = w.rho;
             dev.eint[o / 4] = eint;

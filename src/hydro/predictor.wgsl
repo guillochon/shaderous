@@ -43,6 +43,34 @@ fn toward_first_order(q: Q, pr: Q, w: f32) -> Q {
   return Q(mix(pr.a, q.a, w), vec4<f32>(mix(pr.b.xy, q.b.xy, w), pr.b.z, max(pr.b.w, w)));
 }
 
+// Special relativity (plans/special-relativity.md 6.3): the half step in conserved form,
+// U - dt/(2 dx) sum_d [F_d(W + s_d/2) - F_d(W - s_d/2)] from the limited slopes s_d of the
+// primitives (rho, u, p), then one recovery (hydro/sr.wgsl), started from the cell's own
+// internal energy. No Jacobian, which in u couples every velocity component to the pressure. A
+// half step whose recovery had to floor or limit the speed is first order. The passive scalar
+// is advected along v = u / W.
+fn sr_half(q: Q, s: Q, n: vec3<f32>) -> SrFlux {
+  let fp = sr_flux(q.a.x + 0.5 * s.a.x, q.a.yzw + 0.5 * s.a.yzw, q.b.x + 0.5 * s.b.x, n);
+  let fm = sr_flux(q.a.x - 0.5 * s.a.x, q.a.yzw - 0.5 * s.a.yzw, q.b.x - 0.5 * s.b.x, n);
+  return SrFlux(fp.D - fm.D, fp.S - fm.S, fp.tau - fm.tau);
+}
+fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q {
+  let h = 0.5 * g_dt / g_dx;
+  let s0 = sr_state(q.a.x, q.a.yzw, q.b.x);
+  let dx = sr_half(q, sx, vec3<f32>(1.0, 0.0, 0.0));
+  let dy = sr_half(q, sy, vec3<f32>(0.0, 1.0, 0.0));
+  let dz = sr_half(q, sz, vec3<f32>(0.0, 0.0, 1.0));
+  let r = sr_recover(s0.D - h * (dx.D + dy.D + dz.D), s0.S - h * (dx.S + dy.S + dz.S), s0.tau - h * (dx.tau + dy.tau + dz.tau), s0.e);
+  let v = q.a.yzw / sqrt(1.0 + dot(q.a.yzw, q.a.yzw));
+  let a = vec4<f32>(r.rho, r.u);
+  let b = vec2<f32>(r.p, q.b.y - h * dot(v, vec3<f32>(sx.b.y, sy.b.y, sz.b.y)));
+  // Positivity of the face states, as below; and a recovery that floored.
+  if (r.floored || !(a.x + fall > 0.0 && b.x - 0.5 * big > 0.0)) {
+    return Q(q.a, vec4<f32>(q.b.xy, shock, 1.0));
+  }
+  return Q(a, vec4<f32>(b, shock, 0.0));
+}
+
 fn predictor(q: Q, xm0: Q, xp0: Q, ym0: Q, yp0: Q, zm0: Q, zp0: Q, g: vec3<f32>, mask: vec3<f32>, lo: PhiSteps, hi: PhiSteps) -> Q {
   var dl = lo.seen;
   var dr = hi.seen;
@@ -132,6 +160,7 @@ fn predictor(q: Q, xm0: Q, xp0: Q, ym0: Q, yp0: Q, zm0: Q, zp0: Q, g: vec3<f32>,
     jump = max(abs(xp.b.x - xm.b.x), max(abs(yp.b.x - ym.b.x), abs(zp.b.x - zm.b.x))) / (q.a.x * q.b.z * q.b.z);
   }
   let shock = select(0.0, 1.0, conv < 0.0 && jump > P.shock_thresh);
+  if (SR) { return sr_predictor(q, sx, sy, sz, shock, fall, big); }
 
   // Predictor in primitive form, plus half a gravity kick.
   let h = 0.5 * g_dt / g_dx;

@@ -147,6 +147,8 @@ export interface PhysicsSpec {
   pressure?: 'explicit' | 'implicit';
   /** the gas stored as its deviation from a reference state (SimConfig.reference): 'uniform' without gravity, 'column' in a uniform field */
   reference?: 'off' | 'uniform' | 'column';
+  /** special-relativistic gas, c = 1 in code units (SimConfig.relativity) */
+  relativity?: 'off' | 'special';
   /** the density reconstructed along the adiabat, bounded where the gas is not smooth (SimConfig.isentropicRecon); on by default */
   isentropicRecon?: boolean;
   /** obstacles cut the cells they cross (SimConfig.cutCells): the liquid with implicit pressure */

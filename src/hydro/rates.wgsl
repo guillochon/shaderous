@@ -60,6 +60,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     let signal = sqrt(w.w2.y * w.w2.y * snd * snd + cr2);
     if (RAD_RATE) { w.w2.y = sqrt(w.w2.y * w.w2.y + cr2); }
     var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * signal + diff_speed(w.w1.x, w.w2.w);
+    // Special relativity: the sum over the axes of each one's fastest wave (hydro/sr.wgsl),
+    // never more than the number of dimensions.
+    if (SR) { rate = sr_rate(w.w1.x, w.w1.yzw, w.w2.x); }
     // A spherical run: per axis over its own cell length (none along the azimuth).
     var acc = length(g_load(c));
     // With implicit pressure the sound speed does not limit the step, and gas at rest with a

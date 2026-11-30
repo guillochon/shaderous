@@ -394,6 +394,11 @@
    "about": "Reference state: off, uniform, column"
   },
   {
+   "key": "sr",
+   "group": "settings",
+   "about": "Relativity: off, special"
+  },
+  {
    "key": "isen",
    "group": "settings",
    "about": "Density along the adiabat (0 or 1)"

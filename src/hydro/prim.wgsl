@@ -24,6 +24,12 @@ fn prim_dev(u1: vec4<f32>, u2: vec4<f32>, r: vec4<f32>) -> Prims {
 }
 
 fn prim_from_cons(u1: vec4<f32>, u2: vec4<f32>) -> Prims {
+  // Special relativity (hydro/sr.wgsl): the closed form, from the stored internal energy; the
+  // velocity slot holds u = W v and the sound speed is the relativistic one.
+  if (SR) {
+    let w = sr_prim(u1, u2);
+    return Prims(vec4<f32>(w.rho, w.u), vec4<f32>(w.p, w.cs, u2.z / max(u1.x, P.rho_floor), w.e));
+  }
   let rho = max(u1.x, P.rho_floor);
   let v = u1.yzw / rho;
   var eint = u2.y;

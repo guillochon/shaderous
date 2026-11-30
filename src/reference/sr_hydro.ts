@@ -211,7 +211,15 @@ export class RefSr {
           const s = { D: U[0], S: [U[1], U[2], U[3]] as V3, tau: U[4] };
           const e = this.cons(i, j).e;
           const r = recover(s, gamma, { rhoFloor: this.c.rhoFloor, pFloor: this.c.pFloor, wMax: this.c.wMax, guess: guessZ(s, e, gamma), f32: this.c.f32 });
-          if (r.floored) {
+          // As hydro/predictor.wgsl: first order where the recovery floored, or where a face of the
+          // half step (its state plus half the slope) would not be positive.
+          let fall = 0;
+          let big = 0;
+          for (let n = 0; n < nd; n++) {
+            fall = Math.min(fall, -0.5 * Math.abs(slope[n][id][0]));
+            big = Math.max(big, Math.abs(slope[n][id][4]));
+          }
+          if (r.floored || !(r.rho + fall > 0 && r.p - 0.5 * big > 0)) {
             for (let n = 0; n < nd; n++) slope[n][id] = [0, 0, 0, 0, 0];
             fo[id] = 1;
             half[id] = P[id];
@@ -271,8 +279,15 @@ export class RefSr {
           const faces: [number, number, number][] = [[i, j, 1]];
           if ((n === 0 && i === 0) || (n === 1 && j === 0)) faces.push([i - ex, j - ey, 0]);
           for (const [a, b] of faces) {
-            const l = faceState(a, b, n, 1);
-            const r = faceState(a + ex, b + ey, n, -1);
+            let l = faceState(a, b, n, 1);
+            let r = faceState(a + ex, b + ey, n, -1);
+            // As hydro/flux.wgsl face_flux: neither face state below half the smaller of the two
+            // cells' half-step density and pressure.
+            const hl = faceState(a, b, n, 0);
+            const hr = faceState(a + ex, b + ey, n, 0);
+            const lo = [0.5 * Math.min(hl.rho, hr.rho), 0.5 * Math.min(hl.p, hr.p)];
+            l = { rho: Math.max(l.rho, lo[0]), u: l.u, p: Math.max(l.p, lo[1]) };
+            r = { rho: Math.max(r.rho, lo[0]), u: r.u, p: Math.max(r.p, lo[1]) };
             const F = hlleFlux(l, r, gamma, n);
             const fv = [F.D, F.S[0], F.S[1], F.S[2], F.tau];
             const idl = b >= 0 && a >= 0 ? b * nx + a : -1;

@@ -9,6 +9,18 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Added
 
+- **Special relativity** (Solver: Relativity; `physics.relativity`, link key `sr`): gas at any
+  speed below light, c = 1 in code units, up to a Lorentz factor of 50, on the uniform grid in
+  1D, 2D and 3D (plans/special-relativity.md, stage 2). The stored state is the conserved
+  (D, S, tau) with the proper internal energy beside it; the primitives come from it in closed
+  form, and from a bracketed Newton solve where a step makes a new state; the flux is HLLE. On
+  the relativistic blast waves of Martí & Müller the GPU's density errors are those of a float64
+  version of the same scheme (first blast wave at 512 cells 0.022, the second 0.072 with its
+  shell peaking at 8.3 of 10.42), and with a tangential speed of 0.9 the shock runs within 0.5%
+  of its exact speed. For the ideal gas with gamma at most 2, without gravity, cooling, burning,
+  species or a magnetic field, so far. The display still shows the conserved density D and
+  S / D for the velocity.
+
 - **A reference state** (Solver: Reference state; `physics.reference`, link key `ref`): the gas
   is stored as its difference from a state at rest in hydrostatic balance, built from the
   initial state, so single precision holds small pressure differences to their own size instead
@@ -178,6 +190,11 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Fixed
 
+- The scan that finds which bindings a pass uses (gpu/reach.ts) took the `/*` of a line comment
+  ("cooling/*.wgsl" in hydro/common.wgsl) for the start of a block comment. Nothing closed it
+  until now, so nothing was dropped; any later `*/` in a shader would have cut the uniform block
+  out of every particle pass's bindings, and every 2D and 3D run would have stopped at its first
+  step.
 - Building a run on a GPU that shares the system's memory (Apple silicon, most Intel GPUs) no
   longer takes about twice the GPU memory setting. WebGPU cleared each atlas texture through a
   staging buffer of its whole size, all at once, out of the system's memory: at 8 GB the

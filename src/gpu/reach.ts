@@ -9,8 +9,12 @@
 
 const cache = new Map<string, Set<number>>();
 
+// Both kinds of comment in one left-to-right pass: block comments first, as this did, took the
+// `/*` of a line comment (common.wgsl's "cooling/*.wgsl") for the start of one, and once a later
+// file closed it with a doc comment's `*/`, everything between was dropped, the declaration of
+// the uniform block P with it, so particle passes were bound without it.
 function strip(code: string): string {
-  return code.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+  return code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
 }
 
 /** The binding numbers (group 0) that the given entry points of a WGSL module use. */

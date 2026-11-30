@@ -776,6 +776,7 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('cfl', ph.cfl);
   over('pressure', ph.pressure);
   over('reference', ph.reference);
+  over('relativity', ph.relativity);
   over('isentropicRecon', ph.isentropicRecon);
   over('cutCells', ph.cutCells);
   // ('auto' leaves it to the equation of state: primStored in sim.ts.)

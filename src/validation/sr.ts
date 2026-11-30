@@ -1,0 +1,435 @@
+// Special-relativistic hydrodynamics on the GPU (plans/special-relativity.md 10, stage 2): the
+// relativistic shock tubes and blast waves against their exact solutions
+// (reference/riemann_exact_sr.ts), the recovery against its float64 mirror (reference/sr.ts), the
+// Newtonian limit, order, conservation, symmetry, walls, and the whole step against the float64
+// reference step (reference/sr_hydro.ts). Registered through validation/frames.ts.
+import { assemble } from '../gpu/shaders';
+import { bindGroup, computePipeline, type Gpu } from '../gpu/device';
+import { exactRiemannSr, type SrState1D } from '../reference/riemann_exact_sr';
+import { closedForm, guessZ, lorentz, primToCons, recover, type SrPrim, type V3 } from '../reference/sr';
+import { RefSr } from '../reference/sr_hydro';
+import { OUTFLOW } from '../problems/boundaries';
+import { all, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
+import { PARAM_BYTES, type Sim, type SimConfig } from '../sim';
+import { withSim, type TestDef } from './tests';
+
+const G53 = 5 / 3;
+
+/** A relativistic problem in a unit box centered on the origin, from its initial state. */
+const srProblem = (id: string, tEnd: number, init: (x: number, y: number, z: number) => Prim, bc: 'outflow' | 'periodic' | 'reflect' = 'outflow'): Problem => {
+  const b = bc === 'outflow' ? OUTFLOW : bc === 'periodic' ? PERIODIC : REFLECT;
+  return {
+    id, label: id, blurb: '', eos: 'ideal', eosParams: { gamma: G53 }, bcLo: all(b), bcHi: all(b),
+    gravity: 'off', G: 0, box: 1, tEnd, supports2d: true, supports1d: true,
+    init: () => init,
+  } as Problem;
+};
+const SR: Partial<SimConfig> = { relativity: 'special', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
+
+/** A state of the setup: proper density, velocity (not u) and pressure. */
+const at = (rho: number, p: number, vx = 0, vy = 0, vz = 0): Prim => ({ rho, vx, vy, vz, p, s: 0 });
+
+/** Primitives of every cell of a run, from its stored state (the closed form, in float64). */
+async function primsOf(sim: Sim): Promise<SrPrim[]> {
+  const { u1, u2 } = await sim.readState();
+  const out: SrPrim[] = [];
+  for (let o = 0; o < u1.length; o += 4) out.push(closedForm({ D: u1[o], S: [u1[o + 1], u1[o + 2], u1[o + 3]], tau: u2[o] }, u2[o + 1], sim.cfg.eosParams.gamma));
+  return out;
+}
+
+/** Totals of D, S and tau over the grid (float64 sums of the stored state). */
+async function totals(sim: Sim): Promise<number[]> {
+  const { u1, u2 } = await sim.readState();
+  const t = [0, 0, 0, 0, 0];
+  for (let o = 0; o < u1.length; o += 4) {
+    t[0] += u1[o];
+    t[1] += u1[o + 1];
+    t[2] += u1[o + 2];
+    t[3] += u1[o + 3];
+    t[4] += u2[o];
+  }
+  return t;
+}
+
+/** Step a run exactly n times. */
+async function stepN(sim: Sim, n: number) {
+  const enc = sim.device.createCommandEncoder();
+  sim.encodeSteps(enc, n);
+  sim.device.queue.submit([enc.finish()]);
+  await sim.device.queue.onSubmittedWorkDone();
+}
+
+/** A tube along x: the two states at x < 0 and x > 0 (velocities along x and y). */
+const tubeInit = (L: SrState1D, R: SrState1D) => (x: number) => (x < 0 ? at(L.rho, L.p, L.vx, L.vt) : at(R.rho, R.p, R.vx, R.vt));
+const st = (rho: number, p: number, vx = 0, vt = 0): SrState1D => ({ rho, vx, vt, p });
+
+/** Mean |rho - exact| over the cells of a profile sampled at x (the box's coordinates), at time t. */
+function l1Of(rho: number[], x: number[], ex: (xi: number) => SrState1D, t: number): number {
+  let s = 0;
+  rho.forEach((r, i) => (s += Math.abs(r - ex(x[i] / t).rho)));
+  return s / rho.length;
+}
+
+/** Where the density last crosses `level` coming in from the right: a shock running right. */
+function rightCrossing(rho: number[], x: number[], level: number): number {
+  for (let i = rho.length - 1; i > 0; i--)
+    if (rho[i - 1] >= level && rho[i] < level) return x[i - 1] + ((rho[i - 1] - level) / (rho[i - 1] - rho[i])) * (x[i] - x[i - 1]);
+  return NaN;
+}
+
+/** A 1D tube at n cells: proper density along x, the exact solution, the run's diagnostics. */
+async function tube1d(gpu: Gpu, id: string, L: SrState1D, R: SrState1D, n: number, t: number) {
+  return withSim(gpu, srProblem(id, t, tubeInit(L, R)), n, { ...SR, ndim: 1 }, async (sim) => {
+    const steps = await sim.runToEnd();
+    const q = await primsOf(sim);
+    const d = await sim.diagnostics();
+    const x = q.map((_, i) => (i + 0.5) / n - 0.5);
+    const rho = q.map((c) => c.rho);
+    const ex = exactRiemannSr(L, R, G53);
+    return { rho, x, ex, steps, floored: d.floored, maxW: d.maxMach, l1: l1Of(rho, x, ex, t) };
+  });
+}
+
+const BLAST1 = { L: st(10, 40 / 3), R: st(1, 1e-6) };
+const BLAST2 = { L: st(1, 1000), R: st(1, 0.01) };
+
+export const SR_TESTS: TestDef[] = [
+  {
+    id: 'sr-recovery',
+    name: 'Special relativity: recovery and closed form against float64',
+    criterion: 'Over rho 1e-3 to 1e3, eps 1e-6 to 1e3, W 1 to 40 and four directions, states rounded to f32: wherever eps is above the single-precision limit measured in stage 1, the WGSL recovery gives W and rho within 2e-3 of the float64 recovery of the same state (the float64 code with every operation rounded to f32: 8e-4, hot gas at W = 40) and p within 1%, with no floored state; below it (cold fast gas, whose heat rounds away), W and rho within 1%; the closed form gives W and rho within 1e-3 of the exact primitives',
+    async run(gpu) {
+      const d = gpu.device;
+      const states: { q: SrPrim; eps: number; W: number }[] = [];
+      const dirs: V3[] = [[1, 0, 0], [0.6, 0.8, 0], [0.48, -0.6, 0.64], [-0.36, 0.48, 0.8]];
+      for (const rho of [1e-3, 1, 1e3]) for (let le = -6; le <= 3; le++) for (const W of [1, 1.001, 2, 10, 40]) for (const dv of dirs) {
+        const u = Math.sqrt(W * W - 1);
+        states.push({ q: { rho, u: [u * dv[0], u * dv[1], u * dv[2]], p: (G53 - 1) * rho * 10 ** le }, eps: 10 ** le, W });
+      }
+      const n = states.length;
+      const inData = new Float32Array(n * 8);
+      states.forEach((s, i) => {
+        const c = primToCons(s.q, G53);
+        inData.set([c.D, c.S[0], c.S[1], c.S[2], c.tau, c.e, c.e * 1.3, 0], i * 8);
+      });
+      const inBuf = d.createBuffer({ size: inData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      d.queue.writeBuffer(inBuf, 0, inData);
+      const outBytes = n * 16 * 4;
+      const outBuf = d.createBuffer({ size: outBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+      const readBuf = d.createBuffer({ size: outBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const params = d.createBuffer({ size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const pb = new Float32Array(PARAM_BYTES / 4);
+      pb[8] = G53;
+      pb[44] = 1e-30; // rho_floor
+      pb[45] = 1e-30; // p_floor
+      d.queue.writeBuffer(params, 0, pb);
+      const pipe = await computePipeline(d, assemble('hydro/sr_test.wgsl', { relativity: 'const SR = true;\n' }), 'sr test');
+      const enc = d.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, bindGroup(d, pipe, { 0: params, 1: inBuf, 2: outBuf }));
+      pass.dispatchWorkgroups(Math.ceil(n / 64));
+      pass.end();
+      enc.copyBufferToBuffer(outBuf, 0, readBuf, 0, outBytes);
+      d.queue.submit([enc.finish()]);
+      await readBuf.mapAsync(GPUMapMode.READ);
+      const out = new Float32Array(readBuf.getMappedRange().slice(0));
+      readBuf.unmap();
+      [inBuf, outBuf, readBuf, params].forEach((b) => b.destroy());
+
+      // The least eps the recovery keeps to 1% in f32 at each W (stage 1's table, gamma = 5/3), with room.
+      const limit = (W: number) => (W < 1.01 ? 1e-8 : W < 2.5 ? 1e-4 : W < 15 ? 3e-3 : 1e-1);
+      let recW = 0, recRho = 0, recP = 0, coldW = 0, cfW = 0, cfRho = 0, floored = 0;
+      const rel = (a: number, b: number) => Math.abs(a / b - 1);
+      states.forEach((s, i) => {
+        const c32 = { D: inData[i * 8], S: [inData[i * 8 + 1], inData[i * 8 + 2], inData[i * 8 + 3]] as V3, tau: inData[i * 8 + 4] };
+        const ref = recover(c32, G53, { iters: 60, rhoFloor: 1e-30, pFloor: 1e-30, guess: guessZ(c32, inData[i * 8 + 6], G53) });
+        const o = out.subarray(i * 16, i * 16 + 16);
+        const Wg = lorentz([o[1], o[2], o[3]]);
+        const ew = Math.max(rel(Wg, lorentz(ref.u)), rel(o[0], ref.rho));
+        if (s.eps >= limit(s.W)) {
+          recW = Math.max(recW, rel(Wg, lorentz(ref.u)));
+          recRho = Math.max(recRho, rel(o[0], ref.rho));
+          recP = Math.max(recP, rel(o[4], s.q.p));
+          floored += o[5];
+        } else coldW = Math.max(coldW, ew);
+        cfW = Math.max(cfW, rel(lorentz([o[9], o[10], o[11]]), s.W));
+        cfRho = Math.max(cfRho, rel(o[8], s.q.rho));
+      });
+      return {
+        pass: recW < 2e-3 && recRho < 2e-3 && recP < 0.01 && coldW < 0.01 && cfW < 1e-3 && cfRho < 1e-3 && floored === 0,
+        metrics: { states: n, recovery_W_vs_float64: recW, recovery_rho_vs_float64: recRho, recovery_p_above_limit: recP, below_limit_W_rho: coldW, closed_form_W: cfW, closed_form_rho: cfRho, floored },
+      };
+    },
+  },
+  {
+    id: 'sr-sod',
+    name: 'Special relativity: Sod tube along x, y and z',
+    criterion: 'Gamma 5/3, (rho, p) = (1, 1) against (0.125, 0.1), 64^3, t = 0.4: L1 density error < 0.015 against the exact solution along each axis (the float64 reference: 0.0096 at 64 cells), and the three runs equal to 1e-6',
+    async run(gpu) {
+      const n = 64;
+      const ex = exactRiemannSr(st(1, 1), st(0.125, 0.1), G53);
+      const runs: number[][] = [];
+      for (const axis of [0, 1, 2]) {
+        const init = (x: number, y: number, z: number) => ([x, y, z][axis] < 0 ? at(1, 1) : at(0.125, 0.1));
+        runs.push(await withSim(gpu, srProblem(`sr-sod-${axis}`, 0.4, init), n, SR, async (sim) => {
+          await sim.runToEnd();
+          const q = await primsOf(sim);
+          // Along the axis through the middle of the other two.
+          const m = n >> 1;
+          return Array.from({ length: n }, (_, i) => {
+            const c = [m, m, m];
+            c[axis] = i;
+            return q[(c[2] * n + c[1]) * n + c[0]].rho;
+          });
+        }));
+      }
+      const x = Array.from({ length: n }, (_, i) => (i + 0.5) / n - 0.5);
+      const l1 = runs.map((r) => l1Of(r, x, ex, 0.4));
+      const perm = Math.max(...runs[0].map((v, i) => Math.max(Math.abs(v - runs[1][i]), Math.abs(v - runs[2][i]))));
+      return { pass: Math.max(...l1) < 0.015 && perm < 1e-6, metrics: { l1_x: l1[0], l1_y: l1[1], l1_z: l1[2], permutation_max_diff: perm } };
+    },
+  },
+  {
+    id: 'sr-blast-1',
+    name: 'Special relativity: first blast wave (Martí & Müller)',
+    criterion: '(rho, p) = (10, 13.33) against (1, 1e-6), 512 cells, t = 0.4: L1 density error < 0.03 (the float64 reference: 0.022); shock within a cell of the exact 0.3312 (the reference: 0.58 cells); no floored cells',
+    async run(gpu) {
+      const r = await tube1d(gpu, 'sr-blast-1', BLAST1.L, BLAST1.R, 512, 0.4);
+      const shock = rightCrossing(r.rho, r.x, 0.5 * (r.ex.rhoStarR + 1));
+      const exact = 0.4 * r.ex.speeds.rHead;
+      return {
+        pass: r.l1 < 0.03 && Math.abs(shock - exact) < 1 / 512 && r.floored === 0,
+        metrics: { l1: r.l1, shock, shock_exact: exact, shock_error_cells: (shock - exact) * 512, floored: r.floored, max_lorentz: r.maxW, steps: r.steps },
+      };
+    },
+  },
+  {
+    id: 'sr-blast-2',
+    name: 'Special relativity: second blast wave (shell at W = 3.6)',
+    criterion: '(rho, p) = (1, 1000) against (1, 0.01), 512 cells, t = 0.4: L1 density error < 0.1 (the float64 reference: 0.076); shock (the half height of the shell’s front) within 2.5 cells of the exact 0.3947 (the float64 reference: 1.9 cells ahead; HLLE spreads the 5-cell shell); the shell peaks above 7 of its 10.42 (the float64 reference: 8.17); no floored cells',
+    async run(gpu) {
+      const r = await tube1d(gpu, 'sr-blast-2', BLAST2.L, BLAST2.R, 512, 0.4);
+      const peak = Math.max(...r.rho);
+      const shock = rightCrossing(r.rho, r.x, 0.5 * (peak + 1));
+      const exact = 0.4 * r.ex.speeds.rHead;
+      return {
+        pass: r.l1 < 0.1 && Math.abs(shock - exact) < 2.5 / 512 && peak > 7 && r.floored === 0,
+        metrics: { l1: r.l1, shell_peak: peak, shock, shock_exact: exact, shock_error_cells: (shock - exact) * 512, floored: r.floored, max_lorentz: r.maxW, steps: r.steps },
+      };
+    },
+  },
+  {
+    id: 'sr-diagonal',
+    name: 'Special relativity: first blast wave along the (1, 1) diagonal',
+    criterion: '2D, 256^2: L1 density error along the diagonal within 2x that of the same run along x at the same resolution',
+    async run(gpu) {
+      const n = 256;
+      const err = async (diag: boolean) => {
+        const init = (x: number, y: number) => ((diag ? (x + y) / Math.SQRT2 : x) < 0 ? at(10, 40 / 3) : at(1, 1e-6));
+        return withSim(gpu, srProblem('sr-diagonal', 0.4, init), n, { ...SR, ndim: 2 }, async (sim) => {
+          await sim.runToEnd();
+          const q = await primsOf(sim);
+          const ex = exactRiemannSr(BLAST1.L, BLAST1.R, G53);
+          let s = 0;
+          let k = 0;
+          for (let i = 0; i < n; i++) {
+            const j = diag ? i : n >> 1;
+            const x = (i + 0.5) / n - 0.5;
+            const y = (j + 0.5) / n - 0.5;
+            const xi = diag ? (x + y) / Math.SQRT2 : x;
+            if (Math.abs(xi) > 0.45) continue;
+            s += Math.abs(q[j * n + i].rho - ex(xi / 0.4).rho);
+            k++;
+          }
+          return s / k;
+        });
+      };
+      const ax = await err(false);
+      const dg = await err(true);
+      return { pass: dg < 2 * ax, metrics: { l1_axis: ax, l1_diagonal: dg, ratio: dg / ax } };
+    },
+  },
+  {
+    id: 'sr-transverse',
+    name: 'Special relativity: second blast wave with tangential velocity (Pons et al.)',
+    criterion: 'Tangential speed 0.9 on the right, 512 cells, t = 0.4: L1 density error < 0.13 (the float64 reference: 0.098); the shock within 1% of its exact speed (the float64 reference: 0.5%)',
+    async run(gpu) {
+      const R = st(1, 0.01, 0, 0.9);
+      const r = await tube1d(gpu, 'sr-transverse', BLAST2.L, R, 512, 0.4);
+      const peak = Math.max(...r.rho);
+      const shock = rightCrossing(r.rho, r.x, 0.5 * (peak + 1));
+      const speed = shock / 0.4;
+      const exact = r.ex.speeds.rHead;
+      return {
+        pass: r.l1 < 0.13 && Math.abs(speed / exact - 1) < 0.01 && r.floored === 0,
+        metrics: { l1: r.l1, shock_speed: speed, shock_speed_exact: exact, shell_peak: peak, shell_exact: r.ex.rhoStarR, floored: r.floored },
+      };
+    },
+  },
+  {
+    id: 'sr-newtonian',
+    name: 'Special relativity: the Newtonian limit',
+    criterion: 'Sod with pressures scaled by 1e-4 (sound speeds near 0.01), 256 cells, gamma 5/3, against the Newtonian scheme with the same plain reconstruction: the densities differ by < 3e-4 on average over the cells (measured: 1.2e-4) and < 3e-3 in any cell (measured: 1.5e-3, at the contact, where the two predictors smear it differently; the exact solutions put the shocks 0.02 cells apart)',
+    async run(gpu) {
+      const n = 256;
+      const pr = srProblem('sr-newtonian', 20, tubeInit(st(1, 1e-4), st(0.125, 1e-5)));
+      const run = (sr: boolean) => withSim(gpu, pr, n, { ...SR, ndim: 1, relativity: sr ? 'special' : 'off', riemann: 'hll', isentropicRecon: false }, async (sim) => {
+        await sim.runToEnd();
+        const { u1, u2 } = await sim.readState();
+        return Array.from({ length: n }, (_, i) => (sr ? closedForm({ D: u1[4 * i], S: [u1[4 * i + 1], 0, 0], tau: u2[4 * i] }, u2[4 * i + 1], G53).rho : u1[4 * i]));
+      });
+      const a = await run(true);
+      const b = await run(false);
+      const d = a.map((v, i) => Math.abs(v - b[i]));
+      const diff = Math.max(...d);
+      const mean = d.reduce((x, y) => x + y, 0) / n;
+      const at = d.indexOf(diff);
+      return { pass: mean < 3e-4 && diff < 3e-3, metrics: { max_density_difference: diff, mean_density_difference: mean, where: (at + 0.5) / n - 0.5 } };
+    },
+  },
+  {
+    id: 'sr-advection',
+    name: 'Special relativity: a density pulse carried at 0.9 and 0.99',
+    criterion: 'Uniform pressure, once round a periodic box, 64 and 128 cells: second order (rate > 1.8), L1 < 3e-3 at 128, pressure uniform to 2e-3 (the float64 reference: 1e-4 to 1e-3)',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      const r0 = (x: number) => 1 + 0.5 * Math.sin(2 * Math.PI * x) ** 2;
+      for (const v of [0.9, 0.99]) {
+        const e: number[] = [];
+        let pdev = 0;
+        for (const n of [64, 128]) {
+          const pr = srProblem('sr-advection', 1 / v, (x) => at(r0(x), 1, v), 'periodic');
+          await withSim(gpu, pr, n, { ...SR, ndim: 1 }, async (sim) => {
+            await sim.runToEnd();
+            const q = await primsOf(sim);
+            let s = 0;
+            q.forEach((c, i) => {
+              s += Math.abs(c.rho - r0((i + 0.5) / n - 0.5)) / n;
+              pdev = Math.max(pdev, Math.abs(c.p - 1));
+            });
+            e.push(s);
+          });
+        }
+        const order = Math.log2(e[0] / e[1]);
+        metrics[`order_${v}`] = order;
+        metrics[`l1_128_${v}`] = e[1];
+        metrics[`pressure_deviation_${v}`] = pdev;
+        pass &&= order > 1.8 && e[1] < 3e-3 && pdev < 2e-3;
+      }
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'sr-conservation',
+    name: 'Special relativity: conservation at W = 5',
+    criterion: 'A periodic 2D flow at W = 5 with density and pressure perturbations, 64^2, 300 steps: totals of D, S and tau each change by < 1e-5 of their size',
+    async run(gpu) {
+      const v = Math.sqrt(1 - 1 / 25) / Math.SQRT2;
+      const pr = srProblem('sr-conservation', 1e9, (x, y) => at(1 + 0.5 * Math.sin(2 * Math.PI * x) * Math.cos(4 * Math.PI * y), 1 + 0.5 * Math.cos(2 * Math.PI * (x + y)), v, v), 'periodic');
+      return withSim(gpu, pr, 64, { ...SR, ndim: 2 }, async (sim) => {
+        const a = await totals(sim);
+        await stepN(sim, 300);
+        const b = await totals(sim);
+        const d = await sim.diagnostics();
+        const scale = [a[0], Math.hypot(a[1], a[2], a[3]), Math.hypot(a[1], a[2], a[3]), Math.hypot(a[1], a[2], a[3]), a[4]];
+        const drift = a.map((x, k) => Math.abs(b[k] - x) / scale[k]);
+        return { pass: Math.max(...drift) < 1e-5 && d.floored === 0, metrics: { D: drift[0], Sx: drift[1], Sy: drift[2], Sz: drift[3], tau: drift[4], max_lorentz: d.maxMach, t: d.t, floored: d.floored } };
+      });
+    },
+  },
+  {
+    id: 'sr-reference',
+    name: 'Special relativity: the GPU step against the float64 reference',
+    criterion: 'A 2D blast (p = 100 inside radius 0.15, 0.01 outside), 32^2, 20 steps at the GPU’s own timesteps: density, u and pressure equal to the float64 step (reference/sr_hydro.ts) to 1e-5 of each one’s largest value (measured: 3e-6, 9e-6 and 3e-6)',
+    async run(gpu) {
+      const n = 32;
+      const init = (x: number, y: number) => at(1, Math.hypot(x, y) < 0.15 ? 100 : 0.01);
+      const ref = new RefSr({ nx: n, ny: n, dx: 1 / n, gamma: G53, cfl: 0.4, bc: ['periodic', 'periodic'], predictor: 'conserved', limiter: 'mc', rhoFloor: 1e-10, pFloor: 1e-12 });
+      ref.init((x, y) => {
+        const s = init(x - 0.5, y - 0.5);
+        return { rho: s.rho, u: [0, 0, 0], p: s.p };
+      });
+      return withSim(gpu, srProblem('sr-reference', 1e9, init, 'periodic'), n, { ...SR, ndim: 2 }, async (sim) => {
+        // The density's largest difference after 1, 2, 5, 10 and 15 steps too: how it grows.
+        const growth: Record<string, number> = {};
+        for (let k = 0; k < 20; k++) {
+          await stepN(sim, 1);
+          const d = await sim.diagnostics();
+          ref.step(d.dt);
+          if ([0, 1, 4, 9, 14].includes(k)) {
+            const qk = await primsOf(sim);
+            let e = 0;
+            qk.forEach((c, m) => (e = Math.max(e, Math.abs(c.rho - ref.prim(m % n, Math.floor(m / n)).rho))));
+            growth[`rho_diff_step${k + 1}`] = e;
+          }
+        }
+        const q = await primsOf(sim);
+        let mr = 0, mu = 0, mp = 0, er = 0, eu = 0, ep = 0;
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n; i++) {
+            const a = q[j * n + i];
+            const b = ref.prim(i, j);
+            mr = Math.max(mr, b.rho);
+            mp = Math.max(mp, b.p);
+            mu = Math.max(mu, Math.hypot(...b.u));
+            er = Math.max(er, Math.abs(a.rho - b.rho));
+            ep = Math.max(ep, Math.abs(a.p - b.p));
+            eu = Math.max(eu, Math.hypot(a.u[0] - b.u[0], a.u[1] - b.u[1]));
+          }
+        const m = { rho: er / mr, u: eu / mu, p: ep / mp };
+        return { pass: m.rho < 1e-5 && m.u < 1e-5 && m.p < 1e-5, metrics: { rho_diff: m.rho, u_diff: m.u, p_diff: m.p, t: ref.t, ...growth } };
+      });
+    },
+  },
+  {
+    id: 'sr-blast-2d',
+    name: 'Special relativity: 2D blast symmetry',
+    criterion: 'p = 1000 inside radius 0.1, 0.01 outside, 128^2, t = 0.15 (later the center empties to 1e-6 of the density and its gas reaches W = 40, where even the float64 reference loses its symmetry): the mirror images in x and y equal to 1e-5 of the largest density (measured: equal to the bit); the image across the diagonal to 1e-2 (measured: 3e-3; the float64 step keeps it to 4e-10, and to the bit with its state rounded to f32, so the GPU’s x and y faces round differently, most likely from fused multiply-adds, and the first-order switch at the shock front makes that visible); no floored cells',
+    async run(gpu) {
+      const n = 128;
+      const pr = srProblem('sr-blast-2d', 0.15, (x, y) => at(1, Math.hypot(x, y) < 0.1 ? 1000 : 0.01));
+      return withSim(gpu, pr, n, { ...SR, ndim: 2 }, async (sim) => {
+        const steps = await sim.runToEnd();
+        const q = await primsOf(sim);
+        const d = await sim.diagnostics();
+        const rho = (i: number, j: number) => q[j * n + i].rho;
+        let big = 0;
+        // Each symmetry apart: mirror in x, mirror in y, and the diagonal; and where the largest is.
+        const asym = [0, 0, 0];
+        const at = ['', '', ''];
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n; i++) {
+            const r = rho(i, j);
+            big = Math.max(big, r);
+            [rho(n - 1 - i, j), rho(i, n - 1 - j), rho(j, i)].forEach((o, k) => {
+              if (Math.abs(r - o) > asym[k]) (asym[k] = Math.abs(r - o)), (at[k] = `${i},${j}`);
+            });
+          }
+        const worst = Math.max(...asym);
+        return {
+          pass: Math.max(asym[0], asym[1]) < 1e-5 * big && asym[2] < 1e-2 * big && d.floored === 0,
+          metrics: { asymmetry: worst / big, mirror_x: asym[0] / big, mirror_y: asym[1] / big, diagonal: asym[2] / big, at_x: at[0], at_y: at[1], at_diagonal: at[2], peak_density: big, max_lorentz: d.maxMach, floored: d.floored, steps } as Record<string, number | string>,
+        };
+      });
+    },
+  },
+  {
+    id: 'sr-wall',
+    name: 'Special relativity: a blast wave reflected off walls',
+    criterion: 'The first blast wave between reflecting walls, 512 cells, to t = 1.0 (the shock reflects at t = 0.6): D and tau conserved to 1e-5 (none through the walls); no floored cells',
+    async run(gpu) {
+      const pr = srProblem('sr-wall', 1.0, tubeInit(BLAST1.L, BLAST1.R), 'reflect');
+      return withSim(gpu, pr, 512, { ...SR, ndim: 1 }, async (sim) => {
+        const a = await totals(sim);
+        const steps = await sim.runToEnd();
+        const b = await totals(sim);
+        const d = await sim.diagnostics();
+        const dD = Math.abs(b[0] / a[0] - 1);
+        const dT = Math.abs(b[4] / a[4] - 1);
+        return { pass: dD < 1e-5 && dT < 1e-5 && d.floored === 0, metrics: { D: dD, tau: dT, floored: d.floored, max_lorentz: d.maxMach, steps } };
+      });
+    },
+  },
+];

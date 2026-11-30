@@ -4,7 +4,8 @@ Status (2026-11-30): stage 1 built (the float64 reference, `src/reference/sr.ts`
 `riemann_exact_sr.ts`, `sr_hydro.ts`, tests in `tests/unit/sr.test.ts`); its findings are in
 [What the prototype found](#what-the-prototype-found). Formulas, published values and citations
 were checked against the papers (step 1 of the order of work) and corrected where they were
-wrong. Stages 0 and 2 to 5 not built.
+wrong. Stage 2 built on the uniform grid, with the parts of stage 0 it needs ("As built", 6.8).
+Stages 3 to 5 not built.
 
 Goal: gas at any speed below light on a flat metric, in the existing MUSCL-Hancock scheme,
 tested against the relativistic shock tubes and blast waves that have exact solutions.
@@ -356,6 +357,64 @@ sound speed under `SR`. The barotropic branch and the well-balanced steps are co
 
 The stage 2 tests of section 10 pass on the uniform grid in 2D and 3D, `npm test` passes, and
 every existing GPU test still passes with `SR = false`.
+
+### 6.8 As built
+
+2026-11-30. On the uniform grid in 1D, 2D and 3D; the twelve tests below pass
+(`src/validation/sr.ts`, group "Special relativity" on the validation page).
+
+- **Stage 0 was not done as written.** Instead of routing every reader of the state through a
+  pair of helpers, the passes a relativistic run executes take an `SR` branch:
+  `hydro/prim.wgsl` (the closed form), `hydro/predictor.wgsl` (the conserved-form half step),
+  `hydro/advance.wgsl` (the update and the recovery), `hydro/rates.wgsl` (the step) and
+  `hydro/diagnostics.wgsl`. `SR` is a constant from the slot `<relativity>`
+  (`hydro/common.wgsl`, `const SR = false;` by default), so every other run's shaders compile as
+  before. The display (`render/*`), brushes, the block grid and the other modules still read the
+  Newtonian meaning: the view shows D as the density and S / D as the velocity (stage 5).
+- `hydro/sr.wgsl` holds 2.1 to 2.5, step for step the float64 code of `reference/sr.ts`;
+  `hydro/riemann/sr_hlle.wgsl` the flux. The initial state is converted on the CPU
+  (`sim.ts`, with `reference/sr.ts`), which refuses gas at or above light speed.
+- **Refused** (`relativityUnsupported`, and the option's rules in `setup/options.ts`): as 6.6,
+  and also species of any kind (passive ones were to be allowed; the species pass reads the
+  density as rho, not D), particles, moving bodies, partly filled cells, debris tallies and a
+  reference state.
+- **The density along the adiabat** (`isentropicRecon`, flag bit 7) is off in a relativistic
+  run. It was on for every ideal gas, gravity or not, and made the GPU step differ from the
+  float64 reference by 1% within five steps; without it they agree to 3e-6.
+- **The timestep's sum over axes** is taken smallest first: across a flow the relativistic
+  rate has the sound speed on every axis, not zero, and summed in x, y, z order the same tube
+  along z took a step one rounding apart from x and y (2.5e-6 in the density at the end).
+- **Grids are powers of two** (the multigrid asks it even without gravity): the 1D tests run at
+  512 and 256 cells, not the 400 and 200 of 10.1 and 10.2.
+- **Results** (GPU; the float64 reference in brackets):
+
+  | test | result |
+  |---|---|
+  | `sr-recovery` | above the f32 limit of section 3: W and rho within 1.2e-3 of float64 (the f32 mirror: 8e-4, hot gas at W = 40), p within 0.4%; below it W and rho within 0.8%; closed form 2.8e-4 |
+  | `sr-sod` | L1 0.0095 along x, y and z (0.0096), equal to 1e-6 |
+  | `sr-blast-1` | L1 0.0216 at 512 cells (0.0221), shock 0.55 cells from exact, no floored cell |
+  | `sr-blast-2` | L1 0.072 (0.076), shell peak 8.3 of 10.42 (8.2), shock 1.7 cells ahead (1.9) |
+  | `sr-diagonal` | L1 along (1, 1) 0.64 of that along x at 256^2 |
+  | `sr-transverse` | v_t = 0.9: L1 0.096 (0.098), shock speed 0.46% fast (0.48%) |
+  | `sr-newtonian` | against the Newtonian scheme: mean density difference 1.2e-4, largest 1.5e-3 at the contact |
+  | `sr-advection` | order 2.02 and 2.01 at v = 0.9 and 0.99; pressure uniform to 3.5e-5 and 2.4e-4 |
+  | `sr-conservation` | D, S, tau to 1e-8 over 300 steps at W = 5 |
+  | `sr-reference` | GPU against float64 after 20 steps: 3e-6 in rho and p, 9e-6 in u |
+  | `sr-blast-2d` | mirror images in x and y equal to the bit; across the diagonal 3e-3 (below) |
+  | `sr-wall` | D and tau to 1e-5 between reflecting walls, through the reflection |
+
+- **Open: the diagonal.** The 2D blast keeps its mirror symmetries to the bit but its image
+  across the diagonal only to 3e-3 at t = 0.15, where the float64 step keeps 4e-10 (and stays
+  exactly symmetric with its state rounded to f32). So the GPU's x and y faces round differently.
+  The likeliest cause, not checked: fused multiply-adds (allowed by WGSL) in sums of squares
+  whose terms come in a different order on the two axes. The first-order switch at the shock
+  front then turns a last-bit difference into a visible one. The test takes 1e-2 across the
+  diagonal; the Newtonian scheme has the same freedom and its tests are as loose. Past
+  t = 0.15 this blast empties its center to 1e-6 of the density at W up to 40, where even the
+  float64 step loses its symmetry (3e-4 by t = 0.25 at 64^2).
+- Not done from 10: `sr-wall` with an obstacle, the 3D layer of `sr-blast-2d`, the
+  `DEBUG_FLUX` half of `sr-conservation`, and `sr-wave` on the GPU (the reference has it, unit
+  tested).
 
 ## 7. Stage 3: cold fast flow
 

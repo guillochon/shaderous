@@ -24,6 +24,26 @@ fn advance_dev(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kic
   return NewState(vec4<f32>(rd, mom), vec4<f32>(en.x, en.y, sc, 0.0));
 }
 
+/**
+ * The update of one cell (6.5): the conservative step of (D, S, tau) and the scalar, then the
+ * recovery, its e stored. A cell held by a floor or the speed limit stores the state its
+ * primitives give.
+ */
+fn sr_advance(u1: vec4<f32>, u2: vec4<f32>, dm: f32, dmom: vec3<f32>, de: f32, ds: f32) -> NewState {
+  let D = u1.x + dm;
+  let S = u1.yzw + dmom;
+  let tau = u2.x + de;
+  let sc = u2.z + ds;
+  let r = sr_recover(D, S, tau, u2.y);
+  if (r.floored) {
+    let s = sr_state(r.rho, r.u, r.p);
+    // (The scalar keeps its value per unit rest mass.)
+    let sv = sc / max(D, P.rho_floor);
+    return NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, r.e, sv * s.D, 0.0));
+  }
+  return NewState(vec4<f32>(D, S), vec4<f32>(tau, r.e, sc, 0.0));
+}
+
 // `dw` is the flux-form gravitational work per unit dt/dx; `kick` the momentum of the half
 // kick and `ekick` its kinetic energy (with the flux form, only the point masses' and the
 // frame's share: gravity/ext.wgsl);
@@ -31,6 +51,9 @@ fn advance_dev(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kic
 fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: vec3<f32>, ekick: f32) -> NewState {
   if (REF_DEV) { return advance_dev(u1, u2, net, dw, p_half, kick, ekick); }
   let dtdx = g_dt / g_dx;
+  // Special relativity: no kicks, no p dV, no dual energy or tenuous-gas limits (the recovery's
+  // floors and speed limit take their place).
+  if (SR) { return sr_advance(u1, u2, dtdx * net.m, dtdx * net.mom, dtdx * net.e, dtdx * net.s); }
   let rho = max(u1.x + dtdx * net.m, P.rho_floor);
   let mom = u1.yzw + kick + dtdx * net.mom;
   let E = u2.x + ekick + dtdx * (net.e + dw);

@@ -252,6 +252,16 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
       return g.filter((v) => v !== 0).length === 1 && bc.lo[a] !== 0 && bc.hi[a] !== 0;
     },
   },
+  // What special-relativistic gas does not take yet (sim.ts relativityUnsupported).
+  'relativity.blocked': {
+    label: 'Cooling, burning, viscosity, conduction, driving, a rotating or accelerating frame, start-up damping, moving obstacles, partly filled cells, particles or debris tallies',
+    of: (s) => {
+      const ph = s.physics ?? {};
+      const om = ph.rotation?.omega ?? [0, 0, 0];
+      return (ph.cooling ?? 'off') !== 'off' || !!ph.burn || (ph.viscosity ?? 0) > 0 || (ph.conductivity ?? 0) > 0 || (ph.driving?.accel ?? 0) > 0 ||
+        om.some((v) => v !== 0) || (ph.frame ?? 'inertial') !== 'inertial' || (ph.startDamping?.rate ?? 0) > 0 || !!ph.cutCells;
+    },
+  },
   // What a gas stored as its deviation from a reference does not take yet (sim.ts refUnsupported).
   'reference.blocked': {
     label: 'Cooling, burning, viscosity, conduction, driving, a rotating or accelerating frame, tenuous-gas limits, start-up damping, obstacles, inflows, an orbit or a wind tunnel',
@@ -560,6 +570,27 @@ export const OPTIONS: Option[] = [
       { fact: 'parts.moving', reason: 'Not with moving obstacles' },
       { fact: 'parts.damping', reason: 'Not with damping zones, so far' },
       { fact: 'reference.blocked' },
+    ] },
+  { path: 'physics.relativity', label: 'Relativity', tip: 'Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision). The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, so far, shows the conserved density D = W rho, and S / D for the velocity. For the ideal gas with gamma at most 2, on the uniform grid, without gravity, cooling, burning, species or a magnetic field', page: 'solver',
+    control: pick({ value: 'off', label: 'Off (Newtonian)' }, { value: 'special', label: 'Special' }),
+    apply: 'restart', default: 'off', linkKey: 'sr', cfg: 'relativity',
+    requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas, so far' }],
+    excludes: [
+      { fact: 'mesh.adaptive', reason: 'On the uniform grid only, so far' },
+      { fact: 'pressure.implicit', reason: 'With explicit pressure only' },
+      { fact: 'magnetic', reason: 'Not with a magnetic field' },
+      { fact: 'radiation', reason: 'Not with radiation' },
+      { fact: 'species.any', reason: 'Not with species, so far' },
+      { fact: 'domain.curvilinear', reason: 'In Cartesian coordinates only' },
+      { fact: 'gravity.self', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },
+      { fact: 'gravity.uniform', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },
+      { fact: 'parts.body', reason: 'Not with stars or point masses (gravity)' },
+      { fact: 'parts.galaxy', reason: 'Not with a galaxy\u2019s potential (gravity)' },
+      { fact: 'physics.shear', reason: 'Not in a shearing box' },
+      { fact: 'physics.cosmology', reason: 'Not with comoving coordinates' },
+      { fact: 'parts.moving', reason: 'Not with moving obstacles' },
+      { fact: 'parts.damping', reason: 'Not with damping zones' },
+      { fact: 'relativity.blocked' },
     ] },
   { path: 'physics.isentropicRecon', label: 'Density along the adiabat', tip: 'Reconstruct the density from each neighbor brought to the cell’s pressure along the adiabat, as the balanced reconstruction does the pressure along hydrostatic balance. Where the gas is not smooth (across shocks, in reaction zones, in fast infall) its change to the face density is bounded to a quarter of the density step. Then a layer at the adiabat keeps its entropy at the faces of its cells: with the density reconstructed as it is, a layer stable by a part in 100,000 of the adiabatic gradient convected at Mach 0.008 on 128 cells. For the ideal gas', page: 'solver', control: check, apply: 'shaders', default: true, linkKey: 'isen', cfg: 'isentropicRecon',
     requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas' }] },

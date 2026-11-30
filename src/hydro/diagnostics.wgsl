@@ -94,5 +94,26 @@ fn red_cell(c: vec3<i32>) -> Red {
   r0[21] = rho * dv * x.y;
   r0[22] = rho * dv * x.z;
   r0[23] = textureLoad(HEAT, c, 0).x * dv;
+  // Special relativity (hydro/sr.wgsl): the mass is the conserved D, the momentum S, the energy
+  // tau, split as tau - e (kinetic, with the rest mass left out) and e; the density, speed and
+  // pressure are the proper ones, and the Mach number's place holds the Lorentz factor.
+  if (SR) {
+    let w = sr_prim(u1, u2);
+    let W = sqrt(1.0 + dot(w.u, w.u));
+    let sp = length(w.u) / W;
+    r0[0] = u1.x * dv;
+    r0[4] = (u2.x - w.e) * dv;
+    r0[5] = w.e * dv;
+    r0[7] = W;
+    r0[8] = select(0.0, 1.0, w.rho <= P.rho_floor * 1.0001 || w.p <= P.p_floor * 1.0001 || W >= SR_W_MAX * 0.999);
+    r0[10] = w.rho;
+    r0[11] = w.rho;
+    r0[14] = u2.z / max(u1.x, P.rho_floor);
+    r0[15] = r0[14];
+    r0[16] = w.p;
+    r0[17] = w.p;
+    r0[18] = sp;
+    r0[19] = sp;
+  }
   return r0;
 }
