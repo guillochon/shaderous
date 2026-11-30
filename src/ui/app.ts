@@ -38,7 +38,7 @@ import { laneEmdenCached, polytropeMass } from '../problems/lane_emden';
 import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, physicalEosParams, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
-import { familyById, FIELD_MENU, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { familyById, FIELD_MENU, LORENTZ_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphToView, spherical } from '../spherical';
 import { backgroundCss, cameraFrame, defaultView, mirrorComputed, mirrorShown, Renderer, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
@@ -6289,6 +6289,11 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
   const radGroup = [...sel.querySelectorAll('optgroup')].find((g) => g.label === 'Radiation');
   if (radGroup) radGroup.hidden = !rad;
   if (!rad && RADIATION_FIELDS.includes(view.field)) view.field = 0;
+  // The Lorentz factor, only for a relativistic run.
+  const sr = cfg.relativity === 'special';
+  const lor = sel.querySelector<HTMLOptionElement>(`option[value="${LORENTZ_FIELD}"]`);
+  if (lor) lor.hidden = !sr;
+  if (!sr && view.field === LORENTZ_FIELD) view.field = 0;
   const species = cfg.problem.species ?? [];
   const key = species.join(',');
   let group = sel.querySelector<HTMLOptGroupElement>('optgroup[data-species]');

@@ -104,6 +104,11 @@ fn neighbor(c: vec3<i32>) -> vec4<f32> {
   var u = textureLoad(U1, cc, 0);
   // (A gas stored as its deviation from a reference, hydro/ref_on.wgsl: the whole density.)
   if (REF_DEV) { u.x += ref_at(cc).x; }
+  // (Special relativity: v and the proper density.)
+  if (SR) {
+    let w = sr_prim(u, textureLoad(U2, cc, 0));
+    return vec4<f32>(w.u / sqrt(1.0 + dot(w.u, w.u)), w.rho);
+  }
   let rho = max(u.x, P.rho_floor);
   return vec4<f32>(u.yzw / rho, rho);
 }

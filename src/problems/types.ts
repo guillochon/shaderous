@@ -96,6 +96,7 @@ export const FIELDS = [
   'MRI quality Q_z', 'MRI quality Q_φ',
   'Nuclear heating',
   'Radiation energy', 'Radiation temperature', 'Radiation flux', 'Reduced flux', 'Cell optical depth', 'Speed of light factor r',
+  'Lorentz factor',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -109,13 +110,15 @@ export const MAGNETIC_FIELDS: readonly number[] = [22, 23, 24, 25, 26, 27, 28, 2
 export const NUCLEAR_HEATING_FIELD = 30;
 /** Radiation transport (radiation/radiation.ts): E, (E / a)^(1/4), |F|, |F| / (c E), kappa_R rho dx, r. Shown only with radiation. */
 export const RADIATION_FIELDS: readonly number[] = [31, 32, 33, 34, 35, 36];
+/** Special relativity (SimConfig.relativity): the Lorentz factor. Shown only for a relativistic run. */
+export const LORENTZ_FIELD = 37;
 /**
  * The field menu: FIELDS by index, in groups (the indices themselves are the shaders' order).
  * A run with species also gets a Composition group, one mass fraction per species.
  */
 export const FIELD_MENU: { group: string; fields: number[] }[] = [
   { group: 'Gas', fields: [0, 3, 1, 9, 10, 30, 2] },
-  { group: 'Flow', fields: [4, 5, 6, 7, 8, 16] },
+  { group: 'Flow', fields: [4, 5, 6, 7, 8, 37, 16] },
   { group: 'Derivatives', fields: [11, 12, 13, 20] },
   { group: 'Gravity', fields: [15, 17] },
   { group: 'Mesh and timestep', fields: [14, 21, 18] },
@@ -161,6 +164,7 @@ export const FIELD_TIPS = [
   'The reduced flux |F| / (c E): near 0 where the radiation is trapped and diffuses, 1 where it streams freely',
   'Optical depth of one cell, κ_R ρ dx: above 1 the radiation diffuses through the cell, below it streams',
   'The factor r on the speed of light in each cell: 1 where the true speed is used (opaque gas), chat / c where it is reduced',
+  'The Lorentz factor W = 1 / sqrt(1 - v²) of a relativistic run (c = 1)',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
 export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24]);

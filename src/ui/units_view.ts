@@ -28,7 +28,7 @@ export function fieldMeasure(field: number, gamma: number): Measure {
     case 33: return [1, 0, -3];
     // Passive scalar, Mach number, refinement level, Jeans length in cells, time bin; the
     // magnetic fields, shown in code units until a magnetized preset has physical ones; the
-    // reduced flux, a cell's optical depth and r, pure numbers.
+    // reduced flux, a cell's optical depth and r, and the Lorentz factor, pure numbers.
     default: return null;
   }
 }

@@ -21,7 +21,12 @@ What changed in each release of Shaderous. A release's section here is the body 
   takes its pressure from its entropy instead: a beam at W = 10 with eps = 1e-6 keeps its
   pressure to 0.3%, where without it the pressure is 100 times off. For the ideal gas with
   gamma at most 2, without gravity, cooling, burning, species or a magnetic field, so far. The
-  display still shows the conserved density D and S / D for the velocity.
+  view shows the proper density and pressure, the velocity v, the relativistic Mach number and
+  a new field, the Lorentz factor.
+- **Presets for it** (group *Special relativity*): Martí & Müller's two blast waves and the
+  second with a tangential velocity of 0.9 (1D), a 2D blast, a relativistic Kelvin-Helmholtz
+  layer, and a jet driven at W = 7 into gas a hundred times denser (bow shock, cocoon, backflow)
+  with a cold variant at W = 10 whose pressure comes from its entropy.
 
 - **A reference state** (Solver: Reference state; `physics.reference`, link key `ref`): the gas
   is stored as its difference from a state at rest in hydrostatic balance, built from the

@@ -44,6 +44,8 @@ export const PRESET_ORDER: readonly string[] = [
   'galaxy-disk', 'galaxy-disk-3d', 'galaxy-shocks', 'galaxy-shocks-3d', 'galaxy-gas', 'galaxy-ism', 'galaxy', 'galaxy-live-ism',
   // Magnetic fields
   'orszag-tang', 'mhd-blast', 'mhd-rotor', 'brio-wu', 'field-loop', 'field-loop-dense', 'alfven-wave', 'alfven-collision', 'alfven-packets', 'tearing', 'island-coalescence', 'x-point', 'driven-turbulence-mhd',
+  // Special relativity
+  'sr-blast-1', 'sr-blast-2', 'sr-blast-transverse', 'sr-blast-2d', 'sr-kelvin-helmholtz', 'sr-jet', 'sr-jet-cold',
   // Tests and sandbox
   'advection', 'atmosphere', 'empty', 'empty-mhd', 'shaderous-logo',
 ];

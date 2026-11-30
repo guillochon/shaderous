@@ -1,0 +1,79 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-blast-1",
+  "name": "Relativistic blast wave: mildly relativistic",
+  "group": "Special relativity",
+  "family": "sr-blast",
+  "familyName": "Relativistic blast wave",
+  "variant": "Mildly relativistic",
+  "blurb": "Martí & Müller’s first relativistic blast wave: gas at rest, (rho, p) = (10, 13.3) against (1, 0), gamma = 5/3, c = 1. The shocked shell moves at 0.71 c (W = 1.4) behind a shock at 0.83 c.",
+  "domain": {
+    "ndim": 1,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "supports1d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "special",
+    "floors": {
+      "p": 1e-12
+    },
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "background": {
+    "rho": 1,
+    "p": 1e-06
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "left",
+      "shape": {
+        "type": "half",
+        "normal": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rho": 10,
+      "p": 13.333333333333334,
+      "v": [
+        0,
+        0,
+        0
+      ],
+      "s": 1
+    }
+  ],
+  "run": {
+    "tEnd": 0.4,
+    "checkpointDt": 0.02
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "slice"
+  }
+}

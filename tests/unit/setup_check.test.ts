@@ -23,7 +23,8 @@ describe('checkSetup', () => {
   it('finds no error in any preset', () => {
     expect(PRESET_IDS.length).toBeGreaterThan(10);
     for (const id of PRESET_IDS) expect(texts(presetSpec(id)!, 'error'), id).toEqual([]);
-  });
+    // (About 16 s alone, most of it the wind turbine's; beside the rest of the suite in parallel it passed 30.)
+  }, 120_000);
 
   it('finds a flow without what its init needs (random test seeds 5015, 5019, 5022)', () => {
     const flow = (name: string, over: Partial<SetupSpec> = {}) => texts(setup(over, [{ kind: 'flow', name }]), 'error');

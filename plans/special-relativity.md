@@ -5,7 +5,7 @@ Status (2026-11-30): stage 1 built (the float64 reference, `src/reference/sr.ts`
 [What the prototype found](#what-the-prototype-found). Formulas, published values and citations
 were checked against the papers (step 1 of the order of work) and corrected where they were
 wrong. Stage 2 built on the uniform grid, with the parts of stage 0 it needs ("As built", 6.8).
-Stage 3 built (7.1). Stages 4 and 5 not built.
+Stage 3 built (7.1); of stage 5 the display and the presets (9.1). Stage 4 and the rest of 5 not built.
 
 Goal: gas at any speed below light on a flat metric, in the existing MUSCL-Hancock scheme,
 tested against the relativistic shock tubes and blast waves that have exact solutions.
@@ -488,6 +488,25 @@ float64 mirror (`reference/sr.ts` `recoverEntropy`, `reference/sr_hydro.ts` opti
 - `docs/numerics.md`: a section "Special relativity" (after 22) with the equations, the
   recovery, the measured limits of section 3 and the test results; `docs/setups.md` and the
   schema for `physics.relativity`; the `shaderous-sim` skill's list of options.
+
+### 9.1 As built: display and presets
+
+2026-11-30.
+
+- **Display** (`render/field_value.wgsl`, `render/field.wgsl` gradients): density and pressure
+  are the proper ones, the velocity is v = u / W, the Mach number the relativistic one
+  (W v / (W_s c_s)), kinetic energy is tau - e as the diagnostics take it, the timestep field the
+  relativistic rate; new field 37, *Lorentz factor*, listed only for a relativistic run
+  (`ui/app.ts`). The block grid's display (`amr/field.wgsl`) waits for stage 4. Not done:
+  `docs/api.md`'s note on what probe, slice and stats return (they read the stored state).
+- **Presets** (group *Special relativity*): `sr-blast-1`, `sr-blast-2`, `sr-blast-transverse`
+  (v_t = 0.9 ahead of it), `sr-blast-2d`, `sr-kelvin-helmholtz` (the built-in shear-layer flow at
+  +-0.5 c, gamma = 4/3), `sr-jet` (a planar beam at W = 7, density ratio 0.01, pressure matched,
+  about Mach 22, from a held `inflow` box at the left face; its head reaches the far side at
+  t = 2.4, about 0.42 c) and `sr-jet-cold` (W = 10, a hundred times less pressure, Mach about
+  300: its beam takes its pressure from the entropy). Each sets the MC limiter and CFL 0.4,
+  the scheme the tests check: with the defaults (Koren, 0.8) the transverse blast wave's shell
+  peaked at 17.7 against its exact 14.6; with them, 14.8.
 
 ## 10. Validation tests
 

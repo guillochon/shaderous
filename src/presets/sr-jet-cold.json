@@ -1,0 +1,100 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-jet-cold",
+  "name": "Relativistic jet: cold beam, w = 10",
+  "group": "Special relativity",
+  "family": "sr-jet",
+  "familyName": "Relativistic jet",
+  "variant": "Cold beam, W = 10",
+  "blurb": "The jet at W = 10 with a hundred times less pressure: the beam’s heat is a thousandth of its rest mass, below what single precision can hold in its energy at this speed. The beam’s pressure then comes from its entropy, carried with it (plans/special-relativity.md, stage 3). A cold beam is far more supersonic (Mach about 300) and stays narrow.",
+  "domain": {
+    "ndim": 2,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "special",
+    "floors": {
+      "p": 1e-12
+    },
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "background": {
+    "rho": 1,
+    "p": 6e-06
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "beam",
+      "shape": {
+        "type": "box",
+        "min": [
+          null,
+          -0.03,
+          null
+        ],
+        "max": [
+          -0.48,
+          0.03,
+          null
+        ]
+      },
+      "rho": 0.01,
+      "p": 6e-06,
+      "v": [
+        0.994987437107,
+        0,
+        0
+      ],
+      "s": 1
+    },
+    {
+      "kind": "inflow",
+      "id": "nozzle",
+      "shape": {
+        "type": "box",
+        "min": [
+          null,
+          -0.03,
+          null
+        ],
+        "max": [
+          -0.48,
+          0.03,
+          null
+        ]
+      }
+    }
+  ],
+  "run": {
+    "tEnd": 2.2,
+    "checkpointDt": 0.05
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

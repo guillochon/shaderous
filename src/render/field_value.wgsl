@@ -32,6 +32,7 @@ const N_MAGNETIC = 8u;
 const F_NUCLEAR_HEATING = 30u;   // burning's heating rate: read by the display passes
 const F_RADIATION = 31u;   // E, T_rad, |F|, |F| / (c E), kappa_R rho dx, r: render/field.wgsl, with radiation
 const N_RADIATION = 6u;
+const F_LORENTZ = 37u;     // special relativity (hydro/sr.wgsl): the Lorentz factor; 1 in a Newtonian run
 
 // Mass fraction of species V.sp.x at texel c of the state: its rho X over the sum of all of
 // them (species/species.ts), read from S, the groups of four V.sp.y texels apart along z.
@@ -56,12 +57,22 @@ fn field_needs_grad(f: u32) -> bool {
 // gravitational potential phi (self-gravity, point masses, an accelerating frame and a uniform
 // field together). g_dx is the cell size.
 fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f32) -> f32 {
-  let rho = max(u1.x, P.rho_floor);
-  let v = u1.yzw / rho;
-  let eint = u2.y;
+  var rho = max(u1.x, P.rho_floor);
+  var v = u1.yzw / rho;
+  var eint = u2.y;
+  // Special relativity (hydro/sr.wgsl): the proper density, the velocity v = u / W, the proper
+  // internal energy; the scalar is per unit rest mass, D.
+  var W = 1.0;
+  if (SR) {
+    let w = sr_prim(u1, u2);
+    rho = w.rho;
+    W = sqrt(1.0 + dot(w.u, w.u));
+    v = w.u / W;
+    eint = w.e;
+  }
   switch (f) {
     case 1u { return eos_temperature(rho, eint); }
-    case 2u { return u2.z / rho; }
+    case 2u { return u2.z / max(u1.x, P.rho_floor); }
     case 3u { return eos_pressure(rho, eint); }
     case 4u { return length(v); }
     case 5u { return v.x; }
@@ -69,6 +80,11 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     case 7u { return v.z; }
     case 8u {
       let p = max(eos_pressure(rho, eint), P.p_floor);
+      // (Relativistic: W v / (W_s c_s), with W_s the sound speed's own Lorentz factor.)
+      if (SR) {
+        let cs = sr_cs(rho, p);
+        return W * length(v) * sqrt(max(1.0 - cs * cs, 0.0)) / max(cs, 1.0e-30);
+      }
       return length(v) / max(eos_sound_speed(rho, p), 1.0e-30);
     }
     // The entropy function p / rho^gamma: constant along a flow line away from shocks.
@@ -87,7 +103,8 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     case 13u { return length(g.drho) / rho; }
     case F_LEVEL { return level; }
     case 15u { return phi; }
-    case 16u { return 0.5 * rho * dot(v, v); }
+    // (Relativistic: tau - e, the energy above the rest mass and the heat, as the diagnostics take it.)
+    case 16u { return select(0.5 * rho * dot(v, v), u2.x - eint, SR); }
     // The Jeans length in cells: Truelove et al. ask for at least four.
     case 17u {
       if (!(P.G > 0.0)) { return 0.0; }
@@ -98,7 +115,8 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     // hydro/clock.wgsl turns it into dt: the signal speed summed over the axes, and gravity.
     case 18u {
       let p = max(eos_pressure(rho, eint), P.p_floor);
-      let rate = abs(v.x) + abs(v.y) + abs(v.z) + P.geom.y * eos_sound_speed(rho, p) + diff_speed(rho, eint);
+      var rate = abs(v.x) + abs(v.y) + abs(v.z) + P.geom.y * eos_sound_speed(rho, p) + diff_speed(rho, eint);
+      if (SR) { rate = sr_rate(rho, W * v, p); }
       var dt = g_dx / max(rate, 1.0e-30);
       let a = length(g_acc);
       if (a > 0.0) { dt = min(dt, sqrt(g_dx / a)); }
@@ -106,6 +124,7 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     }
     // Time bin, the magnetic fields and the nuclear heating: set by the display passes that have them.
     case 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u, 30u { return 0.0; }
+    case F_LORENTZ { return W; }
     default { return rho; }
   }
 }

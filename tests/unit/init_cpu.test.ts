@@ -43,5 +43,6 @@ describe('starting mesh on grids finer than 512^3 (amr/init_cpu.ts)', () => {
     const tree = startingMesh('sedov', 1024, 5, 4000);
     const deepest = Math.max(...tree.leaves().map((b) => b.level));
     expect(deepest).toBe(5);
-  });
+    // (About 15 s alone; beside the rest of the suite in parallel it passed 30.)
+  }, 120_000);
 });
