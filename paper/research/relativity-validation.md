@@ -227,3 +227,90 @@ measured values from here.
 - floored: 0
 - max_lorentz: 1.4370625019073486
 - steps: 1186
+
+## sr-species: pass
+
+- tube_l1: 0.00023627897998057838
+- tube_vs_scalar: 1.4533122066895388e-06
+- uniform_sum_error: 2.176966518163681e-07
+- uniform_min: 0
+- uniform_max: 0.7000000476837158
+- uniform_species_mass_drift: 1.6474192143789423e-07
+- blocks_sum_error: 4.470348358154297e-08
+- blocks_min: 0
+- blocks_max: 0.7000001072883606
+- blocks_species_mass_drift: 1.6117886059152653e-07
+- blocks_levels: 2
+
+## sr-cooling: pass
+
+- rest_decay_error: 5.779442963538273e-06
+- rest_decay_error_blocks: 2.498538405770745e-05
+- moving_e: 0.8697413802146912
+- moving_e_float64: 0.8703532850266585
+- moving_e_error: 0.0007030533721127386
+- moving_u: 2.389037483238286
+- moving_u_float64: 2.3884281030524277
+- moving_u_error: 0.0006093801858582104
+- moving_u_start: 2.0647416048350564
+- D_change: 3.1422777935219415e-08
+- rest_frame_decay_would_be: 1.0225321267751193
+
+## sr-cyl-rest: pass
+
+- max_u: 8.333152306609954e-07
+
+## sr-cyl-blast: pass
+
+- shell_1d_spherical: 0.27990234375
+- shell_grid: 0.2783203125
+- grid_D_drift: 3.32263450086856e-09
+- grid_max_lorentz: 50
+- shell_blocks: 0.2783203125
+- blocks_D_drift: 3.6290067617628097e-09
+- blocks_max_lorentz: 50
+- blocks_levels: 3
+
+## sr-cyl-swirl: pass
+
+- D: 1.0198209388079249e-08
+- angular_momentum: 8.066303358589266e-08
+- tau: 3.633874734454423e-08
+- floored: 0
+- max_lorentz: 2.097055435180664
+- t: 0.43694962363224477
+
+## sr-cyl-balance: pass
+
+- max_u_R: 0.00011762538980496406
+- max_u_phi_change: 5.204341185549577e-05
+- t: 1
+- floored: 0
+
+## sr-jet-axisymmetric: pass
+
+- head_speed: 0.442890625
+- momentum_balance_speed: 0.42420931796793065
+- beam_lorentz: 7.000164994436703
+- max_lorentz: 7.004978179931641
+- steps: 1401
+
+## sr-amr-bins: pass
+
+- blast_l1: 0.07930103408137136
+- blast_shell_peak: 8.16400122003785
+- blast_shock_error_finest_cells: 1.8884575058347082
+- blast_D_drift: 0
+- blast_tau_drift: 8.137940032959534e-08
+- blast_floored: 0
+- blast_top_bin: 3
+- blast_share_of_updates: 0.8626309662398137
+- blast2d_center_max_over_median_pressure: 4.634275835935737
+- blast2d_D_drift: 5.960464477539063e-08
+- blast2d_max_lorentz: 50.00000762939453
+- blast2d_top_bin: 3
+- blast2d_share_of_updates: 0.9286634801257946
+- sph_shell_difference_finest_cells: 0
+- sph_D_drift: 4.383164253773941e-08
+- sph_top_bin: 3
+- sph_share_of_updates: 0.5142023275104909
