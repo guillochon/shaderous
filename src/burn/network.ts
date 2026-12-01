@@ -13,7 +13,10 @@
 //                forward and reverse, screened as the reference screens it: REACLIB fits,
 //                pynucastro's screen5), which rise far more steeply with T than the network
 //                could resolve from log T alone.
-//   network      4 hidden layers of SiLU units (130 wide: 128 trained, two gated rate units added by tools/burn/weightprog/twounit.py), 54 outputs: two stages of 27.
+//   network      hidden layers of SiLU units (NET_DATA.layers; the shipped one: 4 x 130, 128 trained,
+//                two gated rate units added by tools/burn/weightprog/twounit.py), 54 outputs: two
+//                stages of 27. A residual network (NET_DATA.residual, 'flow2fr') adds each hidden
+//                layer after the first to its input, h <- h + SiLU(W h + b).
 //   each stage   D = (1 - exp(-k dt)) (M g - X s): every species loses a share s_i = sigmoid(u_i)
 //                of itself, and what is lost, M = sum X_i s_i, goes to the species by a
 //                softmax g. k = 10^(5 + 5 z_0) per second. Mass is conserved exactly and no
@@ -122,6 +125,8 @@ export function netWeights(): Float32Array {
 }
 
 const LAYERS = NET_DATA.layers as readonly (readonly [number, number])[];
+/** Each hidden layer after the first added to its input (a 'flow2fr' network). */
+export const NET_RESIDUAL: boolean = (NET_DATA as { residual?: boolean }).residual ?? false;
 const N_IN = LAYERS[0][0];
 const N_OUT = LAYERS[LAYERS.length - 1][1];
 
@@ -255,6 +260,7 @@ function netForward(f: readonly number[]): number[] {
       let s = w[o + nin * nout + j];
       for (let i = 0; i < nin; i++) s += w[o + j * nin + i] * x[i];
       y[j] = l < LAYERS.length - 1 ? s / (1 + Math.exp(-s)) : s;
+      if (NET_RESIDUAL && l > 0 && l < LAYERS.length - 1) y[j] += x[j];
     }
     o += nin * nout + nout;
     x = y;
@@ -466,6 +472,8 @@ const NET_IN: u32 = ${N_IN}u;
 const NET_OUT: u32 = ${N_OUT}u;
 const NET_HIDDEN: u32 = ${LAYERS[0][1]}u;
 const NET_DEPTH: u32 = ${LAYERS.length - 1}u;
+// Each hidden layer after the first added to its input ('flow2fr').
+const NET_RESIDUAL: bool = ${NET_RESIDUAL};
 // Where each layer's weights start (then its biases, after nin * nout).
 const NET_OFFSETS = array<u32, ${LAYERS.length}>(${offs.map((x) => `${x}u`).join(', ')});
 const NET_A = array<f32, 13>(${A});

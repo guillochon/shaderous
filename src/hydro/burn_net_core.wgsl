@@ -30,7 +30,8 @@ fn silu(x: f32) -> f32 {
   return x / (1.0 + exp(-x));
 }
 
-// One hidden layer from NET_HIDDEN inputs to NET_HIDDEN outputs, weights from o.
+// One hidden layer from NET_HIDDEN inputs to NET_HIDDEN outputs, weights from o; in a residual
+// network (NET_RESIDUAL) added to its input.
 fn dense_hidden(o: u32, x: ptr<function, array<f32, NET_HIDDEN>>, y: ptr<function, array<f32, NET_HIDDEN>>) {
   let bias = o + NET_HIDDEN * NET_HIDDEN;
   for (var j = 0u; j < NET_HIDDEN; j++) {
@@ -38,6 +39,7 @@ fn dense_hidden(o: u32, x: ptr<function, array<f32, NET_HIDDEN>>, y: ptr<functio
     let r = o + j * NET_HIDDEN;
     for (var i = 0u; i < NET_HIDDEN; i++) { s += W[r + i] * (*x)[i]; }
     (*y)[j] = silu(s);
+    if (NET_RESIDUAL) { (*y)[j] += (*x)[j]; }
   }
 }
 
