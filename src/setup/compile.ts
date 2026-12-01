@@ -103,6 +103,9 @@ export function cosmologyOfSetup(spec: SetupSpec): Cosmology | null {
 }
 
 /** The setup's units and G. Units that follow a part's quantity need the bodies, which need G. */
+export function setupScales(spec: SetupSpec): { units?: UnitSystem; G: number } {
+  return scales(spec);
+}
 function scales(spec: SetupSpec): { units?: UnitSystem; G: number } {
   const u = spec.domain?.units;
   const g = spec.physics?.G;
@@ -393,7 +396,9 @@ function settlingOfSetup(spec: SetupSpec, eos: Eos): Settling {
  */
 function starsOf(spec: SetupSpec): { stars?: Problem['stars']; particleCapacity?: number } {
   const s = spec.physics?.stars;
-  if (!s || s.on === false) return {};
+  // (On only where asked: settings alone, such as a density, made stars, taking mass from the
+  // gas of a closed box, random test seed 32172; as sinks did, seed 20000s.)
+  if (!s || s.on !== true) return {};
   const { units } = scales(spec);
   const comp = namedComposition(spec.physics?.composition);
   const snEnergy = s.snEnergy ?? (units ? toCode(units, 'specificEnergy', 1e44 / (100 * ASTRO.Msun)) : 0);

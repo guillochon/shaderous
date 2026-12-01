@@ -206,6 +206,14 @@ describe('the setup compiler', () => {
     expect(sinks({ on: false, max: 8 })).toBeUndefined();
     expect(sinks({ on: true, max: 8 })?.max).toBe(8);
   });
+
+  it('makes stars only with `on`, as sinks (random test seed 32172)', () => {
+    const stars = (s: object) => compileSetup({ ...emptySetup(), physics: { stars: s } } as SetupSpec).problem.stars;
+    expect(stars({})).toBeUndefined();
+    expect(stars({ density: 0.444 })).toBeUndefined();
+    expect(stars({ on: false, density: 0.444 })).toBeUndefined();
+    expect(stars({ on: true, density: 0.444 })?.density).toBe(0.444);
+  });
 });
 
 describe('setups no preset has', () => {

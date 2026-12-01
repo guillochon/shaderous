@@ -39,7 +39,7 @@ export const OPACITY_MODULES: Record<OpacityKind, string> = {
  * - dust: `dust` is kappa0 in kappa = kappa0 (T / dustT)^2, both kappa_P and the absorption part of
  *   kappa_R, held at its value at `dustCap` above it; `scattering` adds to kappa_R. With physical
  *   units: the ice-grain branch of Bell & Lin (1994, ApJ 427, 987), 2e-4 T^2 cm^2/g (T in kelvin),
- *   so 0.02 cm^2/g at 10 K, to 167 K.
+ *   so 0.02 cm^2/g at 10 K, to 167 K; in code units the same shape, held above 16.7 dustT.
  */
 export interface OpacityParams {
   absorption: number;
@@ -51,7 +51,10 @@ export interface OpacityParams {
   dustCap: number;
 }
 
-export const defaultOpacityParams = (): OpacityParams => ({ absorption: 1, scattering: 0, kramers: 0, tFloor: 0, dust: 1, dustT: 1, dustCap: 1e30 });
+// (Dust in code units: the physical law's own cap, 167 K over its reference 10 K, so that kappa
+// stops at 279 kappa0. Uncapped, a free expansion's 1e5 code temperature made kappa 1e10 times
+// kappa0 and the radiation's coupling went to infinity within three steps: random test seed 32283.)
+export const defaultOpacityParams = (): OpacityParams => ({ absorption: 1, scattering: 0, kramers: 0, tFloor: 0, dust: 1, dustT: 1, dustCap: 16.7 });
 
 /** The four numbers of P.kap, in the order the selected module reads them. */
 export function packOpacity(kind: OpacityKind, p: OpacityParams): [number, number, number, number] {

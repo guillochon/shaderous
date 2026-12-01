@@ -124,6 +124,27 @@ export const ANEOS_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'planet-jeans-floor',
+    name: 'A planet at rest under the Jeans floor (ANEOS)',
+    criterion:
+      'The planet of planet-rest with the Jeans pressure floor on (8 cells to the Jeans length), to t = 1: every value finite, its mass conserved to 1e-3 (the floor’s pressure pushes the near-vacuum about the planet onto the density floor, which adds mass: measured 6e-4) and its central density within 8%. Before the fix the energy was NaN and the mass off by 19%. (The floor’s heat follows the gas’s own adiabat, e ~ rho^k with k = cs^2 rho / p; near the surface of condensed matter p is near zero or negative and k huge, and e went to infinity within a step: random test seed 32092. The adiabat now applies only where k is a gas’s, 0 < k < 10)',
+    async run(gpu) {
+      const sim = await Sim.create(gpu, configFor(problemById('planet'), 64, { tEnd: 1, jeansFloor: true, jeansCells: 8 }));
+      try {
+        const d0 = await sim.diagnostics();
+        const rho0 = d0.ranges[0][1];
+        const steps = await sim.runToEnd();
+        const d = await sim.diagnostics();
+        const dm = Math.abs(d.mass - d0.mass) / d0.mass;
+        const dev = Math.abs(d.ranges[0][1] - rho0) / rho0;
+        const pass = Number.isFinite(d.eTot) && Number.isFinite(d.mass) && dm < 1e-3 && dev < 0.08;
+        return { pass, metrics: { mass_drift: dm, central_density_deviation: dev, energy: d.eTot, floored: d.floored, steps } };
+      } finally {
+        sim.destroy();
+      }
+    },
+  },
+  {
     id: 'giant-impact',
     name: 'The moon-forming impact, to two hours after contact (adaptive mesh, two materials)',
     criterion:

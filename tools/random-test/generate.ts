@@ -192,7 +192,7 @@ function refusalOf(spec: SetupSpec): string | null {
 
 /** The page's errors for a document: its check and the simulators' refusal. */
 export function errorsOf(spec: SetupSpec): { text: string; path?: string }[] {
-  return checkSetup(spec, { refusal: refusalOf(spec) }).filter((i) => i.level === 'error');
+  return checkSetup(spec, { refusal: refusalOf(spec), sampleFloor: true }).filter((i) => i.level === 'error');
 }
 
 // ---- building a document ----
@@ -1319,6 +1319,12 @@ export function generate(seed: number, opts: { mode?: 'compose' | 'preset'; feat
     if (ok) doc = next.doc;
   }
   if (mode === 'compose') doc = dress(doc, ctx);
+  // The grid held to the caps once more: a repair or the dressing can change the dimensions or the
+  // refinement after a feature's clamp (seed 32319: a 2D grid of 512 left on a 3D uniform run,
+  // 17 GB, which the page refused).
+  const before = JSON.stringify(doc.domain);
+  clampGrid(doc);
+  if (JSON.stringify(doc.domain) !== before && errorsOf(doc).length) repair(doc, {});
   if (opts.ndim && ndimOf(doc) !== opts.ndim) throw new Error(`random ${seed}: made a ${ndimOf(doc)}D document, not ${opts.ndim}D`);
   return { seed, mode, preset, doc, tried, features: featuresOf(doc), closed: closedBox(doc) };
 }

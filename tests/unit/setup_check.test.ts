@@ -79,6 +79,44 @@ describe('checkSetup', () => {
     expect(has(texts(ok, 'error'), /speed of light/)).toBe(false);
   });
 
+  it('finds a degeneracy or ionization scale set by hand in a setup with physical units (random test seed 32058)', () => {
+    const units = { name: 'galaxy', length: { unit: 'kpc', value: 1 }, mass: { unit: 'Msun', value: 2.325e7 } };
+    // The degeneracy density alone set to 1 against the physical pressure scale: pressures of 1e34 in galactic units.
+    const deg = setup({ domain: { ndim: 3, n: 64, amr: 0, box: 30, units: units as never }, physics: { eos: 'degenerate', eosParams: { gamma: 5 / 3, degRho: 1 }, gravity: 'off', G: 0 } });
+    expect(has(texts(deg, 'error'), /set from physical constants/i)).toBe(true);
+    const ion = setup({ domain: { ndim: 3, n: 64, amr: 0, box: 30, units: units as never }, physics: { eos: 'ionizing', eosParams: { gamma: 5 / 3, ionT: 2 }, gravity: 'off', G: 0 } });
+    expect(has(texts(ion, 'error'), /set from physical constants/i)).toBe(true);
+    // In code units they are the user's to set.
+    const code = setup({ domain: { ndim: 3, n: 64, amr: 0, box: 30 }, physics: { eos: 'degenerate', eosParams: { gamma: 5 / 3, degRho: 1 }, gravity: 'off', G: 0 } });
+    expect(has(texts(code, 'error'), /set from physical constants/i)).toBe(false);
+  });
+
+  it('finds white dwarf matter too far from 1 in units that follow a part, with self-gravity (random test seed 32110)', () => {
+    // 0.01 pc and 1e5 solar masses per point mass: the fuel at 7e18 code units, its self-gravity's energy past 32-bit numbers.
+    const doc = setup(
+      { domain: { ndim: 3, n: 128, amr: 0, box: 12, units: { name: 'binary', length: { unit: 'pc', value: 0.01 }, mass: { unit: 'Msun', value: 1e5, per: 'a.mass' } } as never }, physics: { eos: 'helmholtz', species: 'aprox13', gravity: 'isolated', G: 1 } },
+      [{ kind: 'mass', id: 'a', gm: 0.5, soft: 0.1 } as Part, { kind: 'flow', name: 'co-ignition' } as Part],
+    );
+    expect(has(texts(doc, 'error'), /self-gravity's energy .* too far from 1/)).toBe(true);
+  });
+
+  it('finds a flow whose gas all starts below the density floor, where asked (random test seed 32147)', () => {
+    // A first core of 1e-10.8 g/cm3 in units of 1 g/cm3, under the floor of 1e-10.
+    const units = { length: { unit: 'pc', value: 1 }, density: { unit: 'g/cm3', value: 1 }, velocity: { unit: 'km/s', value: 1 } };
+    const doc = setup({ domain: { ndim: 3, n: 64, amr: 0, box: 1, units: units as never }, physics: { eos: 'ideal', eosParams: { gamma: 1.1 }, gravity: 'off' } }, [{ kind: 'flow', name: 'first-core', logrhoc: -10.8 } as Part]);
+    expect(has(texts(doc, 'error', { sampleFloor: true }), /All the gas starts at or below the density floor/)).toBe(true);
+    // Not on the page's own check, which does not build the state; nor for an empty box, which has no flow.
+    expect(has(texts(doc, 'error'), /density floor/)).toBe(false);
+    expect(has(texts(presetSpec('empty')!, 'error', { sampleFloor: true }), /density floor/)).toBe(false);
+  });
+
+  it('finds units that put white dwarf matter of density 1 past its table (random test seed 32455)', () => {
+    // 100 km and a solar mass: a density of 1 is 2e12 g/cm3, past the table's 1e11; 1e4 km is 2e6.
+    const doc = (km: number) => setup({ domain: { ndim: 3, n: 64, amr: 0, box: 1, units: { length: { unit: 'km', value: km }, mass: { unit: 'Msun', value: 1 } } as never }, physics: { eos: 'helmholtz', gravity: 'off', G: 0, composition: 'carbonOxygen' } });
+    expect(has(texts(doc(100), 'error'), /far outside what white dwarf matter covers/)).toBe(true);
+    expect(has(texts(doc(1e4), 'error'), /white dwarf matter/)).toBe(false);
+  });
+
   it('finds an obstacle in a shearing box (random test seed 20151)', () => {
     const band: Part = { kind: 'obstacle', id: 'o', shape: { type: 'half', normal: [0, 1, 0], at: -0.333 } };
     const doc = (shear: boolean) => setup({ domain: { ndim: 2, n: 128, amr: 0, box: 1 }, physics: { eos: 'ideal', ...(shear ? { shear: { omega: 1, q: 1.5 } } : {}) } }, [band]);

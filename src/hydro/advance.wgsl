@@ -92,10 +92,17 @@ fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: v
     let rho0 = max(u1.x, P.rho_floor);
     let e0 = max(u2.y, eos_eint_from_p(rho0, P.p_floor));
     let pth = eos_pressure(rho0, e0);
-    if (jeans_pressure(rho0) > pth) {
+    // (Only where the gas has an adiabat of that form: a positive pressure and heat, and an
+    // exponent cs^2 rho / p like a gas's (gamma). Condensed matter near zero pressure (an ANEOS
+    // planet's surface, random test seed 32092) has a huge or negative one, and e ~ rho^k went to
+    // infinity and NaN in a step; there the energy is updated as any cell's.)
+    if (pth > 0.0 && e0 > 0.0 && jeans_pressure(rho0) > pth) {
       let cs = eos_sound_speed(rho0, pth);
-      let ei = e0 * pow(rho / rho0, cs * cs * rho0 / pth);
-      en = vec2<f32>(0.5 * dot(mom, mom) / rho + ei, ei);
+      let k = cs * cs * rho0 / pth;
+      if (k > 0.0 && k < 10.0) {
+        let ei = e0 * pow(rho / rho0, k);
+        en = vec2<f32>(0.5 * dot(mom, mom) / rho + ei, ei);
+      }
     }
   }
   var mout = mom;

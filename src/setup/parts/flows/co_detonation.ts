@@ -43,8 +43,16 @@ const ignition: FlowDef<Params> = {
     if (!ctx.units) return null;
     const rho = toCode(ctx.units, 'density', 10 ** p.logrho * 1e3);
     const pressure = toCode(ctx.units, 'pressure', 1e-1 * 1e25 * 10 ** (1.5 * (p.logrho - 7)));
-    const worst = Math.max(rho, pressure, 1 / rho, 1 / pressure);
-    return worst > 1e30 ? `in these units the fuel's density is ${rho.toPrecision(2)} and its pressure about ${pressure.toPrecision(2)} code units, too far from 1 for the GPU's 32-bit numbers: choose units nearer white dwarf matter (10^4 km and a solar mass, say)` : null;
+    // And the box's mass and energy, and its self-gravity's energy G M^2 / L: in units of 0.01 pc
+    // and 1e5 solar masses the fuel is 7e18 code units, which passed, but with self-gravity the
+    // energies reached 1e43, past 32-bit numbers, and the run was NaN from the start (random test
+    // seed 32110).
+    const vol = ctx.box ** ctx.ndim;
+    const mass = rho * vol;
+    const self = ['isolated', 'periodic'].includes(ctx.spec.physics?.gravity ?? 'off');
+    const grav = self ? (ctx.G * mass * mass) / ctx.box : 0;
+    const worst = Math.max(rho, pressure, 1 / rho, 1 / pressure, mass, pressure * vol, grav);
+    return worst > 1e30 ? `in these units the fuel's density is ${rho.toPrecision(2)} and its pressure about ${pressure.toPrecision(2)} code units${grav > 1e30 ? `, its self-gravity's energy about ${grav.toPrecision(2)}` : ''}: too far from 1 for the GPU's 32-bit numbers: choose units nearer white dwarf matter (10^4 km and a solar mass, say)` : null;
   },
   init: (ctx, p) => {
     const units = ctx.units;

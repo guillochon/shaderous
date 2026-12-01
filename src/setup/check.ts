@@ -11,7 +11,7 @@ import { defaultEosParams, makeEos, physicalEosParams, type Eos } from '../eos/e
 import type { PointMass } from '../problems/types';
 import { COMPOSITIONS, composition, type Composition } from '../units/composition';
 import { codeG, type UnitSystem } from '../units/units';
-import { compileSetup } from './compile';
+import { compileSetup, setupScales } from './compile';
 import { FACTS, PART_OPTIONS, ruleIssues, type Issue } from './options';
 import { buildBodies, partIds, type Bodies, type BuiltStar } from './parts/bodies';
 import { FLOWS, flowValues } from './parts/flow';
@@ -30,6 +30,12 @@ export interface CheckEnv {
   memory?: { need: number; budget: number } | null;
   /** What the simulators would refuse in it as the page loads it (sim.ts refusal): an error, since it would not load */
   refusal?: string | null;
+  /**
+   * Whether to build the initial state of a setup with a flow to see if all its gas is under the
+   * density floor (the random tests' generator). Building it takes up to seconds for some setups
+   * (a galaxy's, a mesh's), too long for the page's check on every edit.
+   */
+  sampleFloor?: boolean;
 }
 
 /** A setup's bodies as far as they can be built from the document alone. */
@@ -392,8 +398,13 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
     // where single precision fails too (a T^4 / rho overflows in thin gas). Random test seeds
     // 20071 and 20160 (km and solar masses: 2e18 g/cm^3) and 20101 (Earth radii and grams:
     // 4e-27 g/cm^3) ran to NaN.
-    if (eos === 'helmholtz' && p.helmRho > 0 && (p.helmRho > 1e13 || p.helmRho < 1e-10))
+    // (A unit of 2e12 g/cm^3, under the 1e13 this once allowed, still put a density of 1 past the
+    // table's top, and a temperature of 1 at 2.8e11 K past its 1e11 K: NaN within 40 steps, random
+    // test seed 32455, 100 km and a solar mass.)
+    if (eos === 'helmholtz' && p.helmRho > 0 && (p.helmRho > 1e11 || p.helmRho < 1e-10))
       out.push({ level: 'error', path: 'domain.units', text: `The units make a density of 1 code unit ${fmt(p.helmRho)} g/cm³, far outside what white dwarf matter covers (its table spans 1 to 1e11 g/cm³): choose units nearer the star’s own scales, a solar or white dwarf radius and a solar mass` });
+    else if (eos === 'helmholtz' && p.helmT > 1e11)
+      out.push({ level: 'error', path: 'domain.units', text: `The units make a temperature of 1 code unit ${fmt(p.helmT)} K, past the top of white dwarf matter's table (1e11 K): choose units nearer the star’s own scales, a solar or white dwarf radius and a solar mass` });
   });
 
   // The same for ANEOS, whose tables span 1e-8 to 1e2 g/cm^3 (random test seed 20427: Earth
@@ -518,7 +529,17 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
       if (p.kind === 'flow' && !FLOWS[p.name]) out.push({ level: 'error', path: `parts.${i}.name`, text: `${label(i)}: this build has no flow named "${p.name}"` });
       // What the flow itself finds wrong (FlowDef.issues), in the document's own units, as its init is given them.
       if (p.kind === 'flow' && FLOWS[p.name]?.issues) {
-        const units = spec.physics?.cosmology ? undefined : plainUnits(spec);
+        // (Units that follow a part's quantity resolved as the compiler does, from the bodies:
+        // left out, a flow's own check passed white dwarf matter at 7e18 code units in units of
+        // 1e5 solar masses per point mass, random test seed 32110.)
+        let units = spec.physics?.cosmology ? undefined : plainUnits(spec);
+        if (!units && spec.domain?.units && !spec.physics?.cosmology) {
+          try {
+            units = setupScales(spec).units;
+          } catch {
+            // (Units the bodies cannot give are reported elsewhere.)
+          }
+        }
         const sp = spec.physics?.species;
         const why = FLOWS[p.name].issues!({ spec, box: spec.domain?.box ?? 1, ndim: spec.domain?.ndim ?? 3, G: gravConst(spec, units), units, species: sp === 'aprox13' ? NET_SPECIES : sp }, flowValues(p).values as never);
         if (why) out.push({ level: 'error', path: `parts.${i}`, text: `${label(i)}: ${why}` });
@@ -579,13 +600,32 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
 
   try {
     const { problem } = compileSetup(spec);
+    // The initial state, sampled at the cells of a coarse grid, where something below needs it. (A
+    // state that cannot be built here, such as a tabulated equation of state's before its table
+    // is loaded, is not sampled: the run reports it.)
+    const sr = spec.physics?.relativity === 'special';
+    const floor = !!env.sampleFloor && (spec.parts ?? []).some((p) => p.kind === 'flow');
+    let st: ReturnType<typeof sampleState> | null = null;
+    if (sr || floor) {
+      try {
+        st = sampleState(problem, (spec.domain?.ndim ?? 3) as 1 | 2 | 3);
+      } catch {
+        st = null;
+      }
+    }
     // Special relativity: no gas at or above the speed of light, which the simulators refuse only
     // once they build the state (random test seeds 30102 to 30167: velocities drawn for a
-    // Newtonian run, up to 97 c). The state sampled at the cells of a coarse grid.
-    if (spec.physics?.relativity === 'special') {
-      const v = fastestOf(problem, (spec.domain?.ndim ?? 3) as 1 | 2 | 3);
-      if (v && v.speed >= 1) out.push({ level: 'error', path: 'physics.relativity', text: `Special relativity: the gas at (${v.at.map((x) => +x.toPrecision(3)).join(', ')}) moves at ${+v.speed.toPrecision(4)}, not below the speed of light (1 in code units)` });
+    // Newtonian run, up to 97 c).
+    if (sr && st?.fastest && st.fastest.speed >= 1) {
+      const v = st.fastest;
+      out.push({ level: 'error', path: 'physics.relativity', text: `Special relativity: the gas at (${v.at.map((x) => +x.toPrecision(3)).join(', ')}) moves at ${+v.speed.toPrecision(4)}, not below the speed of light (1 in code units)` });
     }
+    // A flow whose gas all starts at or below the density floor: its units do not suit it, the
+    // floor is then the gas, and adds mass wherever the gas moves (random test seed 32147: a first
+    // core of 1e-11 g/cm3 in units of 1 g/cm3, under the floor of 1e-10, its mass doubled by the
+    // floor in a closed box). (An empty box starts at its floor on purpose: it has no flow.)
+    if (floor && st && st.densest > 0 && st.densest <= st.rhoFloor * 1.0001)
+      out.push({ level: 'error', path: 'physics.floors.rho', text: `All the gas starts at or below the density floor (${st.rhoFloor}): its densest is ${+st.densest.toPrecision(3)} in code units. Lower the floor, or choose units in which the gas's density is nearer 1` });
   } catch (e) {
     const text = message(e);
     if (!out.some((o) => o.text.includes(text))) out.push({ level: 'error', text: `This setup cannot be built: ${text}` });
@@ -593,24 +633,29 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
   return out;
 }
 
-/** The fastest gas of a setup's initial state at the cells of a coarse grid (16 a side), and where it is (code position). */
-function fastestOf(problem: ReturnType<typeof compileSetup>['problem'], ndim: 1 | 2 | 3): { speed: number; at: number[] } | null {
+/**
+ * A setup's initial state at the cells of a coarse grid (16 a side): its fastest gas and where it
+ * is (code position), its densest gas, and the run's density floor.
+ */
+function sampleState(problem: ReturnType<typeof compileSetup>['problem'], ndim: 1 | 2 | 3): { fastest: { speed: number; at: number[] } | null; densest: number; rhoFloor: number } {
   const n = 16;
   const cfg = configFor(problem, n, { ndim });
   const at = sphSetup(cfg, problem.init(n, makeEos(cfg.eos, cfg.eosParams), ndim, cfg.params));
   const lo = domainLo(cfg);
   const dx = cfg.problem.box / n;
   const c = (i: number, a: number) => lo[a] + (i + 0.5) * dx;
-  let best: { speed: number; at: number[] } | null = null;
+  let fastest: { speed: number; at: number[] } | null = null;
+  let densest = 0;
   for (let k = 0; k < (ndim === 3 ? n : 1); k++)
     for (let j = 0; j < (ndim === 1 ? 1 : n); j++)
       for (let i = 0; i < n; i++) {
         const x = [c(i, 0), ndim === 1 ? 0 : c(j, 1), ndim === 3 ? c(k, 2) : 0];
         const w = at(x[0], x[1], x[2]);
         const speed = Math.hypot(w.vx, w.vy, w.vz);
-        if (!best || speed > best.speed) best = { speed, at: x };
+        if (!fastest || speed > fastest.speed) fastest = { speed, at: x };
+        if (w.rho > densest) densest = w.rho;
       }
-  return best;
+  return { fastest, densest, rhoFloor: cfg.rhoFloor };
 }
 
 /**

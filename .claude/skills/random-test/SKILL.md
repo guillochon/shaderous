@@ -122,6 +122,14 @@ under special relativity (velocities drawn for a Newtonian run, up to 97 c), whi
 simulators refused only when they built the state (the check now samples the initial state);
 and the jet-breakout flow's nozzle, a source the closed-box test did not count. The generator
 also learned that a spherical run may be 3D.
-Open issues it found are on GitHub (label them `random-test`). When a new failure is real,
+A 500-run batch of all setups (30 November 2026, seeds 32000 to 32499) flagged 10, all fixed:
+the Jeans floor's adiabat taken in condensed matter (an ANEOS planet's surface, NaN in a step);
+star formation made by its settings without `on` (three closed boxes losing gas, as sinks did);
+an uncapped dust opacity in code units (1e10 times its base in a hot free expansion); the
+degeneracy and ionization scales settable by hand with physical units (pressures of 1e34);
+Helmholtz units whose density and temperature of 1 lay past the table's top; a flow's unit check
+blind to units that follow a part and to self-gravity's energy; a flow under the density floor
+(its mass doubled by the floor); and the generator leaving a 2D grid on a 3D run (17 GB).
+`peek.mjs SEED doc` prints a seed's document for bisecting. Open issues it found are on GitHub (label them `random-test`). When a new failure is real,
 fix it, add a validation test that would have caught it (`src/validation/*.ts`, listed in
 `tests/gpu/validation.spec.ts`), and rerun the seeds that found it.
