@@ -1024,6 +1024,7 @@ UNROLL_NS = [int(v) for v in os.environ.get("BURN_UNROLL_NS", "2,4,8,16,32").spl
 # the student's width. BURN_FEAT_LAYERS: "last" (the last hidden layer) or "all" (each student
 # layer to the teacher's at the same relative depth).
 FEAT = float(os.environ.get("BURN_FEAT", "0"))
+SAVE_EVERY = int(os.environ.get("BURN_SAVE_EVERY", "0"))   # main: checkpoints of the averaged weights
 FEAT_LAYERS = os.environ.get("BURN_FEAT_LAYERS", "last")
 # The rotation and scale are refitted every BURN_FEAT_EVERY steps and held in between: fitted on
 # every step (an SVD in double precision per matched layer), matching all four layers ran at a
@@ -1277,6 +1278,11 @@ def main():
         if (s + 1) % min(5000, max(500, steps // 10)) == 0 or s == 0:
             fl = f"  feat {l_f.item():.3f}" if teacher is not None and FEAT > 0 else ""
             print(f"step {s + 1}: loss {loss.item():.4g}{fl}  val {evaluate(model, val)}  {time.time() - t0:.0f} s", flush=True)
+        # BURN_SAVE_EVERY=N: the averaged weights every N steps as <out>_s<step>.pt, so a long
+        # run lost late keeps most of its work and can be scored on the way (a 2M-step run, 2026-12-01)
+        if SAVE_EVERY and (s + 1) % SAVE_EVERY == 0 and s + 1 < steps:
+            name = (sys.argv[5] if len(sys.argv) > 5 else f"model_{tag}.pt").replace(".pt", f"_s{s + 1}.pt")
+            torch.save({"state": ema.state_dict(), "width": width, "depth": depth, "arch": arch}, HERE / name)
     with torch.random.fork_rng():
         torch.manual_seed(12345)
         print("last weights:    ", evaluate(model, val))

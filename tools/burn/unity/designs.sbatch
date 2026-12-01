@@ -8,7 +8,7 @@
 #
 # DESIGNS: arch:width:depth:seed[:lr] per run (train.py's arch, width, depth, seed and learning
 # rate, default 2e-3: at 2e-3 a 256x4 flow2f never learned, loss 4.4 at step 70000). STEPS: training
-# steps (default 200000; a round's fine-tune is 30000). The rest is a round's variant a (hard 4,
+# steps (default 200000; a round's fine-tune is 30000). BURN_SAVE_EVERY (train.py) keeps checkpoints. The rest is a round's variant a (hard 4,
 # rel 0.3, fresh 0.2, aux 1, logw 1, resw 0.3, no unroll, teacher, overshoot or slope terms). Models: tools/burn/model_design_<TAG>_<design>.pt;
 # logs beside them; the scores at the end of designs-<job>.log.
 #SBATCH --job-name=burn-designs
@@ -50,6 +50,9 @@ done_models=()
 for m in "${models[@]}"; do [ -f "$m" ] && done_models+=("$m"); done
 echo "$(date +%T) trained: ${done_models[*]}"
 [ ${#done_models[@]} -gt 0 ] || exit 1
+# SCORE=0: no scoring here. The hybrid's scoring runs its tables on the CPU, an hour of an idle
+# GPU for four models: score them in a CPU job instead (unity/cpu.sbatch).
+if [ "${SCORE:-1}" = 0 ]; then echo "$(date +%T) not scored (SCORE=0)"; exit $fail; fi
 echo "== alone"
 run python -u score.py "${done_models[@]}" --json "designs_${TAG}_alone.json"
 echo "== inside the hybrid"
