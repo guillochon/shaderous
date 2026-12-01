@@ -56,10 +56,20 @@ STAGES = os.environ.get("QSE_STAGES", "1") != "0"
 # 0.14, the rest alike (2026-11-30).
 CARBON = os.environ.get("QSE_CARBON", "0") == "1"
 SI_TABLE = os.environ.get("QSE_SI", "1") != "0"   # 0: no constant-temperature silicon table
-SI_DELTA = os.environ.get("QSE_SI_DELTA", "0") == "1"   # 1: the silicon path's change added to the cell's composition (path_step)
-SI_RELAX = float(os.environ.get("QSE_SI_RELAX", "0"))   # with SI_DELTA: pull toward the path's composition, time constant this times the time on the path (0: none)
-SI_TAU_LOCAL = os.environ.get("QSE_SI_TAU", "start") == "local"   # local: that time the path's (1 - p) / (dp/dt) instead
-SI_TAU_ABS = os.environ.get("QSE_SI_TAU", "start") == "abs"       # abs: QSE_SI_RELAX is the time constant itself, in seconds
+# The silicon step (path_step), 2026-12-01: the path's change over dt added to the cell's own
+# composition, and the cell pulled toward the path's composition at its progress by
+# 1 - exp(-dt / tau), tau = QSE_SI_RELAX seconds (QSE_SI_TAU=abs, default 1e-4). Replacing the
+# composition by the path's (QSE_SI_DELTA=0) is the limit dt >> tau, the same at 1 ms steps; at
+# small steps it stalled dense C/O (X(Ni56) 0.41 against 0.55 at 3e-6 s). stepscore, Ni56 spread
+# across steps 3e-6 to 1e-3 s p90, C/O / Si/S: replaced 0.09 / 0.03; added, tau 1e-6 / 1e-5 /
+# 1e-4 s: 0.08 / 0.04 / 0.02 and 0.03 each; tau from the time on the path (QSE_SI_TAU=start,
+# QSE_SI_RELAX a factor) 0.02 / 0.03 but NSE p90 0.30 (0.15 replaced, and at tau 1e-4 s); tau
+# from the path's local time to equilibrium (local) worse for Si/S ash.
+SI_DELTA = os.environ.get("QSE_SI_DELTA", "1") == "1"
+SI_TAU_MODE = os.environ.get("QSE_SI_TAU", "abs")
+SI_RELAX = float(os.environ.get("QSE_SI_RELAX", "1e-4" if SI_TAU_MODE == "abs" else "0.3"))
+SI_TAU_LOCAL = SI_TAU_MODE == "local"
+SI_TAU_ABS = SI_TAU_MODE == "abs"
 STAGE3 = os.environ.get("QSE_STAGE3", "0") == "1"   # 1: the self-heated silicon stage (experimental: 2 of 3 worst step-test starts improve, it overshoots Ni56; off by default)
 C_OFF = float(ST["c_off"])  # carbon below this: stage 2
 O_OFF = 0.02               # oxygen below this: stage 3 (the silicon path starts at C + O < 0.02)
