@@ -39,6 +39,12 @@ TEACH = "0" if TEACHER == "-" else os.environ.get("BURN_TEACH", "1")
 UNROLL = os.environ.get("BURN_UNROLL", "0")
 # The fine-tunes' peak learning rate (BURN_LR, default 5e-4).
 LR = os.environ.get("BURN_LR", "5e-4")
+# The network's size (BURN_WIDTH, BURN_DEPTH: the parent's; default 128 by 4) and the models'
+# name (BURN_PREFIX: model_<prefix>_<round><variant>.pt, default "dagger"), so that rounds of a
+# larger network (a distillation teacher, 2026-11-30) run beside the shader's.
+WIDTH = os.environ.get("BURN_WIDTH", "128")
+DEPTH = os.environ.get("BURN_DEPTH", "4")
+PREFIX = os.environ.get("BURN_PREFIX", "dagger")
 
 
 def metric(s):
@@ -81,11 +87,11 @@ def main():
         for i, (v, (ow, jw)) in enumerate(VARIANTS.items()):
             if jw != "0" and not (HERE / "tpairs.npz").exists():
                 continue
-            m = f"model_dagger_{r}{v}.pt"
+            m = f"model_{PREFIX}_{r}{v}.pt"
             models.append(m)
-            cmds.append([PY, "train.py", "30000", "128", "4", "4", m, "0.3", "0.2", "flow2f", "1", best, UNROLL, LR,
+            cmds.append([PY, "train.py", "30000", WIDTH, DEPTH, "4", m, "0.3", "0.2", "flow2f", "1", best, UNROLL, LR,
                          "1", "0.3", str(10 * r + i), TEACHER, TEACH, ow, jw])
-        codes = run_all(cmds, [f"train_dagger_{Path(m).stem[len('model_dagger_'):]}.log" for m in models], env)
+        codes = run_all(cmds, [f"train_{PREFIX}_{Path(m).stem[len(f'model_{PREFIX}_'):]}.log" for m in models], env)
         models = [m for m, c in zip(models, codes) if c == 0 and (HERE / m).exists()]
         scores = score_all(models, str(r))
         pick = min(scores, key=lambda m: metric(scores[m])) if scores else None

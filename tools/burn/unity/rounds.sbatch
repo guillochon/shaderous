@@ -14,6 +14,7 @@
 #
 # HOURS: rounds start until this many hours (plus half an hour) after the job begins; 0 runs
 # one round.
+# BURN_WIDTH, BURN_DEPTH and BURN_PREFIX (rounds of a wider network, named model_<prefix>_<r><v>.pt) and
 # BURN_UNROLL, BURN_VARIANTS, BURN_TEACHER pass through to run_rounds.py (teacher off by default
 # here: the reference changed after the shipped surrogate was trained).
 #SBATCH --job-name=burn-rounds
