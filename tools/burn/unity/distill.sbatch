@@ -9,7 +9,7 @@
 #
 # RUNS: name:feat:layers:teach[:alpha] per student (BURN_FEAT, BURN_FEAT_LAYERS last|all, train.py's
 # teach weight, BURN_FEAT_ALPHA: whitening, default 0). STUDENT: width x depth (default 128x4); STEPS (default 200000); LR (default
-# 2e-3). The rest as designs.sbatch (a round's variant a, from scratch). Models:
+# 2e-3); ARCH (default flow2f; flow2fr: residual); INIT: a model to start from (default none: from scratch). The rest as designs.sbatch (a round's variant a, from scratch). Models:
 # tools/burn/model_distill_<TAG>_<name>.pt; the scores at the end of distill-<job>.log.
 #SBATCH --job-name=burn-distill
 #SBATCH --partition=umd-cscdr-gpu
@@ -28,6 +28,8 @@ RUNS=${RUNS:?runs}
 STUDENT=${STUDENT:-128x4}
 STEPS=${STEPS:-200000}
 LR=${LR:-2e-3}
+ARCH=${ARCH:-flow2f}
+INIT=${INIT:--}
 command -v apptainer >/dev/null 2>&1 || module load apptainer/latest
 cd "$W/tools/burn"
 [ -f "$TEACHER" ] || { echo "no teacher $TEACHER"; exit 1; }
@@ -42,9 +44,9 @@ for d in $RUNS; do
   alpha=${alpha:-0}
   m=model_distill_${TAG}_${name}.pt
   models+=("$m")
-  echo "$(date +%T) start $m (feat $feat on $layers layers, whitening $alpha, teach $teach, teacher $TEACHER)"
+  echo "$(date +%T) start $m (feat $feat on $layers layers, whitening $alpha, teach $teach, teacher $TEACHER, from $INIT)"
   run env BURN_FEAT="$feat" BURN_FEAT_LAYERS="$layers" BURN_FEAT_ALPHA="$alpha" python -u train.py "$STEPS" "$width" "$depth" 4 "$m" \
-    0.3 0.2 flow2f 1 - 0 "$LR" 1 0.3 0 "$TEACHER" "$teach" 0 0 > "${m%.pt}.log" 2>&1 &
+    0.3 0.2 "$ARCH" 1 "$INIT" 0 "$LR" 1 0.3 0 "$TEACHER" "$teach" 0 0 > "${m%.pt}.log" 2>&1 &
   pids+=($!)
 done
 fail=0
