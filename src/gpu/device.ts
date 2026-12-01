@@ -95,7 +95,8 @@ export async function initGpu(): Promise<Gpu> {
     if (/out ?of ?memory|insufficient memory/i.test(info.message ?? '')) {
       const o = outOfMemory();
       const gb = (b: number) => `${+(b / 1024 ** 3).toFixed(2)} GB`;
-      if (o) message += `\n\nThe GPU ran out of memory with the run holding about ${gb(o.held)}${o.dropped ? `, within the ${gb(o.dropped)} you set in Performance` : ''}. The GPU memory budget is now ${gb(o.budget)}${o.dropped ? ' (your setting is dropped)' : ''}: reload the page to run within it.`;
+      if (o?.blamed) message += `\n\nThe GPU ran out of memory with the run holding about ${gb(o.held)}${o.dropped ? `, within the ${gb(o.dropped)} you set in Performance` : ''}. The GPU memory budget is now ${gb(o.budget)}${o.dropped ? ' (your setting is dropped)' : ''}: reload the page to run within it.`;
+      else if (o) message += `\n\nThe run held only about ${gb(o.held)}, far less than this GPU's memory: this is a fault of the browser or the driver rather than the run's size, and the GPU memory budget is left as it was (${gb(o.budget)}).`;
     }
     console.error(message);
     globalThis.dispatchEvent?.(new CustomEvent('shaderous-gpu-error', { detail: message }));

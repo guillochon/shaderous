@@ -27,7 +27,7 @@ describe('the GPU memory budget', () => {
     m.noteAllocation(7.5 * GB);
     m.allocationSurvived();
     const o = m.outOfMemory();
-    expect(o).toEqual({ held: 7.5 * GB, budget: 2 * GB, dropped: 8 * GB });
+    expect(o).toEqual({ held: 7.5 * GB, budget: 2 * GB, dropped: 8 * GB, blamed: true });
     expect(m.userBudget()).toBeNull();
     // The reload: the shared-memory default, its learned ceiling (3.75 GB) above it.
     const again = await fresh(store);
@@ -45,6 +45,35 @@ describe('the GPU memory budget', () => {
     expect(o!.dropped).toBeNull();
     const again = await fresh(store);
     expect(again.autoBudget()).toMatchObject({ bytes: 0.5 * GB, lowered: true, reason: 'lowered after a crash' });
+  });
+
+  it('does not halve again a ceiling a crash at the same size taught: the automatic budget stays', async () => {
+    const store = new Map<string, string>();
+    const m = await fresh(store);
+    m.setAdapter({ vendor: 'apple', architecture: 'metal-3', description: '' });
+    // A user's 8 GB budget holding 5.56 GB runs out twice, the setting made again in between.
+    for (const expected of [2 * GB, 2 * GB]) {
+      m.setUserBudget(8 * GB);
+      m.noteAllocation(5.56 * GB);
+      expect(m.outOfMemory()).toMatchObject({ budget: expected, dropped: 8 * GB, blamed: true });
+    }
+    const again = await fresh(store);
+    again.setAdapter({ vendor: 'apple', architecture: 'metal-3', description: '' });
+    expect(again.autoBudget()).toMatchObject({ bytes: 2 * GB, lowered: false });
+  });
+
+  it('does not blame a small run for a loss the driver calls out of memory', async () => {
+    const store = new Map<string, string>();
+    const m = await fresh(store);
+    m.setAdapter({ vendor: 'apple', architecture: 'metal-3', description: '' });
+    m.setUserBudget(8 * GB);
+    // 10 MB, as a 2D run of 256^2 holds: Chrome's Metal lost the device so for timestamp passes.
+    m.noteAllocation(0.01 * GB);
+    expect(m.outOfMemory()).toEqual({ held: Math.round(0.01 * GB), budget: 8 * GB, dropped: null, blamed: false });
+    expect(m.userBudget()).toBe(8 * GB);
+    const again = await fresh(store);
+    again.setAdapter({ vendor: 'apple', architecture: 'metal-3', description: '' });
+    expect(again.autoBudget().lowered).toBe(false);
   });
 
   it('learns nothing when nothing was held', async () => {

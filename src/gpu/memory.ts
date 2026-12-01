@@ -70,14 +70,24 @@ export function usesSystemMemory(info: { vendor: string; architecture: string; d
 }
 const sharedMemory = () => usesSystemMemory(adapter);
 
+/**
+ * The ceiling learned from a crash holding `bytes`: half of that, or the old ceiling if lower.
+ * Half of what was held, not half of the old ceiling: a second crash at the same size (a budget
+ * the user set again) does not halve it again, and a crash far above the automatic budget leaves
+ * that budget alone.
+ */
+function learnedCeiling(bytes: number): number {
+  const old = Number(get(CEILING_KEY)) || Infinity;
+  return Math.max(FLOOR, Math.min(old, Math.floor(bytes * BACKOFF)));
+}
+
 // A note left by the last page means it died before the allocation proved safe.
 let crashedAt = 0;
 {
   const tried = Number(get(TRY_KEY));
   if (tried > 0) {
     crashedAt = tried;
-    const old = Number(get(CEILING_KEY)) || Infinity;
-    const lowered = Math.max(FLOOR, Math.floor(Math.min(old, tried) * BACKOFF));
+    const lowered = learnedCeiling(tried);
     set(CEILING_KEY, String(lowered));
     // The user's own budget was too much for this device.
     set(USER_KEY, null);
@@ -161,17 +171,27 @@ export function noteAllocation(bytes: number) {
  * learned as a crash at that size, though the page lived. An allocation that survived its first
  * seconds can still run out later: Metal (Apple's GPUs, whose memory is the system's) refused a
  * command buffer once a 3D mesh had filled an 8 GB budget the user set. The automatic budget drops
- * to half of what was held, and a budget the user set is dropped, so that the reload fits. Returns
- * the budget now in force, or null if nothing was held.
+ * to half of what was held (learnedCeiling), and a budget the user set is dropped, so that the
+ * reload fits. Returns the budget now in force, or null if nothing was held.
+ *
+ * Not every such loss is the run's size. Metal says "Insufficient Memory" for faults of its own
+ * too: Chrome's lost the device within seconds for a 2D run of 10 MB, every run the page played,
+ * once each batch of steps was timed by empty timestamp passes (gpu/timing.ts). A run holding
+ * less than a quarter of what this device would get by default is not taken for one too large:
+ * `blamed` is false, and nothing is learned or dropped.
  */
-export function outOfMemory(): { held: number; budget: number; dropped: number | null } | null {
+export function outOfMemory(): { held: number; budget: number; dropped: number | null; blamed: boolean } | null {
   if (!held) return null;
-  const old = Number(get(CEILING_KEY)) || Infinity;
-  set(CEILING_KEY, String(Math.max(FLOOR, Math.floor(Math.min(old, held) * BACKOFF))));
+  if (held < autoBudget().full / 4) {
+    // (Nor left as a crash for the reload to learn from.)
+    set(TRY_KEY, null);
+    return { held, budget: memoryBudget(), dropped: null, blamed: false };
+  }
+  set(CEILING_KEY, String(learnedCeiling(held)));
   const dropped = userBudget();
   set(USER_KEY, null);
   set(TRY_KEY, null);
-  return { held, budget: autoBudget().bytes, dropped };
+  return { held, budget: autoBudget().bytes, dropped, blamed: true };
 }
 
 /** The last noted allocation has run long enough to count as safe. */

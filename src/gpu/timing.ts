@@ -222,9 +222,23 @@ let timer: GpuTimer | null = null;
  * slower, the batch fell to one step, and with so little queued the GPU then idled between
  * reports, which kept the estimate there (100 steps/s for 1000, until a pause emptied the queue).
  * A few slots, reused; a batch submitted while all are out is not timed.
+ *
+ * Not on Metal (Apple's GPUs, and every GPU on a Mac): Chrome's lost the device within seconds,
+ * "Metal command buffer failed: Insufficient Memory", for every run the page played, a 2D one of
+ * 10 MB too; a page of nothing but small batches with these two stamps around each does the same.
+ * Stamped on the batch's own pass instead the device lived, but 85% of the readings had the end
+ * no later than the start. And anywhere, a clock whose readings mostly do not come back sensibly
+ * is given up (`failed`), and the batches are timed from the page again.
  */
 const CLOCK_SLOTS = 8;
+/** Readings before the clock is judged, and the share of them that must be sensible. */
+const CLOCK_TRIAL = 32;
+const CLOCK_GOOD = 0.75;
 class BatchClock {
+  /** Its readings mostly did not come back sensibly: not to be used. */
+  failed = false;
+  private reads = 0;
+  private good = 0;
   private set: GPUQuerySet;
   private resolve: GPUBuffer;
   private staging: GPUBuffer[] = [];
@@ -263,6 +277,17 @@ class BatchClock {
         return ms > 0 && ms < 60000 ? ms : null;
       })
       .catch(() => null)
+      .then((ms) => {
+        if (this.reads < CLOCK_TRIAL) {
+          this.reads++;
+          if (ms !== null) this.good++;
+          if (this.reads === CLOCK_TRIAL && this.good < CLOCK_GOOD * CLOCK_TRIAL) {
+            this.failed = true;
+            console.warn(`the batch clock gave ${this.good} sensible readings of ${CLOCK_TRIAL}: step batches are timed from the page`);
+          }
+        }
+        return ms;
+      })
       .finally(() => this.free.push(slot));
   }
 }
@@ -271,13 +296,19 @@ let clock: BatchClock | null = null;
 /** Set up timing for a device that has the timestamp-query feature (see initGpu). */
 export function initTiming(device: GPUDevice) {
   timer = device.features.has('timestamp-query') ? new GpuTimer(device) : null;
-  clock = device.features.has('timestamp-query') ? new BatchClock(device) : null;
+  clock = device.features.has('timestamp-query') && !onMetal() ? new BatchClock(device) : null;
+}
+
+/** Whether WebGPU runs on Metal here: on a Mac, iPhone or iPad, whatever the browser. */
+export function onMetal(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Macintosh|Mac OS X|iPhone|iPad|iPod/.test(navigator.userAgent);
 }
 
 /** The batch clock's hooks: begin before encoding a batch's steps, end after, read once submitted. */
 export const batchClock = {
-  available: () => clock !== null,
-  begin: (enc: GPUCommandEncoder) => clock?.begin(enc) ?? -1,
+  available: () => clock !== null && !clock.failed,
+  begin: (enc: GPUCommandEncoder) => (clock && !clock.failed ? clock.begin(enc) : -1),
   end: (enc: GPUCommandEncoder, slot: number) => clock?.end(enc, slot),
   read: (slot: number) => clock?.read(slot) ?? Promise.resolve(null),
 };
