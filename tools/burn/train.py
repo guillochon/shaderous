@@ -28,6 +28,7 @@ teacher's, rotated into the student's basis (feature_loss).
 """
 import copy
 import math
+import re
 import os
 import sys
 import time
@@ -668,7 +669,23 @@ def load(names=None):
     T = np.concatenate([p["T"] for p in parts])
     t = parts[0]["t"]
     keep = np.isfinite(T).all(axis=1) & np.isfinite(X).all(axis=(1, 2))
+    # which file each trajectory kept came from (recent_trajectories)
+    global LOADED_FILES, LOADED_SRC
+    LOADED_FILES = [f.name for f in files]
+    LOADED_SRC = np.concatenate([np.full(len(p["rho"]), i) for i, p in enumerate(parts)])[keep]
     return rho[keep], X[keep], T[keep], t
+
+
+LOADED_FILES: list = []
+LOADED_SRC = np.zeros(0, int)
+
+
+def recent_trajectories(k):
+    """Indices, in what load() last returned, of the trajectories of the k latest DAgger rounds
+    (data/dagger_<n>.npz, the largest n): the states the current model itself visits."""
+    rounds = sorted((int(m.group(1)), i) for i, f in enumerate(LOADED_FILES) if (m := re.fullmatch(r"dagger_(\d+)\.npz", f)))
+    pick = [i for _, i in rounds[-k:]]
+    return np.nonzero(np.isin(LOADED_SRC, pick))[0]
 
 
 def load_cover(names=None):
@@ -712,7 +729,7 @@ Q64 = Q.double()
 
 
 class Pairs:
-    def __init__(self, rho, X, T, t, cover=None):
+    def __init__(self, rho, X, T, t, cover=None, recent=None):
         self.log_rho = torch.tensor(np.log10(rho), dtype=torch.float32, device=dev)
         self.X = torch.tensor(X, dtype=torch.float64, device=dev)
         self.log_T = torch.tensor(np.log10(np.clip(T, 1e7, 2e10)), dtype=torch.float32, device=dev)
@@ -722,6 +739,10 @@ class Pairs:
         # BURN_OFFSHARE of each batch (1: only those; below 1, the rest drawn from all pairs)
         self.cover = None if cover is None else torch.tensor(cover, dtype=torch.float64, device=dev)
         self.share = float(os.environ.get("BURN_OFFSHARE", "1"))
+        # BURN_RECENT: this share of each batch's trajectories from `recent` (main: the latest
+        # DAgger rounds', recent_trajectories), the rest from all of them
+        self.recent = None if recent is None or not len(recent) else torch.tensor(recent, device=dev)
+        self.recent_share = float(os.environ.get("BURN_RECENT", "0"))
 
     def _draw(self, b, fresh):
         """(trajectory, start, end) for b pairs; with a cover, a share self.share of them only
@@ -747,6 +768,9 @@ class Pairs:
         m = b if self.cover is None else 4 * b
         while True:
             tr = torch.randint(0, self.n, (m,), device=dev)
+            if self.recent is not None and self.recent_share > 0:
+                pick = torch.rand(m, device=dev) < self.recent_share
+                tr = torch.where(pick, self.recent[torch.randint(0, len(self.recent), (m,), device=dev)], tr)
             i = torch.randint(0, self.k - 1, (m,), device=dev)
             i = torch.where(torch.rand(m, device=dev) < fresh, torch.zeros_like(i), i)
             j = i + 1 + (torch.rand(m, device=dev) * (self.k - 1 - i).float()).long()
@@ -1145,7 +1169,13 @@ def main():
     va, tr = idx[:nval], idx[nval:]
     # BURN_OFFTABLE=1: train only on the pairs the hybrid step leaves to the surrogate (qse_proto)
     cov = load_cover() if os.environ.get("BURN_OFFTABLE") == "1" else None
-    train = Pairs(rho[tr], X[tr], T[tr], t, None if cov is None else cov[tr])
+    # BURN_RECENT > 0: that share of the batch from the latest BURN_RECENT_ROUNDS (3) DAgger rounds' trajectories
+    recent = None
+    if float(os.environ.get("BURN_RECENT", "0")) > 0:
+        rec = set(recent_trajectories(int(os.environ.get("BURN_RECENT_ROUNDS", "3"))).tolist())
+        recent = np.array([j for j, g in enumerate(tr) if g in rec], dtype=np.int64)
+        print(f"{len(recent)} training trajectories from the latest DAgger rounds, {os.environ['BURN_RECENT']} of each batch")
+    train = Pairs(rho[tr], X[tr], T[tr], t, None if cov is None else cov[tr], recent)
     val = Pairs(rho[va], X[va], T[va], t, None if cov is None else cov[va])
     print(f"{len(tr)} training and {nval} validation trajectories, {X.shape[1]} times each, on {dev}"
           + ("" if cov is None else f"; off-table pairs {train.share:.0%} of each batch ({np.isinf(cov).mean():.2f} of states on a path)"))
