@@ -423,6 +423,21 @@ def features(log_rho, log_T, log_dt, X, rates=False):
     return torch.cat(f, dim=1)
 
 
+class ResSequential(nn.Sequential):
+    """Linear, SiLU, Linear, SiLU, ..., Linear (as nn.Sequential, the same parameters and names),
+    with each hidden layer after the first added to its input: h <- h + SiLU(W h + b). Deeper
+    plain networks trained worse at width 128 (128x6: general p99 1.1 in the hybrid against 0.52
+    for 128x4, 2026-11-30), the usual sign of a network hard to optimize; the identity path is the
+    standard remedy. One addition per layer in the shader, no more weights ('flow2fr')."""
+
+    def forward(self, x):
+        m = list(self)
+        h = m[1](m[0](x))
+        for i in range(2, len(m) - 1, 2):
+            h = h + m[i + 1](m[i](h))
+        return m[-1](h)
+
+
 class Burner(nn.Module):
     """The step's change in composition, D = X' - X, as a relaxation toward a target:
     D = (1 - exp(-k dt)) (Y - X), with the target Y and the rate k both from the network. As
@@ -452,17 +467,17 @@ class Burner(nn.Module):
     def __init__(self, width=64, depth=3, arch="delta"):
         super().__init__()
         self.arch = arch
-        self.rates = "full" if arch == "flow2f" else arch in ("rates", "rates2", "rates2t", "flow2")
-        self.stages = 2 if arch in ("rates2", "rates2t", "flow2", "flow2f") else 1
+        self.rates = "full" if arch in ("flow2f", "flow2fr") else arch in ("rates", "rates2", "rates2t", "flow2")
+        self.stages = 2 if arch in ("rates2", "rates2t", "flow2", "flow2f", "flow2fr") else 1
         self.take = arch == "rates2t"
-        self.flow = arch in ("flow2", "flow2f")
+        self.flow = arch in ("flow2", "flow2f", "flow2fr")
         self.width = 41 if self.take else 27 if self.flow else 28   # outputs per step
         layers, n = [], 16 + (13 + len(FULL_TERMS) if self.rates == "full" else len(RATE_INPUTS) if self.rates else 0)
         for _ in range(depth):
             layers += [nn.Linear(n, width), nn.SiLU()]
             n = width
         layers.append(nn.Linear(n, self.width * self.stages))
-        self.net = nn.Sequential(*layers)
+        self.net = (ResSequential if arch == "flow2fr" else nn.Sequential)(*layers)
         nn.init.zeros_(self.net[-1].weight)
         nn.init.zeros_(self.net[-1].bias)
         if self.flow:
@@ -1009,10 +1024,11 @@ def hidden(model, log_rho, log_T, log_dt, X, h=None):
         rates = True if isinstance(model, FluxBurner) else model.rates
         h = features(log_rho, log_T, log_dt, X.clamp_min(0.0), rates)
     out = []
-    for layer in model.net[:-1]:
-        h = layer(h)
-        if isinstance(layer, nn.SiLU):
-            out.append(h)
+    layers = list(model.net)[:-1]
+    for i in range(0, len(layers), 2):
+        a = layers[i + 1](layers[i](h))
+        h = h + a if isinstance(model.net, ResSequential) and i > 0 else a
+        out.append(h)
     return out
 
 
