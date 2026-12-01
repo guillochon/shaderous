@@ -57,6 +57,7 @@ STAGES = os.environ.get("QSE_STAGES", "1") != "0"
 CARBON = os.environ.get("QSE_CARBON", "0") == "1"
 SI_TABLE = os.environ.get("QSE_SI", "1") != "0"   # 0: no constant-temperature silicon table
 SI_DELTA = os.environ.get("QSE_SI_DELTA", "0") == "1"   # 1: the silicon path's change added to the cell's composition (path_step)
+SI_RELAX = float(os.environ.get("QSE_SI_RELAX", "0"))   # with SI_DELTA: pull toward the path's composition, time constant this times the time on the path (0: none)
 STAGE3 = os.environ.get("QSE_STAGE3", "0") == "1"   # 1: the self-heated silicon stage (experimental: 2 of 3 worst step-test starts improve, it overshoots Ni56; off by default)
 C_OFF = float(ST["c_off"])  # carbon below this: stage 2
 O_OFF = 0.02               # oxygen below this: stage 3 (the silicon path starts at C + O < 0.02)
@@ -169,7 +170,16 @@ def path_step(lr, T, X, dt):
         # whatever dt, and at small steps it and the surrogate's pull back off the path cancelled
         # the progress (a C/O start at 4.7e7 g/cc stalled at X(Ni56) 0.41 with steps of 3e-6 s,
         # the reference reaching 0.55; stepscore's dense C/O starts, 2026-12-01)
-        Xk = X[k] + Xk - (Xp[k, i] + f[:, None] * (Xp[k, i + 1] - Xp[k, i]))
+        Xhere = Xp[k, i] + f[:, None] * (Xp[k, i + 1] - Xp[k, i])
+        Xk = X[k] + Xk - Xhere
+        if SI_RELAX > 0:
+            # and pulled toward the path's composition at its progress by 1 - exp(-dt / tau), tau
+            # SI_RELAX times the cell's time on the path: what the replacement did for Si/S ash
+            # (whose mix of intermediates differs from the path's), at a rate in time, not per
+            # step, so that it composes across step sizes
+            tau = SI_RELAX * np.maximum(np.exp(l_star) - t1[:, 0], 1e-9)
+            lam = -np.expm1(-dk / tau)
+            Xk = Xk + lam[:, None] * (Xhere - X[k])
     # The path is burned C/O: a cell whose helium differs from the path's where it sits is not on
     # it (helium-rich fuel passes C + O < CO_ON, and the table put pure helium at 2.6e6 g/cc on a
     # C/O path: L1 1.7 at 3 ms against the surrogate's 0.02-0.16, 2026-11-30)
