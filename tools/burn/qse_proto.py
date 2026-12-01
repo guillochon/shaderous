@@ -59,6 +59,7 @@ SI_TABLE = os.environ.get("QSE_SI", "1") != "0"   # 0: no constant-temperature s
 SI_DELTA = os.environ.get("QSE_SI_DELTA", "0") == "1"   # 1: the silicon path's change added to the cell's composition (path_step)
 SI_RELAX = float(os.environ.get("QSE_SI_RELAX", "0"))   # with SI_DELTA: pull toward the path's composition, time constant this times the time on the path (0: none)
 SI_TAU_LOCAL = os.environ.get("QSE_SI_TAU", "start") == "local"   # local: that time the path's (1 - p) / (dp/dt) instead
+SI_TAU_ABS = os.environ.get("QSE_SI_TAU", "start") == "abs"       # abs: QSE_SI_RELAX is the time constant itself, in seconds
 STAGE3 = os.environ.get("QSE_STAGE3", "0") == "1"   # 1: the self-heated silicon stage (experimental: 2 of 3 worst step-test starts improve, it overshoots Ni56; off by default)
 C_OFF = float(ST["c_off"])  # carbon below this: stage 2
 O_OFF = 0.02               # oxygen below this: stage 3 (the silicon path starts at C + O < 0.02)
@@ -178,7 +179,13 @@ def path_step(lr, T, X, dt):
             # SI_RELAX times the cell's time on the path: what the replacement did for Si/S ash
             # (whose mix of intermediates differs from the path's), at a rate in time, not per
             # step, so that it composes across step sizes
-            if SI_TAU_LOCAL:
+            if SI_TAU_ABS:
+                # a fixed time in seconds: the cell's mix of intermediates relaxes to the path's
+                # quasi-equilibrium pattern on a fast timescale, not the path's own (NSE test
+                # mixtures far from that pattern, X(S32) 0.4 beside Ni56: with tau from the
+                # path's time, NSE p90 0.30 against 0.15 replaced at once)
+                tau = np.full(len(k), SI_RELAX)
+            elif SI_TAU_LOCAL:
                 # the path's own time to equilibrium where the cell is, (1 - p) / (dp/dt): short
                 # near equilibrium (iron-group mixtures there went to the path at once with the
                 # replacement, NSE p90 0.15; with tau tied to the time since the path's start the
