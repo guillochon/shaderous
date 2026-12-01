@@ -10,7 +10,7 @@ const TESTS = [
   'cosmo-a', 'cosmo-drift', 'cosmo-cool', 'cosmo-eos', 'cosmo-wave', 'cosmo-growth', 'cosmo-pancake', 'cosmo-jeans',
   'shear-steady', 'shear-mass', 'shear-wave', 'shear-flux', 'shear-mri', 'shear-epicycle',
   'cyl-rest', 'cyl-conserve', 'cyl-sedov', 'cyl-sink', 'cyl-blocks', 'cyl-sphere', 'cyl-evrard', 'cyl-sphere-blocks', 'cyl-evrard-blocks', 'cyl-mirror', 'cyl-species', 'cyl-noh', 'cyl-bondi', 'cyl-torus', 'cyl-mhd', 'cyl-column', 'cyl-star', 'cyl-swirl',
-  'sph-rest', 'sph-conserve', 'sph-sedov', 'sph-species', 'sph-polytrope', 'sph-bondi', 'sph-blocks', 'sph-polytrope-blocks', 'sph-swirl', 'sph-second-collapse', 'sph3d-rest', 'sph3d-blast', 'sph3d-offcenter', 'sph3d-blocks',
+  'sph-rest', 'sph-conserve', 'sph-sedov', 'sph-species', 'sph-polytrope', 'sph-bondi', 'sph-blocks', 'sph-polytrope-blocks', 'sph-swirl', 'sph-second-collapse', 'sph3d-rest', 'sph3d-blast', 'sph3d-offcenter', 'sph3d-blocks', 'sph3d-sr-blast', 'sph3d-jet-breakout',
   'exact-riemann', 'exact-noh', 'exact-noh-cartesian', 'exact-uniform-collapse', 'exact-coggeshall', 'exact-detonation',
   'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-amr-unrefined', 'sr-amr-blast', 'sr-amr-conservation', 'sr-amr-bins', 'sr-amr-blast-2d', 'sr-sph-rest', 'sr-sph-blast', 'sr-jet-breakout', 'sr-jet-breakout-cooling', 'sr-sph-amr-blast', 'sr-jet-breakout-amr', 'sr-wall', 'sr-species', 'sr-cooling', 'sr-cyl-rest', 'sr-cyl-blast', 'sr-cyl-swirl', 'sr-cyl-balance', 'sr-jet-axisymmetric',
   'liquid-eos', 'liquid-gresho', 'liquid-taylor-green', 'liquid-cavity', 'liquid-amr',

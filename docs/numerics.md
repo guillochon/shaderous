@@ -3253,6 +3253,22 @@ pointer (probes, tools, contour labels) and its markers use the same mapping
 is a linear map of the screen). A native screenshot is the same picture at the map's size. The `blast-spherical` preset is a
 point explosion at the origin.
 
+**In 3D** (`ndim: 3`, plans/spherical-3d.md) the grid is $`(r, \theta, \phi)`$: $`\theta`$ from a cut
+$`\theta_c`$ (`domain.thetaCut`, default 10°) to $`\pi - \theta_c`$, the cones about the poles left
+out with reflecting walls at their surfaces, and $`\phi`$ from $`-\pi/2`$ to $`\pi/2`$ between
+reflecting faces, the half of space $`x > 0`$. A jet along $`x`$ then runs on the equator, in the
+best-shaped cells, and never crosses an axis. The $`\phi`$ faces weigh
+$`\langle 1/r\rangle\Delta x\,\Delta\theta/(\Delta\cos\theta\,\Delta\phi)`$, the same on both, with no lever
+arm; the cell's length along $`\phi`$ (for the predictor and the step) is its volume over that
+face's area. The sources are the 2D ones: the turning of the basis with $`\theta`$ and
+$`\phi`$ is already in them, and the two $`\phi`$ faces' pressures cancel in the $`\phi`$
+momentum. Gas at rest holds to $`4\times10^{-7}`$, and a blast at the origin puts its shell at the
+2D run's radius on every ray, on the uniform grid and on blocks. Next to the cuts the $`\phi`$
+cells are $`\sin\theta_c`$ of the equator's width, which sets a uniform grid's step; on blocks,
+per-block timesteps take it. Parts are placed at Cartesian $`(x, y, z)`$. Gravity and radiation are
+refused. The slice view draws a surface of the grid: across $`\phi`$ the meridional half-disk,
+across $`\theta`$ the half-disk of $`(r, \phi)`$, across $`r`$ a shell, flat.
+
 **On blocks**, a level is the uniform grid at its
 own resolution: each cell's geometry (areas, volumes, lever arms, sources, the predictor's
 $`h_r/\Delta x`$ and $`h_\theta/\Delta x`$, the timestep's per-axis rates, both poles and the

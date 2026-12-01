@@ -1,0 +1,14 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-jet-breakout-cooling-3d",
+  "extends": "sr-jet-breakout-3d",
+  "name": "Jet breaking out of a star in 3D: cooling cocoon, three gases",
+  "variant": "Cooling, three gases, 3D spherical, adaptive mesh, one jet",
+  "blurb": "The 3D spherical jet breaking out of a star with the shocked stellar gas of its cocoon radiating (optically thin, a bremsstrahlung-like rate rho^2 T^(1/2), in each cell's own frame over its proper time; the cold star and medium below their own temperature do not cool) and three passive species marking the gas by where it started: the jet's, the star's and the medium's. One jet along x, on three levels; the poles cut out.",
+  "physics": {
+    "cooling": "power",
+    "coolParams": { "rate": 0.3, "alpha": 0.5, "heat": 0, "tFloor": 0.001 },
+    "species": ["jet", "star", "medium"]
+  }
+}

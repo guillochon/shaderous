@@ -7,6 +7,8 @@ import type { Sim, SimConfig } from '../sim';
 import { sphGrid } from '../spherical';
 import { withAmr, withSim, type TestDef } from './tests';
 import type { AmrSim } from '../amr/amr_sim';
+import { problemById } from '../presets/index';
+import { closedForm } from '../reference/sr';
 
 const CUT = (10 * Math.PI) / 180;
 
@@ -255,6 +257,110 @@ export const SPH3D_TESTS: TestDef[] = [
           }
         });
       }
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'sph3d-sr-blast',
+    name: 'Spherical 3D: a relativistic blast at the origin, against the 2D (r, theta) run',
+    criterion: 'Special relativity: p = 100 inside r = 0.1 in gas at rho 1, p 0.01 (gamma 5/3), r from 0.005 to 0.505, to t = 0.2, at 64 cells per axis (the sr-sph-blast setup): the shell at one radius on every (theta, phi) ray of the 3D run, to half a cell, and within half a cell of the 2D run’s; no cell above the speed limit',
+    async run(gpu) {
+      const n = 64;
+      const dr = 0.5 / n;
+      const sr: Partial<SimConfig> = { relativity: 'special', riemann: 'hll', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
+      const pr = ball(0.005, 0.505, false, (r) => at(1, r < 0.1 ? 100 : 0.01), { tEnd: 0.2, eosParams: { gamma: 5 / 3 } });
+      const peak = async (sim: Sim, ndim: 2 | 3) => {
+        const { u1, u2 } = await sim.readState();
+        const g = sphGrid(sim.cfg);
+        const nk = ndim === 3 ? n : 1;
+        const radii: number[] = [];
+        for (let k = 0; k < nk; k++)
+          for (let j = 0; j < n; j++) {
+            let best = -1;
+            let bestRho = -1;
+            for (let i = 0; i < n; i++) {
+              const o = 4 * ((k * n + j) * n + i);
+              const rho = closedForm({ D: u1[o], S: [u1[o + 1], u1[o + 2], u1[o + 3]], tau: u2[o] }, u2[o + 1], 5 / 3).rho;
+              if (rho > bestRho) [best, bestRho] = [i, rho];
+            }
+            radii.push(g.r(best));
+          }
+        const d = await sim.diagnostics();
+        return { mean: radii.reduce((a, b) => a + b, 0) / radii.length, spread: Math.max(...radii) - Math.min(...radii), w: d.maxMach };
+      };
+      const three = await withSim(gpu, pr, n, { ...sr, ndim: 3 }, async (sim) => {
+        await sim.runToEnd();
+        return peak(sim, 3);
+      });
+      const two = await withSim(gpu, { ...pr, sphere: { rMin: 0.005, log: false } } as Problem, n, { ...sr, ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        return peak(sim, 2);
+      });
+      return {
+        pass: three.spread <= 0.5 * dr + 1e-9 && Math.abs(three.mean - two.mean) <= 0.5 * dr && Math.max(three.w, two.w) <= 50.1,
+        metrics: { shell_3d: three.mean, shell_3d_spread_cells: three.spread / dr, shell_2d: two.mean, difference_cells: (three.mean - two.mean) / dr, max_lorentz_3d: three.w, max_lorentz_2d: two.w },
+      };
+    },
+  },
+  {
+    id: 'sph3d-jet-breakout',
+    name: 'Spherical 3D: the jet breaking out of a star, and with a cooling cocoon and three species (presets)',
+    criterion: 'The presets sr-jet-breakout-3d and sr-jet-breakout-cooling-3d on 128 cells finest, 2 levels, to t = 2: the jet’s gas (the passive scalar above 1/2) out of the star (r > 1) within 10 degrees of +x; no floored cell, none above the speed limit. With cooling: the species sum to 1 within 1e-5 and lie in [-1e-4, 1 + 1e-4], the medium’s mass kept to 1e-4 (none has reached the outer face), and the gas inside the star holding less heat than without cooling',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      const over: Partial<SimConfig> = { relativity: 'special', limiter: 'mc', cfl: 0.4, ndim: 3, amrLevels: 2, tEnd: 2 };
+      const heat: Record<string, number> = {};
+      for (const id of ['sr-jet-breakout-3d', 'sr-jet-breakout-cooling-3d']) {
+        const tag = id.includes('cooling') ? 'cooling' : 'plain';
+        await withAmr(gpu, problemById(id), 128, over, async (sim) => {
+          const species = async () => {
+            const { c, cells } = await leaves3(sim);
+            const X = await sim.readLeafSpecies();
+            return { c, cells, X };
+          };
+          const before = tag === 'cooling' ? await species() : null;
+          const steps = await sim.runToEnd();
+          const d = await sim.diagnostics();
+          const { c, cells } = await leaves3(sim);
+          let reach = 0;
+          let h = 0;
+          for (const x of cells) {
+            const r = x.g.r(x.i);
+            const th = x.g.theta(x.j);
+            const ph = x.g.phi(x.k);
+            const ax = Math.acos(Math.sin(th) * Math.cos(ph));
+            const D = c.u1[4 * x.q];
+            if (ax < (10 * Math.PI) / 180 && c.u2[4 * x.q + 2] / D > 0.5) reach = Math.max(reach, r);
+            if (r > 0.1 && r < 1) {
+              const pr = closedForm({ D, S: [c.u1[4 * x.q + 1], c.u1[4 * x.q + 2], c.u1[4 * x.q + 3]], tau: c.u2[4 * x.q] }, c.u2[4 * x.q + 1], 4 / 3);
+              h += c.u2[4 * x.q + 1] * Math.hypot(1, ...pr.u) * x.g.volume(x.i, x.j);
+            }
+          }
+          heat[tag] = h;
+          Object.assign(metrics, { [`${tag}_reach`]: reach, [`${tag}_floored`]: d.floored, [`${tag}_max_lorentz`]: d.maxMach, [`${tag}_steps`]: steps, [`${tag}_blocks`]: sim.tree.stats().leaves });
+          pass &&= reach > 1 && d.floored === 0 && d.maxMach <= 50.1;
+          if (before) {
+            const X = await sim.readLeafSpecies();
+            let sum = 0;
+            let lo = Infinity;
+            let hi = -Infinity;
+            for (let q = 0; q < X[0].length; q++) {
+              sum = Math.max(sum, Math.abs(X[0][q] + X[1][q] + X[2][q] - 1));
+              for (const x of X) {
+                lo = Math.min(lo, x[q]);
+                hi = Math.max(hi, x[q]);
+              }
+            }
+            const mass = (s: { c: typeof c; cells: typeof cells; X: Float32Array[] }, k: number) => s.cells.reduce((t, x) => t + s.X[k][x.q] * s.c.u1[4 * x.q] * x.g.volume(x.i, x.j), 0);
+            const drift = Math.abs(mass({ c, cells, X }, 2) / mass(before, 2) - 1);
+            Object.assign(metrics, { cooling_sum_error: sum, cooling_min: lo, cooling_max: hi, cooling_medium_mass_drift: drift });
+            pass &&= sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && drift < 1e-4;
+          }
+        });
+      }
+      metrics.heat_ratio = heat.cooling / heat.plain;
+      pass &&= metrics.heat_ratio < 1;
       return { pass, metrics };
     },
   },

@@ -45,7 +45,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Magnetic fields
   'orszag-tang', 'mhd-blast', 'mhd-rotor', 'brio-wu', 'field-loop', 'field-loop-dense', 'alfven-wave', 'alfven-collision', 'alfven-packets', 'tearing', 'island-coalescence', 'x-point', 'driven-turbulence-mhd',
   // Special relativity
-  'sr-blast-1', 'sr-blast-2', 'sr-blast-transverse', 'sr-blast-2d', 'sr-kelvin-helmholtz', 'sr-jet', 'sr-jet-cold', 'sr-jet-amr', 'sr-jet-axisymmetric', 'sr-jet-breakout', 'sr-jet-breakout-amr', 'sr-jet-breakout-cooling',
+  'sr-blast-1', 'sr-blast-2', 'sr-blast-transverse', 'sr-blast-2d', 'sr-kelvin-helmholtz', 'sr-jet', 'sr-jet-cold', 'sr-jet-amr', 'sr-jet-axisymmetric', 'sr-jet-breakout', 'sr-jet-breakout-amr', 'sr-jet-breakout-cooling', 'sr-jet-breakout-3d', 'sr-jet-breakout-cooling-3d',
   // Tests and sandbox
   'advection', 'atmosphere', 'empty', 'empty-mhd', 'shaderous-logo',
 ];

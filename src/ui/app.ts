@@ -1801,9 +1801,9 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 function resolveGrid(problem: Problem, n: number, ndim: 1 | 2 | 3, levels: number) {
   if (ndim === 1 && !problem.supports1d) ndim = 2;
   if (ndim === 2 && !problem.supports2d) ndim = 3;
-  // An axisymmetric (R, z) or spherical (r, theta) problem is two-dimensional (or one-dimensional
-  // in R or r), whatever was asked.
-  if ((problem.geometry === 'cylindrical' || problem.geometry === 'spherical') && ndim === 3) ndim = 2;
+  // An axisymmetric (R, z) problem is two-dimensional (or one-dimensional in R), whatever was
+  // asked. (A spherical one may be 3D: plans/spherical-3d.md.)
+  if (problem.geometry === 'cylindrical' && ndim === 3) ndim = 2;
   const allowed = resFor(ndim);
   if (!allowed.includes(n)) n = ndim === 1 ? 4096 : ndim === 2 ? 512 : 128;
   // Refinement: only where the preset allows it, and no deeper than the resolution permits.
@@ -3495,10 +3495,10 @@ function locate(px: number, py: number, depth: number): { pos: Vec3; right: Vec3
   const l = locateInView(px, py, depth);
   // A spherical run's slice is the (R, z) half-plane: the point is the cell of its (r, theta),
   // outside the box off the grid; screen-right and screen-up as the cell fractions move there.
-  if (flatView() && curvedView(cfg)) {
+  if (flatView() && curvedView(cfg, view.sliceAxis)) {
     const at = (x: number, y: number) => {
       const v = locateInView(x, y, depth).pos;
-      return sphFromView(cfg, v[0], v[1]) ?? [-1, -1];
+      return sphFromView(cfg, v[0], v[1], view.sliceAxis) ?? [-1, -1];
     };
     const p = at(px, py);
     const [dr, du] = [at(px + 1, py), at(px, py - 1)];
@@ -3634,7 +3634,7 @@ function profilePoint(px: number, py: number, depth: number): Vec3 {
   // (A 2D spherical run's slice: a point off the grid is moved onto it, to its nearest radius.)
   if (flatSphere() && flatView()) {
     const v = locateInView(px, py, depth).pos;
-    return [...sphFromViewClamped(cfg, v[0], v[1]), 0];
+    return [...sphFromViewClamped(cfg, v[0], v[1], view.sliceAxis), 0];
   }
   const p = locate(px, py, depth).pos;
   if (cfg.ndim < 3) p[2] = 0;
@@ -5249,7 +5249,7 @@ async function runContourHover() {
     let a = view.cx + (q.x - r.left - canvas.clientWidth / 2 + sliceShift()) / span;
     let b = view.cy - (q.y - r.top - canvas.clientHeight / 2) / span;
     // A spherical run's slice: the point of the (r, theta) map under the (R, z) one.
-    if (curvedView(cfg)) [a, b] = sphFromView(cfg, a, b) ?? [-1, -1];
+    if (curvedView(cfg, view.sliceAxis)) [a, b] = sphFromView(cfg, a, b, view.sliceAxis) ?? [-1, -1];
     const hit = a >= 0 && a < 1 && b >= 0 && b < 1 ? await renderer.contourAt(a, b, view, span) : null;
     if (contourPoint !== q || !contoursHoverable()) return;
     contourKey = key;
@@ -5406,9 +5406,9 @@ function clearSources() {
 function projector(): (p: number[]) => { x: number; y: number; w: number } {
   const m = outlineMatrix();
   // A spherical run's slice draws (r, theta) at (R, z) (sphToView).
-  const sph = flatView() && curvedView(cfg);
+  const sph = flatView() && curvedView(cfg, view.sliceAxis);
   return (q) => {
-    const p = sph ? [...sphToView(cfg, q[0], q[1]), q[2]] : q;
+    const p = sph ? [...sphToView(cfg, q[0], q[1], view.sliceAxis), q[2]] : q;
     const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
     return { x: (m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w, y: (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w, w };
   };

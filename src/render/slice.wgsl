@@ -94,12 +94,16 @@ fn map_axes() -> vec2<i32> {
 // view's square as (R, z) = (r sin theta, r cos theta), R from 0 to 2 r_max and z from -r_max to
 // r_max, and so the map's fractions (r's cell fraction, theta / pi) under it; z: 1 on the grid,
 // 0 off it (inside r_min, beyond r_max, or R < 0). src/spherical.ts sphFromView() on the CPU.
+// A 3D run's slice across theta (the (r, phi) half-disk, plans/spherical-3d.md) adds 2 to
+// |C.mir.w|: its angle from the top is pi/2 - phi, the map's fraction along phi flipped.
 fn sph_code(sd: vec2<f32>) -> vec3<f32> {
   let p = vec2<f32>(2.0 * sd.x, 2.0 * sd.y - 1.0);
   let rho = length(p);
-  let f = abs(C.mir.w);
+  let flip = abs(C.mir.w) > 1.5;
+  let f = select(abs(C.mir.w), abs(C.mir.w) - 2.0, flip);
   let fx = select((rho - f) / (1.0 - f), log(max(rho, 1.0e-30) / f) / log(1.0 / f), C.mir.w < 0.0);
-  let fy = atan2(p.x, p.y) / 3.14159265358979;
+  var fy = atan2(p.x, p.y) / 3.14159265358979;
+  if (flip) { fy = 1.0 - fy; }
   let on = p.x >= 0.0 && rho >= f && rho < 1.0;
   return vec3<f32>(clamp(vec2<f32>(fx, fy), vec2<f32>(0.0), vec2<f32>(0.9999999)), select(0.0, 1.0, on));
 }

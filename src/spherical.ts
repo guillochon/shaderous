@@ -93,22 +93,35 @@ export function sphParams(c: SphereShape): number[] {
  * one, whose R the view repeats around the polar angle as rings (plans/one-dimensional.md). The
  * latter is the same map with no inner radius (sphGrid's r_min 0, as it has no Problem.sphere).
  */
-export const curvedView = (c: SphereShape): boolean => spherical(c) || (c.problem.geometry === 'cylindrical' && c.ndim === 1);
+export const curvedView = (c: SphereShape, axis = 2): boolean => (spherical(c) && !(c.ndim === 3 && axis === 0)) || (c.problem.geometry === 'cylindrical' && c.ndim === 1);
+/**
+ * A 3D spherical run's slice (plans/spherical-3d.md) is a surface of its grid, the map's axes the
+ * grid's in it: across z (phi fixed) the meridional half-plane, drawn as a 2D run's; across y
+ * (theta fixed, the equator's plane at its middle) the half-disk of (r, phi), phi from -pi/2 at
+ * the bottom to pi/2 at the top, so the half-disk's angle from its top is pi/2 - phi (flipped);
+ * across x a shell of (theta, phi), drawn flat.
+ */
+const flipped = (c: SphereShape, axis: number): boolean => spherical(c) && c.ndim === 3 && axis === 1;
 
 /**
  * Camera mir.w (render/camera.wgsl): 0, or r_min / r_max of a spherical run, negative if r is
  * logarithmic. A 1D axisymmetric run, whose map has no inner radius, takes a value too small to
  * matter that is not 0 (0 says the view is not curved).
  */
-export function sphViewParam(c: SphereShape): number {
+export function sphViewParam(c: SphereShape, axis = 2): number {
   if (curvedView(c) && !spherical(c)) return 1e-30;
-  if (!spherical(c)) return 0;
+  if (!curvedView(c, axis)) return 0;
   const g = sphGrid(c);
-  return (g.dlog > 0 ? -1 : 1) * (g.rMin / g.rMax);
+  // (2 more where the half-disk is flipped: render/slice.wgsl sph_code.)
+  return (g.dlog > 0 ? -1 : 1) * (g.rMin / g.rMax + (flipped(c, axis) ? 2 : 0));
 }
 
 /** The cell fractions (along r, along theta) under a point of the view's square, or null off the grid. */
-export function sphFromView(c: SphereShape, a: number, b: number): [number, number] | null {
+export function sphFromView(c: SphereShape, a: number, b: number, axis = 2): [number, number] | null {
+  const f = sphFromViewHalf(c, a, b);
+  return f && flipped(c, axis) ? [f[0], 1 - 1e-9 - f[1]] : f;
+}
+function sphFromViewHalf(c: SphereShape, a: number, b: number): [number, number] | null {
   const g = sphGrid(c);
   const R = 2 * a;
   const z = 2 * b - 1;
@@ -125,8 +138,9 @@ export function sphFromView(c: SphereShape, a: number, b: number): [number, numb
  * inverse. Short of the grid (a point mass at the origin) r follows the box's fractions
  * linearly, as src/domain.ts boxFrac has them.
  */
-export function sphToView(c: SphereShape, fx: number, fy: number): [number, number] {
+export function sphToView(c: SphereShape, fx: number, fy0: number, axis = 2): [number, number] {
   const g = sphGrid(c);
+  const fy = flipped(c, axis) ? 1 - fy0 : fy0;
   const r = g.dlog > 0 && fx >= 0 ? g.rMin * Math.exp(fx * g.dlog * g.n) : g.rMin + fx * (g.rMax - g.rMin);
   const th = fy * Math.PI;
   const rho = Math.max(0, r) / g.rMax;
@@ -137,7 +151,11 @@ export function sphToView(c: SphereShape, fx: number, fy: number): [number, numb
  * sphFromView for a point that may lie off the grid: moved onto it (R no less than 0, r from
  * r_min to just short of r_max, along the ray from the origin) rather than refused.
  */
-export function sphFromViewClamped(c: SphereShape, a: number, b: number): [number, number] {
+export function sphFromViewClamped(c: SphereShape, a: number, b: number, axis = 2): [number, number] {
+  const f = sphFromViewClampedHalf(c, a, b);
+  return flipped(c, axis) ? [f[0], 1 - 1e-9 - f[1]] : f;
+}
+function sphFromViewClampedHalf(c: SphereShape, a: number, b: number): [number, number] {
   const g = sphGrid(c);
   const f = g.rMin / g.rMax;
   let R = Math.max(0, 2 * a);

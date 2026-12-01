@@ -7,7 +7,8 @@
 // reach W_0 h_0 once its heat has turned into motion. No gravity: the jet is far above escape
 // speed, and Newtonian gravity with relativistic gas is not consistent.
 // Positions come as (R, z) and velocities go out as (v_R, v_z, v_phi), as for every part of a
-// spherical run (setup/spec.ts DomainSpec.geometry). A run with species named jet, star or medium
+// spherical run (setup/spec.ts DomainSpec.geometry). In a 3D spherical run (plans/spherical-3d.md)
+// they are Cartesian (x, y, z), and the jet goes along +x, on the grid's equator, its poles cut out. A run with species named jet, star or medium
 // gets each where it starts (passive tracers, which mix in the cocoon).
 import type { FlowDef } from '../flow';
 
@@ -64,6 +65,18 @@ const breakout: FlowDef<Breakout & Record<string, number | boolean>> = {
       const inside = r < q.rStar ? q.rhoStar * Math.pow(Math.max(r, 1e-12) / q.rStar, -q.slope) * Math.pow(1 - r / q.rStar, q.edge) : 0;
       return Math.max(inside, q.rhoOut);
     };
+    // 3D: the jet along +x, its velocity along r as in 2D (the grid holds only x > 0: one jet).
+    if (ctx.ndim === 3)
+      return (x, y, z) => {
+        const r = Math.hypot(x, y, z);
+        const th = Math.atan2(Math.hypot(y, z), x);
+        if (th < th0 && r <= q.rJet) {
+          const k = v0 / Math.max(r, 1e-30);
+          return { rho: q.rhoJet, vx: k * x, vy: k * y, vz: k * z, p: pJet, s: 1, fixed: true, X: X('jet') };
+        }
+        const rho = star(r);
+        return { rho, vx: 0, vy: 0, vz: 0, p: q.pStar * rho, s: 0, X: X(r < q.rStar ? 'star' : 'medium') };
+      };
     return (R, z) => {
       const r = Math.hypot(R, z);
       // angle from the +z axis

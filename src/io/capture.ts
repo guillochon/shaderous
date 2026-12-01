@@ -165,6 +165,8 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
 /** A spherical run's axes as the file has them: (r, theta, phi) (Snapshot.x1rat). */
 function sphericalAxes(cfg: SimConfig): Pick<Snapshot, 'geometry' | 'lo' | 'hi' | 'x1rat'> {
   const g = sphGrid(cfg);
+  // (3D, plans/spherical-3d.md: theta from the cut, phi from -pi/2 to pi/2.)
+  if (cfg.ndim === 3) return { geometry: 'spherical', lo: [g.rMin, g.thetaCut, -Math.PI / 2], hi: [g.rMax, Math.PI - g.thetaCut, Math.PI / 2], x1rat: g.dlog > 0 ? Math.exp(g.dlog) : 1 };
   return { geometry: 'spherical', lo: [g.rMin, 0, 0], hi: [g.rMax, Math.PI, 2 * Math.PI], x1rat: g.dlog > 0 ? Math.exp(g.dlog) : 1 };
 }
 

@@ -1170,7 +1170,7 @@ export class Renderer {
         ...(v.light ? BG_LIGHT : BG_DARK), v.box ? 1 : 0,
         // The axes shown with their mirror images (mirrorShown); a spherical run's r_min / r_max,
         // negative if r is logarithmic (the slice draws the (R, z) half-plane, src/spherical.ts).
-        ...mir.map((m) => (m ? 1 : 0)), sphViewParam(sim.cfg),
+        ...mir.map((m) => (m ? 1 : 0)), sphViewParam(sim.cfg, v.sliceAxis),
         v.exact ? 1 : 0, (2 * tan) / Math.max(1, this.canvas.height), win ? win[0] : 0, win ? win[1] : 0,
         // The tool's ball, the contour levels drawn on its surface.
         ...(this.ball && v.contours ? [...this.ball.pos.map((c) => c - 0.5), this.ball.radius] : [0, 0, 0, 0]),

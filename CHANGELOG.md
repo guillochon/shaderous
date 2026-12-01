@@ -35,7 +35,13 @@ What changed in each release of Shaderous. A release's section here is the body 
   spherical coordinates); and the W = 7 jet as a round jet in axisymmetric (R, z) coordinates
   (special relativity now runs in (R, z) too, on the uniform grid and on blocks); and the jet
   breaking out of a star with a radiating cocoon and three passive species marking the jet's, the
-  star's and the medium's gas (`sr-jet-breakout-cooling`).
+  star's and the medium's gas (`sr-jet-breakout-cooling`); and both in 3D spherical
+  coordinates on three levels of blocks (`sr-jet-breakout-3d`, `sr-jet-breakout-cooling-3d`).
+- **Spherical runs in 3D**, (r, theta, phi) (`domain.geometry: "spherical"`, `ndim: 3`;
+  plans/spherical-3d.md), on the uniform grid and the adaptive mesh: the half of space x > 0 with
+  cones about the poles left out (`domain.thetaCut`, default 10 degrees), so that a jet along x
+  runs on the equator and never crosses an axis. Hydrodynamics, special relativity, species and
+  cooling; the slice view draws the meridional or the equatorial half-disk.
 
 - **A reference state** (Solver: Reference state; `physics.reference`, link key `ref`): the gas
   is stored as its difference from a state at rest in hydrostatic balance, built from the

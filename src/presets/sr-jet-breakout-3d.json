@@ -1,0 +1,38 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-jet-breakout-3d",
+  "name": "Jet breaking out of a star in 3D",
+  "group": "Special relativity",
+  "family": "sr-jet-breakout",
+  "familyName": "Jet breaking out of a star",
+  "variant": "3D spherical, adaptive mesh, one jet",
+  "blurb": "The jet breaking out of a star in 3D spherical coordinates (r, theta, phi) on an adaptive mesh of three levels: the hot jet at W = 5, held in a cone of 10 degrees about the x axis at the star's center, bores through the star (radius 1, density falling as r^-2 and to nothing at the surface), inflates a cocoon and breaks out of the surface. The jet runs along the grid's equator, where its cells are best shaped; the grid holds the half of space x > 0 (the plane x = 0 a plane of symmetry, so one jet is computed and its mirror image is the other) and leaves out cones of 10 degrees about the poles (the z axis), whose surfaces are walls. The slice shows the plane phi = 0, through the jet; across theta, the equatorial plane.",
+  "domain": {
+    "ndim": 3,
+    "n": 256,
+    "amr": 3,
+    "box": 4,
+    "supports2d": false,
+    "geometry": "spherical",
+    "rMin": 0.02,
+    "logR": true,
+    "thetaCut": 10,
+    "bc": { "lo": [2, 2, 2], "hi": [1, 2, 2] }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": { "gamma": 1.3333333333333333 },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "special",
+    "floors": { "rho": 1e-12, "p": 1e-14 },
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    { "kind": "flow", "name": "jet-breakout" }
+  ],
+  "run": { "tEnd": 3.5, "checkpointDt": 0.05 },
+  "view": { "field": 0, "log": true, "mode": "slice", "axis": 2 }
+}

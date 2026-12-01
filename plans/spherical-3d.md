@@ -117,6 +117,28 @@ grid's 0.30781 on all 4096 finest rays; the off-center ball on two levels to $`t
 mass and energy to $`2\times10^{-9}`$ and $`3\times10^{-8}`$ with one timestep, $`2\times10^{-9}`$
 and $`4\times10^{-8}`$ with blocks in bins up to 2, across two re-meshes.
 
+## 3.3 As built: stages 3 and 4
+
+- **Special relativity** needed nothing of its own beyond the rate's $`\phi`$ axis (stage 1):
+  its sources and predictor take the same geometry. `sph3d-sr-blast` (the `sr-sph-blast` setup at
+  64 cells per axis): the shell at 0.25891 on every ray, and in the 2D run.
+- **The view**: a slice of a 3D spherical run is a surface of its grid. Across $`\phi`$ the
+  meridional half-disk, as in 2D; across $`\theta`$ the half-disk of $`(r, \phi)`$, $`\phi`$
+  upward from $`-\pi/2`$ (the shader's map flipped: `sphViewParam` adds 2 to its value, which
+  `render/slice.wgsl sph_code` reads); across $`r`$ a shell, flat. The page's pointer, probes and
+  markers take the slice axis (`curvedView`, `sphFromView`, `sphToView`). The volume and
+  projection views draw the grid's cube as it is.
+- **Output**: `.athdf` snapshots give $`\theta`$ from the cut and $`\phi`$ from $`-\pi/2`$.
+- **Setups**: the option rules let a spherical run be 3D (and the app's grid resolution no
+  longer forces it to 2D); the `jet-breakout` flow in 3D sends its jet along $`+x`$, radially.
+- **Presets** `sr-jet-breakout-3d` (256 cells finest, 3 levels, logarithmic in $`r`$, cuts of
+  10°) and `sr-jet-breakout-cooling-3d`. The first reaches $`t = 0.1`$ in 4.7 s and $`t = 1.6`$
+  in 76 s on an RTX 3080, its mass 1.427 (half the 2D run's 2.898, less the cones), with no
+  floored cell; by then its cocoon has filled the default 2.5 GB of blocks (1919 leaves) and the
+  mesh refines no further. `sph3d-jet-breakout` (128 finest, 2 levels, to $`t = 2`$): the jet out
+  of the star along $`+x`$ (1.39; 2D 1.29), and with cooling the species to $`4\times10^{-8}`$,
+  the medium's mass to $`3\times10^{-8}`$, the star's gas at 0.62 of its uncooled heat (2D 0.65).
+
 ## 4. Not covered
 
 The polar axis itself (a jet along it, gas through it), self-gravity, magnetic fields and
