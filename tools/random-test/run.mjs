@@ -50,6 +50,8 @@ const out = path.resolve(opt('out', 'random-test-out'));
 const shotEvery = args.includes('--shot-all') ? 1 : Number(opt('shot-every', 8));
 const gpuMemory = opt('gpu-memory', '4');
 const coverageOnly = opt('coverage', undefined);
+// Features every document starts with (generate.ts generate's focus), comma-separated ids.
+const focus = opt('focus', undefined)?.split(',').filter(Boolean);
 const seeds = opt('docs', undefined)?.split(',').map((_, i) => i) ?? opt('seeds', undefined)?.split(',').map(Number) ?? Array.from({ length: coverageOnly ? Number(coverageOnly) : runs }, (_, i) => seed0 + i);
 
 lowerPriority();
@@ -61,7 +63,7 @@ const vite = await createServer({ configFile: path.join(REPO, 'vite.config.ts'),
 const gen = await vite.ssrLoadModule('/tools/random-test/generate.ts');
 const docFiles = opt('docs', undefined)?.split(',');
 const make = (seed, i) => {
-  if (!docFiles) return gen.generate(seed, { ...(mode ? { mode } : {}), ...(dim ? { ndim: dim } : {}) });
+  if (!docFiles) return gen.generate(seed, { ...(mode ? { mode } : {}), ...(dim ? { ndim: dim } : {}), ...(focus ? { focus } : {}) });
   const doc = JSON.parse(fs.readFileSync(docFiles[i], 'utf8'));
   return { seed: path.basename(docFiles[i]), mode: 'document', doc, tried: [], features: gen.featuresOf(doc), closed: gen.closedBox(doc) };
 };

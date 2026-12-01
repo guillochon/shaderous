@@ -21,6 +21,9 @@ import { ANEOS_MATERIALS } from '../eos/aneos';
 import { speciesMaterials, speciesNuclides } from '../species/mixture';
 import type { DiskPart, OrbitPart, Part, SetupSpec } from './spec';
 import { unitSystem } from './units';
+import { configFor } from '../sim';
+import { domainLo } from '../domain';
+import { sphSetup } from '../spherical';
 
 export interface CheckEnv {
   /** GPU memory the document's grid needs and what the page may take, in bytes (SetupHost.memory) */
@@ -575,12 +578,39 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
   if (mem && mem.need > mem.budget) out.push({ level: 'error', path: 'domain.n', text: `The grid needs ${gb(mem.need)} of GPU memory and ${gb(mem.budget)} is available: lower the resolution or add refinement` });
 
   try {
-    compileSetup(spec);
+    const { problem } = compileSetup(spec);
+    // Special relativity: no gas at or above the speed of light, which the simulators refuse only
+    // once they build the state (random test seeds 30102 to 30167: velocities drawn for a
+    // Newtonian run, up to 97 c). The state sampled at the cells of a coarse grid.
+    if (spec.physics?.relativity === 'special') {
+      const v = fastestOf(problem, (spec.domain?.ndim ?? 3) as 1 | 2 | 3);
+      if (v && v.speed >= 1) out.push({ level: 'error', path: 'physics.relativity', text: `Special relativity: the gas at (${v.at.map((x) => +x.toPrecision(3)).join(', ')}) moves at ${+v.speed.toPrecision(4)}, not below the speed of light (1 in code units)` });
+    }
   } catch (e) {
     const text = message(e);
     if (!out.some((o) => o.text.includes(text))) out.push({ level: 'error', text: `This setup cannot be built: ${text}` });
   }
   return out;
+}
+
+/** The fastest gas of a setup's initial state at the cells of a coarse grid (16 a side), and where it is (code position). */
+function fastestOf(problem: ReturnType<typeof compileSetup>['problem'], ndim: 1 | 2 | 3): { speed: number; at: number[] } | null {
+  const n = 16;
+  const cfg = configFor(problem, n, { ndim });
+  const at = sphSetup(cfg, problem.init(n, makeEos(cfg.eos, cfg.eosParams), ndim, cfg.params));
+  const lo = domainLo(cfg);
+  const dx = cfg.problem.box / n;
+  const c = (i: number, a: number) => lo[a] + (i + 0.5) * dx;
+  let best: { speed: number; at: number[] } | null = null;
+  for (let k = 0; k < (ndim === 3 ? n : 1); k++)
+    for (let j = 0; j < (ndim === 1 ? 1 : n); j++)
+      for (let i = 0; i < n; i++) {
+        const x = [c(i, 0), ndim === 1 ? 0 : c(j, 1), ndim === 3 ? c(k, 2) : 0];
+        const w = at(x[0], x[1], x[2]);
+        const speed = Math.hypot(w.vx, w.vy, w.vz);
+        if (!best || speed > best.speed) best = { speed, at: x };
+      }
+  return best;
 }
 
 /**

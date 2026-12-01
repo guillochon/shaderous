@@ -37,6 +37,13 @@ npm run random-test -- --coverage 3000 --seed 1000      # no browser: what the s
 - `--shot-all` saves a screenshot of every run's end state (`run-<seed>.png`); `--shot-every K`
   every K-th (default 8). Look at a few: the numbers do not catch a picture that is wrong.
 - `--seeds 5001,5017` reruns given seeds; `--mode compose|preset` forces one way.
+- `--focus domain.ndim=3,domain.geometry=spherical,physics.relativity=special` aims a batch:
+  those features (ids as `--coverage` lists them) go into every document first, in order, then
+  the random ones; one the check turns away is left out of that document. Later random features
+  can still move a document away from them (about half of a 3D spherical focus stays 3D
+  spherical): `node tools/random-test/peek.mjs SEED COUNT FOCUS [MODE]` tallies what a batch's
+  documents are (dimensions, geometry, relativity, blocks) without running them. Rerun a focused
+  batch's seeds with the same `--focus`: the seeds make other documents without it.
 - `--dim 1` (or 2, 3) makes every setup that many dimensions: presets that do not take it are
   not drawn, and features that would change it are dropped. Seeds give other documents with
   it than without.
@@ -107,6 +114,14 @@ random field cut by a periodic face (div B of order one); a unit given without i
 (NaN everywhere); the field rebuilt for every block of the adaptive mesh (0.3 s a block: loads
 held for minutes, and the init workers given a watchdog); the readout loop's uncaught readback
 of a run being replaced; and a curved preset made Cartesian on its 512-cell grid (9.3 GB).
+A 200-run batch aimed at 3D spherical runs and special relativity (30 November 2026, seeds
+30000 to 30069 with `--focus domain.ndim=3,domain.geometry=spherical --mode compose`, 30100 to
+30169 adding `physics.relativity=special`, 30200 to 30259 with `physics.relativity=special`
+alone) flagged 27, all fixed: 26 setups the check passed with gas at or above the speed of light
+under special relativity (velocities drawn for a Newtonian run, up to 97 c), which the
+simulators refused only when they built the state (the check now samples the initial state);
+and the jet-breakout flow's nozzle, a source the closed-box test did not count. The generator
+also learned that a spherical run may be 3D.
 Open issues it found are on GitHub (label them `random-test`). When a new failure is real,
 fix it, add a validation test that would have caught it (`src/validation/*.ts`, listed in
 `tests/gpu/validation.spec.ts`), and rerun the seeds that found it.

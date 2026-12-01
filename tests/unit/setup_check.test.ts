@@ -67,6 +67,18 @@ describe('checkSetup', () => {
     expect(has(texts({ ...doc, domain: { ...doc.domain, units: flow as never } }, 'error'), /too far from 1/)).toBe(false);
   });
 
+  it('finds gas at or above the speed of light under special relativity (random test seeds 30102 to 30231)', () => {
+    const sr = { eos: 'ideal', gravity: 'off', G: 0, relativity: 'special' } as const;
+    // Gas moving at 1.2 c along x, in Cartesian 2D and in 3D spherical coordinates (where the setup's Cartesian velocity is turned to (v_r, v_theta, v_phi)).
+    const fast = setup({ domain: { ndim: 2, n: 64, amr: 0, box: 1 }, physics: sr }, [{ kind: 'region', id: 'r', shape: { type: 'sphere', radius: 0.2 }, v: [1.2, 0, 0] } as Part]);
+    expect(has(texts(fast, 'error'), /moves at 1\.2, not below the speed of light/)).toBe(true);
+    const sph = setup({ domain: { ndim: 3, n: 32, amr: 0, box: 1, geometry: 'spherical', rMin: 0.05, thetaCut: 10, bc: { lo: [2, 2, 2], hi: [1, 2, 2] } }, physics: sr }, [{ kind: 'region', id: 'r', shape: { type: 'sphere', radius: 0.3 }, v: [1.2, 0, 0] } as Part]);
+    expect(has(texts(sph, 'error'), /not below the speed of light/)).toBe(true);
+    // At 0.9 c it is fine.
+    const ok = setup({ domain: { ndim: 2, n: 64, amr: 0, box: 1 }, physics: sr }, [{ kind: 'region', id: 'r', shape: { type: 'sphere', radius: 0.2 }, v: [0.9, 0, 0] } as Part]);
+    expect(has(texts(ok, 'error'), /speed of light/)).toBe(false);
+  });
+
   it('finds an obstacle in a shearing box (random test seed 20151)', () => {
     const band: Part = { kind: 'obstacle', id: 'o', shape: { type: 'half', normal: [0, 1, 0], at: -0.333 } };
     const doc = (shear: boolean) => setup({ domain: { ndim: 2, n: 128, amr: 0, box: 1 }, physics: { eos: 'ideal', ...(shear ? { shear: { omega: 1, q: 1.5 } } : {}) } }, [band]);

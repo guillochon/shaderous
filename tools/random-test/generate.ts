@@ -289,7 +289,9 @@ function openFaces(doc: SetupSpec) {
 
 /** The faces of an (R, z) or (r, theta) run: the axis (and the poles) reflecting, the rest open or reflecting. */
 function curvedFaces(doc: SetupSpec, g: Rng) {
-  if (doc.domain?.geometry === 'spherical') setFaces(doc, [2, 2, 0], [g.pick([1, 2]), 2, 0]);
+  // (A 3D spherical run's phi faces are walls too: plans/spherical-3d.md.)
+  if (doc.domain?.geometry === 'spherical' && doc.domain.ndim === 3) setFaces(doc, [2, 2, 2], [g.pick([1, 2]), 2, 2]);
+  else if (doc.domain?.geometry === 'spherical') setFaces(doc, [2, 2, 0], [g.pick([1, 2]), 2, 0]);
   else setFaces(doc, [2, g.pick([1, 2]), 0], [g.pick([1, 2]), g.pick([1, 2]), 0]);
 }
 
@@ -310,11 +312,17 @@ function setGeometry(doc: SetupSpec, geometry: 'cartesian' | 'cylindrical' | 'sp
     return;
   }
   d.geometry = geometry;
-  // (A curved run is 2D, or 1D in r or R.)
-  if (d.ndim !== 2 && d.ndim !== 1) {
+  // (An axisymmetric run is 2D, or 1D in R; a spherical one may be 3D too: plans/spherical-3d.md,
+  // half the time where the document was.)
+  const three = geometry === 'spherical' && (d.ndim ?? 3) === 3 && g.rnd() < 0.5;
+  if (d.ndim !== 2 && d.ndim !== 1 && !three) {
     d.ndim = 2;
     setGrid(doc, g, d.amr);
   }
+  if (three) {
+    d.ndim = 3;
+    d.thetaCut = g.pick([5, 10, 20]);
+  } else delete d.thetaCut;
   // A spherical run has both poles in the grid; an axisymmetric one is mirrored across z = 0 only
   // (code y: R already starts at the axis).
   if (geometry === 'spherical' || d.mirror?.includes('x')) delete d.mirror;
@@ -331,10 +339,16 @@ function setNdim(doc: SetupSpec, ndim: 1 | 2 | 3, ctx: Ctx): boolean {
   const d = (doc.domain ??= {});
   if (ndim === 2 && !d.supports2d) return false;
   if (ndim === 1 && !d.supports1d) return false;
-  if (ndim === 3 && curved(doc)) setGeometry(doc, 'cartesian', ctx.g);
+  if (ndim === 3 && d.geometry === 'cylindrical') setGeometry(doc, 'cartesian', ctx.g);
   if (ndimOf(doc) === ndim) return true;
   d.ndim = ndim;
   setGrid(doc, ctx.g, d.amr);
+  // (A spherical run's faces and polar cut follow its dimensions.)
+  if (d.geometry === 'spherical') {
+    if (ndim === 3) d.thetaCut ??= ctx.g.pick([5, 10, 20]);
+    else delete d.thetaCut;
+    curvedFaces(doc, ctx.g);
+  }
   return true;
 }
 
@@ -1199,7 +1213,8 @@ function presetFits(id: string, ndim: 1 | 2 | 3): boolean {
   const d = presetSpec(id)?.domain ?? {};
   if (ndim === 1) return !!d.supports1d;
   if (ndim === 2) return !!d.supports2d || ['cylindrical', 'spherical'].includes(d.geometry ?? 'cartesian');
-  return !['cylindrical', 'spherical'].includes(d.geometry ?? 'cartesian');
+  // (A spherical preset may be 3D: plans/spherical-3d.md.)
+  return d.geometry !== 'cylindrical';
 }
 
 function baseDoc(seed: number, g: Rng): SetupSpec {
@@ -1243,11 +1258,17 @@ export function closedBox(doc: SetupSpec): boolean {
   const shut = new Set(BOUNDARIES.filter((b) => b.periodic || b.wall).map((b) => b.code));
   if (!facesOf(doc).every((b) => shut.has(b))) return false;
   if ((doc.physics?.fluff?.va ?? 0) > 0) return false;
-  return !(doc.parts ?? []).some((p) => (p.kind === 'mass' && (p.sink ?? 1) > 0) || (p.kind === 'star' && !!p.core) || p.kind === 'inflow' || p.kind === 'tunnel' || (p.kind === 'disk' && !!p.damp));
+  // (A flow whose cells are held drives gas from them: the jet's nozzle, seed 30030.)
+  return !(doc.parts ?? []).some((p) => (p.kind === 'mass' && (p.sink ?? 1) > 0) || (p.kind === 'star' && !!p.core) || p.kind === 'inflow' || p.kind === 'tunnel' || (p.kind === 'disk' && !!p.damp) || (p.kind === 'flow' && p.name === 'jet-breakout'));
 }
 
 /** A random setup document: a deterministic function of the seed (and of the build's option table). */
-export function generate(seed: number, opts: { mode?: 'compose' | 'preset'; features?: number; ndim?: 1 | 2 | 3 } = {}): Generated {
+/**
+ * `focus`: features applied first, in order, in every document (the runner's --focus): a batch
+ * aimed at some part of the code, such as 3D spherical runs with special relativity. One the
+ * check turns away is left out of that document, as any feature is.
+ */
+export function generate(seed: number, opts: { mode?: 'compose' | 'preset'; features?: number; ndim?: 1 | 2 | 3; focus?: readonly string[] } = {}): Generated {
   const g = rng(seed);
   const mode = opts.mode ?? (seed % 2 ? 'compose' : 'preset');
   const all = features();
@@ -1282,6 +1303,14 @@ export function generate(seed: number, opts: { mode?: 'compose' | 'preset'; feat
   }
   const ctx: Ctx = { g, preset, ndim: opts.ndim };
   const tried: Generated['tried'] = [];
+  for (const id of opts.focus ?? []) {
+    const f = all.find((x) => x.id === id);
+    if (!f) throw new Error(`focus: no feature ${id}`);
+    const next = tryFeature(doc, f, ctx);
+    const ok = !('why' in next);
+    tried.push({ id: f.id, ok });
+    if (ok) doc = next.doc;
+  }
   for (let i = 0; i < count; i++) {
     const f = g.pick(all);
     const next = tryFeature(doc, f, ctx);
