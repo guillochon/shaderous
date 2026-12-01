@@ -56,6 +56,7 @@ STAGES = os.environ.get("QSE_STAGES", "1") != "0"
 # 0.14, the rest alike (2026-11-30).
 CARBON = os.environ.get("QSE_CARBON", "0") == "1"
 SI_TABLE = os.environ.get("QSE_SI", "1") != "0"   # 0: no constant-temperature silicon table
+SI_DELTA = os.environ.get("QSE_SI_DELTA", "0") == "1"   # 1: the silicon path's change added to the cell's composition (path_step)
 STAGE3 = os.environ.get("QSE_STAGE3", "0") == "1"   # 1: the self-heated silicon stage (experimental: 2 of 3 worst step-test starts improve, it overshoots Ni56; off by default)
 C_OFF = float(ST["c_off"])  # carbon below this: stage 2
 O_OFF = 0.02               # oxygen below this: stage 3 (the silicon path starts at C + O < 0.02)
@@ -162,6 +163,13 @@ def path_step(lr, T, X, dt):
     dk = np.broadcast_to(np.asarray(dt, dtype=np.float64), (len(X),))[k]   # dt: one, or per row
     j, g = locate(lt, np.log(np.exp(l_star) + dk))             # where it is dt later
     Xk = Xp[k, j] + g[:, None] * (Xp[k, j + 1] - Xp[k, j])
+    if SI_DELTA:
+        # the path's change over dt added to the cell's own composition (as stage 2 does), not
+        # the path's composition in place of the cell's: that replacement is a jump of fixed size
+        # whatever dt, and at small steps it and the surrogate's pull back off the path cancelled
+        # the progress (a C/O start at 4.7e7 g/cc stalled at X(Ni56) 0.41 with steps of 3e-6 s,
+        # the reference reaching 0.55; stepscore's dense C/O starts, 2026-12-01)
+        Xk = X[k] + Xk - (Xp[k, i] + f[:, None] * (Xp[k, i + 1] - Xp[k, i]))
     # The path is burned C/O: a cell whose helium differs from the path's where it sits is not on
     # it (helium-rich fuel passes C + O < CO_ON, and the table put pure helium at 2.6e6 g/cc on a
     # C/O path: L1 1.7 at 3 ms against the surrogate's 0.02-0.16, 2026-11-30)
