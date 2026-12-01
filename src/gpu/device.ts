@@ -1,7 +1,7 @@
 // Device setup, limit checks, and small texture / pipeline helpers.
 import { usedBindings } from './reach';
 import { countCompile } from './progress';
-import { usesSystemMemory } from './memory';
+import { outOfMemory, usesSystemMemory } from './memory';
 
 export interface Gpu {
   adapter: GPUAdapter;
@@ -90,7 +90,13 @@ export async function initGpu(): Promise<Gpu> {
   // A lost device fails every readback after it ("Context lost"): say once what happened instead.
   device.lost.then((info) => {
     if (info.reason === 'destroyed') return; // the page let it go itself
-    const message = `${DEVICE_LOST_HELP}\n\nThe browser says: ${info.message || '(nothing)'}`;
+    let message = `${DEVICE_LOST_HELP}\n\nThe browser says: ${info.message || '(nothing)'}`;
+    // Lost for want of memory: learned as a crash at what the run held (gpu/memory.ts).
+    if (/out ?of ?memory|insufficient memory/i.test(info.message ?? '')) {
+      const o = outOfMemory();
+      const gb = (b: number) => `${+(b / 1024 ** 3).toFixed(2)} GB`;
+      if (o) message += `\n\nThe GPU ran out of memory with the run holding about ${gb(o.held)}${o.dropped ? `, within the ${gb(o.dropped)} you set in Performance` : ''}. The GPU memory budget is now ${gb(o.budget)}${o.dropped ? ' (your setting is dropped)' : ''}: reload the page to run within it.`;
+    }
     console.error(message);
     globalThis.dispatchEvent?.(new CustomEvent('shaderous-gpu-error', { detail: message }));
   });

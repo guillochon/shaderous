@@ -7090,7 +7090,7 @@ function showMemory() {
   const crash = lastCrash() ? ` The page crashed last time, holding about ${gb(lastCrash())} GB.` : '';
   $('gpumem-note').textContent = user === null
     ? `Automatic: ${gb(auto.bytes)} GB (${auto.reason}).${crash}`
-    : `Set by you; automatic would be ${gb(auto.bytes)} GB (${auto.reason}).${crash}`;
+    : `Set by you; automatic would be ${gb(auto.bytes)} GB (${auto.reason}).${crash}${user > auto.full && auto.reason.startsWith('GPU sharing') ? ' This GPU’s memory is the system’s: a run that fills more than the system lets the GPU hold loses the GPU, and the budget then falls back.' : ''}`;
 }
 
 /** The GPU time per step of each pipeline, slowest first. */

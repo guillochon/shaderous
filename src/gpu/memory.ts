@@ -147,9 +147,31 @@ export function lastCrash(): number {
   return crashedAt;
 }
 
+/** The run's allocation, as last noted: what it holds while it runs. */
+let held = 0;
+
 /** About to allocate this many bytes: leave a note in case the page dies doing it. */
 export function noteAllocation(bytes: number) {
-  set(TRY_KEY, String(Math.round(bytes)));
+  held = Math.round(bytes);
+  set(TRY_KEY, String(held));
+}
+
+/**
+ * The device was lost for want of memory while the run held its allocation (gpu/device.ts):
+ * learned as a crash at that size, though the page lived. An allocation that survived its first
+ * seconds can still run out later: Metal (Apple's GPUs, whose memory is the system's) refused a
+ * command buffer once a 3D mesh had filled an 8 GB budget the user set. The automatic budget drops
+ * to half of what was held, and a budget the user set is dropped, so that the reload fits. Returns
+ * the budget now in force, or null if nothing was held.
+ */
+export function outOfMemory(): { held: number; budget: number; dropped: number | null } | null {
+  if (!held) return null;
+  const old = Number(get(CEILING_KEY)) || Infinity;
+  set(CEILING_KEY, String(Math.max(FLOOR, Math.floor(Math.min(old, held) * BACKOFF))));
+  const dropped = userBudget();
+  set(USER_KEY, null);
+  set(TRY_KEY, null);
+  return { held, budget: autoBudget().bytes, dropped };
 }
 
 /** The last noted allocation has run long enough to count as safe. */
