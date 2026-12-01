@@ -1952,11 +1952,12 @@ in 2D the field is amplified with $`\nabla\cdot\mathbf{B}`$ at zero. Not yet com
 
 ## 20. Nuclear burning network
 
-`src/burn/network.ts`, `hydro/burn_net_core.wgsl`; trained offline in `tools/burn/`. The
-13-isotope α-chain (aprox13, [Timmes et al. 2000][Timmes2000]) is stepped by a small neural
-network rather than an implicit integrator, wherever the gas is hotter than $`10^8`$ K and
-denser than $`10^4`$ g cm$`^{-3}`$ (the range of its training set). A hydrodynamic step longer
-than 10 ms is split into network steps.
+`src/burn/network.ts`, `hydro/burn_net_core.wgsl`, `src/burn/hybrid.ts`,
+`hydro/burn_hybrid.wgsl`; trained and tabulated offline in `tools/burn/`. The 13-isotope α-chain
+(aprox13, [Timmes et al. 2000][Timmes2000]) is stepped by a hybrid of tabulated paths of the
+reference network and a small neural network, rather than by an implicit integrator, wherever
+the gas is hotter than $`10^8`$ K and denser than $`10^4`$ g cm$`^{-3}`$ (the range of the
+training set). A hydrodynamic step longer than 10 ms is split into network steps.
 
 - **Reference network.** `burner.py` integrates aprox13 (the network module is generated with
   pynucastro, [Smith Clark et al. 2023][Smith2023], from REACLIB rates with pynucastro's
@@ -1972,17 +1973,64 @@ than 10 ms is split into network steps.
 - **Network.** Inputs: $`\log\rho`$, $`\log T`$, $`\log\Delta t`$, the mass fractions, and the
   logarithm of every screened rate term of the reference (61 in all). The rate terms are inputs
   because they rise with temperature far more steeply than a network this size could resolve
-  from $`\log T`$ alone. Four SiLU hidden layers, then two stages of 27 outputs. Each stage moves
+  from $`\log T`$ alone. Ten residual hidden layers of 128 SiLU units (each after the first is
+  added to its input, $`h \leftarrow h + \mathrm{SiLU}(Wh + b)`$), trained from scratch on all
+  of the training data (`tools/burn/unity/designs.sbatch`, run r2), then two stages of 27
+  outputs. Each stage moves
   mass as $`\Delta X = (1 - e^{-k\Delta t})(M g - X s)`$: every species loses a share
   $`s_i`$ of itself, and what is lost, $`M = \sum_i X_i s_i`$, is shared out by a softmax $`g`$.
   So mass is conserved exactly and no fraction goes negative, whatever the weights. The energy
   released is the change in nuclear binding energy, never predicted. Weights are stored in half
   precision.
+- **Hybrid step.** The network alone burned silicon far too fast, and how far it got depended
+  strongly on the step (Doron Kushnir: C/O at $`10^7`$ g cm$`^{-3}`$ from $`3.5\times10^9`$ K
+  reached $`X(^{56}\mathrm{Ni}) = 0.05`$ at 0.1 s with steps of 10 μs and 0.8 with 30 μs, the
+  reference 0.65). Each network step is therefore a blend of tabulated paths of the reference
+  network and the network (`hydro/burn_hybrid.wgsl`; the float64 prototype is
+  `tools/burn/qse_proto.py`, the tables `qsestages.npz` and `qsetable.npz`, written for the GPU
+  by `export_hybrid.py`). Following the stages of [Townsley et al. 2016][Townsley2016], three
+  tables are tried in turn, each taking a weight $`w`$ of the step and passing $`1 - w`$ on,
+  and the network takes what is left:
+  1. *Frozen*: carbon- and helium-free gas below $`10^9`$ K, or below $`1.5\times10^9`$ K up
+     to $`10^9`$ g cm$`^{-3}`$, which the reference changes by less than $`10^{-6}`$ in a
+     second, does not change.
+  2. *Oxygen burning* (carbon below 0.01, oxygen above 0.02, helium below 0.1): self-heated
+     paths at constant density, started on a grid of density, temperature and C/O, recorded at
+     levels of $`X_{\rm O}`$, which is the clock. A cell is put on the paths that pass through
+     its temperature at its oxygen, for the two start C/O whose silicon group (Si to Ca) there
+     brackets its own, at the two densities around its own: eight paths, their times to each
+     later level blended in log. The step adds the blend's change of composition between where
+     the cell is and where the paths are $`\Delta t`$ later. Past the stage's end within the
+     step the same paths go on into silicon burning (tabulated to 10 ms); only where those are
+     missing does the time left start the hybrid again from the stage's end. The table takes
+     only steps that burn at least half the oxygen left (weight 1 from 70%): shorter steps are
+     the network's, which does them better.
+  3. *Silicon burning* (carbon and oxygen below 0.03, helium within 0.05 of the path's): one
+     path per density and temperature at constant temperature, the iron group's progress toward
+     its equilibrium value the clock, bilinear in $`\log\rho`$ and $`T`$. The temperature is the
+     mean of those before and after the step (predictor-corrector). The step adds the path's
+     change over $`\Delta t`$ to the cell's composition and pulls the cell toward the path's
+     composition at its progress by $`1 - e^{-\Delta t/\tau}`$, $`\tau = 10^{-4}`$ s, so that
+     steps compose across sizes: across steps of $`3\times10^{-6}`$ to $`10^{-3}`$ s, the
+     spread of $`X(^{56}\mathrm{Ni})`$ at 10 ms is 0.02 for C/O fuel and 0.03 for Si/S ash
+     (90th percentiles), and Kushnir's cases agree with the reference at every step size.
+  Every gate's weight falls to 0 over a band inside the region it opens (a smoothstep), so the
+  step is continuous where a gate flips. A carbon-burning stage and a self-heated silicon stage
+  are in the prototype, off: the network did better on carbon. The tables take 37 MB on the
+  GPU (11 MB to download): compositions of the oxygen paths as 16-bit fractions, rounded to keep
+  each row's sum, and their times as durations between levels, which single precision resolves
+  at steps of $`10^{-6}`$ s on paths that run for $`10^3`$ s. Validation `burn-hybrid`: against
+  the prototype with the same network, single steps of $`10^{-7}`$ to $`10^{-2}`$ s agree to
+  $`1.3\times10^{-4}`$ (L1, worst of 384) and rollouts to 1 ms at every step size to
+  $`3\times10^{-4}`$ (90th percentile of each kind). `physics.burn.tables` off runs the network
+  alone.
 - **DAgger.** `dagger.py` collects the states that the network itself visits when applied step
   after step, labels them with the reference network, and retrains on them
   ([Ross, Gordon & Bagnell 2011][Ross2011]). After the equation of state changed, every stored
-  trajectory was burned again and the rounds continued; round 35b is the trained model.
-- **Weight edits.** Further rounds stopped helping, so the trained weights were edited directly
+  trajectory was burned again and the rounds continued; round 35b was the network shipped
+  before the hybrid.
+- **Weight edits** (the network shipped before the hybrid, 4 x 130; the 10 x 128 network has
+  none). Further rounds stopped helping, so the trained weights were edited directly
   (`tools/burn/weightprog/`). The worst failure was a runaway in silicon-sulfur ash near
   $`4\times10^9`$ K: about 10 times too fast a burn, whose heat carried the gas to $`^{56}`$Ni.
   Each stage's burn rate is one output ($`\log_{10}k = 5 + 5z`$), so a fix can act on the rate
@@ -2019,13 +2067,18 @@ than 10 ms is split into network steps.
   matter over longer times (carbon simmering before a Chandrasekhar-mass explosion, the
   cooling of a merger remnant), and electron captures, not thermal neutrinos, matter in
   nuclear statistical equilibrium above about $`10^9`$ g cm$`^{-3}`$.
-- **Evaluation cost.** One network step is 61 × 130 + 3 × 130 × 130 + 130 × 54, about
-  66,000 multiply-adds per burning cell, some 2 TFLOP if every cell of a $`256^3`$ grid burns.
-  `hydro/burn_net_core.wgsl` evaluates the whole network in one invocation per cell. The
-  activations are function-scope arrays indexed at run time, which the compilers place in local
-  memory, and every weight is read from a storage buffer for every cell. Across cells this work
-  is a batched matrix product: burning cells × 130 by 130 × 130 per layer, with weights shared
-  by every cell. That is the shape a tiled GEMM in workgroup memory handles, and the shape
+- **Evaluation cost.** One network step is 61 × 128 + 9 × 128 × 128 + 128 × 54, about
+  162,000 multiply-adds per burning cell, some 5 TFLOP if every cell of a $`256^3`$ grid burns.
+  The burn pass evaluates it a workgroup of cells at a time (`hydro/burn_net_batch.wgsl`): the
+  cells' activations in workgroup memory, one thread per neuron, each weight read once per
+  workgroup (`physics.burn.batched`; off, `hydro/burn_net.wgsl` evaluates the whole network in
+  one invocation per cell, its activations function-scope arrays in local memory). A cell the
+  hybrid's tables take whole skips the network, and a workgroup none of whose cells needs it
+  skips the evaluation: on the C/O detonation preset at $`1024^2`$ (an NVIDIA Ampere desktop
+  GPU), 600 steps take 6.5-7.2 s with the tables and 13.1-13.4 s with the network alone. Across
+  cells the
+  network is a batched matrix product: burning cells × 128 by 128 × 128 per layer, with weights
+  shared by every cell. That is the shape a tiled GEMM in workgroup memory handles, and the shape
   tensor cores take. The weights are already half precision. Tensor cores need half-precision
   activations as well, whose effect on the logged rate inputs has not been measured. WGSL
   reaches tensor cores only through subgroup matrices, which were still a proposal in 2026 and
@@ -4767,6 +4820,7 @@ round the x and y faces differently).
 [Thornber2008]: https://doi.org/10.1016/j.jcp.2008.01.036
 [Timmes2000]: https://doi.org/10.1086/313407
 [TimmesSwesty2000]: https://doi.org/10.1086/313304
+[Townsley2016]: https://doi.org/10.3847/0067-0049/225/1/3
 [Hamada1961]: https://doi.org/10.1086/147195
 [Toro1994]: https://doi.org/10.1007/BF01414629
 [Toro2009]: https://doi.org/10.1007/b79761

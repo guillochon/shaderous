@@ -1,7 +1,9 @@
 """Write a trained burner (a 'flow2f' Burner, or 'flow2fr', its residual form) into the simulator: src/burn/aprox13_net.ts holds
 its weights and everything its inputs are computed from (the REACLIB fits of every rate term,
 the screening pairs, the nuclear energies), and src/burn/aprox13_net_cases.json holds steps
-computed here, which the TypeScript mirror (src/burn/network.ts) is tested against.
+computed here, which the TypeScript mirror (src/burn/network.ts) is tested against. It then runs
+export_hybrid.py: the hybrid step's tables (src/burn/hybrid_tables.bin, hybrid_meta.ts) and the
+prototype's steps with this network (src/burn/hybrid_cases.json, validation burn-hybrid).
 
     tools/burn/.venv/Scripts/python tools/burn/export_net.py [model.pt]   (default model_dagger_30.pt)
     tools/burn/.venv/Scripts/python tools/burn/export_net.py --reactions
@@ -161,6 +163,12 @@ def main():
              for a, b, c, x, g, d in zip(lr, lT, ld, Xs, feats, D)]
     CASES.write_text(json.dumps(cases))
     print(f"wrote {OUT} ({len(b64) // 1024} KB of weights) and {len(cases)} cases to {CASES}")
+
+    # The hybrid step's tables and its reference steps with this network (export_hybrid.py), so
+    # that one export brings the simulator and its validation up to date.
+    import export_hybrid
+    export_hybrid.write_tables()
+    export_hybrid.write_cases(model)
 
 
 if __name__ == "__main__":

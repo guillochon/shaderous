@@ -13,15 +13,19 @@
 //                forward and reverse, screened as the reference screens it: REACLIB fits,
 //                pynucastro's screen5), which rise far more steeply with T than the network
 //                could resolve from log T alone.
-//   network      hidden layers of SiLU units (NET_DATA.layers; the shipped one: 4 x 130, 128 trained,
-//                two gated rate units added by tools/burn/weightprog/twounit.py), 54 outputs: two
-//                stages of 27. A residual network (NET_DATA.residual, 'flow2fr') adds each hidden
-//                layer after the first to its input, h <- h + SiLU(W h + b).
+//   network      hidden layers of SiLU units (NET_DATA.layers; the shipped one: 10 x 128,
+//                residual), 54 outputs: two stages of 27. A residual network (NET_DATA.residual,
+//                'flow2fr') adds each hidden layer after the first to its input,
+//                h <- h + SiLU(W h + b).
 //   each stage   D = (1 - exp(-k dt)) (M g - X s): every species loses a share s_i = sigmoid(u_i)
 //                of itself, and what is lost, M = sum X_i s_i, goes to the species by a
 //                softmax g. k = 10^(5 + 5 z_0) per second. Mass is conserved exactly and no
 //                species goes below zero, whatever the weights. The second stage starts from
 //                what the first left.
+//
+// The simulator takes the network's steps inside the hybrid step (burn/hybrid.ts,
+// hydro/burn_hybrid.wgsl): tabulated paths of the reference network for oxygen and silicon
+// burning, blended with the network everywhere else (NetworkBurnSpec.tables).
 //
 // The energy released is the change in nuclear binding, Q . D, never predicted: energy and
 // composition always agree. It goes into the gas's internal energy at fixed density, and the
@@ -33,6 +37,7 @@ import { speciesConst } from '../species/species';
 import { COMPOSITIONS, meanMolecularWeight, type Composition } from '../units/composition';
 import { kelvinPerCodeT, unitOf, type UnitSystem } from '../units/units';
 import { halfToFloat } from '../io/arrays';
+import { hybridBuffer, hybridSlot } from './hybrid';
 
 /** The species of the network, in its order: a problem that burns with it carries exactly these. */
 export const NET_SPECIES: readonly string[] = NET_DATA.names;
@@ -68,6 +73,14 @@ export interface NetworkBurnSpec {
    * (validation burn-network-speed), and a workgroup with no cell burning skips the network.
    */
   batched?: boolean;
+  /**
+   * The hybrid step (burn/hybrid.ts; default on): tabulated paths of the reference network for
+   * oxygen burning (self-heated) and silicon burning (constant temperature), blended smoothly
+   * with the network, which takes what they do not describe. It burns at the same pace whatever
+   * the step, where the network alone burned silicon far too fast at long steps. Off: the
+   * network alone, as before 2026-12.
+   */
+  tables?: boolean;
 }
 
 /** The species a run that watches for burning (NetworkBurnSpec.switchAt) carries: the network's first three. */
@@ -757,10 +770,12 @@ export class NetBurnPass {
     checkNetSpecies(species);
     // Writes O1, O2, the species and, where the species set the equation of state, their moments.
     const heat = burnHeatSlot(d, t.comp ? 4 : 3);
+    const tables = spec.tables !== false;
     const slots = {
       eos: t.slots.eos, comp: t.slots.comp, species_n: speciesConst(t.groups), burn_net: netSlot(), burn_heat: heat.slot,
-      burn_grid: t.leaves ? BURN_GRID_ATLAS : BURN_GRID_UNIFORM,
+      burn_grid: t.leaves ? BURN_GRID_ATLAS : BURN_GRID_UNIFORM, burn_hybrid: hybridSlot(tables),
     };
+    const hbuf = tables ? await hybridBuffer(d) : null;
     // Batched: tiles of 8 x (cells / 8) texels, the most cells (32, 16 or 8) whose activations fit.
     const fit = netBatchCells(NET_SHAPE, 'f32', d.limits.maxComputeWorkgroupStorageSize - 16);
     const cells = spec.batched === false ? 0 : fit >= 32 ? 32 : fit >= 16 ? 16 : 8;
@@ -792,13 +807,14 @@ export class NetBurnPass {
         };
         if (t.comp) r[26] = v(t.comp);
         if (heat.bound) r[11] = v(t.heat);
+        if (hbuf) r[13] = hbuf;
         // The limiter reads each cell's size from it (burn_cell_dx), on or off: the code is there either way.
         if (t.blockTable) r[30] = t.blockTable;
         if (t.leaves) r[31] = t.leaves;
         return bindGroupUsed(d, pipe, r, 'burn network');
       }),
     );
-    return new NetBurnPass(d, pipe, groupsBy, t.dims, [uniform, wbuf, wtbuf], cells / 8);
+    return new NetBurnPass(d, pipe, groupsBy, t.dims, hbuf ? [uniform, wbuf, wtbuf, hbuf] : [uniform, wbuf, wtbuf], cells / 8);
   }
 
   /**

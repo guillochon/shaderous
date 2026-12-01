@@ -16,9 +16,10 @@ interface Case {
 const cases = CASES as Case[];
 
 describe('aprox13 network', () => {
-  it('has the weights of 61 -> 4 x 130 -> 54', () => {
-    const H = 130; // 128 trained units and two gated rate units (tools/burn/weightprog/twounit.py)
-    expect(netWeights().length).toBe(61 * H + H + 3 * (H * H + H) + H * 54 + 54);
+  it('has the weights of 61 -> 10 x 128 -> 54, residual', () => {
+    const H = 128;
+    expect(netWeights().length).toBe(61 * H + H + 9 * (H * H + H) + H * 54 + 54);
+    expect(NET_SHAPE.residual).toBe(true);
     expect(NET_SPECIES.length).toBe(13);
   });
 
@@ -74,7 +75,8 @@ describe('aprox13 network', () => {
   });
 
   it('generates the batched network for the workgroup memory it has', () => {
-    expect(netBatchCells(NET_SHAPE, 'f32', 32768)).toBe(28);
+    expect(netBatchCells(NET_SHAPE, 'f32', 32768)).toBe(32);
+    expect(netBatchCells(NET_SHAPE, 'f32', 16384)).toBe(16);
     expect(netBatchCells(NET_SHAPE, 'f16', 32768)).toBe(32);
     const s = netBatchSlot(NET_SHAPE, 'f16', 32);
     expect(s).toContain('array<f16>');

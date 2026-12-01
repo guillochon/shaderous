@@ -11,6 +11,11 @@
 // NB_CELLS threads are its cells; all NB_THREADS of them evaluate the network. Every thread
 // reaches every barrier: network step k runs for the workgroup while any of its cells still
 // burns, and a workgroup none of whose cells burns skips the network altogether.
+//
+// Each network step is the hybrid's (<burn_hybrid>, as in burn_net.wgsl): the tables first, cell
+// by cell; then the network for the cells whose step it has a share of (none needing it: no
+// evaluation); then, where the oxygen stage ended within the step with time left, a second
+// evaluation from the stage's end, for the workgroup only if one of its cells needs it.
 #include <net_enable>
 #include "hydro/common.wgsl"
 #include <eos>
@@ -18,6 +23,7 @@
 #include "hydro/burn_net_core.wgsl"
 #include <burn_net_batch>
 #include <burn_grid>
+#include <burn_hybrid>
 
 struct NetBurn {
   a: vec4<f32>,   // g/cm^3, kelvin, seconds per code unit; code specific energy per erg/g
@@ -39,13 +45,25 @@ struct NetBurn {
 
 const NB_TILE_Y: u32 = NB_CELLS / 8u;
 
-// Whether any of the workgroup's cells takes the current network step.
+// Whether any of the workgroup's cells takes the current network step; whether any needs the
+// network from its state; and from the oxygen stage's end (the hybrid's hand-off).
+var<workgroup> nb_alive: u32;
 var<workgroup> nb_any: u32;
+var<workgroup> nb_anyb: u32;
 
 fn grouped(rho: f32, X: array<f32, 13>) -> array<vec4<f32>, NG> {
   var u: array<vec4<f32>, NG>;
   for (var i = 0u; i < 13u; i++) { u[i / 4u][i % 4u] = rho * X[i]; }
   return u;
+}
+
+// The hybrid's temperature after a change of composition (burn_net.wgsl's hyb_temp).
+var<private> hb_rho: f32;
+var<private> hb_e: f32;
+fn hyb_temp(dq: f32, X1: array<f32, 13>) -> f32 {
+  if (COMP) { comp_use(comp_moments(grouped(1.0, X1))); }
+  let T = eos_temperature(hb_rho, hb_e + hb_rho * dq * NB.a.w) * NB.a.y;
+  return select(1e7, clamp(T, 1e7, 3e10), T > 0.0);
 }
 
 @compute @workgroup_size(NB_THREADS)
@@ -88,10 +106,16 @@ fn main(@builtin(local_invocation_index) t: u32, @builtin(workgroup_id) wg: vec3
   var burned = false;
   // NB.c.z, the most steps, is uniform; each cell takes its own `steps` of them.
   for (var k = 0u; k < NB.c.z; k++) {
-    if (k == 0u && t == 0u) { nb_any = 0u; }
+    if (k == 0u && t == 0u) {
+      nb_alive = 0u;
+      nb_any = 0u;
+      nb_anyb = 0u;
+    }
     workgroupBarrier();
     var Xc: array<f32, 13>;
     var f: array<f32, NET_IN>;
+    var a: HybPart;
+    var b: HybPart;
     alive = alive && k < steps;
     if (alive) {
       for (var i = 0u; i < 13u; i++) { Xc[i] = max(X[i] + dX[i], 0.0); }
@@ -99,18 +123,50 @@ fn main(@builtin(local_invocation_index) t: u32, @builtin(workgroup_id) wg: vec3
       let T = eos_temperature(rho, e) * NB.a.y;
       alive = T >= NB.b.x;
       if (alive) {
-        f = net_features(log_rho, log(min(T, NB.b.w)) / LN10, log_h, Xc);
-        nb_any = 1u;
+        nb_alive = 1u;
+        hb_rho = rho;
+        hb_e = e;
+        a = hyb_tables(log_rho, T, Xc, h);
+        if (a.wb > 0.0) {
+          b = hyb_handoff(log_rho, a, Xc);
+          if (b.wnet > 0.0) { nb_anyb = 1u; }
+        }
+        if (COMP && HYB_ON) { comp_use(comp_moments(grouped(1.0, Xc))); }
+        if (a.wnet > 0.0) {
+          f = net_features(log_rho, log(min(T, NB.b.w)) / LN10, log_h, Xc);
+          nb_any = 1u;
+        }
       }
     }
     if (mine) { for (var i = 0u; i < NET_IN; i++) { nb_put(t, i, f[i]); } }
     // (also the barrier before the layers read the inputs)
-    if (workgroupUniformLoad(&nb_any) == 0u) { break; }
-    nb_layers(t);
+    if (workgroupUniformLoad(&nb_alive) == 0u) { break; }
+    var nA: array<f32, 13>;
+    if (workgroupUniformLoad(&nb_any) != 0u) {
+      nb_layers(t);
+      if (alive && a.wnet > 0.0) {
+        var z: array<f32, NET_OUT>;
+        for (var j = 0u; j < NET_OUT; j++) { z[j] = nb_get(t, j); }
+        nA = net_flow(z, Xc, log_h);
+      }
+    }
+    // The network again from the oxygen stage's end, for the cells that need it.
+    var nB: array<f32, 13>;
+    if (workgroupUniformLoad(&nb_anyb) != 0u) {
+      var fb: array<f32, NET_IN>;
+      let use_b = alive && a.wb > 0.0 && b.wnet > 0.0;
+      if (use_b) { fb = net_features(log_rho, log(min(b.TB, NB.b.w)) / LN10, log(b.hB) / LN10, b.XB); }
+      if (mine) { for (var i = 0u; i < NET_IN; i++) { nb_put(t, i, fb[i]); } }
+      workgroupBarrier();
+      nb_layers(t);
+      if (use_b) {
+        var z: array<f32, NET_OUT>;
+        for (var j = 0u; j < NET_OUT; j++) { z[j] = nb_get(t, j); }
+        nB = net_flow(z, b.XB, log(b.hB) / LN10);
+      }
+    }
     if (alive) {
-      var z: array<f32, NET_OUT>;
-      for (var j = 0u; j < NET_OUT; j++) { z[j] = nb_get(t, j); }
-      var D = net_flow(z, Xc, log_h);
+      var D = hyb_combine(Xc, a, nA, b, nB);
       var de = 0.0;
       for (var i = 0u; i < 13u; i++) { de += NET_Q[i] * D[i]; }
       var dei = rho * de * 1e18 * NB.a.w;
@@ -131,9 +187,13 @@ fn main(@builtin(local_invocation_index) t: u32, @builtin(workgroup_id) wg: vec3
         burned = true;
       }
     }
-    // The next step's inputs overwrite what the outputs were read from; and nb_any is reset.
+    // The next step's inputs overwrite what the outputs were read from; and the flags are reset.
     workgroupBarrier();
-    if (t == 0u) { nb_any = 0u; }
+    if (t == 0u) {
+      nb_alive = 0u;
+      nb_any = 0u;
+      nb_anyb = 0u;
+    }
   }
   if (!ok) { return; }
   var heat = 0.0;

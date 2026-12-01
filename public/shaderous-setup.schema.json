@@ -1219,6 +1219,9 @@
         },
         "batched": {
          "type": "boolean"
+        },
+        "tables": {
+         "type": "boolean"
         }
        },
        "additionalProperties": false

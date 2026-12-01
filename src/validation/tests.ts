@@ -1,8 +1,10 @@
 // Validation suite (plan section 7). Runs in the page against the real GPU; driven by
 // validate.html interactively and by Playwright in tests/gpu.
 import { assemble } from '../gpu/shaders';
-import { netBatchCells, netBatchSlot, type NetPrecision, netEnergyRate, netFeatures, netSlot, netStep, netWatchSlot, netWeights, netWeightsTransposed, netWeightsTransposedF16, NET_SHAPE, NET_SPECIES, type NetShape } from '../burn/network';
+import { netBatchCells, netBatchSlot, type NetPrecision, netEnergyRate, netFeatures, netSlot, netStep, netWatchSlot, netWeights, netWeightsTransposed, netWeightsTransposedF16, netUnits, NET_SHAPE, NET_SPECIES, type NetShape } from '../burn/network';
 import NET_CASES from '../burn/aprox13_net_cases.json';
+import HYBRID_CASES from '../burn/hybrid_cases.json';
+import { hybridBuffer, hybridSlot } from '../burn/hybrid';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, type Gpu } from '../gpu/device';
 import { sheet as shearingSheet } from './shear';
 import { configFor, MAX_MASSES, PARAM_BYTES, Sim, type BrushOp, type Diagnostics, type RiemannKind, type SimConfig, type Simulation } from '../sim';
@@ -10,7 +12,7 @@ import { AmrSim, type LeafCells } from '../amr/amr_sim';
 import { prepareEosTable } from '../eos/tables';
 import { WD_UNITS } from '../problems/white_dwarf';
 import { defaultEosParams, EOS_MODULES, eosConstants1, eosConstants2, makeEos, physicalEosParams, type EosKind, type EosParams } from '../eos/eos';
-import { hydrogenParticles, mixMoments, problemCoefficients } from '../species/mixture';
+import { hydrogenParticles, mixMoments, problemCoefficients, problemCompSlot } from '../species/mixture';
 import { COMPOSITIONS, composition } from '../units/composition';
 import { gravityUnits } from '../units/units';
 import { bubbleDensity, shockBubble } from '../presets/names';
@@ -2512,6 +2514,122 @@ export const TESTS: TestDef[] = [
         }
       }
       metrics.timestamps = d.features.has('timestamp-query') ? 1 : 0;
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'burn-hybrid',
+    name: 'Hybrid burning step on the GPU (tabulated paths and the network)',
+    criterion: 'The hybrid step (hydro/burn_hybrid.wgsl: the frozen check, the oxygen paths, the silicon path table, their blend bands and the network) against the float64 prototype (tools/burn/qse_proto.py hybrid_roll, the same network), with the run’s equation of state for the temperature (Helmholtz without the Coulomb terms, as the prototype’s): single steps of 1e-7 to 1e-2 s from held-out states within L1 0.002 of the prototype’s (99th percentile); rollouts to 1 ms of C/O fuel, Si/S ash, hot C/O and NSE mixtures with steps of 3e-6 to 1e-3 s within L1 0.01 (90th percentile of each kind, at every step); and X(Ni56) at 1 ms as steady across the steps as the prototype’s (spread across steps within 0.01 of its, 90th percentile of each kind). Single precision against float64 (2026-12-01): single steps 1.3e-4 at most, rollouts 2.6e-4 (90th percentile)',
+    async run(gpu) {
+      const d = gpu.device;
+      const C = HYBRID_CASES as {
+        steps: { rho: number; T: number; dt: number; X: number[]; kind: number; X1: number[]; T1: number; w: number[] }[];
+        starts: { rho: number; T: number; X: number[]; kind: string }[];
+        rolls: { dt: number; steps: number; X: number[][]; T: number[] }[];
+      };
+      // states: the single steps, then each start at each rollout's step
+      const rows: { rho: number; T: number; dt: number; steps: number; X: number[] }[] = [
+        ...C.steps.map((s) => ({ rho: s.rho, T: s.T, dt: s.dt, steps: 1, X: s.X })),
+        ...C.rolls.flatMap((r) => C.starts.map((s) => ({ rho: s.rho, T: s.T, dt: r.dt, steps: r.steps, X: s.X }))),
+      ];
+      const inData = new Float32Array(rows.length * 20);
+      rows.forEach((r, k) => inData.set([r.rho, r.T, r.dt, r.steps, ...r.X], k * 20));
+      // Without the ions' Coulomb terms: the prototype's temperature (train.heat, tools/eos/helm.py)
+      // has none, and with them the run's is a few percent hotter above about 5e8 g/cm^3, where
+      // the balance of nuclear statistical equilibrium follows the temperature closely.
+      const ep = { ...defaultEosParams(), ...physicalEosParams(WD_UNITS, COMPOSITIONS.carbonOxygen), helmCoulomb: 0 };
+      await prepareEosTable(d, 'helmholtz', ep);
+      const units = netUnits(WD_UNITS, COMPOSITIONS.carbonOxygen);
+      const pb = new Float32Array(PARAM_BYTES / 4);
+      pb.set(eosConstants1('helmholtz', ep), 8);
+      pb.set(eosConstants2('helmholtz', ep), 64);
+      const comp = problemCompSlot({ species: NET_SPECIES, composition: COMPOSITIONS.carbonOxygen }, 5 / 3, 4);
+      const code = assemble('burn/hybrid_test.wgsl', { eos: EOS_MODULES.helmholtz, comp, burn_net: netSlot(), burn_hybrid: hybridSlot() });
+      const pipe = await computePipeline(d, code, 'hybrid burning test');
+      const buf = (size: number, usage: number) => d.createBuffer({ size, usage });
+      const params = buf(PARAM_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      d.queue.writeBuffer(params, 0, pb);
+      const hu = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      d.queue.writeBuffer(hu, 0, new Float32Array([units.rho, units.T, 1 / units.specificEnergy, 0]));
+      const inBuf = buf(inData.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+      d.queue.writeBuffer(inBuf, 0, inData);
+      const bytes = rows.length * 16 * 4;
+      const outBuf = buf(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+      const readBuf = buf(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
+      const w = netWeights();
+      const wBuf = buf(w.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+      d.queue.writeBuffer(wBuf, 0, w as Float32Array<ArrayBuffer>);
+      const tBuf = await hybridBuffer(d);
+      const enc = d.createCommandEncoder();
+      const p = enc.beginComputePass();
+      p.setPipeline(pipe);
+      p.setBindGroup(0, bindGroup(d, pipe, { 0: params, 1: inBuf, 2: outBuf, 3: hu, 10: wBuf, 13: tBuf }));
+      p.dispatchWorkgroups(Math.ceil(rows.length / 64));
+      p.end();
+      enc.copyBufferToBuffer(outBuf, 0, readBuf, 0, bytes);
+      const t0 = performance.now();
+      d.queue.submit([enc.finish()]);
+      await readBuf.mapAsync(GPUMapMode.READ);
+      const seconds = (performance.now() - t0) / 1000;
+      const out = new Float32Array(readBuf.getMappedRange().slice(0));
+      readBuf.unmap();
+      [params, hu, inBuf, outBuf, readBuf, wBuf, tBuf].forEach((b) => b.destroy());
+      const l1 = (a: ArrayLike<number>, b: readonly number[]) => b.reduce((s, x, i) => s + Math.abs(a[i] - x), 0);
+      const q = (v: number[], f: number) => {
+        const s = [...v].sort((a, b) => a - b);
+        return s.length ? s[Math.min(s.length - 1, Math.floor(f * s.length))] : 0;
+      };
+      const metrics: Record<string, number> = { seconds };
+      // single steps
+      const se = C.steps.map((s, k) => l1(out.subarray(k * 16, k * 16 + 13), s.X1));
+      metrics.step_l1_p50 = q(se, 0.5);
+      metrics.step_l1_p99 = q(se, 0.99);
+      metrics.step_l1_max = Math.max(...se);
+      metrics.step_table_share = C.steps.filter((_s, k) => out[k * 16 + 14] < 1).length / C.steps.length;
+      // the temperature after the step: the run's equation of state against the prototype's (train.heat)
+      const te = C.steps.map((s, k) => Math.abs(out[k * 16 + 13] / s.T1 - 1));
+      metrics.step_T_rel_p50 = q(te, 0.5);
+      metrics.step_T_rel_max = Math.max(...te);
+      se.forEach((e, k) => {
+        const s = C.steps[k];
+        if (e > 0.002) console.log(`burn-hybrid step ${k} (kind ${s.kind}, rho ${s.rho.toExponential(2)}, T ${s.T.toExponential(2)}, dt ${s.dt.toExponential(1)}): L1 ${e.toFixed(4)}, network weight ${out[k * 16 + 14].toFixed(3)}`);
+      });
+      // steps whose oxygen stage ended within them with time left (the hand-off)
+      // the prototype's weights of the tables (frozen, oxygen, silicon) on the single steps
+      metrics.step_oxygen = C.steps.filter((s) => s.w[1] > 0).length;
+      metrics.step_silicon = C.steps.filter((s) => s.w[2] > 0).length;
+      metrics.step_frozen = C.steps.filter((s) => s.w[0] > 0).length;
+      metrics.step_handoffs = C.steps.filter((_s, k) => out[k * 16 + 15] > 0).length;
+      let pass = metrics.step_l1_p99 < 0.002;
+      // rollouts
+      const kinds = [...new Set(C.starts.map((s) => s.kind))];
+      const ni = C.rolls.map(() => [] as number[]);
+      const niRef = C.rolls.map((r) => r.X.map((x) => x[12]));
+      C.rolls.forEach((r, j) => {
+        const errs: Record<string, number[]> = {};
+        C.starts.forEach((s, i) => {
+          const k = C.steps.length + j * C.starts.length + i;
+          const e = l1(out.subarray(k * 16, k * 16 + 13), r.X[i]);
+          (errs[s.kind] ??= []).push(e);
+          ni[j].push(out[k * 16 + 12]);
+          if (e > 0.01) console.log(`burn-hybrid rollout ${s.kind} ${i} (rho ${s.rho.toExponential(2)}, T ${s.T.toExponential(2)}), step ${r.dt.toExponential(0)}: L1 ${e.toFixed(4)}, X(Ni56) ${out[k * 16 + 12].toFixed(3)} against ${r.X[i][12].toFixed(3)}, T ${out[k * 16 + 13].toExponential(4)} against ${r.T[i].toExponential(4)}`);
+        });
+        for (const kind of kinds) {
+          metrics[`${kind}_dt${r.dt.toExponential(0)}_l1_p50`] = q(errs[kind], 0.5);
+          metrics[`${kind}_dt${r.dt.toExponential(0)}_l1_p90`] = q(errs[kind], 0.9);
+          pass &&= q(errs[kind], 0.9) < 0.01;
+        }
+      });
+      for (const kind of kinds) {
+        const idx = C.starts.map((s, i) => (s.kind === kind ? i : -1)).filter((i) => i >= 0);
+        const spread = (v: number[][]) => idx.map((i) => Math.max(...v.map((a) => a[i])) - Math.min(...v.map((a) => a[i])));
+        const g = q(spread(ni), 0.9);
+        const r = q(spread(niRef), 0.9);
+        metrics[`${kind}_ni56_spread_p90`] = g;
+        metrics[`${kind}_ni56_spread_p90_prototype`] = r;
+        pass &&= g < r + 0.01;
+      }
       return { pass, metrics };
     },
   },

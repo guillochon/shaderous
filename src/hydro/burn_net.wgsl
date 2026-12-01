@@ -20,6 +20,11 @@
 // no species goes below zero. It fades as the grid is refined. The cell size comes from the
 // <burn_grid> slot: the grid's, or on the block atlas the cell's block's.
 //
+// Each network step is the hybrid's (<burn_hybrid>: hydro/burn_hybrid.wgsl, or with the tables off
+// hydro/burn_hybrid_off.wgsl, the network alone): tabulated paths of the reference network blended
+// with the network, which takes the step from the cell's state (and, where the oxygen stage ends
+// within it, from that stage's end for the time left).
+//
 // HO gets every texel's heating rate over the step, the energy released per unit volume and
 // time (0 where nothing burned), for the view's nuclear heating and the diagnostics' total.
 // Float64 mirror of one network step: netStep() in src/burn/network.ts.
@@ -28,6 +33,7 @@
 #include <species_n>
 #include "hydro/burn_net_core.wgsl"
 #include <burn_grid>
+#include <burn_hybrid>
 
 struct NetBurn {
   a: vec4<f32>,   // g/cm^3, kelvin, seconds per code unit; code specific energy per erg/g
@@ -53,6 +59,17 @@ fn grouped(rho: f32, X: array<f32, 13>) -> array<vec4<f32>, NG> {
   var u: array<vec4<f32>, NG>;
   for (var i = 0u; i < 13u; i++) { u[i / 4u][i % 4u] = rho * X[i]; }
   return u;
+}
+
+// The hybrid's temperature after the composition goes from the network step's start (density
+// hb_rho, internal energy hb_e, code units) to X1, releasing dq erg/g; as train.heat, within 1e7
+// to 3e10 K. The composition's moments are left at X1's: the caller sets them back.
+var<private> hb_rho: f32;
+var<private> hb_e: f32;
+fn hyb_temp(dq: f32, X1: array<f32, 13>) -> f32 {
+  if (COMP) { comp_use(comp_moments(grouped(1.0, X1))); }
+  let T = eos_temperature(hb_rho, hb_e + hb_rho * dq * NB.a.w) * NB.a.y;
+  return select(1e7, clamp(T, 1e7, 3e10), T > 0.0);
 }
 
 // 8 x 4 x 2: two workgroups per block along x, as the other passes over the leaves (a slab of
@@ -95,7 +112,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (COMP) { comp_use(comp_moments(grouped(1.0, Xc))); }
       let T = eos_temperature(rho, e) * NB.a.y;
       if (!(T >= NB.b.x)) { break; }
-      var D = net_step(log_rho, log(min(T, NB.b.w)) / LN10, log_h, Xc);
+      hb_rho = rho;
+      hb_e = e;
+      let a = hyb_tables(log_rho, T, Xc, h);
+      var nA: array<f32, 13>;
+      if (a.wnet > 0.0) { nA = net_step(log_rho, log(min(T, NB.b.w)) / LN10, log_h, Xc); }
+      var b = a;
+      var nB: array<f32, 13>;
+      if (a.wb > 0.0) {
+        b = hyb_handoff(log_rho, a, Xc);
+        if (b.wnet > 0.0) { nB = net_step(log_rho, log(min(b.TB, NB.b.w)) / LN10, log(b.hB) / LN10, b.XB); }
+      }
+      if (COMP && HYB_ON) { comp_use(comp_moments(grouped(1.0, Xc))); }
+      var D = hyb_combine(Xc, a, nA, b, nB);
       var de = 0.0;
       for (var i = 0u; i < 13u; i++) { de += NET_Q[i] * D[i]; }
       // 1e18 erg/g per unit of NET_Q.
