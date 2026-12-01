@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import CASES from '../../src/burn/aprox13_net_cases.json';
-import { NET_SPECIES, netEnergy, netFeatures, netSlot, netStep, netWeights } from '../../src/burn/network';
+import { floatToHalf, NET_SHAPE, NET_SPECIES, netBatchCells, netBatchSlot, netEnergy, netFeatures, netSlot, netStep, netWeights, netWeightsTransposed } from '../../src/burn/network';
+import { halfToFloat } from '../../src/io/arrays';
 
 // Steps of the trained network computed by PyTorch (tools/burn/export_net.py), with the same
 // half-precision weights: the float64 mirror must reproduce its inputs and its steps.
@@ -51,5 +52,33 @@ describe('aprox13 network', () => {
     const s = netSlot();
     expect(s).toContain('fn net_features');
     expect(s.match(/f\[\d+\] = \(clamp/g)!.length).toBe(32);
+  });
+
+  it('rounds floats to half precision as the GPU stores them', () => {
+    for (const x of [0, 1, -2.5, 0.1, 65504, 1e-5, 6e-8, -3.14159, 1234.567]) {
+      const h = halfToFloat(floatToHalf(x));
+      expect(Math.abs(h - x)).toBeLessThanOrEqual(Math.max(Math.abs(x) * 2 ** -11, 2 ** -24));
+    }
+    expect(floatToHalf(1e6)).toBe(0x7c00);
+  });
+
+  it('transposes every layer of the weights for the batched network', () => {
+    const w = netWeights();
+    const t = netWeightsTransposed(w);
+    let o = 0;
+    for (const [nin, nout] of NET_SHAPE.layers) {
+      expect(t[o + 3 * nout + 5]).toBe(w[o + 5 * nin + 3]);
+      expect(t[o + nin * nout + 7]).toBe(w[o + nin * nout + 7]);
+      o += nin * nout + nout;
+    }
+  });
+
+  it('generates the batched network for the workgroup memory it has', () => {
+    expect(netBatchCells(NET_SHAPE, 'f32', 32768)).toBe(28);
+    expect(netBatchCells(NET_SHAPE, 'f16', 32768)).toBe(32);
+    const s = netBatchSlot(NET_SHAPE, 'f16', 32);
+    expect(s).toContain('array<f16>');
+    expect(s.match(/workgroupBarrier\(\)/g)!.length).toBe(NET_SHAPE.layers.length);
+    expect(() => netBatchSlot(NET_SHAPE, 'f32', 30)).toThrow();
   });
 });

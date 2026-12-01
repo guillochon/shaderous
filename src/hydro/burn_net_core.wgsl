@@ -100,7 +100,12 @@ fn flow_stage(z: array<f32, NET_OUT>, o: u32, X: array<f32, 13>, log_dt: f32) ->
 
 // One step of the network: the change in mass fractions over 10^log_dt seconds.
 fn net_step(log_rho: f32, log_T: f32, log_dt: f32, X: array<f32, 13>) -> array<f32, 13> {
-  let z = net_eval(net_features(log_rho, log_T, log_dt, X));
+  return net_flow(net_eval(net_features(log_rho, log_T, log_dt, X)), X, log_dt);
+}
+
+// The change in mass fractions from the network's outputs z: its two stages, the second from
+// what the first left (also the batched evaluation's last part, burn/network.ts netBatchSlot).
+fn net_flow(z: array<f32, NET_OUT>, X: array<f32, 13>, log_dt: f32) -> array<f32, 13> {
   let D1 = flow_stage(z, 0u, X, log_dt);
   var X1: array<f32, 13>;
   for (var i = 0u; i < 13u; i++) { X1[i] = max(X[i] + D1[i], 0.0); }

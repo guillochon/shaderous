@@ -27,7 +27,7 @@
 // composition always agree. It goes into the gas's internal energy at fixed density, and the
 // equation of state sets the new temperature, as the reference's self-heating does.
 import { NET_DATA, NET_WEIGHTS_F16 } from './aprox13_net';
-import { bindGroup, computePipeline, type Bindable } from '../gpu/device';
+import { bindGroupUsed, computePipeline, type Bindable } from '../gpu/device';
 import { assemble } from '../gpu/shaders';
 import { speciesConst } from '../species/species';
 import { COMPOSITIONS, meanMolecularWeight, type Composition } from '../units/composition';
@@ -62,6 +62,12 @@ export interface NetworkBurnSpec {
    * this share of the cell's internal energy (default 0.1).
    */
   switchAt?: number;
+  /**
+   * Evaluate the network a workgroup of cells at a time (hydro/burn_net_batch.wgsl; default on):
+   * the same burn, about 1.7 to 5.7 times faster per network step than one thread per cell
+   * (validation burn-network-speed), and a workgroup with no cell burning skips the network.
+   */
+  batched?: boolean;
 }
 
 /** The species a run that watches for burning (NetworkBurnSpec.switchAt) carries: the network's first three. */
@@ -127,6 +133,14 @@ export function netWeights(): Float32Array {
 const LAYERS = NET_DATA.layers as readonly (readonly [number, number])[];
 /** Each hidden layer after the first added to its input (a 'flow2fr' network). */
 export const NET_RESIDUAL: boolean = (NET_DATA as { residual?: boolean }).residual ?? false;
+
+/** A network's layers ([inputs, outputs] each) and whether it is residual. */
+export interface NetShape {
+  layers: readonly (readonly [number, number])[];
+  residual: boolean;
+}
+/** The shape of the network the simulator carries (aprox13_net.ts). */
+export const NET_SHAPE: NetShape = { layers: LAYERS, residual: NET_RESIDUAL };
 const N_IN = LAYERS[0][0];
 const N_OUT = LAYERS[LAYERS.length - 1][1];
 
@@ -407,7 +421,8 @@ const wf = (x: number): string => {
  * The <burn_net> slot of hydro/burn_net.wgsl: net_features(), the network's inputs, with every
  * rate fit and screening pair written in, and the layout of the weights.
  */
-export function netSlot(): string {
+export function netSlot(shape: NetShape = NET_SHAPE): string {
+  const LAYERS = shape.layers;
   const lines: string[] = [];
   const rates = new Map<string, string>();
   // ln of one rate's REACLIB fit, its sets summed (by logsumexp), once per distinct rate.
@@ -473,7 +488,7 @@ const NET_OUT: u32 = ${N_OUT}u;
 const NET_HIDDEN: u32 = ${LAYERS[0][1]}u;
 const NET_DEPTH: u32 = ${LAYERS.length - 1}u;
 // Each hidden layer after the first added to its input ('flow2fr').
-const NET_RESIDUAL: bool = ${NET_RESIDUAL};
+const NET_RESIDUAL: bool = ${shape.residual};
 // Where each layer's weights start (then its biases, after nin * nout).
 const NET_OFFSETS = array<u32, ${LAYERS.length}>(${offs.map((x) => `${x}u`).join(', ')});
 const NET_A = array<f32, 13>(${A});
@@ -507,6 +522,144 @@ fn net_features(log_rho: f32, log_T: f32, log_dt: f32, X: array<f32, 13>) -> arr
   let b1 = vec3<f32>(T9, T9 * t13 * t13, log(T9));
 ${lines.join('\n')}
   return f;
+}
+`;
+}
+
+// ---- The network evaluated a workgroup of cells at a time ----
+//
+// One thread per cell (net_eval) keeps each cell's activations in arrays indexed in loops, which
+// the compilers put in per-thread memory far slower than registers, and reads every weight once
+// per cell. Batched, a workgroup evaluates NET_BATCH_CELLS cells together: their activations live
+// in workgroup memory, laid out [neuron][cell] (cells four to a vec4), and thread j computes
+// neuron j of every layer for all of the cells, each weight it loads used NET_BATCH_CELLS times,
+// its accumulators in registers (the loops over cells written out). Weights are transposed for
+// it ([input][output], netWeightsTransposed), so a layer's threads read them consecutively.
+// In half precision (shader-f16) the weights and activations are stored as f16, half the memory
+// and its traffic; the sums are kept in f32.
+
+/**
+ * How the batched network stores what it reads: 'f32'; 'f16w', weights in f16 (half their
+ * memory traffic), activations in f32; 'f16', both in f16. The sums are f32 in all three.
+ */
+export type NetPrecision = 'f32' | 'f16w' | 'f16';
+
+/** Most cells a workgroup of the batched network evaluates. */
+export const NET_BATCH_CELLS = 32;
+
+/**
+ * Cells per workgroup for a shape that fit `limit` bytes of workgroup memory (two buffers of the
+ * widest layer's neurons by the cells): NET_BATCH_CELLS or fewer, a multiple of 4.
+ */
+export function netBatchCells(shape: NetShape = NET_SHAPE, precision: NetPrecision = 'f32', limit = 16384): number {
+  const rows = Math.max(...shape.layers.flat());
+  const perCell = 2 * rows * (precision === 'f16' ? 2 : 4);
+  return Math.max(4, Math.min(NET_BATCH_CELLS, Math.floor(limit / perCell / 4) * 4));
+}
+
+/** Every layer's weights transposed (rows of inputs, [i][j]) and then its biases, as netWeights' layout otherwise. */
+export function netWeightsTransposed(w: Float32Array = netWeights(), shape: NetShape = NET_SHAPE): Float32Array {
+  const out = new Float32Array(w.length);
+  let o = 0;
+  for (const [nin, nout] of shape.layers) {
+    for (let j = 0; j < nout; j++) for (let i = 0; i < nin; i++) out[o + i * nout + j] = w[o + j * nin + i];
+    for (let j = 0; j < nout; j++) out[o + nin * nout + j] = w[o + nin * nout + j];
+    o += nin * nout + nout;
+  }
+  return out;
+}
+
+/** IEEE half-precision bits of a float (round to nearest even). */
+export function floatToHalf(x: number): number {
+  const f = new Float32Array([x]);
+  const u = new Uint32Array(f.buffer)[0];
+  const sign = (u >>> 16) & 0x8000;
+  const exp = (u >>> 23) & 0xff;
+  let mant = u & 0x7fffff;
+  if (exp === 0xff) return sign | 0x7c00 | (mant ? 0x200 : 0);
+  let e = exp - 127 + 15;
+  if (e >= 0x1f) return sign | 0x7c00;
+  if (e <= 0) {
+    if (e < -10) return sign;
+    mant |= 0x800000;
+    const shift = 14 - e;
+    let h = mant >>> shift;
+    const rem = mant & ((1 << shift) - 1);
+    const half = 1 << (shift - 1);
+    if (rem > half || (rem === half && h & 1)) h++;
+    return sign | h;
+  }
+  let h = (e << 10) | (mant >>> 13);
+  const rem = mant & 0x1fff;
+  if (rem > 0x1000 || (rem === 0x1000 && h & 1)) h++;
+  return sign | h;
+}
+
+/** netWeightsTransposed as half-precision bits, for the f16 path. */
+export function netWeightsTransposedF16(w: Float32Array = netWeights(), shape: NetShape = NET_SHAPE): Uint16Array {
+  const t = netWeightsTransposed(w, shape);
+  const out = new Uint16Array(t.length + (t.length & 1)); // a whole number of words
+  for (let i = 0; i < t.length; i++) out[i] = floatToHalf(t[i]);
+  return out;
+}
+
+/**
+ * The <burn_net_batch> slot: the batched network (above) for a shape, its weights and
+ * activations stored as `precision` says (with f16 the module must `enable f16`, the
+ * <net_enable> slot). The caller puts each
+ * cell's inputs with nb_put(c, i, v), has every thread of the workgroup call nb_layers(t)
+ * after a workgroupBarrier(), and reads the outputs with nb_get(c, j). The workgroup has
+ * NB_THREADS threads; WT (binding 12) holds netWeightsTransposed(F16).
+ */
+export function netBatchSlot(shape: NetShape = NET_SHAPE, precision: NetPrecision = 'f32', cells = NET_BATCH_CELLS): string {
+  const TW = precision === 'f32' ? 'f32' : 'f16'; // weights
+  const T = precision === 'f16' ? 'f16' : 'f32'; // activations
+  const C = cells;
+  if (C % 4 !== 0 || C < 4) throw new Error(`cells per workgroup must be a positive multiple of 4, not ${C}`);
+  const V = C / 4; // vec4s per neuron row
+  const layers = shape.layers;
+  const rows = Math.max(...layers.flat());
+  const threads = Math.max(C, ...layers.map(([, nout]) => nout));
+  const lines: string[] = [];
+  let off = 0;
+  let src = 'nb_a';
+  let dst = 'nb_b';
+  layers.forEach(([nin, nout], l) => {
+    const last = l === layers.length - 1;
+    const acc = [...Array(V).keys()];
+    lines.push(`  // layer ${l}: ${nin} -> ${nout}${last ? ', linear' : shape.residual && l > 0 ? ', SiLU, added to its input' : ', SiLU'}`);
+    lines.push(`  if (t < ${nout}u) {`);
+    lines.push(`    let bias = f32(WT[${off + nin * nout}u + t]);`);
+    for (const k of acc) lines.push(`    var a${k} = vec4<f32>(bias);`);
+    lines.push(`    for (var i = 0u; i < ${nin}u; i++) {`);
+    lines.push(`      let w = f32(WT[${off}u + i * ${nout}u + t]);`);
+    lines.push(`      let r = i * ${V}u;`);
+    for (const k of acc) lines.push(`      a${k} += w * vec4<f32>(${src}[r + ${k}u]);`);
+    lines.push('    }');
+    for (const k of acc) {
+      const act = last ? `a${k}` : `silu4(a${k})`;
+      const res = !last && shape.residual && l > 0 ? ` + vec4<f32>(${src}[t * ${V}u + ${k}u])` : '';
+      lines.push(`    ${dst}[t * ${V}u + ${k}u] = vec4<${T}>(${act}${res});`);
+    }
+    lines.push('  }');
+    lines.push('  workgroupBarrier();');
+    off += nin * nout + nout;
+    [src, dst] = [dst, src];
+  });
+  return `// Generated by src/burn/network.ts (netBatchSlot): ${layers.map(([a, b]) => `${a}x${b}`).join(', ')}${shape.residual ? ', residual' : ''}, weights ${TW}, activations ${T}.
+const NB_CELLS: u32 = ${C}u;
+const NB_THREADS: u32 = ${threads}u;
+@group(0) @binding(12) var<storage, read> WT: array<${TW}>;
+var<workgroup> nb_a: array<vec4<${T}>, ${rows * V}>;
+var<workgroup> nb_b: array<vec4<${T}>, ${rows * V}>;
+fn silu4(x: vec4<f32>) -> vec4<f32> { return x / (vec4<f32>(1.0) + exp(-x)); }
+// Cell c's input i (before the barrier and nb_layers).
+fn nb_put(c: u32, i: u32, v: f32) { nb_a[i * ${V}u + c / 4u][c % 4u] = ${T}(v); }
+// Cell c's output j (after nb_layers).
+fn nb_get(c: u32, j: u32) -> f32 { return f32(${src}[j * ${V}u + c / 4u][c % 4u]); }
+// Every layer, for the workgroup's cells: all of its threads call it, t their local index.
+fn nb_layers(t: u32) {
+${lines.join('\n')}
 }
 `;
 }
@@ -596,17 +749,25 @@ export class NetBurnPass {
     private groupsBy: GPUBindGroup[][],
     private dims: [number, number, number],
     private buffers: GPUBuffer[],
+    /** batched: rows of texels a workgroup's tile covers (its cells / 8); 0: one thread per cell */
+    private tileY = 0,
   ) {}
 
   static async create(d: GPUDevice, spec: NetworkBurnSpec, species: readonly string[] | undefined, units: NetUnits, t: NetBurnTargets): Promise<NetBurnPass> {
     checkNetSpecies(species);
     // Writes O1, O2, the species and, where the species set the equation of state, their moments.
     const heat = burnHeatSlot(d, t.comp ? 4 : 3);
-    const code = assemble('hydro/burn_net.wgsl', {
+    const slots = {
       eos: t.slots.eos, comp: t.slots.comp, species_n: speciesConst(t.groups), burn_net: netSlot(), burn_heat: heat.slot,
       burn_grid: t.leaves ? BURN_GRID_ATLAS : BURN_GRID_UNIFORM,
-    });
-    const pipe = await computePipeline(d, code, 'burn network');
+    };
+    // Batched: tiles of 8 x (cells / 8) texels, the most cells (32, 16 or 8) whose activations fit.
+    const fit = netBatchCells(NET_SHAPE, 'f32', d.limits.maxComputeWorkgroupStorageSize - 16);
+    const cells = spec.batched === false ? 0 : fit >= 32 ? 32 : fit >= 16 ? 16 : 8;
+    const code = cells
+      ? assemble('hydro/burn_net_batch.wgsl', { ...slots, burn_net_batch: netBatchSlot(NET_SHAPE, 'f32', cells), net_enable: '\n' })
+      : assemble('hydro/burn_net.wgsl', slots);
+    const pipe = await computePipeline(d, code, cells ? 'burn network batched' : 'burn network');
     const uniform = d.createBuffer({ label: 'burn network', size: NET_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const buf = new ArrayBuffer(NET_UNIFORM_BYTES);
     new Float32Array(buf, 0, 8).set([
@@ -619,22 +780,25 @@ export class NetBurnPass {
     const w = netWeights();
     const wbuf = d.createBuffer({ label: 'burn network weights', size: w.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(wbuf, 0, w as Float32Array<ArrayBuffer>);
+    const wt = netWeightsTransposed(w);
+    const wtbuf = d.createBuffer({ label: 'burn network weights, transposed', size: wt.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    d.queue.writeBuffer(wtbuf, 0, wt as Float32Array<ArrayBuffer>);
     const v = (x: GPUTexture) => x.createView();
     const groupsBy = [0, 1].map((s) =>
       [0, 1].map((q) => {
         const r: Record<number, Bindable> = {
           0: t.params, 1: t.clock, 2: v(t.state[s][0]), 3: v(t.state[s][1]), 4: v(t.pb), 5: v(t.species[q]),
-          6: v(t.state[1 - s][0]), 7: v(t.state[1 - s][1]), 8: v(t.species[1 - q]), 9: uniform, 10: wbuf,
+          6: v(t.state[1 - s][0]), 7: v(t.state[1 - s][1]), 8: v(t.species[1 - q]), 9: uniform, 10: wbuf, 12: wtbuf,
         };
         if (t.comp) r[26] = v(t.comp);
         if (heat.bound) r[11] = v(t.heat);
         // The limiter reads each cell's size from it (burn_cell_dx), on or off: the code is there either way.
         if (t.blockTable) r[30] = t.blockTable;
         if (t.leaves) r[31] = t.leaves;
-        return bindGroup(d, pipe, r, 'burn network');
+        return bindGroupUsed(d, pipe, r, 'burn network');
       }),
     );
-    return new NetBurnPass(d, pipe, groupsBy, t.dims, [uniform, wbuf]);
+    return new NetBurnPass(d, pipe, groupsBy, t.dims, [uniform, wbuf, wtbuf], cells / 8);
   }
 
   /**
@@ -645,9 +809,16 @@ export class NetBurnPass {
   encode(pass: GPUComputePassEncoder, s: number, q: number, dispatch?: (pass: GPUComputePassEncoder) => void) {
     pass.setPipeline(this.pipe);
     pass.setBindGroup(0, this.groupsBy[s][q]);
-    if (dispatch) return dispatch(pass);
+    const ty = this.tileY;
+    if (dispatch) {
+      if (!ty) return dispatch(pass);
+      // The batched pass's tiles are 8 x ty x 1 where the dispatch counts 8 x 4 x 2.
+      const k = 4 / ty;
+      return dispatch({ dispatchWorkgroups: (x: number, y = 1, z = 1) => pass.dispatchWorkgroups(x, y * k, z * 2) } as GPUComputePassEncoder);
+    }
     const [x, y, z] = this.dims;
-    pass.dispatchWorkgroups(Math.ceil(x / 8), Math.ceil(y / 4), Math.ceil(z / 2));
+    if (ty) pass.dispatchWorkgroups(Math.ceil(x / 8), Math.ceil(y / ty), z);
+    else pass.dispatchWorkgroups(Math.ceil(x / 8), Math.ceil(y / 4), Math.ceil(z / 2));
   }
 
   destroy() {

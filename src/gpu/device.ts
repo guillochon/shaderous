@@ -71,7 +71,8 @@ export async function initGpu(): Promise<Gpu> {
   // Ask for the adapter's full buffer size so large readbacks (validation) work, and for
   // timestamps where there are any (the optional per-pass timing, src/gpu/timing.ts).
   const device = await adapter.requestDevice({
-    requiredFeatures: adapter.features.has('timestamp-query') ? ['timestamp-query'] : [],
+    // and half precision in shaders where the adapter has it (the network burn's f16 path, burn/network.ts).
+    requiredFeatures: (['timestamp-query', 'shader-f16'] as GPUFeatureName[]).filter((f) => adapter.features.has(f)),
     requiredLimits: {
       maxBufferSize: adapter.limits.maxBufferSize,
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,

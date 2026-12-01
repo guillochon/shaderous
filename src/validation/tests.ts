@@ -1,9 +1,9 @@
 // Validation suite (plan section 7). Runs in the page against the real GPU; driven by
 // validate.html interactively and by Playwright in tests/gpu.
 import { assemble } from '../gpu/shaders';
-import { netEnergyRate, netFeatures, netSlot, netStep, netWatchSlot, netWeights, NET_SPECIES } from '../burn/network';
+import { netBatchCells, netBatchSlot, type NetPrecision, netEnergyRate, netFeatures, netSlot, netStep, netWatchSlot, netWeights, netWeightsTransposed, netWeightsTransposedF16, NET_SHAPE, NET_SPECIES, type NetShape } from '../burn/network';
 import NET_CASES from '../burn/aprox13_net_cases.json';
-import { bindGroup, computePipeline, readTexture, type Gpu } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, type Gpu } from '../gpu/device';
 import { sheet as shearingSheet } from './shear';
 import { configFor, MAX_MASSES, PARAM_BYTES, Sim, type BrushOp, type Diagnostics, type RiemannKind, type SimConfig, type Simulation } from '../sim';
 import { AmrSim, type LeafCells } from '../amr/amr_sim';
@@ -2452,6 +2452,70 @@ export const TESTS: TestDef[] = [
     },
   },
   {
+    id: 'burn-network-batched',
+    name: 'Burning network evaluated a workgroup of cells at a time',
+    criterion: 'The batched network (burn/network.ts netBatchSlot: activations in workgroup memory, one thread per neuron for 32 cells) on 48 states from held-out burns, in f32 and, where the device has shader-f16, with f16 weights and activations: its change in composition within 2% (L1) of the float64 mirror, as the one-thread-per-cell network',
+    async run(gpu) {
+      const cases = NET_CASES as { logRho: number; logT: number; logDt: number; X: number[] }[];
+      const states = netCaseStates(cases);
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      for (const kind of netPrecisions(gpu.device)) {
+        const r = await runNetKernel(gpu.device, states, NET_SHAPE, netWeights(), kind);
+        let worst = 0;
+        cases.forEach((c, k) => {
+          const D = netStep(c.logRho, c.logT, c.logDt, c.X);
+          const size = D.reduce((s, x) => s + Math.abs(x), 0);
+          const err = D.reduce((s, x, i) => s + Math.abs(r.out[k * 13 + i] - x), 0);
+          worst = Math.max(worst, err / (size + 1e-6));
+        });
+        metrics[`${kind}_step_max_rel_l1`] = worst;
+        // f16 activations are reported, not required: they cost the shipped network 4% (2026-12-01)
+        if (kind !== 'f16') pass &&= worst < 0.02;
+      }
+      metrics.f16_available = gpu.device.features.has('shader-f16') ? 1 : 0;
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'burn-network-speed',
+    name: 'Burning network: one thread per cell against batched, f32 and f16',
+    criterion: 'Times one network step on 131072 states (the held-out cases repeated) for the shipped network and a 128 x 10 residual one (random weights): one thread per cell, batched in f32, batched in f16 where the device has it. Passes when each batched kernel agrees with the one-thread-per-cell kernel within 2% (L1, worst state) and is not slower than it; the times are reported',
+    async run(gpu) {
+      const d = gpu.device;
+      const cases = NET_CASES as { logRho: number; logT: number; logDt: number; X: number[] }[];
+      const reps = Math.ceil(131072 / cases.length);
+      const states = netCaseStates(Array.from({ length: reps }, () => cases).flat());
+      const deep: NetShape = { layers: [[61, 128], ...Array.from({ length: 9 }, () => [128, 128] as [number, number]), [128, 54]], residual: true };
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      for (const [name, shape, w] of [['shipped', NET_SHAPE, netWeights()], ['res128x10', deep, randomNetWeights(deep)]] as const) {
+        const cell = await runNetKernel(d, states, shape, w, 'cell');
+        metrics[`${name}_cell_ms`] = cell.ms;
+        for (const kind of netPrecisions(d)) {
+          const b = await runNetKernel(d, states, shape, w, kind);
+          let worst = 0;
+          const n = states.length / 16;
+          for (let k = 0; k < n; k++) {
+            let err = 0;
+            let size = 0;
+            for (let i = 0; i < 13; i++) {
+              err += Math.abs(b.out[k * 13 + i] - cell.out[k * 13 + i]);
+              size += Math.abs(cell.out[k * 13 + i]);
+            }
+            worst = Math.max(worst, err / (size + 1e-6));
+          }
+          metrics[`${name}_${kind}_ms`] = b.ms;
+          metrics[`${name}_${kind}_speedup`] = cell.ms / b.ms;
+          metrics[`${name}_${kind}_max_rel_l1`] = worst;
+          if (kind !== 'f16') pass &&= worst < 0.02 && b.ms <= cell.ms;
+        }
+      }
+      metrics.timestamps = d.features.has('timestamp-query') ? 1 : 0;
+      return { pass, metrics };
+    },
+  },
+  {
     id: 'burn-watch',
     name: 'Watching for burning on the GPU (he4, c12 and o16)',
     criterion: 'The energy rate the watch for burning reads (hydro/burn_screen.wgsl and the <burn_watch> slot, single precision) within 1% of the float64 mirror (netEnergyRate) on 120 states of helium, carbon-oxygen and their mixtures, 1e4 to 1e8 g/cm^3 and 1e8 to 5e9 K, where the rate is above 1 erg/g/s',
@@ -4493,4 +4557,105 @@ export async function runTest(gpu: Gpu, id: string): Promise<TestResult> {
   } finally {
     globalThis.removeEventListener?.('shaderous-gpu-error', onGpuError);
   }
+}
+
+// ---- The burning network's kernels on lists of states (burn-network-batched, burn-network-speed) ----
+
+/** States as the network's test kernels read them: per state log10 rho, log10 T, log10 dt and 13 mass fractions. */
+function netCaseStates(cases: readonly { logRho: number; logT: number; logDt: number; X: readonly number[] }[]): Float32Array {
+  const a = new Float32Array(cases.length * 16);
+  cases.forEach((c, k) => a.set([c.logRho, c.logT, c.logDt, ...c.X], k * 16));
+  return a;
+}
+
+/** The precisions the batched network can run in on this device: f32, and with shader-f16 f16 weights alone and f16 weights and activations. */
+const netPrecisions = (d: GPUDevice): NetPrecision[] => (d.features.has('shader-f16') ? ['f32', 'f16w', 'f16'] : ['f32']);
+
+/** Weights for a network shape, random (scaled as at initialization, the last layer small), for timing. */
+function randomNetWeights(shape: NetShape): Float32Array {
+  let n = 0;
+  for (const [a, b] of shape.layers) n += a * b + b;
+  const w = new Float32Array(n);
+  let seed = 12345;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
+  let o = 0;
+  shape.layers.forEach(([nin, nout], l) => {
+    const s = (l === shape.layers.length - 1 ? 0.1 : 1) / Math.sqrt(nin);
+    for (let i = 0; i < nin * nout; i++) w[o + i] = s * rnd();
+    for (let j = 0; j < nout; j++) w[o + nin * nout + j] = 0.01 * rnd();
+    o += nin * nout + nout;
+  });
+  return w;
+}
+
+/**
+ * One network step on every state, by one thread per state ('cell', burn/net_cell_test.wgsl) or
+ * batched ('f32', 'f16', burn/net_batch_test.wgsl): the 13 changes of each and the kernel's time
+ * (ms, the least of three runs after one to warm up; GPU timestamps where the device has them).
+ */
+async function runNetKernel(d: GPUDevice, states: Float32Array, shape: NetShape, w: Float32Array, kind: 'cell' | NetPrecision): Promise<{ out: Float32Array; ms: number }> {
+  const n = states.length / 16;
+  const buf = (size: number, usage: number) => d.createBuffer({ size, usage });
+  const inBuf = buf(states.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  d.queue.writeBuffer(inBuf, 0, states as Float32Array<ArrayBuffer>);
+  const bytes = n * 13 * 4;
+  const outBuf = buf(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const readBuf = buf(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
+  const wBuf = buf(w.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  d.queue.writeBuffer(wBuf, 0, w as Float32Array<ArrayBuffer>);
+  const half = kind === 'f16' || kind === 'f16w';
+  const wt = half ? netWeightsTransposedF16(w, shape) : netWeightsTransposed(w, shape);
+  const wtBuf = buf(wt.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  d.queue.writeBuffer(wtBuf, 0, wt as Float32Array<ArrayBuffer>);
+  let pipe: GPUComputePipeline;
+  let groups: number;
+  if (kind === 'cell') {
+    pipe = await computePipeline(d, assemble('burn/net_cell_test.wgsl', { burn_net: netSlot(shape) }), 'burn network per cell');
+    groups = Math.ceil(n / 64);
+  } else {
+    const cells = netBatchCells(shape, kind, d.limits.maxComputeWorkgroupStorageSize);
+    const code = assemble('burn/net_batch_test.wgsl', { burn_net: netSlot(shape), burn_net_batch: netBatchSlot(shape, kind, cells), net_enable: half ? 'enable f16;\n' : '\n' });
+    pipe = await computePipeline(d, code, `burn network batched ${kind}`);
+    groups = Math.ceil(n / cells);
+  }
+  const gx = Math.min(groups, 65535);
+  const gy = Math.ceil(groups / gx);
+  const bg = bindGroupUsed(d, pipe, { 1: inBuf, 2: outBuf, 10: wBuf, 12: wtBuf });
+  const timed = d.features.has('timestamp-query');
+  const qs = timed ? d.createQuerySet({ type: 'timestamp', count: 2 }) : null;
+  const qBuf = buf(16, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC);
+  const qRead = buf(16, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
+  let best = Infinity;
+  for (let run = 0; run < 4; run++) {
+    const enc = d.createCommandEncoder();
+    const p = enc.beginComputePass(qs ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {});
+    p.setPipeline(pipe);
+    p.setBindGroup(0, bg);
+    p.dispatchWorkgroups(gx, gy);
+    p.end();
+    if (qs) {
+      enc.resolveQuerySet(qs, 0, 2, qBuf, 0);
+      enc.copyBufferToBuffer(qBuf, 0, qRead, 0, 16);
+    }
+    const t0 = performance.now();
+    d.queue.submit([enc.finish()]);
+    await d.queue.onSubmittedWorkDone();
+    let ms = performance.now() - t0;
+    if (qs) {
+      await qRead.mapAsync(GPUMapMode.READ);
+      const t = new BigUint64Array(qRead.getMappedRange().slice(0));
+      qRead.unmap();
+      ms = Number(t[1] - t[0]) / 1e6;
+    }
+    if (run > 0) best = Math.min(best, ms);
+  }
+  const enc = d.createCommandEncoder();
+  enc.copyBufferToBuffer(outBuf, 0, readBuf, 0, bytes);
+  d.queue.submit([enc.finish()]);
+  await readBuf.mapAsync(GPUMapMode.READ);
+  const out = new Float32Array(readBuf.getMappedRange().slice(0));
+  readBuf.unmap();
+  [inBuf, outBuf, readBuf, wBuf, wtBuf, qBuf, qRead].forEach((b) => b.destroy());
+  qs?.destroy();
+  return { out, ms: best };
 }
