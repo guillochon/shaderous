@@ -28,5 +28,8 @@ command -v apptainer >/dev/null 2>&1 || module load apptainer/latest
 export PYTHONIOENCODING=utf-8 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 NUMBA_CACHE_DIR=$W/.numba-cache
 cd "$W/tools/burn"
 echo "$(date) $SCRIPT $* on $(hostname), $SLURM_CPUS_PER_TASK cpus, $(git -C "$W" log --oneline -1)"
-apptainer exec --bind "$W" "$SIF" python "$SCRIPT" "$@"
+# --nv when the job holds a GPU (the group partition gives one): models saved on CUDA (score.py,
+# qse_proto.py) load only where CUDA is visible
+NV=; nvidia-smi >/dev/null 2>&1 && NV=--nv
+apptainer exec $NV --bind "$W" "$SIF" python "$SCRIPT" "$@"
 echo "$(date) done"
