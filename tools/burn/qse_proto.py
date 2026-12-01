@@ -197,6 +197,10 @@ def path_step(lr, T, X, dt):
     he_path = Xp[k, i, 0] + f * (Xp[k, i + 1, 0] - Xp[k, i, 0])
     wt[k] *= ramp(np.abs(X[k, 0] - he_path), HE_SLACK_SI, SLACK_1 * HE_SLACK_SI)
     Xn[k] = np.maximum(Xk, 0)
+    if SI_DELTA:
+        # the change added to the cell's own fractions can take one below 0, and clipping it adds
+        # mass (0.5% in a step of 1e-3 s): scaled back to the cell's total
+        Xn[k] *= (X[k].sum(axis=1) / np.maximum(Xn[k].sum(axis=1), 1e-30))[:, None]
     return wt, Xn
 
 
