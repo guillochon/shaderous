@@ -50,7 +50,7 @@ WALL = 30.0                # seconds of wall clock for the continuation
 # and for the burn itself: a few solves crawl near the burner's 1e10 K cap, storing millions of
 # steps (14 workers at 1.1-1.4 GB each ran the machine out of memory twice, 2026-11-29)
 WALL_MAIN = 60.0
-POOL = 10                  # workers: 10 of 16 logical cores at normal priority leaves room for the desktop (2026-11-29)
+POOL = int(os.environ.get("QSE_POOL", "10"))   # workers (QSE_POOL on a cluster node): 10 of 16 logical cores at normal priority leaves room for the desktop (2026-11-29)
 TAU = np.concatenate([[0.0], np.logspace(-13, 0, 66)])   # times past the oxygen stage's end
 
 
@@ -184,7 +184,11 @@ def _code():
     """The checkpoint is good only for the same burns: the burn's code and the grids (an edit to
     the runner or the pool setup must not throw the finished burns away)."""
     import inspect
-    parts = [inspect.getsource(levels), inspect.getsource(one)]
+    import burner
+    import helm
+    # the reference's heating too: the burner's right-hand side and the equation of state
+    # (the Coulomb terms, 2026-12-01, changed every burn without changing this file)
+    parts = [inspect.getsource(levels), inspect.getsource(one), inspect.getsource(burner._rhs), inspect.getsource(helm), repr(helm.COULOMB)]
     parts += [repr(np.asarray(a).tolist()) for a in (LOG_RHO, T9, C0S, XCL, XOL, TAU)]
     parts += [repr((C_OFF, O_END, O_OFF, T_MAX, WALL, WALL_MAIN))]
     return hashlib.sha1("".join(parts).encode()).hexdigest()
