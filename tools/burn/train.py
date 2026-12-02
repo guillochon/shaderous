@@ -915,7 +915,8 @@ def heat(D, X1, rho, T):
     energy it released going into heat, as Shaderous has it: the release added to the gas's
     thermal energy, and T read back by its equation of state (src/eos/helmholtz.ts, the same
     table through tools/eos/helm.py) with the new number of ions,
-        e(rho, T1, n_i(X1)) = e(rho, T, n_i(X1 - D)) + Q . D.
+        e(rho, T1, n_i(X1)) = e(rho, T, n_i(X1 - D)) + Q . D,
+    e the thermal energy plus the ions' cold Coulomb energy (helm.energy_t).
     Newton's method in ln T from T, in double precision, differentiable (the unrolled training
     loss runs through it). The burner (burner.py) integrates the same relation in time."""
     de = (D * Q).sum(dim=1) * 1e18
@@ -929,9 +930,9 @@ def heat(D, X1, rho, T):
     with torch.no_grad():
         T1 = helm.heat_t(rho, T, ia0, ia1, de, iters=10)
     r = rho.double()
-    goal = helm.thermo_t(r, torch.log(T.double().clamp(1e4, 1e11)), ia0.double())[0] + de.double()
+    goal = helm.energy_t(r, torch.log(T.double().clamp(1e4, 1e11)), ia0.double())[0] + de.double()
     ln1 = torch.log(T1.double())
-    e, slope = helm.thermo_t(r, ln1, ia1.double())
+    e, slope = helm.energy_t(r, ln1, ia1.double())
     return torch.exp(ln1 - (e - goal) / slope.detach()).to(rho.dtype).clamp(1e7, 3e10)
 
 

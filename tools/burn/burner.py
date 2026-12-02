@@ -7,8 +7,10 @@ uses for burning white dwarf matter (src/eos/helmholtz.ts: the electron-positron
 degeneracy, ideal ions, radiation; read from the same table through tools/eos/helm.py). At
 constant density the thermal energy e(T, n_i) follows the energy released, eps, and burning
 also changes the number of ions, n_i = sum Y_i per atomic mass unit, each holding 3/2 k T:
-    de/dt = eps  =>  dT/dt = (eps - (3/2) k T / m_u * sum dY_i/dt) / c_v,   c_v = de/dT
-as the simulator has it: the energy added to the gas's, and T read back with the new ions.
+    de/dt = eps  =>  dT/dt = (eps - de/dn_i * sum dY_i/dt) / c_v,   c_v = de/dT
+as the simulator has it: the energy added to the gas's, and T read back with the new ions. e
+includes the ions' Coulomb energy, its cold part too (helm.energy), as the simulator's does by
+default; de/dn_i is (3/2) k T / m_u without it.
 """
 import importlib.util
 import time
@@ -55,8 +57,13 @@ def _rhs(t, s, rho, deadline=None):
     T = min(max(s[N], 1e7), T_MAX)
     dY = net.rhs(t, Y, rho, T, screen5)
     eps = net.energy_release(dY)
-    # The ions' share of the energy changes with their number at fixed T.
-    return np.append(dY, (eps - 1.5 * KB * T / MU * float(np.sum(dY))) / cv(Y, rho, T))
+    # The energy at fixed T changes with the number of ions (3/2 k T each, and the Coulomb
+    # energy, cold and thermal, which depends on it): d(e + e_cold)/d n_i, by central difference.
+    ia = float(np.sum(Y))
+    h = 1e-6 * ia
+    lnT = np.log(T)
+    dE = (float(helm.energy(rho, lnT, ia + h)) - float(helm.energy(rho, lnT, ia - h))) / (2 * h)
+    return np.append(dY, (eps - dE * float(np.sum(dY))) / cv(Y, rho, T))
 
 
 def burn(X, rho, T, dt, rtol=1e-7, atol=1e-12, t_eval=None, wall=None):
