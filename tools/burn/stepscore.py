@@ -75,7 +75,7 @@ def ref_one(args):
 def init():
     import psutil
     import burner
-    psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+    psutil.Process().nice(getattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS", 10))   # Windows class, or nice 10 on Linux
     burner.burn(burner.composition(c12=0.5, o16=0.5), 1e7, 3e9, 1e-6)   # compile first
 
 

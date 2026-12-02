@@ -28,7 +28,7 @@ WALL = 60.0   # seconds of wall-clock time a burn may take before it is dropped
 
 
 def init():
-    psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+    psutil.Process().nice(getattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS", 10))   # Windows class, or nice 10 on Linux
     # Compile the network (numba, 30-80 s) before any burn's wall-clock limit starts.
     burner.burn(burner.composition(c12=0.5, o16=0.5), 1e7, 3e9, 1e-6)
 
