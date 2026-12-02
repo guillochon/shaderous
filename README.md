@@ -22,21 +22,23 @@ with WebGPU (current Chrome, Edge, Firefox or Safari).
 ## Quick start
 
 **In the browser (no install).** Open the [live site](https://guillochon.github.io/shaderous/).
-It starts with a 2D Kelvin-Helmholtz instability. Choose another problem from the left
-panel: shock tubes, blasts, instabilities, a supersonic wind tunnel, liquids at low Mach number
-(a vortex street behind a cylinder, a lid-driven cavity), detonations, radiation (a clump's
-shadow, radiative shocks), magnetized
-flows, and astrophysical flows such as stars, white dwarf collisions, tidal disruptions,
-accreting binaries, Roche lobe overflow, a common envelope, and planets and the Moon-forming impact. Drag in the
-view to rotate it, and use the brushes to stir, heat or add gas, or, in a magnetized run, to strengthen or drag the field. The address bar always describes the current setup, so copying it (or pressing
-**Share**) gives someone else the same run. **Record** saves the run as an MP4 movie with a
-color bar, axes and the simulation time drawn on it, **Screenshot** (under Movie and
-screenshot) saves a slice, a projection or a 2D run as a PNG at the grid's own resolution, one
-pixel per cell, **Export state** saves an `.athdf` file,
-and checkpoints (under Time) save one at regular intervals. **Setup…** opens every setting of
-the simulation in one dialog, where a run can be assembled from parts (point masses, stars,
-disks, gas regions, obstacles, a magnetic field) and saved as a file: each preset is such a
-file ([docs/setups.md](docs/setups.md)). Some examples:
+It starts with a 2D Kelvin-Helmholtz instability. Choose another problem from the left panel:
+shock tubes, blasts, instabilities, a supersonic wind tunnel, liquids at low Mach number (a
+vortex street behind a cylinder, a lid-driven cavity), detonations, radiation (a clump's shadow,
+radiative shocks), magnetized flows, relativistic jets, and astrophysical flows such as stars,
+white dwarf collisions, tidal disruptions, accreting binaries, Roche lobe overflow, a common
+envelope, star-forming molecular clouds, disk galaxies, and planets and the Moon-forming impact.
+
+Drag in the view to rotate it, and use the brushes to stir, heat or add gas, or, in a magnetized
+run, to strengthen or drag the field. The address bar always describes the current setup, so
+copying it (or pressing **Share**) gives someone else the same run. **Record** saves the run as
+an MP4 movie with a color bar, axes and the simulation time drawn on it. **Screenshot** (under
+Movie and screenshot) saves a slice, a projection or a 2D run as a PNG at the grid's own
+resolution, one pixel per cell. **Export state** saves an `.athdf` file, and checkpoints (under
+Time) save one at regular intervals. **Setup…** opens every setting of the simulation in one
+dialog, where a run can be assembled from parts (point masses, stars, disks, galaxies, gas
+regions, obstacles, a magnetic field) and saved as a file: each preset is such a file
+([docs/setups.md](docs/setups.md)). Some examples:
 
 - [Rayleigh-Taylor instability](https://guillochon.github.io/shaderous/?problem=rayleigh-taylor)
 - [A Mach 3 wind tunnel with a step](https://guillochon.github.io/shaderous/?problem=forward-step)
@@ -54,6 +56,7 @@ file ([docs/setups.md](docs/setups.md)). Some examples:
 - [A common envelope: a star spirals into a red giant's envelope](https://guillochon.github.io/shaderous/?problem=common-envelope)
 - [Roche lobe overflow: a star pours gas through L1 onto a black hole](https://guillochon.github.io/shaderous/?problem=roche-lobe-overflow)
 - [Roche lobe overflow between two resolved stars](https://guillochon.github.io/shaderous/?problem=roche-lobe-overflow-stars)
+- [A relativistic jet breaking out of a star, in spherical coordinates](https://guillochon.github.io/shaderous/?problem=sr-jet-breakout)
 
 **From an AI agent, or the command line.** The npm package runs the simulator in headless
 Chrome on your GPU (it needs Node 20+ and Chrome). `npx -y shaderous mcp` is an
@@ -119,7 +122,14 @@ degenerate electrons. It uses the methods of production simulation codes:
 - ideal MHD by van Leer integration with constrained transport and HLLD or HLLE fluxes, on the
   uniform grid and the adaptive mesh alike, keeping div B at round-off through refinement and
   per-block timesteps, with field lines drawn in 2D and 3D;
-- point masses with sinks, which can also be the cores of giant stars;
+- special relativity: gas at any speed below light (Lorentz factors up to 50) with the
+  relativistic HLLC flux, on the uniform grid and the adaptive mesh, for blast waves, shear
+  layers and jets;
+- Cartesian, axisymmetric (R, z) and spherical (r, theta, phi) coordinates, comoving coordinates
+  for cosmology, rotating frames and the shearing box;
+- point masses with sinks, which can also be the cores of giant stars, sink particles formed from
+  the gas, and tracer and massive particles (up to millions, drawn as starlight), for star
+  formation and for live disk galaxies;
 - equations of state from an ideal gas to degenerate electrons and ionizing hydrogen, and for
   burning white dwarf matter a tabulated electron-positron gas at any degeneracy and
   temperature, in the manner of the Helmholtz equation of state, and for gas from
@@ -153,12 +163,12 @@ the grid's own potential still hold stars and atmospheres in hydrostatic balance
 Shaderous is meant for teaching, for exploring a problem before committing to a production
 run, and for sharing a reproducible setup as a link. It is not a replacement for codes such as
 Athena++, FLASH or RAMSES: it runs on one GPU, within the memory the browser allows, and its
-radiation transport is gray (M1), and on the adaptive mesh takes one timestep for all blocks. On a 24 GB card that memory goes a long way: the largest run so far,
+radiation transport is gray (M1). On a 24 GB card that memory goes a long way: the largest run so far,
 a magnetized accretion disk at 512^3 with three levels of refinement, held 16.8 GB of GPU
 memory (about 24 million cells) on an RTX 4090 and ran an orbit in 14 minutes
 ([details](docs/headless.md#largest-run-so-far)). The state can be exported as Athena++-style HDF5 that
 [yt](https://yt-project.org/) reads directly, and a run can be recorded as an MP4 movie. A
-suite of 223 validation tests runs on your own GPU, in the browser or from the command line.
+suite of nearly 300 validation tests runs on your own GPU, in the browser or from the command line.
 Scripts and AI agents can drive the simulator too: through a JavaScript API in the page, a
 command-line runner for single runs and parameter sweeps, or an MCP server.
 
