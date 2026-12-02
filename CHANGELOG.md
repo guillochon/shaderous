@@ -5,7 +5,7 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
-## Unreleased
+## 0.5.0 (2026-12-02)
 
 ### Added
 
@@ -195,6 +195,23 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **Headless runner**: the page's WebGPU errors and warnings go to the log, a WebGPU error or a
   lost device stops the run at once instead of hanging, and `SHADEROUS_CHROME_ARGS` adds Chrome
   switches.
+- **A hybrid burning step** (`physics.burn.tables`, on by default): the network's step is
+  blended with tabulated paths, carbon and oxygen burning along eight self-heated paths and
+  silicon burning along a constant-temperature path, with smooth bands between them and the
+  network for what is left (short steps, ignition and helium-rich fuel stay with it). The
+  tables ship in the package (11 MB gzipped). A detonation at 1024², 600 steps takes 6.2-6.5 s
+  with the tables, 13.4 s with the network alone; against the prototype, 384 single steps
+  agree to 1.6e-4 (L1) at most, and Ni56 spreads across steps match.
+- **A residual burning network** (10 layers of 128, each layer after the first added to its
+  input), trained on data that includes the ions' Coulomb energy, as the simulator's equation of
+  state does by default. It replaces the shipped 4 x 130 network.
+- **A color map menu** with a preview of each ramp, an invert switch and 13 more ramps (jet,
+  rainbow, bone, copper, RdBu, RdYlBu, Blues and others); the ramp is saved in links and setups.
+- **Searching the Setup dialog**: a preset search above the presets (a setup matched by name,
+  group or description brings all its variants), and a settings search that lists what matches
+  in place of the pages, each setting editable there with a link to its own page.
+- **Checkpoints of runs with particles can be written compressed** (HDF5 refused the
+  particles' dataset without chunks, which stopped a galaxy run at its first checkpoint).
 
 ### Changed
 
@@ -209,6 +226,13 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **Firefox draws at the display's full rate while a run steps** (40-48 frames a second before
   on a 144 Hz display, 144 now).
 - **A new logo**, and a sandbox preset (*Shaderous logo*) that blows gas over the wordmark.
+- **The volume view's ray-marcher is compiled only when a 3D run needs it**, and only its own
+  (the uniform grid's or the mesh's): 1.3 s less on a cold shader cache before the page opens.
+- **Supernova ejecta cap the temperature.** Stars return `snReturn` of their mass with the
+  energy, so energy landing in near-empty gas heats the ejecta too: about 2e8 K instead of the
+  1e10 K a galaxy run reached.
+- **Recording** loads the simulation first when none is loaded, and Run and Step stay disabled
+  for the whole movie.
 
 ### Fixed
 
@@ -306,6 +330,20 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **The Jeans floor no longer works on the gas's heat.** Cells it held up were drained to the
   pressure floor or heated; their heat now follows its own adiabat.
 - **A run a script drives shows as running**: the status line says so and Run is held.
+- **No batch clock on Metal.** Timestamps around every batch of steps made Chrome lose the
+  device within seconds on an Apple M4 Pro ("Insufficient Memory"); the clock is off on Metal,
+  and anywhere it gives up if its readings are not sensible.
+- **A device lost for want of memory is learned from, once**: the automatic GPU budget drops
+  below what the run held and the setting is dropped, but a repeat crash at the same size no
+  longer halves it again, and a run holding under a quarter of the default budget is not
+  blamed.
+- **Fixes from 700 randomly drawn setups** (seeds 20000-20499, 30000-30259, 32000-32499): a
+  Jeans floor with an infinite adiabat, stars formed in closed boxes, an obstacle in a shearing
+  box, a random cloud field cut by a periodic face, units left out making every unit NaN, gas
+  faster than light under special relativity (the check now samples the initial state), and
+  more; each now refused by the setup check or fixed.
+- **The burning watch's C/O rate** now includes the heavy-ion reactions' proton exits: it was
+  1.78 times too low, so a run could switch to all thirteen species late (0.98 now).
 
 ## 0.4.0 (2026-11-23)
 
