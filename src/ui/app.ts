@@ -4,7 +4,7 @@ import { decodeLink, DEFAULT_SETUP, encodeLink, snapshotSettings, viewDefaults, 
 import { initGpu, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileProgress, endLoadStage, forgetCompileSetup, loadStage, resetCompileCount, setLoadStage, watchLoading } from '../gpu/progress';
 import { allocationSurvived, autoBudget, GB, lastCrash, memoryBudget, setAdapter, setUserBudget, userBudget, forgetCrashes } from '../gpu/memory';
-import { batchClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
+import { batchClock, frameClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
 import { capture, restartFrom } from '../io/capture';
 import { canPickFolder, checkpointIndex, download, downloadBlob, downloadSink, nextCheckpoint, pickFolder, type CheckpointSink } from '../io/checkpoints';
 import { maxLevel, type Snapshot } from '../io/snapshot';
@@ -1232,6 +1232,7 @@ function stampNow(s: Simulation): Promise<{ steps: number; t: number }> {
 /** Log an action applied to the run now (before any step submitted after this call). */
 function logAction(action: Action) {
   if (!sim || !session.active) return;
+  closeCycle();
   session.add(action, stampNow(sim));
 }
 
@@ -2001,6 +2002,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     running = autoplay && !headless && !snap && !problem.startPaused;
     lastDiag = undefined;
     batch = 1;
+    boundaryOwed = false;
     msPerStep = busyMs = busySteps = 0;
     resuming = false; // a hold on the last run's mesh does not carry over
   });
@@ -2618,6 +2620,22 @@ async function idle() {
     q = queue;
     await q;
   } while (q !== queue);
+  closeCycle();
+}
+
+/**
+ * End a cycle of per-block timesteps that the play loop split (AmrSim's openCycle), counting
+ * its substeps: for anything that needs every block at the same time (an edit, a setting, a
+ * readout of the state, a pause).
+ */
+function closeCycle() {
+  const s = sim;
+  if (!s?.midCycle) return;
+  const enc = gpu.device.createCommandEncoder();
+  const taken = s.encodeSteps(enc, 1);
+  gpu.device.queue.submit([enc.finish()]);
+  s.submitted();
+  stepsSubmitted += taken;
 }
 
 /**
@@ -2626,6 +2644,7 @@ async function idle() {
  */
 function applySettings(list: { setting: Setting; value: unknown }[]) {
   if (!list.length) return;
+  closeCycle();
   let eos: EosKind | undefined;
   let shaders = false;
   let gravity = false;
@@ -4023,7 +4042,8 @@ function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<Array
  * Returns what reads them back once `enc` is submitted.
  */
 function encodeFrameProfile(now: number, enc: GPUCommandEncoder, s: Simulation): (() => void) | null {
-  if (!profiles.length || building || s !== sim) return null;
+  // (Not between substeps of a split cycle: the blocks stand at different times.)
+  if (!profiles.length || building || s !== sim || s.midCycle) return null;
   if (profilePop.hidden && !profileOpenPending) return null;
   if (profiles.some((p) => p.dims !== cfg.ndim)) {
     closeProfile();
@@ -6880,6 +6900,11 @@ function exportDiagnostics() {
 // covers the browser's delay in reporting completed work (reportDelay): Chrome reports promptly;
 // Firefox on a ~100 ms timer when idle, but with each frame it shows while the run is drawn.
 let batch = 1; // steps per batch
+/**
+ * A cycle of per-block timesteps the loop split has just ended: no more steps are submitted
+ * until a frame is drawn from it (between its substeps, frames show the picture last made).
+ */
+let boundaryOwed = false;
 let queued = 0; // batches submitted and not yet reported done
 let queuedSteps = 0; // the steps in them
 let resuming = false; // stepping is held, waiting on a refinement check
@@ -6976,7 +7001,7 @@ const queueFull = () => queued >= 64 || (queued >= 2 && (msPerStep ? queuedSteps
 /** Submit batches of steps until enough are queued. Runs from each completion and each refresh. */
 function pump() {
   const s = sim;
-  while (s && s === sim && !building && !resuming && running && !driving && !finished && !queueFull()) {
+  while (s && s === sim && !building && !resuming && running && !driving && !finished && !boundaryOwed && !queueFull()) {
     const enc = gpu.device.createCommandEncoder();
     const timed = frameTiming.open();
     const slot = batchClock.begin(enc);
@@ -6985,7 +7010,11 @@ function pump() {
     // even so: that can include a re-mesh.
     // Steps may go on behind a refinement check, held on the GPU if it re-meshes (AmrSim): as
     // many as cover the time its answer takes to come back, and the page to act on it.
-    const taken = s.encodeSteps(enc, batch, false, msPerStep > 0 ? Math.ceil((pollMs + SPEC_MS) / msPerStep) : 2);
+    // A long cycle of per-block timesteps goes in batches of its substeps (split), so frames
+    // are drawn between them; once it ends, the next waits for a frame drawn from where it ended.
+    const wasMid = !!s.midCycle;
+    const taken = s.encodeSteps(enc, batch, false, msPerStep > 0 ? Math.ceil((pollMs + SPEC_MS) / msPerStep) : 2, true);
+    if (wasMid && !s.midCycle) boundaryOwed = true;
     if (slot >= 0) batchClock.end(enc, slot);
     if (timed) frameTiming.close(enc, taken);
     gpu.device.queue.submit([enc.finish()]);
@@ -7149,6 +7178,8 @@ function tick(now: number) {
   const s = sim;
   // Top up the steps (normally done as batches complete), then edit and draw behind them.
   pump();
+  // Paused, or an edit to apply, between substeps of a split cycle: its end first.
+  if (!running || pendingBrush || stepOnce) closeCycle();
   const enc = gpu.device.createCommandEncoder();
   /** The profile on show, sampled in this frame: read back once it is submitted. */
   let readProfile: (() => void) | null = null;
@@ -7169,6 +7200,7 @@ function tick(now: number) {
   // twice a second in case the state changed by a path not counted here.
   const changed = running || queued > 0 || driving || resuming || loading || !!pendingBrush || stepOnce || now < wakeUntil || now - lastDraw >= 500;
   let timed = false;
+  let frameSlot = -1;
   if (stepOnce && !running) {
     timed = frameTiming.open();
     const taken = s.encodeSteps(enc, 1);
@@ -7191,12 +7223,21 @@ function tick(now: number) {
     drawSources();
     drawProfileLine();
     readProfile = encodeFrameProfile(now, enc, s);
+    // When the GPU finished this frame: frames that wait behind steps finish together, and the
+    // screen shows one of them (the rate shown counts frames shown, frameClock).
+    if (lastDraw === now) frameSlot = frameClock.stamp(enc);
   }
   gpu.device.queue.submit([enc.finish()]);
+  if (frameSlot >= 0) frameClock.read(frameSlot, refreshMs / 2);
   readProfile?.();
   s.submitted();
   renderer.submitted();
   if (timed) frameTiming.submitted();
+  // A frame drawn from the end of a split cycle: the next may start.
+  if (boundaryOwed && !s.midCycle) {
+    boundaryOwed = false;
+    pump();
+  }
 
   // The masses move every step: their markers follow from a readback of their own, each frame.
   if (sim) {
@@ -7259,9 +7300,11 @@ function tick(now: number) {
     });
     if (now - rateMark.time > 500) {
       stepRate = ((stepsSubmitted - rateMark.steps) * 1000) / (now - rateMark.time);
-      // Frames drawn, not refreshes of the page: a paused run with a still view draws few.
-      fps = ((framesDrawn - rateMark.frames) * 1000) / (now - rateMark.time);
-      rateMark = { time: now, steps: stepsSubmitted, frames: framesDrawn };
+      // Frames drawn, not refreshes of the page: a paused run with a still view draws few. And
+      // shown: frames that waited on the GPU behind steps and finished together count once.
+      const frames = frameClock.shown() ?? framesDrawn;
+      if (frames >= rateMark.frames) fps = ((frames - rateMark.frames) * 1000) / (now - rateMark.time);
+      rateMark = { time: now, steps: stepsSubmitted, frames };
       if (s.prs && !solveAsked) {
         solveAsked = true;
         // (A run torn down meanwhile fails the read: its tally is of no use anyway.)

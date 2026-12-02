@@ -344,6 +344,48 @@ async function timeBinsRun(gpu: Gpu, K: number, deeper: number): Promise<{ pass:
   };
 }
 
+/**
+ * Split cycles (amr-split-cycles): `target` substeps of an adaptive run, in calls of `per`, each
+ * submitted on its own and waited on, with steps queued behind refinement checks as the page
+ * does (speculate). Split: a cycle may stop after `per` substeps and go on in the next call
+ * (AmrSim openCycle), with a diagnostics read asked for between substeps. Returns the calls that
+ * left a cycle open, and the substeps taken. With `regrids`, it goes on past `target` until the
+ * mesh has been rebuilt that many times.
+ */
+async function stepSplit(
+  sim: AmrSim,
+  target: number,
+  per: number,
+  split: boolean,
+  regrids = 0,
+): Promise<{ open: number; taken: number }> {
+  await sim.compiled;
+  await sim.settled;
+  let taken = 0;
+  let open = 0;
+  let diag: Promise<unknown> | null = null;
+  let calls = 0;
+  // (Past `target`, on until the mesh has been rebuilt `regrids` times, up to 8 times as far.)
+  while (taken < target || (sim.regrids < regrids && taken < 8 * target) || sim.midCycle) {
+    const enc = sim.device.createCommandEncoder();
+    const n = sim.encodeSteps(enc, per, false, 4, split);
+    sim.device.queue.submit([enc.finish()]);
+    sim.submitted();
+    if (sim.midCycle) {
+      open++;
+      // A readout between substeps: answered where the cycle ends.
+      if (!diag && taken > target / 2) diag = sim.readDiagnostics();
+    }
+    // Split: a few calls queued at a time, as the page queues them, so that a check's answer
+    // comes back with a cycle begun behind it still open (dropped if it re-meshes).
+    if (!split || ++calls % 3 === 0) await sim.device.queue.onSubmittedWorkDone();
+    if (!n) await sim.stepsResume();
+    taken += n;
+  }
+  await diag;
+  return { open, taken };
+}
+
 export async function withAmr<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: AmrSim) => Promise<T>) {
   const sim = await AmrSim.create(gpu, configFor(problem, n, over));
   try {
@@ -1657,6 +1699,40 @@ export const TESTS: TestDef[] = [
     criterion:
       'As amr-time-bins with blocks stepping up to 32 times less often than the fastest (5 bins, the most allowed: docs/numerics.md section 18), on meshes deep enough for the coarse blocks to reach them: Sod L1 density error < 0.003 and Sedov shock radius within 2%; mass and energy drift < 1e-6 in both; Sedov makes under 85% of the block updates; the Evrard collapse, asked for 5 bins and given 4 (self-gravity stops at cycles of 16: at 32 it lost 2.3e-3 of its energy against 5.7e-4 with one timestep, at 16 6.0e-4), loses no more than 1.5 times the energy it does with one timestep',
     run: (gpu) => timeBinsRun(gpu, 5, 2),
+  },
+  {
+    id: 'amr-split-cycles',
+    name: 'Adaptive mesh: cycles of per-block timesteps split across submissions (Sedov 3D, 128 finest, 2 levels)',
+    criterion:
+      'The page draws frames between the substeps of a long cycle by splitting it across submissions (AmrSim openCycle, encodeSteps split). Stepped one substep a call, with steps queued behind refinement checks (a few calls in flight, so a cycle begun behind a check that re-meshes is dropped part way: cycles_dropped) and a diagnostics read asked for between substeps, the run re-meshes and ends bit for bit as it does stepped in whole cycles: every leaf cell, the mesh, the clock and the diagnostics. (substeps counts those encoded, held ones too)',
+    run: async (gpu) => {
+      const over = { amrLevels: 2, timeBins: 3, timeBinsAlways: true };
+      // Whole cycles until the mesh has been rebuilt 3 times; split, to the same substep.
+      const run = (split: boolean, target: number) =>
+        withAmr(gpu, sedov, 128, over, async (sim) => {
+          const r = split ? await stepSplit(sim, target, 1, true) : await stepSplit(sim, target, 8, false, 3);
+          const d = await sim.diagnostics();
+          const c = await sim.readLeaves();
+          return { ...r, d, c, regrids: sim.regrids, dropped: sim.cyclesDropped, leaves: sim.tree.leaves().length };
+        });
+      const whole = await run(false, 240);
+      const split = await run(true, whole.taken);
+      let differ = 0;
+      const same = whole.c.count === split.c.count;
+      if (same) {
+        for (let i = 0; i < whole.c.u1.length; i++) if (whole.c.u1[i] !== split.c.u1[i]) differ++;
+        for (let i = 0; i < whole.c.u2.length; i++) if (whole.c.u2[i] !== split.c.u2[i]) differ++;
+      }
+      const clock = whole.d.t === split.d.t && whole.d.steps === split.d.steps && whole.d.dt === split.d.dt;
+      const diag = whole.d.mass === split.d.mass && whole.d.eTot === split.d.eTot;
+      return {
+        pass: same && differ === 0 && clock && diag && whole.regrids === split.regrids && whole.regrids > 0 && split.open > 0 && whole.open === 0,
+        metrics: {
+          substeps_whole: whole.taken, substeps_split: split.taken, calls_between_substeps: split.open, cycles_dropped: split.dropped, regrids_whole: whole.regrids, regrids_split: split.regrids,
+          leaves_whole: whole.leaves, leaves_split: split.leaves, values_differing: same ? differ : -1, same_clock: clock ? 1 : 0, same_diagnostics: diag ? 1 : 0,
+        },
+      };
+    },
   },
   {
     id: 'snapshot-roundtrip',

@@ -293,11 +293,91 @@ class BatchClock {
 }
 let clock: BatchClock | null = null;
 
+const FRAME_SLOTS = 128; // frames in flight at once, stamped
+const FRAME_TRIAL = 32;
+
+/**
+ * When the GPU finished each frame drawn, to count the frames the display can have shown. The
+ * page draws a frame every refresh, but one queued behind a long batch of steps waits on the
+ * GPU, and the frames that waited finish together when it ends: the screen shows the last of
+ * them only. A frame counts as shown if it finished at least half a refresh after the last
+ * that counted.
+ */
+class FrameClock {
+  failed = false;
+  /** Frames counted as shown so far. */
+  shown = 0;
+  private last = -Infinity; // GPU milliseconds of the last frame counted
+  private reads = 0;
+  private good = 0;
+  private set: GPUQuerySet;
+  private resolve: GPUBuffer;
+  private staging: GPUBuffer[] = [];
+  private free: number[] = [];
+  constructor(device: GPUDevice) {
+    this.set = device.createQuerySet({ label: 'frame clock', type: 'timestamp', count: FRAME_SLOTS });
+    this.resolve = device.createBuffer({ label: 'frame clock resolve', size: 256 * FRAME_SLOTS, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    for (let i = 0; i < FRAME_SLOTS; i++) {
+      this.staging.push(device.createBuffer({ label: 'frame clock readback', size: 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
+      this.free.push(i);
+    }
+  }
+  /** Stamp the end of a frame's GPU work: its slot, or -1 when none is free. */
+  stamp(enc: GPUCommandEncoder): number {
+    const slot = this.free.pop();
+    if (slot === undefined) return -1;
+    enc.beginComputePass({ label: 'frame end', timestampWrites: { querySet: this.set, endOfPassWriteIndex: slot } }).end();
+    enc.resolveQuerySet(this.set, slot, 1, this.resolve, 256 * slot);
+    enc.copyBufferToBuffer(this.resolve, 256 * slot, this.staging[slot], 0, 8);
+    return slot;
+  }
+  /** After the encoder is submitted: count the frame if it finished `gapMs` after the last counted. */
+  read(slot: number, gapMs: number) {
+    const buf = this.staging[slot];
+    buf
+      .mapAsync(GPUMapMode.READ)
+      .then(() => {
+        const ms = Number(new BigInt64Array(buf.getMappedRange())[0]) / 1e6;
+        buf.unmap();
+        return ms > 0 ? ms : null;
+      })
+      .catch(() => null)
+      .then((ms) => {
+        if (this.reads < FRAME_TRIAL) {
+          this.reads++;
+          if (ms !== null) this.good++;
+          if (this.reads === FRAME_TRIAL && this.good < CLOCK_GOOD * FRAME_TRIAL) {
+            this.failed = true;
+            console.warn(`the frame clock gave ${this.good} sensible readings of ${FRAME_TRIAL}: frames are counted as drawn`);
+          }
+        }
+        if (ms !== null && ms - this.last >= gapMs) {
+          this.shown++;
+          this.last = ms;
+        }
+      })
+      .finally(() => this.free.push(slot));
+  }
+}
+let frames: FrameClock | null = null;
+
 /** Set up timing for a device that has the timestamp-query feature (see initGpu). */
 export function initTiming(device: GPUDevice) {
   timer = device.features.has('timestamp-query') ? new GpuTimer(device) : null;
   clock = device.features.has('timestamp-query') && !onMetal() ? new BatchClock(device) : null;
+  frames = device.features.has('timestamp-query') && !onMetal() ? new FrameClock(device) : null;
 }
+
+/**
+ * The frame clock's hooks: stamp a frame drawn before it is submitted, read it once submitted
+ * (with half the refresh interval), and `shown`, the frames counted so far; null where there is
+ * no frame clock, so frames are counted as drawn.
+ */
+export const frameClock = {
+  stamp: (enc: GPUCommandEncoder) => (frames && !frames.failed ? frames.stamp(enc) : -1),
+  read: (slot: number, gapMs: number) => frames?.read(slot, gapMs),
+  shown: () => (frames && !frames.failed ? frames.shown : null),
+};
 
 /** Whether WebGPU runs on Metal here: on a Mac, iPhone or iPad, whatever the browser. */
 export function onMetal(): boolean {

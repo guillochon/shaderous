@@ -491,9 +491,16 @@ export interface Simulation {
    * within them (a movie's frame time or a stop is near), and the caller will say with held() how
    * many it held. `speculate`: up to this many steps may be queued behind an adaptive mesh's
    * refinement check before its answer is read (the page's own loop), held on the GPU if it
-   * re-meshes. The run takes the same steps either way.
+   * re-meshes. The run takes the same steps either way. `split`: a cycle of per-block timesteps
+   * (an adaptive mesh's) may stop after `count` of its substeps and go on in the next calls, so
+   * that frames are drawn between them (midCycle); the run takes the same steps.
    */
-  encodeSteps(enc: GPUCommandEncoder, count: number, mayHold?: boolean, speculate?: number): number;
+  encodeSteps(enc: GPUCommandEncoder, count: number, mayHold?: boolean, speculate?: number, split?: boolean): number;
+  /**
+   * Between substeps of a cycle that encodeSteps() split: the blocks stand at different times,
+   * so the display shows the picture last made, and edits and readouts wait for the cycle's end.
+   */
+  readonly midCycle?: boolean;
   /**
    * The last `units` steps of the last encodeSteps() call were held by the clock (taken at dt = 0,
    * they did nothing): the adaptive mesh does not count them toward its refinement checks.

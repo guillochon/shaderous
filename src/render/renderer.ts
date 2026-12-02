@@ -1203,13 +1203,19 @@ export class Renderer {
     const plane = v.mode !== 'volume' || nz === 1;
     const now = performance.now();
     // Whether this frame's range can be read back: not while the last one is still on its way.
-    const copyRange = !this.rangeBusy && this.rangeCopied === null && (!plane || now - this.rangeAt >= 1000 / RANGE_HZ);
+    // Between substeps of a cycle the play loop split (Simulation.midCycle) the blocks stand at
+    // different times: nothing is read from the state, and the frame is drawn from the map or
+    // display atlas made at the cycle's last end (the mesh does not change within a cycle).
+    const mid = !!sim.midCycle;
+    const copyRange = !mid && !this.rangeBusy && this.rangeCopied === null && (!plane || now - this.rangeAt >= 1000 / RANGE_HZ);
     // A field with derivatives, on the block grid: the primitives they come from, of the state shown.
-    if (DERIVATIVE_FIELDS.has(v.field)) sim.encodeDisplayPrimitives?.(enc);
+    if (!mid && DERIVATIVE_FIELDS.has(v.field)) sim.encodeDisplayPrimitives?.(enc);
     const cp2 = enc.beginComputePass();
     // The plasma beta and the field's divergence read the largest |B| (render/field.wgsl).
-    if (v.field === MAGNETIC_FIELDS[4] || v.field === MAGNETIC_FIELDS[5]) sim.encodeMagnetic?.(cp2, sim.cur);
-    if (projAxis !== null) {
+    if (!mid && (v.field === MAGNETIC_FIELDS[4] || v.field === MAGNETIC_FIELDS[5])) sim.encodeMagnetic?.(cp2, sim.cur);
+    if (mid) {
+      // (Drawn from what the last frame at a cycle's end made.)
+    } else if (projAxis !== null) {
       cp2.setPipeline(this.pProject!);
       cp2.setBindGroup(0, this.gProject[parity]);
       cp2.dispatchWorkgroups(Math.ceil(side / 16), Math.ceil(side / 8));

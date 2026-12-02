@@ -500,6 +500,18 @@ export class AmrSim implements Simulation {
    */
   private lastPasses: PassRecord[] = [];
   /**
+   * A cycle of per-block timesteps encoded in part (encodeSteps' `split`): the substep it goes on
+   * from, its length, and whether it began behind an unanswered refinement check (speculate).
+   * Between its substeps the blocks stand at different times, so nothing but the rest of it may
+   * be encoded on the state: midCycle says so, and closeCycle() ends it. If that check re-meshes,
+   * the clock held every substep of it (amr/flag_hold.wgsl): it is dropped, as an unsplit cycle
+   * behind the check is taken back (readFlags).
+   */
+  private openCycle: { s: number; n: number; behind: boolean } | null = null;
+  /** A diagnostics read asked for mid-cycle: encoded where the cycle ends, read once that is submitted. */
+  private diagAtClose: (() => void) | null = null;
+  private diagEncoded = false;
+  /**
    * A refinement check fell due on a step the clock may have held (encodeSteps' mayHold): it is
    * encoded as the next call starts, once held() has said whether that step was taken at all.
    */
@@ -549,6 +561,8 @@ export class AmrSim implements Simulation {
   private pendingBinPause: number | null = null;
   /** total re-meshes applied, for the status line and tests */
   regrids = 0;
+  /** Cycles encoded in part and dropped, behind a check that re-meshed (dropCycle). */
+  cyclesDropped = 0;
   /** the most recent refinement indicators, by slot (inspection only) */
   lastIndicators: Float32Array | null = null;
   /** Each leaf's indicator at the last re-mesh, by block (slots are reused as the mesh changes). */
@@ -1174,6 +1188,7 @@ export class AmrSim implements Simulation {
    * update pass is bound once it has compiled, and steps wait for it (see `create`).
    */
   async buildHydro(deferUpdate = false) {
+    this.closeCycle();
     const epoch = ++this.hydroEpoch;
     const d = this.device;
     const slots = this.slots;
@@ -1576,7 +1591,7 @@ export class AmrSim implements Simulation {
    * and the same passes run over those. The state stays in one parity: the update writes the
    * other, and a copy brings the blocks that stepped back.
    */
-  private encodeCycle(enc: GPUCommandEncoder) {
+  private encodeCycle(enc: GPUCommandEncoder, from = 0, to = 1 << this.builtBins) {
     const p = this.cur;
     const o = 1 - p;
     const K = this.builtBins;
@@ -1632,7 +1647,7 @@ export class AmrSim implements Simulation {
       }
     };
     const mhd = this.mhd;
-    for (let s = 0; s < n; s++) {
+    for (let s = from; s < to; s++) {
       const pass = beginPass(enc);
       run(pass, this.pTick!, this.gTick!);
       pass.dispatchWorkgroups(1);
@@ -1721,9 +1736,72 @@ export class AmrSim implements Simulation {
       }
       pass.end();
     }
+    if (to < n) return;
     this.binCycles++;
     this.binFirstWork += this.nLeaf;
     this.binFullWork += this.nLeaf << K;
+  }
+
+  /**
+   * Forget a cycle encoded in part (the state is about to be replaced), and answer a diagnostics
+   * read waiting on it from the state as it stands.
+   */
+  private dropCycle() {
+    // The substep counter went on through the substeps taken, held or not (amr/bins_tick.wgsl):
+    // back to a cycle's start, where a cycle run to its end would have left it.
+    if (this.openCycle) {
+      this.device.queue.writeBuffer(this.bins, 0, new Uint32Array([0]));
+      this.cyclesDropped++;
+    }
+    this.openCycle = null;
+    const go = this.diagAtClose;
+    this.diagAtClose = null;
+    this.diagEncoded = false;
+    if (go) {
+      const enc = this.device.createCommandEncoder();
+      this.encodeDiagRead(enc);
+      this.device.queue.submit([enc.finish()]);
+      go();
+    }
+  }
+
+  /** Between substeps of a cycle encoded in part (see openCycle). */
+  get midCycle(): boolean {
+    return this.openCycle !== null;
+  }
+
+  /**
+   * End a cycle encoded in part: its remaining substeps, in a submission of their own, for work
+   * that needs every block at the same time. The page's own loop ends one by encodeSteps()
+   * instead, which counts the substeps.
+   */
+  closeCycle() {
+    if (!this.openCycle) return;
+    const enc = this.device.createCommandEncoder();
+    this.encodeSteps(enc, 1);
+    this.device.queue.submit([enc.finish()]);
+    this.submitted();
+  }
+
+  /**
+   * After the last substep of a cycle: its bookkeeping, a diagnostics read waiting on it, and a
+   * refinement check if one is due. Returns whether that ends the batch (as flagAfterStep).
+   */
+  private cycleDone(enc: GPUCommandEncoder, behind: boolean, mayHold: boolean): boolean {
+    if (this.diagAtClose && !this.diagEncoded) {
+      this.encodeDiagRead(enc);
+      this.diagEncoded = true;
+    }
+    const cycle = 1 << this.builtBins;
+    this.cyclesSincePoll++;
+    this.stepsSinceFlag += cycle;
+    const rec = { units: cycle, paused: false, first: this.nLeaf, full: this.nLeaf << this.builtBins };
+    this.lastPasses.push(rec);
+    if (behind) this.specPasses.push(rec);
+    // Without checks of the mesh's own, polls go by the count of cycles alone.
+    const polled = !(this.levels > 0 && this.autoRegrid) && this.cyclesSincePoll >= BIN_POLL_CYCLES;
+    if (polled) this.binPollDue = true;
+    return this.flagAfterStep(enc, mayHold) || polled;
   }
 
   /**
@@ -1731,6 +1809,7 @@ export class AmrSim implements Simulation {
    * a neighbor's fluxes included), and what a single timestep would have made.
    */
   async binWork(): Promise<{ cycles: number; updates: number; single: number }> {
+    this.closeCycle();
     const buf = this.device.createBuffer({ size: BIN_ARGS_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = this.device.createCommandEncoder();
     enc.copyBufferToBuffer(this.binArgs, 0, buf, 0, BIN_ARGS_BYTES);
@@ -2006,16 +2085,19 @@ export class AmrSim implements Simulation {
 
   /** Time, step count and point masses, for a snapshot (see io/snapshot.ts). */
   async readRestart(): Promise<RestartState> {
+    this.closeCycle();
     // (A run from a snapshot keeps the snapshot's.)
     const orbitOmega = this.orbitOmega ?? this.cfg.restart?.orbitOmega;
     return { ...(await readRestart(this.device, this.clock, this.bh, this.hasMasses ? this.nMasses : 0)), ...(orbitOmega !== undefined ? { orbitOmega } : {}) };
   }
 
   async debrisLedger(): Promise<DebrisLedger | null> {
+    this.closeCycle();
     return this.debrisBuf ? this.debrisBuf.readLedger() : null;
   }
 
   async debris(): Promise<DebrisReport | null> {
+    this.closeCycle();
     const b = this.debrisBuf;
     if (!b) return null;
     const d = await this.diagnostics();
@@ -2041,6 +2123,7 @@ export class AmrSim implements Simulation {
    * (amr/init_pool.ts), and done on the page otherwise, with the same result.
    */
   async reset() {
+    this.dropCycle();
     this.lagFresh = true;
     this.resetting = true;
     try {
@@ -2413,6 +2496,7 @@ export class AmrSim implements Simulation {
    * cells is left as the tool placed it. Returns why not, if it is not settled; '' once it is.
    */
   async settleStar(star: PlacedStar): Promise<string> {
+    this.closeCycle();
     const c = this.cfg;
     if (!c.wellBalanced || !this.selfGravity) return 'it needs self-gravity and the well-balanced scheme';
     if (this.tree.leaves().length * BS ** 3 > SETTLE_CPU_CELLS) return 'the mesh is too large to read back';
@@ -2851,10 +2935,25 @@ export class AmrSim implements Simulation {
    * The encoder must be submitted, and submitted() called, before the next call: a re-mesh
    * replaces the tables that earlier passes in an unsubmitted encoder would still expect.
    */
-  encodeSteps(enc: GPUCommandEncoder, count: number, mayHold = false, speculate = 0): number {
+  encodeSteps(enc: GPUCommandEncoder, count: number, mayHold = false, speculate = 0, split = false): number {
     if (this.cfg.viewOnly) return 0; // a checkpoint to look at: the step's own atlases are not there
     if (this.settling || this.compiling) return 0; // a star is still being settled, or the update pass compiling
     this.lastPasses = [];
+    if (this.openCycle) {
+      // The rest of a cycle begun in an earlier call: `count` more of its substeps if split, else
+      // all. Nothing else comes between its substeps (checks, polls, re-meshes wait for its end),
+      // so the run takes the same steps as with the cycle in one call.
+      const c = this.openCycle;
+      const to = split ? Math.min(c.n, c.s + Math.max(1, count)) : c.n;
+      this.encodeCycle(enc, c.s, to);
+      const taken = to - c.s;
+      c.s = to;
+      if (to < c.n) return taken;
+      this.openCycle = null;
+      // (Still behind the check it began behind, if that is unanswered: taken back with the rest.)
+      this.cycleDone(enc, c.behind && (this.flagInFlight || this.wantMap), mayHold);
+      return taken;
+    }
     // A check put off at the end of the last call (mayHold, or steps queued behind the last check
     // as far as the next), still due now that its answer is in and the steps the clock held are
     // taken back: on the state the last step taken left, as it would have been encoded right
@@ -2941,18 +3040,19 @@ export class AmrSim implements Simulation {
       }
       this.primeBins(enc);
       if (cycle) {
-        // Whole cycles only: the mesh, the display and the diagnostics need every block at
-        // the same time. May run past `count`.
-        this.encodeCycle(enc);
-        this.cyclesSincePoll++;
-        this.stepsSinceFlag += cycle;
-        const rec = { units: cycle, paused: false, first: this.nLeaf, full: this.nLeaf << this.builtBins };
-        this.lastPasses.push(rec);
-        if (behind) this.specPasses.push(rec);
-        // Without checks of the mesh's own, polls go by the count of cycles alone.
-        const polled = !(this.levels > 0 && this.autoRegrid) && this.cyclesSincePoll >= BIN_POLL_CYCLES;
-        if (polled) this.binPollDue = true;
-        if (this.flagAfterStep(enc, mayHold) || polled) {
+        // Whole cycles: the mesh, the display and the diagnostics need every block at the same
+        // time. May run past `count`. Unless split (the page's own loop): then a cycle may stop
+        // after `count` substeps and go on in the next calls, so that a long one does not keep
+        // the GPU from drawing frames until it ends (openCycle). Not where the clock may hold
+        // (mayHold), nor with a magnetic field or radiation, whose diagnostics read the state
+        // as it stands.
+        const part = split && !mayHold && !this.mhd && !this.rad ? Math.min(cycle, Math.max(1, count - done)) : cycle;
+        this.encodeCycle(enc, 0, part);
+        if (part < cycle) {
+          this.openCycle = { s: part, n: cycle, behind };
+          return done + part;
+        }
+        if (this.cycleDone(enc, behind, mayHold)) {
           done += cycle;
           break;
         }
@@ -3566,6 +3666,7 @@ export class AmrSim implements Simulation {
    * it was), and write it again on whatever was merged.
    */
   async placeStar(op: BrushOp) {
+    this.closeCycle();
     if (this.levels === 0) return this.submitBrush(op);
     const tree = this.tree;
     const before = new Set(tree.leaves());
@@ -3598,6 +3699,7 @@ export class AmrSim implements Simulation {
    * must hold nothing that depends on the mesh as it was.
    */
   encodeBrush(enc: GPUCommandEncoder, op: BrushOp) {
+    this.closeCycle();
     if (op.kind === 'obstacle' && op.outline && this.levels > 0) this.refineOutline(op.outline);
     // A waiting re-mesh goes first: it replaces the tables this pass reads.
     if (this.pending) this.applyRegrid(enc);
@@ -3709,6 +3811,7 @@ export class AmrSim implements Simulation {
   }
 
   async probe(f: [number, number, number], opts?: { stencil?: boolean }): Promise<CellProbe | null> {
+    this.closeCycle();
     this.flush();
     const three = this.cfg.ndim === 3;
     const axes = three ? 3 : 2;
@@ -3770,6 +3873,12 @@ export class AmrSim implements Simulation {
   }
 
   submitted() {
+    if (this.diagEncoded) {
+      this.diagEncoded = false;
+      const go = this.diagAtClose;
+      this.diagAtClose = null;
+      go?.();
+    }
     this.burn?.poll?.();
     this.pollBins();
     this.readFlags();
@@ -3797,6 +3906,8 @@ export class AmrSim implements Simulation {
         if (held) {
           this.specRelease = true;
           if (tree === this.tree) for (const p of this.specPasses) this.takeBack(p);
+          // A cycle begun behind it and not yet ended did nothing either: dropped (openCycle).
+          if (tree === this.tree && this.openCycle?.behind) this.dropCycle();
         }
         this.specPasses = [];
         const decide = () => {
@@ -3905,6 +4016,7 @@ export class AmrSim implements Simulation {
 
   /** Take exactly `count` steps, re-meshing as it goes (tests). */
   async advance(count: number) {
+    this.closeCycle();
     if (this.cfg.viewOnly) throw new Error(VIEW_ONLY_REFUSAL);
     await this.compiled;
     await this.settled;
@@ -3918,7 +4030,19 @@ export class AmrSim implements Simulation {
   async readDiagnostics(): Promise<Diagnostics | null> {
     if (this.stagingBusy) return null;
     this.stagingBusy = true;
-    const enc = this.device.createCommandEncoder();
+    if (this.openCycle) {
+      // Mid-cycle the blocks stand at different times: read where the cycle ends (cycleDone).
+      await new Promise<void>((resolve) => (this.diagAtClose = resolve));
+    } else {
+      const enc = this.device.createCommandEncoder();
+      this.encodeDiagRead(enc);
+      this.device.queue.submit([enc.finish()]);
+    }
+    return this.finishDiagRead();
+  }
+
+  /** The diagnostics' reductions and the clock, copied into the staging buffer. */
+  private encodeDiagRead(enc: GPUCommandEncoder) {
     const pass = beginPass(enc);
     this.redDiag.encode(pass, this.cur);
     pass.end();
@@ -3931,7 +4055,10 @@ export class AmrSim implements Simulation {
       fp.end();
       enc.copyBufferToBuffer(this.walls.result, 0, this.staging, FORCE_FLOAT * 4, FORCE_CHANNELS * 4);
     }
-    this.device.queue.submit([enc.finish()]);
+  }
+
+  /** The diagnostics from the staging buffer, once encodeDiagRead()'s copies are submitted. */
+  private async finishDiagRead(): Promise<Diagnostics | null> {
     try {
       await this.staging.mapAsync(GPUMapMode.READ);
       const a = new Float32Array(this.staging.getMappedRange().slice(0));
@@ -4011,6 +4138,7 @@ export class AmrSim implements Simulation {
 
   /** Step until the clock reaches cfg.tEnd, re-meshing as it goes. Returns the steps taken. */
   async runToEnd(_batch = 16, maxSteps = 1e6): Promise<number> {
+    this.closeCycle();
     if (this.cfg.viewOnly) throw new Error(VIEW_ONLY_REFUSAL);
     if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');
     await this.compiled;
@@ -4080,6 +4208,7 @@ export class AmrSim implements Simulation {
    * names the variable of a mass fraction shown.
    */
   async bake(batch: ViewBatch, field: number, species: string | null): Promise<void> {
+    this.closeCycle();
     const c = this.cfg;
     if (!c.viewBaked || !this.bakedTex) throw new Error('bake() is for a view that holds one field');
     const d = this.device;
@@ -4251,6 +4380,7 @@ export class AmrSim implements Simulation {
 
   /** Every leaf cell with its position and size, the leaves in tree order. */
   async readLeaves(): Promise<LeafCells> {
+    this.closeCycle();
     this.flush();
     const [a, b] = this.state[this.cur];
     const leaves = this.tree.leaves();
@@ -4302,6 +4432,7 @@ export class AmrSim implements Simulation {
 
   /** The radiation (E, F) of every leaf cell, four numbers each, the cells in the order of readLeaves(). */
   async readLeafRadiation(): Promise<Float32Array> {
+    this.closeCycle();
     this.flush();
     return this.readBoxes(this.rad!.current, this.tree.leaves(), 4);
   }
@@ -4311,6 +4442,7 @@ export class AmrSim implements Simulation {
    * readLeaves(). Empty without species.
    */
   async readLeafSpecies(): Promise<Float32Array[]> {
+    this.closeCycle();
     const G = this.speciesGroups;
     if (!G) return [];
     this.flush();
@@ -4333,6 +4465,7 @@ export class AmrSim implements Simulation {
 
   /** The potential on every leaf cell, in the same order as readLeaves() (validation only). */
   async readLeafPotential(): Promise<Float32Array> {
+    this.closeCycle();
     this.flush();
     return this.readBoxes(this.grav!.phi, this.tree.leaves(), 1);
   }
@@ -4343,6 +4476,7 @@ export class AmrSim implements Simulation {
    * coarse flux against the mean of the fine ones at refinement boundaries.
    */
   async fluxMismatch(): Promise<{ faces: number; mismatched: number; coarseFine: number; worstCoarseFine: number }> {
+    this.closeCycle();
     const d = this.device;
     this.flush();
     const pipe = await computePipeline(d, assemble('amr/update.wgsl', this.slots), 'amr update (flux debug)', { DEBUG_FLUX: 1, ...this.tileConstants() });
@@ -4433,6 +4567,7 @@ export class AmrSim implements Simulation {
    * the largest coarse-fine difference over the largest face value.
    */
   async faceConsistency(): Promise<{ shared: number; mismatched: number; coarseFine: number; cfFaces: number; worst: string[] }> {
+    this.closeCycle();
     const bins = await this.readBins();
     const worst: string[] = [];
     const side = this.slotsPerSide * PAD;
@@ -4521,6 +4656,7 @@ export class AmrSim implements Simulation {
    * floats, the fourth unused), as the run holds them now.
    */
   async leafFaces(leaves: Block[]): Promise<Float32Array[]> {
+    this.closeCycle();
     const W = BS + 1;
     const per = W * W * (this.cfg.ndim < 3 ? 1 : W) * 4;
     const f = await this.readBoxes(this.mhd!.faces[this.cur], leaves, 4, W);
@@ -4533,6 +4669,7 @@ export class AmrSim implements Simulation {
    * Null without self-gravity.
    */
   async gravityCycles(): Promise<{ extra: number; measured: number; residual: number } | null> {
+    this.closeCycle();
     if (!this.grav) return null;
     const d = this.device;
     this.flush();
@@ -4548,6 +4685,7 @@ export class AmrSim implements Simulation {
 
   /** Each slot's time bin (0 when they are off). */
   async readBins(): Promise<Uint32Array> {
+    this.closeCycle();
     const d = this.device;
     const buf = d.createBuffer({ size: this.bins.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = d.createCommandEncoder();
@@ -4561,6 +4699,7 @@ export class AmrSim implements Simulation {
 
   /** Magnetic energy and divergence of the current state; null without a magnetic field. */
   async magnetic() {
+    this.closeCycle();
     return this.mhd ? this.mhd.diagnostics(this.cur) : null;
   }
 
