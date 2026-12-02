@@ -1,0 +1,65 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "bondi",
+  "name": "Bondi accretion",
+  "group": "Accretion disks",
+  "family": "bondi",
+  "familyName": "Bondi accretion",
+  "variant": "Isothermal",
+  "blurb": "Gas at rest at one temperature around a point mass that swallows what falls within 0.25 of it (Bondi 1952), in axisymmetric (R, z) coordinates with the mass on the axis. The gas falls in, passes the speed of sound at half the Bondi radius GM / cs² (here 1; the box reaches 16 out) and settles into steady inflow. The accretion rate tends to Bondi’s 4π λ (GM)² ρ / cs³ with λ = e^1.5 / 4 = 1.12 for an isothermal gas: 1.41e-4 at the density of 1e-5 far away, thin enough that the mass hardly grows as it feeds. The query tool reads the point mass’s accretion rate.",
+  "domain": {
+    "ndim": 2,
+    "n": 256,
+    "box": 16,
+    "supports2d": true,
+    "geometry": "cylindrical",
+    "bc": {
+      "lo": [
+        2,
+        1,
+        0
+      ],
+      "hi": [
+        1,
+        1,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 1,
+      "K": 1
+    },
+    "gravity": "off",
+    "G": 1,
+    "floors": {
+      "rho": 1e-12
+    }
+  },
+  "background": {
+    "rho": 1e-05
+  },
+  "parts": [
+    {
+      "kind": "mass",
+      "id": "accretor",
+      "gm": 1,
+      "soft": 0.125,
+      "sink": 0.25,
+      "fixed": true
+    }
+  ],
+  "run": {
+    "tEnd": 20,
+    "checkpointDt": 0.5,
+    "tDyn": 1
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

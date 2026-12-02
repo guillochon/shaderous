@@ -1,0 +1,67 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "plummer",
+  "name": "Star cluster: Plummer sphere",
+  "group": "Gravitational collapse",
+  "family": "star-cluster",
+  "familyName": "Star cluster",
+  "variant": "Plummer sphere in equilibrium",
+  "blurb": "A star cluster of 100,000 particles of total mass 1 in a Plummer sphere of scale radius 0.1, each star moving with a velocity drawn from the sphere’s own equilibrium (Aarseth, Hénon & Wielen 1974), in near-empty gas. The stars pull on one another through the mesh’s self-gravity, softened at two cells, and the cluster should keep its shape: the diagnostics give the stars’ kinetic and potential energy, whose ratio stays near the virial 0.5. The crossing time is 0.08.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "box": 2,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "isolated",
+    "G": 1,
+    "floors": {
+      "rho": 1e-9,
+      "p": 1e-12
+    }
+  },
+  "background": {
+    "rho": 1e-7,
+    "p": 1e-10
+  },
+  "parts": [
+    {
+      "kind": "cluster",
+      "id": "stars",
+      "count": 100000,
+      "mass": 1,
+      "profile": "plummer",
+      "radius": 0.1,
+      "velocities": "virial",
+      "seed": 7
+    }
+  ],
+  "run": {
+    "tEnd": 2,
+    "checkpointDt": 0.05,
+    "tDyn": 0.08
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "volume"
+  }
+}

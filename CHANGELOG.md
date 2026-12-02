@@ -21,6 +21,21 @@ What changed in each release of Shaderous. A release's section here is the body 
   - Del Zanna & Bucciantini's 2D Riemann problem (*Relativistic 2D Riemann problem*).
   - Martí & Müller's first blast wave run into a dense cloud (*Relativistic shock hitting a
     cloud*).
+- **Astrophysical presets** made from parts that were already there:
+  - *Bondi accretion* (Accretion disks): isothermal gas falling onto a point mass with a sink,
+    in axisymmetric (R, z). Its accretion rate reaches 0.98 of Bondi's by t = 20.
+  - *Bondi-Hoyle-Lyttleton accretion* (Accretion disks): a point mass in a Mach 3 wind tunnel,
+    with a bow shock, an accretion line, and the flip-flop instability in 2D. In 3D at the default
+    grid, the rate settles at about 0.3 of Hoyle & Lyttleton's.
+  - *Star cluster* (Gravitational collapse): a Plummer sphere of 100,000 particles in
+    equilibrium, whose virial ratio stays at 0.495 over ten crossing times, and the same sphere
+    collapsing from rest into violent relaxation. These are the first presets with the `cluster`
+    part.
+  - *Shock hitting an interstellar cloud* (Instabilities): a cold cloud in warm gas of the
+    two-phase interstellar medium, both in thermal balance, hit by a Mach 5 shock, with cooling
+    and conduction, and without them.
+  - *Blast in a stratified atmosphere* (Shocks and blasts): a blast halfway up 10 scale heights,
+    stored against the column at rest (Reference state: Column).
 
 ### Fixed
 

@@ -1,0 +1,93 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "blast-atmosphere",
+  "name": "Blast in a stratified atmosphere",
+  "group": "Shocks and blasts",
+  "family": "blast-atmosphere",
+  "familyName": "Blast in a stratified atmosphere",
+  "variant": "10 scale heights",
+  "blurb": "A blast halfway up an isothermal atmosphere 10 scale heights deep, in a uniform field. The shock runs slowly into the dense gas below and fast into the thin gas above, so the blast grows into an egg shape and breaks out through the top by t = 0.3, while the shock running down weakens as the gas thickens. The atmosphere is stored as its difference from the column at rest (Reference state: Column), so the gas away from the blast stays still.",
+  "domain": {
+    "ndim": 2,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        0,
+        0,
+        2
+      ],
+      "hi": [
+        0,
+        0,
+        1
+      ]
+    },
+    "bc2d": {
+      "lo": [
+        0,
+        2,
+        0
+      ],
+      "hi": [
+        0,
+        1,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0,
+    "gext": {
+      "down": 1
+    },
+    "reference": "column",
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-14
+    }
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "atmosphere",
+      "T": 0.1,
+      "rho0": 1
+    },
+    {
+      "kind": "region",
+      "id": "blast",
+      "shape": {
+        "type": "sphere",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "radius": 0.02
+      },
+      "energy": 0.002,
+      "s": 1
+    }
+  ],
+  "run": {
+    "tEnd": 0.6,
+    "checkpointDt": 0.02
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice",
+    "axis": 2
+  },
+  "featured": [
+    "physics.reference"
+  ]
+}

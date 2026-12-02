@@ -17,13 +17,13 @@ export const PRESET_FILES: Record<string, SetupSpec> = Object.fromEntries(Object
  */
 export const PRESET_ORDER: readonly string[] = [
   // Instabilities
-  'kelvin-helmholtz', 'kelvin-helmholtz-he-h', 'kelvin-helmholtz-mhd', 'rayleigh-taylor', 'convection', 'thermal-instability', 'thermal-instability-hhe', 'driven-turbulence',
+  'kelvin-helmholtz', 'kelvin-helmholtz-he-h', 'kelvin-helmholtz-mhd', 'rayleigh-taylor', 'convection', 'thermal-instability', 'thermal-instability-hhe', 'cloud-crushing', 'cloud-crushing-adiabatic', 'driven-turbulence',
   // Slow flows
   'taylor-green', 'shear-layers', 'cylinder-wake', 'wind-tunnel', 'wind-turbine', 'lid-driven-cavity', 'lid-driven-cavity-liquid', 'gresho', 'gresho-gas',
   // Shocks and blasts
   'sedov', 'sedov-rad', 'blast-axisymmetric', 'blast-spherical', 'sod-x', 'sod-y', 'sod-z', 'sod-diag', 'strong-shock',
   'riemann-einfeldt', 'riemann-stationary-contact', 'riemann-slow-shock', 'riemann-shock-contact-shock', 'riemann-leblanc',
-  'shu-osher', 'woodward-colella', 'riemann-2d-3', 'riemann-2d-6', 'riemann-2d-12',
+  'blast-atmosphere', 'shu-osher', 'woodward-colella', 'riemann-2d-3', 'riemann-2d-6', 'riemann-2d-12',
   'noh-spherical', 'noh-cylindrical', 'noh-planar', 'noh-cartesian', 'uniform-collapse-spherical', 'uniform-collapse-cylindrical', 'uniform-collapse-planar',
   'coggeshall-1', 'coggeshall-2', 'coggeshall-6',
   'mader', 'ehep',
@@ -34,13 +34,13 @@ export const PRESET_ORDER: readonly string[] = [
   // Stars and planets: single bodies in their own gravity
   'polytrope', 'polytrope-dipole', 'polytrope-random', 'polytrope-rotating', 'white-dwarf', 'sub-chandra', 'planet',
   // Gravitational collapse
-  'jeans', 'evrard', 'sphere', 'isothermal-collapse', 'second-collapse', 'zeldovich-pancake',
+  'jeans', 'evrard', 'sphere', 'isothermal-collapse', 'second-collapse', 'zeldovich-pancake', 'plummer', 'plummer-collapse',
   // Binaries and encounters: two bodies, at least one of them gas
   'roche-lobe-overflow', 'roche-lobe-overflow-stars', 'common-envelope', 'common-envelope-ideal',
   'tidal-disruption', 'tidal-disruption-hhe', 'tidal-disruption-full', 'tidal-disruption-n3', 'tidal-disruption-n3-full', 'tidal-disruption-dipole', 'tidal-disruption-random', 'tidal-disruption-full-random',
   'wd-collision', 'wd-collision-burning', 'moon-forming-impact',
   // Accretion disks
-  'binary', 'mri-disk', 'shearing-wave', 'mri-box',
+  'binary', 'bondi', 'bondi-hoyle', 'mri-disk', 'shearing-wave', 'mri-box',
   // Galaxies
   'galaxy-disk', 'galaxy-disk-3d', 'galaxy-shocks', 'galaxy-shocks-3d', 'galaxy-gas', 'galaxy-ism', 'galaxy', 'galaxy-live-ism',
   // Magnetic fields

@@ -1,0 +1,67 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "plummer-collapse",
+  "name": "Star cluster: collapse from rest",
+  "group": "Gravitational collapse",
+  "family": "star-cluster",
+  "familyName": "Star cluster",
+  "variant": "Collapse from rest",
+  "blurb": "The Plummer sphere of the equilibrium preset, 100,000 stars of total mass 1 and scale radius 0.1, with every star started at rest in near-empty gas. Its center falls in first and the rest follows, overshoots and bounces. Its ratio of kinetic to potential energy swings past and back, then settles at about 0.43 within a few crossing times (here 0.08), and the cluster is left denser at its center with stars thrown out onto long orbits: violent relaxation (Lynden-Bell 1967). The stars pull on one another through the mesh’s self-gravity, softened at two cells; the stars’ total energy holds to 4%, most of the change at the first bounce.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "box": 2,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "isolated",
+    "G": 1,
+    "floors": {
+      "rho": 1e-09,
+      "p": 1e-12
+    }
+  },
+  "background": {
+    "rho": 1e-07,
+    "p": 1e-10
+  },
+  "parts": [
+    {
+      "kind": "cluster",
+      "id": "stars",
+      "count": 100000,
+      "mass": 1,
+      "profile": "plummer",
+      "radius": 0.1,
+      "velocities": "rest",
+      "seed": 7
+    }
+  ],
+  "run": {
+    "tEnd": 2,
+    "checkpointDt": 0.05,
+    "tDyn": 0.08
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "volume"
+  }
+}

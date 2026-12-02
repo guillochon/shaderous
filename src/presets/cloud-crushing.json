@@ -1,0 +1,97 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "group": "Instabilities",
+  "family": "cloud-crushing",
+  "familyName": "Shock hitting an interstellar cloud",
+  "domain": {
+    "ndim": 2,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "background": {
+    "rho": 0.295,
+    "p": 1.9877,
+    "s": 0
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "shocked",
+      "shape": {
+        "type": "half",
+        "normal": [
+          1,
+          0,
+          0
+        ],
+        "at": -0.35
+      },
+      "rho": 1.0536,
+      "p": 61.619,
+      "v": [
+        12.064,
+        0,
+        0
+      ],
+      "s": 0
+    },
+    {
+      "kind": "region",
+      "id": "cloud",
+      "shape": {
+        "type": "sphere",
+        "center": [
+          -0.15,
+          0,
+          0
+        ],
+        "radius": 0.05
+      },
+      "rho": 24.6,
+      "p": 1.9877,
+      "s": 1
+    }
+  ],
+  "run": {
+    "tEnd": 0.1,
+    "checkpointDt": 0.005
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  },
+  "id": "cloud-crushing",
+  "name": "Shock hitting an interstellar cloud",
+  "variant": "Cooling",
+  "blurb": "A cold cloud (81 K, 24.6 hydrogen atoms per cm³) in warm interstellar gas (6740 K, 0.30 per cm³), the two in pressure balance and each in thermal balance with the interstellar heating and cooling (Koyama & Inutsuka 2002), hit by a shock that starts at Mach 5. The shocked gas cools within a few cells of the front, the gas driving it as well, so the shock slows and leaves a cold dense sheet behind it. The cloud is squeezed into a thin dense ribbon trailing a tail, its gas kept cold where without cooling it is shredded and mixed away: set it beside the run without cooling. Later the shocked gas falls into the unstable range of the cooling and breaks into stripes. Conduction sets the smallest clumps. The passive scalar marks the cloud’s gas. Units: density in atoms per cm³, temperature in 1000 K.",
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0,
+    "cooling": "ism",
+    "coolParams": {
+      "heat": 50,
+      "tUnit": 1000,
+      "tFloor": 0.02
+    },
+    "conductivity": 0.0003
+  }
+}

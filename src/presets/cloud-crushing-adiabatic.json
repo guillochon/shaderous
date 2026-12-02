@@ -1,0 +1,90 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "group": "Instabilities",
+  "family": "cloud-crushing",
+  "familyName": "Shock hitting an interstellar cloud",
+  "domain": {
+    "ndim": 2,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "background": {
+    "rho": 0.295,
+    "p": 1.9877,
+    "s": 0
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "shocked",
+      "shape": {
+        "type": "half",
+        "normal": [
+          1,
+          0,
+          0
+        ],
+        "at": -0.35
+      },
+      "rho": 1.0536,
+      "p": 61.619,
+      "v": [
+        12.064,
+        0,
+        0
+      ],
+      "s": 0
+    },
+    {
+      "kind": "region",
+      "id": "cloud",
+      "shape": {
+        "type": "sphere",
+        "center": [
+          -0.15,
+          0,
+          0
+        ],
+        "radius": 0.05
+      },
+      "rho": 24.6,
+      "p": 1.9877,
+      "s": 1
+    }
+  ],
+  "run": {
+    "tEnd": 0.1,
+    "checkpointDt": 0.005
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  },
+  "id": "cloud-crushing-adiabatic",
+  "name": "Shock hitting an interstellar cloud: no cooling",
+  "variant": "No cooling",
+  "blurb": "The cloud of the preset with cooling, hit by the same Mach 5 shock, with cooling, heating and conduction off. The shocked gas stays hot, the cloud is flattened, and the gas flowing past it rolls up its edges and shreds it within a few cloud-crushing times, here 0.03 (Klein, McKee & Colella 1994): set it beside the run with cooling. The passive scalar marks the cloud’s gas.",
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0
+  }
+}
