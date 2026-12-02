@@ -312,7 +312,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     // is uniform (the face pressure of a relativistic flux is not mom - m vn: S_n is not D v_n).
     if (SR) {
       let st = sr_state(p0.a.x, p0.a.yzw, p0.b.x);
-      let vv = p0.a.yzw / sqrt(1.0 + dot(p0.a.yzw, p0.a.yzw));
+      let vv = p0.a.yzw / sqrt(1.0 + dot3(p0.a.yzw, p0.a.yzw));
       src_r = (g.wr.y - g.wr.x) * p0.b.x + (st.S.y * vv.y + st.S.z * vv.z) * g.ir;
       src_t = (g.wt.y - g.wt.x) * (p0.b.x + st.S.z * vv.z);
     }
@@ -385,7 +385,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     let ke = select(kx, kick, !flux_work);
     // (The kick is (rho - rho_ref) g for a gas stored as its deviation from a reference, its
     // kinetic energy that of the whole density.)
-    ekick = dot(ke, u1.yzw + 0.5 * kick) / max(u1.x + g_aref.x, P.rho_floor);
+    ekick = dot3(ke, u1.yzw + 0.5 * kick) / max(u1.x + g_aref.x, P.rho_floor);
   }
 
   // Turbulence driving (hydro/drive.wgsl): a whole step's kick, in kick form.

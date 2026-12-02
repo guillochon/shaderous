@@ -23,7 +23,7 @@ const Z_MIN: f32 = 0.3;
 fn riemann_flux(l0: Side, r0: Side, w_hll: f32) -> Flux {
   var l = l0;
   var r = r0;
-  let z = min(1.0, max(Z_MIN, max(length(l0.v) / l0.cs, length(r0.v) / r0.cs)));
+  let z = min(1.0, max(Z_MIN, max(len3(l0.v) / l0.cs, len3(r0.v) / r0.cs)));
   let mean = 0.5 * (l0.v + r0.v);
   let half = 0.5 * z * (l0.v - r0.v);
   l.v = mean + half;
@@ -31,8 +31,8 @@ fn riemann_flux(l0: Side, r0: Side, w_hll: f32) -> Flux {
   let sl = min(l.v.x - l.cs, r.v.x - r.cs);
   let sr = max(l.v.x + l.cs, r.v.x + r.cs);
 
-  let el = l.eint + 0.5 * l.rho * dot(l.v, l.v);
-  let er = r.eint + 0.5 * r.rho * dot(r.v, r.v);
+  let el = l.eint + 0.5 * l.rho * dot3(l.v, l.v);
+  let er = r.eint + 0.5 * r.rho * dot3(r.v, r.v);
   let ml = l.rho * l.v;
   let mr = r.rho * r.v;
 

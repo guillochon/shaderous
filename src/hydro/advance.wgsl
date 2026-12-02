@@ -20,7 +20,7 @@ fn advance_dev(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kic
   let pdv = max(p_half + r.y, P.p_floor) * net.vn;
   let eid = u2.y + dtdx * (net.ei + pdv);
   let sc = u2.z + dtdx * net.s;
-  let en = dual_energy_dev(rho, 0.5 * dot(mom, mom) / rho, Ed, eid, r.z);
+  let en = dual_energy_dev(rho, 0.5 * dot3(mom, mom) / rho, Ed, eid, r.z);
   return NewState(vec4<f32>(rd, mom), vec4<f32>(en.x, en.y, sc, 0.0));
 }
 
@@ -48,7 +48,7 @@ fn sr_advance(u1: vec4<f32>, u2: vec4<f32>, dm: f32, dmom: vec3<f32>, de: f32, d
   // 1e10 under the floor, and hit the pressure floor; with this, none does.)
   let sig = max((u1.x * g_sr_sigma + dsig) / max(D, P.rho_floor), 0.0);
   if (sr_cold(r) && (g_sr_shock < 0.5 || r.p < sig * pow(max(r.rho, 1.0e-30), sr_gamma()))) {
-    r = sr_recover_entropy(D, S, sig, length(r.u));
+    r = sr_recover_entropy(D, S, sig, len3(r.u));
     let s = sr_state(r.rho, r.u, r.p);
     return NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, r.e, sc, 0.0));
   }
@@ -81,7 +81,7 @@ fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: v
   let sc = u2.z + dtdx * net.s;
 
   g_kphi = swirl_ke(rho, mom);
-  var en = dual_energy(rho, 0.5 * dot(mom, mom) / rho, E, eint);
+  var en = dual_energy(rho, 0.5 * dot3(mom, mom) / rho, E, eint);
   // A cell the Jeans floor holds up: the floor is a pressure for the dynamics, not heat. Its
   // pressure does work in the fluxes and in p dV, many times the gas's own heat where the floor is
   // far above it, so an expanding cell lost all its heat in a few steps (to the pressure floor:
@@ -101,7 +101,7 @@ fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: v
       let k = cs * cs * rho0 / pth;
       if (k > 0.0 && k < 10.0) {
         let ei = e0 * pow(rho / rho0, k);
-        en = vec2<f32>(0.5 * dot(mom, mom) / rho + ei, ei);
+        en = vec2<f32>(0.5 * dot3(mom, mom) / rho + ei, ei);
       }
     }
   }
@@ -109,7 +109,7 @@ fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: v
   let tame = tame_fluff(rho, mom, en.y);
   if (tame.changed) {
     mout = tame.mom;
-    en = vec2<f32>(0.5 * dot(mout, mout) / rho + tame.eint, tame.eint);
+    en = vec2<f32>(0.5 * dot3(mout, mout) / rho + tame.eint, tame.eint);
   }
   return NewState(vec4<f32>(rho, mout), vec4<f32>(en.x, en.y, sc, 0.0));
 }

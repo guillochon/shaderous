@@ -121,6 +121,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // The passive scalar rode on the advective mass flux: it keeps its value per unit mass.
   let sc = u2.z * rho / max(u1.x, P.rho_floor);
   textureStore(O1, c, vec4<f32>(rho, mom));
-  textureStore(O2, c, vec4<f32>(0.5 * dot(mom, mom) / rho + eint, eint, sc, u2.w));
+  textureStore(O2, c, vec4<f32>(0.5 * dot3(mom, mom) / rho + eint, eint, sc, u2.w));
   pwall_store(c);
 }

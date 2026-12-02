@@ -33,8 +33,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let rho = max(u1.x, P.rho_floor);
   let m1 = u1.yzw + g.yzw;
   let eb = rad_eb_blk(inv.slot, inv.l);
-  let ke0 = 0.5 * dot(u1.yzw, u1.yzw) / rho + eb;
-  let ke1 = 0.5 * dot(m1, m1) / rho + eb;
+  let ke0 = 0.5 * dot3(u1.yzw, u1.yzw) / rho + eb;
+  let ke1 = 0.5 * dot3(m1, m1) / rho + eb;
   let eint = max(g.x, eos_eint_floor(rho));
   let E = u2.x + (eint - u2.y) + (ke1 - ke0);
   g_kphi = swirl_ke(rho, m1);

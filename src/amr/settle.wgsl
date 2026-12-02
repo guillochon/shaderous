@@ -337,7 +337,7 @@ fn finish(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index
         // (A star in a binary turns with the orbit about its own center.)
         let v = s.v.xyz + s.v.w * vec3<f32>(-(x.y - s.c.y), x.x - s.c.x, 0.0);
         u1 = vec4<f32>(r, r * v);
-        u2 = vec4<f32>(eint + 0.5 * r * dot(v, v), eint, r * s.r.z, u2.w);
+        u2 = vec4<f32>(eint + 0.5 * r * dot3(v, v), eint, r * s.r.z, u2.w);
       } else {
         // Ambient gas at rest, in rough pressure balance with the stars' outermost layers.
         let e = eos_eint_from_p(S.f.y, S.f.z);

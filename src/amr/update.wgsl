@@ -566,7 +566,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     var eint = nw.u2.y;
     if (flux_work) {
       g_kphi = swirl_ke(rho, mom);
-      let en = dual_energy(rho, 0.5 * dot(mom, mom) / rho, E, eint);
+      let en = dual_energy(rho, 0.5 * dot3(mom, mom) / rho, E, eint);
       E = en.x;
       eint = en.y;
     } else {

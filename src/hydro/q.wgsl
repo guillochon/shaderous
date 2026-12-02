@@ -151,7 +151,7 @@ fn isen_inc(l: Q, c: Q, r: Q, bx: f32, df: f32, sgn: f32) -> vec2<f32> {
   // The bound (ISEN_CAP and ISEN_ROOM above).
   let ks = clamp(2.0 - max(abs(wl.y - wc.y), abs(wr.y - wc.y)) / (ISEN_SMOOTH * wc.y), 0.0, 1.0);
   let ka = clamp(2.0 - max(abs(tl), abs(tr)) / (ISEN_ADIABAT * wc.x), 0.0, 1.0);
-  let kv = clamp(2.0 - max(length(r.a.yzw - c.a.yzw), length(c.a.yzw - l.a.yzw)) / (ISEN_SHEAR * max(c.b.z, 1e-30)), 0.0, 1.0);
+  let kv = clamp(2.0 - max(len3(r.a.yzw - c.a.yzw), len3(c.a.yzw - l.a.yzw)) / (ISEN_SHEAR * max(c.b.z, 1e-30)), 0.0, 1.0);
   let bound = max(ISEN_CAP * min(abs(wc.x - wl.x), abs(wr.x - wc.x)), ISEN_ROOM * wc.x * ks * ka * kv);
   return vec2<f32>(2.0 * sgn * (rf - wc.x) - rs, bound);
 }

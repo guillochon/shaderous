@@ -86,7 +86,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // self-gravity's work for the whole step is already in E.
     E += dot(kx, u1.yzw + 0.5 * kick) / u1.x;
     g_kphi = swirl_ke(u1.x, mom);
-    let en = dual_energy(u1.x, 0.5 * dot(mom, mom) / u1.x + emag, E, eint);
+    let en = dual_energy(u1.x, 0.5 * dot3(mom, mom) / u1.x + emag, E, eint);
     E = en.x;
     eint = en.y;
   }
@@ -101,7 +101,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (tame.changed) {
     mom = tame.mom;
     eint = tame.eint;
-    E = 0.5 * dot(mom, mom) / u1.x + emag + eint;
+    E = 0.5 * dot3(mom, mom) / u1.x + emag + eint;
   }
   textureStore(O1, c, vec4<f32>(u1.x, mom));
   textureStore(O2, c, vec4<f32>(E, eint, u2.z, u2.w));

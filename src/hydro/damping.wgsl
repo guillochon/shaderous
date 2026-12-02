@@ -46,7 +46,7 @@ fn apply_damping(st: NewState, x: vec3<f32>, dt: f32, t: f32) -> NewState {
   if (calm > 0.0) {
     let keep = exp(-calm * dt);
     let rho = max(s.u1.x, P.rho_floor);
-    let ke = 0.5 * dot(s.u1.yzw, s.u1.yzw) / rho;
+    let ke = 0.5 * dot3(s.u1.yzw, s.u1.yzw) / rho;
     s = NewState(vec4<f32>(s.u1.x, s.u1.yzw * keep), vec4<f32>(s.u2.x - ke * (1.0 - keep * keep), s.u2.yzw));
   }
   if (!DAMPING) { return s; }
@@ -64,7 +64,7 @@ fn apply_damping(st: NewState, x: vec3<f32>, dt: f32, t: f32) -> NewState {
   let e = s.u2.y / rho;
   let et = eos_eint_from_p(tg.rho, tg.p) / tg.rho;
   var eint = rn * (e + (et - e) * f);
-  let ke = 0.5 * dot(mom, mom) / rn;
+  let ke = 0.5 * dot3(mom, mom) / rn;
   var E = ke + eint;
   let en = dual_energy(rn, ke, E, eint);
   E = en.x;

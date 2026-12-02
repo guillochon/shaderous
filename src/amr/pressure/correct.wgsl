@@ -80,6 +80,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // The internal-energy slot, which a liquid does not use, carries the solved pressure to the
   // next step: its predictor's gradient and its solve's start (it is regridded and its ghosts
   // filled with the rest of the state).
-  textureStore(O2, c, vec4<f32>(0.5 * dot(mom, mom) / rho + eint, pnew, sc, u2.w));
+  textureStore(O2, c, vec4<f32>(0.5 * dot3(mom, mom) / rho + eint, pnew, sc, u2.w));
   apwall_store(c);
 }

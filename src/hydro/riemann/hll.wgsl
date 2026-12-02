@@ -3,8 +3,8 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
   let sl = min(l.v.x - l.cs, r.v.x - r.cs);
   let sr = max(l.v.x + l.cs, r.v.x + r.cs);
 
-  let el = l.eint + 0.5 * l.rho * dot(l.v, l.v);
-  let er = r.eint + 0.5 * r.rho * dot(r.v, r.v);
+  let el = l.eint + 0.5 * l.rho * dot3(l.v, l.v);
+  let er = r.eint + 0.5 * r.rho * dot3(r.v, r.v);
   let ml = l.rho * l.v;
   let mr = r.rho * r.v;
 

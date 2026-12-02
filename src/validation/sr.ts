@@ -441,7 +441,7 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-blast-2d',
     name: 'Special relativity: 2D blast symmetry',
-    criterion: 'p = 1000 inside radius 0.1, 0.01 outside, 128^2, t = 0.15 (later the center empties to 1e-6 of the density and its gas reaches W = 40, where even the float64 reference loses its symmetry): the mirror images in x and y and the image across the diagonal equal to 1e-5 of the largest density (measured: all three equal to the bit; across the diagonal 3e-3 before the sums of squares were made independent of the order of their terms, hydro/sr.wgsl sr_sum3); no floored cells',
+    criterion: 'p = 1000 inside radius 0.1, 0.01 outside, 128^2, t = 0.15 (later the center empties to 1e-6 of the density and its gas reaches W = 40, where even the float64 reference loses its symmetry): the mirror images in x and y and the image across the diagonal equal to 1e-5 of the largest density (measured: all three equal to the bit; across the diagonal 3e-3 before the sums of squares were made independent of the order of their terms, hydro/common.wgsl sum3); no floored cells',
 
     async run(gpu) {
       const n = 128;

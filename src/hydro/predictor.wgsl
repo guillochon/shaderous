@@ -69,7 +69,7 @@ fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q
   var Dh = s0.D - h * (dx.D + dy.D + dz.D);
   var Sh = s0.S - h * (dx.S + dy.S + dz.S);
   var Th = s0.tau - h * (dx.tau + dy.tau + dz.tau);
-  let v = q.a.yzw / sqrt(1.0 + sr_dot(q.a.yzw, q.a.yzw));
+  let v = q.a.yzw / sqrt(1.0 + dot3(q.a.yzw, q.a.yzw));
   // A spherical run: the divergence's geometric terms, with k = dt/2 times the cell's average of
   // 1/r and ct = cot(theta). For a density q with flux G, (2 G_r + ct G_theta) / r; for the
   // momenta, also the curvature of S v: S_r loses S_theta v_theta + S_phi v_phi, S_theta gains
@@ -101,11 +101,11 @@ fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q
   // carried half a step along v with its differences across the cell's faces.
   if (shock < 0.5 && sr_cold(r)) {
     let ds = vec3<f32>(sr_dsigma(q, sx), sr_dsigma(q, sy), sr_dsigma(q, sz)) * g_hr;
-    let sig = max(sr_entropy(q.a.x, q.b.x) - h * sr_dot(v, ds), 0.0);
-    r = sr_recover_entropy(Dh, Sh, sig, sr_len(r.u));
+    let sig = max(sr_entropy(q.a.x, q.b.x) - h * dot3(v, ds), 0.0);
+    r = sr_recover_entropy(Dh, Sh, sig, len3(r.u));
   }
   let a = vec4<f32>(r.rho, r.u);
-  let b = vec2<f32>(r.p, q.b.y - h * sr_dot(v, vec3<f32>(sx.b.y, sy.b.y, sz.b.y)));
+  let b = vec2<f32>(r.p, q.b.y - h * dot3(v, vec3<f32>(sx.b.y, sy.b.y, sz.b.y)));
   // Positivity of the face states, as below; and a recovery that floored.
   if (r.floored || !(a.x + fall > 0.0 && b.x - 0.5 * big > 0.0)) {
     return Q(q.a, vec4<f32>(q.b.xy, shock, 1.0));
@@ -218,8 +218,8 @@ fn predictor(q: Q, xm0: Q, xp0: Q, ym0: Q, yp0: Q, zm0: Q, zp0: Q, g: vec3<f32>,
   // A gas stored as its deviation from a reference: the reference's own gradients are advected
   // too (its pressure's, along the balance, as the reconstruction has it).
   if (REF_DEV) {
-    da.x += dot(v, g_rds * mask);
-    db.x -= g_qs.x * 0.5 * dot(v, (hi.face + lo.face) * mask);
+    da.x += dot3(v, g_rds * mask);
+    db.x -= g_qs.x * 0.5 * dot3(v, (hi.face + lo.face) * mask);
   }
   var gradp = vec3<f32>(sx.b.x, sy.b.x, sz.b.x);
   var acoustic = 1.0;

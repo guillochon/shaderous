@@ -410,7 +410,7 @@ every existing GPU test still passes with `SR = false`.
   face's normal first). Del Zanna & Bucciantini's 2D Riemann problem (preset `sr-riemann-2d`)
   showed it most: bit-equal for 3 steps, 3e-7 at the meeting point by step 4, 5e-6 by step 8, and
   5% of the peak density across the diagonal by t = 0.4, in the lower-left quadrant. Every such sum
-  now goes through `sr_sum3` (hydro/sr.wgsl), which adds the three products smallest first; the
+  now goes through `sum3` (hydro/common.wgsl, shared since with the Newtonian step), which adds the three products smallest first; the
   min and max between them keep a compiler from fusing a multiply into the adds. Both problems now
   keep the diagonal to the bit (the Riemann problem to t = 0.4), at no measurable cost (600 steps
   of the W = 7 jet at 1024^2: 0.96 s before, 1.00 s after, two runs each). `sr-blast-2d` takes

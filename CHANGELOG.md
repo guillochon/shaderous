@@ -39,12 +39,14 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Fixed
 
-- **Relativistic runs keep their symmetry across the diagonal**, to the bit. Before, a y face
-  rounded differently from the matching x face: a compiler may fuse a multiply into the add after
-  it, and the solver takes a y face's velocity components in another order. Every sum of squares
-  and dot product in the relativistic step now adds its terms smallest first, so the order of the
-  components no longer matters. The 2D Riemann problem was off by 5% of its peak density across
-  the diagonal by t = 0.4, and the 2D blast by 3e-3; both are now exact, at no measurable cost.
+- **Runs keep their symmetry across the diagonal**, to the bit. Before, a y face rounded
+  differently from the matching x face: a compiler may fuse a multiply into the add after it, and
+  the solver takes a y face's velocity components in another order. Every sum of squares and dot
+  product in the step now adds its terms smallest first, so the order of the components no
+  longer matters. The relativistic 2D Riemann problem was off by 5% of its peak density across
+  the diagonal by t = 0.4, and the relativistic 2D blast by 3e-3. The Newtonian 2D Riemann
+  problems and the Sedov blast, on the uniform grid and on blocks, were off by up to 2e-5. All are
+  now exact, at no measurable cost. Magnetic runs keep their old sums for now.
 
 ## 0.5.0 (2026-12-02)
 

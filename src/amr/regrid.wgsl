@@ -39,7 +39,7 @@ fn cons_from_w(c: vec3<i32>) -> MaybeCons {
     return MaybeCons(Cons(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, s.e, s.D * w2.z, 0.0)), true);
   }
   let m = w1.x * w1.yzw;
-  return MaybeCons(Cons(vec4<f32>(w1.x, m), vec4<f32>(w2.w + 0.5 * dot(m, w1.yzw), w2.w, w1.x * w2.z, 0.0)), true);
+  return MaybeCons(Cons(vec4<f32>(w1.x, m), vec4<f32>(w2.w + 0.5 * dot3(m, w1.yzw), w2.w, w1.x * w2.z, 0.0)), true);
 }
 
 @compute @workgroup_size(8, 8, 4)
@@ -109,13 +109,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       for (var j = 0; j < kids_y(); j++) {
         for (var i = 0; i < 2; i++) {
           let ch = prolong_child(uc, s, vec3<i32>(i, j, k));
-          ke += child_weight(src, lc, i, j) * 0.5 * dot(ch.a.yzw, ch.a.yzw) / max(ch.a.x, P.rho_floor);
+          ke += child_weight(src, lc, i, j) * 0.5 * dot3(ch.a.yzw, ch.a.yzw) / max(ch.a.x, P.rho_floor);
         }
       }
     }
     ke *= kids_w();
     // (Special relativity keeps the interpolated tau, which conserves it; its e is recovered below.)
-    if (!SR) { u.b.x = 0.5 * dot(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor) + u.b.y + (uc.b.x - uc.b.y - ke); }
+    if (!SR) { u.b.x = 0.5 * dot3(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor) + u.b.y + (uc.b.x - uc.b.y - ke); }
     let pb = PAINT[2u + u32(inv.slot)];
     if (pb > 0u) {
       let li = u32((l.z * BS + l.y) * BS + l.x);
@@ -130,7 +130,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           u.b.x = w.e;
           u.b.y = w.e;
         }
-        u.b.x -= select(0.5 * dot(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor), 0.0, SR);
+        u.b.x -= select(0.5 * dot3(u.a.yzw, u.a.yzw) / max(u.a.x, P.rho_floor), 0.0, SR);
         u.a = vec4<f32>(u.a.x, 0.0, 0.0, 0.0);
         u.b.w = f32(m);
       } else if (u.b.w >= 0.5 && ((PAINT[1] >> u32(round(u.b.w))) & 1u) != 0u) {

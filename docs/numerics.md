@@ -4723,10 +4723,14 @@ enthalpy falls.
 
 Single precision limits the speed to $`W = 50`$. A 2D blast keeps its mirror symmetries and its
 diagonal one to the bit. The diagonal holds only because every sum over a vector's components
-(its squared length, a dot product) adds the products smallest first: a compiler may fuse a
-multiply into the add after it, and a y face, whose components the solver takes in another order,
-then rounded differently from the matching x face. Before the sums were sorted, the blast kept its
-diagonal to $`3\times10^{-3}`$, and Del Zanna and Bucciantini's 2D Riemann problem only to 5%.
+(its squared length, a dot product) adds the products smallest first (`sum3`, hydro/common.wgsl):
+a compiler may fuse a multiply into the add after it, and a y face, whose components the solver
+takes in another order, then rounded differently from the matching x face. Before the sums were
+sorted, the blast kept its diagonal to $`3\times10^{-3}`$, and Del Zanna and Bucciantini's 2D
+Riemann problem only to 5%. The Newtonian step sorts its sums the same way (its kinetic energies
+in the solvers, the energy update, the sources, and on blocks the flux correction and the
+re-mesh), and keeps the diagonal of a Sedov blast and of Lax and Liu's 2D Riemann problems to the
+bit, where it kept them to about $`10^{-5}`$. The magnetic field's sums are not sorted yet.
 
 [Galeazzi2013]: https://doi.org/10.1103/PhysRevD.88.064009
 [MPB2005]: https://doi.org/10.1086/430905

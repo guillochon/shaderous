@@ -48,5 +48,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let rho = max(a.x, P.rho_floor);
   let eint = eos_eint_from_p(rho, eos_pressure(rho, 0.0));
   textureStore(O1, c, vec4<f32>(rho, a.yzw));
-  textureStore(O2, c, vec4<f32>(0.5 * dot(a.yzw, a.yzw) / rho + eint, eint, s, 0.0));
+  textureStore(O2, c, vec4<f32>(0.5 * dot3(a.yzw, a.yzw) / rho + eint, eint, s, 0.0));
 }

@@ -22,7 +22,7 @@ fn source_weight(x: vec3<f32>, s: Source) -> f32 {
   if (P.bc_lo.x == 0u) { d.x -= round(d.x); }
   if (P.bc_lo.y == 0u) { d.y -= round(d.y); }
   if (P.dims.z == 1u) { d.z = 0.0; } else if (P.bc_lo.z == 0u) { d.z -= round(d.z); }
-  let r = length(d) / s.pos.w;
+  let r = len3(d) / s.pos.w;
   if (r >= 1.0) { return 0.0; }
   return 1.0 - smoothstep(min(1.0 - s.vel.w, 0.999), 1.0, r);
 }
@@ -65,7 +65,7 @@ fn apply_sources(st: NewState, x: vec3<f32>, dt: f32) -> NewState {
     }
   }
   if (!hit) { return st; }
-  let ke = 0.5 * dot(mom, mom) / rho;
+  let ke = 0.5 * dot3(mom, mom) / rho;
   var E = ke + eint;
   if (!EOS_HAS_ENERGY) {
     let en = dual_energy(rho, ke, E, eint);

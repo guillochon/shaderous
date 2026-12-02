@@ -207,6 +207,21 @@ var<private> g_cyl_r: f32 = 0.0;
 // Special-relativistic gas (plans/special-relativity.md): SR, a constant set by the slot
 // <relativity> (src/sim.ts hydroSlots), off unless a run asks; every branch on it is compiled
 // out of the others. Its pieces are hydro/sr.wgsl.
+// Sums over a vector's three components that give the same bits whatever order the components
+// come in: the products sorted, then added smallest first. A face along y, whose components the
+// solvers take in another order than a face along x does, then rounds as the matching x face, and
+// a problem symmetric across the diagonal stays so to the bit. (WGSL lets a compiler fuse a
+// multiply into the add after it, so dot() and length() of permuted vectors can differ in the last
+// bit; the relativistic 2D Riemann problem grew that to 5% of its density across the diagonal.)
+// The min and max between the products keep them from being fused.
+fn sum3(p: vec3<f32>) -> f32 {
+  let lo = min(min(p.x, p.y), p.z);
+  let hi = max(max(p.x, p.y), p.z);
+  let mid = max(min(p.x, p.y), min(max(p.x, p.y), p.z));
+  return (lo + mid) + hi;
+}
+fn dot3(a: vec3<f32>, b: vec3<f32>) -> f32 { return sum3(a * b); }
+fn len3(a: vec3<f32>) -> f32 { return sqrt(sum3(a * a)); }
 #include <relativity>
 #include "hydro/sr.wgsl"
 fn spherical() -> bool {

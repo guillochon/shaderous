@@ -167,7 +167,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let E = u2.x + ek - dtdx * (de + c2.x);
   let eint = u2.y - dtdx * (pc * dvh + c2.y);
   g_kphi = 0.0;
-  let en = dual_energy(rho, 0.5 * dot(mom, mom) / rho, E, eint);
+  let en = dual_energy(rho, 0.5 * dot3(mom, mom) / rho, E, eint);
   textureStore(O1, c, vec4<f32>(rho, mom));
   textureStore(O2, c, vec4<f32>(en.x, en.y, u2.z - dtdx * c2.z, u2.w));
   pwall_store(c);

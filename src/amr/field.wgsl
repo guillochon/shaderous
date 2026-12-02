@@ -355,7 +355,7 @@ fn bake(@builtin(global_invocation_id) gid: vec3<u32>) {
   let v = vec3<f32>(bake_var(2u, i), bake_var(3u, i), bake_var(4u, i));
   let eint = eos_eint_from_p(rho, p);
   let u1 = vec4<f32>(rho, rho * v);
-  let u2 = vec4<f32>(eint + 0.5 * rho * dot(v, v), eint, rho * bake_var(5u, i), 0.0);
+  let u2 = vec4<f32>(eint + 0.5 * rho * dot3(v, v), eint, rho * bake_var(5u, i), 0.0);
   var g: Grad;
   let level = f32(bt(slot, 0u));
   var x = field_value(V.field, u1, u2, g, level, 0.0);
