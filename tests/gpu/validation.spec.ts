@@ -12,23 +12,27 @@ const TESTS = [
   'cyl-rest', 'cyl-conserve', 'cyl-sedov', 'cyl-sink', 'cyl-blocks', 'cyl-sphere', 'cyl-evrard', 'cyl-sphere-blocks', 'cyl-evrard-blocks', 'cyl-mirror', 'cyl-species', 'cyl-noh', 'cyl-bondi', 'cyl-torus', 'cyl-mhd', 'cyl-column', 'cyl-star', 'cyl-swirl',
   'sph-rest', 'sph-conserve', 'sph-sedov', 'sph-species', 'sph-polytrope', 'sph-bondi', 'sph-blocks', 'sph-polytrope-blocks', 'sph-swirl', 'sph-second-collapse', 'sph3d-rest', 'sph3d-blast', 'sph3d-offcenter', 'sph3d-blocks', 'sph3d-sr-blast', 'sph3d-jet-breakout',
   'exact-riemann', 'exact-noh', 'exact-noh-cartesian', 'exact-uniform-collapse', 'exact-coggeshall', 'exact-detonation',
-  'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-amr-unrefined', 'sr-amr-blast', 'sr-amr-conservation', 'sr-amr-bins', 'sr-amr-blast-2d', 'sr-sph-rest', 'sr-sph-blast', 'sr-jet-breakout', 'sr-jet-breakout-cooling', 'sr-sph-amr-blast', 'sr-jet-breakout-amr', 'sr-wall', 'sr-species', 'sr-cooling', 'sr-cyl-rest', 'sr-cyl-blast', 'sr-cyl-swirl', 'sr-cyl-balance', 'sr-jet-axisymmetric',
+  'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-cooling', 'sr-amr-unrefined', 'sr-amr-blast', 'sr-amr-bins', 'sr-amr-conservation', 'sr-amr-blast-2d', 'sr-sph-rest', 'sr-sph-blast', 'sr-jet-axisymmetric', 'sr-jet-breakout-cooling', 'sr-jet-breakout', 'sr-sph-amr-blast', 'sr-jet-breakout-amr', 'sr-wall', 'sr-species', 'sr-cyl-rest', 'sr-cyl-blast', 'sr-cyl-swirl', 'sr-cyl-balance',
   'liquid-eos', 'liquid-gresho', 'liquid-taylor-green', 'liquid-cavity', 'liquid-amr',
   'aneos-eos', 'planet-rest', 'planet-jeans-floor', 'giant-impact',
   'psplit-solver', 'psplit-gresho', 'psplit-2d-3d', 'psplit-taylor-green', 'psplit-cavity', 'psplit-obstacle', 'psplit-balance', 'psplit-acoustic', 'psplit-amr-unrefined', 'psplit-amr-gresho', 'psplit-amr-regrid', 'psplit-amr-3d', 'psplit-amr-shear', 'psplit-gas-gresho', 'psplit-amr-gas', 'psplit-sod', 'psplit-amr-sod', 'psplit-moving-jump', 'psplit-amr-balance', 'psplit-amr-field', 'psplit-species', 'psplit-species-eos', 'psplit-gas-balance', 'psplit-gas-polytrope', 'psplit-gas-star-vacuum', 'psplit-gas-star-moving', 'psplit-amr-polytrope', 'psplit-masses', 'psplit-amr-wake',
   'thin-plate-blocks', 'turbine-blocks', 'force-balance', 'force-balance-moving', 'cylinder-forces', 'sphere-drag', 'piston', 'galilean-drag', 'mesh-vs-shape', 'rotor-frame',
   'cut-rest', 'cut-balance', 'cut-galilean-rest', 'cut-airfoil', 'cut-cylinder-re40', 'cut-sphere-re100', 'cut-turbine', 'cut-turbine-span', 'cut-turbine-sense', 'cut-sections-check', 'cut-sections', 'cut-sections-box', 'cut-sections-dt',
-  'rad-restart', 'rad-off', 'rad-equilibrium', 'rad-f32', 'rad-streaming', 'rad-diffusion', 'rad-shadow', 'rad-advect', 'rad-implicit', 'rad-marshak', 'rad-star', 'rad-shock', 'rad-cooling-sphere', 'rad-blocks-diffusion', 'rad-blocks-advect', 'rad-blocks-cooling-sphere', 'rad-blocks-star', 'rad-blocks-restart', 'rad-mhd',
-  'tracer-orbit', 'tracer-faces', 'tracer-in-star', 'particles-two-body', 'particles-plummer', 'particles-heavy-light', 'particles-momentum', 'particles-blocks', 'particles-self-force', 'particles-restart', 'sink-collapse', 'sink-luminosity', 'cloud-sfe', 'galaxy-field', 'galaxy-hold', 'galaxy-shocks', 'galaxy-sg-hold', 'galaxy-toomre', 'sf-uniform', 'sf-delay', 'sn-return', 'galaxy-live',
+  'rad-restart', 'rad-off', 'rad-equilibrium', 'rad-f32', 'rad-streaming', 'rad-diffusion', 'rad-shadow', 'rad-advect', 'rad-implicit', 'rad-marshak', 'rad-star', 'rad-shock', 'rad-cooling-sphere', 'rad-mhd', 'rad-blocks-diffusion', 'rad-blocks-advect', 'rad-blocks-cooling-sphere', 'rad-blocks-star', 'rad-blocks-restart',
+  'tracer-orbit', 'tracer-faces', 'tracer-in-star', 'particles-two-body', 'particles-plummer', 'particles-heavy-light', 'particles-momentum', 'particles-blocks', 'particles-self-force', 'particles-restart', 'sink-collapse', 'sink-luminosity', 'cloud-sfe', 'galaxy-field', 'galaxy-hold', 'galaxy-shocks', 'galaxy-sg-hold', 'galaxy-toomre', 'sf-uniform', 'galaxy-live', 'sf-delay', 'sn-return',
 ];
 
 // One worker (playwright.config.ts), in order; a failure does not skip the tests after it.
 test.describe.configure({ mode: 'default' });
 
+/** Benchmarks the page lists that this suite leaves out: they measure, and pass or fail nothing. */
+const BENCHMARKS = ['particles-throughput'];
+
 test('the page lists the same tests as this file', async ({ page }) => {
   await page.goto('/validate.html');
   await page.evaluate(() => window.shaderous.ready);
-  expect(await page.evaluate(() => window.shaderous.tests)).toEqual(TESTS);
+  const listed: string[] = await page.evaluate(() => window.shaderous.tests);
+  expect(listed.filter((id) => !BENCHMARKS.includes(id))).toEqual(TESTS);
 });
 
 /**
@@ -129,9 +133,10 @@ test('controls rebuild pipelines and switch physics without errors', async ({ pa
   expect(Number.isFinite(d.eTot)).toBe(true);
   expect(d.mass).toBeCloseTo(1, 3);
 
-  // 2D: only where the setup supports it, and switches the grid to one layer.
+  // 2D and 1D: only where the setup supports them (the page's first problem supports both), and
+  // 2D switches the grid to one layer.
   const dims = await page.evaluate(() => (window as any).shaderous.controls().then((c: any[]) => c.find((x) => x.id === 'dim')));
-  expect(dims.options.map((o: any) => o.value)).toEqual([3, 2]);
+  expect(dims.options.map((o: any) => o.value)).toEqual([3, 2, 1]);
   await page.selectOption('#problem', 'rayleigh-taylor');
   await page.waitForFunction(() => (window as any).shaderousApp.cfg.problem.id === 'rayleigh-taylor');
   await set('dim', 2);
