@@ -1962,7 +1962,11 @@ training set). A hydrodynamic step longer than 10 ms is split into network steps
 - **Reference network.** `burner.py` integrates aprox13 (the network module is generated with
   pynucastro, [Smith Clark et al. 2023][Smith2023], from REACLIB rates with pynucastro's
   screening) at constant density with self-heating, the temperature following from the
-  tabulated electron-positron equation of state as in the simulator. The shipped network was
+  tabulated electron-positron equation of state as in the simulator, the ions' Coulomb energy
+  included (`tools/eos/helm.py`; since 2026-12-01, when the training data, the oxygen-stage
+  table and the held-out tests were burned again with it: without it, above about
+  $`5\times10^8`$ g cm$`^{-3}`$ the reference ran a few percent cooler than the simulator, and
+  nuclear statistical equilibrium follows the temperature closely). The shipped network was
   trained on a first reference that kept only the alpha exits of C12 + C12, C12 + O16 and
   O16 + O16 (55%, about 40% and 21% of their totals) and dropped the proton exits with the
   protons. Against aprox13 it burns carbon 1.8 times and oxygen 3 to 4 times more slowly, so
@@ -1974,9 +1978,9 @@ training set). A hydrodynamic step longer than 10 ms is split into network steps
   logarithm of every screened rate term of the reference (61 in all). The rate terms are inputs
   because they rise with temperature far more steeply than a network this size could resolve
   from $`\log T`$ alone. Ten residual hidden layers of 128 SiLU units (each after the first is
-  added to its input, $`h \leftarrow h + \mathrm{SiLU}(Wh + b)`$), trained from scratch on all
-  of the training data (`tools/burn/unity/designs.sbatch`, run r2), then two stages of 27
-  outputs. Each stage moves
+  added to its input, $`h \leftarrow h + \mathrm{SiLU}(Wh + b)`$), trained from scratch for
+  600,000 steps on all of the training data with the Coulomb terms
+  (`tools/burn/unity/designs.sbatch`, run c1), then two stages of 27 outputs. Each stage moves
   mass as $`\Delta X = (1 - e^{-k\Delta t})(M g - X s)`$: every species loses a share
   $`s_i`$ of itself, and what is lost, $`M = \sum_i X_i s_i`$, is shared out by a softmax $`g`$.
   So mass is conserved exactly and no fraction goes negative, whatever the weights. The energy
@@ -2020,9 +2024,9 @@ training set). A hydrodynamic step longer than 10 ms is split into network steps
   GPU (11 MB to download): compositions of the oxygen paths as 16-bit fractions, rounded to keep
   each row's sum, and their times as durations between levels, which single precision resolves
   at steps of $`10^{-6}`$ s on paths that run for $`10^3`$ s. Validation `burn-hybrid`: against
-  the prototype with the same network, single steps of $`10^{-7}`$ to $`10^{-2}`$ s agree to
-  $`1.3\times10^{-4}`$ (L1, worst of 384) and rollouts to 1 ms at every step size to
-  $`3\times10^{-4}`$ (90th percentile of each kind). `physics.burn.tables` off runs the network
+  the prototype with the same network and equation of state (Coulomb terms included), single
+  steps of $`10^{-7}`$ to $`10^{-2}`$ s agree to $`1.6\times10^{-4}`$ (L1, worst of 384) and
+  rollouts to 1 ms at every step size to $`9\times10^{-5}`$ (90th percentile of each kind). `physics.burn.tables` off runs the network
   alone.
 - **DAgger.** `dagger.py` collects the states that the network itself visits when applied step
   after step, labels them with the reference network, and retrains on them
@@ -2075,7 +2079,7 @@ training set). A hydrodynamic step longer than 10 ms is split into network steps
   one invocation per cell, its activations function-scope arrays in local memory). A cell the
   hybrid's tables take whole skips the network, and a workgroup none of whose cells needs it
   skips the evaluation: on the C/O detonation preset at $`1024^2`$ (an NVIDIA Ampere desktop
-  GPU), 600 steps take 6.5-7.2 s with the tables and 13.1-13.4 s with the network alone. Across
+  GPU), 600 steps take 6.2-6.5 s with the tables and 13.4 s with the network alone. Across
   cells the
   network is a batched matrix product: burning cells × 128 by 128 × 128 per layer, with weights
   shared by every cell. That is the shape a tiled GEMM in workgroup memory handles, and the shape

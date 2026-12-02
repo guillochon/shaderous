@@ -2520,7 +2520,7 @@ export const TESTS: TestDef[] = [
   {
     id: 'burn-hybrid',
     name: 'Hybrid burning step on the GPU (tabulated paths and the network)',
-    criterion: 'The hybrid step (hydro/burn_hybrid.wgsl: the frozen check, the oxygen paths, the silicon path table, their blend bands and the network) against the float64 prototype (tools/burn/qse_proto.py hybrid_roll, the same network), with the run’s equation of state for the temperature (Helmholtz without the Coulomb terms, as the prototype’s): single steps of 1e-7 to 1e-2 s from held-out states within L1 0.002 of the prototype’s (99th percentile); rollouts to 1 ms of C/O fuel, Si/S ash, hot C/O and NSE mixtures with steps of 3e-6 to 1e-3 s within L1 0.01 (90th percentile of each kind, at every step); and X(Ni56) at 1 ms as steady across the steps as the prototype’s (spread across steps within 0.01 of its, 90th percentile of each kind). Single precision against float64 (2026-12-01): single steps 1.3e-4 at most, rollouts 2.6e-4 (90th percentile)',
+    criterion: 'The hybrid step (hydro/burn_hybrid.wgsl: the frozen check, the oxygen paths, the silicon path table, their blend bands and the network) against the float64 prototype (tools/burn/qse_proto.py hybrid_roll, the same network), with the run’s equation of state for the temperature (Helmholtz with the ions’ Coulomb terms, as the prototype’s): single steps of 1e-7 to 1e-2 s from held-out states within L1 0.002 of the prototype’s (99th percentile); rollouts to 1 ms of C/O fuel, Si/S ash, hot C/O and NSE mixtures with steps of 3e-6 to 1e-3 s within L1 0.01 (90th percentile of each kind, at every step); and X(Ni56) at 1 ms as steady across the steps as the prototype’s (spread across steps within 0.01 of its, 90th percentile of each kind). Single precision against float64 (2026-12-01, Coulomb terms on both sides): single steps 1.6e-4 at most, rollouts 9e-5 (90th percentile)',
     async run(gpu) {
       const d = gpu.device;
       const C = HYBRID_CASES as {
@@ -2535,10 +2535,11 @@ export const TESTS: TestDef[] = [
       ];
       const inData = new Float32Array(rows.length * 20);
       rows.forEach((r, k) => inData.set([r.rho, r.T, r.dt, r.steps, ...r.X], k * 20));
-      // Without the ions' Coulomb terms: the prototype's temperature (train.heat, tools/eos/helm.py)
-      // has none, and with them the run's is a few percent hotter above about 5e8 g/cm^3, where
-      // the balance of nuclear statistical equilibrium follows the temperature closely.
-      const ep = { ...defaultEosParams(), ...physicalEosParams(WD_UNITS, COMPOSITIONS.carbonOxygen), helmCoulomb: 0 };
+      // The run's default equation of state, the ions' Coulomb terms included, as the prototype's
+      // temperature (train.heat, tools/eos/helm.py) and the reference it was built from have them
+      // (2026-12-01; without them on one side, above about 5e8 g/cm^3 the run was a few percent
+      // hotter, and nuclear statistical equilibrium follows the temperature closely).
+      const ep = { ...defaultEosParams(), ...physicalEosParams(WD_UNITS, COMPOSITIONS.carbonOxygen) };
       await prepareEosTable(d, 'helmholtz', ep);
       const units = netUnits(WD_UNITS, COMPOSITIONS.carbonOxygen);
       const pb = new Float32Array(PARAM_BYTES / 4);

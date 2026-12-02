@@ -11,15 +11,17 @@ import type { SetupSpec } from '../../src/setup/spec';
 const X = (he: number, c: number, o: number) => NET_SPECIES.map((s) => (s === 'he4' ? he : s === 'c12' ? c : s === 'o16' ? o : 0));
 
 describe('the energy rate of a cell of helium, carbon and oxygen', () => {
-  it('is what the trained network releases over a short step, within 30% (C/O: 60%)', () => {
+  it('is what the trained network releases over a short step, within 30% (C/O: a factor 2)', () => {
     for (const [rho, T, x] of [[1e6, 3e8, X(1, 0, 0)], [1e6, 6e8, X(1, 0, 0)], [3e5, 1e9, X(1, 0, 0)], [1e7, 1.5e9, X(0, 0.5, 0.5)], [1e6, 8e8, X(0.5, 0.25, 0.25)]] as const) {
       const eps = netEnergyRate(Math.log10(rho), Math.log10(T), x);
       const dt = 1e-6;
       const released = netEnergy(netStep(Math.log10(rho), Math.log10(T), Math.log10(dt), x));
       expect(released / (eps * dt)).toBeGreaterThan(0.7);
-      // C/O: the 10 x 128 network (2026-12-01) burns it 1.45 times as fast as the watch's rate
-      // terms (those of the first reference, burn/network.ts netEnergyRate) say at 1e-6 s
-      expect(released / (eps * dt)).toBeLessThan(x[1] === 0.5 ? 1.6 : 1.3);
+      // C/O: the shipped network (model c1, 2026-12-01) burns it 1.78 times as fast at 1e-6 s as
+      // the watch's rate terms say (1.45 for the one before it): those are the first
+      // reference's (burn/network.ts netEnergyRate), which burned carbon about 1.8 times more
+      // slowly than aprox13 (docs/numerics.md, Reference network)
+      expect(released / (eps * dt)).toBeLessThan(x[1] === 0.5 ? 2 : 1.3);
     }
   });
 
