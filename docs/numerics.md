@@ -1966,14 +1966,13 @@ training set). A hydrodynamic step longer than 10 ms is split into network steps
   included (`tools/eos/helm.py`; since 2026-12-01, when the training data, the oxygen-stage
   table and the held-out tests were burned again with it: without it, above about
   $`5\times10^8`$ g cm$`^{-3}`$ the reference ran a few percent cooler than the simulator, and
-  nuclear statistical equilibrium follows the temperature closely). The shipped network was
-  trained on a first reference that kept only the alpha exits of C12 + C12, C12 + O16 and
-  O16 + O16 (55%, about 40% and 21% of their totals) and dropped the proton exits with the
-  protons. Against aprox13 it burns carbon 1.8 times and oxygen 3 to 4 times more slowly, so
-  half the carbon takes 1.8 times longer to burn and half the oxygen 1.8 to 2.8 times longer
-  (as Doron Kushnir pointed out). `build_net.py` now builds pynucastro's aprox13, which folds
-  each proton exit through Na23, Al27 or P31, for the next training. The inputs stay the rate
-  terms of the first reference (`aprox13_features.py`).
+  nuclear statistical equilibrium follows the temperature closely). The reference is
+  pynucastro's aprox13 (`build_net.py`), which folds each proton exit of C12 + C12, C12 + O16
+  and O16 + O16 through Na23, Al27 or P31. A first reference kept only their alpha exits (55%,
+  about 40% and 21% of their totals) and dropped the proton exits with the protons; it burned
+  carbon 1.8 times and oxygen 3 to 4 times more slowly than aprox13 (as Doron Kushnir pointed
+  out), and the network shipped until 2026-12-01 was trained on it. The network's inputs stay the rate
+  terms of that first reference (`aprox13_features.py`).
 - **Network.** Inputs: $`\log\rho`$, $`\log T`$, $`\log\Delta t`$, the mass fractions, and the
   logarithm of every screened rate term of the reference (61 in all). The rate terms are inputs
   because they rise with temperature far more steeply than a network this size could resolve
