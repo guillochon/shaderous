@@ -17,6 +17,8 @@ import { sphViewParam } from '../spherical';
 /** The display pass's range record (render/field_value.wgsl): four words, then a histogram. */
 const HIST_BINS = 128;
 const RANGE_WORDS = 4 + HIST_BINS;
+/** Most color-range readbacks a second in the slice view, each of which costs a pass over the whole box. */
+const RANGE_HZ = 30;
 /** Edge of histogram bin i, as a value of |field| (HIST_LOG_LO and HIST_PER_DECADE there). */
 const binEdge = (i: number) => 10 ** (i / 3.2 - 20);
 
@@ -1111,6 +1113,8 @@ export class Renderer {
   private stale = true;
   /** The frame last drawn could not copy its range for reading back. */
   private rangeOwed = false;
+  /** When (performance.now()) a frame last copied its range for reading back. */
+  private rangeAt = -Infinity;
 
   /**
    * Draw a frame. Without `force`, only if it would differ from the one last drawn: the caller
@@ -1193,11 +1197,13 @@ export class Renderer {
     const empty = new Uint32Array(RANGE_WORDS);
     empty.set([0xffffffff, 0, 0xffffffff, 0]);
     d.queue.writeBuffer(this.rangeBuf, 0, empty);
-    // Whether this frame's range can be read back: not while the last one is still on its way.
-    const copyRange = !this.rangeBusy && this.rangeCopied === null;
     // The plane (a slice, or a 2D run) is drawn by the plane pass alone. The pass over the whole
-    // box then only finds the range, so it runs on the frames that read the range back.
+    // box then only finds the range, so it runs on the frames that read the range back: at most
+    // RANGE_HZ a second, as on a 3D adaptive mesh it costs some ten times the plane's own pass.
     const plane = v.mode !== 'volume' || nz === 1;
+    const now = performance.now();
+    // Whether this frame's range can be read back: not while the last one is still on its way.
+    const copyRange = !this.rangeBusy && this.rangeCopied === null && (!plane || now - this.rangeAt >= 1000 / RANGE_HZ);
     // A field with derivatives, on the block grid: the primitives they come from, of the state shown.
     if (DERIVATIVE_FIELDS.has(v.field)) sim.encodeDisplayPrimitives?.(enc);
     const cp2 = enc.beginComputePass();
@@ -1234,6 +1240,7 @@ export class Renderer {
       enc.copyBufferToBuffer(this.rangeBuf, 0, this.rangeStage, 0, RANGE_WORDS * 4);
       this.rangeCopied = this.rangeKey(v);
       this.rangeOwed = false;
+      this.rangeAt = now;
     } else {
       this.rangeOwed = true;
     }
