@@ -22,6 +22,15 @@ What changed in each release of Shaderous. A release's section here is the body 
   - Martí & Müller's first blast wave run into a dense cloud (*Relativistic shock hitting a
     cloud*).
 
+### Fixed
+
+- **Relativistic runs keep their symmetry across the diagonal**, to the bit. Before, a y face
+  rounded differently from the matching x face: a compiler may fuse a multiply into the add after
+  it, and the solver takes a y face's velocity components in another order. Every sum of squares
+  and dot product in the relativistic step now adds its terms smallest first, so the order of the
+  components no longer matters. The 2D Riemann problem was off by 5% of its peak density across
+  the diagonal by t = 0.4, and the 2D blast by 3e-3; both are now exact, at no measurable cost.
+
 ## 0.5.0 (2026-12-02)
 
 ### Added

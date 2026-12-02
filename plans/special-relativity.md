@@ -400,18 +400,21 @@ every existing GPU test still passes with `SR = false`.
   | `sr-advection` | order 2.02 and 2.01 at v = 0.9 and 0.99; pressure uniform to 3.5e-5 and 2.4e-4 |
   | `sr-conservation` | D, S, tau to 1e-8 over 300 steps at W = 5 |
   | `sr-reference` | GPU against float64 after 20 steps: 2.6e-6 in rho, 6.6e-6 in u, 4.6e-7 in p |
-  | `sr-blast-2d` | mirror images in x and y equal to the bit; across the diagonal 3e-3 (below) |
+  | `sr-blast-2d` | mirror images in x and y, and the image across the diagonal, equal to the bit (below) |
   | `sr-wall` | D and tau to 1e-5 between reflecting walls, through the reflection |
 
-- **Open: the diagonal.** The 2D blast keeps its mirror symmetries to the bit but its image
-  across the diagonal only to 3e-3 at t = 0.15, where the float64 step keeps 4e-10 (and stays
-  exactly symmetric with its state rounded to f32). So the GPU's x and y faces round differently.
-  The likeliest cause, not checked: fused multiply-adds (allowed by WGSL) in sums of squares
-  whose terms come in a different order on the two axes. The first-order switch at the shock
-  front then turns a last-bit difference into a visible one. The test takes 1e-2 across the
-  diagonal; the Newtonian scheme has the same freedom and its tests are as loose. Past
-  t = 0.15 this blast empties its center to 1e-6 of the density at W up to 40, where even the
-  float64 step loses its symmetry (3e-4 by t = 0.25 at 64^2).
+- **The diagonal (closed 2026-12-02).** The 2D blast kept its mirror symmetries to the bit but its
+  image across the diagonal only to 3e-3 at t = 0.15, where the float64 step keeps 4e-10. The
+  guess was right: fused multiply-adds (which WGSL allows) in dot() and length(), whose terms a y
+  face takes in a different order from an x face (the solvers rotate the velocity to put the
+  face's normal first). Del Zanna & Bucciantini's 2D Riemann problem (preset `sr-riemann-2d`)
+  showed it most: bit-equal for 3 steps, 3e-7 at the meeting point by step 4, 5e-6 by step 8, and
+  5% of the peak density across the diagonal by t = 0.4, in the lower-left quadrant. Every such sum
+  now goes through `sr_sum3` (hydro/sr.wgsl), which adds the three products smallest first; the
+  min and max between them keep a compiler from fusing a multiply into the adds. Both problems now
+  keep the diagonal to the bit (the Riemann problem to t = 0.4), at no measurable cost (600 steps
+  of the W = 7 jet at 1024^2: 0.96 s before, 1.00 s after, two runs each). `sr-blast-2d` takes
+  1e-5 on all three symmetries.
 - Not done from 10: `sr-wall` with an obstacle, the 3D layer of `sr-blast-2d`, the
   `DEBUG_FLUX` half of `sr-conservation`, and `sr-wave` on the GPU (the reference has it, unit
   tested).

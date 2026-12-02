@@ -9,6 +9,21 @@
 // Primitives:    Q.a = (rho, u) with u = W v (well conditioned at any speed; v is not).
 // Requires P.
 
+// Sums over a vector's components that give the same bits whatever order the components come
+// in: the products sorted before they are added, so that a face along y, whose components the
+// solver sees permuted, rounds as the same face along x does. (WGSL lets a compiler fuse a
+// multiply into the add after it, and dot() and length() of permuted vectors then differ in the
+// last bit; at the meeting point of a 2D Riemann problem that difference grew to 5% of the
+// density across the diagonal.) Min and max between the products keep them from being fused.
+fn sr_sum3(p: vec3<f32>) -> f32 {
+  let lo = min(min(p.x, p.y), p.z);
+  let hi = max(max(p.x, p.y), p.z);
+  let mid = max(min(p.x, p.y), min(max(p.x, p.y), p.z));
+  return (lo + mid) + hi;
+}
+fn sr_dot(a: vec3<f32>, b: vec3<f32>) -> f32 { return sr_sum3(a * b); }
+fn sr_len(a: vec3<f32>) -> f32 { return sqrt(sr_sum3(a * a)); }
+
 // Largest Lorentz factor a recovery gives (the f32 limit measured in stage 1).
 const SR_W_MAX: f32 = 50.0;
 // Safeguarded Newton steps of the recovery, started from the closed-form guess.
@@ -29,7 +44,7 @@ struct SrState { D: f32, S: vec3<f32>, tau: f32, e: f32 }
 // tau = D u^2 / (W + 1) + e W^2 + p u^2.
 fn sr_state(rho: f32, u: vec3<f32>, p: f32) -> SrState {
   let g = sr_gamma();
-  let u2 = dot(u, u);
+  let u2 = sr_dot(u, u);
   let W = sqrt(1.0 + u2);
   let D = rho * W;
   let e = p / (g - 1.0);
@@ -46,13 +61,13 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   let e = max(u2.y, P.p_floor / (g - 1.0));
   let p = (g - 1.0) * e;
   let Q = u2.x + D + p;
-  let s = length(u1.yzw);
+  let s = sr_len(u1.yzw);
   // (No faster than the speed limit: a state with |S| at or above Q, which no gas has but an
   // interpolation can make, would otherwise come out at |u| of 1e15. The cap holds |u| <= z_max.)
   let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
   let den = max(sqrt(max((Q - s) * (Q + s), 0.0)), max(s / zmax, 1.0e-30));
   let u = u1.yzw / den;
-  let W = sqrt(1.0 + dot(u, u));
+  let W = sqrt(1.0 + sr_dot(u, u));
   let rho = max(D / W, P.rho_floor);
   return SrPrim(rho, u, p, sr_cs(rho, p), e);
 }
@@ -60,23 +75,23 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
 // Lorentz factor of a cell, from its stored state (the closed form).
 fn sr_lorentz(u1: vec4<f32>, u2: vec4<f32>) -> f32 {
   let w = sr_prim(u1, u2);
-  return sqrt(1.0 + dot(w.u, w.u));
+  return sqrt(1.0 + sr_dot(w.u, w.u));
 }
 
 // Flux of (D, S, tau) along unit axis n, at the state (rho, u, p): D v_n, S v_n + p n, S_n - D v_n.
 struct SrFlux { D: f32, S: vec3<f32>, tau: f32 }
 fn sr_flux(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> SrFlux {
   let s = sr_state(rho, u, p);
-  let W = sqrt(1.0 + dot(u, u));
-  let vn = dot(u, n) / W;
-  return SrFlux(s.D * vn, s.S * vn + p * n, dot(s.S, n) - s.D * vn);
+  let W = sqrt(1.0 + sr_dot(u, u));
+  let vn = sr_dot(u, n) / W;
+  return SrFlux(s.D * vn, s.S * vn + p * n, sr_dot(s.S, n) - s.D * vn);
 }
 
 // Wave speeds along unit axis n (2.5), with sigma = c_s^2 / (W^2 (1 - c_s^2)):
 // lambda = (v_n -+ sqrt(sigma (1 + sigma - v_n^2))) / (1 + sigma). No 1 - v^2 is formed.
 fn sr_speeds(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> vec2<f32> {
-  let W2 = 1.0 + dot(u, u);
-  let vn = dot(u, n) / sqrt(W2);
+  let W2 = 1.0 + sr_dot(u, u);
+  let vn = sr_dot(u, n) / sqrt(W2);
   let c = sr_cs(rho, p);
   let cs2 = min(c * c, 0.999999);
   let sigma = cs2 / (W2 * (1.0 - cs2));
@@ -125,7 +140,7 @@ fn sr_recover(D0: f32, S: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
   let tmin = P.p_floor / (g - 1.0);
   if (!(tau >= tmin)) { tau = tmin; floored = true; }
   let q = tau / D;
-  let sn = length(S);
+  let sn = sr_len(S);
   let r = sn / D;
   let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
   let k = r / (1.0 + q);
@@ -190,7 +205,7 @@ fn sr_entropy(rho: f32, p: f32) -> f32 { return p / pow(max(rho, 1.0e-30), sr_ga
 
 // Whether a recovery's heat is below what single precision resolves.
 fn sr_cold(r: SrRecovered) -> bool {
-  return r.floored || r.e < SR_ETA * r.rho * dot(r.u, r.u);
+  return r.floored || r.e < SR_ETA * r.rho * sr_dot(r.u, r.u);
 }
 
 // Recovery from (D, S) and the entropy: the closure p = sigma rho^gamma in place of eps(z).
@@ -200,7 +215,7 @@ fn sr_recover_entropy(D0: f32, S: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered
   let g = sr_gamma();
   let k = g / (g - 1.0);
   let D = max(D0, P.rho_floor);
-  let sn = length(S);
+  let sn = sr_len(S);
   let r = sn / D;
   // (Capped at the speed limit, as sr_recover is: a root beyond z_max is held there, the state
   // then rebuilt from the primitives by the caller. Without the cap, emptied gas at the center of
@@ -247,7 +262,7 @@ fn sr_prim_made(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
 fn sr_cyl_dt_terms(rho: f32, u: vec3<f32>, p: f32, rc: f32, dx: f32) -> vec2<f32> {
   let wr = 1.0 + 0.5 / rc;
   let a = sr_speeds(rho, u, p, vec3<f32>(1.0, 0.0, 0.0));
-  let vp = u.z / sqrt(1.0 + dot(u, u));
+  let vp = u.z / sqrt(1.0 + sr_dot(u, u));
   return vec2<f32>(max(abs(a.x), abs(a.y)) * (wr - 1.0), vp * vp / (rc * dx) * wr);
 }
 // The radial momentum's geometric source in (R, z): (p + S_phi v_phi) / R, R in cells (rc), from
@@ -256,7 +271,7 @@ fn sr_cyl_dt_terms(rho: f32, u: vec3<f32>, p: f32, rc: f32, dx: f32) -> vec2<f32
 // it, and their weighed difference p / R cancels this to rounding.
 fn sr_cyl_src(rho: f32, u: vec3<f32>, p: f32, rc: f32) -> f32 {
   let st = sr_state(rho, u, p);
-  let vp = u.z / sqrt(1.0 + dot(u, u));
+  let vp = u.z / sqrt(1.0 + sr_dot(u, u));
   return (p + st.S.z * vp) / rc;
 }
 fn sr_rate_sph(rho: f32, u: vec3<f32>, p: f32, h: vec2<f32>, hp: f32) -> f32 {

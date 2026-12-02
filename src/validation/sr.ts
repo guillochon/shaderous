@@ -441,7 +441,8 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-blast-2d',
     name: 'Special relativity: 2D blast symmetry',
-    criterion: 'p = 1000 inside radius 0.1, 0.01 outside, 128^2, t = 0.15 (later the center empties to 1e-6 of the density and its gas reaches W = 40, where even the float64 reference loses its symmetry): the mirror images in x and y equal to 1e-5 of the largest density (measured: equal to the bit); the image across the diagonal to 1e-2 (measured: 3e-3; the float64 step keeps it to 4e-10, and to the bit with its state rounded to f32, so the GPU’s x and y faces round differently, most likely from fused multiply-adds, and the first-order switch at the shock front makes that visible); no floored cells',
+    criterion: 'p = 1000 inside radius 0.1, 0.01 outside, 128^2, t = 0.15 (later the center empties to 1e-6 of the density and its gas reaches W = 40, where even the float64 reference loses its symmetry): the mirror images in x and y and the image across the diagonal equal to 1e-5 of the largest density (measured: all three equal to the bit; across the diagonal 3e-3 before the sums of squares were made independent of the order of their terms, hydro/sr.wgsl sr_sum3); no floored cells',
+
     async run(gpu) {
       const n = 128;
       const pr = srProblem('sr-blast-2d', 0.15, (x, y) => at(1, Math.hypot(x, y) < 0.1 ? 1000 : 0.01));
@@ -464,7 +465,7 @@ export const SR_TESTS: TestDef[] = [
           }
         const worst = Math.max(...asym);
         return {
-          pass: Math.max(asym[0], asym[1]) < 1e-5 * big && asym[2] < 1e-2 * big && d.floored === 0,
+          pass: worst < 1e-5 * big && d.floored === 0,
           metrics: { asymmetry: worst / big, mirror_x: asym[0] / big, mirror_y: asym[1] / big, diagonal: asym[2] / big, at_x: at[0], at_y: at[1], at_diagonal: at[2], peak_density: big, max_lorentz: d.maxMach, floored: d.floored, steps } as Record<string, number | string>,
         };
       });

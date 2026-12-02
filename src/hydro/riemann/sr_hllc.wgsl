@@ -20,9 +20,9 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
 
   var out: Flux;
   if (sl >= 0.0) {
-    out.m = fl.D; out.mom = fl.S; out.e = fl.tau; out.vn = l.v.x / sqrt(1.0 + dot(l.v, l.v));
+    out.m = fl.D; out.mom = fl.S; out.e = fl.tau; out.vn = l.v.x / sqrt(1.0 + sr_dot(l.v, l.v));
   } else if (sr <= 0.0) {
-    out.m = fr.D; out.mom = fr.S; out.e = fr.tau; out.vn = r.v.x / sqrt(1.0 + dot(r.v, r.v));
+    out.m = fr.D; out.mom = fr.S; out.e = fr.tau; out.vn = r.v.x / sqrt(1.0 + sr_dot(r.v, r.v));
   } else {
     let ul = sr_state(l.rho, l.v, l.p);
     let ur = sr_state(r.rho, r.v, r.p);
@@ -48,7 +48,7 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
     var cp: vec3<f32>;
     var ce: f32;
     if (ls >= 0.0) {
-      let vn = l.v.x / sqrt(1.0 + dot(l.v, l.v));
+      let vn = l.v.x / sqrt(1.0 + sr_dot(l.v, l.v));
       let k = (ls - vn) / (sl - ls);
       let dD = ul.D * k;
       let dS = ul.S * k + vec3<f32>((ps - l.p) / (sl - ls), 0.0, 0.0);
@@ -57,7 +57,7 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
       cp = fl.S + sl * dS;
       ce = fl.tau + sl * (dE - dD);
     } else {
-      let vn = r.v.x / sqrt(1.0 + dot(r.v, r.v));
+      let vn = r.v.x / sqrt(1.0 + sr_dot(r.v, r.v));
       let k = (ls - vn) / (sr - ls);
       let dD = ur.D * k;
       let dS = ur.S * k + vec3<f32>((ps - r.p) / (sr - ls), 0.0, 0.0);

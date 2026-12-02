@@ -4721,9 +4721,12 @@ enthalpy falls.
 | cooling $`\Lambda = \rho^2 T^{1/2}`$ at rest; at 0.9 against a float64 integration | $`6\times10^{-6}`$; $`e`$ to $`7\times10^{-4}`$, $`u`$ to $`6\times10^{-4}`$ |
 | per-block timesteps (up to 8 times apart): blast wave 2, 2D blast, spherical blast | L1 0.079; center 4.6 times its median pressure; shell as with one step |
 
-Single precision limits the speed to $`W = 50`$, and a 2D blast keeps its mirror symmetries to
-the bit but its diagonal one only to $`3\times10^{-3}`$ (most likely fused multiply-adds that
-round the x and y faces differently).
+Single precision limits the speed to $`W = 50`$. A 2D blast keeps its mirror symmetries and its
+diagonal one to the bit. The diagonal holds only because every sum over a vector's components
+(its squared length, a dot product) adds the products smallest first: a compiler may fuse a
+multiply into the add after it, and a y face, whose components the solver takes in another order,
+then rounded differently from the matching x face. Before the sums were sorted, the blast kept its
+diagonal to $`3\times10^{-3}`$, and Del Zanna and Bucciantini's 2D Riemann problem only to 5%.
 
 [Galeazzi2013]: https://doi.org/10.1103/PhysRevD.88.064009
 [MPB2005]: https://doi.org/10.1086/430905
