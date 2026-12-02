@@ -7,6 +7,7 @@ import { PRESET_IDS, presetSpec } from '../../src/presets/index';
 import { readSetup } from '../../src/setup/codec';
 import { compileSetup } from '../../src/setup/compile';
 import { FLOWS } from '../../src/setup/parts/flow';
+import { shuOsherPostShock } from '../../src/setup/parts/flows/shu_osher';
 import { cloneSetup, type FlowPart, type SetupSpec } from '../../src/setup/spec';
 import { configFor } from '../../src/sim';
 
@@ -133,5 +134,15 @@ describe('the convecting layer', () => {
       // The temperature falls by the default drop of a half whatever the box.
       expect(top.p / top.rho / (bottom.p / bottom.rho)).toBeCloseTo(0.5, 1);
     }
+  });
+});
+
+describe('shu-osher', () => {
+  // Shu & Osher's state behind the Mach 3 shock, as the problem is usually given.
+  it('puts the usual state behind a Mach 3 shock', () => {
+    const s = shuOsherPostShock(3, 1.4);
+    expect(s.rho).toBeCloseTo(3.857143, 5);
+    expect(s.u).toBeCloseTo(2.629369, 5);
+    expect(s.p).toBeCloseTo(10.33333, 4);
   });
 });

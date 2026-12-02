@@ -1,0 +1,139 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sr-riemann-2d",
+  "name": "Relativistic 2D Riemann problem",
+  "group": "Special relativity",
+  "family": "sr-riemann-2d",
+  "familyName": "Relativistic 2D Riemann problem",
+  "variant": "Del Zanna & Bucciantini",
+  "blurb": "Four quadrants about the box’s center (Del Zanna & Bucciantini 2002): gas at rest at pressure 0.01 in the upper right, at pressure 1 elsewhere, with the upper left moving right and the lower right moving up at 0.99 c (W = 7.1), and the denser gas of the lower left at rest. Two shocks run into the upper right and the gas behind them is squeezed into a mushroom along the diagonal, with a jet of dense gas at its center. gamma 5/3, c = 1, open faces.",
+  "domain": {
+    "ndim": 2,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0,
+    "floors": {
+      "p": 1e-12
+    },
+    "relativity": "special",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "background": {
+    "rho": 0.1,
+    "v": [
+      0,
+      0,
+      0
+    ],
+    "p": 0.01,
+    "s": 0
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "quadrant-2",
+      "shape": {
+        "type": "box",
+        "min": [
+          -1,
+          0,
+          -1
+        ],
+        "max": [
+          0,
+          1,
+          1
+        ]
+      },
+      "rho": 0.1,
+      "v": [
+        0.99,
+        0,
+        0
+      ],
+      "p": 1,
+      "s": 0.3333333333333333
+    },
+    {
+      "kind": "region",
+      "id": "quadrant-3",
+      "shape": {
+        "type": "box",
+        "min": [
+          -1,
+          -1,
+          -1
+        ],
+        "max": [
+          0,
+          0,
+          1
+        ]
+      },
+      "rho": 0.5,
+      "v": [
+        0,
+        0,
+        0
+      ],
+      "p": 1,
+      "s": 0.6666666666666666
+    },
+    {
+      "kind": "region",
+      "id": "quadrant-4",
+      "shape": {
+        "type": "box",
+        "min": [
+          0,
+          -1,
+          -1
+        ],
+        "max": [
+          1,
+          0,
+          1
+        ]
+      },
+      "rho": 0.1,
+      "v": [
+        0,
+        0.99,
+        0
+      ],
+      "p": 1,
+      "s": 1
+    }
+  ],
+  "run": {
+    "tEnd": 0.4,
+    "checkpointDt": 0.02
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

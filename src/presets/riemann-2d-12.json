@@ -1,0 +1,136 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "riemann-2d-12",
+  "name": "2D Riemann problem: configuration 12",
+  "group": "Shocks and blasts",
+  "family": "riemann-2d",
+  "familyName": "2D Riemann problems",
+  "variant": "Configuration 12",
+  "blurb": "Four constant states in the quadrants about the box’s center, configuration 12 of Lax & Liu (1998) as Kurganov & Tadmor (2002) number them: two shocks into the upper right and two contacts at the lower left: the shocks bend into a curved front ahead of a mushroom of denser gas. (rho, u, v, p) from the upper right counterclockwise: (0.5313, 0, 0, 0.4), (1, 0.7276, 0, 1), (0.8, 0, 0, 1), (1, 0, 0.7276, 1); gamma 1.4, open faces. The passive scalar tells the quadrants’ gas apart.",
+  "domain": {
+    "ndim": 2,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.4
+    },
+    "gravity": "off",
+    "G": 0,
+    "floors": {
+      "p": 1e-12
+    }
+  },
+  "background": {
+    "rho": 0.5313,
+    "v": [
+      0,
+      0,
+      0
+    ],
+    "p": 0.4,
+    "s": 0
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "quadrant-2",
+      "shape": {
+        "type": "box",
+        "min": [
+          -1,
+          0,
+          -1
+        ],
+        "max": [
+          0,
+          1,
+          1
+        ]
+      },
+      "rho": 1,
+      "v": [
+        0.7276,
+        0,
+        0
+      ],
+      "p": 1,
+      "s": 0.3333333333333333
+    },
+    {
+      "kind": "region",
+      "id": "quadrant-3",
+      "shape": {
+        "type": "box",
+        "min": [
+          -1,
+          -1,
+          -1
+        ],
+        "max": [
+          0,
+          0,
+          1
+        ]
+      },
+      "rho": 0.8,
+      "v": [
+        0,
+        0,
+        0
+      ],
+      "p": 1,
+      "s": 0.6666666666666666
+    },
+    {
+      "kind": "region",
+      "id": "quadrant-4",
+      "shape": {
+        "type": "box",
+        "min": [
+          0,
+          -1,
+          -1
+        ],
+        "max": [
+          1,
+          0,
+          1
+        ]
+      },
+      "rho": 1,
+      "v": [
+        0,
+        0.7276,
+        0
+      ],
+      "p": 1,
+      "s": 1
+    }
+  ],
+  "run": {
+    "tEnd": 0.25,
+    "checkpointDt": 0.0125
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "slice"
+  }
+}

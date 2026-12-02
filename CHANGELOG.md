@@ -5,6 +5,23 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
+## Unreleased
+
+### Added
+
+- **Classic test presets**, under *Shocks and blasts*:
+  - *Shu-Osher*: a Mach 3 shock running into a density wave, in 1D, with a new `shu-osher` flow. At
+    512 cells, at t = 1.8 the shock is at x = 2.4 and the short waves behind it peak near 4.5.
+  - *Woodward-Colella*: two blast waves between reflecting walls, in 1D. At 512 cells, at t = 0.038
+    the density peaks at 5.7 at x = 0.78 (on the usual [0, 1] axis), and mass and energy are kept
+    to rounding.
+  - *2D Riemann problems*: Lax & Liu's configurations 3, 6 and 12. Configurations 3 and 12 stay
+    symmetric about the diagonal to 2e-5 of the peak density.
+- **Two relativistic presets**, under *Special relativity*:
+  - Del Zanna & Bucciantini's 2D Riemann problem (*Relativistic 2D Riemann problem*).
+  - Martí & Müller's first blast wave run into a dense cloud (*Relativistic shock hitting a
+    cloud*).
+
 ## 0.5.0 (2026-12-02)
 
 ### Added

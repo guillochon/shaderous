@@ -5627,6 +5627,56 @@
      },
      {
       "type": "object",
+      "title": "Flow: Shock meeting a density wave",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "shu-osher"
+       },
+       "mach": {
+        "type": "number",
+        "title": "Shock Mach number",
+        "default": 3,
+        "minimum": 1.01,
+        "maximum": 100
+       },
+       "amp": {
+        "type": "number",
+        "title": "Wave amplitude",
+        "default": 0.2,
+        "minimum": 0,
+        "maximum": 0.9
+       },
+       "k": {
+        "type": "number",
+        "title": "Wavenumber",
+        "default": 5,
+        "minimum": 0.1,
+        "maximum": 100
+       },
+       "at": {
+        "type": "number",
+        "title": "Shock position",
+        "default": -4,
+        "minimum": -1000000,
+        "maximum": 1000000
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "A shock running toward +x from x = at into gas at rest at pressure 1 whose density is 1 + amp sin(k x) (Shu & Osher 1989). The gas behind the shock is the Rankine-Hugoniot state for the shock’s Mach number and the gas’s gamma. The passive scalar marks the shocked gas."
+     },
+     {
+      "type": "object",
       "title": "Flow: Gas in unstable thermal balance",
       "properties": {
        "kind": {

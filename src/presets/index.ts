@@ -23,6 +23,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Shocks and blasts
   'sedov', 'sedov-rad', 'blast-axisymmetric', 'blast-spherical', 'sod-x', 'sod-y', 'sod-z', 'sod-diag', 'strong-shock',
   'riemann-einfeldt', 'riemann-stationary-contact', 'riemann-slow-shock', 'riemann-shock-contact-shock', 'riemann-leblanc',
+  'shu-osher', 'woodward-colella', 'riemann-2d-3', 'riemann-2d-6', 'riemann-2d-12',
   'noh-spherical', 'noh-cylindrical', 'noh-planar', 'noh-cartesian', 'uniform-collapse-spherical', 'uniform-collapse-cylindrical', 'uniform-collapse-planar',
   'coggeshall-1', 'coggeshall-2', 'coggeshall-6',
   'mader', 'ehep',
@@ -45,7 +46,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Magnetic fields
   'orszag-tang', 'mhd-blast', 'mhd-rotor', 'brio-wu', 'field-loop', 'field-loop-dense', 'alfven-wave', 'alfven-collision', 'alfven-packets', 'tearing', 'island-coalescence', 'x-point', 'driven-turbulence-mhd',
   // Special relativity
-  'sr-blast-1', 'sr-blast-2', 'sr-blast-transverse', 'sr-blast-2d', 'sr-kelvin-helmholtz', 'sr-jet', 'sr-jet-cold', 'sr-jet-amr', 'sr-jet-axisymmetric', 'sr-jet-breakout', 'sr-jet-breakout-amr', 'sr-jet-breakout-cooling', 'sr-jet-breakout-3d', 'sr-jet-breakout-cooling-3d',
+  'sr-blast-1', 'sr-blast-2', 'sr-blast-transverse', 'sr-blast-2d', 'sr-riemann-2d', 'sr-shock-cloud', 'sr-kelvin-helmholtz', 'sr-jet', 'sr-jet-cold', 'sr-jet-amr', 'sr-jet-axisymmetric', 'sr-jet-breakout', 'sr-jet-breakout-amr', 'sr-jet-breakout-cooling', 'sr-jet-breakout-3d', 'sr-jet-breakout-cooling-3d',
   // Tests and sandbox
   'advection', 'atmosphere', 'empty', 'empty-mhd', 'shaderous-logo',
 ];
