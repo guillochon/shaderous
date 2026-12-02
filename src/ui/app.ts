@@ -4,7 +4,7 @@ import { decodeLink, DEFAULT_SETUP, encodeLink, snapshotSettings, viewDefaults, 
 import { initGpu, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileProgress, endLoadStage, forgetCompileSetup, loadStage, resetCompileCount, setLoadStage, watchLoading } from '../gpu/progress';
 import { allocationSurvived, autoBudget, GB, lastCrash, memoryBudget, setAdapter, setUserBudget, userBudget, forgetCrashes } from '../gpu/memory';
-import { batchClock, frameClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
+import { batchClock, drawClock, frameClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
 import { capture, restartFrom } from '../io/capture';
 import { canPickFolder, checkpointIndex, download, downloadBlob, downloadSink, nextCheckpoint, pickFolder, type CheckpointSink } from '../io/checkpoints';
 import { maxLevel, type Snapshot } from '../io/snapshot';
@@ -6905,6 +6905,24 @@ let batch = 1; // steps per batch
  * until a frame is drawn from it (between its substeps, frames show the picture last made).
  */
 let boundaryOwed = false;
+/**
+ * Steps the play loop has submitted since the run was last seen paused (tick): a readout of a
+ * clock at dt = 0 is the end of the run only if some went before it. One asked for while paused,
+ * or before the first step of a play, reads the clock where a stop left it (an API run's `until`,
+ * whose held step reads dt = 0 until the next step sets it anew).
+ */
+let playSteps = 0;
+/**
+ * Volume view with isosurfaces, while the run plays: a frame costs ~100 ms of GPU time on a large
+ * mesh, and drawn every refresh it took most of the GPU from the steps. Frames are drawn at most
+ * 30 times a second, and at most a third of the GPU's time: one every three times the GPU time
+ * of the last (drawMs, from drawClock; 30 a second alone without timestamps).
+ */
+const BUDGET_HZ = 30;
+const BUDGET_SHARE = 1 / 3;
+let drawMs = 0;
+let budgetDrawAt = -Infinity;
+const budgeted = () => running && cfg?.ndim === 3 && view.mode === 'volume' && view.contours;
 let queued = 0; // batches submitted and not yet reported done
 let queuedSteps = 0; // the steps in them
 let resuming = false; // stepping is held, waiting on a refinement check
@@ -7040,6 +7058,7 @@ function pump() {
       return;
     }
     stepsSubmitted += taken;
+    playSteps += taken;
     queued++;
     queuedSteps += taken;
     const t0 = performance.now();
@@ -7176,6 +7195,7 @@ function tick(now: number) {
   if (loading) showLoadingMessage();
   if (!sim || building || headless) return;
   const s = sim;
+  if (!running) playSteps = 0;
   // Top up the steps (normally done as batches complete), then edit and draw behind them.
   pump();
   // Paused, or an edit to apply, between substeps of a split cycle: its end first.
@@ -7201,6 +7221,7 @@ function tick(now: number) {
   const changed = running || queued > 0 || driving || resuming || loading || !!pendingBrush || stepOnce || now < wakeUntil || now - lastDraw >= 500;
   let timed = false;
   let frameSlot = -1;
+  const drawSlots: number[] = [];
   if (stepOnce && !running) {
     timed = frameTiming.open();
     const taken = s.encodeSteps(enc, 1);
@@ -7216,9 +7237,21 @@ function tick(now: number) {
     renderer.densityCut = densityCut();
     renderer.slice = sliceLayout();
     syncFrameTurn();
-    if (renderer.encode(enc, s, view, changed)) {
+    // A costly view while the run plays: drawn within its budget (budgeted), the frame last drawn
+    // shown meanwhile. (Half a refresh early is on time: refreshes do not land on the interval.)
+    const budget = budgeted();
+    const due = !budget || now - budgetDrawAt >= Math.max(1000 / BUDGET_HZ, drawMs / BUDGET_SHARE) - refreshMs / 2;
+    const drawSlot = budget && due ? drawClock.begin(enc) : -1;
+    // (Between substeps of a split cycle the state shown is the one last drawn: only a change of
+    // the view is worth the frame.)
+    if (due && renderer.encode(enc, s, view, changed && !(budget && s.midCycle))) {
       lastDraw = now;
       framesDrawn++;
+      if (budget) budgetDrawAt = now;
+    }
+    if (drawSlot >= 0) {
+      drawClock.end(enc, drawSlot);
+      drawSlots.push(drawSlot);
     }
     drawSources();
     drawProfileLine();
@@ -7229,6 +7262,13 @@ function tick(now: number) {
   }
   gpu.device.queue.submit([enc.finish()]);
   if (frameSlot >= 0) frameClock.read(frameSlot, refreshMs / 2);
+  for (const slot of drawSlots.splice(0)) {
+    const drew = lastDraw === now;
+    drawClock.read(slot).then((ms) => {
+      // (A frame drawn: one that drew nothing times nothing.)
+      if (ms !== null && drew) drawMs = drawMs ? 0.7 * drawMs + 0.3 * ms : ms;
+    });
+  }
   readProfile?.();
   s.submitted();
   renderer.submitted();
@@ -7261,6 +7301,7 @@ function tick(now: number) {
   if (now - lastReadout >= 200) {
     lastReadout = now;
     const mark = stepsSubmitted;
+    const played = running && playSteps > 0;
     s.readDiagnostics().then((d) => {
       if (!d || s !== sim) return;
       lastDiag = d;
@@ -7270,7 +7311,7 @@ function tick(now: number) {
         ...(d.magnetic ? { bMax: d.magnetic.bMax, betaMin: d.magnetic.betaMin, divB: d.magnetic.divB } : {}),
       });
       // dt = 0 after some progress means the clock reached the end time.
-      if (d.dt === 0 && !d.held && d.steps > 0 && running && !finished) {
+      if (d.dt === 0 && !d.held && d.steps > 0 && played && running && !finished) {
         if (ckpt.on && cfg.tStop !== undefined && d.t >= cfg.tStop * (1 - 1e-5)) {
           // Held at a checkpoint: write it, and the run goes on.
           if (!ckpt.busy) saveCheckpoint(s);

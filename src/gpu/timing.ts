@@ -243,7 +243,10 @@ class BatchClock {
   private resolve: GPUBuffer;
   private staging: GPUBuffer[] = [];
   private free: number[] = [];
-  constructor(private device: GPUDevice) {
+  constructor(
+    private device: GPUDevice,
+    private what = 'step batches are timed from the page',
+  ) {
     this.set = device.createQuerySet({ label: 'batch clock', type: 'timestamp', count: 2 * CLOCK_SLOTS });
     // (resolveQuerySet's destination offset is a multiple of 256.)
     this.resolve = device.createBuffer({ label: 'batch clock resolve', size: 256 * CLOCK_SLOTS, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
@@ -283,7 +286,7 @@ class BatchClock {
           if (ms !== null) this.good++;
           if (this.reads === CLOCK_TRIAL && this.good < CLOCK_GOOD * CLOCK_TRIAL) {
             this.failed = true;
-            console.warn(`the batch clock gave ${this.good} sensible readings of ${CLOCK_TRIAL}: step batches are timed from the page`);
+            console.warn(`the batch clock gave ${this.good} sensible readings of ${CLOCK_TRIAL}: ${this.what}`);
           }
         }
         return ms;
@@ -366,7 +369,17 @@ export function initTiming(device: GPUDevice) {
   timer = device.features.has('timestamp-query') ? new GpuTimer(device) : null;
   clock = device.features.has('timestamp-query') && !onMetal() ? new BatchClock(device) : null;
   frames = device.features.has('timestamp-query') && !onMetal() ? new FrameClock(device) : null;
+  draws = device.features.has('timestamp-query') && !onMetal() ? new BatchClock(device, 'drawing is held to 30 frames a second alone') : null;
 }
+
+let draws: BatchClock | null = null;
+/** The GPU time of drawing a frame (the page's budget for a costly view), as batchClock's hooks. */
+export const drawClock = {
+  available: () => draws !== null && !draws.failed,
+  begin: (enc: GPUCommandEncoder) => (draws && !draws.failed ? draws.begin(enc) : -1),
+  end: (enc: GPUCommandEncoder, slot: number) => draws?.end(enc, slot),
+  read: (slot: number) => draws?.read(slot) ?? Promise.resolve(null),
+};
 
 /**
  * The frame clock's hooks: stamp a frame drawn before it is submitted, read it once submitted
