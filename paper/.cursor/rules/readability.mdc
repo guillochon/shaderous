@@ -34,7 +34,9 @@ Write object relative clauses with their relativizer: "the signal that we look f
 
 ## 3. Keep subject, verb and object close
 
-Do not put a long clause, a parenthetical or a run of citations between a subject and its verb. Move the material to the end of the sentence or give it a sentence of its own. Aim for one main claim per sentence. A sentence that needs a semicolon to hold two claims is usually two sentences.
+Do not put a long clause, a parenthetical or a run of citations between a subject and its verb. Move the material to the end of the sentence, or to a sentence of its own when it is a separate point.
+
+Do not split a sentence only because it joins two clauses with a colon, a semicolon or ", and". Related clauses belong together in one sentence: a claim and its evidence, a result and its consequence, a statement and the example that follows a colon. Split a sentence only where its parts are unrelated claims that happen to sit side by side.
 
 ```tex
 % BAD

@@ -26,7 +26,7 @@ ITEMS = [
     ),
     # 2
     (
-        "Methods: one claim per sentence; split at the semicolon [3]",
+        "Methods: split two unrelated claims at the semicolon [3]",
         [
             (
                 "sub",
