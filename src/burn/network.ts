@@ -345,21 +345,37 @@ const WATCH_REACTIONS: { powers: string; nrho: number; nu: Record<number, number
   { powers: '[[1,1]]', nrho: 0, nu: { 1: -1, 0: 3 } }, // c12 -> 3 a
 ];
 
-/** The network's terms that a cell of he4, c12 and o16 runs, each with its release Q (1e18 erg per mol). */
-function watchTerms(): { term: number; Q: number }[] {
+/**
+ * The network's terms that a cell of he4, c12 and o16 runs, each with its release Q (1e18 erg per
+ * mol) and, for C12 + C12, C12 + O16 and O16 + O16, the REACLIB sets of the reference's proton
+ * exit (NET_DATA.watchExtra). The terms are the inputs' rates, the first reference's, which keep
+ * only the alpha exits: alone they made the watch's C/O rate 1.78 times too low against the
+ * network trained on the reference. A proton exit ends where the alpha exit does when (p,a)
+ * wins, as it does here (Na23(p,a)Ne20, Al27(p,a)Mg24, P31(p,a)Si28), so it adds its rate at the
+ * alpha exit's Q, with the same screening.
+ */
+function watchTerms(): { term: number; Q: number; extra?: Sets }[] {
   const terms = NET_DATA.terms as readonly { powers: readonly (readonly number[])[]; nrho: number }[];
+  const extra = (NET_DATA as { watchExtra?: Record<string, Sets> }).watchExtra ?? {};
   return WATCH_REACTIONS.map((r) => {
     const found = terms.findIndex((t) => JSON.stringify(t.powers) === r.powers && t.nrho === r.nrho);
     if (found < 0) throw new Error(`the network has no reaction of ${r.powers} at density power ${r.nrho}`);
     const Q = Object.entries(r.nu).reduce((q, [i, n]) => q + NET_DATA.q[+i] * NET_DATA.A[+i] * n, 0);
-    return { term: found, Q };
+    return { term: found, Q, extra: extra[r.powers] };
   });
 }
 
 /** The energy (erg/g/s) the network's reactions release at a density (g/cm^3), temperature (K) and 13 mass fractions, from the eight a cell of he4, c12 and o16 runs, float64. */
 export function netEnergyRate(logRho: number, logT: number, X: readonly number[]): number {
   const r = netReactionRates(logRho, logT, X);
-  return 1e18 * watchTerms().reduce((e, { term, Q }) => e + Q * r[term], 0);
+  const T9 = clamp(10 ** logT * 1e-9, 0.01, 10);
+  const basis = [1, 1 / T9, T9 ** (-1 / 3), Math.cbrt(T9), T9, T9 ** (5 / 3), Math.log(T9)];
+  return 1e18 * watchTerms().reduce((e, { term, Q, extra }) => {
+    if (!extra) return e + Q * r[term];
+    // the proton exit's rate relative to the alpha exit's: screening, density and abundances cancel
+    const alpha = (NET_DATA.terms[term].rate as { sets: Sets }).sets;
+    return e + Q * r[term] * (1 + Math.exp(lnReaclib(extra, basis) - lnReaclib(alpha, basis)));
+  }, 0);
 }
 
 /**
@@ -385,9 +401,10 @@ export function netWatchSlot(): string {
     return terms.length === 1 ? terms[0] : terms.slice(1).reduce((acc, t) => `logaddexp(${acc}, ${t})`, terms[0]);
   };
   const lny = ['lny0', 'lny1', 'lny2'];
-  used.forEach(({ term, Q }, k) => {
+  used.forEach(({ term, Q, extra }, k) => {
     const t = NET_DATA.terms[term] as { coef: number; nrho: number; powers: readonly (readonly number[])[]; rate: { sets: Sets; screen?: readonly string[] } };
-    const lam = [rate(t.rate.sets), ...(t.rate.screen ?? []).map(screen)].join(' + ');
+    // the proton exit's sets with the alpha exit's: one rate, their sum (watchTerms)
+    const lam = [rate([...t.rate.sets, ...(extra ?? [])]), ...(t.rate.screen ?? []).map(screen)].join(' + ');
     const ys = t.powers.map(([i, n]) => (n === 1 ? ` + ${lny[i]}` : ` + ${wf(n)} * ${lny[i]}`)).join('');
     const rho = t.nrho ? ` + ${wf(t.nrho)} * ln_rho` : '';
     lines.push(`  e += ${wf(Q)} * exp(min(${lam} + ${wf(Math.log(t.coef))}${rho}${ys}, 80.0)); // term ${term}`);

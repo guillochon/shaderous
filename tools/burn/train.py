@@ -86,13 +86,14 @@ RATE_INPUTS = [
 ]
 
 
-def reaclib_sets(name):
+def reaclib_sets(name, source="aprox13_features.py"):
     """The REACLIB fit sets of one rate, as rows (a0..a6) of
     ln rate = a0 + a1/T9 + a2 T9^(-1/3) + a3 T9^(1/3) + a4 T9 + a5 T9^(5/3) + a6 ln T9,
     read out of the network the inputs come from (aprox13_features.py, from build_net.py: the
-    first reference, so that the inputs stay those of the shipped network)."""
+    first reference, so that the inputs stay those of the shipped network), or of `source`
+    (aprox13.py: the reference itself, for rates the inputs leave out)."""
     import re
-    src = (HERE / "aprox13_features.py").read_text()
+    src = (HERE / source).read_text()
     body = src[src.index(f"def {name}("):]
     body = body[:body.index("rate_eval.")]
     terms = {"T9i": 1, "T913i": 2, "T913": 3, "T9": 4, "T953": 5, "lnT9": 6}
