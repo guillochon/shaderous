@@ -5,7 +5,7 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
-## Unreleased
+## 0.5.1 (2026-12-02)
 
 ### Added
 
