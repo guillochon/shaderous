@@ -31,25 +31,68 @@ const APAD = 20;
 const ANG = 2;
 const ABT_STRIDE = 32u;
 
-// At p, in the box [-0.5, 0.5]^3.
-fn vol_look(p0: vec3<f32>) -> Look {
+// The leaf block under a point: where its cells lie in the atlas, and their size.
+struct Block {
+  origin: vec3<f32>,   // the atlas texel of its cell 0, less half a texel
+  lo: vec3<f32>,       // its first cell, in cells of its level from the box's corner
+  ncell: f32,          // cells of its level across the tree's cube
+  cell: f32,           // size of its cell, in units of the box side
+}
+
+// A point of the box [-0.5, 0.5]^3 as a fraction of the tree's cube.
+fn vol_frac(p0: vec3<f32>) -> vec3<f32> {
   // (Mirror images shown: the view's box is the whole configuration, its cells half as wide.)
   let p = mirror_fold(p0);
-  var frac = clamp(p + 0.5, vec3<f32>(0.0), vec3<f32>(0.9999999));
+  let frac = clamp(p + 0.5, vec3<f32>(0.0), vec3<f32>(0.9999999));
   // A rectangular grid's computed box is half the tree's cube along its halved axes.
   let hm = A.a.w;
-  frac *= select(vec3<f32>(1.0), vec3<f32>(0.5), vec3<bool>((hm & 1u) != 0u, (hm & 2u) != 0u, (hm & 4u) != 0u));
+  return frac * select(vec3<f32>(1.0), vec3<f32>(0.5), vec3<bool>((hm & 1u) != 0u, (hm & 2u) != 0u, (hm & 4u) != 0u));
+}
+
+fn vol_block(frac: vec3<f32>) -> Block {
   let m = f32(A.a.y << A.a.z);
   let slot = i32(textureLoad(IDX, vec3<i32>(frac * m), 0).x);
   let b = u32(slot) * ABT_STRIDE;
   let level = u32(BT[b]);
   let coord = vec3<f32>(f32(BT[b + 1u]), f32(BT[b + 2u]), f32(BT[b + 3u]));
   let ncell = f32((A.a.y << level) * u32(ABS));
-  // Within the block, in cells: cell i spans [i, i + 1), so its center falls on its texel's.
-  let local = frac * ncell - coord * f32(ABS);
   let n = i32(A.a.x);
   let origin = vec3<f32>(vec3<i32>(slot % n, (slot / n) % n, slot / (n * n)) * APAD + ANG);
-  return Look(textureSampleLevel(VOL, S, (origin + local) / A.size.xyz, 0.0), select(1.0, 0.5, C.mir.x != 0.0) / ncell);
+  return Block(origin, coord * f32(ABS), ncell, select(1.0, 0.5, C.mir.x != 0.0) / ncell);
+}
+
+// The atlas at fraction `frac` of the cube, in block k, whose cells hold it.
+fn vol_read(k: Block, frac: vec3<f32>) -> vec4<f32> {
+  // Within the block, in cells: cell i spans [i, i + 1), so its center falls on its texel's.
+  let local = frac * k.ncell - k.lo;
+  return textureSampleLevel(VOL, S, (k.origin + local) / A.size.xyz, 0.0);
+}
+
+// At p, in the box [-0.5, 0.5]^3.
+fn vol_look(p: vec3<f32>) -> Look {
+  let frac = vol_frac(p);
+  let k = vol_block(frac);
+  return Look(vol_read(k, frac), k.cell);
+}
+
+// Lookups near one another (a smoothing kernel's taps): the leaf found once, at p, and reused
+// for every tap inside it; a tap past its faces finds its own (vol_look), so either way each
+// reads what vol_look would.
+struct Near {
+  k: Block,
+  cell: f32,
+}
+
+fn vol_near(p: vec3<f32>) -> Near {
+  let k = vol_block(vol_frac(p));
+  return Near(k, k.cell);
+}
+
+fn vol_tap(n: Near, q: vec3<f32>) -> vec4<f32> {
+  let frac = vol_frac(q);
+  let local = frac * n.k.ncell - n.k.lo;
+  if (all(local >= vec3<f32>(0.0)) && all(local < vec3<f32>(f32(ABS)))) { return vol_read(n.k, frac); }
+  return vol_look(q).s;
 }
 
 // How far the ray moves past a sample: two thirds of the cell it is in (as the uniform view

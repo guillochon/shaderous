@@ -59,9 +59,11 @@ fn iso_of_lin(x: f32) -> f32 {
 // within the cell only in the value. The B-spline then takes away the kinks of the trilinear
 // field's gradient at each cell's faces, which show in the lighting as ripples a cell apart. The
 // grid's phase is taken from the cell at p (lookups across a change of level blend whatever
-// cells lie there).
+// cells lie there). The leaf at p is found once and serves every lookup that falls in it
+// (vol_near), which is most of the cost of the isosurfaces saved.
 fn lin_smooth(p: vec3<f32>) -> f32 {
-  let c = vol_look(p).cell;
+  let near = vol_near(p);
+  let c = near.cell;
   let t = (p + 0.5) / c - 0.5;   // in cells, cell centers at whole numbers
   let i = floor(t);
   let f = t - i;
@@ -80,7 +82,7 @@ fn lin_smooth(p: vec3<f32>) -> f32 {
   for (var j = 0u; j < 8u; j++) {
     let hi = vec3<bool>((j & 1u) != 0u, (j & 2u) != 0u, (j & 4u) != 0u);
     let w = select(g0, g1, hi);
-    sum += w.x * w.y * w.z * vol_look(select(q0, q1, hi)).s.a;
+    sum += w.x * w.y * w.z * vol_tap(near, select(q0, q1, hi)).a;
   }
   return sum;
 }
@@ -102,19 +104,18 @@ fn smooth_normal(p: vec3<f32>, c: f32) -> vec3<f32> {
 }
 
 // The isosurface through p (in the box, [-0.5, 0.5]^3) seen along rd, lit: a key light above
-// and to the right of the camera, a fill from the camera, and a highlight.
-fn iso_shade(p: vec3<f32>, rd: vec3<f32>, base: vec3<f32>, exact: bool) -> vec3<f32> {
-  let e = vol_look(p).cell;
-  var gr: vec3<f32>;
+// and to the right of the camera, a fill from the camera, and a highlight. `nsm`: the smoothed
+// field's normal there (smooth_normal), which the march has already found.
+fn iso_shade(p: vec3<f32>, rd: vec3<f32>, base: vec3<f32>, exact: bool, nsm: vec3<f32>) -> vec3<f32> {
+  var gr = nsm;
   if (exact) {
+    let e = vol_look(p).cell;
     // Differences across the cell the surface passes through.
     gr = vec3<f32>(
       iso_f(p + vec3<f32>(e, 0.0, 0.0)) - iso_f(p - vec3<f32>(e, 0.0, 0.0)),
       iso_f(p + vec3<f32>(0.0, e, 0.0)) - iso_f(p - vec3<f32>(0.0, e, 0.0)),
       iso_f(p + vec3<f32>(0.0, 0.0, e)) - iso_f(p - vec3<f32>(0.0, 0.0, e)),
     );
-  } else {
-    gr = smooth_normal(p, e);
   }
   var n = normalize(gr + vec3<f32>(1.0e-12));
   if (dot(n, rd) > 0.0) { n = -n; }
@@ -299,6 +300,9 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
         var dir = up;
         var kt = k;   // the value sought, in level units
         var lin = false;   // bisect on the trilinear value rather than the smoothed one
+        // The values at a and b, as the bisection reads them.
+        var va = fprev;
+        var vb = f;
         if (!exact) {
           let d = p - pprev;
           let fa = iso_smooth(pprev - d);
@@ -324,15 +328,21 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
             a = pprev - JW * d;
             b = p + JW * d;
             dir = lb > la;
+            va = fa3;
+            vb = fb3;
           } else if ((fa < kt) != (fb < kt)) {
             a = pprev - d;
             b = p + d;
             dir = fb > fa;
+            va = fa;
+            vb = fb;
           } else if ((fa3 < kt) != (fb3 < kt)) {
             // Smoothing moved it farther than a step.
             a = pprev - JW * d;
             b = p + JW * d;
             dir = fb3 > fa3;
+            va = fa3;
+            vb = fb3;
           } else {
             // The smoothed field does not cross the level near here (a ray grazing an edge the
             // smoothing has moved): the linearly interpolated one, on which the crossing was
@@ -340,13 +350,15 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
             lin = true;
           }
         }
-        for (var j = 0; j < select(8, 5, exact); j++) {
+        // Bisection, then the crossing placed between the last two by their values (as good as
+        // two or three more halvings, the field being smooth over that short a stretch).
+        for (var j = 0; j < select(6, 4, exact); j++) {
           let m = 0.5 * (a + b);
           var fm: f32;
           if (exact) { fm = iso_f(m); } else if (lin) { fm = iso_of_lin(vol_look(m).s.a); } else { fm = iso_smooth(m); }
-          if ((fm < kt) == dir) { a = m; } else { b = m; }
+          if ((fm < kt) == dir) { a = m; va = fm; } else { b = m; vb = fm; }
         }
-        let h = 0.5 * (a + b);
+        let h = mix(a, b, select(0.5, clamp((kt - va) / (vb - va), 0.0, 1.0), abs(vb - va) > 1.0e-12));
         // A surface close behind the last one drawn, across it (levels packed into one jump, or
         // one lying just under it), fades out: at the gap (ISO_GAP, ISO_GAP_JUMP) it is drawn
         // in full, at under half that not at all. Cut off sharply, which of them a pixel shows would turn on where
@@ -365,7 +377,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
           }
           let neg = C.sc.x == 0.0 && v < zero;
           let sa = C.fwd.w * keep;
-          col += (1.0 - alpha) * sa * iso_shade(h, rd, level_color(k, neg), C.o.x != 0.0);
+          col += (1.0 - alpha) * sa * iso_shade(h, rd, level_color(k, neg), C.o.x != 0.0, nh);
           alpha += (1.0 - alpha) * sa;
         }
       }

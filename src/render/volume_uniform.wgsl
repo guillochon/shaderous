@@ -12,6 +12,20 @@ fn vol_look(p: vec3<f32>) -> Look {
   return Look(textureSampleLevel(VOL, S, q + 0.5, 0.0), select(1.0, 0.5, C.mir.x != 0.0) / C.q.z);
 }
 
+// Lookups near one another (a smoothing kernel's taps), as render/volume_atlas.wgsl has them:
+// here every tap is one texture read.
+struct Near {
+  cell: f32,
+}
+
+fn vol_near(p: vec3<f32>) -> Near {
+  return Near(select(1.0, 0.5, C.mir.x != 0.0) / C.q.z);
+}
+
+fn vol_tap(n: Near, q: vec3<f32>) -> vec4<f32> {
+  return textureSampleLevel(VOL, S, mirror_fold(q) + 0.5, 0.0);
+}
+
 // How far the ray moves past a sample: C.p.w samples across the box.
 fn vol_step(l: Look) -> f32 {
   return 1.0 / C.p.w;
