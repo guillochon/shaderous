@@ -2661,9 +2661,26 @@ Measured (RTX 3080, Chrome), all in the validation suite:
 | --- | --- |
 | Brio-Wu, 256 cells | Compound wave at $`x = -0.03`$, slow shock at 0.146, $`\min v_y = -1.593`$; energy to $`2\times10^{-7}`$; HLLD and HLLE agree to 0.002 in mean density |
 | Alfvén wave, one period | $`L_1(v_z) = 7.9\times10^{-5}`$ at 128², $`1.97\times10^{-5}`$ at 256²: order 2.00 |
+| Linear waves, one period | [Gardiner & Stone (2005)][GS05]'s fast, Alfvén, slow and entropy waves along the box's diagonal against their eigenvectors (`mhd-linear-waves`, below): errors of 3.4, 1.4, 1.6 and $`0.64\times10^{-3}`$ of the amplitude at 128², 14, 9.3, 6.6 and $`2.3\times10^{-3}`$ at 64³; orders fitted over three grids 2.01 to 2.05 (2D), 2.02 to 2.17 (3D) |
 | Field loop, 128², $`t = 1`$ | 93% of the magnetic energy kept (MC limiter 94%); peak $`|B|`$ 8% high (see below) |
 | Orszag-Tang, 256², $`t = 0.5`$ | Energy to $`9\times10^{-8}`$, $`\nabla\cdot B`$ $`7\times10^{-8}`$ |
 | Blast, 64³ | Energy to $`10^{-6}`$, stretched twice as far along the field as across it |
+
+**Linear waves** (`src/validation/waves.ts`). Each wave starts from the right eigenvector of
+the primitive equations, found in float64 (`src/reference/linear.ts`) for Gardiner & Stone's
+state ($`\rho = 1`$, $`p = 3/5`$, $`\mathbf{B} = (1, \sqrt2, 1/2)`$ in the wave's frame, speeds
+2, 1 and 1/2, and a flow of 1 for the entropy wave), with the field's perturbation from a
+vector potential, so it starts divergence-free. After one period it should be back where it
+started. The error is the root of the summed squared mean errors of the 8 conserved variables.
+At one amplitude the float32 state rounds at 1 to 3% of a $`10^{-4}`$ wave, and a wave
+of $`10^{-2}`$ steepens. So each grid runs four waves, at $`\pm\varepsilon`$ and
+$`\pm2\varepsilon`$ ($`\varepsilon = 10^{-2}`$), and
+$`[8(q_{\varepsilon} - q_{-\varepsilon}) - (q_{2\varepsilon} - q_{-2\varepsilon})]/12`$ is the linear
+response alone: the even orders cancel in each difference and the cube between the two. With
+$`\pm\varepsilon`$ alone the cube left the slow wave an error of $`3\times10^{-3}`$ at 256²,
+nine times that at $`3\varepsilon`$. With the cube cancelled, the fast and slow waves keep
+second order to 256² ($`0.87`$ and $`0.51\times10^{-3}`$). There the Alfvén and entropy waves
+reach float32's rounding at about $`5\times10^{-4}`$, so the test stops at 128².
 
 **The field loop's peak.** $`|B|`$ overshoots its initial value on the loop's leading edge,
 and at its center, where the field's direction is undefined. The overshoot is 8% at 128² with the
@@ -3391,7 +3408,7 @@ bound, and the rate grew with it.
 
 ## 23. Validation
 
-The validation suite (`src/validation/tests.ts`) has 291 tests. It runs on your own GPU at
+The validation suite (`src/validation/tests.ts`) has 294 tests. It runs on your own GPU at
 [validate.html](https://guillochon.github.io/shaderous/validate.html) or with
 `npm run test:gpu`. Reference solutions come from a float64 CPU implementation of the same
 scheme (`src/reference/hydro.ts`) and an exact Riemann solver ([Toro 2009][Toro2009],
@@ -3404,8 +3421,9 @@ polytrope, a cold white dwarf, the Evrard collapse ([Evrard 1988][Evrard1988]), 
 disruption, cooling, viscosity, conduction, sinks, binary orbits, the equations of state
 (hydrogen and helium among them, with the second collapse of a first core in spherical
 coordinates), HDF5 round trips, GPU against CPU reference, the weakly compressible liquid and
-implicit pressure for the liquid and the gas (§9), the MHD tests of §21, the frames and
-coordinates of §22, radiation transport (§24), and the ANEOS materials, a planet at rest and
+implicit pressure for the liquid and the gas (§9), the MHD tests of §21 (linear waves among
+them), the frames and coordinates of §22, radiation transport (§24, with a linear wave and a
+radiative shock's structure against float64 solutions in `src/reference/linear.ts`), and the ANEOS materials, a planet at rest and
 the moon-forming impact (§25). Each test's pass criterion is printed next to its result.
 
 Six tests (`src/validation/exact.ts`) check presets against closed-form solutions from
@@ -3690,6 +3708,17 @@ fluxes where no species already record them.
 | `rad-blocks-cooling-sphere` | Only the blocks holding the shell refined: the luminosity through the box faces, on coarse blocks, is the fine uniform grid's to $`10^{-5}`$, and as steady |
 | `rad-blocks-star` | The star of `rad-star` on three levels (128 cells across at the finest), settled on the mesh: over a dynamical time its central density rises 2% (the baseline's 1%), the rms speed inside is 1.1% of the central sound speed and the largest 2.9%, energy kept to 0.6%. Crossing the box at Mach 10 through four re-meshes: central density within 0.1% of the baseline's, the same rms speed about its motion, energy to 0.1% |
 | `rad-blocks-restart` | From a snapshot: the same mesh and the same radiation in every cell, bit for bit |
+| `rad-linear-wave` | A sound wave in gas whose radiation holds a fifth of its energy ($`a = 0.3`$, $`c = 30`$ at $`r = 1`$, $`\kappa_P = 10`$, $`\kappa_R = 30`$), against the matrix exponential of the linearized M1 equations in the diffusion limit (`src/reference/linear.ts`): by $`t = 1/c_s`$ exchange and diffusion have damped it to 0.57 and turned its phase by 0.44. At 128 cells, in 1D and along the diagonal in 2D, the errors of $`\rho`$, $`u`$, $`T`$, $`E`$ and $`F/c`$ are at most $`5.5\times10^{-4}`$ of the amplitude. Orders fitted over 32 to 128: 2.0 to 2.6 for $`\rho`$ and $`u`$, 1.5 to 1.9 for $`T`$, $`E`$ and $`F`$, the sweep being first order in time. (At 256 the 1D density reaches float32's rounding.) |
+| `rad-shock-profile` | A Mach 3 shock into a wall ($`a = 0.01`$, $`c = 300`$ at $`r = 1`$, $`\kappa_P = 0.3`$, $`\kappa_R = 400`$): precursor, embedded shock and a 9% Zel'dovich spike, against the steady non-equilibrium diffusion solution integrated in float64 as [Lowrie & Edwards (2008)][LE08] do (below). From 0.25 ahead of the shock to 0.1 behind it, the mean errors of the gas and radiation temperatures are 0.35% and 0.44% at 512 cells and 0.16% and 0.07% at 2048. The spike's peak is 0.987 of the solution's at 512 and 1.001 at 2048, and the shock is at 0.997 of where its speed puts it |
+
+The solution of `rad-shock-profile` follows two trajectories in $`(E, F)`$: one leaves the
+upstream equilibrium along its unstable direction, the other comes into the downstream one
+along its stable direction, and they meet at the embedded shock. That shock is the gas's own
+jump: $`E`$ is continuous, and so is the radiation's energy flux $`\tfrac43uE + F`$. The
+comoving $`F`$ therefore jumps by $`-\tfrac43E[u]`$: the radiation is compressed in the jump,
+as the advection's work term does in Shaderous. Joining the trajectories at a continuous $`F`$
+instead hands that work to the gas. The precursor then came out 6% cooler in radiation
+temperature than the run, at every resolution, and stayed so as the run went on.
 
 On an RTX 3080 a sweep costs about a quarter of a hydro step (3D $`128^3`$: 2.1 ms a step
 without radiation, 6.6 ms with 8 sweeps); at $`\hat c`$ about 15 times the gas's signal speed a
@@ -4839,6 +4868,7 @@ bit, where it kept them to about $`10^{-5}`$. The magnetic field's sums are not 
 [LD09]: https://doi.org/10.1016/j.jcp.2008.08.026
 [TR02]: https://doi.org/10.1006/jcph.2002.7120
 [GS05]: https://doi.org/10.1016/j.jcp.2004.11.016
+[LE08]: https://doi.org/10.1007/s00193-008-0143-0
 [FKR63]: https://doi.org/10.1063/1.1706761
 [MK05]: https://doi.org/10.1016/j.jcp.2005.02.017
 [Truelove1997]: https://doi.org/10.1086/310975

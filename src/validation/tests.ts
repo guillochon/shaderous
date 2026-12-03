@@ -55,6 +55,7 @@ import { PARTICLE_TESTS } from './particles';
 import { WALL_TESTS } from './walls';
 import { CUT_TESTS } from './cut';
 import { RAD_TESTS } from './radiation';
+import { WAVE_MHD_TESTS, WAVE_RAD_TESTS } from './waves';
 import { GALAXY_TESTS } from './galaxy';
 
 export interface TestResult {
@@ -3200,6 +3201,8 @@ export const TESTS: TestDef[] = [
       return { pass: err[256] < 3e-5 && order > 1.9 && div < 1e-6, metrics: { l1_128: err[128], l1_256: err[256], order, divB: div } };
     },
   },
+  // Linear waves against their eigenvectors (validation/waves.ts).
+  ...WAVE_MHD_TESTS,
   {
     id: 'mhd-blast-3d',
     name: 'MHD: blast wave in an oblique field (3D, 64 cells)',
@@ -4722,6 +4725,7 @@ export const TESTS: TestDef[] = [
   ...CUT_TESTS,
   // Radiation transport (validation/radiation.ts).
   ...RAD_TESTS,
+  ...WAVE_RAD_TESTS,
   // Light particles (validation/particles.ts).
   ...PARTICLE_TESTS,
   ...GALAXY_TESTS,
