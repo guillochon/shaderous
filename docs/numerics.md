@@ -4026,12 +4026,12 @@ which the mass runs out at the center.
 
 A planet is settled as a star is (§16, `problems/settle.ts`), with its layers: the settle's
 barotrope carries, for each layer, the density at a given enthalpy and the layer's energy at a
-given density, so that $`h(ho) + \phi = C`$ holds in the grid's own potential through the
+given density, so that $`h(\rho) + \phi = C`$ holds in the grid's own potential through the
 core-mantle interface, where the density jumps. Both layers are tabulated along their own
 adiabats (`layeredGas` in `problems/planet.ts`, with an isotherm for the lightest 24 steps
 under the surface's $`10^{10}`$ barye), and a cell's layer is the one its radius falls in.
-The scheme's discrete balance is the trapezoid rule, $`p_{r} - p_{c} = -	frac12(ho_c +
-ho_r)\,\Delta\phi`$, which the settle matches to $`10^{-3}`$ in every smooth cell. It does
+The scheme's discrete balance is the trapezoid rule, $`p_{r} - p_{c} = -\tfrac12(\rho_c +
+\rho_r)\,\Delta\phi`$, which the settle matches to $`10^{-3}`$ in every smooth cell. It does
 not match in the two cells either side of the interface and the two at the surface, where the
 density changes by a factor of two or more in a cell (residuals of 14%). So settling by itself
 does not quiet a planet: at 16 cells to the radius its central density still moves by 3.7%
@@ -4057,8 +4057,8 @@ test's tolerance is 0.2.
 The vapor fraction needs the dome, and ANEOS's tables have none: at a temperature below the
 critical point the pressure is flat across the two-phase densities. The dome is found there, as
 the longest run of at least three nodes in a row of constant temperature whose pressure
-differs by under 1%; the liquid edge $`ho_l`$ and vapor edge $`ho_v`$ are its ends, and
-inside it the lever rule gives $`(1/ho - 1/ho_l)/(1/ho_v - 1/ho_l)`$. Outside it
+differs by under 1%; the liquid edge $`\rho_l`$ and vapor edge $`\rho_v`$ are its ends, and
+inside it the lever rule gives $`(1/\rho - 1/\rho_l)/(1/\rho_v - 1/\rho_l)`$. Outside it
 the fraction is 0 for the denser phase and 1 for the lighter; above the critical temperature
 (the hottest row with a dome) it is 1 below the critical density and 0 above. A pair of materials
 uses the same two blocks, written per mixture level next to the pressure and energy
