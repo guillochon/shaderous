@@ -47,6 +47,7 @@ import type { MhdSpec, PointMass } from '../problems/types';
 import { bakeTransfer, cmapGradient, COLORMAPS, defaultOpacity, OpacityEditor } from '../render/transfer';
 import { installApi, type RecordingStatus } from './api';
 import { PRESET_FILES, presetSpec } from '../presets/index';
+import { newSeed, surprise, type Surprise } from '../setup/surprise';
 import { CUSTOM_ID, customSetup, customVersion, setCustomSetup } from '../presets/custom';
 import { ensureMeshFiles } from '../geometry/store';
 import { familyFor, problemOf } from '../presets/lookup';
@@ -132,6 +133,7 @@ side.innerHTML = `
       <span id="pparams"></span>
       <span id="pfeatured"></span>
     </div>
+    <button id="surprise" class="surprise" type="button" title="Load a random setup that fits your GPU memory setting: a preset with some of the code's other parts added, or a box of gas with a few features. Each press draws a new one; the seed is in the setup's name, and Share keeps it">Surprise me</button>
     <p class="blurb" id="blurb"></p>
     <div id="setup-sum" title="The grid and the gas of this run"></div>
     <div class="setup-row"><button id="setup" title="Every setting of the simulation: the grid, the gas, gravity, the boundaries, the solver and the objects in the box. Presets and your own setups are files that fill it in">Setup…</button><button id="run" title="Run or pause the simulation (space)">Pause</button></div>
@@ -2613,6 +2615,58 @@ function openSpec(spec: SetupSpec): Promise<void> {
   return build(id, d.n ?? g.n, d.ndim ?? g.ndim, d.amr ?? g.levels);
 }
 
+/**
+ * Surprise me (setup/surprise.ts): a random setup that fits the GPU memory budget, loaded as a
+ * run of its own, then summarized in a small panel at the bottom of the page. The seed is in the
+ * document's name, so Share carries it.
+ */
+let surprising = false;
+async function surpriseMe(seed = newSeed()) {
+  if (surprising) return;
+  surprising = true;
+  const button = $<HTMLButtonElement>('surprise');
+  button.disabled = true;
+  closeSurprise();
+  try {
+    // (Let the button show it is working before the draw, which takes a moment.)
+    await new Promise((r) => setTimeout(r, 0));
+    const draw = surprise(seed, memoryBudget());
+    await openSpec(draw.doc);
+    await idle();
+    // A setup the build refused leaves the previous run (and the error panel) as they were.
+    if (sim && cfg.problem.id === CUSTOM_ID && customSetup()?.spec.name === draw.doc.name) showSurprise(draw);
+  } catch (e) {
+    fail(e);
+  } finally {
+    surprising = false;
+    button.disabled = false;
+  }
+}
+
+function showSurprise(draw: Surprise) {
+  const pop = $('surprise-pop');
+  const { summary } = draw;
+  pop.querySelector('.title')!.textContent = summary.title;
+  const lines = pop.querySelector('.lines')!;
+  lines.replaceChildren(...summary.lines.flatMap((l) => {
+    const dt = document.createElement('dt');
+    dt.textContent = l.label;
+    const dd = document.createElement('dd');
+    dd.textContent = l.text;
+    return [dt, dd];
+  }));
+  pop.querySelector('.chips')!.replaceChildren(...summary.chips.map((c) => Object.assign(document.createElement('span'), { className: 'chip', textContent: c })));
+  pop.querySelector('.foot')!.textContent = `Seed ${draw.seed}. Share copies a link to this setup; Surprise me draws another.`;
+  pop.hidden = false;
+}
+function closeSurprise() {
+  $('surprise-pop').hidden = true;
+}
+$('surprise-close').addEventListener('click', closeSurprise);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('surprise-pop').hidden && !e.defaultPrevented) closeSurprise();
+});
+
 /** Resolves once every queued rebuild has finished. */
 async function idle() {
   let q: Promise<void>;
@@ -2973,6 +3027,7 @@ function bind() {
     load(id, n, ndim, levels);
   });
   $('setup').addEventListener('click', () => openSetupDialog(setupHost));
+  $('surprise').addEventListener('click', () => void surpriseMe());
   on('blocks', (el) => (view.showBlocks = el.checked));
   on('contours', (el) => {
     view.contours = el.checked;

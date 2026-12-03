@@ -1027,6 +1027,28 @@ A file may name a parent and give only the differences:
 Objects merge key by key; lists (`parts`, `featured`) replace the parent's whole. A file saved
 from the dialog or downloaded from its preset list is always the resolved, whole document.
 
+## Surprise me
+
+The **Surprise me** button under the preset menu loads a random setup. It draws from the option
+table with every rule met, the way the randomized tests do (`src/setup/random.ts`), but keeps to
+what makes something happen on the screen: a preset (the first of the menu three times as often)
+with up to two features added, or a box of gas with a body or a flow in it and a few features.
+The features are gravity, the equations of state, cooling, radiation, burning, special
+relativity, viscosity and conduction, the kinds of body and the built-in flows, and the curved
+geometries. Numerics (limiters, floors, units, boundary faces) stay as the preset has them.
+
+The draw fits the GPU memory setting (`gpumem`, in the Performance panel): the grid is made
+coarser, or the refinement deeper over a coarser root grid, until the blocks and buffers of the
+setup take at most three quarters of the budget (`src/setup/surprise.ts`, by the same estimates
+as the Setup dialog's memory check). A draw that cannot be made to fit, or that the check
+refuses, is replaced by the next one.
+
+Once the run has loaded, a panel at the bottom of the page summarizes it: what is in the box,
+the dimension and grid, the memory it takes, and chips for the physics that is on and the notable
+parts. Esc or the close button dismisses it. The setup is a custom setup named `Surprise me
+<seed>: …`, and its blurb gives the seed: Share carries it whole, and the same seed with the same
+budget draws the same setup (`surprise(seed, bytes)`).
+
 ## Saving, loading and sharing
 
 - **File**: `name.shaderous.json`, from Save file in the dialog. Open file reads one, and so

@@ -5,6 +5,19 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
+## Unreleased
+
+### Added
+
+- **Surprise me**, a button under the preset menu. It loads a random setup that passes every option
+  rule and fits the GPU memory setting (`gpumem`): the grid and the refinement levels are coarsened
+  until the blocks and buffers fit, and a draw that cannot be made to fit is replaced by the next.
+  Draws favor what is worth watching: the first presets of the menu, gravity, the equations of
+  state, cooling, radiation, burning, relativity, and the kinds of body and built-in flows. A panel
+  at the bottom of the page then says what was loaded (the problem, the grid, the memory, the
+  physics that is on); Esc or its close button dismisses it. The seed is in the setup's name, so
+  Share keeps the draw. The generator is the random tests' (`src/setup/random.ts`).
+
 ## 0.5.1 (2026-12-02)
 
 ### Added

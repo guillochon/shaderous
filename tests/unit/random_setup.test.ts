@@ -1,10 +1,10 @@
-// The random setup generator (tools/random-test/generate.ts): every document it makes passes the
+// The random setup generator (src/setup/random.ts): every document it makes passes the
 // page's check, the same seed makes the same document, and every feature of the option table can
 // be put into a document. An option added to the table that the generator cannot place fails the
 // last test: give it a hint, a hook or a fixer there (or list it in EXCLUDED, with why).
 // `npm run random-test -- --coverage 3000` reports how often the seeds reach each feature.
 import { describe, expect, it } from 'vitest';
-import { attempt, errorsOf, features, generate } from '../../tools/random-test/generate';
+import { attempt, errorsOf, features, generate } from '../../src/setup/random';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = Number(env.RANDOM_SETUP_SEEDS ?? 200);
