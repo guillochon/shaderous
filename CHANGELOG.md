@@ -13,8 +13,8 @@ What changed in each release of Shaderous. A release's section here is the body 
   rule and fits the GPU memory setting (`gpumem`): the grid and the refinement levels are coarsened
   until the blocks and buffers fit, and a draw that cannot be made to fit is replaced by the next.
   Draws favor what is worth watching: the first presets of the menu, gravity, the equations of
-  state, cooling, radiation, burning, relativity, and the kinds of body and built-in flows. A panel
-  at the bottom of the page then says what was loaded (the problem, the grid, the memory, the
+  state, cooling, radiation, burning, relativity, and the kinds of body and built-in flows. A panel,
+  at the bottom of the page that shows while the run loads and can be dragged by its title, says what is loading (the problem, the grid, the memory, the
   physics that is on); Esc or its close button dismisses it. The seed is in the setup's name, so
   Share keeps the draw. The generator is the random tests' (`src/setup/random.ts`).
 

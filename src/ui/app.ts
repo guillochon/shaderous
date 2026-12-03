@@ -2633,10 +2633,12 @@ async function surpriseMe(seed = newSeed()) {
     await new Promise((r) => setTimeout(r, 0));
     const draw = surprise(seed, memoryBudget());
     playNext = true;
+    // The summary is up while the run loads; it goes again if the build refuses the setup.
+    showSurprise(draw);
     await openSpec(draw.doc);
     await idle();
     // A setup the build refused leaves the previous run (and the error panel) as they were.
-    if (sim && cfg.problem.id === CUSTOM_ID && customSetup()?.spec.name === draw.doc.name) showSurprise(draw);
+    if (!(sim && cfg.problem.id === CUSTOM_ID && customSetup()?.spec.name === draw.doc.name)) closeSurprise();
   } catch (e) {
     fail(e);
   } finally {
@@ -2666,6 +2668,34 @@ function closeSurprise() {
   $('surprise-pop').hidden = true;
 }
 $('surprise-close').addEventListener('click', closeSurprise);
+// The panel is moved by its title bar; where it was left stays for the next draw.
+{
+  const pop = $('surprise-pop');
+  let grab: { dx: number; dy: number } | null = null;
+  const place = (x: number, y: number) => {
+    const r = pop.getBoundingClientRect();
+    pop.style.left = `${Math.min(Math.max(0, x), Math.max(0, window.innerWidth - r.width))}px`;
+    pop.style.top = `${Math.min(Math.max(0, y), Math.max(0, window.innerHeight - 32))}px`;
+  };
+  const head = pop.querySelector<HTMLElement>('.head')!;
+  head.addEventListener('pointerdown', (e) => {
+    if ((e.target as HTMLElement).closest('button') || e.button !== 0 || window.innerWidth <= 700) return;
+    const r = pop.getBoundingClientRect();
+    pop.style.width = `${r.width}px`;
+    pop.style.right = 'auto';
+    pop.style.bottom = 'auto';
+    place(r.left, r.top);
+    grab = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    head.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (grab) place(e.clientX - grab.dx, e.clientY - grab.dy);
+  });
+  const drop = () => (grab = null);
+  head.addEventListener('pointerup', drop);
+  head.addEventListener('pointercancel', drop);
+}
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('surprise-pop').hidden && !e.defaultPrevented) closeSurprise();
 });

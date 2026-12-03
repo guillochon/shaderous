@@ -1044,7 +1044,7 @@ setup take at most three quarters of the budget (`src/setup/surprise.ts`, by the
 as the Setup dialog's memory check). A draw that cannot be made to fit, or that the check
 refuses, is replaced by the next one.
 
-Once the run has loaded, a panel at the bottom of the page summarizes it: what is in the box,
+As the run loads, a panel at the bottom of the page summarizes it (drag its title to move it): what is in the box,
 the dimension and grid, the memory it takes, and chips for the physics that is on and the notable
 parts. Esc or the close button dismisses it. The setup is a custom setup named `Surprise me
 <seed>: …`, and its blurb gives the seed: Share carries it whole, and the same seed with the same
