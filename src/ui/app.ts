@@ -126,14 +126,13 @@ side.innerHTML = `
   <section>
     <div class="f"><span>Preset</span>
     <div class="pick-row">${select('problem', MENU.map((g) => `<optgroup label="${g.group}">${g.families.map((f) => opt(f.id, f.label)).join('')}</optgroup>`).join('') + '<optgroup label="Your setups" id="own-setups" hidden></optgroup>', 'The preset to simulate, or a setup of your own: picking one starts it from its initial conditions')}
-    <button id="problem-search" type="button" title="Search the presets and their variants" aria-label="Search setups"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.3" /><path d="M10.1 10.1L14 14" /></svg></button></div>
+    <button id="problem-search" type="button" title="Search the presets and their variants" aria-label="Search setups"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.3" /><path d="M10.1 10.1L14 14" /></svg></button><button id="surprise" class="surprise" type="button" title="Load a random setup that fits your GPU memory setting: a preset with some of the code's other parts added, or a box of gas with a few features. Each press draws a new one; the seed is in the setup's name, and Share keeps it" aria-label="Surprise me"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2.5" /><circle cx="5.5" cy="5.5" r="0.9" fill="currentColor" stroke="none" /><circle cx="10.5" cy="5.5" r="0.9" fill="currentColor" stroke="none" /><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none" /><circle cx="5.5" cy="10.5" r="0.9" fill="currentColor" stroke="none" /><circle cx="10.5" cy="10.5" r="0.9" fill="currentColor" stroke="none" /></svg></button></div>
     </div>
     <div class="g3">
       ${field('Variant', select('variant', ''), 'row-variant', 'Versions of this problem with different setups')}
       <span id="pparams"></span>
       <span id="pfeatured"></span>
     </div>
-    <button id="surprise" class="surprise" type="button" title="Load a random setup that fits your GPU memory setting: a preset with some of the code's other parts added, or a box of gas with a few features. Each press draws a new one; the seed is in the setup's name, and Share keeps it">Surprise me</button>
     <p class="blurb" id="blurb"></p>
     <div id="setup-sum" title="The grid and the gas of this run"></div>
     <div class="setup-row"><button id="setup" title="Every setting of the simulation: the grid, the gas, gravity, the boundaries, the solver and the objects in the box. Presets and your own setups are files that fill it in">Setup…</button><button id="run" title="Run or pause the simulation (space)">Pause</button></div>

@@ -1030,7 +1030,7 @@ from the dialog or downloaded from its preset list is always the resolved, whole
 
 ## Surprise me
 
-The **Surprise me** button under the preset menu loads a random setup. It draws from the option
+The orange dice button (**Surprise me**) beside the preset menu loads a random setup. It draws from the option
 table with every rule met, the way the randomized tests do (`src/setup/random.ts`), but keeps to
 what makes something happen on the screen: a preset (the first of the menu three times as often)
 with up to two features added, or a box of gas with a body or a flow in it and a few features.

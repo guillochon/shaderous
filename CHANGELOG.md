@@ -9,7 +9,7 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Added
 
-- **Surprise me**, a button under the preset menu. It loads a random setup that passes every option
+- **Surprise me**, an orange dice button beside the preset menu. It loads a random setup that passes every option
   rule and fits the GPU memory setting (`gpumem`): the grid and the refinement levels are coarsened
   until the blocks and buffers fit, and a draw that cannot be made to fit is replaced by the next.
   Draws favor what is worth watching: the first presets of the menu, gravity, the equations of

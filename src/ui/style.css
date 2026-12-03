@@ -39,7 +39,7 @@ input[type='checkbox'] { margin: 0 6px 0 0; }
 #side section { display: flex; flex-direction: column; gap: 6px; }
 #problem { font-weight: 600; height: 28px !important; }
 /* The setup menu with its search button; the popup that both open, a search box over the list. */
-.pick-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 4px; }
+.pick-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px 28px; gap: 4px; }
 #problem-search { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; color: var(--dim); }
 #problem-search:hover { color: var(--text); }
 #problem-search svg { width: 15px; height: 15px; }
@@ -576,8 +576,8 @@ body.validate .buttons-cell button + button { margin-left: 4px; }
   /* Touch-sized controls. 16px text also stops iOS from zooming the page on focus. */
   #side select, #side input[type='number'] { height: 36px; font-size: 16px; }
   #problem { height: 40px !important; }
-  .pick-row { grid-template-columns: minmax(0, 1fr) 40px; }
-  #problem-search { width: 40px; height: 40px; }
+  .pick-row { grid-template-columns: minmax(0, 1fr) 40px 40px; }
+  #problem-search, #surprise { width: 40px; height: 40px; }
   #problem-pop input { height: 38px; font-size: 16px; }
   #problem-pop .opt { padding-top: 8px; padding-bottom: 8px; font-size: 15px; }
   #problem-pop .opt.var { font-size: 14px; }
@@ -665,8 +665,10 @@ body.validate tr.group .group-tally.fail { color: var(--bad); }
 .share-url { width: 100%; height: 28px; font-size: 12px; color: var(--dim); }
 .share-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Surprise me (ui/app.ts surpriseMe): the button under the preset menu, and the summary of what it loaded */
-.surprise { width: 100%; height: 26px; font-weight: 600; }
+/* Surprise me (ui/app.ts surpriseMe): the dice button beside the preset menu, and the summary of what it loaded */
+.surprise { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; color: #ff9d2e; border-color: #7a4a14; background: #2e2112; }
+.surprise:hover { color: #ffb55c; border-color: #ff9d2e; }
+.surprise svg { width: 16px; height: 16px; }
 #surprise-pop {
   position: fixed; z-index: 21; bottom: 16px; left: calc(292px + 16px); width: min(520px, calc(100vw - 292px - 32px));
   padding: 8px 12px 9px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent);
