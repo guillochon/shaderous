@@ -2001,7 +2001,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     finished = false;
     // A freshly loaded problem starts playing, unless it waits for the user (an empty box); a
     // loaded state waits to be looked at.
-    running = autoplay && !headless && !snap && !problem.startPaused;
+    running = (autoplay || playNext) && !headless && !snap && !problem.startPaused;
     lastDiag = undefined;
     batch = 1;
     boundaryOwed = false;
@@ -2621,6 +2621,8 @@ function openSpec(spec: SetupSpec): Promise<void> {
  * document's name, so Share carries it.
  */
 let surprising = false;
+/** Surprise me plays what it loads, whatever Autoplay says (the setting itself is left as it is). */
+let playNext = false;
 async function surpriseMe(seed = newSeed()) {
   if (surprising) return;
   surprising = true;
@@ -2631,6 +2633,7 @@ async function surpriseMe(seed = newSeed()) {
     // (Let the button show it is working before the draw, which takes a moment.)
     await new Promise((r) => setTimeout(r, 0));
     const draw = surprise(seed, memoryBudget());
+    playNext = true;
     await openSpec(draw.doc);
     await idle();
     // A setup the build refused leaves the previous run (and the error panel) as they were.
@@ -2638,6 +2641,7 @@ async function surpriseMe(seed = newSeed()) {
   } catch (e) {
     fail(e);
   } finally {
+    playNext = false;
     surprising = false;
     button.disabled = false;
   }
