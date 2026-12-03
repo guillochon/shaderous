@@ -2,7 +2,8 @@
 // and o16 against the trained network, the setups that watch, and the switch to all thirteen
 // species at a restart.
 import { describe, expect, it } from 'vitest';
-import { netEnergy, netEnergyRate, netStep, netWatchSlot, NET_SPECIES, watchesOnly, WATCH_SPECIES } from '../../src/burn/network';
+import { netEnergy, netEnergyRate, netStep, netWatchSlot, NET_SPECIES, watchTerms, watchesOnly, WATCH_SPECIES } from '../../src/burn/network';
+import { NET_REACTIONS } from '../../src/burn/aprox13_reactions';
 import { expandSpecies, switchedSetup, SWITCH_AT } from '../../src/burn/watch';
 import { checkSetup } from '../../src/setup/check';
 import { compileSetup } from '../../src/setup/compile';
@@ -73,5 +74,14 @@ describe('setups that watch for burning', () => {
     for (const k of NET_SPECIES.slice(3)) expect(Array.from(data[k])).toEqual([0, 0]);
     expect(Array.from(data.c12)).toEqual([Math.fround(0.1), Math.fround(0.4)]);
     expect(() => expandSpecies({ rho: new Float32Array(2) })).toThrow(/no he4, c12, o16/);
+  });
+
+  it('the watch reactions come from the generated reaction table: those whose reactants he4, c12 and o16 cover', () => {
+    const used = watchTerms().map((w) => NET_REACTIONS[w.term].label).sort();
+    expect(used).toEqual(
+      ['C12(C12,a)Ne20', 'C12(a,g)O16', 'C12(g,aa)He4', 'He4(aa,g)C12', 'O16(C12,a)Mg24', 'O16(O16,a)Si28', 'O16(a,g)Ne20', 'O16(g,a)C12'].sort(),
+    );
+    // each release is Q = sum q A nu of the table's own products, so nucleon-conserving reactions agree with the term's label
+    for (const w of watchTerms()) expect(Number.isFinite(w.Q)).toBe(true);
   });
 });

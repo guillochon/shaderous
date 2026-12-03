@@ -133,7 +133,7 @@ def main():
         "terms": terms,
         # The proton exits of the three heavy-ion reactions in the reference (aprox13.py), which
         # the inputs' rates (the first reference's) leave out: the burning watch adds them to
-        # the alpha exits, keyed by the reaction's term powers (burn/network.ts WATCH_REACTIONS).
+        # the alpha exits, keyed by the reaction's term powers (burn/network.ts watchTerms).
         "watchExtra": {key: train.reaclib_sets(rate, "aprox13.py") for key, rate in (
             ("[[1,2]]", "C12_C12_to_p_Na23_reaclib"), ("[[1,1],[2,1]]", "O16_C12_to_p_Al27_reaclib"),
             ("[[2,2]]", "O16_O16_to_p_P31_reaclib"))},

@@ -1,4 +1,4 @@
-// The burning network as a graph, for the query readout (plans/burn-network-graph.md): the 13
+// The burning network as a graph, for the query readout (docs/numerics.md, "The network graph in the query readout"): the 13
 // nuclei of the alpha chain as nodes, and the reactions between them as edges, each labelled with
 // its rate in the cell read. The rates are the reference's (aprox13, at the cell's density,
 // temperature and composition: burn/network.ts netReactionRates), the ones the trained network

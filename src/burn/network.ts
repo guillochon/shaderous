@@ -31,6 +31,7 @@
 // composition always agree. It goes into the gas's internal energy at fixed density, and the
 // equation of state sets the new temperature, as the reference's self-heating does.
 import { NET_DATA, NET_WEIGHTS_F16 } from './aprox13_net';
+import { NET_REACTIONS } from './aprox13_reactions';
 import { bindGroupUsed, computePipeline, type Bindable } from '../gpu/device';
 import { assemble } from '../gpu/shaders';
 import { speciesConst } from '../species/species';
@@ -329,21 +330,9 @@ export const netEnergy = (D: readonly number[]): number => 1e18 * D.reduce((s, d
 // second at a cell's density, temperature and composition, eps = 1e18 sum_t Q_t r_t, where r_t
 // is a reaction's rate (the term of the reference's dY/dt the network takes as an input, in
 // mol/g/s) and Q_t = sum_i q_i A_i nu_i its release, nu_i the species it uses up and makes. In
-// such a cell only the eight reactions below have rates other than zero; the others need a
-// species it does not hold. Each is matched against its term by its reactants, so that a
-// change in the network's data does not shift them unseen.
-
-/** The reactions of a cell of he4, c12 and o16: their reactants (as the term's powers and density power) and the species they change (index: nu). */
-const WATCH_REACTIONS: { powers: string; nrho: number; nu: Record<number, number> }[] = [
-  { powers: '[[0,1],[1,1]]', nrho: 1, nu: { 0: -1, 1: -1, 2: 1 } }, // c12(a,g)o16
-  { powers: '[[2,1]]', nrho: 0, nu: { 2: -1, 0: 1, 1: 1 } }, // o16(g,a)c12
-  { powers: '[[0,1],[2,1]]', nrho: 1, nu: { 0: -1, 2: -1, 3: 1 } }, // o16(a,g)ne20
-  { powers: '[[1,2]]', nrho: 1, nu: { 1: -2, 3: 1, 0: 1 } }, // c12 + c12 -> ne20 + a
-  { powers: '[[1,1],[2,1]]', nrho: 1, nu: { 1: -1, 2: -1, 4: 0.5, 0: 0.5, 5: 0.5 } }, // c12 + o16 -> mg24 + a (half), si28 (half)
-  { powers: '[[2,2]]', nrho: 1, nu: { 2: -2, 5: 1, 0: 1 } }, // o16 + o16 -> si28 + a
-  { powers: '[[0,3]]', nrho: 2, nu: { 0: -3, 1: 1 } }, // triple alpha
-  { powers: '[[1,1]]', nrho: 0, nu: { 1: -1, 0: 3 } }, // c12 -> 3 a
-];
+// such a cell only the reactions whose reactants are all held have rates other than zero (eight
+// of them). They are picked from the generated reaction table (aprox13_reactions.ts), the same
+// that gives the terms' products, so the two cannot drift.
 
 /**
  * The network's terms that a cell of he4, c12 and o16 runs, each with its release Q (1e18 erg per
@@ -354,15 +343,18 @@ const WATCH_REACTIONS: { powers: string; nrho: number; nu: Record<number, number
  * wins, as it does here (Na23(p,a)Ne20, Al27(p,a)Mg24, P31(p,a)Si28), so it adds its rate at the
  * alpha exit's Q, with the same screening.
  */
-function watchTerms(): { term: number; Q: number; extra?: Sets }[] {
+export function watchTerms(): { term: number; Q: number; extra?: Sets }[] {
   const terms = NET_DATA.terms as readonly { powers: readonly (readonly number[])[]; nrho: number }[];
   const extra = (NET_DATA as { watchExtra?: Record<string, Sets> }).watchExtra ?? {};
-  return WATCH_REACTIONS.map((r) => {
-    const found = terms.findIndex((t) => JSON.stringify(t.powers) === r.powers && t.nrho === r.nrho);
-    if (found < 0) throw new Error(`the network has no reaction of ${r.powers} at density power ${r.nrho}`);
-    const Q = Object.entries(r.nu).reduce((q, [i, n]) => q + NET_DATA.q[+i] * NET_DATA.A[+i] * n, 0);
-    return { term: found, Q, extra: extra[r.powers] };
+  const held = new Set([0, 1, 2]); // he4, c12, o16: the first three of the network's species (WATCH_SPECIES)
+  const out: { term: number; Q: number; extra?: Sets }[] = [];
+  NET_REACTIONS.forEach((r, term) => {
+    // a reaction runs in such a cell when every species it uses up is one the cell holds
+    if (!r.nu.every(([i, n]) => n > 0 || held.has(i))) return;
+    const Q = r.nu.reduce((q, [i, n]) => q + NET_DATA.q[i] * NET_DATA.A[i] * n, 0);
+    out.push({ term, Q, extra: extra[JSON.stringify(terms[term].powers)] });
   });
+  return out;
 }
 
 /** The energy (erg/g/s) the network's reactions release at a density (g/cm^3), temperature (K) and 13 mass fractions, from the eight a cell of he4, c12 and o16 runs, float64. */

@@ -4770,6 +4770,10 @@ bit, where it kept them to about $`10^{-5}`$. The magnetic field's sums are not 
 [Pons2000]: https://doi.org/10.1017/S0022112000001439
 [MM2003]: https://doi.org/10.12942/lrr-2003-7
 
+### The network graph in the query readout
+
+The readout's graph of the 13-isotope chain (`src/ui/burn_graph.ts`) draws the reference's rates (`netReactionRates`, aprox13 REACLIB with screening, float64) at the cell's state, one edge per forward/reverse pair, labelled with the net extent rate in mol g^-1 s^-1 (energy rate and timescale on hover). The reactions' products come from the generated table `src/burn/aprox13_reactions.ts`; the burning watch's reactions are picked from the same table (those whose reactants are he4, c12 and o16), and a test checks the two agree. Decisions: labels stay in mol/g/s (the energy rate is on hover); the graph stays in the readout, not a panel of its own. Open: after a retrain that adds the heavy-ion proton exits, C+C, C+O and O+O would each have two exits; the table would then list them as separate terms (two edges), which the view draws as is.
+
 ## References
 
 [Hernquist1993]: https://doi.org/10.1086/191784
