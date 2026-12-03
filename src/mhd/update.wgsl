@@ -124,6 +124,43 @@ fn visc_heating(t: vec3<i32>, axes: i32) -> f32 {
   return heat;
 }
 
+// Comoving coordinates (docs/numerics.md section 22): the field the state holds is b = B_c / sqrt(a)
+// with B_c = a^2 B, the field whose magnetic pressure b^2 / 2 is a comoving pressure like the
+// gas's. The expansion drag, split around the step as the gas's is (gravity/frame_cosmo.wgsl),
+// takes b as a^(-1/2) and b^2 / 2 in the total energy as 1/a: over an interval from a_from to
+// a_to every face is multiplied by r = sqrt(a_from / a_to) and a cell's E gains
+// (b^2 / 2)(r^2 - 1). Every face by the same factor, so the divergence stays what it was if the
+// product is exact: the pair (b, c) is multiplied error-free (Dekker's product, through opaque()
+// as two_sum is: fma() may be a rounded multiply and add).
+fn split_f32(a: f32) -> vec2<f32> {
+  let c = opaque(4097.0 * a);
+  let hi = opaque(c - opaque(c - a));
+  return vec2<f32>(hi, opaque(a - hi));
+}
+fn two_prod(a: f32, b: f32) -> vec2<f32> {
+  let p = opaque(a * b);
+  let sa = split_f32(a);
+  let sb = split_f32(b);
+  let e1 = opaque(opaque(sa.x * sb.x) - p);
+  let e2 = opaque(e1 + opaque(sa.x * sb.y));
+  let e3 = opaque(e2 + opaque(sa.y * sb.x));
+  return vec2<f32>(p, opaque(e3 + opaque(sa.y * sb.y)));
+}
+fn scale_pair(b: f32, c: f32, r: f32) -> vec2<f32> {
+  let pr = two_prod(b, r);
+  let lo = pr.y + c * r;
+  let hi = opaque(pr.x + lo);
+  return vec2<f32>(hi, lo - opaque(hi - pr.x));
+}
+// The drag's factors on the field: from the start of the step to its middle (both stages), and from
+// the middle to the end (stage 2, after the update). 1 without expansion.
+fn cosmo_b_open() -> f32 {
+  return select(1.0, sqrt(clock.a / clock.ah), cosmo_on());
+}
+fn cosmo_b_close() -> f32 {
+  return select(1.0, sqrt(clock.ah / clock.a1), cosmo_on());
+}
+
 fn impulse(t: vec3<i32>) -> vec3<f32> {
   return EMF[emf_index(t)].xyz;
 }
@@ -151,6 +188,11 @@ fn new_face(a: i32, t: vec3<i32>) -> vec2<f32> {
   let ft = face_texel(a, t);
   var s = textureLoad(BF, ft, 0)[a];
   var comp = textureLoad(BC, ft, 0)[a];
+  if (cosmo_on()) {
+    let sp = scale_pair(s, comp, cosmo_b_open());
+    s = sp.x;
+    comp = sp.y;
+  }
   let i0 = impulse(t);
   // In 2D the edges along z offsets are the same edge: those two terms cancel and are skipped.
   let flat = P.dims.z == 1u;
@@ -183,8 +225,15 @@ fn new_face(a: i32, t: vec3<i32>) -> vec2<f32> {
     comp += r.y;
   }
   // Fold the compensation in: b is the pair rounded, c what that rounding left out.
-  let hi = opaque(s + comp);
-  return vec2<f32>(hi, comp - opaque(hi - s));
+  var hi = opaque(s + comp);
+  var lo = comp - opaque(hi - s);
+  // Stage 2 ends the drag: the field leaves the step at the scale factor of its end.
+  if (cosmo_on() && STAGE == 2u) {
+    let sp = scale_pair(hi, lo, cosmo_b_close());
+    hi = sp.x;
+    lo = sp.y;
+  }
+  return vec2<f32>(hi, lo);
 }
 
 struct Fl { a: vec4<f32>, b: vec4<f32> }
@@ -265,6 +314,12 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
     u1 = fs.u1;
     u2 = fs.u2;
   }
+  // Comoving coordinates: the field's energy over the first half of the drag (the faces' own scaling: new_face).
+  if (cosmo_on()) {
+    let b0 = bcell(t);
+    let ro = cosmo_b_open();
+    u2.x += 0.5 * dot(b0, b0) * (ro * ro - 1.0);
+  }
   comp_use(comp_tex(t));
   // Pressure for p div v.
   var ph: f32;
@@ -339,6 +394,11 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
   }
   // Cooling over the whole step (it changes E by exactly the change of e_int).
   if (STAGE == 2u) { st = apply_cooling(st, clock.dt); }
+  // Comoving coordinates: the field's energy over the second half of the drag, which new_face gave the faces.
+  if (STAGE == 2u && cosmo_on()) {
+    let rc = cosmo_b_close();
+    st.u2.x += eb * (rc * rc - 1.0);
+  }
   out.st = st;
   return out;
 }
@@ -353,10 +413,10 @@ fn fofc_bad(c: CellOut) -> bool {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ed = emf_dims();
   if (any(vec2<i32>(gid.xy) >= ed.xy) || i32(gid.z) >= update_layers()) { return; }
-  g_dx = P.dx;
+  set_proper_dx(P.dx, clock.ah);
   let dt = select(clock.dt, 0.5 * clock.dt, STAGE == 1u);
   g_dt = dt;
-  let dtdx = dt / P.dx;
+  let dtdx = dt / g_dx;
   let t = vec3<i32>(gid) + vec3<i32>(0, 0, emf_first());
   let n = mhd_dims();
   let axes = select(3, 2, P.dims.z == 1u);
@@ -425,10 +485,10 @@ fn redo_main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg
 
 fn redo(j: u32) {
   g_redo = true;
-  g_dx = P.dx;
+  set_proper_dx(P.dx, clock.ah);
   let dt = clock.dt;
   g_dt = dt;
-  let dtdx = dt / P.dx;
+  let dtdx = dt / g_dx;
   let n = mhd_dims();
   let axes = select(3, 2, P.dims.z == 1u);
   var t = fofc_listed(j / 7u);
@@ -463,6 +523,8 @@ fn redo(j: u32) {
     let hi = textureLoad(NF, face_texel(a, t + e), 0)[a];
     bc[a] = select(0.5 * (lo + hi), cyl_bcell_r(t.x, lo, hi), cylindrical() && a == 0);
   }
+  // The faces left the step at the scale factor of its end (new_face); the cell works at its middle's.
+  bc = bc / cosmo_b_close();
   let cs = cell_step(t, tf, bc, axes, dt, dtdx);
   textureStore(O1, t, cs.st.u1);
   textureStore(O2, t, cs.st.u2);

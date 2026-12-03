@@ -90,7 +90,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   if (!inv.ok) { return; }
   let slot = inv.slot;
   let t = inv.l;
-  g_dx = blk_dx(slot);
+  set_proper_dx(blk_dx(slot), clock.ah);
   let o = blk_origin(slot);
   let dt = stage_dt(slot, STAGE);
   let outside = vec3<i32>(t < vec3<i32>(0)) + vec3<i32>(t >= vec3<i32>(BS));

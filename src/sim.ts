@@ -1269,9 +1269,9 @@ export function primStored(c: SimConfig): boolean {
 }
 
 /**
- * Why a run in comoving coordinates cannot go as configured, or null. The first version is a
- * periodic box of ideal gas, with or without self-gravity, on a uniform grid or on blocks that
- * share one timestep (docs/numerics.md section 22).
+ * Why a run in comoving coordinates cannot go as configured, or null. A periodic box of gas
+ * with or without self-gravity, magnetic field (ideal) and viscosity, on a uniform grid or on
+ * blocks that share one timestep (docs/numerics.md section 22).
  */
 export function cosmologyUnsupported(c: SimConfig): string | null {
   if (!cosmologyOf(c)) return null;
@@ -1281,7 +1281,7 @@ export function cosmologyUnsupported(c: SimConfig): string | null {
   if (uniformField(c).some((g) => g !== 0)) return 'a uniform field is not available in comoving coordinates';
   if (c.eos === 'helmholtz' || c.eos === 'hhe' || c.eos === 'aneos') return 'the tabulated equations of state are not available in comoving coordinates';
   if (c.viscosity > 0 || c.conductivity > 0) return 'viscosity and conduction are not available in comoving coordinates';
-  if (c.problem.mhd) return 'magnetic fields are not available in comoving coordinates yet';
+  if (c.problem.mhd && c.resistivity > 0) return 'resistivity is not available in comoving coordinates yet';
   if (c.amrLevels > 0 && c.timeBins > 0) return 'per-block timesteps are not available in comoving coordinates (each block would expand by its own a)';
   if (rotating(c) || c.problem.shear) return 'a rotating frame is not available in comoving coordinates';
   if (c.driving.accel > 0 || c.problem.damping) return 'driving and damping zones are not available in comoving coordinates';

@@ -52,7 +52,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   let t = inv.l;
   g_row = inv.row;
   g_o = blk_origin(inv.slot);
-  g_dx = blk_dx(inv.slot);
+  set_proper_dx(blk_dx(inv.slot), clock.ah);
   let ex = vec3<i32>(1, 0, 0);
   let ey = vec3<i32>(0, 1, 0);
   let ez = vec3<i32>(0, 0, 1);

@@ -3051,6 +3051,42 @@ makes exactly three periods by $`a = 1`$, its amplitude falling to 31%) 0.3%, it
 rad and its amplitude within 0.04%. No solver error showed: the errors converge as the scheme's
 order says, so the drag split, the gravity kick and the $`1/a`$ in the gradients stand.
 
+**Magnetic field.** The state holds $`b = B_c/\sqrt a`$ with $`B_c = a^2B`$ (the comoving field, flux
+frozen into the comoving cells): $`b^2/2`$ is then a comoving pressure like the gas's, and the static
+MHD equations of [§21](#21-ideal-mhd) hold with every gradient over the proper cell ($`a\,dx`$, as the
+gas's are), the induction equation's $`\partial_t b = \nabla\times(v\times b)/a`$ and the Alfv&eacute;n speed
+$`b/\sqrt\rho`$ the proper one at $`a`$. What the expansion does to the field is a drag like the gas's,
+split around the step in the same way (`gravity/frame_cosmo.wgsl` for the gas): over an interval from
+$`a_f`$ to $`a_t`$ every face is multiplied by $`r = \sqrt{a_f/a_t}`$ and a cell's total energy gains
+$`(b^2/2)(r^2 - 1)`$. The faces carry a (value, compensation) pair, and the product is formed error-free
+(Dekker's two-product, through `opaque()` as the sums are), the same factor on every face, so
+$`\nabla\cdot b`$ is what the constrained transport left it, zero to round-off (the run's
+`div B` is 0 on a uniform field and below $`10^{-7}`$ with the Jeans-scale gradients of the waves
+with gravity). The scaling is in `new_face` (the pair on its way in, for both stages, and on its way
+out in stage 2) and in the cell update of `mhd/update.wgsl` and `mhd/amr_update.wgsl`; the flux and
+EMF passes only take the proper cell. The display and diagnostics show the state's $`b`$. Resistivity is
+refused (the Ohmic terms have no comoving form here yet).
+
+On blocks the gas's closing half of the drag was dropped by the MHD update when there was no
+self-gravity (it kept the momentum of `frame_close` and not the energy or the internal energy, which
+only a gas with a velocity feels): hydro on blocks was exact, a magnetosonic wave not at all (the phase
+off by $`\pi`$, even at $`v_A = 10^{-3}`$), and an Alfv&eacute;n wave, whose gas does not compress and
+whose energy is the field's, did not show it. Found by running the same wave with and without the field
+on blocks.
+
+**Alfv&eacute;n and magnetosonic waves.** The same ODE with $`V_A`$ (above) is the fast magnetosonic wave
+(field along $`y`$, $`k`$ along $`x`$); an Alfv&eacute;n wave ($`k\parallel B_0`$, $`\delta B`$ and $`v`$
+transverse) follows $`\partial_t\,\delta b = ik v_A\,w/a^2`$-type equations (Berlok's Alfv&eacute;n system, with our
+velocity $-v_y$ for his by the sign of the induction equation), and a viscosity $`\nu`$ constant in proper
+units damps a shear wave at $`\nu k^2/a^2`$. Same setup and measures as above (`cosmo-wave-alfven`,
+`cosmo-wave-mhd`). Alfv&eacute;n waves, 128$`^2`$ and no gravity: oscillating ($`\Omega_A = \pi`$) 0.08%,
+$`\kappa = 0`$ 0.006%, growing 0.009%, the oscillating one at 64$`^2`$ 0.28% (a factor 3.6) and on blocks
+(64$`^2`$) 0.25%, $`\nabla\cdot b`$ exactly 0. Magnetosonic, $`\gamma = 4/3`$ against the closed form,
+128$`^2`$ and no gravity: 0.10% on the uniform grid, 0.09% on blocks (64$`^2`$); with self-gravity at 32$`^3`$
+(the resolution the 3D run takes comfortably: a 64$`^3`$ run with gravity and field was not completed, its
+cost being more than the tests have time for) $`\gamma = 4/3`$ 0.9% and $`\gamma = 5/3`$ 5.6%, the second
+being the dispersion of 32 cells over five periods as for the field-free wave (6.6% there).
+
 ### Shearing box
 
 `physics.shear` sets up the local model of a differentially rotating disk: a Cartesian box

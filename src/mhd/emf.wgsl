@@ -70,7 +70,7 @@ fn eref(c: vec3<i32>) -> Ref {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ed = emf_dims();
   if (any(vec3<i32>(gid) >= ed)) { return; }
-  g_dx = P.dx;
+  set_proper_dx(P.dx, clock.ah);
   if (shear_on()) { g_shear = select(clock.shear, shear_half(clock.shear, clock.dt), STAGE == 2u) / P.dx; }
   let t = vec3<i32>(gid) + vec3<i32>(0, 0, emf_first());
   let ex = vec3<i32>(1, 0, 0);
@@ -123,5 +123,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // (2D: E_z, code y, on the x faces is the flux of B_phi through them).
   if (cylindrical() && t.x == 0) { E = vec3<f32>(E.x, 0.0, 0.0); }
   let dt = select(clock.dt, 0.5 * clock.dt, STAGE == 1u);
-  EMF[emf_index(t)] = vec4<f32>((dt / P.dx) * E, 0.0);
+  EMF[emf_index(t)] = vec4<f32>((dt / g_dx) * E, 0.0);
 }

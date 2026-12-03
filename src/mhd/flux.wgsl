@@ -208,7 +208,7 @@ fn fix(j: u32) {
 // list's faces (an entry point of its own, so that the flux pass carries none of its code).
 @compute @workgroup_size(256)
 fn fix_main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec3<u32>) {
-  g_dx = P.dx;
+  set_proper_dx(P.dx, clock.ah);
   g_dt = clock.dt;
   if (shear_on()) { g_shear = shear_half(clock.shear, clock.dt) / P.dx; }
   let count = fofc_count();
@@ -219,7 +219,7 @@ fn fix_main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg:
 
 @compute @workgroup_size(8, 8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  g_dx = P.dx;
+  set_proper_dx(P.dx, clock.ah);
   g_dt = clock.dt;
   let fd = flux_dims();
   if (any(vec3<i32>(gid) >= fd)) { return; }

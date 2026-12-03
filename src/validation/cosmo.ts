@@ -5,6 +5,7 @@ import { cosmoG, edsScaleFactor, hubble, rk4, scaleFactor, timeOf, type Cosmolog
 import { coolRate, defaultCoolingParams } from '../cooling/cooling';
 import { defaultEosParams, makeEos } from '../eos/eos';
 import type { Sim, SimConfig } from '../sim';
+import { cellField } from '../mhd/mhd';
 import type { AmrSim } from '../amr/amr_sim';
 import { closed43, evolveWave, type Complex, type WaveSystem } from '../reference/comoving_waves';
 import type { Gpu } from '../gpu/device';
@@ -425,7 +426,12 @@ export const COSMO_TESTS: TestDef[] = [
 
 const KW = 2 * Math.PI;
 
-/** A plane wave along x in a periodic box of comoving side 1, as Berlok's tests set it. */
+/**
+ * A plane wave along x in a periodic box of comoving side 1, as Berlok's tests set it: a sound
+ * wave (`field` 'none'), a magnetosonic wave (B along y, `va` = B_c / sqrt(rhobar) the Alfven speed
+ * with the field as a^2 B, so Omega_A = k va) or an Alfven wave (B along x, perturbation in y; no
+ * pressure or gravity).
+ */
 interface WaveCase {
   cosmo: Cosmology;
   gamma: number;
@@ -433,7 +439,7 @@ interface WaveCase {
   os: number;
   /** self-gravity (Omega_g^2 = 3 Omega_m / 2 follows) */
   gravity: boolean;
-  /** delta at the start, and du / Vs there (Berlok's A_rho and A_u, scaled down together; complex: a sine part) */
+  /** delta at the start, and du / Vs there (Berlok's A_rho and A_u, scaled down together; complex: a sine part). For an Alfven wave delta is dB_y / B and du / Va. */
   aRho: number;
   aU: number | Complex;
   aEnd: number;
@@ -442,56 +448,139 @@ interface WaveCase {
   stops?: number;
   /** compare with the gamma = 4/3 closed form instead of the ODE (Einstein-de Sitter) */
   closed?: boolean;
+  field?: 'none' | 'magnetosonic' | 'alfven';
+  va?: number;
+  /** a proper kinematic viscosity (constant in proper units): damping nu k^2 / a^2 (times 4/3 for a compressive wave) */
+  nu?: number;
 }
 
 const WAVE_A = 2e-3;
 const waveCase = (over: Partial<WaveCase>): WaveCase => ({ cosmo: EDS, gamma: 5 / 3, os: 2, gravity: true, aRho: WAVE_A, aU: 5 * WAVE_A, aEnd: 1, n: 64, ...over });
 const asComplex = (z: number | Complex): Complex => (typeof z === 'number' ? { re: z, im: 0 } : z);
 
-const waveSystem = (c: WaveCase): WaveSystem => ({
-  cosmo: c.cosmo, gamma: c.gamma, k: KW, vs: c.os / KW, vg2: c.gravity ? (4 * Math.PI * cosmoG(c.cosmo)) / (KW * KW) : 0,
-});
+const waveSystem = (c: WaveCase): WaveSystem => {
+  const alf = c.field === 'alfven';
+  // A shear (Alfven) wave is damped at nu k^2 / a^2; a compressive one at 4/3 of that (bulk viscosity none).
+  const rate = c.nu ? (a: number) => (c.nu! * KW * KW * (alf ? 1 : 4 / 3)) / (a * a) : undefined;
+  return {
+    cosmo: c.cosmo, gamma: c.gamma, k: KW, vs: alf ? 0 : c.os / KW, va2: (c.va ?? 0) ** 2,
+    vg2: c.gravity ? (4 * Math.PI * cosmoG(c.cosmo)) / (KW * KW) : 0, damping: rate,
+  };
+};
 
 /** The stops, equal in ln a from the start to aEnd. */
 const waveStops = (c: WaveCase) => Array.from({ length: c.stops ?? 40 }, (_, j) => c.cosmo.aStart * Math.pow(c.aEnd / c.cosmo.aStart, (j + 1) / (c.stops ?? 40)));
+
+/** The velocity unit of du: Vs for a sound or magnetosonic wave, Va for an Alfven wave. */
+const waveUnit = (c: WaveCase) => (c.field === 'alfven' ? c.va! : c.os / KW);
 
 function waveProblem(c: WaveCase): Problem {
   const vs = c.os / KW;
   const p0 = (vs * vs * Math.pow(c.cosmo.aStart, -3 * (c.gamma - 1))) / c.gamma;
   const u = asComplex(c.aU);
-  return universe(c.cosmo, c.aEnd, () => (x) => {
-    const d = c.aRho * Math.cos(KW * x);
-    // v = Re[A_u Vs exp(i k x)]
-    return { rho: 1 + d, vx: vs * (u.re * Math.cos(KW * x) - u.im * Math.sin(KW * x)), vy: 0, vz: 0, p: p0 * (1 + c.gamma * d), s: 0 };
-  }, { eosParams: { gamma: c.gamma }, gravity: c.gravity ? 'periodic' : 'off', supports2d: !c.gravity });
+  const unit = waveUnit(c);
+  // The state's field at the start: b = B_c / sqrt(a) (docs/numerics.md section 22).
+  const b0 = (c.va ?? 0) / Math.sqrt(c.cosmo.aStart);
+  const mag = c.field === 'magnetosonic' || c.field === 'alfven';
+  const alf = c.field === 'alfven';
+  return universe(
+    c.cosmo, c.aEnd,
+    () => (x) => {
+      const d = c.aRho * Math.cos(KW * x);
+      // v = Re[A_u unit exp(i k x)] (an Alfven wave: v_y = -that, the induction equation's sign)
+      const v = unit * (u.re * Math.cos(KW * x) - u.im * Math.sin(KW * x));
+      if (alf) return { rho: 1, vx: 0, vy: -v, vz: 0, p: b0 * b0, s: 0 };
+      return { rho: 1 + d, vx: v, vy: 0, vz: 0, p: p0 * (1 + c.gamma * d), s: 0 };
+    },
+    {
+      eosParams: { gamma: c.gamma }, gravity: c.gravity ? 'periodic' : 'off', supports2d: !c.gravity,
+      ...(mag
+        ? {
+            mhd: {
+              face: () => (axis: number, x: number) => {
+                if (alf) return axis === 0 ? b0 : axis === 1 ? b0 * c.aRho * Math.cos(KW * x) : 0;
+                return axis === 1 ? b0 * (1 + c.aRho * Math.cos(KW * x)) : 0;
+              },
+            },
+          }
+        : {}),
+    } as Partial<Problem>,
+  );
 }
 
-/** The complex amplitudes of density and velocity in exp(i k x), from cells' positions along x. */
-function waveFit(x: ArrayLike<number>, rho: ArrayLike<number>, mx: ArrayLike<number>, w: ArrayLike<number>, count: number) {
+/** The complex amplitude of a field in exp(i k x), from cells' positions along x. */
+function waveMode(x: ArrayLike<number>, f: ArrayLike<number>, w: ArrayLike<number>, count: number): Complex {
   let wsum = 0;
-  let mean = 0;
+  let c = 0;
+  let s = 0;
   for (let q = 0; q < count; q++) {
     wsum += w[q];
-    mean += w[q] * rho[q];
+    c += w[q] * f[q] * Math.cos(KW * x[q]);
+    s += w[q] * f[q] * Math.sin(KW * x[q]);
   }
-  mean /= wsum;
-  let dc = 0;
-  let ds = 0;
-  let vc = 0;
-  let vs = 0;
-  for (let q = 0; q < count; q++) {
-    const cs = Math.cos(KW * x[q]);
-    const sn = Math.sin(KW * x[q]);
-    const d = rho[q] / mean - 1;
-    const v = mx[q] / rho[q];
-    dc += w[q] * d * cs;
-    ds += w[q] * d * sn;
-    vc += w[q] * v * cs;
-    vs += w[q] * v * sn;
-  }
-  const f = 2 / wsum;
   // Re[(c - i s) exp(i k x)] = c cos kx + s sin kx
-  return { delta: { re: dc * f, im: -ds * f } as Complex, v: { re: vc * f, im: -vs * f } as Complex };
+  return { re: (2 * c) / wsum, im: (-2 * s) / wsum };
+}
+
+/** What a run holds along x: density, the velocity of the wave and the field along it, per cell, with the cells' weights. */
+interface WaveCells {
+  x: ArrayLike<number>;
+  w: ArrayLike<number>;
+  rho: ArrayLike<number>;
+  vx: ArrayLike<number>;
+  vy: ArrayLike<number>;
+  bx: ArrayLike<number>;
+  by: ArrayLike<number>;
+  count: number;
+}
+
+async function waveCells(sim: Sim | AmrSim, c: WaveCase, blocks: boolean): Promise<WaveCells> {
+  const mag = c.field === 'magnetosonic' || c.field === 'alfven';
+  if (blocks) {
+    const l = await (sim as AmrSim).readLeaves();
+    const rho = new Float64Array(l.count);
+    const vx = new Float64Array(l.count);
+    const vy = new Float64Array(l.count);
+    const bx = new Float64Array(l.count);
+    const by = new Float64Array(l.count);
+    const w = Array.from(l.dx, (h) => h ** (c.gravity ? 3 : 2));
+    const f = mag ? await (sim as AmrSim).leafField() : undefined;
+    for (let q = 0; q < l.count; q++) {
+      rho[q] = l.u1[4 * q];
+      vx[q] = l.u1[4 * q + 1] / rho[q];
+      vy[q] = l.u1[4 * q + 2] / rho[q];
+      if (f) {
+        bx[q] = f[3 * q];
+        by[q] = f[3 * q + 1];
+      }
+    }
+    return { x: l.x, w, rho, vx, vy, bx, by, count: l.count };
+  }
+  const s = sim as Sim;
+  const { u1 } = await s.readState();
+  const cells = u1.length / 4;
+  const x = new Float64Array(cells);
+  const rho = new Float64Array(cells);
+  const vx = new Float64Array(cells);
+  const vy = new Float64Array(cells);
+  const bx = new Float64Array(cells);
+  const by = new Float64Array(cells);
+  const faces = mag ? await s.mhd!.readFaces(s.cur) : undefined;
+  for (let q = 0; q < cells; q++) {
+    const i = q % c.n;
+    x[q] = (i + 0.5) / c.n - 0.5;
+    rho[q] = u1[4 * q];
+    vx[q] = u1[4 * q + 1] / rho[q];
+    vy[q] = u1[4 * q + 2] / rho[q];
+    if (faces) {
+      const j = Math.floor(q / c.n) % s.ny;
+      const k = Math.floor(q / (c.n * s.ny));
+      const b = cellField(s.cfg, faces, c.n, s.nz, i, j, k);
+      bx[q] = b[0];
+      by[q] = b[1];
+    }
+  }
+  return { x, w: new Float64Array(cells).fill(1), rho, vx, vy, bx, by, count: cells };
 }
 
 interface WaveOut {
@@ -504,6 +593,7 @@ interface WaveOut {
   steps: number;
   max_delta: number;
   end_delta: number;
+  div_b: number;
 }
 
 /** Runs a wave case on the GPU and compares it with the reference at every stop. */
@@ -511,45 +601,38 @@ async function waveRun(gpu: Gpu, c: WaveCase, blocks = false): Promise<WaveOut> 
   const sys = waveSystem(c);
   const stops = waveStops(c);
   const u0 = asComplex(c.aU);
+  const unit = waveUnit(c);
   const ref = c.closed
     ? stops.map((a) => {
-        const f = closed43({ os: c.os, og: c.gravity ? Math.sqrt((3 * c.cosmo.omegaM) / 2) : 0, ai: c.cosmo.aStart, aRho: c.aRho, aU: u0 }, a);
-        return { a, delta: f.delta, v: { re: f.u.re * sys.vs, im: f.u.im * sys.vs } };
+        const f = closed43({ os: c.os, oa: (c.va ?? 0) * KW, og: c.gravity ? Math.sqrt((3 * c.cosmo.omegaM) / 2) : 0, ai: c.cosmo.aStart, aRho: c.aRho, aU: u0 }, a);
+        return { a, delta: f.delta, v: { re: f.u.re * unit, im: f.u.im * unit } };
       })
-    : evolveWave(sys, c.cosmo.aStart, { re: c.aRho, im: 0 }, { re: u0.re * sys.vs, im: u0.im * sys.vs }, stops);
+    : evolveWave(sys, c.cosmo.aStart, { re: c.aRho, im: 0 }, { re: u0.re * unit, im: u0.im * unit }, stops);
   const p = waveProblem(c);
-  const dims: Partial<SimConfig> = c.gravity ? {} : { ndim: 2 };
+  const alf = c.field === 'alfven';
+  const mag = c.field !== undefined && c.field !== 'none';
+  const dims: Partial<SimConfig> = { ...(c.gravity ? {} : { ndim: 2 }), ...(c.nu ? { viscosity: c.nu } : {}) };
   const mD = Math.max(...ref.map((r) => Math.hypot(r.delta.re, r.delta.im)));
   const mV = Math.max(...ref.map((r) => Math.hypot(r.v.re, r.v.im)));
-  const o = { delta_error: 0, velocity_error: 0, amplitude_error: 0, phase_error: 0 } as WaveOut;
+  const o = { delta_error: 0, velocity_error: 0, amplitude_error: 0, phase_error: 0, div_b: 0 } as WaveOut;
   const body = async (sim: Sim | AmrSim) => {
     let i = 0;
     await through(sim, c.cosmo, stops, async () => {
-      let fit;
-      if (blocks) {
-        const l = await (sim as AmrSim).readLeaves();
-        const w = Array.from(l.dx, (h) => h ** (c.gravity ? 3 : 2));
-        const rho = new Float32Array(l.count);
-        const mx = new Float32Array(l.count);
-        for (let q = 0; q < l.count; q++) {
-          rho[q] = l.u1[4 * q];
-          mx[q] = l.u1[4 * q + 1];
-        }
-        fit = waveFit(l.x, rho, mx, w, l.count);
-      } else {
-        const { u1 } = await (sim as Sim).readState();
-        const cells = u1.length / 4;
-        const x = new Float64Array(cells);
-        const rho = new Float64Array(cells);
-        const mx = new Float64Array(cells);
-        const w = new Float64Array(cells).fill(1);
-        for (let q = 0; q < cells; q++) {
-          x[q] = ((q % c.n) + 0.5) / c.n - 0.5;
-          rho[q] = u1[4 * q];
-          mx[q] = u1[4 * q + 1];
-        }
-        fit = waveFit(x, rho, mx, w, cells);
+      const l = await waveCells(sim, c, blocks);
+      let bmean = 0;
+      for (let q = 0; q < l.count; q++) bmean += (l.w[q] * l.bx[q]) / l.count;
+      let wsum = 0;
+      for (let q = 0; q < l.count; q++) wsum += l.w[q];
+      bmean = 0;
+      for (let q = 0; q < l.count; q++) bmean += (l.w[q] * (alf ? l.bx[q] : l.by[q])) / wsum;
+      const dens = new Float64Array(l.count);
+      const vel = new Float64Array(l.count);
+      for (let q = 0; q < l.count; q++) {
+        // delta: the density's relative perturbation (the field's, for an Alfven wave, relative to the background); v: ours (an Alfven wave's is minus v_y)
+        dens[q] = alf ? l.by[q] / bmean : l.rho[q] - 1;
+        vel[q] = alf ? -l.vy[q] : l.vx[q];
       }
+      const fit = { delta: waveMode(l.x, dens, l.w, l.count), v: waveMode(l.x, vel, l.w, l.count) };
       const r = ref[i++];
       // Re and Im apart (Berlok holds them apart: together they are amplitude and phase), against the largest amplitude
       o.delta_error = Math.max(o.delta_error, Math.abs(fit.delta.re - r.delta.re) / mD, Math.abs(fit.delta.im - r.delta.im) / mD);
@@ -564,6 +647,7 @@ async function waveRun(gpu: Gpu, c: WaveCase, blocks = false): Promise<WaveOut> 
     const d = await sim.diagnostics();
     o.final_a = d.scale!;
     o.steps = d.steps;
+    o.div_b = mag ? d.magnetic!.divB : 0;
   };
   if (blocks) await withAmr(gpu, p, c.n, { ...dims, amrLevels: 0 }, body);
   else await withSim(gpu, p, c.n, dims, body);
@@ -578,7 +662,7 @@ async function waveSuite(gpu: Gpu, cases: [string, WaveCase, number, boolean?][]
   let pass = true;
   for (const [name, c, bound, blocks] of cases) {
     const r = await waveRun(gpu, c, blocks);
-    for (const key of ['delta_error', 'velocity_error', 'amplitude_error', 'phase_error', 'steps', 'max_delta', 'end_delta'] as const) m[`${name}_${key}`] = r[key];
+    for (const key of ['delta_error', 'velocity_error', 'amplitude_error', 'phase_error', 'steps', 'max_delta', 'end_delta', 'div_b'] as const) m[`${name}_${key}`] = r[key];
     pass = pass && Math.abs(r.final_a - c.aEnd) < 1e-3 && r.delta_error < bound && r.velocity_error < bound;
   }
   return { pass: pass && (extra?.(m) ?? true), metrics: m };
@@ -643,5 +727,47 @@ COSMO_TESTS.push(
         (m) => m.travel_phase_error < 0.02 && m.travel_amplitude_error < 1e-3,
       );
     },
+  },
+);
+
+// Comoving MHD (docs/numerics.md section 22): the state holds b = B_c / sqrt(a), B_c = a^2 B.
+const ALFVEN_A = 2e-3;
+const alfvenCase = (over: Partial<WaveCase>): WaveCase =>
+  waveCase({ field: 'alfven', gravity: false, n: 128, aRho: ALFVEN_A, aU: ALFVEN_A / Math.sqrt(EDS.aStart), ...over });
+const MHD_SETUP = `${WAVE_SETUP}, with a uniform field B_0 (Alfven speed v_A = B_0 / sqrt(rho) at a = 1)`;
+
+COSMO_TESTS.push(
+  {
+    id: 'cosmo-wave-alfven',
+    name: 'Comoving MHD: standing Alfven waves',
+    criterion: `${MHD_SETUP}, the field perpendicular to k and the velocity to both (an Alfven wave, 128^2, no gravity): oscillating (Omega_A = pi) within 0.2%, at kappa = 0 (Omega_A = 1/4) within 0.02%, growing (Omega_A = 0.1) within 0.03%, and the oscillating one on 64^2 within 0.6% (3 times the 128^2 error or more) and on blocks (64^2, one timestep for all) within 0.6%; div B is zero throughout`,
+    run: (gpu) =>
+      waveSuite(
+        gpu,
+        [
+          ['osc', alfvenCase({ va: 0.5 }), 0.002],
+          ['osc_n64', alfvenCase({ va: 0.5, n: 64 }), 0.006],
+          ['critical', alfvenCase({ va: 1 / (8 * Math.PI) }), 2e-4],
+          ['grow', alfvenCase({ va: 0.1 / KW }), 3e-4],
+          ['blocks', alfvenCase({ va: 0.5, n: 64 }), 0.006, true],
+        ],
+        (m) => m.osc_n64_delta_error > 3 * m.osc_delta_error && m.osc_div_b === 0 && m.blocks_div_b === 0,
+      ),
+  },
+  {
+    id: 'cosmo-wave-mhd',
+    name: 'Comoving MHD: magnetosonic waves with pressure and gravity',
+    criterion: `${MHD_SETUP}, the field in y and k along x (a fast magnetosonic wave: Berlok's V_s^2 + V_A^2 - V_g^2 with the gas's pressure and the field's): gamma = 4/3 without gravity (128^2, Omega_s = 1, v_A = 0.2, the closed form) within 0.2% on the uniform grid and on blocks (64^2); with self-gravity (32^3, v_A = 0.3) gamma = 4/3 (Omega_s = 3, the closed form) within 2% and gamma = 5/3 (Omega_s = 1.5) within 9%; div B stays at round-off`,
+    run: (gpu) =>
+      waveSuite(
+        gpu,
+        [
+          ['g43_nogravity', waveCase({ gamma: 4 / 3, os: 1, field: 'magnetosonic', va: 0.2, gravity: false, n: 128, closed: true }), 0.002],
+          ['g43_blocks', waveCase({ gamma: 4 / 3, os: 1, field: 'magnetosonic', va: 0.2, gravity: false, n: 64, closed: true }), 0.002, true],
+          ['g43', waveCase({ gamma: 4 / 3, os: 3, field: 'magnetosonic', va: 0.3, closed: true, n: 32 }), 0.02],
+          ['g53', waveCase({ gamma: 5 / 3, os: 1.5, field: 'magnetosonic', va: 0.3, n: 32 }), 0.09],
+        ],
+        (m) => m.g43_div_b < 1e-6 && m.g53_div_b < 1e-6 && m.g43_nogravity_div_b === 0 && m.g43_blocks_div_b === 0,
+      ),
   },
 );

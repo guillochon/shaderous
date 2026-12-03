@@ -4590,6 +4590,36 @@ export class AmrSim implements Simulation {
   mhd?: AmrMhd;
 
   /**
+   * The cell-centered field of every leaf cell, three numbers a cell in readLeaves' order
+   * (validation): the mean of a cell's two faces along each axis.
+   */
+  async leafField(): Promise<Float32Array> {
+    this.closeCycle();
+    this.flush();
+    const side = this.slotsPerSide * PAD;
+    const depth = this.layers * (this.cfg.ndim < 3 ? 1 : PAD);
+    const f = await this.mhd!.readAtlas(this.cur, side, depth);
+    const three = this.cfg.ndim === 3;
+    const dz = three ? BS : 1;
+    const rows = this.blockRows;
+    const leaves = this.tree.leaves();
+    const out = new Float32Array(3 * leaves.length * BS * rows * dz);
+    let q = 0;
+    for (const b of leaves) {
+      const o = this.origin(b.slot);
+      const at = (a: number, i: number, j: number, k: number) => f[4 * (((o[2] + k) * side + o[1] + j) * side + o[0] + i) + a];
+      for (let k = 0; k < dz; k++)
+        for (let j = 0; j < rows; j++)
+          for (let i = 0; i < BS; i++, q++) {
+            out[3 * q] = 0.5 * (at(0, i, j, k) + at(0, i + 1, j, k));
+            out[3 * q + 1] = 0.5 * (at(1, i, j, k) + at(1, i, j + 1, k));
+            out[3 * q + 2] = three ? 0.5 * (at(2, i, j, k) + at(2, i, j, k + 1)) : at(2, i, j, k);
+          }
+    }
+    return out;
+  }
+
+  /**
    * Validation: every face two leaves both hold, compared. Between leaves at the same level the
    * copies should agree bit for bit; across a refinement boundary the coarse face should be the
    * mean of the fine faces on it (to rounding). Returns how many same-level copies differ, and

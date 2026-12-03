@@ -222,6 +222,43 @@ fn two_sum(a: f32, b: f32) -> vec2<f32> {
   return vec2<f32>(s, opaque(a - opaque(s - bb)) + opaque(b - bb));
 }
 
+// Comoving coordinates (docs/numerics.md section 22): the field the state holds is b = B_c / sqrt(a)
+// with B_c = a^2 B, the field whose magnetic pressure b^2 / 2 is a comoving pressure like the
+// gas's. The expansion drag, split around the step as the gas's is (gravity/frame_cosmo.wgsl),
+// takes b as a^(-1/2) and b^2 / 2 in the total energy as 1/a: over an interval from a_from to
+// a_to every face is multiplied by r = sqrt(a_from / a_to) and a cell's E gains
+// (b^2 / 2)(r^2 - 1). Every face by the same factor, so the divergence stays what it was if the
+// product is exact: the pair (b, c) is multiplied error-free (Dekker's product, through opaque()
+// as two_sum is: fma() may be a rounded multiply and add).
+fn split_f32(a: f32) -> vec2<f32> {
+  let c = opaque(4097.0 * a);
+  let hi = opaque(c - opaque(c - a));
+  return vec2<f32>(hi, opaque(a - hi));
+}
+fn two_prod(a: f32, b: f32) -> vec2<f32> {
+  let p = opaque(a * b);
+  let sa = split_f32(a);
+  let sb = split_f32(b);
+  let e1 = opaque(opaque(sa.x * sb.x) - p);
+  let e2 = opaque(e1 + opaque(sa.x * sb.y));
+  let e3 = opaque(e2 + opaque(sa.y * sb.x));
+  return vec2<f32>(p, opaque(e3 + opaque(sa.y * sb.y)));
+}
+fn scale_pair(b: f32, c: f32, r: f32) -> vec2<f32> {
+  let pr = two_prod(b, r);
+  let lo = pr.y + c * r;
+  let hi = opaque(pr.x + lo);
+  return vec2<f32>(hi, lo - opaque(hi - pr.x));
+}
+// The drag's factors on the field: from the start of the step to its middle (both stages), and from
+// the middle to the end (stage 2, after the update). 1 without expansion.
+fn cosmo_b_open() -> f32 {
+  return select(1.0, sqrt(clock.a / clock.ah), cosmo_on());
+}
+fn cosmo_b_close() -> f32 {
+  return select(1.0, sqrt(clock.ah / clock.a1), cosmo_on());
+}
+
 // Face along a of texel t after the stage, as (b, c), from the pair at the start.
 fn new_face(a: i32, t: vec3<i32>) -> vec2<f32> {
   let b = (a + 1) % 3;
@@ -233,6 +270,12 @@ fn new_face(a: i32, t: vec3<i32>) -> vec2<f32> {
   let x = atl(g_o, t);
   var s = textureLoad(BF, x, 0)[a];
   var comp = textureLoad(BC, x, 0)[a];
+  // Comoving coordinates: the first half of the expansion drag on the field.
+  if (cosmo_on()) {
+    let sp = scale_pair(s, comp, cosmo_b_open());
+    s = sp.x;
+    comp = sp.y;
+  }
   // The four edges, in this order: -E_c at t + eb, +E_c at t, +E_b at t + ec, -E_b at t. In one
   // loop, so impulse() is compiled into it once (loop_count, amr/grid.wgsl).
   for (var k = 0; k < loop_count(4); k++) {
@@ -246,8 +289,15 @@ fn new_face(a: i32, t: vec3<i32>) -> vec2<f32> {
     s = r.x;
     comp += r.y;
   }
-  let hi = opaque(s + comp);
-  return vec2<f32>(hi, comp - opaque(hi - s));
+  var hi = opaque(s + comp);
+  var lo = comp - opaque(hi - s);
+  // Stage 2 ends the drag: the field leaves the step at the scale factor of its end.
+  if (cosmo_on() && STAGE == 2u) {
+    let sp = scale_pair(hi, lo, cosmo_b_close());
+    hi = sp.x;
+    lo = sp.y;
+  }
+  return vec2<f32>(hi, lo);
 }
 
 struct Fl { a: vec4<f32>, b: vec4<f32> }
@@ -337,7 +387,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   g_bin = blk_bin(inv.slot);
   // Time bins: a block dispatched while not starting a step takes its deposit.
   g_deposit = BINS_ON && !blk_active(inv.slot);
-  g_dx = blk_dx(inv.slot);
+  set_proper_dx(blk_dx(inv.slot), clock.ah);
   let dt = stage_dt(inv.slot, STAGE);
   g_dt = dt;
   let dtdx = dt / g_dx;
@@ -415,6 +465,8 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     // (2D: B_z's face is the cell's only one along z.)
     if (a < naxes()) { bc[a] = 0.5 * (bout[a] + bup[a]); } else { bc[a] = bout[a]; }
   }
+  // The faces left the stage at the scale factor of the step's end (new_face); the cell works at its middle's.
+  bc = bc / select(1.0, cosmo_b_close(), STAGE == 2u);
   var u1 = textureLoad(U1, x, 0);
   var u2 = textureLoad(U2, x, 0);
   // The cell's own composition, where it varies, for every equation of state call below.
@@ -438,6 +490,17 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     let fs = frame_open(u1, u2, select(0.5 * dt, dt, STAGE == 1u));
     u1 = fs.u1;
     u2 = fs.u2;
+  }
+  // Comoving coordinates: the field's energy over the first half of the drag (the faces' own scaling: new_face).
+  if (cosmo_on() && !g_deposit) {
+    var b0 = vec3<f32>(0.0);
+    for (var a = 0; a < 3; a++) {
+      var e = vec3<i32>(0);
+      if (a < naxes()) { e[a] = 1; }
+      b0[a] = 0.5 * (textureLoad(BF, atl(g_o, t), 0)[a] + textureLoad(BF, atl(g_o, t + e), 0)[a]);
+    }
+    let ro = cosmo_b_open();
+    u2.x += 0.5 * dot(b0, b0) * (ro * ro - 1.0);
   }
   // Gravity, as amr/update.wgsl has it (docs/numerics.md section 21): stage 1 the half step's whole
   // source, stage 2 the first half kick; the second comes from amr/correct.wgsl with
@@ -490,7 +553,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   var heat = 0.0;
   if (VISCOSITY && !g_deposit) { heat = visc_heating(x); }
   if (RESISTIVITY && !g_deposit) { heat += ohm_heat(x); }
-  let eint = u2.y + dtdx * (net_b.y + max(ph, P.p_floor) * net_b.w + heat);
+  var eint = u2.y + dtdx * (net_b.y + max(ph, P.p_floor) * net_b.w + heat);
   let sc = u2.z + dtdx * net_b.z;
   if (STAGE == 2u && (gravity || late_ext) && !self_gravity && !g_deposit) {
     // The uniform field alone: the second half kick here, with the updated density.
@@ -505,7 +568,11 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     mom += k2;
   }
   if (STAGE == 2u && FRAME_ON && !self_gravity && !g_deposit) {
-    mom = frame_close(vec4<f32>(rho, mom), vec4<f32>(E, 0.0, 0.0, 0.0), 0.5 * dt).u1.yzw;
+    // The gas's energy only: the field's own half of the drag is applied at the end (eb below).
+    let fs = frame_close(vec4<f32>(rho, mom), vec4<f32>(E - eb, eint, 0.0, 0.0), 0.5 * dt);
+    mom = fs.u1.yzw;
+    E = fs.u2.x + eb;
+    eint = fs.u2.y;
   }
   // A cell beside a face the redo made first order (mhd/amr_fofc.wgsl) keeps its advected internal
   // energy, and E is rebuilt from it: E - KE - B^2 / 2 would take as heat the difference between
@@ -540,6 +607,11 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   }
   // Cooling over the block's step (it changes E by exactly the change of e_int).
   if (STAGE == 2u && !g_deposit) { st = apply_cooling(st, dt); }
+  // Comoving coordinates: the field's energy over the second half of the drag, which new_face gave the faces.
+  if (STAGE == 2u && cosmo_on() && !g_deposit) {
+    let rc = cosmo_b_close();
+    st.u2.x += eb * (rc * rc - 1.0);
+  }
   textureStore(O1, x, st.u1);
   textureStore(O2, x, st.u2);
   // Stage 2 has all but emptied the cell: mark it and its block (mhd/amr_fofc.wgsl). A deposit,
