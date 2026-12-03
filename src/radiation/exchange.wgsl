@@ -13,11 +13,14 @@
 struct RadExchange { E: f32, F: vec3<f32>, dmom: vec3<f32>, eint: f32, T: f32 }
 
 // The root T of e(rho, T) + K T^4 = C (K >= 0): Newton from the smaller of the two one-term
-// solutions, an upper bound from which it descends monotonically (as solveTemperature).
+// solutions, an upper bound from which it descends monotonically where e(T) is convex, and by
+// bisection where a step leaves the bracket (as solveTemperature).
 fn rad_temperature(rho: f32, K: f32, C: f32) -> f32 {
   if (!(C > 0.0)) { return 0.0; }
   var T = eos_temperature(rho, C);
   if (K > 0.0) { T = min(T, sqrt(sqrt(C / K))); }
+  var lo = 0.0;
+  var hi = T;
   for (var i = 0; i < 12; i++) {
     let e = eos_eint_from_T(rho, T);
     // The heat capacity from a small step (exact for a linear e(T)).
@@ -26,7 +29,13 @@ fn rad_temperature(rho: f32, K: f32, C: f32) -> f32 {
     let T3 = T * T * T;
     let df = cv + 4.0 * K * T3;
     if (!(df > 0.0)) { break; }
-    T = max(T - (e + K * T3 * T - C) / df, 0.0);
+    // Across a dissociation or ionization front the left side is not convex and Newton can
+    // overshoot the root: a step out of the bracket the iterates have made is a bisection.
+    let f = e + K * T3 * T - C;
+    if (f > 0.0) { hi = T; } else { lo = T; }
+    var next = T - f / df;
+    if (next < lo || next > hi) { next = 0.5 * (lo + hi); }
+    T = max(next, 0.0);
   }
   return T;
 }

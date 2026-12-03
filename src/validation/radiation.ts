@@ -12,6 +12,10 @@ import { presetSpec } from '../presets/index';
 import { compileSetup } from '../setup/compile';
 import { cloneSetup } from '../setup/spec';
 import { laneEmdenCached, polytropeK } from '../problems/lane_emden';
+import { defaultEosParams, makeEos, physicalEosParams, type EosParams } from '../eos/eos';
+import { loadEosTable } from '../eos/tables';
+import { COMPOSITIONS } from '../units/composition';
+import { flowUnits } from '../units/units';
 import type { StarPart } from '../setup/spec';
 
 /**
@@ -534,6 +538,57 @@ export const RAD_TESTS: TestDef[] = [
       m.uniform_error = err('uniform');
       m.local_error = err('local');
       const pass = m.true_c_error < 1e-4 && m.true_c_drift < 1e-5 && m.uniform_error > 0.05 && m.local_error < 1e-4 && m.local_drift < 1e-5;
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'rad-hhe-equilibrium',
+    name: 'Radiation with the hydrogen and helium equation of state: gas and radiation relax to their equilibrium',
+    criterion: 'Gas of hydrogen and helium (the tabulated equation of state, whose energy is nearly flat through ionization) at 1e-12 g/cm^3 in a closed box with radiation, heating from 5000 K by radiation at 2e4 K and cooling from 2e4 K by radiation at 5000 K, with the temperature in between near the ionization of hydrogen, reaches the root of e(T) + a T^4 / rho = e0 + E0 / rho to 1e-3 (float32 of a table that rises steeply), and E_gas + E is kept to 1e-5',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      // Code units: 1e12 cm, 1e-12 g/cm^3 and 1e6 cm/s, in which a gas of that density holds about as much energy as radiation at 2e4 K.
+      const units = flowUnits('hhe-radiation', 1e10, 1e-9, 1e4);
+      const params: EosParams = { ...defaultEosParams(), ...physicalEosParams(units, COMPOSITIONS.solar), hheRad: 0 };
+      await loadEosTable('hhe', params);
+      const a = params.arad;
+      const mirror = makeEos('hhe', { ...params, arad: 0 });
+      const kelvin = params.helmT;
+      let pass = true;
+      for (const [tag, Tg, Tr] of [['heat', 5000, 2e4], ['cool', 2e4, 5000]] as const) {
+        const rho = 1;
+        const e0 = mirror.eintFromT(rho, Tg / kelvin);
+        const E0 = a * (Tr / kelvin) ** 4;
+        const C = e0 + E0;
+        let lo = 0, hi = 1e6 / kelvin;
+        for (let i = 0; i < 200; i++) {
+          const mid = 0.5 * (lo + hi);
+          if (mirror.eintFromT(rho, mid) + a * mid ** 4 > C) hi = mid;
+          else lo = mid;
+        }
+        const exact = lo;
+        m[`${tag}_exact_K`] = exact * kelvin;
+        const p = radGas({
+          id: 'rad-hhe', eos: 'hhe', eosParams: params, units, composition: COMPOSITIONS.solar,
+          radC: 100, radChat: 100, opacityParams: { absorption: 10, scattering: 0 },
+          init: () => () => {
+            const ei = mirror.eintFromT(rho, Tg / kelvin);
+            return { rho, vx: 0, vy: 0, vz: 0, p: mirror.pressure(rho, ei), s: 0, erad: E0, frad: [0, 0, 0] };
+          },
+        });
+        await withSim(gpu, p, 16, D2, async (sim) => {
+          const d0 = await sim.diagnostics();
+          const t0 = d0.eTot + d0.radiation!.eRadReduced;
+          await runTo(sim, 0.3);
+          const d1 = await sim.diagnostics();
+          const c = await cells(sim);
+          const T = mirror.temperature(c.u1[0], c.u2[1]);
+          m[`${tag}_T_K`] = T * kelvin;
+          m[`${tag}_error`] = Math.abs(T - exact) / exact;
+          m[`${tag}_drift`] = Math.abs(d1.eTot + d1.radiation!.eRadReduced - t0) / t0;
+        });
+        if (!(m[`${tag}_error`] < 1e-3 && m[`${tag}_drift`] < 1e-5)) pass = false;
+      }
       return { pass, metrics: m };
     },
   },

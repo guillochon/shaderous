@@ -135,8 +135,10 @@ export function exchange(
 
 /**
  * The root T of eint(rho, T) + K T^4 = C, K >= 0: bracketed below the smaller of the two one-term
- * solutions, then Newton from that upper bound (the left side is increasing and convex in T for
- * the equations of state here, so Newton descends monotonically), as rad_temperature in
+ * solutions, then Newton from that upper bound (where the left side is increasing and convex in
+ * T, Newton descends monotonically). Where it is not, across the dissociation and ionization of
+ * the tabulated gases, a step that leaves the bracket the iterates have made (the root lies
+ * between the last T above it and the last below) is a bisection instead. As rad_temperature in
  * radiation/exchange.wgsl.
  */
 export function solveTemperature(
@@ -151,6 +153,8 @@ export function solveTemperature(
   let T = temperature(rho, C);
   if (K > 0) T = Math.min(T, Math.sqrt(Math.sqrt(C / K)));
   const e0 = eintFromT(rho, 0);
+  let lo = 0;
+  let hi = T;
   for (let i = 0; i < iters; i++) {
     const e = eintFromT(rho, T);
     // The heat capacity from the change over a small step (exact for a linear e(T)).
@@ -159,7 +163,10 @@ export function solveTemperature(
     const f = e + K * T ** 4 - C;
     const df = cv + 4 * K * T ** 3;
     if (!(df > 0)) break;
-    const next = T - f / df;
+    if (f > 0) hi = T;
+    else lo = T;
+    let next = T - f / df;
+    if (next < lo || next > hi) next = 0.5 * (lo + hi);
     T = Math.max(next, 0);
     if (e0 >= C) break;
   }
@@ -170,7 +177,7 @@ export function solveTemperature(
 export const radiationOn = (c: Pick<SimConfig, 'radiation'>): boolean => c.radiation === 'm1';
 
 /** Equations of state radiation transport runs with: those with an energy, and no table of their own radiation. */
-const RAD_EOS: readonly EosKind[] = ['ideal', 'gas_radiation', 'degenerate', 'ionizing'];
+const RAD_EOS: readonly EosKind[] = ['ideal', 'gas_radiation', 'degenerate', 'ionizing', 'hhe'];
 
 /**
  * Why a run with radiation cannot go as configured, or null: Cartesian coordinates, an equation of
@@ -178,7 +185,7 @@ const RAD_EOS: readonly EosKind[] = ['ideal', 'gas_radiation', 'degenerate', 'io
  */
 export function radiationUnsupported(c: SimConfig): string | null {
   if (!radiationOn(c)) return null;
-  if (!RAD_EOS.includes(c.eos)) return `radiation transport needs an equation of state with an energy and no radiation table of its own (ideal, gas + radiation, degenerate, ionizing), not ${c.eos}`;
+  if (!RAD_EOS.includes(c.eos)) return `radiation transport needs an equation of state with an energy and no radiation table of its own (ideal, gas + radiation, degenerate, ionizing, hydrogen and helium), not ${c.eos}`;
   if (c.problem.geometry === 'cylindrical' || c.problem.geometry === 'spherical') return 'radiation transport is Cartesian only for now';
   if (c.problem.cosmology || c.problem.shear) return 'radiation transport is not available in comoving coordinates or a shearing box';
   if (!(c.radC > 0) || !(c.radChat > 0)) return 'the speed of light and its reduced value must be positive';
