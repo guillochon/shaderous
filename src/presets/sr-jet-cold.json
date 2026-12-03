@@ -7,7 +7,7 @@
   "family": "sr-jet",
   "familyName": "Relativistic jet",
   "variant": "Cold beam, W = 10",
-  "blurb": "The jet at W = 10 with a hundred times less pressure: the beam’s heat is a thousandth of its rest mass, below what single precision can hold in its energy at this speed. The beam’s pressure then comes from its entropy, carried with it (plans/special-relativity.md, stage 3). A cold beam is far more supersonic (Mach about 300) and stays narrow.",
+  "blurb": "The jet at W = 10 with a hundred times less pressure: the beam’s heat is a thousandth of its rest mass, below what single precision can hold in its energy at this speed. The beam’s pressure then comes from its entropy, carried with it (docs/numerics.md section 29). A cold beam is far more supersonic (Mach about 300) and stays narrow.",
   "domain": {
     "ndim": 2,
     "n": 512,

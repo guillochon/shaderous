@@ -1,5 +1,5 @@
-// Special-relativistic HLLC flux (Mignone & Bodo 2005, MNRAS 364, 126; plans/special-relativity.md
-// 9), in the frame where x is the face normal, blended toward HLLE by w_hll in [0, 1] as the
+// Special-relativistic HLLC flux (Mignone & Bodo 2005, MNRAS 364, 126; docs/numerics.md section 29),
+// in the frame where x is the face normal, blended toward HLLE by w_hll in [0, 1] as the
 // Newtonian HLLC is (hydro/riemann/hllc.wgsl): the shock flag of the cells on either side. Each
 // side's `v` holds u = W v; its stored state and wave speeds are formed here (hydro/sr.wgsl).
 // Its float64 mirror is reference/sr.ts hllcFlux.
@@ -41,7 +41,11 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
     let m = (sr * ur.S.x - sl * ul.S.x - (fr.S.x - fl.S.x)) * inv;
     let Fm = (sr * fl.S.x - sl * fr.S.x + sl * sr * (ur.S.x - ul.S.x)) * inv;
     let b = E + Fm;
-    let ls = 2.0 * m / (b + sqrt(max(b * b - 4.0 * FE * m, 0.0)));
+    // A contact slower than the stored state's rounding resolves is at rest (reference/sr.ts
+    // SR_CONTACT_SNAP): across a strongly sheared contact the rounding noise in ls grows into a pressure error.
+    let ls_raw = 2.0 * m / (b + sqrt(max(b * b - 4.0 * FE * m, 0.0)));
+    let w2 = max(1.0 + dot3(l.v, l.v), 1.0 + dot3(r.v, r.v));
+    let ls = select(ls_raw, 0.0, abs(ls_raw) < 2e-6 * w2);
     let ps = Fm - FE * ls;
     // The star state on the side the contact leaves the face on.
     var cm: f32;

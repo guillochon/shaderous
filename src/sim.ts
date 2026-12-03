@@ -226,7 +226,7 @@ export interface SimConfig {
    */
   reference: RefKind;
   /**
-   * Special-relativistic gas, c = 1 in code units (plans/special-relativity.md; hydro/sr.wgsl):
+   * Special-relativistic gas, c = 1 in code units (docs/numerics.md section 29; hydro/sr.wgsl):
    * the stored state is (D, S, tau) with the proper internal energy beside it, the velocity of
    * the primitives u = W v, and the flux HLLE. The ideal gas on the uniform grid, with none of
    * the physics that has no relativistic form here yet (relativityUnsupported).
@@ -1047,8 +1047,7 @@ export function oneDimUnsupported(c: SimConfig): string | null {
 export const relativistic = (c: SimConfig): boolean => c.relativity === 'special';
 
 /**
- * Why a run cannot be special-relativistic as configured, or null (plans/special-relativity.md
- * 6.6, 9.4): the ideal gas with gamma at most 2, on the uniform grid or blocks, in Cartesian,
+ * Why a run cannot be special-relativistic as configured, or null (docs/numerics.md section 29): the ideal gas with gamma at most 2, on the uniform grid or blocks, in Cartesian,
  * axisymmetric or spherical coordinates, with obstacles, mirror symmetry, any of the box faces,
  * species and cooling, and with none of the physics that has no
  * relativistic form here yet. Gravity waits for a metric: Newtonian gravity with relativistic

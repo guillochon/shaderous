@@ -1,4 +1,4 @@
-// A relativistic jet breaking out of a star (plans/special-relativity.md, "Spherical runs"): a
+// A relativistic jet breaking out of a star (docs/numerics.md section 29): a
 // 2D spherical (r, theta) run with special relativity, as such runs are usually made (Zhang,
 // Woosley & MacFadyen 2003; Mizuta et al. 2006; Morsony, Lazzati & Begelman 2007). A star at rest
 // of radius R with density rho_s (r / R)^-n (1 - r / R)^m, cold (p = f rho), in a thin cold medium;

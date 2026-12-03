@@ -43,7 +43,7 @@ the cylindrical view is a half-disk like the spherical one, and the 1D chip alon
   (`plans/hybrid-particles.md` is not built). Passive tracers are species, which phase 6 covers.
 - **Later** (phase 14): BS = 64 blocks would only make 1D runs faster, and a 1D run has far
   fewer cells than a 2D one of the same side, so they wait until wanted. Special relativity
-  is not built in 2D (`plans/special-relativity.md`); its shock tubes will be 1D runs when it is.
+  is not built in 2D (`docs/numerics.md section 29`); its shock tubes will be 1D runs when it is.
 
 **As built, phases 6 to 8.**
 
@@ -360,7 +360,7 @@ what says it is done.
     (or polar angle) across the repeated axis so they can be seen. Done when tracers follow the
     flow of an advected pulse.
 14. **Later, if wanted:** BS = 64 blocks in 1D; special relativity in 1D
-    (`plans/special-relativity.md`) once it is built in 2D, whose shock tubes are 1D problems.
+    (`docs/numerics.md section 29`) once it is built in 2D, whose shock tubes are 1D problems.
 
 ## Tests
 

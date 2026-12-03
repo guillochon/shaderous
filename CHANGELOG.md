@@ -67,8 +67,7 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 - **Special relativity** (Solver: Relativity; `physics.relativity`, link key `sr`): gas at any
   speed below light, c = 1 in code units, up to a Lorentz factor of 50, on the uniform grid and
-  the adaptive mesh (with per-block timesteps) in 1D, 2D and 3D (plans/special-relativity.md;
-  docs/numerics.md section 29). The stored state is the conserved
+  the adaptive mesh (with per-block timesteps) in 1D, 2D and 3D (docs/numerics.md section 29). The stored state is the conserved
   (D, S, tau) with the proper internal energy beside it; the primitives come from it in closed
   form, and from a bracketed Newton solve where a step makes a new state; the flux is HLLE. On
   the relativistic blast waves of Martí & Müller the GPU's density errors are those of a float64

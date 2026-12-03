@@ -161,7 +161,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = atl(blk_origin(src), l);
     u = Cons(textureLoad(U1, c, 0), textureLoad(U2, c, 0));
   }
-  // Special relativity (plans/special-relativity.md 8): a cell made by interpolation or
+  // Special relativity (docs/numerics.md section 29): a cell made by interpolation or
   // averaging stores the internal energy its state recovers to (hydro/sr.wgsl sr_prim_made).
   // A child prolonged in near-vacuum at the speed limit, where |S| is within a hair of tau + D,
   // can come out with |S| > tau + D, which no gas has (D, S and tau are interpolated each on its

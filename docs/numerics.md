@@ -4646,12 +4646,11 @@ whose star particles join the live disk) carry 2 million disk and 500,000 bulge 
 ## 29. Special relativity
 
 Gas at any speed below light on a flat metric, in units with $`c = 1`$ (`src/hydro/sr.wgsl`;
-float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.ts`;
-plans/special-relativity.md). The setup's `physics.relativity: "special"` turns it on: the ideal
+float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.ts`). The setup's `physics.relativity: "special"` turns it on: the ideal
 gas with $`\Gamma \le 2`$ (so that the sound speed stays below light), on the uniform grid or the
 adaptive mesh (with per-block timesteps), without gravity (Newtonian gravity with
 relativistic gas is not consistent), burning or a magnetic field. Species ride on $`D`$, as the
-passive scalar does, and cooling acts in the gas's own frame (plans/special-relativity.md 9.4).
+passive scalar does, and cooling acts in the gas's own frame.
 
 **Equations and stored state.** With $`W = (1 - v^2)^{-1/2}`$, $`h = 1 + \varepsilon + p/\rho`$,
 
@@ -4724,8 +4723,14 @@ root of $`F_E^{hll}\lambda^2 - (E^{hll} + F_m^{hll})\lambda + m^{hll} = 0`$ ($`E
 normal momentum), taken as $`2m/(b + \sqrt{b^2 - 4F_Em})`$, $`p^* = F_m^{hll} - F_E^{hll}\lambda^*`$, the
 star states formed as differences from the outer state as the Newtonian HLLC's are (§6), and
 blended toward HLLE at flagged shocks. The HLL choice is HLLE ([Schneider et al. 1993][Schneider1993]).
-A contact at rest is held to $`10^{-6}`$; across one sheared at $`\pm0.9`$, float32's rounding grows
-to $`7\times10^{-2}`$ (float64: $`3\times10^{-8}`$; HLLE: 0.6).
+A contact at rest is held to $`10^{-6}`$, and one sheared at $`\pm0.9`$ to $`5\times10^{-8}`$ ($`\pm0.99`$:
+$`2\times10^{-6}`$; HLLE: 0.6). Across a strongly sheared contact a cell that is part one gas and part the
+other recovers a pressure off by many times its mix, and that pressure moves the contact further, so
+float32's rounding noise in the contact speed (about $`10^{-7}`$) grew into a 1% pressure error within 40
+steps at $`\pm0.9`$ and to NaN at $`\pm0.99`$ (in float64 the same noise stays near $`10^{-11}`$). HLLC therefore
+sets a contact speed below $`2\times10^{-6}(1 + u^2)`$ ($`u`$ the larger four-velocity of the two sides) to
+zero, so that the noise never starts the loop; a contact that slow moves less than $`10^{-5}`$ of a box in a run
+of a few crossing times.
 
 **Adaptive mesh.** Restriction and prolongation act on $`(D, \mathbf{S}, \tau)`$, which they conserve;
 the averaged $`e`$ is then no recovery of the new state, so every cell a re-mesh writes and
@@ -4769,7 +4774,11 @@ enthalpy falls.
 | Sod along x, y, z (64³) | L1 0.0095, the three equal to $`10^{-6}`$ |
 | GPU against the float64 step, 2D blast, 20 steps | $`3\times10^{-6}`$ in $`\rho`$ and $`p`$, $`7\times10^{-6}`$ in $`u`$ |
 | advection at 0.9 and 0.99 | second order; pressure uniform to $`2\times10^{-4}`$ |
-| conservation at $`W = 5`$, 300 steps | $`10^{-8}`$ |
+| conservation at $`W = 5`$, 1000 steps | $`10^{-8}`$; both cells of every face compute the same flux to the bit |
+| isentropic simple wave ([Zhang & MacFadyen 2006][ZM2006]), 128 to 1024 cells | second order (2.2), L1 $`1.9\times10^{-5}`$ at 1024 |
+| blast wave between walls; with a solid slab or square in its way | $`D`$ and $`\tau`$ of the gas to $`10^{-7}`$ (1D) and $`10^{-6}`$ (2D), nothing through the obstacle |
+| 2D blast as a cylinder in a 3D grid | every layer equal to the first, and mirror-symmetric, to the bit |
+| contact sheared at $`\pm0.9`$ and $`\pm0.99`$, float32 | $`5\times10^{-8}`$ and $`2\times10^{-6}`$ |
 | Newtonian limit (sound speeds 0.01) | mean density difference $`1.2\times10^{-4}`$ |
 | cold beam ($`W = 10`$, $`\varepsilon = 10^{-6}`$) | pressure uniform to $`3\times10^{-3}`$ |
 | blocks without refinement against the uniform grid | equal |

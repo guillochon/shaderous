@@ -1,4 +1,4 @@
-// Special-relativistic hydrodynamics on the GPU (plans/special-relativity.md 10, stage 2): the
+// Special-relativistic hydrodynamics on the GPU (docs/numerics.md section 29): the
 // relativistic shock tubes and blast waves against their exact solutions
 // (reference/riemann_exact_sr.ts), the recovery against its float64 mirror (reference/sr.ts), the
 // Newtonian limit, order, conservation, symmetry, walls, and the whole step against the float64
@@ -529,7 +529,7 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-hllc',
     name: 'Special relativity: HLLC (Mignone & Bodo)',
-    criterion: 'A contact at rest ((rho, p) = (1, 1) against (0.1, 1)), 0.5 time units on 256 cells: held to 1e-5 (measured 1.1e-6, the rounding of each half step’s pressure; to the bit in float64), where HLLE spreads it over 10 cells; with tangential velocities +-0.5 across it to 1e-4, +-0.9 to 0.1 (the float64 reference holds 3e-8 at 0.9, but with only its state rounded to f32, 1.4e-2: single precision’s rounding grows across a strongly sheared contact; HLLE: 0.6); the first blast wave at 512 cells within 5% of HLLE’s L1 error (its contact rides with the shock: the float64 reference gives the same error with either)',
+    criterion: 'A contact at rest ((rho, p) = (1, 1) against (0.1, 1)), 0.5 time units on 256 cells: held to 1e-5 (measured 1.1e-6, the rounding of each half step’s pressure; to the bit in float64), where HLLE spreads it over 10 cells; with tangential velocities +-0.5 across it to 1e-4, +-0.9 to 1e-5 (measured 5e-8) and +-0.99 to 1e-4 (2e-6) (a contact slower than 2e-6 (1 + u^2) is held at rest, SR_CONTACT_SNAP; before that rounding noise grew across a sheared contact into a pressure error of 1% at 0.9, from 1e-6, and to NaN at 0.99, in the f32 reference as on the GPU; HLLE at 0.9: 0.6); the first blast wave at 512 cells within 5% of HLLE’s L1 error (its contact rides with the shock: the float64 reference gives the same error with either)',
     async run(gpu) {
       const HLLC = { ...SR, ndim: 1 as const, riemann: 'hllc' as const };
       const contact = (riemann: 'hll' | 'hllc', vt: number) =>
@@ -548,6 +548,7 @@ export const SR_TESTS: TestDef[] = [
       const c0 = await contact('hllc', 0);
       const ch = await contact('hllc', 0.5);
       const ct = await contact('hllc', 0.9);
+      const c99 = await contact('hllc', 0.99);
       const ce = await contact('hll', 0);
       const blast = async (riemann: 'hll' | 'hllc') => (await withSim(gpu, srProblem('sr-hllc-blast', 0.4, tubeInit(BLAST1.L, BLAST1.R)), 512, { ...HLLC, riemann }, async (sim) => {
         await sim.runToEnd();
@@ -558,8 +559,8 @@ export const SR_TESTS: TestDef[] = [
       const lc = await blast('hllc');
       const le = await blast('hll');
       return {
-        pass: c0.worst < 1e-5 && ch.worst < 1e-4 && ct.worst < 0.1 && ce.spread > 0 && lc < 1.05 * le,
-        metrics: { contact_worst: c0.worst, contact_tangential_05_worst: ch.worst, contact_tangential_09_worst: ct.worst, hlle_contact_cells_spread: ce.spread, blast_l1_hllc: lc, blast_l1_hlle: le },
+        pass: c0.worst < 1e-5 && ch.worst < 1e-4 && ct.worst < 1e-5 && c99.worst < 1e-4 && ce.spread > 0 && lc < 1.05 * le,
+        metrics: { contact_worst: c0.worst, contact_tangential_05_worst: ch.worst, contact_tangential_09_worst: ct.worst, contact_tangential_099_worst: c99.worst, hlle_contact_cells_spread: ce.spread, blast_l1_hllc: lc, blast_l1_hlle: le },
       };
     },
   },

@@ -204,7 +204,7 @@ var<private> g_cyl_r: f32 = 0.0;
 // A constant (the slot <geometry>, src/sim.ts hydroSlots): elsewhere every branch on it is
 // compiled out, and Cartesian and (R, z) runs are the same bits as without it.
 #include <geometry>
-// Special-relativistic gas (plans/special-relativity.md): SR, a constant set by the slot
+// Special-relativistic gas (docs/numerics.md section 29): SR, a constant set by the slot
 // <relativity> (src/sim.ts hydroSlots), off unless a run asks; every branch on it is compiled
 // out of the others. Its pieces are hydro/sr.wgsl.
 // Sums over a vector's three components that give the same bits whatever order the components

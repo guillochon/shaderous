@@ -1,5 +1,4 @@
-// Float64 special-relativistic hydrodynamics for an ideal gas, c = 1 (plans/special-relativity.md,
-// sections 2.1 to 2.5): primitives to the stored state, the closed form that gives the primitives
+// Float64 special-relativistic hydrodynamics for an ideal gas, c = 1 (docs/numerics.md section 29): primitives to the stored state, the closed form that gives the primitives
 // back from the stored state and its internal energy, the bracketed recovery from the stored state
 // alone (Galeazzi et al. 2013, appendix C), the wave speeds and the HLLE flux. It is the mirror of
 // hydro/sr.wgsl, as each equation of state has its own.
@@ -88,8 +87,7 @@ export interface Recovered extends SrPrim {
   residual: number;
 }
 
-// Measured in stage 1 (tests/unit/sr.test.ts; plans/special-relativity.md, "What the prototype
-// found"): with the state rounded to single precision, W = 100 is lost at gamma = 5/3 whatever
+// Measured in stage 1 (tests/unit/sr.test.ts; docs/numerics.md section 29): with the state rounded to single precision, W = 100 is lost at gamma = 5/3 whatever
 // the heat, W = 50 keeps eps down to a few 1e-2. And with a guess from the stored internal
 // energy, 8 steps converge everywhere (without one, cold fast gas takes up to 16).
 export const SR_W_MAX = 50;
@@ -259,7 +257,7 @@ export function hlleFlux(l: SrPrim, r: SrPrim, gamma: number, n: number): SrFlux
 }
 
 /**
- * Stage 3 (plans/special-relativity.md 7): where the recovered heat is below what single
+ * Stage 3 (docs/numerics.md section 29): where the recovered heat is below what single
  * precision resolves, eps < SR_ETA u^2 (measured in stage 1: eps comes out of the recovery with an
  * error near 1.5e-7 u^2, so this is where it is wrong by more than about 1.5e-4 of itself), and
  * the cell is not at a shock, the pressure is taken from the advected entropy instead.
@@ -311,6 +309,9 @@ export function recoverEntropy(c: SrCons, sigma: number, gamma: number, o: Recov
   return { rho: Math.max(s.rho, rhoFloor), u, p, e: fr(p / (gamma - 1)), floored: z >= zMax * 0.9999, residual: 0 };
 }
 
+/** HLLC's contact speed below this times (1 + u^2) of the faster side is set to zero (hydro/riemann/sr_hllc.wgsl). */
+export const SR_CONTACT_SNAP = 2e-6;
+
 /**
  * HLLC flux along axis n (Mignone & Bodo 2005, MNRAS 364, 126), blended toward HLLE by wHll
  * (the shock flag, as hydro/riemann/hllc.wgsl blends). With E = tau + D and m the normal
@@ -341,7 +342,14 @@ export function hllcFlux(l: SrPrim, r: SrPrim, gamma: number, n: number, wHll = 
   const Fm = hll(fl.S[n], fr.S[n], ul.S[n], ur.S[n]);
   const b = E + Fm;
   const disc = Math.sqrt(Math.max(b * b - 4 * FE * m, 0));
-  const ls = (2 * m) / (b + disc);
+  // A contact slower than the rounding of the stored state can resolve is taken to be at rest (SR_CONTACT_SNAP).
+  // Across a strongly sheared contact a cell that is part one gas and part the other recovers a
+  // pressure off by a large multiple of its mix, and that pressure moves the contact further: rounding
+  // noise in the contact speed (1e-7 of the energy flux) grew to a 1% pressure error within 40 steps
+  // at a tangential speed of 0.9, and to NaN at 0.99.
+  const lsRaw = (2 * m) / (b + disc);
+  const w2 = Math.max(1 + dot(l.u, l.u), 1 + dot(r.u, r.u));
+  const ls = Math.abs(lsRaw) < SR_CONTACT_SNAP * w2 ? 0 : lsRaw;
   const ps = Fm - FE * ls;
   // The side the contact leaves the face on.
   const left = ls >= 0;

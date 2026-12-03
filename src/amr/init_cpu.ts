@@ -320,7 +320,7 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
         u2[o + 1] = c.pressure === 'implicit' && !eos.hasEnergy ? p : eint;
         u2[o + 2] = w.rho * w.s;
         u2[o + 3] = mark;
-        // Special relativity (plans/special-relativity.md 8): the state (D, S, tau) of the setup's
+        // Special relativity (docs/numerics.md section 29): the state (D, S, tau) of the setup's
         // (rho, v, p), and e beside it, as the uniform grid's (sim.ts).
         if (c.relativity === 'special') {
           const vx = w.vx * go;

@@ -1,4 +1,4 @@
-// Special-relativistic HLLE flux (Schneider et al. 1993; plans/special-relativity.md 6.4), in the
+// Special-relativistic HLLE flux (Schneider et al. 1993; docs/numerics.md section 29), in the
 // frame where x is the face normal. Each side's `v` holds u = W v; its sound speed, enthalpy and
 // stored state are formed here (hydro/sr.wgsl), so `cs` and `eint` of the Side are not read.
 // m, mom and e are the fluxes of D, S and tau; vn the normal velocity of the HLL state, for the

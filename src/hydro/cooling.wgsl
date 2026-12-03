@@ -32,7 +32,7 @@ fn apply_cooling(st: NewState, dt: f32) -> NewState {
   return NewState(st.u1, vec4<f32>(st.u2.x + (e - e0), e, st.u2.zw));
 }
 
-// Special relativity (plans/special-relativity.md 9.4): the gas cools in its own frame, its
+// Special relativity (docs/numerics.md section 29): the gas cools in its own frame, its
 // proper internal energy e at fixed proper density over the proper time dt / W, losing dq = e' - e
 // per unit proper volume. Radiated isotropically there, the loss takes 4-momentum dq u^mu per unit
 // proper volume, of which the lab frame's (whose volume is 1 / W of it) holds W dq u^mu: tau gains

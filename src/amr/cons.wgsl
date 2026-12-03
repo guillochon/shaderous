@@ -123,7 +123,7 @@ fn prolong_child(uc: Cons, s: Slopes, par: vec3<i32>) -> Cons {
   );
 }
 
-// Special relativity (plans/special-relativity.md 8): limited linear prolongation of D, S and tau,
+// Special relativity (docs/numerics.md section 29): limited linear prolongation of D, S and tau,
 // each with its own slope, is conservative but ill-conditioned in fast hot gas. There the heat is
 // a difference of tau + D and |S| of order 1 / (2 W^2) of them (3e-4 at W = 40), and mismatched
 // slopes of the three recover as gas far hotter, or slower, than any around it: in a 2D blast on 3

@@ -307,7 +307,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     let pt = vec2<f32>(face_pressure(fy.lo, 1), face_pressure(fy.hi, 1));
     src_r = (g.h.x - g.wr.x) * pr.x + (g.wr.y - g.h.x) * pr.y + rho * (v.y * v.y + v.z * v.z) * g.ir;
     src_t = (g.h.y - g.wt.x) * pt.x + (g.wt.y - g.h.y) * pt.y + rho * v.z * v.z * (g.wt.y - g.wt.x);
-    // Special relativity (plans/special-relativity.md, "Spherical runs"): S v in place of rho v v,
+    // Special relativity (docs/numerics.md section 29): S v in place of rho v v,
     // from the half step, and the half step's own pressure, which the faces carry exactly where it
     // is uniform (the face pressure of a relativistic flux is not mom - m vn: S_n is not D v_n).
     if (SR) {

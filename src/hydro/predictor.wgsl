@@ -43,7 +43,7 @@ fn toward_first_order(q: Q, pr: Q, w: f32) -> Q {
   return Q(mix(pr.a, q.a, w), vec4<f32>(mix(pr.b.xy, q.b.xy, w), pr.b.z, max(pr.b.w, w)));
 }
 
-// Special relativity (plans/special-relativity.md 6.3): the half step in conserved form,
+// Special relativity (docs/numerics.md section 29): the half step in conserved form,
 // U - dt/(2 dx) sum_d [F_d(W + s_d/2) - F_d(W - s_d/2)] from the limited slopes s_d of the
 // primitives (rho, u, p), then one recovery (hydro/sr.wgsl), started from the cell's own
 // internal energy. No Jacobian, which in u couples every velocity component to the pressure. A

@@ -1,6 +1,6 @@
 // Exact solution of the special-relativistic Riemann problem for an ideal gas, c = 1: Martí &
 // Müller (1994) without tangential velocity, Pons, Martí & Müller (2000) with it. Float64, for
-// the validation tests' exact curves (plans/special-relativity.md, 5 and 10.1).
+// the validation tests' exact curves (docs/numerics.md section 29).
 //
 // Across either nonlinear wave the pressure p* of the middle states fixes the normal velocity
 // behind it: through the Taub adiabat for a shock, by integrating dv_x/dp along the isentrope

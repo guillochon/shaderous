@@ -1,4 +1,4 @@
-// Special-relativistic hydrodynamics, float64 reference (plans/special-relativity.md, stage 1).
+// Special-relativistic hydrodynamics, float64 reference (docs/numerics.md section 29).
 import { describe, expect, it } from 'vitest';
 import { exactRiemannSr, type SrState1D } from '../../src/reference/riemann_exact_sr';
 import { exactRiemann } from '../../src/reference/riemann_exact';
@@ -333,6 +333,20 @@ describe('stage 5: HLLC (Mignone & Bodo 2005)', () => {
     s.init((x) => ({ rho: x < 0.5 ? 1 : 0.1, u: [0, 0, 0], p: 1 }));
     s.run(0.5);
     for (let i = 0; i < 64; i++) expect(s.prim(i, 0).rho).toBe(i < 32 ? 1 : 0.1);
+  });
+
+  it('holds a strongly sheared contact at rest with the state in single precision', () => {
+    // Rounding noise in the contact speed used to grow here into a 1% pressure error at a
+    // tangential speed of 0.9 (HLLC's SR_CONTACT_SNAP stops it) and NaN at 0.99.
+    for (const vt of [0.5, 0.9, 0.99]) {
+      const W = 1 / Math.sqrt(1 - vt * vt);
+      const s = new RefSr({ nx: 256, ny: 1, dx: 1 / 256, gamma: g53, cfl: 0.4, bc: ['outflow', 'outflow'], predictor: 'conserved', limiter: 'mc', riemann: 'hllc', f32: true });
+      s.init((x) => (x < 0.5 ? { rho: 1, u: [0, W * vt, 0], p: 1 } : { rho: 0.1, u: [0, -W * vt, 0], p: 1 }));
+      s.run(0.5);
+      let worst = 0;
+      for (let i = 0; i < 256; i++) worst = Math.max(worst, Math.abs(s.prim(i, 0).rho - (i < 128 ? 1 : 0.1)));
+      expect(worst).toBeLessThan(1e-5);
+    }
   });
 
   it('keeps the blast waves as HLLE does (their contacts ride with the shocks)', () => {

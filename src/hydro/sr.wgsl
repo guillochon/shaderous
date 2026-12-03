@@ -1,5 +1,5 @@
-// Special-relativistic hydrodynamics for an ideal gas, c = 1 (plans/special-relativity.md 2.1 to
-// 2.5; its float64 mirror is src/reference/sr.ts, and the two are kept step for step alike).
+// Special-relativistic hydrodynamics for an ideal gas, c = 1 (docs/numerics.md section 29;
+// its float64 mirror is src/reference/sr.ts, and the two are kept step for step alike).
 // Compiled into every hydro shader; SR (the <relativity> slot, hydro/common.wgsl) says whether a
 // run uses it.
 //
@@ -180,7 +180,7 @@ fn sr_recover(D0: f32, S: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
   return SrRecovered(rho, u, p, p / (g - 1.0), floored);
 }
 
-// Stage 3 (plans/special-relativity.md 7): cold fast gas. The recovered eps carries an error near
+// Stage 3 (docs/numerics.md section 29): cold fast gas. The recovered eps carries an error near
 // 1.5e-7 u^2 in single precision (stage 1's table); where eps < SR_ETA u^2, and the cell is not at
 // a shock, the pressure comes from the entropy sigma = p / rho^gamma instead, which the fluxes
 // carry with D (Flux.ei, hydro/riemann/sr_hlle.wgsl).
@@ -227,7 +227,7 @@ fn sr_recover_entropy(D0: f32, S: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered
   return SrRecovered(rho, u, p, p / (g - 1.0), z >= zmax * 0.9999);
 }
 
-// Stage 4 (plans/special-relativity.md 8): a state the block grid made by interpolation or
+// Stage 4 (docs/numerics.md section 29): a state the block grid made by interpolation or
 // averaging (a ghost cell from a coarser or finer block, a cell a re-mesh wrote) has an internal
 // energy that is not the recovery of its (D, S, tau): the average of e is not the e of the
 // average. Its primitives come from the recovery instead, started from that e; where the gas is
@@ -239,7 +239,7 @@ fn sr_prim_made(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   return SrPrim(r.rho, r.u, r.p, sr_cs(r.rho, r.p), r.e);
 }
 
-// A spherical (r, theta) run's rate (plans/special-relativity.md, "Spherical runs"): along r and
+// A spherical (r, theta) run's rate (docs/numerics.md section 29): along r and
 // along theta, each axis's fastest wave over that axis's own length (h: dx over it,
 // hydro/common.wgsl sph_rate_h); none along the azimuth.
 // An axisymmetric (R, z) run: hydro/common.wgsl cyl_dt_terms with the radial axis's fastest
