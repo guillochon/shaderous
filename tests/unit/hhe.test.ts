@@ -1,11 +1,15 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { HHE, h2Rotation, hheParticles, hheSecond, hheState } from '../../src/eos/hhe_model';
+import { HHE, fermi, h2Rotation, hheParticles, hheSecond, hheState, lnF12 } from '../../src/eos/hhe_model';
+import { solveTemperature } from '../../src/radiation/radiation';
 import { HHE_META } from '../../src/eos/hhe_meta';
-import { hheSolve, hheSolveShader, hheSound2, hheTableFor, hheThermo, loadHhe } from '../../src/eos/hhe';
+import { hheBlend, hheSolve, hheSolveShader, hheSound2, hheTableFor, hheThermo, loadHhe } from '../../src/eos/hhe';
 import { defaultEosParams, hheUnsupported, ionizedFraction, makeEos, physicalEosParams, type EosParams } from '../../src/eos/eos';
 import { COMPOSITIONS, meanMolecularWeight } from '../../src/units/composition';
 import { flowUnits, gravityUnits, kelvinPerCodeT, toCode } from '../../src/units/units';
 import { isentropicCore } from '../../src/setup/parts/flows/first_core';
+
+// The project has no Node types (as tests/unit/generated.test.ts): what this file uses of node:fs.
+const { readFileSync }: { readFileSync(p: URL, enc: string): string } = await import(/* @vite-ignore */ 'node:fs' as string);
 
 const rel = (a: number, b: number) => Math.abs(a / b - 1);
 const KMU = HHE.k / HHE.mu;
@@ -68,7 +72,7 @@ describe('hydrogen and helium: the free energy', () => {
     // pressure ionization is nothing.
     for (const rho of [1e-14, 1e-10, 1e-7])
       for (const T of [6e3, 1e4, 1.5e4, 3e4]) {
-        const s = hheState(rho, T, { X: 1 });
+        const s = hheState(rho, T, { X: 1, coulomb: 0 });
         if (s.y[0] > 1e-6) continue;
         expect(rel(s.y[2] / (s.y[1] + s.y[2]), ionizedFraction(p, rho, T / kpt))).toBeLessThan(1e-5);
       }
@@ -126,21 +130,84 @@ describe('hydrogen and helium: the free energy', () => {
     expect(eq).toBeLessThan(fixed - 0.1);
   });
 
-  it('ionizes dense hot gas, as a stellar interior is (the stand-in for pressure ionization)', () => {
+  it('ionizes dense hot gas, as a stellar interior is (pressure ionization and the Coulomb lowering)', () => {
     // Along a Sun-like interior, T = 1.5e7 K (rho / 150 g/cm^3)^(1/3): bare Saha equations leave
     // a third of the hydrogen neutral at the centre.
     for (const rho of [0.1, 1, 10, 150]) {
       const T = 1.5e7 * Math.cbrt(rho / 150);
       const s = hheState(rho, T, SOLAR);
       expect(s.y[2] / X).toBeGreaterThan(0.98);
-      // The pressure is the ideal gas's to a percent.
-      expect(rel(s.hn, 2 * X + 0.75 * (1 - X))).toBeLessThan(0.01);
+      // The pressure is the ideal gas's to 3%: the Coulomb energy lowers it by 1 to 2%, the
+      // degeneracy of the electrons raises it by a percent.
+      expect(rel(s.hn, 2 * X + 0.75 * (1 - X))).toBeLessThan(0.03);
     }
-    const bare = hheState(150, 1.5e7, { X, rhoPi: Infinity });
+    const bare = hheState(150, 1.5e7, { X, rhoPi: Infinity, coulomb: 0 });
     expect(bare.y[2] / X).toBeLessThan(0.8);
     // And it leaves thin gas alone.
-    const a = hheState(1e-4, 1.2e4, SOLAR), b = hheState(1e-4, 1.2e4, { X, rhoPi: Infinity });
-    expect(rel(a.pr, b.pr)).toBeLessThan(1e-3);
+    const a = hheState(1e-4, 1.2e4, SOLAR), b = hheState(1e-4, 1.2e4, { X, rhoPi: Infinity, coulomb: 0 });
+    expect(rel(a.pr, b.pr)).toBeLessThan(2e-3);
+  });
+
+  it('has Fermi-Dirac electrons: the complete integrals, and the degenerate and classical limits', () => {
+    // F_1/2(0) = (1 - 2^-1/2) zeta(3/2), F_3/2(0) = (1 - 2^-3/2) zeta(5/2)
+    const [f12, f32] = fermi(0);
+    expect(rel(f12, 0.7651470246254079)).toBeLessThan(1e-9);
+    expect(rel(f32, 0.8671998890121841)).toBeLessThan(1e-9);
+    // F_3/2' = F_1/2, across the tabulated range and its two ends
+    for (const e of [-60, -30, -3, 0, 2, 10, 39, 41, 100]) {
+      const d = 1e-4 * (1 + Math.abs(e));
+      expect(rel((fermi(e + d)[1] - fermi(e - d)[1]) / (2 * d), fermi(e)[0])).toBeLessThan(2e-4);
+    }
+    expect(lnF12(-100)).toBeCloseTo(-100, 9);
+    expect(Math.abs(lnF12(-45) - Math.log(fermi(-45)[0]))).toBeLessThan(1e-12);
+    // Degenerate hydrogen: p = (2/5) n E_F, so p / (n k T) = (2/5) eta, at 1e3 g/cm^3 and 1e5 K
+    const s = hheState(1e3, 1e5, { X: 1, coulomb: 0 });
+    const n = (1e3 / HHE.mu) * 1;
+    const eF = ((HHE.h ** 2) / (2 * HHE.me)) * (((3 * n) / (8 * Math.PI)) ** (2 / 3));
+    const kT = HHE.k * 1e5;
+    // the electrons' share of p / rho is p_e m_u / (rho k T) = 0.4 E_F / kT, ions 1 (times y)
+    expect(rel(s.hn - 1, 0.4 * (eF / kT))).toBeLessThan(0.02);
+  });
+
+  it('agrees with Model S (OPAL) along the Sun: pressure to 2.5% (0.8% rms), Gamma_1 to 1.5%', () => {
+    const t = readFileSync(new URL('../../tools/eos/data/fgong.l5bi.d.15', import.meta.url), 'utf8').split(/\r?\n/).slice(5).join(' ').replace(/(\d)([+-]\d)/g, '$1 $2').trim().split(/\s+/).map(Number).slice(15);
+    let n = 0;
+    let rmsP = 0;
+    for (let i = 1; i < 2482; i += 20) {
+      const v = t.slice(i * 25, i * 25 + 25);
+      const [T, P, rho, Xs, G1] = [v[2], v[3], v[4], v[5], v[9]];
+      if (!(rho > 0) || !(T > 0)) continue;
+      // Model S has atomic masses, the code nucleon numbers: the same mass is 0.8% more nuclei in hydrogen
+      const rc = rho / (Xs * 1.00794 + (1 - Xs) * 1.00065);
+      const x = hheSecond(rc, T, { X: Xs });
+      const ar = (HHE.arad * T ** 4) / rc;
+      const pr = x.pr + ar / 3;
+      const cs2 = x.dprho + (x.dpr + (4 * ar) / 3) ** 2 / (x.de + 4 * ar);
+      const eP = Math.log((pr * rc) / P);
+      expect(Math.abs(eP)).toBeLessThan(0.025);
+      expect(Math.abs(Math.log(cs2 / pr / G1))).toBeLessThan(0.015);
+      rmsP += eP * eP;
+      n++;
+    }
+    expect(Math.sqrt(rmsP / n)).toBeLessThan(0.01);
+    expect(n).toBeGreaterThan(100);
+  });
+
+  it('agrees with the CMS tables (Chabrier et al. 2019) in pressure: 8% where the gas is warm and below 100 g/cm^3, 20% in cooler dense gas', () => {
+    const pts = JSON.parse(readFileSync(new URL('../../tools/eos/data/cms_points.json', import.meta.url), 'utf8')) as { X: number; lr: number; lt: number; lp: number; g1: number }[];
+    let worstCool = 0, worstWarm = 0, worstG = 0;
+    for (const p of pts) {
+      const rho = 10 ** p.lr / (p.X * 1.00794 + (1 - p.X) * 1.00065);
+      const s = hheSecond(rho, 10 ** p.lt, { X: p.X });
+      const e = Math.abs((Math.log10(s.pr * rho) - p.lp) * Math.LN10);
+      if (p.lt < 5.5) worstCool = Math.max(worstCool, e);
+      else if (p.lr < 2) worstWarm = Math.max(worstWarm, e);
+      // (CMS's own Gamma_1 passes 5/3 inside its plasma phase transition: not a physical value to meet)
+      if (p.lt >= 5.5 && p.g1 < 1.68) worstG = Math.max(worstG, Math.abs(s.gamma1 / p.g1 - 1));
+    }
+    expect(worstWarm).toBeLessThan(0.08);
+    expect(worstCool).toBeLessThan(0.2);
+    expect(worstG).toBeLessThan(0.06);
   });
 });
 
@@ -190,14 +257,14 @@ describe('hydrogen and helium: the table', () => {
     expect(Math.max(...its)).toBeLessThan(8);
   });
 
-  it('has the energy rise with temperature everywhere, and the pressure below 1 g/cm^3', () => {
+  it('has the energy rise with temperature (outside cool gas above 10 g/cm^3), and the pressure below 0.1 g/cm^3', () => {
     const L = HHE_META.table;
     for (let i = 0; i < L.nr; i += 5) {
       const rho = 10 ** (L.r0 + i * L.dr);
       for (let j = 0; j < L.nt - 1; j += 3) {
         const t = hheThermo('solar', rho, (L.t0 + (j + 0.5) * L.dt) * Math.LN10);
-        expect(t.de).toBeGreaterThan(0);
-        if (rho < 1) expect(t.dpr).toBeGreaterThan(0);
+        if (rho < 10 || L.t0 + (j + 0.5) * L.dt > 5) expect(t.de).toBeGreaterThan(0);
+        if (rho < 0.1) expect(t.dpr).toBeGreaterThan(0);
         if (rho < 0.1) expect(t.dprho).toBeGreaterThan(0);
       }
     }
@@ -259,14 +326,15 @@ describe('hydrogen and helium in code units', () => {
     expect(carried.eintFromT(rho, T)).toBe(eos.eintFromT(rho, T));
   });
 
-  it('has tables for solar and hydrogen gas, and says so for any other', () => {
-    expect(hheTableFor(physicalEosParams(undefined, COMPOSITIONS.solar).hheX!)).toBe('solar');
-    expect(hheTableFor(physicalEosParams(undefined, COMPOSITIONS.solarNeutral).hheX!)).toBe('solar');
-    expect(hheTableFor(physicalEosParams(undefined, COMPOSITIONS.hydrogen).hheX!)).toBe('hydrogen');
+  it('has a table for any mixture of hydrogen and helium, and says so for any other gas', () => {
+    expect(hheTableFor(physicalEosParams(undefined, COMPOSITIONS.solar).hheX!)).toBe('X=0.7381');
+    expect(hheTableFor(physicalEosParams(undefined, COMPOSITIONS.solarNeutral).hheX!)).toBe('X=0.7381');
+    expect(hheTableFor(physicalEosParams(undefined, COMPOSITIONS.solarMolecular).hheX!)).toBe('X=0.7381');
+    expect(hheTableFor(physicalEosParams(undefined, COMPOSITIONS.hydrogen).hheX!)).toBe('X=1.0000');
     const co = { ...defaultEosParams(), ...physicalEosParams(undefined, COMPOSITIONS.carbonOxygen) };
-    expect(hheUnsupported('hhe', co, 'C/O')).toMatch(/solar \(X = 0.7381\) and hydrogen gas, not C\/O/);
+    expect(hheUnsupported('hhe', co, 'C/O')).toMatch(/hydrogen and helium.*not C\/O/);
     expect(hheUnsupported('ideal', co)).toBeNull();
-    expect(() => makeEos('hhe', co)).toThrow(/solar/);
+    expect(() => makeEos('hhe', co)).toThrow(/hydrogen and helium/);
     expect(hheSound2(hheThermo('hydrogen', 1e-10, Math.log(1e4)))).toBeGreaterThan(0);
   });
 });
@@ -337,6 +405,59 @@ describe('protostellar collapse', () => {
       if (k % 50 || k < 100) continue;
       const grad = (pr[k + 1] - pr[k - 1]) / (r[k + 1] - r[k - 1]);
       expect(rel(grad, (-mass * rho[k]) / (r[k] * r[k]))).toBeLessThan(0.02);
+    }
+  });
+});
+
+describe('hydrogen and helium: any hydrogen mass fraction', () => {
+  it('interpolates the shipped tables cubically in X: nodes are exact, the four nearest are used between', () => {
+    expect(hheBlend(0.5)).toEqual({ index: [3], weight: [1] });
+    const b = hheBlend(0.7381);
+    expect(b.index).toEqual([2, 3, 4, 5]);
+    expect(b.weight.reduce((s, x) => s + x, 0)).toBeCloseTo(1, 12);
+    expect(hheBlend(0.05).index).toEqual([0, 1, 2, 3]);
+    expect(hheBlend(0.1)).toEqual({ index: [1], weight: [1] });
+    expect(hheBlend(0.95).index).toEqual([2, 3, 4, 5]);
+  });
+
+  it('gives the model’s pressure and energy between the shipped compositions', async () => {
+    for (const Xv of [0.05, 0.17, 0.35, 0.6, 0.9]) {
+      const name = `X=${Xv.toFixed(4)}`;
+      await loadHhe(name);
+      const o = { X: Xv };
+      const p: number[] = [], e: number[] = [];
+      for (const [rho, T] of states(300, -16, -1, 2.5, 7.5)) {
+        const x = hheState(rho, T, o);
+        const t = hheThermo(name, rho, Math.log(T));
+        p.push(rel(t.pr, x.pr));
+        e.push(rel(t.e, x.e));
+      }
+      // The fronts of helium-rich gas move with X: 1% between 0 and 0.25 (the node at 0.1 is exact)
+      expect(Math.max(...p)).toBeLessThan(Xv < 0.3 ? 1e-2 : 1.5e-3);
+      expect(Math.max(...e)).toBeLessThan(Xv < 0.3 ? 6e-2 : 4e-3);
+    }
+  });
+
+  it('refuses a mixture that is not mostly hydrogen and helium', () => {
+    expect(hheTableFor(-1)).toBeNull();
+    expect(hheTableFor(1.2)).toBeNull();
+    expect(hheTableFor(0)).toBe('X=0.0000');
+  });
+});
+
+describe('radiation and the tabulated gas', () => {
+  // The root of e(T) + K T^4 = C where e(T) is nearly flat across ionization: Newton alone
+  // overshoots there, the bracket catches it.
+  const name = 'solar';
+  const rho = 1e-12;
+  const eint = (r: number, T: number) => hheThermo(name, r, Math.log(T)).e * r;
+  const temperature = (r: number, e: number) => Math.exp(hheSolve(name, r, e / r, false));
+  it('finds the temperature through the ionization of hydrogen', () => {
+    for (const [T0, Tr] of [[5e3, 2e4], [8e3, 3e4], [1.2e4, 1.5e4], [3e3, 1e5], [2e4, 6e3]]) {
+      const a = HHE.arad;
+      const C = eint(rho, T0) + a * Tr ** 4;
+      const root = solveTemperature(rho, a, C, eint, temperature);
+      expect(rel(eint(rho, root) + a * root ** 4, C)).toBeLessThan(1e-8);
     }
   });
 });

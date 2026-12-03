@@ -136,6 +136,11 @@
    "about": "Coulomb corrections"
   },
   {
+   "key": "hhex",
+   "group": "settings",
+   "about": "Hydrogen mass fraction"
+  },
+  {
    "key": "hherad",
    "group": "settings",
    "about": "Radiation term"

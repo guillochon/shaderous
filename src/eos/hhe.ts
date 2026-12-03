@@ -14,7 +14,11 @@ import { HHE_META as M } from './hhe_meta';
 import { HHE } from './hhe_model';
 import { bindTable, loadTableData, tableBilinear, tableLookup, type EosTable } from './table';
 
-export type HheTableName = (typeof M.tables)[number]['name'];
+/**
+ * A composition's table, named by its hydrogen mass fraction: `X=0.7381`, or `solar` and
+ * `hydrogen` for the two the code uses most.
+ */
+export type HheTableName = string;
 
 /** As HheThermo in eos/hhe.wgsl: per unit mass, cgs. */
 export interface HheThermo {
@@ -42,31 +46,84 @@ const LAST_STEP = 3e-4;
 /** The sound speed squared is at least this share of p / rho (HH_C2_MIN in eos/hhe.wgsl). */
 export const HHE_C2_MIN = 0.01;
 
+const ALIASES: Record<string, number> = { solar: 0.7381, hydrogen: 1, helium: 0 };
+
+/** The hydrogen mass fraction a table name stands for. */
+export function hheTableX(name: HheTableName): number {
+  if (name in ALIASES) return ALIASES[name];
+  const m = /^X=([0-9.]+)$/.exec(name);
+  if (!m) throw new Error(`no hydrogen and helium table called ${name}`);
+  return Number(m[1]);
+}
+
+const canonical = (name: HheTableName): HheTableName => `X=${hheTableX(name).toFixed(4)}`;
+
 /**
- * The table for gas whose hydrogen mass fraction is X, or null if none ships for it: solar
- * (the code's solar gas, its metals counted as helium) and hydrogen.
+ * The table for gas whose hydrogen mass fraction is X (the rest helium, which is also how
+ * metals are counted), or null if X is not a fraction.
  */
 export function hheTableFor(X: number): HheTableName | null {
-  return M.tables.find((t) => Math.abs(t.X - X) < 2e-3)?.name ?? null;
+  return X >= 0 && X <= 1 ? `X=${X.toFixed(4)}` : null;
 }
 
 /** What the tables are for, for a message. */
-export const HHE_TABLES_SAY = M.tables.map((t) => (t.X === 1 ? t.name : `${t.name} (X = ${t.X})`)).join(' and ');
+export const HHE_TABLES_SAY = 'gas of hydrogen and helium (with at most a tenth of its mass in anything else)';
 
 // Each file named in full, for the bundler.
-const URLS: Record<HheTableName, () => URL> = {
-  solar: () => new URL('./hhe_solar.bin', import.meta.url),
-  hydrogen: () => new URL('./hhe_hydrogen.bin', import.meta.url),
+const URLS: Record<string, () => URL> = {
+  x000: () => new URL('./hhe_x000.bin', import.meta.url),
+  x010: () => new URL('./hhe_x010.bin', import.meta.url),
+  x025: () => new URL('./hhe_x025.bin', import.meta.url),
+  x050: () => new URL('./hhe_x050.bin', import.meta.url),
+  x075: () => new URL('./hhe_x075.bin', import.meta.url),
+  x100: () => new URL('./hhe_x100.bin', import.meta.url),
 };
+const nodes = new Map<string, Promise<Float32Array>>();
 const tables = new Map<HheTableName, EosTable>();
 const loading = new Map<HheTableName, Promise<EosTable>>();
 
-/** Load a composition's table (once): from the page's assets in a browser, from disk under Node. */
-export function loadHhe(name: HheTableName): Promise<EosTable> {
+const loadNode = (n: { name: string }): Promise<Float32Array> => {
+  let p = nodes.get(n.name);
+  if (!p) nodes.set(n.name, (p = loadTableData(URLS[n.name](), M.width * M.rows * 4, `hydrogen and helium table (${n.name})`)));
+  return p;
+};
+
+/** The nodes (indices into M.tables) and weights of the cubic Lagrange interpolation in X. */
+export function hheBlend(X: number): { index: number[]; weight: number[] } {
+  const xs = M.tables.map((t) => t.X);
+  const n = xs.length;
+  const hit = xs.findIndex((x) => Math.abs(x - X) < 1e-9);
+  if (hit >= 0) return { index: [hit], weight: [1] };
+  // The four nodes nearest, the window slid to the end where there are fewer on one side.
+  let lo = xs.findIndex((x) => x > X) - 2;
+  lo = Math.min(Math.max(lo, 0), n - 4);
+  const index = [lo, lo + 1, lo + 2, lo + 3];
+  const weight = index.map((i) => index.reduce((w, j) => (j === i ? w : (w * (X - xs[j])) / (xs[i] - xs[j])), 1));
+  return { index, weight };
+}
+
+/**
+ * Load a composition's table (once): from the page's assets in a browser, from disk under
+ * Node. The shipped compositions are those of hhe_meta.ts; any other is the interpolation of
+ * the four nearest, made here (cubic in X: 1e-3 in p and 4e-3 in e at worst for X above 0.3; 1% in p
+ * and 6% in e on the fronts of very helium-rich gas).
+ */
+export function loadHhe(alias: HheTableName): Promise<EosTable> {
+  const name = canonical(alias);
   let p = loading.get(name);
   if (!p) {
     p = (async () => {
-      const data = await loadTableData(URLS[name](), M.width * M.rows * 4, `hydrogen and helium table (${name})`);
+      const { index, weight } = hheBlend(hheTableX(name));
+      const files = await Promise.all(index.map((i) => loadNode(M.tables[i])));
+      let data = files[0];
+      if (files.length > 1) {
+        data = new Float32Array(files[0].length);
+        for (let k = 0; k < data.length; k++) {
+          let v = 0;
+          for (let f = 0; f < files.length; f++) v += weight[f] * files[f][k];
+          data[k] = v;
+        }
+      }
       const t: EosTable = { data, width: M.width, rows: M.rows, x0: L.r0, dx: L.dr, nx: L.nr, y0: L.t0, dy: L.dt, ny: L.nt, diff: true };
       tables.set(name, t);
       return t;
@@ -76,7 +133,8 @@ export function loadHhe(name: HheTableName): Promise<EosTable> {
   return p;
 }
 
-const loaded = (name: HheTableName): EosTable => {
+const loaded = (alias: HheTableName): EosTable => {
+  const name = canonical(alias);
   const t = tables.get(name);
   if (!t) throw new Error(`the hydrogen and helium table (${name}) is not loaded: await loadHhe() first`);
   return t;

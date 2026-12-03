@@ -189,10 +189,19 @@ export function eosConstants2(kind: EosKind, p: EosParams): number[] {
   return [0, 0, 0, 0];
 }
 
-/** The mass fraction of hydrogen in a composition. */
+/**
+ * The mass fraction of hydrogen (atomic or molecular) in a composition, for hydrogen and
+ * helium's table, which counts all that is not hydrogen as helium: -1 (no table) unless
+ * nine tenths of the mass is hydrogen or helium.
+ */
 function hydrogenFraction(c: Composition): number {
-  const ih = c.species.findIndex((s) => s.name === 'h1');
-  return ih >= 0 ? c.X[ih] : 0;
+  let h = 0;
+  let he = 0;
+  c.species.forEach((s, i) => {
+    if (s.name === 'h1' || s.name === 'h2') h += c.X[i];
+    else if (s.name === 'he3' || s.name === 'he4') he += c.X[i];
+  });
+  return h + he >= 0.9 ? h : -1;
 }
 
 /** The multiplier of hydrogen and helium's radiation term as the run has it: none while arad is 0. */
@@ -200,11 +209,11 @@ const hheRadiation = (p: EosParams): number => (p.arad > 0 ? p.hheRad : 0);
 
 /**
  * Why a run with hydrogen and helium's tabulated equation of state cannot go as configured, or
- * null: a table ships for two compositions.
+ * null: the table is for gas of hydrogen and helium.
  */
 export function hheUnsupported(kind: EosKind, p: EosParams, composition = 'this composition'): string | null {
   if (kind !== 'hhe' || hheTableFor(p.hheX)) return null;
-  return `it has tables for ${HHE_TABLES_SAY} gas, not ${composition} (hydrogen mass fraction ${+p.hheX.toFixed(4)})`;
+  return `it is for ${HHE_TABLES_SAY}, not ${composition}`;
 }
 
 /** Particles per atomic mass unit from hydrogen nuclei and from everything else, times mu. */

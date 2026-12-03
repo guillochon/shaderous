@@ -259,8 +259,7 @@ every face of every cell, in single precision, including where one material is a
 
 - **The shared table module**: the lookup, Hermite basis, inverse-table guess and Newton
   solve moved out of `helmholtz.wgsl` into an include, with each equation of state supplying
-  its layout and its analytic terms. The float64 mirror is split the same way. Shared with
-  [hydrogen-helium-eos.md](hydrogen-helium-eos.md); whichever is built first does it.
+  its layout and its analytic terms. The float64 mirror is split the same way. Done for the hydrogen and helium equation of state (src/eos/table.ts, eos/table.wgsl), which this one reuses.
 - **`EosKind` `'aneos'`** with a material choice (`physics.material`: pyrolite, forsterite,
   Fe85Si15, iron, water, or two of them for level 2). Tables are fetched when chosen, not shipped
   in the first page load.

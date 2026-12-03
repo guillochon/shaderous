@@ -685,19 +685,39 @@ protostar (the `second-collapse` preset). The adiabat of gas that turned opaque 
 $`10^{-13}`$ g/cm³ and 10 K reaches 2060 K at $`10^{-8}`$ g/cm³, the track of
 [Masunaga & Inutsuka (2000)][Masunaga2000].
 
-A table is for one composition; two ship, the code's solar gas (X = 0.7381, its metals
-counted as helium) and hydrogen, chosen by `physics.composition`, and a run with another is
-refused. The radiation term $`aT^4`$ is analytic and optional
-(`physics.eosParams.hheRad`, link key `hherad`): 1 for a star's interior, 0 for a cloud, which
-its radiation leaves. What the model lacks sets where it holds: there are no degenerate
-electrons and no Coulomb terms, and pressure ionization is a stand-in, each bound electron
-costing $`kT\rho/\rho_\text{pi}`$ with $`\rho_\text{pi} = 0.33`$ g/cm³ (hard spheres of a Bohr
-radius). That term is part of the free energy, so pressure and energy stay consistent; it
-leaves gas below 0.01 g/cm³ alone and ionizes it above about 1 g/cm³, as a star's interior is
-(bare Saha equations leave a third of the hydrogen at the Sun's center neutral). So the table
-holds below about 0.1 g/cm³ at any of its temperatures, and above that where the gas is hot
-enough to be ionized. Cool gas denser than about 1 g/cm³ is outside it: there the pressure
-need not rise with temperature or density, and the sound speed has a floor.
+Three terms beyond the ideal mixture put dense gas right, all in the free energy so that pressure
+and energy stay consistent. *Pressure ionization* is an excluded volume, $`kT\rho/\rho_\text{pi}`$ per
+bound electron ($`\rho_\text{pi} = 0.5`$ g/cm³; helium's electrons weigh 0.2 of hydrogen's, its atoms being
+smaller), which takes the gas ionized where it is packed and keeps it from turning molecular again.
+*Degenerate electrons* are Fermi–Dirac, non-relativistic ($`F_{1/2}`$ and $`F_{3/2}`$ from a tabulated
+quadrature), which matters above about 100 g/cm³ at $`10^7`$ K. *Coulomb coupling* is an extended
+Debye–Hückel term (ion size 0.5 of the Wigner–Seitz radius, activity coefficients $`e^{Z^2\lambda}`$ by
+fixed-point iteration), faded as $`1/(1+(\Gamma/\Gamma_0)^4)`$ with $`\Gamma_0 = 1`$ where the plasma is
+strongly coupled and Debye–Hückel does not hold. With the fade at 2 the energy fell with temperature
+in a patch of dense, cooling gas (the ions' binding outrunning the ionization energy), which no solve
+for the temperature can use. $`\rho_\text{pi}`$, the helium weight and the ion size are fitted to the CMS
+tables (Chabrier et al. 2019) and to Model S's OPAL profile of the Sun (`tools/eos/solar_compare.mjs`,
+`cms_compare.mjs`): along the Sun the pressure is within 0.9% rms (2.2% at worst) and $`\Gamma_1`$ within
+0.3% rms (1.1%); against CMS the pressure is within 8% above $`3\times10^5`$ K below 100 g/cm³ and
+within 20% in cooler dense gas. Not in the model: relativistic electrons, the electrons' exchange and
+correlation, excited atoms, metals.
+
+The composition is the run's hydrogen mass fraction $`X`$, the rest helium. Six tables ship ($`X`$ = 0,
+0.1, 0.25, 0.5, 0.75, 1), and the run's free energy is the cubic Lagrange interpolation in $`X`$ of the
+four nearest, blended when the table is bound (`physics.eosParams.hheX`, link key `hhex`; by default
+it follows `physics.composition`). The blend is good to $`10^{-3}`$ in pressure and $`4\times10^{-3}`$ in
+energy for $`X > 0.3`$, and to 1% in pressure at the fronts of very helium-rich gas. Gas with anything
+else in it is refused, and $`X`$ does not vary from cell to cell. The radiation term $`aT^4`$ is analytic
+and optional (`physics.eosParams.hheRad`, link key `hherad`): 1 for a star's interior, 0 for a cloud,
+which its radiation leaves. The table holds below about 10 g/cm³ at any temperature and above that where
+the gas is hotter than $`10^5`$ K; cool gas denser than 10 g/cm³ is outside it, and there the energy need
+not rise with temperature nor the pressure with density, and the sound speed has a floor.
+
+Radiation transport (M1) runs with this equation of state. The temperature comes from
+$`e(T) + aT^4/\rho = C`$ by a safeguarded (bracketed) Newton step, since $`e(T)`$ is not convex across
+ionization and a plain step overshoots into the wrong phase. The validation test `rad-hhe-equilibrium`
+relaxes gas and radiation in a closed box across ionization to the temperature at which their energies
+sum to the total.
 `tools/eos/NOTES.md` has the model's choices and the table's construction.
 
 **Saha hydrogen.** The ionization fraction solves

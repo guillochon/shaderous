@@ -18,6 +18,17 @@ What changed in each release of Shaderous. A release's section here is the body 
   physics that is on); Esc or its close button dismisses it. The seed is in the setup's name, so
   Share keeps the draw. The generator is the random tests' (`src/setup/random.ts`).
 
+### Changed
+
+- **Hydrogen and helium equation of state at stellar densities.** Pressure ionization is now
+  calibrated (an excluded volume per bound electron), and the free energy has degenerate electrons and a
+  faded Debye-Hückel Coulomb term. Along Model S (OPAL) the Sun's pressure is within 0.9% rms and Γ1
+  within 0.3%; against the CMS tables, within 8% above 3e5 K below 100 g/cm³.
+- **Any hydrogen mass fraction** (`physics.eosParams.hheX`): six tables (X = 0 to 1) blended in X replace the
+  solar and hydrogen pair.
+- **Radiation transport works with the hydrogen and helium equation of state** (bracketed temperature
+  solve; validation test `rad-hhe-equilibrium`).
+
 ## 0.5.1 (2026-12-02)
 
 ### Added

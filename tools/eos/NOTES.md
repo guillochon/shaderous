@@ -146,7 +146,7 @@ and accuracy, even counting the inversion. `fit.py`, `fit_inverse.py`, `gen_inve
 
 # Equation of state for hydrogen and helium (H2, dissociation, ionization)
 
-Built 2026-11-18 from `plans/hydrogen-helium-eos.md`: `src/eos/hhe_model.ts` (the free energy),
+Built 2026-11-18, calibrated and extended in X 2026-12-03: `src/eos/hhe_model.ts` (the free energy),
 `make_hhe_table.mjs` (the tables), `src/eos/hhe.ts` and `eos/hhe.wgsl` (the mirror and the
 shader), on the table code the white dwarf module now shares (`src/eos/table.ts`,
 `eos/table.wgsl`). The generator is Node, not Python: it imports the model the unit tests
@@ -170,18 +170,39 @@ theta_rot = 85.32 K (their 170.64 K is twice it), theta_vib = 5984.48 K, D = 7.1
   with the equilibrium ratio at every temperature.
 - **Masses** are nucleon numbers (H 1, He 4), as `units/composition.ts` has them, and what is
   not hydrogen is helium: solar is X = 0.7381, Y = 0.2619.
-- **Pressure ionization**, the plan's step 5, is not built. In its place, as the plan allows
-  for a first version, a term that takes the gas as ionized at high density and is part of the
-  free energy: each bound electron costs k T rho / 0.334 g/cm^3 (the excess chemical potential
-  of hard spheres of a Bohr radius at low packing). It is not calibrated against anything.
-  What it does: the Sun's center is ionized (bare Saha: 69%), gas below 0.01 g/cm^3 is
-  untouched (1e-3 of the pressure at 1e-4 g/cm^3), and the gas does not turn molecular again
-  above 0.1 g/cm^3 when hot, which Tomida et al. note theirs does. What it costs: cool gas
-  denser than about 1 g/cm^3 gets a stiff repulsion, and where it gives way to ionization the
-  pressure falls with rising temperature, and with rising density at fixed temperature
-  (a van der Waals loop). That corner needs degenerate electrons to be right in any case.
-  The shader and the mirror floor the sound speed there (c_s^2 >= 0.01 p / rho).
-- Not in it: electron degeneracy, Coulomb terms, excited atoms, metals, dust.
+- **Pressure ionization** is an excluded volume in the free energy: each bound electron costs
+  k T rho / rhoPi, rhoPi = 0.5 g/cm^3, with weights per species (H2 2, H 1, He 2 x 0.2, He+ 0.2:
+  helium's atoms are much smaller than hydrogen's). It takes dense hot gas as ionized (the
+  Sun's center), leaves gas below 0.01 g/cm^3 alone, and keeps hot dense gas from turning
+  molecular again, which Tomida et al. note theirs does.
+- **Degenerate electrons**: non-relativistic Fermi-Dirac (eta from the density by Newton,
+  F_1/2 and F_3/2 by a tabulated quadrature, `fermi` and `lnF12` in hhe_model.ts, with derivatives).
+- **Coulomb coupling**: extended Debye-Hueckel, ion size COULOMB_A = 0.5 of the Wigner-Seitz
+  radius, activity coefficients exp(Z^2 lambda) by fixed-point iteration, faded by
+  1 / (1 + (Gamma / G0)^4) with G0 = 1, Gamma = e^2 / (a_ws k T), with the derivative terms of
+  the fade so p and e stay consistent (1e-8 against differences of h).
+- **Calibration.** rhoPi, the helium weight and the ion size were fitted to Chabrier et al.
+  (2019, CMS: `tools/eos/data/cms_points.json`, from the mesa-CMS tables) and to Model S
+  (Christensen-Dalsgaard et al. 1996, OPAL, `tools/eos/data/fgong.l5bi.d.15`), with masses in
+  the code's nucleon numbers (Model S's rho is divided by X 1.00794 + Y 1.00065). Results,
+  `node --experimental-strip-types tools/eos/solar_compare.mjs` and `cms_compare.mjs`:
+  along the Sun, pressure 0.9% rms and 2.2% worst, Gamma_1 0.3% rms and 1.1% worst; against CMS,
+  pressure within 8% above 3e5 K below 100 g/cm^3, 20% in cooler dense gas, up to 27% at
+  100 g/cm^3 and 1e6 K (strong coupling, partly degenerate and partly outside Debye-Hueckel).
+  G0 = 2 fit the Sun a little better (0.9% rms, worst 2.0%) but the energy then fell with
+  temperature at about 3 to 30 g/cm^3 and 1e5 to 4e5 K (75 of 2567 sampled nodes), where no
+  solve for the temperature can follow; G0 = 1 has none, 0.5 fits worse (1.4%).
+- **Validity.** Below 10 g/cm^3 at any temperature and, above that, hotter than 1e5 K. Cool gas
+  denser than 10 g/cm^3 is outside the table: the energy (and the pressure with density) can
+  fall there, and the shader and the mirror floor the sound speed (c_s^2 >= 0.01 p / rho).
+- **Composition**: six tables, X = 0, 0.1, 0.25, 0.5, 0.75 and 1 (`--only x050` makes one;
+  the six can be made in parallel, about 5 to 9 minutes each, then `--meta` for the layout
+  files). A run's X is the cubic Lagrange interpolation of the four nearest, blended on the
+  CPU when the table is bound (`hheBlend` in src/eos/hhe.ts); the unit test measures the
+  blend against the model: pressure 1e-3 and energy 4e-3 above X = 0.3, 1% in pressure and
+  6% in energy at the fronts of helium-rich gas.
+- Not in it: relativistic electrons, exchange and correlation, excited atoms, metals, dust,
+  a composition that varies from cell to cell.
 
 ## The table
 
@@ -223,6 +244,4 @@ theta_rot = 85.32 K (their 170.64 K is twice it), theta_vib = 5984.48 K, D = 7.1
 a T^4 is analytic, outside the table, and optional (`hheRad`). It is on by default, as in the
 white dwarf module, which is right for a star and wrong for a cloud: in equilibrium with
 radiation, gas at 1e-18 g/cm^3 and 10 K has a sixth as much energy in radiation as in itself,
-and at 100 K a hundred times more. Thin gas should run with `hheRad` 0. Radiation transport is
-not yet allowed with this equation of state (`RAD_EOS` in `src/radiation/radiation.ts`); the
-module already leaves the term out when it is (arad = 0).
+and at 100 K a hundred times more. Thin gas should run with `hheRad` 0. Radiation transport runs with it (`RAD_EOS` in `src/radiation/radiation.ts`; the temperature solve is a bracketed Newton step because e(T) is not convex across ionization; test `rad-hhe-equilibrium`). With transport on, the module is used with `hheRad` 0 or 1 as the setup says.

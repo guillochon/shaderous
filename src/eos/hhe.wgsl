@@ -9,15 +9,17 @@
 // so the gas softens as it dissociates and ionizes (Gamma_1 falls to 1.1) and the energy that
 // takes is part of e, which is zero at T = 0. The radiation term is analytic and optional.
 //
-// The table is for one composition: the run's (solar or hydrogen), set when it is bound
-// (eos/hhe.ts). A composition that varies from cell to cell (eos/comp_on) is not followed.
+// The table is for one composition, the run's hydrogen mass fraction X (the rest helium): six
+// shipped tables are blended in X when the run is bound (eos/hhe.ts). A composition that varies
+// from cell to cell (eos/comp_on) is not followed.
 // The lookup and the solve for the temperature are eos/table.wgsl, shared with
 // eos/helmholtz.wgsl; inside, everything is in cgs, kelvin and per unit mass.
 //
-// Where it holds: below about 0.1 g/cm^3 at any temperature of the table, and above that where
-// the gas is hot enough to be ionized (a star's interior). There are no degenerate electrons
-// and no Coulomb terms, and pressure ionization is a stand-in (hhe_model.ts): cool gas denser
-// than about 1 g/cm^3 is outside it, and there the pressure need not rise with temperature.
+// Where it holds: pressure ionization (an excluded volume per bound electron), degenerate
+// electrons and a faded Debye-Hueckel Coulomb term are in the free energy, fitted to the CMS
+// hydrogen-helium table and a solar model (hhe_model.ts, tools/eos/NOTES.md): the Sun's
+// profile to 1% in pressure. Cool gas denser than about 0.1 g/cm^3 and non-relativistic limits
+// (above about 1e3 g/cm^3 at 1e7 K) are outside it.
 // Beyond the table's ends in T the gas keeps the composition it has at the end; beyond them in
 // density, the ionization it has there.
 //

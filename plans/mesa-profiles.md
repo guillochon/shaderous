@@ -162,13 +162,13 @@ Which equation of state fits which star:
 
 | Star | Equation of state | Composition carried |
 |---|---|---|
-| Main-sequence star, giant envelope | `hhe` (H, He, partial ionization, H2) | Fixed: the table is one (X, Y). The profile's surface X picks the table (solar, or hydrogen); a star whose X varies (a main-sequence star past its middle age, every giant core) gets passive species for its composition (section 6), but its equation of state does not follow them. The check reports the mass in gas whose X is more than 0.1 from the table's |
+| Main-sequence star, giant envelope | `hhe` (H, He, partial ionization, H2) | Fixed: the table is one (X, Y). The profile's surface X sets the run's X (`hheX`); a star whose X varies (a main-sequence star past its middle age, every giant core) gets passive species for its composition (section 6), but its equation of state does not follow them. The check reports the mass in gas whose X is more than 0.1 from the table's |
 | Same, simpler | `ideal` with the mixture's per-cell mu, or `gas_radiation` | Varying: nuclide species set mu cell by cell (species/mixture.ts) |
 | Stellar interior, massive star, white dwarf | `helmholtz` | Varying: Abar and Zbar from the species |
 
-The `hhe` limit is the largest one. Its plan (plans/hydrogen-helium-eos.md, section 6) has
-tables per composition; interpolating between two tables in X is the step that would lift it,
-and is left to that plan.
+The `hhe` limit is the largest one. A run's hydrogen mass fraction is now free (`physics.eosParams.hheX`,
+tables blended in X), so a profile's surface X can be matched; what is still not followed is a
+composition that varies from cell to cell, so a star whose X varies has one X for its equation of state.
 
 ## 6. Composition and species
 

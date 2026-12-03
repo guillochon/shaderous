@@ -1169,7 +1169,7 @@
       }
      ],
      "title": "Composition",
-     "description": "What the gas is made of, which sets the kelvin scale and the physical constants of the equation of state: solar (fully ionized), solarNeutral, solarMolecular (hydrogen as H2: a molecular cloud), hydrogen or carbonOxygen. The hydrogen and helium equation of state has tables for the solar ones and for hydrogen"
+     "description": "What the gas is made of, which sets the kelvin scale and the physical constants of the equation of state: solar (fully ionized), solarNeutral, solarMolecular (hydrogen as H2: a molecular cloud), hydrogen or carbonOxygen. The hydrogen and helium equation of state takes the solar ones and hydrogen (and any other mixture of hydrogen and helium through its own hydrogen mass fraction)"
     },
     "species": {
      "anyOf": [
