@@ -133,8 +133,8 @@ function specEos(spec: SetupSpec, units: UnitSystem | undefined): Eos {
 
 /** A star that is built from the equation of state: a white dwarf, a planet. */
 const hasWhiteDwarf = (spec: SetupSpec) => (spec.parts ?? []).some((p) => p.kind === 'star' && (p.type === 'white-dwarf' || p.type === 'planet'));
-/** A star that is settled before the run (problems/settle.ts): any but a planet, which starts on its own structure. */
-const settles = (p: { kind: string; type?: string }) => p.kind === 'star' && p.type !== 'planet';
+/** A star that is settled before the run (problems/settle.ts): any star, a planet included. */
+const settles = (p: { kind: string }) => p.kind === 'star';
 
 /** Mass fractions in the run's species order from fractions by name. */
 function fractionsOf(species: readonly string[] | undefined) {
@@ -361,7 +361,7 @@ function settlingOfSetup(spec: SetupSpec, eos: Eos): Settling {
     return l1 === undefined ? own : Math.min(own ?? Infinity, l1);
   };
   return {
-    stars: bodies.stars.filter((s) => !s.planet && s.part.type !== 'planet').map((s) => {
+    stars: bodies.stars.map((s) => {
       const reach = reachOf(s);
       return {
         barotrope: s.barotrope, center: s.center, vel: s.vel, R: s.R, ...(reach !== undefined ? { reach } : {}), scalar: s.scalar,

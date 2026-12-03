@@ -232,6 +232,27 @@ fn eos_eint_from_T(rho: f32, T: f32) -> f32 {
   let y = clamp((log(max(T * P.eos.z, 1e-30)) / AN_LN10 - AN_Y0) / AN_D, 0.0, f32(AN_NT - 1));
   return an_eint(an_state(an_x(rc), y, rc), rho);
 }
+// What the view shows besides the state (eos/aneos_diag.ts): at a place of the table, the
+// specific entropy (erg/g/K) and the vapor fraction, read between the four nodes about it.
+fn an_diag(a: AnX, y: f32) -> vec2<f32> {
+  let j = min(i32(floor(y)), AN_NT - 2);
+  let t = y - f32(j);
+  let c = 2 * AN_NT + 1 + j;
+  let r0 = mix(an_tex(c, a.i), an_tex(c + 1, a.i), t);
+  let r1 = mix(an_tex(c, a.i + 1), an_tex(c + 1, a.i + 1), t);
+  return mix(r0, r1, a.u).xy;
+}
+fn an_diag_e(rho: f32, eint: f32) -> vec2<f32> {
+  an_view();
+  let a = an_x(rho * P.eos.x);
+  let eth = eint / rho * P.eos.y - an_cold(a).x;
+  var y = 0.0;
+  if (eth > 0.0) { y = an_solve(AN_NT, a, log(eth)); }
+  return an_diag(a, y);
+}
+// Specific entropy in J/(kg K), and the mass fraction in vapor (view field values).
+fn eos_entropy_si(rho: f32, eint: f32) -> f32 { return an_diag_e(rho, eint).x * 1.0e-4; }
+fn eos_vapor_fraction(rho: f32, eint: f32) -> f32 { return an_diag_e(rho, eint).y; }
 // The least energy a state may have: that of the table's lowest isotherm. A state below it is
 // read as that isotherm's, whose pressure then gives a face more energy than the cell holds:
 // the cell would hand on energy it does not have, step after step (a planet's surface, where gas

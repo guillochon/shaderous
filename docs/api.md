@@ -565,7 +565,9 @@ it settles some hours after the last large clump has fallen back.
 
 The least, greatest and volume-weighted mean value of each variable over the whole box:
 `rho`, `press`, `vel1`, `vel2`, `vel3`, `r0` (the passive scalar), and each species' mass
-fraction. The whole state is read back from the GPU, which takes a moment on a large grid.
+fraction. In an ANEOS run also `entropy` (specific entropy, J/(kg K)) and `vapor` (the mass
+fraction in vapor), worked out cell by cell from the density and pressure. The whole state is
+read back from the GPU, which takes a moment on a large grid.
 
 In a special-relativistic run (`sr: special`) these, `slice` and `probe` give the primitives of the
 gas in its own frame: `rho` is the proper density (not the conserved D = W rho), `press` the
@@ -608,7 +610,9 @@ A variable can be any of those listed for `stats`, or:
   composition where the species set it), the density and the pressure. The view computes it
   from the energy instead; the two agree to within the single-precision rounding of the
   pressure;
-- `tempK`, the same in kelvin, for a setup with physical units (an error otherwise).
+- `tempK`, the same in kelvin, for a setup with physical units (an error otherwise);
+- `entropy` and `vapor`, in an ANEOS run (an error otherwise): the specific entropy in J/(kg K)
+  and the mass fraction in vapor, as the view's fields of those names.
 
 On an adaptive mesh each sample is taken from the finest block covering it. In 2D the axis is
 always 2.
@@ -616,7 +620,8 @@ always 2.
 ### `probe(points) → { t, points }`
 
 The state at a list of points `[x, y, z]`. Each point returns `rho`, `press`, `vel` (a 3-vector),
-`r0`, `temp` (and `tempK` with physical units, as for `slice`), `level`, and `X`, the species'
+`r0`, `temp` (and `tempK` with physical units, as for `slice`; `entropy` and `vapor` in an ANEOS
+run), `level`, and `X`, the species'
 mass fractions by name, when the run has species.
 
 ### `profile({ from?, to?, field?, n?, projection?, line?, show?, encoding? }) → object`

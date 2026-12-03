@@ -8,7 +8,8 @@
 // and cross derivatives for bicubic Hermite interpolation:
 //   psi = asinh(p / P_S)       the pressure: linear below P_S = 1e9 dyn/cm^2, logarithmic above
 //   lam = ln(e - E_c(rho))     the energy per gram above the cold curve E_c, the lowest isotherm
-// and E_c with its slope. The hydro holds the energy (or the pressure), so the temperature is
+// and E_c with its slope, then a block of NT texels (s, vapor fraction) that the view reads and
+// the hydro does not (aneos_diag.ts). The hydro holds the energy (or the pressure), so the temperature is
 // found first: lam (or psi) rises along y, so the node rows on either side are found by
 // bisection and the place between them by Newton's method on the cubic there. Then the other
 // quantity and the sound speed are read at that place.
@@ -26,6 +27,7 @@
 // energy are tabulated themselves, side by side along a row with the cold curve after them, and
 // a pair's levels are blended before they are read.
 import { ANEOS_META as M } from './aneos_meta';
+import { ANEOS_DIAG, ANEOS_FILE_WIDTH, ANEOS_WIDTH, withDiagnostics } from './aneos_diag';
 import { bindTable, hermite as hb, hermite1 as hb1, loadTableData, type EosTable } from './table';
 
 /** The materials there are tables of (src/eos/aneos/<name>.bin), in the order of their ids. */
@@ -49,8 +51,8 @@ const URLS: Record<AneosMaterial, URL> = {
 };
 
 const { x0: X0, y0: Y0, d: D, nr: NR, nt: NT, ps: PS } = M;
-/** Texels per row: psi's NT, lam's NT, and the cold curve. */
-const W = 2 * NT + 1;
+/** Texels per row: psi's NT, lam's NT, the cold curve, and the diagnostic block (eos/aneos_diag.ts). */
+const W = ANEOS_WIDTH;
 const LN10 = Math.LN10;
 /** Per ln rho or ln T, from per grid step. */
 const SC = 1 / (D * LN10);
@@ -95,7 +97,8 @@ async function loadMaterial(name: AneosMaterial): Promise<Float32Array> {
   if (have) return have;
   let p = loadingMaterial.get(name);
   if (!p) {
-    p = loadTableData(URLS[name], NR * W * 4, `ANEOS table of ${name}`).then((t) => {
+    p = loadTableData(URLS[name], NR * ANEOS_FILE_WIDTH * 4, `ANEOS table of ${name}`).then((file) => {
+      const t = withDiagnostics(file);
       materials.set(name, t);
       return t;
     });
@@ -342,6 +345,27 @@ export function aneosFromT(t: AneosTable, rho: number, T: number, xb = 0): Aneos
   return stateAt(v, atX(rho), y, rho);
 }
 
+/**
+ * What a view shows besides the state: the specific entropy, erg/g/K (ANEOS's zero), and the
+ * fraction of the mass in vapor, 0 to 1 (eos/aneos_diag.ts says how both are found), at density
+ * rho (g/cm^3) and energy e (erg/g, with the table's offset). The shader's an_diag.
+ */
+export function aneosDiag(t: AneosTable, rho: number, e: number, xb = 0): { s: number; vapor: number } {
+  const v = view(t, xb);
+  const a = atX(rho);
+  const eth = e - cold(v, a)[0];
+  const y = eth > 0 ? solveY(v, NT, a, Math.log(eth)) : 0;
+  const j = Math.min(Math.floor(y), NT - 2);
+  const tt = y - j;
+  const out = [0, 0];
+  for (let c = 0; c < 2; c++) {
+    const r0 = (1 - tt) * tex(v, ANEOS_DIAG + j, a.i, c) + tt * tex(v, ANEOS_DIAG + j + 1, a.i, c);
+    const r1 = (1 - tt) * tex(v, ANEOS_DIAG + j, a.i + 1, c) + tt * tex(v, ANEOS_DIAG + j + 1, a.i + 1, c);
+    out[c] = (1 - a.u) * r0 + a.u * r1;
+  }
+  return { s: out[0], vapor: out[1] };
+}
+
 // ---- Two materials ----
 
 /** Slopes m of the values f along a line (per grid step), limited as tools/eos/aneos_table.py limits them. */
@@ -397,6 +421,16 @@ export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
   const ec = new Float64Array(NR);
   const sx = new Float64Array(NR * NT);
   const sy = new Float64Array(NR * NT);
+  // The diagnostic block (entropy, vapor fraction) of the mixture: the two's by mass, each read
+  // between its rows at its own density.
+  const dS = new Float64Array(NR * NT);
+  const dV = new Float64Array(NR * NT);
+  const lin = (d: Float32Array, j: number, x: number, c: number): number => {
+    const xc = Math.min(Math.max(x, 0), NR - 1.0001);
+    const i = Math.floor(xc);
+    const u = xc - i;
+    return (1 - u) * d[(i * W + ANEOS_DIAG + j) * 4 + c] + u * d[((i + 1) * W + ANEOS_DIAG + j) * 4 + c];
+  };
   const top = NR - 1;
   for (let l = 1; l < ANEOS_INTERVALS; l++) {
     const X = l / ANEOS_INTERVALS;
@@ -421,6 +455,8 @@ export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
         const p = Math.min(pOf(ta, j, xa), pOf(tb, j, xb));
         if (j === 0) ec[i] = (1 - X) * ecOf(ta, xa) + X * ecOf(tb, xb);
         const e = (1 - X) * eOf(ta, j, xa) + X * eOf(tb, j, xb);
+        dS[i * NT + j] = (1 - X) * lin(ta, j, xa, 0) + X * lin(tb, j, xb, 0);
+        dV[i * NT + j] = (1 - X) * lin(ta, j, xa, 1) + X * lin(tb, j, xb, 1);
         psi[i * NT + j] = Math.asinh(p / PS);
         lam[i * NT + j] = Math.log(Math.max(e - ec[i], 1e-30));
       }
@@ -446,6 +482,12 @@ export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
           out[q + 3] = 0;
         }
     }
+    for (let i = 0; i < NR; i++)
+      for (let j = 0; j < NT; j++) {
+        const q = base + (i * W + ANEOS_DIAG + j) * 4;
+        out[q] = dS[i * NT + j];
+        out[q + 1] = dV[i * NT + j];
+      }
     for (let i = 0; i < NR; i++) {
       const q = base + (i * W + 2 * NT) * 4;
       out[q] = ec[i];

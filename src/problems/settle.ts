@@ -89,6 +89,22 @@ export interface StarSpec {
 export interface Barotrope {
   pressure(rho: number): number;
   rhoOfH(h: number): number;
+  /**
+   * A body of layers (a planet, problems/planet.ts): the gas of a cell depends on which layer it
+   * is in, a label the initial conditions gave it (the species it carries), and settling
+   * leaves unchanged, since the gas is not moved from layer to layer. All the layers lie along
+   * one pressure p(h) of the enthalpy h = integral of dp / rho through them in order, and a cell of
+   * layer `label` has the density that layer has at that pressure. `rhoOfH` then is the density of
+   * the outermost layer, for a cell without a label.
+   */
+  layered?: {
+    /** the layer of a cell, from its position relative to the body's center (as the initial conditions put it) */
+    labelAt(dx: number, dy: number, dz: number): number;
+    /** its density at enthalpy h (0 for h <= 0) */
+    rhoOfH(h: number, label: number): number;
+    /** the internal energy density of a cell of this layer at this density, on the layer's pressure there */
+    eint(rho: number, label: number): number;
+  };
   /** The same gas for the GPU's settling (amr/settle.wgsl), which knows these two kinds. */
   gpu?: { kind: 'polytrope'; n: number; K: number } | { kind: 'degenerate'; degRho: number; degP: number; /** the cold Coulomb term (problems/white_dwarf.ts), if any */ c1?: number; rho0?: number };
 }
@@ -414,14 +430,14 @@ export function settlingOf(star: StarSpec, G: number): Settling {
  * from round to round, so a dozen sums over the star's cells find it. Returns the density per
  * listed cell, and C.
  */
-function balancedDensity(rhoOfH: (h: number) => number, phi: Float64Array, cells: Int32Array, vol: Float64Array, mass: number, rhoCut: number, guess?: number): { rho: Float32Array; C: number } {
+function balancedDensity(rhoOfH: (h: number, k: number) => number, phi: Float64Array, cells: Int32Array, vol: Float64Array, mass: number, rhoCut: number, guess?: number): { rho: Float32Array; C: number } {
   let phiMin = Infinity;
   for (let k = 0; k < phi.length; k++) if (phi[k] < phiMin) phiMin = phi[k];
   const massAt = (C: number, within: Int32Array) => {
     let m = 0;
     for (let i = 0; i < within.length; i++) {
       const k = within[i];
-      const r = rhoOfH(C - phi[k]);
+      const r = rhoOfH(C - phi[k], k);
       if (r > rhoCut) m += r * vol[cells[k]];
     }
     return m;
@@ -478,7 +494,7 @@ function balancedDensity(rhoOfH: (h: number) => number, phi: Float64Array, cells
   }
   const out = new Float32Array(phi.length);
   for (const k of inside) {
-    const r = rhoOfH(C - phi[k]);
+    const r = rhoOfH(C - phi[k], k);
     if (r > rhoCut) out[k] = r;
   }
   return { rho: out, C };
@@ -559,6 +575,27 @@ export class Settler {
     this.cells = mine.map((m) => Int32Array.from(m));
   }
 
+  /** per star with layers (Barotrope.layered): the layer of each of its cells, as the initial conditions put them */
+  private layers: (Uint8Array | undefined)[] = [];
+  /** The layer of each cell of star i that may be part of it (Barotrope.layered). */
+  private labelsOf(i: number): Uint8Array {
+    let l = this.layers[i];
+    if (!l) {
+      const star = this.set.stars[i];
+      const lay = star.barotrope.layered!;
+      const idx = this.cells[i];
+      l = new Uint8Array(idx.length);
+      for (let k = 0; k < idx.length; k++) {
+        const [x, y, z] = this.grid.pos(idx[k]);
+        l[k] = lay.labelAt(x - star.center[0], y - star.center[1], z - (star.center[2] ?? 0));
+      }
+      this.layers[i] = l;
+    }
+    return l;
+  }
+  /** per star with layers: its cells' layers by cell */
+  private labelOf: (Map<number, number> | undefined)[] = [];
+
   /** Each star's center of mass as its density stands (its placement if it has none above the cut). */
   private centers(): number[][] {
     const u1 = this.grid.u1;
@@ -622,7 +659,9 @@ export class Settler {
         }
         ph[k] = p;
       }
-      const { rho, C } = balancedDensity(s.barotrope.rhoOfH, ph, idx, this.vol, this.mass[i], rhoCut, this.C[i]);
+      const lay = s.barotrope.layered;
+      const labels = lay ? this.labelsOf(i) : null;
+      const { rho, C } = balancedDensity(lay ? (h, k) => lay.rhoOfH(h, labels![k]) : s.barotrope.rhoOfH, ph, idx, this.vol, this.mass[i], rhoCut, this.C[i]);
       this.C[i] = C;
       for (let k = 0; k < idx.length; k++) {
         const o = idx[k] * 4;
@@ -639,6 +678,19 @@ export class Settler {
     return change;
   }
 
+  /** The layer of cell q, which belongs to star i with layers. */
+  private labelOfCell(i: number, q: number): number {
+    let m = this.labelOf[i];
+    if (!m) {
+      const labels = this.labelsOf(i);
+      const idx = this.cells[i];
+      m = new Map<number, number>();
+      for (let k = 0; k < idx.length; k++) m.set(idx[k], labels[k]);
+      this.labelOf[i] = m;
+    }
+    return m.get(q) ?? 0;
+  }
+
   /** Write every cell's whole state from its settled density. */
   finish(eintFromP: (rho: number, p: number) => number) {
     const { u1, u2 } = this.grid;
@@ -653,7 +705,8 @@ export class Settler {
       this.rewrote[q] = 1;
       if (r > rhoCut) {
         const s = this.set.stars[i];
-        const eint = eintFromP(r, s.barotrope.pressure(r));
+        const lay = s.barotrope.layered;
+        const eint = lay ? lay.eint(r, this.labelOfCell(i, q)) : eintFromP(r, s.barotrope.pressure(r));
         let [vx, vy, vz] = s.vel;
         if (s.spin) {
           const [x, y] = this.grid.pos(q);

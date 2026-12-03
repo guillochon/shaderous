@@ -93,7 +93,7 @@ export const API_METHODS: ApiMethod[] = [
     args: [{
       name: 'options', optional: true, type: 'object',
       properties: {
-        variable: { type: 'string', description: `One of ${[...VARIABLES, ...DERIVED_VARIABLES].join(', ')}, or the name of a species. temp is the temperature in code units, tempK in kelvin (a setup with physical units). Default rho` },
+        variable: { type: 'string', description: `One of ${[...VARIABLES, ...DERIVED_VARIABLES].join(', ')}, or the name of a species. temp is the temperature in code units, tempK in kelvin (a setup with physical units); entropy (J/(kg K)) and vapor (mass fraction in vapor) for an ANEOS run. Default rho` },
         axis: { type: 'integer', minimum: 0, maximum: 2, description: 'Default 2 (z); always 2 in 2D' },
         pos: { type: 'number', minimum: 0, maximum: 1, description: 'Default 0.5' },
         res: { type: 'integer', minimum: 2, maximum: 2048, description: 'Default: the size of the grid, at most 256 (the MCP tool: 32)' },
@@ -104,7 +104,7 @@ export const API_METHODS: ApiMethod[] = [
   },
   {
     name: 'probe',
-    summary: 'The gas at points given as fractions of the box ([x, y, z], z ignored in 2D): density, pressure, velocity, passive scalar, temperature (temp in code units; tempK in kelvin, with physical units), refinement level and species mass fractions. With `reactions`, in a run that burns with the network (aprox13), also the rate of each of its 16 reactions at each point: the reference’s rates at the point’s density, temperature and composition (the network’s inputs, not its step), each `{ label, fwd, rev, net, energy }`, rates in mol/g/s (net = fwd - rev) and energy the net reaction’s release in erg/g/s, with `burning` (false where the burn pass skips the cell, `burnNote` saying why).',
+    summary: 'The gas at points given as fractions of the box ([x, y, z], z ignored in 2D): density, pressure, velocity, passive scalar, temperature (temp in code units; tempK in kelvin, with physical units), for an ANEOS run the specific entropy (`entropy`, J/(kg K)) and vapor mass fraction (`vapor`), refinement level and species mass fractions. With `reactions`, in a run that burns with the network (aprox13), also the rate of each of its 16 reactions at each point: the reference’s rates at the point’s density, temperature and composition (the network’s inputs, not its step), each `{ label, fwd, rev, net, energy }`, rates in mol/g/s (net = fwd - rev) and energy the net reaction’s release in erg/g/s, with `burning` (false where the burn pass skips the cell, `burnNote` saying why).',
     args: [
       { name: 'points', type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }, minItems: 1 },
       { name: 'options', optional: true, type: 'object', properties: { reactions: { type: 'boolean', description: 'Also the network’s reaction rates at each point (a run that burns with the network)' } } },

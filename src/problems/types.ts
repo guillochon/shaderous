@@ -97,6 +97,7 @@ export const FIELDS = [
   'Nuclear heating',
   'Radiation energy', 'Radiation temperature', 'Radiation flux', 'Reduced flux', 'Cell optical depth', 'Speed of light factor r',
   'Lorentz factor',
+  'Specific entropy', 'Vapor fraction',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -112,12 +113,14 @@ export const NUCLEAR_HEATING_FIELD = 30;
 export const RADIATION_FIELDS: readonly number[] = [31, 32, 33, 34, 35, 36];
 /** Special relativity (SimConfig.relativity): the Lorentz factor. Shown only for a relativistic run. */
 export const LORENTZ_FIELD = 37;
+/** ANEOS materials (eos/aneos_diag.ts): the specific entropy in J/(kg K) and the mass fraction in vapor. Shown only for an ANEOS run. */
+export const ANEOS_FIELDS: readonly number[] = [38, 39];
 /**
  * The field menu: FIELDS by index, in groups (the indices themselves are the shaders' order).
  * A run with species also gets a Composition group, one mass fraction per species.
  */
 export const FIELD_MENU: { group: string; fields: number[] }[] = [
-  { group: 'Gas', fields: [0, 3, 1, 9, 10, 30, 2] },
+  { group: 'Gas', fields: [0, 3, 1, 9, 38, 39, 10, 30, 2] },
   { group: 'Flow', fields: [4, 5, 6, 7, 8, 37, 16] },
   { group: 'Derivatives', fields: [11, 12, 13, 20] },
   { group: 'Gravity', fields: [15, 17] },
@@ -165,11 +168,13 @@ export const FIELD_TIPS = [
   'Optical depth of one cell, κ_R ρ dx: above 1 the radiation diffuses through the cell, below it streams',
   'The factor r on the speed of light in each cell: 1 where the true speed is used (opaque gas), chat / c where it is reduced',
   'The Lorentz factor W = 1 / sqrt(1 - v²) of a relativistic run (c = 1)',
+  'Specific entropy of an ANEOS material in J/(kg K), from its table (ANEOS’s zero): it rises where the material is shocked, and is what impact papers plot to say how hot an impact left it',
+  'The share of the mass in vapor, 0 to 1: the lever rule inside the vapor dome, 1 in gas and in the supercritical fluid below the critical density, 0 in liquid and solid. The dome’s edges are the table’s nodes',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
 export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24]);
 /** Fields always shown on a linear scale: the signed ones, refinement levels, the potential and the shock flag. */
-export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36]);
+export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39]);
 
 export interface ProblemParam {
   id: string;

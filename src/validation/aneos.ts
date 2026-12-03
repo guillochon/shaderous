@@ -17,7 +17,7 @@ export const ANEOS_TESTS: TestDef[] = [
     id: 'aneos-eos',
     name: 'ANEOS materials on the GPU',
     criterion:
-      'Rock, iron alloy, water and forsterite, and rock mixed with iron at mass fractions 0.1 to 0.9: over densities 1e-4 to 30 g/cm^3 and temperatures 200 K to 1e5 K, the energy from the pressure and the pressure back from that energy agree with the float64 mirror, the round trip to 1e-3 at the 99th percentile and the energy and the sound speed to 1e-2 (single precision holds ln e and asinh p to about 2e-6, and the slopes of the table to about 1e-3)',
+      'Rock, iron alloy, water and forsterite, and rock mixed with iron at mass fractions 0.1 to 0.9: over densities 1e-4 to 30 g/cm^3 and temperatures 200 K to 1e5 K, the energy from the pressure and the pressure back from that energy agree with the float64 mirror, the round trip to 1e-3 at the 99th percentile and the energy and the sound speed to 1e-2, and the specific entropy of the view to 1e-2 (of itself plus 1 kJ/(kg K)) and its vapor fraction to 0.05 (single precision holds ln e and asinh p to about 2e-6, and the slopes of the table to about 1e-3)',
     async run(gpu) {
       const d = gpu.device;
       const metrics: Record<string, number> = {};
@@ -27,6 +27,7 @@ export const ANEOS_TESTS: TestDef[] = [
         ...ANEOS_MATERIALS.map((m, i) => ({ label: m, aneosA: i, aneosB: -1, xs: [0] })),
         { label: 'pyrolite_fe85si15', aneosA: 0, aneosB: 1, xs: [0, 0.1, 0.25, 0.4, 0.75, 0.9, 1] },
       ];
+      const rel = (a: number, b: number) => Math.abs(a - b) / Math.abs(b);
       const q = (a: number[], f: number) => a.slice().sort((x, y) => x - y)[Math.floor(f * (a.length - 1))];
       for (const c of cases) {
         const ep = { ...base, aneosA: c.aneosA, aneosB: c.aneosB };
@@ -71,11 +72,35 @@ export const ANEOS_TESTS: TestDef[] = [
         await readBuf.mapAsync(GPUMapMode.READ);
         const out = new Float32Array(readBuf.getMappedRange().slice(0));
         readBuf.unmap();
+        // The view's entropy and vapor fraction at those states' energies.
+        const diagIn = new Float32Array(rows.length * 4);
+        rows.forEach(([rho, , xb], i) => diagIn.set([rho, out[i * 4], xb, 0], i * 4));
+        d.queue.writeBuffer(inBuf, 0, diagIn);
+        const dpipe = await computePipeline(d, assemble('eos/eos_diag_test.wgsl', slots), `eos diag test aneos ${c.label}`);
+        const enc2 = d.createCommandEncoder();
+        const cp2 = enc2.beginComputePass();
+        cp2.setPipeline(dpipe);
+        cp2.setBindGroup(0, bindGroup(d, dpipe, { 0: params, 1: inBuf, 2: outBuf }));
+        cp2.dispatchWorkgroups(Math.ceil(rows.length / 64));
+        cp2.end();
+        enc2.copyBufferToBuffer(outBuf, 0, readBuf, 0, diagIn.byteLength);
+        d.queue.submit([enc2.finish()]);
+        await readBuf.mapAsync(GPUMapMode.READ);
+        const dout = new Float32Array(readBuf.getMappedRange().slice(0));
+        readBuf.unmap();
         for (const b of [inBuf, outBuf, readBuf, params]) b.destroy();
+        const dS: number[] = [];
+        const dV: number[] = [];
+        rows.forEach(([rho, , xb], i) => {
+          const eos = makeEos('aneos', ep, pair ? [1, xb, 0, 1] : undefined);
+          const m = eos.diagnostics!(rho, out[i * 4]);
+          // Against the entropy plus a scale, 1 kJ/(kg K): its zero is arbitrary and it crosses it near the cold end.
+          dS.push(Math.abs(dout[i * 4] - m.entropy) / (Math.abs(m.entropy) + 1e3));
+          dV.push(Math.abs(dout[i * 4 + 1] - m.vapor));
+        });
         const round: number[] = [];
         const de: number[] = [];
         const dc: number[] = [];
-        const rel = (a: number, b: number) => Math.abs(a - b) / Math.abs(b);
         rows.forEach(([rho, p, xb], i) => {
           const eos = makeEos('aneos', ep, pair ? [1, xb, 0, 1] : undefined);
           const [eint, pBack, cs] = out.subarray(i * 4, i * 4 + 3);
@@ -88,7 +113,9 @@ export const ANEOS_TESTS: TestDef[] = [
         metrics[`${c.label}_eint_p99`] = q(de, 0.99);
         metrics[`${c.label}_cs_p99`] = q(dc, 0.99);
         metrics[`${c.label}_roundtrip_max`] = Math.max(...round);
-        pass &&= Number.isFinite(Math.max(...round, ...de, ...dc)) && q(round, 0.99) < 1e-3 && q(de, 0.99) < 1e-2 && q(dc, 0.99) < 1e-2;
+        metrics[`${c.label}_entropy_p99`] = q(dS, 0.99);
+        metrics[`${c.label}_vapor_p99`] = q(dV, 0.99);
+        pass &&= Number.isFinite(Math.max(...round, ...de, ...dc, ...dS, ...dV)) && q(round, 0.99) < 1e-3 && q(de, 0.99) < 1e-2 && q(dc, 0.99) < 1e-2 && q(dS, 0.99) < 1e-2 && q(dV, 0.99) < 5e-2;
       }
       return { pass, metrics };
     },
@@ -99,7 +126,7 @@ export const ANEOS_TESTS: TestDef[] = [
     criterion:
       'An Earth-mass planet with a 30% Fe85Si15 core under pyrolite, started on its integrated structure (not settled) at 16 cells to the radius, keeps its central density within 8% over four dynamical times (t <= 4), with its mass on the grid within 1% of an Earth mass and conserved to 1e-4, and total energy conserved to 1e-3',
     async run(gpu) {
-      const sim = await Sim.create(gpu, configFor(problemById('planet'), 64, { tEnd: 0 }));
+      const sim = await Sim.create(gpu, configFor({ ...problemById('planet'), settle: undefined, startDamping: { rate: 0, time: 0 } }, 64, { tEnd: 0 }));
       try {
         const d0 = await sim.diagnostics();
         const rho0 = d0.ranges[0][1];
@@ -121,6 +148,56 @@ export const ANEOS_TESTS: TestDef[] = [
       } finally {
         sim.destroy();
       }
+    },
+  },
+  {
+    id: 'planet-settled',
+    name: 'A settled planet against one on its integrated structure (ANEOS)',
+    criterion:
+      'The planet preset at 16 cells to the radius, with no impactor, over four dynamical times (t <= 4), as it is shipped (settled in the grid’s own potential before the run, its layers along one pressure: problems/settle.ts; and with the start-up damping that takes out what the surface layer does as it settles on the grid) against the same planet on its integrated structure alone: its central density moves by under 40% as much, with its mass within 1% of an Earth mass',
+    async run(gpu) {
+      const base = problemById('planet');
+      const none = { rate: 0, time: 0 };
+      const one = async (tag: string, problem: typeof base) => {
+        const sim = await Sim.create(gpu, configFor(problem, 64, { tEnd: 0 }));
+        try {
+          await sim.settled;
+          const rounds = sim.settleLog.length;
+          // The radius of a sphere of the planet's gas denser than 1 g/cm^3 (0.0433 code), from its volume.
+          const radius = async () => {
+            const { u1 } = await sim.readState();
+            let v = 0;
+            for (let o = 0; o < u1.length; o += 4) if (u1[o] > 0.0433) v += sim.dx ** 3;
+            return Math.cbrt((3 * v) / (4 * Math.PI));
+          };
+          const d0 = await sim.diagnostics();
+          const rho0 = d0.ranges[0][1];
+          const r0 = await radius();
+          let worst = 0;
+          let worstR = 0;
+          let last = d0;
+          for (let t = 0.5; t <= 4.01; t += 0.5) {
+            sim.cfg.tEnd = t;
+            sim.writeParams();
+            await sim.runToEnd();
+            last = await sim.diagnostics();
+            worst = Math.max(worst, Math.abs(last.ranges[0][1] - rho0) / rho0);
+            worstR = Math.max(worstR, Math.abs((await radius()) - r0) / r0);
+          }
+          return { [`${tag}_settle_rounds`]: rounds, [`${tag}_central_density_gcc`]: rho0 * 23.09, [`${tag}_central_density_change`]: worst, [`${tag}_radius_change`]: worstR, [`${tag}_kinetic_over_total`]: last.eKin / Math.abs(last.eTot), [`${tag}_mass`]: d0.mass };
+        } finally {
+          sim.destroy();
+        }
+      };
+      const raw = await one('integrated', { ...base, settle: undefined, startDamping: none });
+      const settled = await one('settled', { ...base, startDamping: none });
+      const shipped = await one('shipped', base);
+      const metrics = { ...raw, ...settled, ...shipped };
+      const pass =
+        metrics.shipped_settle_rounds > 0 && metrics.integrated_settle_rounds === 0 &&
+        metrics.shipped_central_density_change < 0.4 * metrics.integrated_central_density_change &&
+        Math.abs(metrics.shipped_mass - 1) < 0.01;
+      return { pass, metrics };
     },
   },
   {

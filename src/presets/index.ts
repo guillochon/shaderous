@@ -32,7 +32,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Radiation
   'radiating-sphere', 'sedov-rad-transport', 'radiation-shadow', 'radiative-shock', 'radiative-shock-supercritical', 'radiation-star',
   // Stars and planets: single bodies in their own gravity
-  'polytrope', 'polytrope-dipole', 'polytrope-random', 'polytrope-rotating', 'white-dwarf', 'sub-chandra', 'planet',
+  'polytrope', 'polytrope-dipole', 'polytrope-random', 'polytrope-rotating', 'white-dwarf', 'sub-chandra', 'planet', 'icy-world',
   // Gravitational collapse
   'jeans', 'evrard', 'sphere', 'isothermal-collapse', 'second-collapse', 'zeldovich-pancake', 'plummer', 'plummer-collapse',
   // Binaries and encounters: two bodies, at least one of them gas

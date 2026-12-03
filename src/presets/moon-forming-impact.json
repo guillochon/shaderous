@@ -9,6 +9,7 @@
   "variant": "Earth and Theia",
   "family": "giant-impact",
   "familyName": "Giant impact",
+  "physics": { "startDamping": { "rate": 0, "time": 0 } },
   "view": { "field": 0, "log": true, "mode": "projection", "axis": 2 },
   "domain": { "box": 16 },
   "parts": [

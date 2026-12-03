@@ -12,9 +12,10 @@ export type Variable = (typeof VARIABLES)[number];
 /**
  * What slice() and probe() read besides the stored variables and the species: the refinement
  * level, and the temperature from the run's equation of state, in code units (temp) and in
- * kelvin (tempK, for a setup with physical units).
+ * kelvin (tempK, for a setup with physical units); for an ANEOS material also the specific
+ * entropy in J/(kg K) (entropy) and the mass fraction in vapor (vapor), as the view's fields.
  */
-export const DERIVED_VARIABLES = ['level', 'temp', 'tempK'] as const;
+export const DERIVED_VARIABLES = ['level', 'temp', 'tempK', 'entropy', 'vapor'] as const;
 
 /** Light particles as a file keeps them (particles/particles.ts): the live ones, positions relative to the box center. */
 export interface SnapshotParticles {

@@ -32,6 +32,8 @@ const N_MAGNETIC = 8u;
 const F_NUCLEAR_HEATING = 30u;   // burning's heating rate: read by the display passes
 const F_RADIATION = 31u;   // E, T_rad, |F|, |F| / (c E), kappa_R rho dx, r: render/field.wgsl, with radiation
 const N_RADIATION = 6u;
+const F_ENTROPY = 38u;   // the specific entropy of an ANEOS material, J/(kg K); 0 for other equations of state
+const F_VAPOR = 39u;     // the mass fraction of an ANEOS material in vapor
 const F_LORENTZ = 37u;     // special relativity (hydro/sr.wgsl): the Lorentz factor; 1 in a Newtonian run
 
 // Mass fraction of species V.sp.x at texel c of the state: its rho X over the sum of all of
@@ -125,6 +127,8 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     // Time bin, the magnetic fields and the nuclear heating: set by the display passes that have them.
     case 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u, 30u { return 0.0; }
     case F_LORENTZ { return W; }
+    case F_ENTROPY { return eos_entropy_si(rho, eint); }
+    case F_VAPOR { return eos_vapor_fraction(rho, eint); }
     default { return rho; }
   }
 }

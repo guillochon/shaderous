@@ -3,8 +3,10 @@ import { loadAneos, type AneosTable } from '../../src/eos/aneos';
 import { buildPlanet, EARTH } from '../../src/problems/planet';
 
 let pair: AneosTable;
+let icy: AneosTable;
 beforeAll(async () => {
   pair = await loadAneos('pyrolite+fe85si15');
+  icy = await loadAneos('water+pyrolite');
 }, 120000);
 
 describe('planets', () => {
@@ -45,5 +47,25 @@ describe('planets', () => {
     console.log('Theia: R', R.toFixed(4), 'rhoc', pl.rhoc.toFixed(2), 'pc GPa', (pl.p[0] / 1e10).toFixed(1));
     expect(R).toBeGreaterThan(0.45);
     expect(R).toBeLessThan(0.62);
+  });
+
+  it('a Pluto-mass body of a third ice over rock is smaller than Pluto by what the dense solid predicts', () => {
+    // Pluto: 0.0022 Earth masses, 1188 km (0.1865 Earth radii), about 70% rock by mass. The
+    // water model has one solid, 1.25 g/cm^3 at 150 K where ice Ih is 0.92 (plans/aneos-eos.md):
+    // the ice mantle, a third of the radius by volume, is a third too dense, so the body comes out
+    // about a fifth smaller in radius than the real one, not within a few percent.
+    const M = 0.0022 * EARTH.mass * 1e3;
+    const pl = buildPlanet(icy, [{ xb: 1, fraction: 0.7 }, { xb: 0, fraction: 0.3 }], M, 150, 2000);
+    const R = pl.R / (EARTH.radius * 100);
+    console.log('Pluto: R', R.toFixed(4), 'rhoc', pl.rhoc.toFixed(2), 'pc GPa', (pl.p[0] / 1e10).toFixed(1));
+    expect(R).toBeGreaterThan(0.78 * 0.1865);
+    expect(R).toBeLessThan(0.97 * 0.1865);
+    // The rock under the ice: denser, and the pressure continuous across the edge.
+    expect(pl.rhoc).toBeGreaterThan(3);
+    let edge = -1;
+    for (let i = 1; i < pl.layer.length - 1; i++) if (pl.layer[i] !== pl.layer[i + 1]) edge = i;
+    expect(edge).toBeGreaterThan(0);
+    expect(Math.abs(pl.p[edge + 1] / pl.p[edge] - 1)).toBeLessThan(0.05);
+    expect(pl.rho[edge]).toBeGreaterThan(1.5 * pl.rho[edge + 1]);
   });
 });

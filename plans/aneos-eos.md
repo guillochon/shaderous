@@ -1,6 +1,6 @@
 # Plan: ANEOS materials for planetary impacts
 
-Status (2026-11-18): built, for rock and iron: the tables, the equation of state on the GPU with
+Status (2026-12-03, first built 2026-11-18): built, for rock and iron: the tables, the equation of state on the GPU with
 its float64 mirror, two materials in a cell, planets, the `planet` and `moon-forming-impact`
 presets and the analysis of what an impact leaves. `docs/numerics.md` section 25 is the
 description as built. Departures from the text below:
@@ -23,12 +23,21 @@ description as built. Departures from the text below:
   where an ANEOS row holds the pressure's columns, the energy's and the cold curve, a pair's
   five mixtures are blended before they are read, and the temperature comes from the value
   itself by bisection over the nodes.
-- **Planets are not settled** (section 7 said settled as stars are): their layers are not one
-  barotrope. They start on the integrated structure and ring by 3.6% in central density at 16
-  cells to the radius.
-- **Vapor fraction and entropy view fields: not built.** Nor a teaching activity.
-- **Water: the table is built and tested against ANEOS** (`water.bin`), and a planet can be
-  made of it, but no icy preset or IAPWS-95 test exists yet.
+- **Planets are settled in layers, and that is not enough** (2026-12-03). The settle's
+  barotrope carries a density-at-enthalpy per layer, so h + phi = C holds through the core-mantle
+  interface, and it matches the scheme's trapezoid balance to 1e-3 in every smooth cell. It does
+  not at the two cells either side of the interface and the two at the surface (residuals of 14%,
+  the density jumping by 2x in a cell), so the central density still moves by 3.7% in four
+  dynamical times at 16 cells (3.9% unsettled). The `planet` and `icy-world` presets add start-up
+  damping (1.2%, at 0.7% of the energy); the moon-forming impact cannot (the damping acts on
+  Theia's orbit too). **Left:** a settle that balances the interface and surface cells of the
+  scheme itself (a discrete solve of the trapezoid rule across the jump), so that the impact
+  preset starts quiet too.
+- **Entropy and vapor fraction view fields: built**, derived from the existing tables (section 25
+  of `docs/numerics.md`): the dome is found from the pressure's flat runs, with no new data.
+  No teaching activity yet.
+- **An icy preset: built** (`icy-world`, water over rock). **Left:** the IAPWS-95 test of the
+  water table, and ice phases (the table is one dense solid), which Charon's collision needs.
 - Tests as built: `tests/unit/aneos.test.ts`, `planet.test.ts`, `impact.test.ts`; GPU
   `aneos-eos`. The Hugoniot test against laboratory points (section 8) is not built: the table
   is tested against ANEOS itself, which the decks' own notebooks compare with the laboratory.

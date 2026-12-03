@@ -10,7 +10,8 @@
 // trial radius; the radius is the one at which the mass runs out exactly at the center.
 import { ASTRO, SI } from '../units/constants';
 import { gravityUnits } from '../units/units';
-import { ANEOS_RHO_MAX, aneosFromE, aneosFromT, type AneosTable } from '../eos/aneos';
+import { ANEOS_RHO_MAX, aneosFromE, aneosFromP, aneosFromT, type AneosTable } from '../eos/aneos';
+import type { Barotrope } from './settle';
 
 /** Earth's mass (kg) and radius (m), the units a planetary setup is written in. */
 export const EARTH = { mass: ASTRO.Mearth, radius: ASTRO.Rearth };
@@ -195,4 +196,67 @@ export function buildPlanet(t: AneosTable, layers: readonly PlanetLayer[], M: nu
     return { rho: rho[i] + w * (rho[i + 1] - rho[i]), p: p[i] + w * (p[i + 1] - p[i]), T: T[i] + w * (T[i + 1] - T[i]), layer: layer[i] };
   };
   return { R, M, rhoc: rho[0], r, rho, p, T, layer, at };
+}
+
+/**
+ * The gas of a planet for settling (problems/settle.ts, Barotrope.layered), in code units: the
+ * planet's own structure as one pressure p(h) of the enthalpy h = integral of dp / rho through
+ * its layers, from the surface in; and for each layer its density at a pressure, so that a
+ * cell of a layer settles to that layer's density at the pressure the grid's potential gives it.
+ * Above the structure's surface (where p is 1 GPa) the outermost layer goes on along the
+ * isotherm of the surface's temperature, down to nothing: the way the planet's edge is built.
+ * `cr`: g/cm^3 per code density, `ce`: erg/g per code specific energy.
+ */
+export function layeredGas(t: AneosTable, pl: Planet, layers: readonly PlanetLayer[], Ts: number, cr: number, ce: number, labelAt: (r: number) => number): NonNullable<Barotrope['layered']> {
+  const n = pl.r.length;
+  const top = layers.length - 1;
+  // Per layer: (p, rho) by increasing p, cgs.
+  const tab = layers.map(() => ({ p: [] as number[], rho: [] as number[] }));
+  const all = { p: [] as number[], rho: [] as number[] };
+  const add = (l: number, p: number, rho: number) => {
+    for (const tb of [tab[l], all]) {
+      const k = tb.p.length - 1;
+      if (k >= 0 && (tb === tab[l] ? !(p > tb.p[k]) : p < tb.p[k])) continue;
+      tb.p.push(p);
+      tb.rho.push(rho);
+    }
+  };
+  // The outermost layer's isotherm below the structure's surface, from nearly nothing up.
+  const ms = layers[top].xb;
+  for (let k = 24; k >= 1; k--) {
+    const p = P_SURFACE * 10 ** (-0.25 * k);
+    add(top, p, densityAt(t, ms, p, Ts));
+  }
+  // The structure from the surface in; p rises along it.
+  for (let i = n - 1; i >= 1; i--) add(pl.layer[i], pl.p[i], pl.rho[i]);
+  // H(p), cgs: the enthalpy above the lowest pressure.
+  const H = new Float64Array(all.p.length);
+  for (let k = 1; k < H.length; k++) H[k] = H[k - 1] + (all.p[k] - all.p[k - 1]) * 0.5 * (1 / all.rho[k] + 1 / all.rho[k - 1]);
+  const find = (a: ArrayLike<number>, x: number): number => {
+    let lo = 0;
+    let hi = a.length - 1;
+    while (hi - lo > 1) {
+      const m = (lo + hi) >> 1;
+      if (a[m] <= x) lo = m;
+      else hi = m;
+    }
+    return lo;
+  };
+  const lerp = (xs: ArrayLike<number>, ys: ArrayLike<number>, x: number): number => {
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+    const k = find(xs, x);
+    const w = (x - xs[k]) / (xs[k + 1] - xs[k]);
+    return ys[k] + w * (ys[k + 1] - ys[k]);
+  };
+  const pOfH = (h: number): number => lerp(H, all.p, h);
+  return {
+    labelAt: (dx, dy, dz) => labelAt(Math.hypot(dx, dy, dz)),
+    rhoOfH: (h, label) => (h > 0 ? lerp(tab[label].p, tab[label].rho, pOfH(h * ce)) / cr : 0),
+    eint: (rho, label) => {
+      const rc = rho * cr;
+      const p = lerp(tab[label].rho, tab[label].p, rc);
+      return (rho * aneosFromP(t, rc, p, layers[label].xb).e) / ce;
+    },
+  };
 }

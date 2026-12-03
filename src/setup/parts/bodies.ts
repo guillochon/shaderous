@@ -5,7 +5,7 @@
 // compiled from its JSON file starts bit for bit as its hand-written problem did.
 import { aneosKeyOf, type Eos } from '../../eos/eos';
 import { aneosFromT, aneosMaterialsOf, aneosTable, type AneosMaterial, type AneosTable } from '../../eos/aneos';
-import { buildPlanet } from '../../problems/planet';
+import { buildPlanet, layeredGas } from '../../problems/planet';
 import { SI } from '../../units/constants';
 import { dipoleField, gm17Dipole, gm17Random, randomField, type StarProfile } from '../../mhd/star_fields';
 import { coredPolytrope } from '../../problems/cored_polytrope';
@@ -51,7 +51,8 @@ export interface BuiltStar {
   /**
    * A planet (problems/planet.ts): its gas at a radius, with the pressure it has there (warm,
    * not on one cold curve) and which of the run's materials it is (the mass fraction of the
-   * second). A planet is not settled: it starts on its own integrated structure.
+   * second). It starts on its own integrated structure, which is then settled in the grid's
+   * potential, its layers along one pressure (Barotrope.layered).
    */
   planet?: { at(r: number): { rho: number; p: number; xb: number } };
 }
@@ -124,7 +125,8 @@ function buildPlanetStar(part: StarPart, G: number, eos: Eos | undefined): Omit<
     M, R: pl.R / L, rhoc: pl.rhoc / cr,
     rho: (r) => at(r).rho,
     pressure,
-    barotrope: { pressure, rhoOfH: () => 0 },
+    // Settled as a star is, its layers along one pressure (problems/planet.ts layeredGas).
+    barotrope: { pressure, rhoOfH: () => 0, layered: layeredGas(tab.table, pl, layers, Ts, cr, ce, (r) => pl.at(r * L).layer) },
     profile: () => ({ pressure: (r) => at(r).p, pc: pl.p[0] / cp, pcut: 0, radius: pl.R / L }),
     planet: { at },
   };

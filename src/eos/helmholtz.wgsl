@@ -450,3 +450,7 @@ fn eos_eint_from_T(rho: f32, T: f32) -> f32 {
 fn eos_eint_floor(rho: f32) -> f32 {
   return 0.0;
 }
+
+// The view's specific entropy (J/(kg K)) and vapor fraction exist for ANEOS materials alone (eos/aneos.wgsl).
+fn eos_entropy_si(rho: f32, eint: f32) -> f32 { return 0.0; }
+fn eos_vapor_fraction(rho: f32, eint: f32) -> f32 { return 0.0; }

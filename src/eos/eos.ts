@@ -5,7 +5,7 @@ import { SI } from '../units/constants';
 import { eosConstants, kelvinPerCodeT, toCode, unitOf, type UnitSystem } from '../units/units';
 import { helmCoulombCold, helmSolve, helmThermo } from './helmholtz';
 import { HHE_TABLES_SAY, hheSolve, hheSound2, hheTableFor, hheThermo } from './hhe';
-import { ANEOS_MATERIALS, aneosFromE, aneosFromP, aneosFromT, aneosKey, aneosTable } from './aneos';
+import { ANEOS_MATERIALS, aneosDiag, aneosFromE, aneosFromP, aneosFromT, aneosKey, aneosTable } from './aneos';
 
 export type EosKind = 'ideal' | 'barotropic' | 'liquid' | 'gas_radiation' | 'degenerate' | 'ionizing' | 'helmholtz' | 'hhe' | 'aneos';
 
@@ -99,6 +99,8 @@ export interface Eos {
   eintFromP(rho: number, p: number): number;
   temperature(rho: number, eint: number): number;
   eintFromT(rho: number, T: number): number;
+  /** ANEOS only: the specific entropy, J/(kg K), and the vapor mass fraction, as the view's fields (eos/aneos_diag.ts). */
+  diagnostics?(rho: number, eint: number): { entropy: number; vapor: number };
 }
 
 export const EOS_MODULES: Record<EosKind, string> = {
@@ -518,6 +520,10 @@ function aneosEos(params: EosParams, xb: number): Eos {
     eintFromP: (rho, p) => (rho * aneosFromP(t(), rho * cr, p * cp, xb).e) / ce,
     temperature: (rho, eint) => aneosFromE(t(), rho * cr, (eint / rho) * ce, xb).T / cT,
     eintFromT: (rho, T) => (rho * aneosFromT(t(), rho * cr, T * cT, xb).e) / ce,
+    diagnostics: (rho, eint) => {
+      const d = aneosDiag(t(), rho * cr, (eint / rho) * ce, xb);
+      return { entropy: d.s * 1e-4, vapor: d.vapor };
+    },
   };
 }
 

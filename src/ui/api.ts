@@ -414,6 +414,22 @@ function temperatureOf(cfg: SimConfig): { of: (w: Prim) => number; kelvin: numbe
   return { of, kelvin: u ? kelvinPerCodeT(u, meanMolecularWeight(comp)) : null };
 }
 
+/**
+ * The specific entropy (J/(kg K)) and the vapor mass fraction of an ANEOS run at a sampled
+ * state, from the equation of state's mirror (with the cell's own mixture where species set it).
+ */
+function aneosDiagOf(cfg: SimConfig): (w: Prim) => { entropy: number; vapor: number } {
+  if (cfg.eos !== 'aneos') throw new Error('entropy and vapor are the fields of an ANEOS run (the aneos equation of state)');
+  const p = cfg.problem;
+  const coeffs = problemCoefficients(p, cfg.eosParams.gamma);
+  const zh1 = hydrogenParticles(p.composition ?? COMPOSITIONS.solar);
+  const uniform = makeEos(cfg.eos, cfg.eosParams);
+  return (w) => {
+    const eos = coeffs ? makeEos(cfg.eos, cfg.eosParams, mixMoments(coeffs, w.X), zh1) : uniform;
+    return eos.diagnostics!(w.rho, eos.eintFromP(w.rho, w.p));
+  };
+}
+
 /** The variables a snapshot can be sampled for: the primitives, each species, and DERIVED_VARIABLES. */
 function variableOf(snap: Snapshot, sampler: SnapshotSampler, species: readonly string[], name: string, cfg: SimConfig): (p: Point) => number {
   const prim = (p: Point) => sampler.prim(p[0], p[1], p[2], species);
@@ -428,6 +444,14 @@ function variableOf(snap: Snapshot, sampler: SnapshotSampler, species: readonly 
     case 'temp': {
       const T = temperatureOf(cfg);
       return (p) => T.of(prim(p));
+    }
+    case 'entropy': {
+      const d = aneosDiagOf(cfg);
+      return (p) => d(prim(p)).entropy;
+    }
+    case 'vapor': {
+      const d = aneosDiagOf(cfg);
+      return (p) => d(prim(p)).vapor;
     }
     case 'tempK': {
       const T = temperatureOf(cfg);
@@ -1110,6 +1134,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   /** The primitive state, the temperature and the refinement level at points (fractions of the box). */
   async function probePoints(points: Point[], opts?: { reactions?: boolean }) {
     const T = temperatureOf(app.cfg());
+    const diag = app.cfg().eos === 'aneos' ? aneosDiagOf(app.cfg()) : null;
     // The network's reactions at a point (ui/burn_graph.ts), as the readout's graph shows them.
     const cfgNow = app.cfg();
     const spec = burnSpec(cfgNow);
@@ -1136,7 +1161,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
           const w = { rho: v.rho, p: v.press, vx: v.vel1, vy: v.vel2, vz: v.vel3, s: v.r0 ?? 0, X };
           const temp = T.of(w);
           return withReactions({
-            at: q.at, rho: w.rho, press: w.p, vel: [w.vx, w.vy, w.vz], r0: w.s, temp, ...(T.kelvin !== null ? { tempK: temp * T.kelvin } : {}),
+            at: q.at, rho: w.rho, press: w.p, vel: [w.vx, w.vy, w.vz], r0: w.s, temp, ...(T.kelvin !== null ? { tempK: temp * T.kelvin } : {}), ...(diag ? diag(w) : {}),
             level: q.level, ...(X ? { X: Object.fromEntries(names.map((k, i) => [k, X[i]])) } : {}),
             ...(v.Bcc1 !== undefined ? { B: [v.Bcc1, v.Bcc2, v.Bcc3] } : {}),
           }, w.rho, temp, X);
@@ -1150,7 +1175,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         const w = sampler.prim(p[0], p[1], p[2], species);
         const temp = T.of(w);
         return withReactions({
-          at: p, rho: w.rho, press: w.p, vel: [w.vx, w.vy, w.vz], r0: w.s, temp, ...(T.kelvin !== null ? { tempK: temp * T.kelvin } : {}),
+          at: p, rho: w.rho, press: w.p, vel: [w.vx, w.vy, w.vz], r0: w.s, temp, ...(T.kelvin !== null ? { tempK: temp * T.kelvin } : {}), ...(diag ? diag(w) : {}),
           level: sampler.level(p[0], p[1], p[2]), ...(w.X ? { X: Object.fromEntries(species.map((k, i) => [k, w.X![i]])) } : {}),
         }, w.rho, temp, w.X);
       }),
@@ -1512,6 +1537,29 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
             }
           }
           out[name] = { min, max, mean: sum / vol };
+        }
+        // An ANEOS run: the specific entropy and the vapor fraction, from each cell's density and
+        // pressure (the mirror of the equation of state, so slower than the variables above).
+        if (app.cfg().eos === 'aneos' && snap.data.rho && snap.data.press) {
+          const diag = aneosDiagOf(app.cfg());
+          const names = app.cfg().problem.species ?? [];
+          const X = names.map((k) => snap.data[k]);
+          const acc = { entropy: { min: Infinity, max: -Infinity, sum: 0 }, vapor: { min: Infinity, max: -Infinity, sum: 0 } };
+          let vol = 0;
+          for (let b = 0; b < snap.levels.length; b++) {
+            const w = 2 ** (-snap.levels[b] * snap.ndim);
+            for (let c = b * per; c < (b + 1) * per; c++) {
+              const d = diag({ rho: snap.data.rho[c], p: snap.data.press[c], vx: 0, vy: 0, vz: 0, s: 0, X: X.every((x) => x) ? X.map((x) => x![c]) : undefined });
+              for (const k of ['entropy', 'vapor'] as const) {
+                const a = acc[k];
+                a.min = Math.min(a.min, d[k]);
+                a.max = Math.max(a.max, d[k]);
+                a.sum += d[k] * w;
+              }
+              vol += w;
+            }
+          }
+          for (const k of ['entropy', 'vapor'] as const) out[k] = { min: acc[k].min, max: acc[k].max, mean: acc[k].sum / vol };
         }
         return { t: snap.time, steps: snap.steps, variables: out };
       }),

@@ -3932,8 +3932,52 @@ which the mass runs out at the center.
 | 1 M⊕, 30% Fe85Si15 under pyrolite | 1.024 R⊕ | 351 GPa (the Earth: 364) | 12.6 g/cm³ (13.1) |
 | 0.12 M⊕, the same | 0.544 R⊕ | 73 GPa | 9.0 g/cm³ |
 
-A planet is not settled (§16): its layers are not one barotrope. It starts on the integrated
-structure, and at 16 cells to the radius rings by 3.6% in central density.
+A planet is settled as a star is (§16, `problems/settle.ts`), with its layers: the settle's
+barotrope carries, for each layer, the density at a given enthalpy and the layer's energy at a
+given density, so that $`h(ho) + \phi = C`$ holds in the grid's own potential through the
+core-mantle interface, where the density jumps. Both layers are tabulated along their own
+adiabats (`layeredGas` in `problems/planet.ts`, with an isotherm for the lightest 24 steps
+under the surface's $`10^{10}`$ barye), and a cell's layer is the one its radius falls in.
+The scheme's discrete balance is the trapezoid rule, $`p_{r} - p_{c} = -	frac12(ho_c +
+ho_r)\,\Delta\phi`$, which the settle matches to $`10^{-3}`$ in every smooth cell. It does
+not match in the two cells either side of the interface and the two at the surface, where the
+density changes by a factor of two or more in a cell (residuals of 14%). So settling by itself
+does not quiet a planet: at 16 cells to the radius its central density still moves by 3.7%
+over four dynamical times (3.9% unsettled), and the fastest gas is the surface layer and the
+atmosphere above it. What takes it out is the start-up damping (`physics.startDamping`, rate 2
+for the first 3 time units) that the `planet` and `icy-world` presets carry: the central
+density then moves by 1.2% (test `planet-settled`), at the price of 0.7% of the total energy,
+which the damping removes as heat's opposite. The `moon-forming-impact` preset cannot damp, since
+the damping acts on every cell, Theia's orbit included; it has the grid-balance settle only,
+and its planet still rings by a few percent at the start.
+
+**Entropy and vapor fraction** (view fields, probe, slice and `stats` for ANEOS runs). Neither
+is in the files, so both are derived from the table when it is loaded (`eos/aneos_diag.ts`).
+The specific entropy integrates $`de/T`$ along each isochore, from the coldest row
+($`pprox 50`$ K, taken as the energy's share of $`T`$) upward, using each node's energy change
+times the exact mean of $`1/T`$ over the step (the tabulated slopes are limited, and
+integrating them directly breaks the Maxwell relation $`(\partial S/\partial V)_T =
+(\partial p/\partial T)_V`$ by up to a factor of five). The entropy is a derived quantity
+with an arbitrary zero: only differences are meaningful, and across a shock it grows as it
+should. At 1e-3 g/cm³ and 6000 K forsterite's vapor is 16% off the Maxwell check; the unit
+test's tolerance is 0.2.
+
+The vapor fraction needs the dome, and ANEOS's tables have none: at a temperature below the
+critical point the pressure is flat across the two-phase densities. The dome is found there, as
+the longest run of at least three nodes in a row of constant temperature whose pressure
+differs by under 1%; the liquid edge $`ho_l`$ and vapor edge $`ho_v`$ are its ends, and
+inside it the lever rule gives $`(1/ho - 1/ho_l)/(1/ho_v - 1/ho_l)`$. Outside it
+the fraction is 0 for the denser phase and 1 for the lighter; above the critical temperature
+(the hottest row with a dome) it is 1 below the critical density and 0 above. A pair of materials
+uses the same two blocks, written per mixture level next to the pressure and energy
+(the row is $`3N_T + 1`$ texels, not $`2N_T + 1`$), so a cell reads them as it reads its
+pressure. The GPU's values are tested against the float64 mirror in `aneos-eos`.
+
+**An icy world** (`icy-world`) is the planet part with water over rock: a Pluto-like body,
+0.002 M⊕ (0.2 R⊕ in the units), 70% rock core by mass under a 150 K water mantle. Its
+water is the ANEOS table's, a denser solid than ice Ih (the table has no ice phases at all),
+so its radius runs a few percent under the real one. It settles and damps as the `planet`
+preset does.
 
 The gas around a planet is its mantle's material, thin, at the surface's temperature: vapor
 and dust with next to no pressure, which falls onto the planet. It carries $`10^{-7}`$ of the

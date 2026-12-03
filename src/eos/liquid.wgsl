@@ -54,3 +54,7 @@ fn eos_face(rho: f32, p: f32) -> vec2<f32> {
 fn eos_prim(rho: f32, eint: f32) -> vec2<f32> {
   return vec2<f32>(eos_pressure(rho, eint), P.eos.y);
 }
+
+// The view's specific entropy (J/(kg K)) and vapor fraction exist for ANEOS materials alone (eos/aneos.wgsl).
+fn eos_entropy_si(rho: f32, eint: f32) -> f32 { return 0.0; }
+fn eos_vapor_fraction(rho: f32, eint: f32) -> f32 { return 0.0; }
