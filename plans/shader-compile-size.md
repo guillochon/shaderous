@@ -1,6 +1,15 @@
 # Notes: why the big shaders take long to compile
 
-Status (2026-12-02): measured, nothing changed. The self-gravity solver is already built only for a
+Status (2026-12-03): the galaxy potential is now compiled out of a run that has none (a `galaxy`
+slot, gravity/galaxy_off.wgsl): the amr update's cold compile on Bondi-Hoyle fell from about 2.1 s
+to 1.6 s (medians of three alternating builds), step time unchanged (3.4 vs 3.1 ms). Tried and
+not kept: one `axis_fluxes` call in a `loop_count` loop in amr/update.wgsl (as hydro/update.wgsl
+does): no gain in the minimum of seven cold compiles (1.64 s against 1.42 s without), so DXC's time
+is not proportional to the inlined statements. Not tried: unsigned `%` and `/` (2-3% of the
+shader, below the noise: other sessions' load moves a cold compile by 2-3x, so compare minima of
+many alternating runs), the raymarch and bh_moment dedups, rotation and tidal out of the text.
+
+Earlier status (2026-12-02): measured, nothing changed. The self-gravity solver is already built only for a
 run that uses it (47d85a2), which took Bondi-Hoyle's cold load from 9.2 s to about 6.3 s. What is
 left is mostly the AMR update pipeline: about 4.4-5.7 s on a cold shader cache (RTX, Chrome,
 Direct3D 12), compiled alongside the check decide/hold (about 2.8 s), the display atlas and the

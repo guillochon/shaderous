@@ -36,6 +36,8 @@ const DEFAULT_SLOTS: Slots = {
   relativity: 'const SR = false;\n',
   comp_src: 'amr/comp_src_off.wgsl',
   debris: 'debris/debris_off.wgsl',
+  // A galaxy's static potential (gravity/galaxy.wgsl) unless hydroSlots says the run has none.
+  galaxy: 'gravity/galaxy.wgsl',
   // An inertial frame (gravity/frame_off.wgsl) unless hydroSlots says otherwise.
   frame: 'gravity/frame_off.wgsl',
   // The pressure in the explicit fluxes unless hydroSlots says implicit (hydro/predictor.wgsl).

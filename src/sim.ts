@@ -1404,6 +1404,8 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     // Forces of a non-inertial frame that depend on the velocity (gravity/frame_off.wgsl): a
     // rotating frame's Coriolis force, or the expansion drag of comoving coordinates.
     frame: cosmologyOf(c) ? 'gravity/frame_cosmo.wgsl' : rotating(c) ? 'gravity/frame_rot.wgsl' : 'gravity/frame_off.wgsl',
+    // A galaxy's static potential (gravity/galaxy.wgsl), compiled in only for a run that has one.
+    galaxy: c.problem.galaxy ? 'gravity/galaxy.wgsl' : 'gravity/galaxy_off.wgsl',
     // A spherical run (hydro/common.wgsl spherical()), and a shearing box (shear_on()).
     geometry: `const SPHERICAL = ${spherical(c)};\nconst SHEAR_BOX = ${!!c.problem.shear};\n`,
     // Forces on bodies (hydro/forces.ts): the passes that write each cell's wall forces.

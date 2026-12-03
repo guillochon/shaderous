@@ -8,10 +8,11 @@
 // A rotating frame's centrifugal force (gravity/rot.wgsl) is a potential too, and is added here
 // with the same rules, so every pass that sees the masses sees it, and so is a galaxy's static
 // potential (gravity/galaxy.wgsl).
+// The galaxy is a slot (gravity/galaxy_off.wgsl when the run has none).
 // Requires P, a binding `BH: Masses` (gravity/ext_bind.wgsl declares one) and gravity/bh.wgsl.
 #include "gravity/bh.wgsl"
 #include "gravity/rot.wgsl"
-#include "gravity/galaxy.wgsl"
+#include <galaxy>
 
 fn ext_on() -> bool {
   return P.bh.z != 0.0 || P.rot.w != 0.0 || P.shear.w != 0.0 || gal_on();
