@@ -1422,7 +1422,7 @@
       5
      ],
      "title": "Local timesteps",
-     "description": "Adaptive mesh: blocks of slow gas take longer steps than the fastest block, where that saves work. Automatic: up to 16× longer wherever the run can take them (8× with a magnetic field, which also caps a limit chosen above that), except with self-gravity or obstacles (choose a limit there), and one timestep for all while they save too little"
+     "description": "Adaptive mesh: blocks of slow gas take longer steps than the fastest block, where that saves work. Automatic: up to 16× longer wherever the run can take them, except with self-gravity or obstacles (choose a limit there), and one timestep for all while they save too little"
     },
     "jeansRefine": {
      "type": "number",

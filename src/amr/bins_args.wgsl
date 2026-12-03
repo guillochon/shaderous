@@ -13,7 +13,8 @@
 //       fluxes, edges and update over LL are sized per chunk by mhd/amr_chunk_args.wgsl)
 //   17  boxes of 17 texels per side over LU (the field's faces back)
 //   18  the same over LD (the field's deposits)
-// followed by the totals: ARGS[60] block updates, ARGS[61] blocks assembled.
+// followed by the totals: ARGS[60] block updates, ARGS[61] blocks assembled; ARGS[62] is the
+// slowest bin a leaf asked for in the cycle (amr/bins_cap.wgsl).
 #include "hydro/common.wgsl"
 
 @group(0) @binding(1) var<storage, read_write> LA: array<u32>;

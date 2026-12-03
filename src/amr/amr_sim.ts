@@ -55,7 +55,7 @@ import { compSrcSlot, problemCoefficients, type Moments } from '../species/mixtu
 import { AmrMhd, maxBinding, MHD_BLOCK_BYTES, registerBytes } from '../mhd/amr_mhd';
 import { viewBakedBlockBytes, viewBlockBytes, viewFacesBlockBytes, type ViewBatch } from '../io/view';
 import { COOLING_MODULES } from '../cooling/cooling';
-import { mhdOn, mhdUnsupported } from '../mhd/mhd';
+import { mhdUnsupported } from '../mhd/mhd';
 import { AmrRad } from './radiation';
 import { radiationOn } from '../radiation/radiation';
 import { diffusionFlux, splitPressure } from '../radiation/init';
@@ -121,16 +121,6 @@ export const MAX_TIME_BINS = 5;
  * timestep and 6.0e-4 with cycles of 16 (validation amr-time-bins-32).
  */
 const MAX_TIME_BINS_SELF_GRAVITY = 4;
-/**
- * With a magnetic field, at most cycles of 8 substeps, asked for by number or automatic. The
- * near-vacuum disk of validation mhd-near-vacuum (3D, 128 finest, 1 level, a disk with field loops
- * in 1e-5 gas) went non-finite within 30 steps with cycles of 16 (by t = 0.024) and within 40 with
- * cycles of 32, and stayed finite to t = 0.19 with one timestep and to t = 0.16 with cycles of 8
- * (4000 steps each). Cycles of 16 failed so before they were automatic too (by t = 0.058), and the
- * same disk without its field holds with 16 and 32: the cause, in the field's passes over cycles
- * that long, is not found.
- */
-const MAX_TIME_BINS_FIELD = 3;
 /** Bins of per-block timesteps where the setup leaves them automatic (TIME_BINS_AUTO): cycles of 16, see AmrSim.timeBins. */
 const TIME_BINS_AUTO_MOST = 4;
 /** The dispatch-size table of per-block timesteps (amr/bins_args.wgsl): 64 words, triple i at 12 i bytes. */
@@ -145,6 +135,13 @@ const IDX1_W = 2048;
 const QUAD1_INTERIOR = 4 * 16;
 const QUAD1_PADDED = 4 * 24;
 const BIN_TOTALS = 60;
+/** The slowest bin a leaf asked for in the cycle just ended (amr/bins_cap.wgsl). */
+const BIN_WANT = 62;
+/**
+ * Cycles between the one whose slowest leaf sets a cycle's length (binAsk) and that cycle: the
+ * answer comes back while the cycles between run.
+ */
+const BIN_ASK_LAG = 4;
 /** The first line of a (GPU error) message. */
 const firstLine = (s: string) => s.split(/\r?\n/)[0];
 /**
@@ -390,8 +387,17 @@ export class AmrSim implements Simulation {
   private binCnt: GPUBuffer;
   private binArgs: GPUBuffer;
   private pTick?: GPUComputePipeline;
-  private pAdvance?: GPUComputePipeline;
-  private gAdvance?: GPUBindGroup;
+  /**
+   * The passes that depend on the length of a cycle, 2^k substeps, for k = 1 .. builtBins
+   * ([k - 1]): the substep counter (bins_tick), the timestep (clock) and the cut of the bins
+   * (bins_cap). The run's cycles are as long as the slowest leaf needs (binK).
+   */
+  private pAdvance: GPUComputePipeline[] = [];
+  private gAdvance: GPUBindGroup[] = [];
+  private pSetDt: GPUComputePipeline[] = [];
+  private gSetDt: GPUBindGroup[] = [];
+  private pBinsCap: GPUComputePipeline[] = [];
+  private gBinsCap: GPUBindGroup[] = [];
   private gCorrectB: GPUBindGroup[] = [];
   private gCommitL: GPUBindGroup[] = [];
   /** the point masses' reduction, in which a sink takes gas from the blocks finishing a step */
@@ -400,7 +406,6 @@ export class AmrSim implements Simulation {
   /** 2D: the point masses' field over the blocks starting a step, and over all of them */
   private pMassFieldB?: GPUComputePipeline;
   private gMassFieldB: GPUBindGroup[] = [];
-  private pSetDt?: GPUComputePipeline;
   private pBinsInit?: GPUComputePipeline;
   private pBinsDilate?: GPUComputePipeline;
   private pBinsRelax?: GPUComputePipeline;
@@ -408,7 +413,6 @@ export class AmrSim implements Simulation {
   private pBinsArgs?: GPUComputePipeline;
   private pCommit?: GPUComputePipeline;
   private gTick?: GPUBindGroup;
-  private gSetDt?: GPUBindGroup;
   private gBinsInit?: GPUBindGroup;
   private gBinsDilate?: GPUBindGroup;
   private gBinsRelax: GPUBindGroup[] = [];
@@ -422,6 +426,19 @@ export class AmrSim implements Simulation {
   private gCommitB: GPUBindGroup[] = [];
   /** the bins the pipelines were built for, and whether the bin buffer is set up for cycles */
   private builtBins = 0;
+  /**
+   * The bins the cycles take now, at most builtBins: a cycle is 2^binK substeps. Cycle c (binCycles
+   * before it) takes the slowest bin a leaf asked for in cycle c - BIN_ASK_LAG (amr/bins_cap.wgsl),
+   * so that its length is the same in every run however its calls are cut or fast the GPU reads
+   * back; the first BIN_ASK_LAG take one bin.
+   */
+  private binK = 1;
+  /** What each cycle asked for, by binCycles at its end; a cycle taken back and run again asks again. */
+  private binAsk = new Map<number, { value: number | null; buf: GPUBuffer; wait: Promise<void> | null }>();
+  /** Asks copied in the encoder not yet submitted, read once it is (submitted()). */
+  private binAskCopied: { value: number | null; buf: GPUBuffer; wait: Promise<void> | null }[] = [];
+  /** An ask the next cycle needs whose answer is not back: the caller waits for it (stepsResume). */
+  private binAskWait: Promise<void> | null = null;
   private binsPrimed: boolean | null = null;
   /** block updates made, and what a single timestep would have made (per-block timesteps) */
   private binCycles = 0;
@@ -432,7 +449,9 @@ export class AmrSim implements Simulation {
   private binPollBusy = false;
   /** The read of a poll in flight (pollBins): the next poll waits on it, if it must. */
   private binPollWait: Promise<void> | null = null;
-  private wantBinPoll: { first: number; full: number } | null = null;
+  private wantBinPoll: { first: number; full: number; early: boolean } | null = null;
+  /** binCycles at the last poll. */
+  private binPolledTo = 0;
   /**
    * A poll of the cycles' saving is due: taken as the next call starts, where the last poll's
    * answer is taken up (pollBins). Polls come with refinement checks, at the first after every
@@ -1059,7 +1078,7 @@ export class AmrSim implements Simulation {
     // Light particles step with the whole mesh: their deposit must be in every solve, and
     // within a cycle the potential is solved block by block (plans/hybrid-particles.md 3.3).
     if (particlesOn(this.cfg)) return 0;
-    const most = Math.min(isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS, mhdOn(this.cfg) ? MAX_TIME_BINS_FIELD : MAX_TIME_BINS);
+    const most = isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS;
     if (this.cfg.timeBins === TIME_BINS_AUTO) {
       // Automatic: cycles of up to 16 substeps, wherever per-block timesteps are available. The
       // polls of their saving (BIN_SHARE_MAX) go back to one timestep while they save too little.
@@ -1509,11 +1528,14 @@ export class AmrSim implements Simulation {
   /** Buffers, pipelines and bind groups of per-block timesteps, for cycles of 2^K substeps. */
   private async buildBins(K: number) {
     const d = this.device;
-    const cycle = 1 << K;
-    [this.pTick, this.pAdvance, this.pSetDt, this.pBinsInit, this.pBinsDilate, this.pBinsRelax, this.pBinsLists, this.pBinsArgs, this.pCommit] = await Promise.all([
-      computePipeline(d, assemble('amr/bins_tick.wgsl'), 'bins clock', { MODE: 0, CYCLE: cycle }),
-      computePipeline(d, assemble('amr/bins_tick.wgsl'), 'bins substep', { MODE: 1, CYCLE: cycle }),
-      computePipeline(d, assemble('hydro/clock.wgsl'), 'bins timestep', { PER_DX: 1, BANK: 0, CYCLE: cycle }),
+    const ks = Array.from({ length: K }, (_, i) => i + 1);
+    const perK = Promise.all(ks.map((k) => Promise.all([
+      computePipeline(d, assemble('amr/bins_tick.wgsl'), 'bins substep', { MODE: 1, CYCLE: 1 << k }),
+      computePipeline(d, assemble('hydro/clock.wgsl'), 'bins timestep', { PER_DX: 1, BANK: 0, CYCLE: 1 << k }),
+      computePipeline(d, assemble('amr/bins_cap.wgsl'), 'bins cap', { KCYC: k }),
+    ])));
+    [this.pTick, this.pBinsInit, this.pBinsDilate, this.pBinsRelax, this.pBinsLists, this.pBinsArgs, this.pCommit] = await Promise.all([
+      computePipeline(d, assemble('amr/bins_tick.wgsl'), 'bins clock', { MODE: 0 }),
       computePipeline(d, assemble('amr/bins_init.wgsl'), 'bins init', { KMAX: K, ASM_WG: flatGroups(this.cfg.ndim, NG) }),
       // With a magnetic field, blocks sharing only an edge are neighbors too (amr/bins_edges.wgsl).
       computePipeline(d, assemble('amr/bins_relax.wgsl'), 'bins dilate', { KMAX: K, DILATE: 1, EDGES: this.mhd ? 1 : 0 }),
@@ -1526,7 +1548,12 @@ export class AmrSim implements Simulation {
     const B = this.binsB;
     // 0: Kahan summation of the clock reads P (opaque() in hydro/common.wgsl), in both modes.
     this.gTick = bindGroup(d, this.pTick, { 0: this.params, 1: this.clock, 2: A, 3: this.binCnt });
-    this.gAdvance = bindGroup(d, this.pAdvance, { 0: this.params, 1: this.clock, 2: A, 3: this.binCnt });
+    const byK = await perK;
+    this.pAdvance = byK.map((q) => q[0]);
+    this.pSetDt = byK.map((q) => q[1]);
+    this.pBinsCap = byK.map((q) => q[2]);
+    this.gAdvance = this.pAdvance.map((pipe) => bindGroup(d, pipe, { 0: this.params, 1: this.clock, 2: A, 3: this.binCnt }));
+    this.gBinsCap = this.pBinsCap.map((pipe) => bindGroup(d, pipe, { 1: A, 2: this.binArgs, 3: this.clock, 30: this.bt, 31: this.listAll }));
     await this.grav?.setBins();
     const v = (t: GPUTexture) => t.createView();
     this.redBhB ??= await MassSums.create(
@@ -1541,7 +1568,7 @@ export class AmrSim implements Simulation {
         bindGroup(d, this.pMassFieldB!, { 0: this.params, 1: v(this.dummyPhi), 3: v(this.gfield), 5: this.clock, 6: v(this.dummyPhi), 29: A, 30: this.bt, 31: list }),
       );
     }
-    this.gSetDt = bindGroup(d, this.pSetDt, { 0: this.params, 1: this.redDt.result, 2: this.clock, 3: this.bh });
+    this.gSetDt = this.pSetDt.map((pipe) => bindGroup(d, pipe, { 0: this.params, 1: this.redDt.result, 2: this.clock, 3: this.bh }));
     // The rates come one row per block of the assembly's list: with a field, the leaves (parents
     // are set from their children by the sweeps that follow).
     this.gBinsInit = bindGroup(d, this.pBinsInit, { 0: this.params, 1: this.clock, 2: this.redDt.first, 3: A, 30: this.bt, 31: this.mhd ? this.listLeaf : this.listAll });
@@ -1559,6 +1586,7 @@ export class AmrSim implements Simulation {
     this.pendingBinPause = null;
     this.binPauseNext = BIN_PAUSE_STEPS;
     this.binShare = null;
+    this.forgetAsks();
   }
 
   /**
@@ -1589,10 +1617,10 @@ export class AmrSim implements Simulation {
    * and the same passes run over those. The state stays in one parity: the update writes the
    * other, and a copy brings the blocks that stepped back.
    */
-  private encodeCycle(enc: GPUCommandEncoder, from = 0, to = 1 << this.builtBins) {
+  private encodeCycle(enc: GPUCommandEncoder, from = 0, to = 1 << this.binK) {
     const p = this.cur;
     const o = 1 - p;
-    const K = this.builtBins;
+    const K = this.binK;
     const n = 1 << K;
     const blocks = Math.ceil(this.nAll / 64);
     const g = this.selfGravity ? this.grav! : null;
@@ -1629,7 +1657,7 @@ export class AmrSim implements Simulation {
     // The timestep from the rates the assembly measured, then the bins.
     const setBins = (pass: GPUComputePassEncoder) => {
       this.redDt.encode(pass);
-      run(pass, this.pSetDt!, this.gSetDt!);
+      run(pass, this.pSetDt[K - 1], this.gSetDt[K - 1]);
       pass.dispatchWorkgroups(1);
       run(pass, this.pBinsInit!, this.gBinsInit!);
       pass.dispatchWorkgroups(blocks);
@@ -1638,11 +1666,14 @@ export class AmrSim implements Simulation {
       // An odd number of sweeps, so the result lands back in the buffer the passes read.
       // Each rule moves a bin one block per sweep, and no chain is longer than the number
       // of bins plus the depth of the tree.
-      const sweeps = (K + this.levels + 2) | 1;
+      const sweeps = (this.builtBins + this.levels + 2) | 1;
       for (let i = 0; i < sweeps; i++) {
         run(pass, this.pBinsRelax!, this.gBinsRelax[i % 2]);
         pass.dispatchWorkgroups(blocks);
       }
+      // The slowest bin the leaves asked for, for the poll, and the bins cut to this cycle's length.
+      run(pass, this.pBinsCap[K - 1], this.gBinsCap[K - 1]);
+      pass.dispatchWorkgroups(blocks);
     };
     const mhd = this.mhd;
     for (let s = from; s < to; s++) {
@@ -1696,7 +1727,7 @@ export class AmrSim implements Simulation {
       }
       // On to the next substep: the blocks that start a step then are the ones that have
       // just finished one. At the end of the cycle that is every block.
-      run(pass, this.pAdvance!, this.gAdvance!);
+      run(pass, this.pAdvance[K - 1], this.gAdvance[K - 1]);
       pass.dispatchWorkgroups(1);
       const last = s === n - 1;
       if (!last) {
@@ -1790,10 +1821,16 @@ export class AmrSim implements Simulation {
       this.encodeDiagRead(enc);
       this.diagEncoded = true;
     }
-    const cycle = 1 << this.builtBins;
+    const cycle = 1 << this.binK;
+    // What the cycle asked for (amr/bins_cap.wgsl), for the cycle BIN_ASK_LAG after it.
+    const ask = { value: null, buf: this.device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), wait: null };
+    enc.copyBufferToBuffer(this.binArgs, 4 * BIN_WANT, ask.buf, 0, 4);
+    enc.clearBuffer(this.binArgs, 4 * BIN_WANT, 4);
+    this.binAsk.set(this.binCycles, ask);
+    this.binAskCopied.push(ask);
     this.cyclesSincePoll++;
     this.stepsSinceFlag += cycle;
-    const rec = { units: cycle, paused: false, first: this.nLeaf, full: this.nLeaf << this.builtBins };
+    const rec = { units: cycle, paused: false, first: this.nLeaf, full: this.nLeaf << this.binK };
     this.lastPasses.push(rec);
     if (behind) this.specPasses.push(rec);
     // Without checks of the mesh's own, polls go by the count of cycles alone.
@@ -2313,6 +2350,7 @@ export class AmrSim implements Simulation {
     this.pendingBinPause = null;
     this.binPauseNext = BIN_PAUSE_STEPS;
     this.binShare = null;
+    this.forgetAsks();
     this.mhd?.forgetCorrection();
     d.queue.writeBuffer(this.binArgs, 0, new Uint32Array(BIN_ARGS_BYTES / 4));
     this.rhoMean = mass / c.problem.box ** c.ndim;
@@ -3056,7 +3094,8 @@ export class AmrSim implements Simulation {
       // Cycles or single steps, step by step: a run's first BIN_START_STEPS are single, and a call
       // longer than that goes on in cycles (decided once, at the call's start, a single call of
       // many steps took none: the validation's runs with time bins had none since that start).
-      cycle = this.binsLive ? 1 << this.builtBins : 0;
+      if (this.binsLive && !this.takeAsk()) break;
+      cycle = this.binsLive ? 1 << this.binK : 0;
       // Not a step past an unanswered refinement check: its re-mesh comes before the next step
       // (REGRID_EVERY), so the caller waits on it. Unless the GPU decides that (speculate): then
       // up to `speculate` steps go on behind it (never past the next check, which waits), and
@@ -3274,7 +3313,9 @@ export class AmrSim implements Simulation {
    */
   private encodeBinPoll(enc: GPUCommandEncoder) {
     enc.copyBufferToBuffer(this.binArgs, 0, this.binStaging, 0, BIN_ARGS_BYTES);
-    this.wantBinPoll = { first: this.binFirstWork, full: this.binFullWork };
+    // (Cycles before the first whose length a leaf's ask set, ran shorter than they will.)
+    this.wantBinPoll = { first: this.binFirstWork, full: this.binFullWork, early: this.binPolledTo < BIN_ASK_LAG };
+    this.binPolledTo = this.binCycles;
     this.cyclesSincePoll = 0;
   }
 
@@ -3306,7 +3347,14 @@ export class AmrSim implements Simulation {
       this.flagDue = true;
       return true;
     }
-    if (!this.flagReady) return false;
+    if (!this.flagReady) {
+      // A check due while the last is still out: the next call takes it before any step, as the
+      // next turn of the loop would. (A call that ended on its count here went on without it once
+      // the answer was in, a step later or not depending on how fast it came back: cycles of
+      // differing length can end past REGRID_EVERY behind a check.)
+      if (this.levels > 0 && this.autoRegrid && this.stepsSinceFlag >= REGRID_EVERY && this.flagInFlight) this.flagDue = true;
+      return false;
+    }
     if (mayHold) this.flagDue = true;
     else {
       this.encodeFlags(enc);
@@ -3336,6 +3384,8 @@ export class AmrSim implements Simulation {
         if (ds <= 0) return;
         this.binShare = du / ds;
         if (this.cfg.timeBinsAlways || !this.autoBins) return;
+        // Cycles shorter than the leaves asked for save less than they will: no pause for them.
+        if (at.early) return;
         if (this.binShare > (this.fieldOn ? BIN_SHARE_MAX.field : BIN_SHARE_MAX.hydro)) {
           // Taken up at the next poll (encodeSteps), where it is logged.
           this.pendingBinPause = this.binPauseNext;
@@ -3920,7 +3970,57 @@ export class AmrSim implements Simulation {
     }
     this.burn?.poll?.();
     this.pollBins();
+    this.readAsks();
     this.readFlags();
+  }
+
+  /** Read the asks of the cycles just submitted (binAsk). */
+  private readAsks() {
+    for (const a of this.binAskCopied) {
+      a.wait = a.buf
+        .mapAsync(GPUMapMode.READ)
+        .then(() => {
+          a.value = new Uint32Array(a.buf.getMappedRange())[0];
+          a.buf.unmap();
+        })
+        .catch(() => {
+          a.value = this.builtBins; // destroyed with the run, or lost: as cycles were before asks
+        })
+        .finally(() => a.buf.destroy());
+    }
+    this.binAskCopied = [];
+  }
+
+  /** Forget the cycles' asks (a reset, or bins built anew): cycles start again at one bin. */
+  private forgetAsks() {
+    this.binK = 1;
+    this.binAsk.clear(); // (buffers still mapping are destroyed once read)
+    for (const a of this.binAskCopied) a.buf.destroy();
+    this.binAskCopied = [];
+    this.binAskWait = null;
+    this.binPolledTo = 0;
+  }
+
+  /**
+   * The length of the cycle about to start, from the ask of the cycle BIN_ASK_LAG before it.
+   * False if that answer is not back yet: the batch ends there, and the caller waits for it.
+   */
+  private takeAsk(): boolean {
+    const c = this.binCycles;
+    if (c <= BIN_ASK_LAG) {
+      this.binK = 1;
+      return true;
+    }
+    const a = this.binAsk.get(c - BIN_ASK_LAG);
+    if (!a) return true; // (asked before a reset of the counts: as it stands)
+    if (a.value === null) {
+      this.binAskWait = a.wait;
+      return false;
+    }
+    this.binAskWait = null;
+    this.binK = Math.max(1, Math.min(this.builtBins, a.value));
+    for (const k of this.binAsk.keys()) if (k < c - 2 * BIN_ASK_LAG) this.binAsk.delete(k);
+    return true;
   }
 
   /** Read back the refinement check just submitted, if any, and decide its re-mesh. */
@@ -4030,6 +4130,7 @@ export class AmrSim implements Simulation {
     const lagFree = this.lagOpen && this.checkLagged && this.stepsSinceFlag < REGRID_EVERY;
     if (this.flagInFlight && this.flagWait && !lagFree) waits.push(this.flagWait.catch(() => {}));
     if (this.binPollBusy && this.binPollWait) waits.push(this.binPollWait);
+    if (this.binAskWait) waits.push(this.binAskWait);
     return waits.length ? Promise.all(waits).then(() => {}) : null;
   }
 
@@ -4637,6 +4738,9 @@ export class AmrSim implements Simulation {
    */
   async faceConsistency(): Promise<{ shared: number; mismatched: number; coarseFine: number; cfFaces: number; worst: string[] }> {
     this.closeCycle();
+    // The tree may hold a re-mesh the GPU has not taken yet (a check answered as the run ended):
+    // the faces are read through it.
+    this.flush();
     const bins = await this.readBins();
     const worst: string[] = [];
     const side = this.slotsPerSide * PAD;
