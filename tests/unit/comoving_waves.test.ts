@@ -62,7 +62,7 @@ describe('the gamma = 4/3 closed form', () => {
     // Vs = os / k, Vg = og / k, Va = oa / k with k = 2 pi (H0 = 1).
     const sys = { cosmo: EDS(ai), gamma: 4 / 3, k: K, vs: os / K, vg2: (og / K) ** 2, va2: (oa / K) ** 2 };
     const stops = Array.from({ length: 40 }, (_, j) => ai * Math.pow(100, (j + 1) / 40));
-    const out = evolveWave(sys, ai, { re: c.aRho, im: 0 }, { re: c.aU * sys.vs, im: 0 }, stops);
+    const out = evolveWave(sys, ai, { re: c.aRho, im: 0 }, { re: 0.7 * sys.vs, im: 0 }, stops);
     let worst = 0;
     for (const o of out) {
       const f = closed43(c, o.a);

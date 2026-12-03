@@ -1,8 +1,9 @@
 # Plan: exact linear-wave tests for comoving coordinates
 
-Status (2026-11-21): not begun. Nothing below has been run; the variable mapping in section 2
-was derived by hand from the two sets of equations and should be confirmed by stage 1's first
-test before anything else leans on it.
+Status (2026-12-03): stages 1 to 3 are done and passing (`src/reference/comoving_waves.ts`,
+`tests/unit/comoving_waves.test.ts`, `cosmo-wave-53/43/critical/travel` in `src/validation/cosmo.ts`;
+results in `docs/numerics.md` section 22). The variable mapping of section 2 was confirmed. Stages
+4 and 5 are in progress: comoving MHD and comoving viscosity are being built.
 
 Goal: hold the comoving solver to exact solutions for the amplitude and the phase of linear
 waves, with pressure and self-gravity together, for any gamma; and have the same tests ready,

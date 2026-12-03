@@ -6,6 +6,8 @@ import { coolRate, defaultCoolingParams } from '../cooling/cooling';
 import { defaultEosParams, makeEos } from '../eos/eos';
 import type { Sim, SimConfig } from '../sim';
 import type { AmrSim } from '../amr/amr_sim';
+import { closed43, evolveWave, type Complex, type WaveSystem } from '../reference/comoving_waves';
+import type { Gpu } from '../gpu/device';
 import { withAmr, withSim, type TestDef } from './tests';
 
 const EDS: Cosmology = { omegaM: 1, omegaL: 0, aStart: 0.01 };
@@ -417,3 +419,229 @@ export const COSMO_TESTS: TestDef[] = [
     },
   },
 ];
+
+// ---------------------------------------------------------------------------------------------
+// Linear waves against the float64 reference (src/reference/comoving_waves.ts; Berlok 2022)
+
+const KW = 2 * Math.PI;
+
+/** A plane wave along x in a periodic box of comoving side 1, as Berlok's tests set it. */
+interface WaveCase {
+  cosmo: Cosmology;
+  gamma: number;
+  /** Omega_s = k Vs / H0, with Vs the proper sound speed at a = 1 */
+  os: number;
+  /** self-gravity (Omega_g^2 = 3 Omega_m / 2 follows) */
+  gravity: boolean;
+  /** delta at the start, and du / Vs there (Berlok's A_rho and A_u, scaled down together; complex: a sine part) */
+  aRho: number;
+  aU: number | Complex;
+  aEnd: number;
+  /** cells a side (3D with gravity; 2D without) */
+  n: number;
+  stops?: number;
+  /** compare with the gamma = 4/3 closed form instead of the ODE (Einstein-de Sitter) */
+  closed?: boolean;
+}
+
+const WAVE_A = 2e-3;
+const waveCase = (over: Partial<WaveCase>): WaveCase => ({ cosmo: EDS, gamma: 5 / 3, os: 2, gravity: true, aRho: WAVE_A, aU: 5 * WAVE_A, aEnd: 1, n: 64, ...over });
+const asComplex = (z: number | Complex): Complex => (typeof z === 'number' ? { re: z, im: 0 } : z);
+
+const waveSystem = (c: WaveCase): WaveSystem => ({
+  cosmo: c.cosmo, gamma: c.gamma, k: KW, vs: c.os / KW, vg2: c.gravity ? (4 * Math.PI * cosmoG(c.cosmo)) / (KW * KW) : 0,
+});
+
+/** The stops, equal in ln a from the start to aEnd. */
+const waveStops = (c: WaveCase) => Array.from({ length: c.stops ?? 40 }, (_, j) => c.cosmo.aStart * Math.pow(c.aEnd / c.cosmo.aStart, (j + 1) / (c.stops ?? 40)));
+
+function waveProblem(c: WaveCase): Problem {
+  const vs = c.os / KW;
+  const p0 = (vs * vs * Math.pow(c.cosmo.aStart, -3 * (c.gamma - 1))) / c.gamma;
+  const u = asComplex(c.aU);
+  return universe(c.cosmo, c.aEnd, () => (x) => {
+    const d = c.aRho * Math.cos(KW * x);
+    // v = Re[A_u Vs exp(i k x)]
+    return { rho: 1 + d, vx: vs * (u.re * Math.cos(KW * x) - u.im * Math.sin(KW * x)), vy: 0, vz: 0, p: p0 * (1 + c.gamma * d), s: 0 };
+  }, { eosParams: { gamma: c.gamma }, gravity: c.gravity ? 'periodic' : 'off', supports2d: !c.gravity });
+}
+
+/** The complex amplitudes of density and velocity in exp(i k x), from cells' positions along x. */
+function waveFit(x: ArrayLike<number>, rho: ArrayLike<number>, mx: ArrayLike<number>, w: ArrayLike<number>, count: number) {
+  let wsum = 0;
+  let mean = 0;
+  for (let q = 0; q < count; q++) {
+    wsum += w[q];
+    mean += w[q] * rho[q];
+  }
+  mean /= wsum;
+  let dc = 0;
+  let ds = 0;
+  let vc = 0;
+  let vs = 0;
+  for (let q = 0; q < count; q++) {
+    const cs = Math.cos(KW * x[q]);
+    const sn = Math.sin(KW * x[q]);
+    const d = rho[q] / mean - 1;
+    const v = mx[q] / rho[q];
+    dc += w[q] * d * cs;
+    ds += w[q] * d * sn;
+    vc += w[q] * v * cs;
+    vs += w[q] * v * sn;
+  }
+  const f = 2 / wsum;
+  // Re[(c - i s) exp(i k x)] = c cos kx + s sin kx
+  return { delta: { re: dc * f, im: -ds * f } as Complex, v: { re: vc * f, im: -vs * f } as Complex };
+}
+
+interface WaveOut {
+  delta_error: number;
+  velocity_error: number;
+  /** the amplitude's and the phase's errors apart (delta; the phase in radians) */
+  amplitude_error: number;
+  phase_error: number;
+  final_a: number;
+  steps: number;
+  max_delta: number;
+  end_delta: number;
+}
+
+/** Runs a wave case on the GPU and compares it with the reference at every stop. */
+async function waveRun(gpu: Gpu, c: WaveCase, blocks = false): Promise<WaveOut> {
+  const sys = waveSystem(c);
+  const stops = waveStops(c);
+  const u0 = asComplex(c.aU);
+  const ref = c.closed
+    ? stops.map((a) => {
+        const f = closed43({ os: c.os, og: c.gravity ? Math.sqrt((3 * c.cosmo.omegaM) / 2) : 0, ai: c.cosmo.aStart, aRho: c.aRho, aU: u0 }, a);
+        return { a, delta: f.delta, v: { re: f.u.re * sys.vs, im: f.u.im * sys.vs } };
+      })
+    : evolveWave(sys, c.cosmo.aStart, { re: c.aRho, im: 0 }, { re: u0.re * sys.vs, im: u0.im * sys.vs }, stops);
+  const p = waveProblem(c);
+  const dims: Partial<SimConfig> = c.gravity ? {} : { ndim: 2 };
+  const mD = Math.max(...ref.map((r) => Math.hypot(r.delta.re, r.delta.im)));
+  const mV = Math.max(...ref.map((r) => Math.hypot(r.v.re, r.v.im)));
+  const o = { delta_error: 0, velocity_error: 0, amplitude_error: 0, phase_error: 0 } as WaveOut;
+  const body = async (sim: Sim | AmrSim) => {
+    let i = 0;
+    await through(sim, c.cosmo, stops, async () => {
+      let fit;
+      if (blocks) {
+        const l = await (sim as AmrSim).readLeaves();
+        const w = Array.from(l.dx, (h) => h ** (c.gravity ? 3 : 2));
+        const rho = new Float32Array(l.count);
+        const mx = new Float32Array(l.count);
+        for (let q = 0; q < l.count; q++) {
+          rho[q] = l.u1[4 * q];
+          mx[q] = l.u1[4 * q + 1];
+        }
+        fit = waveFit(l.x, rho, mx, w, l.count);
+      } else {
+        const { u1 } = await (sim as Sim).readState();
+        const cells = u1.length / 4;
+        const x = new Float64Array(cells);
+        const rho = new Float64Array(cells);
+        const mx = new Float64Array(cells);
+        const w = new Float64Array(cells).fill(1);
+        for (let q = 0; q < cells; q++) {
+          x[q] = ((q % c.n) + 0.5) / c.n - 0.5;
+          rho[q] = u1[4 * q];
+          mx[q] = u1[4 * q + 1];
+        }
+        fit = waveFit(x, rho, mx, w, cells);
+      }
+      const r = ref[i++];
+      // Re and Im apart (Berlok holds them apart: together they are amplitude and phase), against the largest amplitude
+      o.delta_error = Math.max(o.delta_error, Math.abs(fit.delta.re - r.delta.re) / mD, Math.abs(fit.delta.im - r.delta.im) / mD);
+      o.velocity_error = Math.max(o.velocity_error, Math.abs(fit.v.re - r.v.re) / mV, Math.abs(fit.v.im - r.v.im) / mV);
+      const ra = Math.hypot(r.delta.re, r.delta.im);
+      o.amplitude_error = Math.max(o.amplitude_error, Math.abs(Math.hypot(fit.delta.re, fit.delta.im) - ra) / mD);
+      let dph = Math.atan2(fit.delta.im, fit.delta.re) - Math.atan2(r.delta.im, r.delta.re);
+      while (dph > Math.PI) dph -= 2 * Math.PI;
+      while (dph < -Math.PI) dph += 2 * Math.PI;
+      o.phase_error = Math.max(o.phase_error, Math.abs(dph));
+    });
+    const d = await sim.diagnostics();
+    o.final_a = d.scale!;
+    o.steps = d.steps;
+  };
+  if (blocks) await withAmr(gpu, p, c.n, { ...dims, amrLevels: 0 }, body);
+  else await withSim(gpu, p, c.n, dims, body);
+  o.max_delta = mD / c.aRho;
+  o.end_delta = Math.hypot(ref[ref.length - 1].delta.re, ref[ref.length - 1].delta.im) / c.aRho;
+  return o;
+}
+
+/** Runs the named cases, records each one's errors, and passes when each is within its bound. */
+async function waveSuite(gpu: Gpu, cases: [string, WaveCase, number, boolean?][], extra?: (m: Record<string, number>) => boolean) {
+  const m: Record<string, number> = {};
+  let pass = true;
+  for (const [name, c, bound, blocks] of cases) {
+    const r = await waveRun(gpu, c, blocks);
+    for (const key of ['delta_error', 'velocity_error', 'amplitude_error', 'phase_error', 'steps', 'max_delta', 'end_delta'] as const) m[`${name}_${key}`] = r[key];
+    pass = pass && Math.abs(r.final_a - c.aEnd) < 1e-3 && r.delta_error < bound && r.velocity_error < bound;
+  }
+  return { pass: pass && (extra?.(m) ?? true), metrics: m };
+}
+
+const WAVE_SETUP =
+  'Einstein-de Sitter (unless said), periodic box, a plane wave of 0.2% (A_rho = 2e-3, du/Vs = 5 delta; 0.05% where it grows), a = 0.01 to 1, 40 stops equal in ln a, density and velocity projected on exp(ikx), Re and Im each within the bound of the float64 reference (src/reference/comoving_waves.ts, Berlok 2022) in units of the largest amplitude';
+
+COSMO_TESTS.push(
+  {
+    id: 'cosmo-wave-53',
+    name: 'Comoving coordinates: standing waves with pressure and gravity, gamma = 5/3',
+    criterion: `${WAVE_SETUP}, gamma = 5/3 with self-gravity (64^3): oscillating through the Jeans scale (Omega_s = 1.5) within 2.5%, growing against the pressure (Omega_s = 0.8, amplitude up 1.75-fold) within 0.7%, and in a flat Lambda model (Omega_s = 1, Omega_m = 0.3) within 3%; the error at 32^3 is more than 3 times the 64^3 one (second order)`,
+    run: (gpu) =>
+      waveSuite(
+        gpu,
+        [
+          ['osc', waveCase({ gamma: 5 / 3, os: 1.5 }), 0.025],
+          ['osc_n32', waveCase({ gamma: 5 / 3, os: 1.5, n: 32 }), 0.09],
+          ['grow', waveCase({ gamma: 5 / 3, os: 0.8, aRho: 5e-4, aU: 2.5e-3 }), 0.007],
+          ['lcdm', waveCase({ cosmo: LCDM, gamma: 5 / 3, os: 1 }), 0.03],
+        ],
+        (m) => m.osc_n32_delta_error > 3 * m.osc_delta_error,
+      ),
+  },
+  {
+    id: 'cosmo-wave-43',
+    name: 'Comoving coordinates: standing waves with pressure and gravity, gamma = 4/3',
+    criterion: `${WAVE_SETUP}, gamma = 4/3 with self-gravity: oscillating (Omega_s = 4, 64^3) within 0.6%, growing 17-fold against the pressure (Omega_s = 0.8, 64^3) within 0.7%, and the oscillating one on blocks (32^3, one timestep for all) within 2%`,
+    run: (gpu) =>
+      waveSuite(gpu, [
+        ['osc', waveCase({ gamma: 4 / 3, os: 4 }), 0.006],
+        ['grow', waveCase({ gamma: 4 / 3, os: 0.8, aRho: 5e-4, aU: 2.5e-3 }), 0.007],
+        ['blocks', waveCase({ gamma: 4 / 3, os: 4, n: 32 }), 0.02, true],
+      ]),
+  },
+  {
+    id: 'cosmo-wave-critical',
+    name: 'Comoving coordinates: the critical standing wave, gamma = 4/3',
+    criterion: `${WAVE_SETUP}, gamma = 4/3 at kappa = 0 (sigma = 1/4), where neither oscillation nor growth wins and the closed form is logarithmic, against it: with self-gravity (Omega_s = 5/4, 64^3) within 0.6%, without (Omega_s = 1/4, 128^2) within 0.04%`,
+    run: (gpu) =>
+      waveSuite(gpu, [
+        ['gravity', waveCase({ gamma: 4 / 3, os: 1.25, closed: true }), 0.006],
+        ['no_gravity', waveCase({ gamma: 4 / 3, os: 0.25, gravity: false, n: 128, closed: true }), 4e-4],
+      ]),
+  },
+  {
+    id: 'cosmo-wave-travel',
+    name: 'Comoving coordinates: a traveling wave with pressure and gravity, gamma = 4/3',
+    criterion: `${WAVE_SETUP}, but a traveling wave (the one mode exp(i psi), psi = kappa ln(a/a_i), kappa = 4.1) started at the a_i for which it makes exactly 3 periods by a = 1, against the closed form (gamma = 4/3, Omega_s = 4.19, self-gravity, 64^3): within 0.7% in Re and Im, so the phase to 0.02 rad and the amplitude (which falls to 31% of its start) to 0.1% of it`,
+    run: (gpu) => {
+      const os = 4.19;
+      const og = Math.sqrt(1.5);
+      const kappa = Math.sqrt(os * os - og * og - 1 / 16);
+      const ai = Math.exp((-2 * Math.PI * 3) / kappa);
+      const cosmo: Cosmology = { omegaM: 1, omegaL: 0, aStart: ai };
+      // The one mode exp(i psi): A_u = -A_rho (kappa + i/4) / (Omega_s sqrt(a_i)).
+      const f = -WAVE_A / (os * Math.sqrt(ai));
+      return waveSuite(
+        gpu,
+        [['travel', waveCase({ cosmo, gamma: 4 / 3, os, aU: { re: f * kappa, im: f / 4 }, closed: true }), 0.007]],
+        (m) => m.travel_phase_error < 0.02 && m.travel_amplitude_error < 1e-3,
+      );
+    },
+  },
+);

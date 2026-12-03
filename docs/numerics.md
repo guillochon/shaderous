@@ -2998,6 +2998,39 @@ start, or coarse everywhere, reproduces the uniform grid at that size to every d
 followed the caustic when it was moved off the blocks' faces; and with no re-mesh the coarse-fine
 boundary, a quarter of the box from the caustic, costs nothing measurable.
 
+**Linear waves with pressure and gravity** are held to the system of
+[Berlok (2022)](https://doi.org/10.1093/mnras/stac1882) for a plane wave $`e^{ikx}`$ in uniform gas,
+with $`\delta`$ the relative perturbation of the comoving density and $`w = a v`$:
+
+```math
+\partial_t\delta = -\tfrac{ik}{a^2}\,w,\qquad
+\partial_t w = -ik\left[V_s^2 a^{-3(\gamma-1)} + \frac{V_A^2 - V_g^2}{a}\right]\delta - \Gamma(a)\,w,
+```
+
+$`V_s`$ the proper sound speed at $`a = 1`$, $`V_g^2 = 4\pi G\bar\rho/k^2`$ (so
+$`\Omega_g^2 = k^2V_g^2/H_0^2 = 3\Omega_m/2`$ whatever the box: gravity is on at that strength or off),
+$`V_A^2 = B_c^2/4\pi\bar\rho`$ with $`B_c = a^2B`$ and $`\Gamma`$ a damping rate. The float64
+reference (`src/reference/comoving_waves.ts`) integrates it with RK4 in $`\ln a`$ for any $`\gamma`$
+and any background (his general-$`\gamma`$ solution needs Bessel functions of imaginary order); it is
+held to a fixture of his solutions (`tests/unit/fixtures/comoving_waves.json`, made by
+`tools/comoving/berlok_fixture.py`: his right-hand side and closed forms transcribed and integrated
+with scipy's BDF) to $`3\times10^{-6}`$, and to the $`\gamma = 4/3`$ closed form
+(oscillating, growing and at $`\kappa = 0`$) to $`10^{-8}`$. The GPU tests start a wave of 0.2% in
+Einstein-de Sitter from $`a = 0.01`$ to 1, project density and velocity on $`e^{ikx}`$ at 40 stops
+and compare real and imaginary parts, in units of the largest amplitude (so amplitude and phase
+together). Resolution study ($`\gamma = 5/3`$, $`\Omega_s = 2`$, self-gravity, error in $`\delta`$
+over the run, 16, 32 and 64 cells a wavelength): 24%, 6.6% and 1.7%, a factor 3.7 to 3.9 a doubling
+(second order); the wave turns some five times and its amplitude falls to 0.8 of the start, so what
+is measured is mostly the scheme's dispersion, which is why the tests use 64 cells. At 64 cells:
+$`\gamma = 5/3`$ oscillating through the Jeans scale ($`\Omega_s = 1.5`$) 1.3%, growing against the
+pressure ($`\Omega_s = 0.8`$, amplitude 1.75-fold) 0.35%, in flat $`\Lambda`$CDM ($`\Omega_s = 1`$)
+1.5%; $`\gamma = 4/3`$ oscillating ($`\Omega_s = 4`$) 0.3%, growing 17-fold 0.25%, the same on blocks
+(32 cells) 1.0%; the critical case $`\kappa = 0`$ ($`\Omega_s = 5/4`$ with gravity, 1/4 without) 0.3%
+and 0.016% (128$`^2`$ cells); and a traveling wave ($`e^{i\psi}`$ only, $`a_i`$ chosen so that it
+makes exactly three periods by $`a = 1`$, its amplitude falling to 31%) 0.3%, its phase within 0.009
+rad and its amplitude within 0.04%. No solver error showed: the errors converge as the scheme's
+order says, so the drag split, the gravity kick and the $`1/a`$ in the gradients stand.
+
 ### Shearing box
 
 `physics.shear` sets up the local model of a differentially rotating disk: a Cartesian box

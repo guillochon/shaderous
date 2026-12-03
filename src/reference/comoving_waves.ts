@@ -94,9 +94,9 @@ export interface Closed43 {
   og?: number;
   /** the start of the integration */
   ai: number;
-  /** A_rho: delta at ai. A_u: du / Vs at ai, with Vs the sound speed at a = 1 */
+  /** A_rho: delta at ai. A_u: du / Vs at ai, with Vs the sound speed at a = 1 (complex for a traveling wave) */
   aRho: number;
-  aU: number;
+  aU: number | Complex;
 }
 
 /** kappa^2 of the gamma = 4/3 solution: sigma^2 - 1/16, sigma^2 = Os^2 + OA^2 - Og^2. */
@@ -127,9 +127,16 @@ export function closed43(c: Closed43, a: number): { delta: Complex; u: Complex }
   const rai = Math.sqrt(c.ai);
   const d4 = Math.pow(a / c.ai, -0.25);
   const u4 = Math.pow(a / c.ai, -0.75);
+  const au = typeof c.aU === 'number' ? { re: c.aU, im: 0 } : c.aU;
   // delta = d4 [ A_rho C + (A_rho - 4 i Os rai A_u) S / 4 ]
-  const delta = { re: d4 * (c.aRho * C + (c.aRho * S) / 4), im: d4 * ((-4 * c.os * rai * c.aU * S) / 4) };
+  const delta = {
+    re: d4 * (c.aRho * C + (c.aRho * S) / 4 + c.os * rai * au.im * S),
+    im: d4 * (-c.os * rai * au.re * S),
+  };
   // du/Vs = u4 [ A_u C - (A_u / 4 + i A_rho (1 + 16 kappa^2) / (16 rai Os)) S ]
-  const u = { re: u4 * (c.aU * C - (c.aU * S) / 4), im: u4 * (-(c.aRho * (1 + 16 * k2)) / (16 * rai * c.os)) * S };
+  const u = {
+    re: u4 * (au.re * C - (au.re * S) / 4),
+    im: u4 * (au.im * C - (au.im * S) / 4 - ((c.aRho * (1 + 16 * k2)) / (16 * rai * c.os)) * S),
+  };
   return { delta, u };
 }
