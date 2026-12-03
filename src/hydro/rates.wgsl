@@ -34,7 +34,7 @@ var<workgroup> wg_max: array<atomic<u32>, 8>;
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
   let blk = 2u * ((lid.x >> 2u) + 2u * (lid.y >> 2u));
   if (all(gid < P.dims.xyz)) {
-    g_dx = P.dx;
+    set_proper_dx(P.dx, P.cosmo.w);
     let c = vec3<i32>(gid);
     let u2 = textureLoad(U2, c, 0);
     comp_use(comp_tex(c));
