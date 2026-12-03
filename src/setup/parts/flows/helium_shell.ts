@@ -77,9 +77,9 @@ function spot(ctx: FlowInitContext, p: Shell, ndim: 1 | 2 | 3) {
 const heliumShell: FlowDef<Shell & Record<string, number | boolean>> = {
   name: 'helium-shell-ignition',
   label: 'Helium shell with a hot spot',
-  tip: 'Turns the outermost mass of the first star into helium over a carbon-oxygen core and heats a spot at the base of that shell, on the +z axis. Needs the 13 species of the burning network, the tabulated equation of state and physical units.',
+  tip: 'Turns the outermost mass of the first star, a white dwarf, into helium over a carbon-oxygen core and heats a spot at the base of that shell, on the +z axis. Needs the 13 species of the burning network, the tabulated equation of state and physical units.',
   wholeBox: false,
-  requires: [{ fact: 'parts.star', reason: 'Needs a star: the shell is laid on it' }, { fact: 'units.own' }, { fact: 'species.aprox13' }, { fact: 'physics.eos', is: 'helmholtz', reason: 'Needs the tabulated (Helmholtz) equation of state: the shell and its hot spot are laid down through it' }],
+  requires: [{ fact: 'parts.star.white-dwarf', reason: 'Needs a white dwarf: the shell is laid on a cold carbon-oxygen star, and its 3e9 K hot spot would only blow up any other gas (a polytrope or planet has a timestep of 1e-12 and the run never advances)' }, { fact: 'units.own' }, { fact: 'species.aprox13' }, { fact: 'physics.eos', is: 'helmholtz', reason: 'Needs the tabulated (Helmholtz) equation of state: the shell and its hot spot are laid down through it' }],
   fields: {
     mhe: { label: 'Helium shell (M☉)', default: 0.05, min: 0.005, max: 0.15, step: 0.005, tip: 'Mass of the helium shell: the outermost mass of the star' },
     tign: { label: 'Ignition temperature (10⁹ K)', default: 3, min: 1, max: 6, step: 0.25, tip: 'Temperature of the hot spot that sets the helium alight, in 1e9 K' },

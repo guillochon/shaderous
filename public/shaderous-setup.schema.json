@@ -4426,7 +4426,7 @@
        "name"
       ],
       "additionalProperties": false,
-      "description": "Turns the outermost mass of the first star into helium over a carbon-oxygen core and heats a spot at the base of that shell, on the +z axis. Needs the 13 species of the burning network, the tabulated equation of state and physical units."
+      "description": "Turns the outermost mass of the first star, a white dwarf, into helium over a carbon-oxygen core and heats a spot at the base of that shell, on the +z axis. Needs the 13 species of the burning network, the tabulated equation of state and physical units."
      },
      {
       "type": "object",

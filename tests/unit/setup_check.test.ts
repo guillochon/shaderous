@@ -30,7 +30,10 @@ describe('checkSetup', () => {
     const flow = (name: string, over: Partial<SetupSpec> = {}) => texts(setup(over, [{ kind: 'flow', name }]), 'error');
     expect(has(flow('first-core'), /needs physical units/i)).toBe(true);
     expect(has(flow('co-ignition'), /needs physical units/i)).toBe(true);
-    expect(has(flow('helium-shell-ignition'), /needs a star/i)).toBe(true);
+    expect(has(flow('helium-shell-ignition'), /needs a white dwarf/i)).toBe(true);
+    // The link of a random setup that never advanced: the shell on a polytrope (dt ~ 1e-12).
+    const onPolytrope = texts(setup({ domain: { ndim: 3, n: 64, units: { length: { unit: 'Rearth', value: 1 }, mass: { unit: 'Mearth', value: 1 } } }, physics: { eos: 'helmholtz', species: 'aprox13' } }, [{ kind: 'star', id: 's', type: 'polytrope', mass: 0.185, radius: 0.0859, n: 1.5 }, { kind: 'flow', name: 'helium-shell-ignition' }]), 'error');
+    expect(has(onPolytrope, /needs a white dwarf/i)).toBe(true);
     expect(has(flow('shearing-noise'), /needs a shearing box/i)).toBe(true);
     expect(has(flow('zeldovich'), /needs comoving coordinates/i)).toBe(true);
     // Seed 10747: a field given on the faces is divergence-free in Cartesian coordinates only.
