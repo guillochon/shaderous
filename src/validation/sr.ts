@@ -90,10 +90,11 @@ async function primsOf(sim: Sim): Promise<SrPrim[]> {
 }
 
 /** Totals of D, S and tau over the grid (float64 sums of the stored state). */
-async function totals(sim: Sim): Promise<number[]> {
+async function totals(sim: Sim, gasOnly = false): Promise<number[]> {
   const { u1, u2 } = await sim.readState();
   const t = [0, 0, 0, 0, 0];
   for (let o = 0; o < u1.length; o += 4) {
+    if (gasOnly && u2[o + 3] > 0.5) continue; // an obstacle's cells (the solid flag is U2.w)
     t[0] += u1[o];
     t[1] += u1[o + 1];
     t[2] += u1[o + 2];
@@ -379,18 +380,20 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-conservation',
     name: 'Special relativity: conservation at W = 5',
-    criterion: 'A periodic 2D flow at W = 5 with density and pressure perturbations, 64^2, 300 steps: totals of D, S and tau each change by < 1e-5 of their size',
+    criterion: 'A periodic 2D flow at W = 5 with density and pressure perturbations, 64^2, 1000 steps: totals of D, S and tau each change by < 1e-5 of their size; and both cells of every face compute the same flux to the bit (DEBUG_FLUX, Sim.fluxMismatch), at the start and after the 1000 steps',
     async run(gpu) {
       const v = Math.sqrt(1 - 1 / 25) / Math.SQRT2;
       const pr = srProblem('sr-conservation', 1e9, (x, y) => at(1 + 0.5 * Math.sin(2 * Math.PI * x) * Math.cos(4 * Math.PI * y), 1 + 0.5 * Math.cos(2 * Math.PI * (x + y)), v, v), 'periodic');
       return withSim(gpu, pr, 64, { ...SR, ndim: 2 }, async (sim) => {
         const a = await totals(sim);
-        await stepN(sim, 300);
+        const f0 = await sim.fluxMismatch();
+        await stepN(sim, 1000);
         const b = await totals(sim);
         const d = await sim.diagnostics();
+        const f1 = await sim.fluxMismatch();
         const scale = [a[0], Math.hypot(a[1], a[2], a[3]), Math.hypot(a[1], a[2], a[3]), Math.hypot(a[1], a[2], a[3]), a[4]];
         const drift = a.map((x, k) => Math.abs(b[k] - x) / scale[k]);
-        return { pass: Math.max(...drift) < 1e-5 && d.floored === 0, metrics: { D: drift[0], Sx: drift[1], Sy: drift[2], Sz: drift[3], tau: drift[4], max_lorentz: d.maxMach, t: d.t, floored: d.floored } };
+        return { pass: Math.max(...drift) < 1e-5 && d.floored === 0 && f0.mismatched === 0 && f1.mismatched === 0 && f1.faces > 0, metrics: { D: drift[0], Sx: drift[1], Sy: drift[2], Sz: drift[3], tau: drift[4], max_lorentz: d.maxMach, t: d.t, floored: d.floored, faces: f1.faces, mismatched_start: f0.mismatched, mismatched_end: f1.mismatched } };
       });
     },
   },
@@ -441,7 +444,7 @@ export const SR_TESTS: TestDef[] = [
   {
     id: 'sr-blast-2d',
     name: 'Special relativity: 2D blast symmetry',
-    criterion: 'p = 1000 inside radius 0.1, 0.01 outside, 128^2, t = 0.15 (later the center empties to 1e-6 of the density and its gas reaches W = 40, where even the float64 reference loses its symmetry): the mirror images in x and y and the image across the diagonal equal to 1e-5 of the largest density (measured: all three equal to the bit; across the diagonal 3e-3 before the sums of squares were made independent of the order of their terms, hydro/common.wgsl sum3); no floored cells',
+    criterion: 'The same in a 3D grid, 64^3, the blast a cylinder along z: every layer equal to the first to 1e-5 of the largest density, the layer’s mirror images in x and y and across the diagonal equal to 1e-5, no floored cell, the layer within 0.02 (mean density difference) of the 2D run at 64^2. p = 1000 inside radius 0.1, 0.01 outside, 128^2, t = 0.15 (later the center empties to 1e-6 of the density and its gas reaches W = 40, where even the float64 reference loses its symmetry): the mirror images in x and y and the image across the diagonal equal to 1e-5 of the largest density (measured: all three equal to the bit; across the diagonal 3e-3 before the sums of squares were made independent of the order of their terms, hydro/common.wgsl sum3); no floored cells',
 
     async run(gpu) {
       const n = 128;
@@ -464,9 +467,38 @@ export const SR_TESTS: TestDef[] = [
             });
           }
         const worst = Math.max(...asym);
+        // The same blast, a cylinder, in a 3D grid: every layer along z equals the first (to the bit),
+        // and the layer keeps the mirror images; the 2D run's own timesteps differ (a third axis's sound
+        // speed enters the step), so it is compared by its mean density difference, not cell by cell.
+        const n3 = 64;
+        const layers = await withSim(gpu, pr, n3, { ...SR, ndim: 3 }, async (s3) => {
+          await s3.runToEnd();
+          const q3 = await primsOf(s3);
+          const d3 = await s3.diagnostics();
+          const r3 = (i: number, j: number, k: number) => q3[(k * n3 + j) * n3 + i].rho;
+          let peak = 0;
+          let zdiff = 0;
+          let mirror = 0;
+          for (let k = 0; k < n3; k++)
+            for (let j = 0; j < n3; j++)
+              for (let i = 0; i < n3; i++) {
+                const r = r3(i, j, k);
+                peak = Math.max(peak, r);
+                zdiff = Math.max(zdiff, Math.abs(r - r3(i, j, 0)));
+                mirror = Math.max(mirror, Math.abs(r - r3(n3 - 1 - i, j, k)), Math.abs(r - r3(i, n3 - 1 - j, k)), Math.abs(r - r3(j, i, k)));
+              }
+          const flat = await withSim(gpu, pr, n3, { ...SR, ndim: 2 }, async (s2) => {
+            await s2.runToEnd();
+            const q2 = await primsOf(s2);
+            let diff = 0;
+            for (let j = 0; j < n3; j++) for (let i = 0; i < n3; i++) diff += Math.abs(q2[j * n3 + i].rho - r3(i, j, 0));
+            return diff / (n3 * n3);
+          });
+          return { peak, zdiff: zdiff / peak, mirror: mirror / peak, versus_2d: flat, floored: d3.floored };
+        });
         return {
-          pass: worst < 1e-5 * big && d.floored === 0,
-          metrics: { asymmetry: worst / big, mirror_x: asym[0] / big, mirror_y: asym[1] / big, diagonal: asym[2] / big, at_x: at[0], at_y: at[1], at_diagonal: at[2], peak_density: big, max_lorentz: d.maxMach, floored: d.floored, steps } as Record<string, number | string>,
+          pass: worst < 1e-5 * big && d.floored === 0 && layers.zdiff < 1e-5 && layers.mirror < 1e-5 && layers.floored === 0 && layers.versus_2d < 0.02,
+          metrics: { layers_3d_z_difference: layers.zdiff, layers_3d_mirror: layers.mirror, layers_3d_floored: layers.floored, layers_3d_mean_difference_from_2d: layers.versus_2d, asymmetry: worst / big, mirror_x: asym[0] / big, mirror_y: asym[1] / big, diagonal: asym[2] / big, at_x: at[0], at_y: at[1], at_diagonal: at[2], peak_density: big, max_lorentz: d.maxMach, floored: d.floored, steps } as Record<string, number | string>,
         };
       });
     },
@@ -1098,6 +1130,137 @@ export const SR_TESTS: TestDef[] = [
         const dT = Math.abs(b[4] / a[4] - 1);
         return { pass: dD < 1e-5 && dT < 1e-5 && d.floored === 0, metrics: { D: dD, tau: dT, floored: d.floored, max_lorentz: d.maxMach, steps } };
       });
+    },
+  },
+  {
+    id: 'sr-wall-obstacle',
+    name: 'Special relativity: a blast wave reflected off an obstacle',
+    criterion: 'The first blast wave in a 1D box with reflecting walls and a solid slab (0.2 < x < 0.3) in its way, 512 cells, to t = 1.0 (the shock meets the slab at t = 0.24 and the wall behind it never feels it); the same blast in a 2D box (128^2, p = 100 inside radius 0.1) with a solid square, to t = 0.4: D and tau of the gas cells conserved to 1e-5 (none through the obstacle or the walls), the slab’s cells and the gas shut off behind it unchanged (1D: density within 1e-6 of 1), no floored cell',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      let pass = true;
+      // 1D: the slab; the gas right of it is a closed pocket that the blast never reaches.
+      const slab = (x: number) => x > 0.2 && x < 0.3;
+      const one = srProblem('sr-wall-obstacle-1d', 1.0, (x) => ({ ...(x < 0 ? at(BLAST1.L.rho, BLAST1.L.p) : at(BLAST1.R.rho, BLAST1.R.p)), ...(slab(x) ? { solid: true } : {}) }), 'reflect');
+      await withSim(gpu, one, 512, { ...SR, ndim: 1 }, async (sim) => {
+        const a = await totals(sim, true);
+        const start = await sim.readState();
+        await sim.runToEnd();
+        const b = await totals(sim, true);
+        const d = await sim.diagnostics();
+        const q = await primsOf(sim);
+        const { u1, u2 } = await sim.readState();
+        let solidCells = 0;
+        let pocket = 0;
+        let slabD = 0;
+        q.forEach((c, i) => {
+          const x = (i + 0.5) / 512 - 0.5;
+          if (u2[4 * i + 3] > 0.5) {
+            solidCells++;
+            slabD = Math.max(slabD, Math.abs(u1[4 * i] - start.u1[4 * i]));
+          } else if (x > 0.3) pocket = Math.max(pocket, Math.abs(c.rho - 1));
+        });
+        const dD = Math.abs(b[0] / a[0] - 1);
+        const dT = Math.abs(b[4] / a[4] - 1);
+        metrics.d1_D = dD;
+        metrics.d1_tau = dT;
+        metrics.d1_pocket_density = pocket;
+        metrics.d1_solid_cells = solidCells;
+        metrics.d1_floored = d.floored;
+        pass &&= dD < 1e-5 && dT < 1e-5 && pocket < 1e-6 && solidCells > 40 && d.floored === 0 && slabD === 0;
+      });
+      // 2D: a square obstacle off center, a blast from the center in a closed box.
+      const sq = (x: number, y: number) => Math.abs(x - 0.25) < 0.08 && Math.abs(y - 0.05) < 0.08;
+      const two = srProblem('sr-wall-obstacle-2d', 0.4, (x, y) => ({ ...at(1, Math.hypot(x, y) < 0.1 ? 100 : 0.01), ...(sq(x, y) ? { solid: true } : {}) }), 'reflect');
+      await withSim(gpu, two, 128, { ...SR, ndim: 2 }, async (sim) => {
+        const a = await totals(sim, true);
+        await sim.runToEnd();
+        const b = await totals(sim, true);
+        const d = await sim.diagnostics();
+        const dD = Math.abs(b[0] / a[0] - 1);
+        const dT = Math.abs(b[4] / a[4] - 1);
+        metrics.d2_D = dD;
+        metrics.d2_tau = dT;
+        metrics.d2_floored = d.floored;
+        metrics.d2_max_lorentz = d.maxMach;
+        pass &&= dD < 1e-5 && dT < 1e-5 && d.floored === 0;
+      });
+      return { pass, metrics };
+    },
+  },
+  {
+    id: 'sr-wave',
+    name: 'Special relativity: the isentropic simple wave (Zhang & MacFadyen 2006)',
+    criterion: 'rho = 1 + ((x/0.3)^2 - 1)^4 for |x| < 0.3, p = 100 rho^(5/3), v from the Riemann invariant (0 where rho = 1), gamma = 5/3, -0.35 < x < 1, t = 0.8, at 128, 256, 512 and 1024 cells: the exact density by characteristics (no shock has formed); the L1 error falls at second order between 256 and 1024 (rate > 1.8) and is under 2e-3 at 1024',
+    async run(gpu) {
+      const G = G53;
+      const K = 100;
+      const L = 0.3;
+      const sg = Math.sqrt(G - 1);
+      const g = (c: number) => Math.log((sg + c) / (sg - c)) / sg;
+      const state = (rho: number) => {
+        const p = K * rho ** G;
+        const h = 1 + (G / (G - 1)) * (p / rho);
+        const c = Math.sqrt((G * p) / (rho * h));
+        return { p, c };
+      };
+      const c0 = state(1).c;
+      const rho0 = (x: number) => (Math.abs(x) < L ? 1 + ((x / L) ** 2 - 1) ** 4 : 1);
+      const v0 = (x: number) => {
+        const { c } = state(rho0(x));
+        return Math.tanh(g(c) - g(c0));
+      };
+      // The characteristic speed of the profile at x0: (v + c) / (1 + v c).
+      const lam = (x0: number) => {
+        const v = v0(x0);
+        const { c } = state(rho0(x0));
+        return (v + c) / (1 + v * c);
+      };
+      const tEnd = 0.8;
+      // x = x0 + lam(x0) t is monotonic in x0 (checked below): invert by bisection.
+      const exact = (x: number) => {
+        let lo = -1;
+        let hi = 1.5;
+        for (let i = 0; i < 80; i++) {
+          const mid = 0.5 * (lo + hi);
+          if (mid + lam(mid) * tEnd < x) lo = mid;
+          else hi = mid;
+        }
+        return rho0(0.5 * (lo + hi));
+      };
+      let mono = true;
+      for (let i = 0, prev = -Infinity; i <= 2000; i++) {
+        const x0 = -0.5 + i / 2000;
+        const xt = x0 + lam(x0) * tEnd;
+        if (xt <= prev) mono = false;
+        prev = xt;
+      }
+      const shift = 0.325; // the domain's center
+      const metrics: Record<string, number> = { characteristics_monotonic: mono ? 1 : 0 };
+      const errs: number[] = [];
+      for (const n of [128, 256, 512, 1024]) {
+        const pr = { ...srProblem('sr-wave', tEnd, (x) => {
+          const xp = x + shift;
+          const rho = rho0(xp);
+          return at(rho, state(rho).p, v0(xp));
+        }), box: 1.35 } as Problem;
+        const err = await withSim(gpu, pr, n, { ...SR, ndim: 1 }, async (sim) => {
+          await sim.runToEnd();
+          const q = await primsOf(sim);
+          const d = await sim.diagnostics();
+          let s = 0;
+          q.forEach((c, i) => (s += Math.abs(c.rho - exact((i + 0.5) * (1.35 / n) - 0.35))));
+          metrics[`floored_${n}`] = d.floored;
+          return s / n;
+        });
+        metrics[`l1_${n}`] = err;
+        errs.push(err);
+      }
+      const r1 = Math.log2(errs[1] / errs[2]);
+      const r2 = Math.log2(errs[2] / errs[3]);
+      metrics.rate_256_512 = r1;
+      metrics.rate_512_1024 = r2;
+      return { pass: mono && r1 > 1.8 && r2 > 1.8 && errs[3] < 2e-3, metrics };
     },
   },
   {

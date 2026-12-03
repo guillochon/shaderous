@@ -1,6 +1,7 @@
 // The state of the gas as a set of blocks of primitive variables, independent of how a run
 // stores it: what gets written to a file and read back, and how a run is started from one.
 import { makeEos } from '../eos/eos';
+import { closedForm } from '../reference/sr';
 import { hydrogenParticles, mixMoments, problemCoefficients } from '../species/mixture';
 import type { PointMass, Prim } from '../problems';
 import type { SimConfig } from '../sim';
@@ -132,6 +133,22 @@ export function primitivesFrom(cfg: SimConfig, u1: Float32Array, u2: Float32Arra
   const pressure = pressureOf(cfg, u1, u2, X);
   const count = u1.length / 4;
   const out = Object.fromEntries(VARIABLES.map((v) => [v, new Float32Array(count)])) as Record<Variable, Float32Array>;
+  // Special relativity: the stored state is (D, S, tau) and the internal energy density e; the
+  // primitives are the proper density, v = u / W and the pressure (reference/sr.ts closedForm).
+  if (cfg.relativity === 'special') {
+    for (let i = 0; i < count; i++) {
+      const D = u1[4 * i];
+      const c = closedForm({ D, S: [u1[4 * i + 1], u1[4 * i + 2], u1[4 * i + 3]], tau: u2[4 * i] }, u2[4 * i + 1], cfg.eosParams.gamma);
+      const W = Math.sqrt(1 + c.u[0] * c.u[0] + c.u[1] * c.u[1] + c.u[2] * c.u[2]);
+      out.rho[i] = c.rho;
+      out.vel1[i] = c.u[0] / W;
+      out.vel2[i] = c.u[1] / W;
+      out.vel3[i] = c.u[2] / W;
+      out.press[i] = c.p;
+      out.r0[i] = u2[4 * i + 2] / D;
+    }
+    return out;
+  }
   for (let i = 0; i < count; i++) {
     const rho = u1[4 * i];
     out.rho[i] = rho;
