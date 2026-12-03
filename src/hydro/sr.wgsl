@@ -263,7 +263,7 @@ fn sr_rate_sph(rho: f32, u: vec3<f32>, p: f32, h: vec2<f32>, hp: f32) -> f32 {
   let ar = sr_speeds(rho, u, p, vec3<f32>(1.0, 0.0, 0.0));
   let at = sr_speeds(rho, u, p, vec3<f32>(0.0, 1.0, 0.0));
   var rate = max(abs(ar.x), abs(ar.y)) * h.x + max(abs(at.x), abs(at.y)) * h.y;
-  // (3D: and along phi, over the phi length hp; plans/spherical-3d.md.)
+  // (3D: and along phi, over the phi length hp; docs/numerics.md.)
   if (hp > 0.0) {
     let ap = sr_speeds(rho, u, p, vec3<f32>(0.0, 0.0, 1.0));
     rate += max(abs(ap.x), abs(ap.y)) * hp;

@@ -757,7 +757,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     init: (n, eos, ndim, params, levels) => {
       const f = initOf(at(params), n, eos, ndim, levels);
       if (d.geometry !== 'spherical') return f;
-      // A 3D spherical run's cells are at (r, theta, phi) (plans/spherical-3d.md): the setup's
+      // A 3D spherical run's cells are at (r, theta, phi) (docs/numerics.md): the setup's
       // Cartesian (x, y, z), its velocities turned to (v_r, v_theta, v_phi).
       if (ndim === 3)
         return (r, th, ph) => {

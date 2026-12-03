@@ -828,7 +828,7 @@ export function withSymmetry(cfg: SimConfig, want: readonly boolean[] | undefine
   const allowed = fieldOk ? (cfg.problem.symmetry?.axes ?? [false, false, false]) : [false, false, false];
   const sym = [0, 1, 2].map((a) => !!want?.[a] && allowed[a] && a < cfg.ndim) as [boolean, boolean, boolean];
   // (An axisymmetric run's lower x face is its axis, which reflects as such a plane does.)
-  // (A 3D spherical run's phi faces bound the half of space x > 0: plans/spherical-3d.md.)
+  // (A 3D spherical run's phi faces bound the half of space x > 0: docs/numerics.md.)
   const sph3 = spherical(cfg) && cfg.ndim === 3;
   const bcLo = cfg.bcLo.map((b, a) => (sym[a] || (a === 0 && cylindrical(cfg)) || (a === 1 && spherical(cfg)) || (a === 2 && sph3) ? REFLECT : b)) as Bc3;
   // (A spherical run's theta faces are both its axis: they reflect, v_phi odd across them.)
@@ -1215,7 +1215,7 @@ export function sphericalUnsupported(c: SimConfig): string | null {
   if (c.problem.geometry !== 'spherical') return null;
   const s = c.problem.sphere;
   if (!s || !(s.rMin > 0)) return 'a spherical run needs an inner radius above zero';
-  // 3D (plans/spherical-3d.md): phi from -pi/2 to pi/2 between reflecting faces, the poles cut
+  // 3D (docs/numerics.md): phi from -pi/2 to pi/2 between reflecting faces, the poles cut
   // out; hydrodynamics, special relativity, species and cooling.
   if (c.ndim === 3) {
     const cut = s.thetaCut ?? 0;

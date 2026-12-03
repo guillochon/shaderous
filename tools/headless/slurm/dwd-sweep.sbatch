@@ -1,5 +1,5 @@
 #!/bin/bash
-# The double white dwarf fill sweep (plans/dwd-second-run.md section 1): one run per Roche lobe
+# The double white dwarf fill sweep (the dwd-second-run plan, section 1, in git history): one run per Roche lobe
 # fill, from tools/headless/slurm/dwd-sweep/f<FILL>.shaderous.json (box 16, 2048^3 with 5 levels,
 # one orbit to t = 20). One job per fill, no chaining:
 #   for f in 0.935 0.940 0.945 0.950 0.955 0.960 0.965; do

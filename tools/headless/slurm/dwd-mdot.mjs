@@ -1,4 +1,4 @@
-// Mass transfer in the double white dwarf fill sweep (plans/dwd-second-run.md section 1), from the
+// Mass transfer in the double white dwarf fill sweep (the dwd-second-run plan, section 1, in git history), from the
 // runs' .athdf files. For each file: the donor-dyed mass on the accretor's side of the L1 plane,
 // and the density at L1 over the donor's central density. For each fill: Mdot, the slope of that
 // mass over time after the first quarter orbit. Across the fills: a fit of Mdot = A (f - f0)^3

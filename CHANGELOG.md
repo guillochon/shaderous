@@ -81,7 +81,7 @@ What changed in each release of Shaderous. A release's section here is the body 
   star's and the medium's gas (`sr-jet-breakout-cooling`); and both in 3D spherical
   coordinates on three levels of blocks (`sr-jet-breakout-3d`, `sr-jet-breakout-cooling-3d`).
 - **Spherical runs in 3D**, (r, theta, phi) (`domain.geometry: "spherical"`, `ndim: 3`;
-  plans/spherical-3d.md), on the uniform grid and the adaptive mesh: the half of space x > 0 with
+  docs/numerics.md), on the uniform grid and the adaptive mesh: the half of space x > 0 with
   cones about the poles left out (`domain.thetaCut`, default 10 degrees), so that a jet along x
   runs on the equator and never crosses an axis. Hydrodynamics, special relativity, species and
   cooling; the slice view draws the meridional or the equatorial half-disk.

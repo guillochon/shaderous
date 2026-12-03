@@ -2,7 +2,7 @@
   "format": "shaderous-setup",
   "version": 1,
   "name": "Double white dwarf fill sweep, fill 0.955",
-  "blurb": "Two cold carbon-oxygen white dwarfs on a circular orbit: a 0.6 solar mass donor at 0.955 of its Roche lobe and a 0.9 solar mass accretor, both settled in the Roche potential and tidally locked, in the frame turning with the orbit (tracking the pair's axis, and coming to rest once they have merged). Each is threaded by its own tangled Kolmogorov field confined to the star (plasma beta 1e5 at the center, from different seeds). Helmholtz equation of state; lengths in units of 10,000 km. Fill sweep (plans/dwd-second-run.md section 1): box 16 at 2048^3 with 5 levels, one orbit.",
+  "blurb": "Two cold carbon-oxygen white dwarfs on a circular orbit: a 0.6 solar mass donor at 0.955 of its Roche lobe and a 0.9 solar mass accretor, both settled in the Roche potential and tidally locked, in the frame turning with the orbit (tracking the pair's axis, and coming to rest once they have merged). Each is threaded by its own tangled Kolmogorov field confined to the star (plasma beta 1e5 at the center, from different seeds). Helmholtz equation of state; lengths in units of 10,000 km. Fill sweep (the dwd-second-run plan, section 1, in git history): box 16 at 2048^3 with 5 levels, one orbit.",
   "domain": {
     "ndim": 3,
     "n": 2048,

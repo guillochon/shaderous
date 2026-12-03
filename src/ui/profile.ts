@@ -1,4 +1,4 @@
-// The profile tool's arithmetic and its plot (plans/profile-tool.md): a field along a line through
+// The profile tool's arithmetic and its plot: a field along a line through
 // the box. The line's ends are points of the box in fractions of its computed part, as locate()
 // in app.ts gives them; the GPU samples the field at points along it (render/project.wgsl
 // profile). Nothing here looks at the page but the plot, which draws into a canvas it is given.

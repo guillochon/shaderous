@@ -1,4 +1,4 @@
-"""Prototype of the hybrid burning step (plans/kushnir-feedback.md): Townsley et al. 2016's three
+"""Prototype of the hybrid burning step (the Kushnir feedback; docs/numerics.md, Hybrid step): Townsley et al. 2016's three
 stages as the reference network's own paths, which compose exactly across step sizes at a fixed
 temperature, and the surrogate for every state the paths do not describe:
   stage 1, carbon burning (X_C >= C_OFF): X_C is the clock, and a cell follows the C/O path whose

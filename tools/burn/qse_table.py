@@ -1,4 +1,4 @@
-"""Silicon burning as a path: the table of the hybrid burning scheme (prototype; plans/kushnir-feedback.md).
+"""Silicon burning as a path: the table of the hybrid burning scheme (prototype; the Kushnir feedback; docs/numerics.md, Hybrid step).
 
 Once oxygen has burned, the reference network (burner.py) takes ash of any reasonable start along
 nearly the same path toward its own equilibrium (nse.net_equilibrium) at a given density and

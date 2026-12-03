@@ -79,7 +79,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
       let sg = sph_cell(c.x, c.y);
       let h = sph_rate_h(sg);
       rate = (abs(w.w1.y) + w.w2.y) * h.x + (abs(w.w1.z) + w.w2.y) * h.y;
-      // (3D: and along phi, over its own length; plans/spherical-3d.md.)
+      // (3D: and along phi, over its own length; docs/numerics.md.)
       if (sg.wp > 0.0) { rate += (abs(w.w1.w) + w.w2.y) * sg.wp; }
       // (Special relativity: each axis's fastest wave over its own length, and the geometric
       // acceleration of v = u / W.)

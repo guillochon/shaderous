@@ -71,7 +71,7 @@ fn red_cell(c: vec3<i32>) -> Red {
     let ct = cos(q.t0 + (f32(blk_coord(slot).y * BS + l.y) + 0.5) * q.dt);
     x = g.r * dx * vec3<f32>(g.st, ct, 0.0);
     mom = vec3<f32>(u1.y * g.st + u1.z * ct, u1.y * ct - u1.z * g.st, u1.w);
-    // 3D (plans/spherical-3d.md): Cartesian, phi from -pi/2 (hydro/diagnostics.wgsl).
+    // 3D (docs/numerics.md): Cartesian, phi from -pi/2 (hydro/diagnostics.wgsl).
     if (q.dp > 0.0) {
       let ph = -1.5707963 + (f32(blk_coord(slot).z * BS + l.z) + 0.5) * q.dp;
       let cp = cos(ph);

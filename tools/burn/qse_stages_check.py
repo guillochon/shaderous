@@ -1,5 +1,5 @@
 """Are carbon and oxygen burning paths at a fixed (rho, T)? (Townsley et al. 2016's first two stages;
-plans/kushnir-feedback.md.) Constant-T burns (the reference network, screened) from very different
+the Kushnir feedback; docs/numerics.md, Hybrid step.) Constant-T burns (the reference network, screened) from very different
 starts, compared across starts:
 
   carbon: k = -dX_C/dt / X_C^2 at matched X_C (one reaction, C12 + C12, would make it the same for

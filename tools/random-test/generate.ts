@@ -289,7 +289,7 @@ function openFaces(doc: SetupSpec) {
 
 /** The faces of an (R, z) or (r, theta) run: the axis (and the poles) reflecting, the rest open or reflecting. */
 function curvedFaces(doc: SetupSpec, g: Rng) {
-  // (A 3D spherical run's phi faces are walls too: plans/spherical-3d.md.)
+  // (A 3D spherical run's phi faces are walls too: docs/numerics.md.)
   if (doc.domain?.geometry === 'spherical' && doc.domain.ndim === 3) setFaces(doc, [2, 2, 2], [g.pick([1, 2]), 2, 2]);
   else if (doc.domain?.geometry === 'spherical') setFaces(doc, [2, 2, 0], [g.pick([1, 2]), 2, 0]);
   else setFaces(doc, [2, g.pick([1, 2]), 0], [g.pick([1, 2]), g.pick([1, 2]), 0]);
@@ -312,7 +312,7 @@ function setGeometry(doc: SetupSpec, geometry: 'cartesian' | 'cylindrical' | 'sp
     return;
   }
   d.geometry = geometry;
-  // (An axisymmetric run is 2D, or 1D in R; a spherical one may be 3D too: plans/spherical-3d.md,
+  // (An axisymmetric run is 2D, or 1D in R; a spherical one may be 3D too: docs/numerics.md,
   // half the time where the document was.)
   const three = geometry === 'spherical' && (d.ndim ?? 3) === 3 && g.rnd() < 0.5;
   if (d.ndim !== 2 && d.ndim !== 1 && !three) {
@@ -1213,7 +1213,7 @@ function presetFits(id: string, ndim: 1 | 2 | 3): boolean {
   const d = presetSpec(id)?.domain ?? {};
   if (ndim === 1) return !!d.supports1d;
   if (ndim === 2) return !!d.supports2d || ['cylindrical', 'spherical'].includes(d.geometry ?? 'cartesian');
-  // (A spherical preset may be 3D: plans/spherical-3d.md.)
+  // (A spherical preset may be 3D: docs/numerics.md.)
   return d.geometry !== 'cylindrical';
 }
 

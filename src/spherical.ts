@@ -2,7 +2,7 @@
  * Spherical (r, theta) runs (Problem.geometry 'spherical', docs/numerics.md section 22): the
  * grid's geometry on the CPU, as hydro/common.wgsl (sph_cell, sph_volume) has it on the GPU.
  * Code x is r from rMin to rMin + box, uniform or logarithmic; y is theta from 0 to pi. In 3D
- * (plans/spherical-3d.md) y is theta from the cut theta_c to pi - theta_c, and z is phi from
+ * (docs/numerics.md) y is theta from the cut theta_c to pi - theta_c, and z is phi from
  * -pi/2 to pi/2.
  */
 export interface SphereShape {
@@ -95,7 +95,7 @@ export function sphParams(c: SphereShape): number[] {
  */
 export const curvedView = (c: SphereShape, axis = 2): boolean => (spherical(c) && !(c.ndim === 3 && axis === 0)) || (c.problem.geometry === 'cylindrical' && c.ndim === 1);
 /**
- * A 3D spherical run's slice (plans/spherical-3d.md) is a surface of its grid, the map's axes the
+ * A 3D spherical run's slice (docs/numerics.md) is a surface of its grid, the map's axes the
  * grid's in it: across z (phi fixed) the meridional half-plane, drawn as a 2D run's; across y
  * (theta fixed, the equator's plane at its middle) the half-disk of (r, phi), phi from -pi/2 at
  * the bottom to pi/2 at the top, so the half-disk's angle from its top is pi/2 - phi (flipped);

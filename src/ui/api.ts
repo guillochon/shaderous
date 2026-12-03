@@ -63,7 +63,7 @@ export interface AppHooks {
   /** a view that holds one field: the file's cells under these points (io/view.ts probeFile); null for any other run */
   viewProbe(points: number[][]): Promise<{ at: number[]; level: number; values: Record<string, number> }[] | null>;
   /**
-   * A field along a line through the box (app.ts apiProfile, plans/profile-tool.md): `from` and
+   * A field along a line through the box (app.ts apiProfile, ui/profile.ts): `from` and
    * `to` in fractions of the box, or the line on show in the page; `show` puts it on show.
    */
   profile(opts: ProfileOptions): Promise<ProfileSamplesOut>;

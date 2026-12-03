@@ -62,7 +62,7 @@ struct Params {
   sph: vec4<f32>,        // a spherical (r, theta) run (Problem.geometry): (r_min / dx, the step in
                          //   ln r on a logarithmic grid or 0 on a uniform one, the step in theta,
                          //   the cut theta_c: 0 in 2D, in 3D the half-angle of the cones about the
-                         //   poles that are not in the grid, plans/spherical-3d.md); all zero otherwise
+                         //   poles that are not in the grid, docs/numerics.md); all zero otherwise
   sph2: vec4<f32>,       // its logarithmic grid's constants, in double precision on the CPU:
                          //   (e^(D/2), 3 / (2 sinh(3D/2)), sinh D, 2 sinh(D/2)), D the step in ln r
   rad: vec4<f32>,        // radiation (radiation/radiation.ts): (c, reduced speed chat, radiation
@@ -245,7 +245,7 @@ struct SphCell {
 }
 // The grid a spherical cell's geometry is taken on: (r_min / dx, the step in ln r or 0, the step
 // in theta) of its level, its cells along theta, its logarithmic constants (P.sph2's), and in 3D
-// the cut theta_c and the step in phi (plans/spherical-3d.md: phi over [-pi/2, pi/2], so pi over
+// the cut theta_c and the step in phi (docs/numerics.md: phi over [-pi/2, pi/2], so pi over
 // the cells along it; 0 in 2D). The uniform grid's is Params' own (sph_grid); a block's level is
 // sph_level's.
 struct SphGrid { r0: f32, d: f32, dt: f32, nt: i32, k: vec4<f32>, t0: f32, dp: f32 }
@@ -315,7 +315,7 @@ fn sph_cell_g(i: i32, j: i32, q: SphGrid) -> SphCell {
   g.wt = g.ir * s / (2.0 * g.st * sin(0.5 * q.dt));
   g.h.y = g.ir / q.dt;
   // 3D: a phi face's area over the volume, (dx <1/r>) dtheta / (dcos dphi); and the cell's
-  // length along phi taken as that, its volume over the face's area (plans/spherical-3d.md 2).
+  // length along phi taken as that, its volume over the face's area (docs/numerics.md).
   g.wp = 0.0;
   g.hp = 1.0;
   if (q.dp > 0.0) {
@@ -523,7 +523,7 @@ fn bc_map(c0: vec3<i32>) -> Mapped {
       // Across the axis of an axisymmetric run the swirl v_phi changes sign too, and so does
       // the azimuthal field B_phi.
       // (Both poles of a spherical run are such axes; in 3D its polar faces are walls at the
-      // cuts, not axes, and v_phi does not change sign there: plans/spherical-3d.md.)
+      // cuts, not axes, and v_phi does not change sign there: docs/numerics.md.)
       if ((!up && P.sym[a] == 2u) || (a == 1 && spherical() && P.sph.w == 0.0)) {
         m.flip.z = -m.flip.z;
         m.bflip.z = -m.bflip.z;

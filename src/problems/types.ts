@@ -405,7 +405,7 @@ export interface Problem {
    * (v_r, v_theta, v_phi) as (vx, vy, vz). Point masses must sit at the origin, at rest: their
    * pull joins the gas's own monopole field.
    */
-  /** thetaCut: 3D, the half-angle (radians) of the cones about the poles left out of the grid (plans/spherical-3d.md) */
+  /** thetaCut: 3D, the half-angle (radians) of the cones about the poles left out of the grid (docs/numerics.md) */
   sphere?: { rMin: number; log?: boolean; thetaCut?: number };
   /** Density below which gas does not ask for refinement (default: the fluff density, else ten times a star's ambient density, else 0, off). */
   refineRho?: number;

@@ -95,7 +95,7 @@ captures above it?
 9. **The products come from data, exported with the network.** A table of each term's
    products (`nu`: species → change in count) and its label is generated from
    `train.FULL_TERMS` by `tools/burn/export_net.py`. That way the graph follows a retrain. The
-   pending retrain in `plans/kushnir-feedback.md` point 3 changes the terms by folding in the
+   pending retrain (the Kushnir feedback, point 3; now shipped as the hybrid step) changes the terms by folding in the
    heavy-ion proton exits. Hand-writing the table would go stale silently. Because the shipped
    weights must not change, the table goes in a file of its own, `src/burn/aprox13_reactions.ts`,
    and `export_net.py` gets a `--reactions` mode that writes only it, without loading a model or

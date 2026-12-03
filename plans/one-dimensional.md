@@ -164,7 +164,7 @@ blast costs less than a 256^2 grid, can be checked against the exact solutions i
   concentric half-rings, unchanged.
 - **Block outlines** come through the map's green channel (`m.g`): in 1D they become vertical
   lines (cartesian) or arcs (spherical, cylindrical) at block edges, which show the refinement.
-- **The profile tool** (`plans/profile-tool.md`, `src/ui/profile.ts`, the profile section of
+- **The profile tool** (`src/ui/profile.ts`, the profile section of
   `src/ui/app.ts` from `profilePress`) already snaps to 15° steps with Shift (`snapAngle`), and
   is withheld on spherical grids (`noProfile`).
 - **The exact Riemann solver** (`src/reference/riemann_exact.ts`), the float64 1D references
@@ -223,7 +223,7 @@ blast costs less than a 256^2 grid, can be checked against the exact solutions i
    what is repeated, "1D · repeated along y", "1D · spherically symmetric", "1D · cylindrically
    symmetric", and a `title` explaining that only one axis is simulated. It is drawn into the
    frame, not only as an HTML overlay, so it is in screenshots and recordings (the profile
-   line's SVG is not in screenshots, see `plans/profile-tool.md`; the chip must be). Besides the
+   line's SVG is not in screenshots, see `src/ui/profile.ts`; the chip must be). Besides the
    chip, what would say something false about a 1D run follows it: the query readout leaves out
    the repeated coordinate ("x = 0.31" alone, or "r = ..."), the HUD's grid line reads
    `1D, 4096 cells` (or `1D, 256 + 4 levels`) where it now reads `512^2`, and the grid menu

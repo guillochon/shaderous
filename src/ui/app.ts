@@ -1803,7 +1803,7 @@ function resolveGrid(problem: Problem, n: number, ndim: 1 | 2 | 3, levels: numbe
   if (ndim === 1 && !problem.supports1d) ndim = 2;
   if (ndim === 2 && !problem.supports2d) ndim = 3;
   // An axisymmetric (R, z) problem is two-dimensional (or one-dimensional in R), whatever was
-  // asked. (A spherical one may be 3D: plans/spherical-3d.md.)
+  // asked. (A spherical one may be 3D: docs/numerics.md.)
   if (problem.geometry === 'cylindrical' && ndim === 3) ndim = 2;
   const allowed = resFor(ndim);
   if (!allowed.includes(n)) n = ndim === 1 ? 4096 : ndim === 2 ? 512 : 128;
@@ -3562,7 +3562,7 @@ function locateInView(px: number, py: number, depth: number): { pos: Vec3; right
 }
 
 // --- profile tool -------------------------------------------------------------------------
-// (plans/profile-tool.md) Lines through the box and a plot of a field along them. With the
+// (ui/profile.ts) Lines through the box and a plot of a field along them. With the
 // profile tool in hand, a press places a line's start and a drag (or a second click) its end; in
 // the volume view both lie on the plane facing the camera through the point orbited, or with Alt
 // on the gas seen under the pointer (the end then on the plane through the start, Alt again

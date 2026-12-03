@@ -3326,7 +3326,7 @@ pointer (probes, tools, contour labels) and its markers use the same mapping
 is a linear map of the screen). A native screenshot is the same picture at the map's size. The `blast-spherical` preset is a
 point explosion at the origin.
 
-**In 3D** (`ndim: 3`, plans/spherical-3d.md) the grid is $`(r, \theta, \phi)`$: $`\theta`$ from a cut
+**In 3D** (`ndim: 3`) the grid is $`(r, \theta, \phi)`$: $`\theta`$ from a cut
 $`\theta_c`$ (`domain.thetaCut`, default 10°) to $`\pi - \theta_c`$, the cones about the poles left
 out with reflecting walls at their surfaces, and $`\phi`$ from $`-\pi/2`$ to $`\pi/2`$ between
 reflecting faces, the half of space $`x > 0`$. A jet along $`x`$ then runs on the equator, in the

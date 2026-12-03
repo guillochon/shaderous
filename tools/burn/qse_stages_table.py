@@ -1,5 +1,5 @@
 """Carbon and oxygen burning as paths: the stage-1 and stage-2 tables of the hybrid burning step
-(Townsley et al. 2016's first two stages; plans/kushnir-feedback.md; silicon burning, the third,
+(Townsley et al. 2016's first two stages; the Kushnir feedback; docs/numerics.md, Hybrid step; silicon burning, the third,
 is qse_table.py).
 
 What the reference network does at a fixed (rho, T) (qse_stages_check.py, qse_deltas_check.py):

@@ -1,4 +1,4 @@
-// Spherical runs in 3D, (r, theta, phi) (plans/spherical-3d.md): theta from the cut theta_c to
+// Spherical runs in 3D, (r, theta, phi) (docs/numerics.md): theta from the cut theta_c to
 // pi - theta_c, phi from -pi/2 to pi/2 between reflecting faces. Gas at rest, a blast at the
 // origin against the 2D (r, theta) run, and a blast off the origin (its symmetry in phi, and
 // conservation inside walls). Registered through validation/frames.ts.

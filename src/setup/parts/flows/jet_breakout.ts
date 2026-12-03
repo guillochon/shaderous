@@ -7,7 +7,7 @@
 // reach W_0 h_0 once its heat has turned into motion. No gravity: the jet is far above escape
 // speed, and Newtonian gravity with relativistic gas is not consistent.
 // Positions come as (R, z) and velocities go out as (v_R, v_z, v_phi), as for every part of a
-// spherical run (setup/spec.ts DomainSpec.geometry). In a 3D spherical run (plans/spherical-3d.md)
+// spherical run (setup/spec.ts DomainSpec.geometry). In a 3D spherical run (docs/numerics.md)
 // they are Cartesian (x, y, z), and the jet goes along +x, on the grid's equator, its poles cut out. A run with species named jet, star or medium
 // gets each where it starts (passive tracers, which mix in the cocoon).
 import type { FlowDef } from '../flow';
