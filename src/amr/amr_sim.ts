@@ -55,7 +55,7 @@ import { compSrcSlot, problemCoefficients, type Moments } from '../species/mixtu
 import { AmrMhd, maxBinding, MHD_BLOCK_BYTES, registerBytes } from '../mhd/amr_mhd';
 import { viewBakedBlockBytes, viewBlockBytes, viewFacesBlockBytes, type ViewBatch } from '../io/view';
 import { COOLING_MODULES } from '../cooling/cooling';
-import { mhdUnsupported } from '../mhd/mhd';
+import { mhdOn, mhdUnsupported } from '../mhd/mhd';
 import { AmrRad } from './radiation';
 import { radiationOn } from '../radiation/radiation';
 import { diffusionFlux, splitPressure } from '../radiation/init';
@@ -121,6 +121,16 @@ export const MAX_TIME_BINS = 5;
  * timestep and 6.0e-4 with cycles of 16 (validation amr-time-bins-32).
  */
 const MAX_TIME_BINS_SELF_GRAVITY = 4;
+/**
+ * With a magnetic field, at most cycles of 8 substeps, asked for by number or automatic. The
+ * near-vacuum disk of validation mhd-near-vacuum (3D, 128 finest, 1 level, a disk with field loops
+ * in 1e-5 gas) went non-finite within 30 steps with cycles of 16 (by t = 0.024) and within 40 with
+ * cycles of 32, and stayed finite to t = 0.19 with one timestep and to t = 0.16 with cycles of 8
+ * (4000 steps each). Cycles of 16 failed so before they were automatic too (by t = 0.058), and the
+ * same disk without its field holds with 16 and 32: the cause, in the field's passes over cycles
+ * that long, is not found.
+ */
+const MAX_TIME_BINS_FIELD = 3;
 /** Bins of per-block timesteps where the setup leaves them automatic (TIME_BINS_AUTO): cycles of 16, see AmrSim.timeBins. */
 const TIME_BINS_AUTO_MOST = 4;
 /** The dispatch-size table of per-block timesteps (amr/bins_args.wgsl): 64 words, triple i at 12 i bytes. */
@@ -1049,7 +1059,7 @@ export class AmrSim implements Simulation {
     // Light particles step with the whole mesh: their deposit must be in every solve, and
     // within a cycle the potential is solved block by block (plans/hybrid-particles.md 3.3).
     if (particlesOn(this.cfg)) return 0;
-    const most = isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS;
+    const most = Math.min(isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS, mhdOn(this.cfg) ? MAX_TIME_BINS_FIELD : MAX_TIME_BINS);
     if (this.cfg.timeBins === TIME_BINS_AUTO) {
       // Automatic: cycles of up to 16 substeps, wherever per-block timesteps are available. The
       // polls of their saving (BIN_SHARE_MAX) go back to one timestep while they save too little.

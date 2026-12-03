@@ -1837,7 +1837,7 @@ $`10^{-6}`$.
 ## 18. Local (per-block) timesteps
 
 Automatic by default ("Local timesteps" under Hydro, `tbins` in a link; `tbins=0` turns them off):
-on with cycles of up to 16 substeps wherever a run can take them, except with self-gravity or
+on with cycles of up to 16 substeps (8 with a magnetic field) wherever a run can take them, except with self-gravity or
 obstacles (whose forces are summed over steps all blocks take together), where they are asked for
 by number. (There a 3D tidal disruption, 6 levels, took 9% less time with them
 and drifted 40% more in total energy.) A 6-level 2D Sedov blast reached $`t = 0.01`$ in 36% less
@@ -1856,7 +1856,12 @@ as GADGET-2 ([Springel 2005][Springel2005]).
   cycles stop at 16 substeps: over 32 the potential carried forward between solves (below)
   lagged an Evrard collapse (128 finest, 3 levels, to $`t = 0.8`$) enough to lose
   $`2.3\times10^{-3}`$ of its energy, against $`5.7\times10^{-4}`$ with one timestep and
-  $`6.0\times10^{-4}`$ with cycles of 16.
+  $`6.0\times10^{-4}`$ with cycles of 16. With a magnetic field cycles stop at 8 substeps,
+  automatic or asked for: the near-vacuum disk of `mhd-near-vacuum` (field loops in
+  $`10^{-5}`$ gas, 3D, 128 finest) went non-finite within 30 steps with cycles of 16 and 40 with
+  32, and stayed finite over 4000 steps with one timestep and with cycles of 8. The same disk
+  without its field holds with 16 and 32; why the field's passes fail over cycles that long is
+  not known.
 - At the start of a cycle each block gets a bin $`k`$ from its own signal speed, on the GPU.
   A block in bin $`k`$ advances $`2^k\Delta t_\text{min}`$ at a time.
 - A first sweep lowers every block to the bin of its fastest face neighbor (once, so each fast
