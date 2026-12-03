@@ -9,7 +9,10 @@
 // Several sessions share this GPU (an RTX 3080, 12 GB). Before starting GPU-heavy work,
 // check what is free; while it runs, watch it (a Monitor on --watch output), and stop or
 // shrink the run when used memory nears the total. Windows does not report per-process
-// GPU memory (WDDM), so these are totals for the whole card.
+// GPU memory (WDDM), so these are totals for the whole card. On Windows the GPU's "shared"
+// memory (system RAM) is reported too: it holds WebGPU's readback (mapped) buffers and the
+// desktop's own use, and takes the overflow when the card is full. Shared memory with the card
+// near full means a run no longer fits; shared memory alone is not a problem.
 import { execFileSync } from 'node:child_process';
 
 const args = process.argv.slice(2);
@@ -32,13 +35,32 @@ function read() {
   });
 }
 
+// Windows: the GPU's shared memory in system RAM, which nvidia-smi does not count. Taken from
+// the adapter with the most dedicated memory in use; MiB, or null.
+function sharedMiB() {
+  if (process.platform !== 'win32') return null;
+  try {
+    const out = execFileSync('powershell', ['-NoProfile', '-Command',
+      "$s=(Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage','\\GPU Adapter Memory(*)\\Shared Usage').CounterSamples;"
+      + "$d=$s|?{$_.Path -like '*dedicated*'}|sort CookedValue -Desc|select -First 1;"
+      + "$id=$d.InstanceName;($s|?{$_.Path -like '*shared*' -and $_.InstanceName -eq $id}).CookedValue"],
+    { encoding: 'utf8', timeout: 15000 });
+    const v = Number(out.trim());
+    return Number.isFinite(v) ? Math.round(v / 2 ** 20) : null;
+  } catch {
+    return null;
+  }
+}
+
 function show(gpus) {
   const time = new Date().toTimeString().slice(0, 8);
+  const shared = sharedMiB();
   for (const g of gpus) {
     const pct = (100 * g.used) / g.total;
     const flag = pct >= warn ? `  HIGH (>= ${warn}%)` : '';
+    const sh = shared === null ? '' : `, ${shared} MiB shared (system RAM)`;
     console.log(`${time} gpu${g.index} ${g.name}: ${g.used}/${g.total} MiB used (${pct.toFixed(0)}%), `
-      + `${g.total - g.used} MiB free, load ${g.util}%${flag}`);
+      + `${g.total - g.used} MiB free${sh}, load ${g.util}%${flag}`);
   }
 }
 
