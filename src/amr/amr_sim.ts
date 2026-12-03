@@ -929,32 +929,12 @@ export class AmrSim implements Simulation {
     if (burn && !isNetworkBurn(burn)) Object.assign(flagSlots, { flag_burn: flagBurnSlot(burn, cfg.problem.species), eos: hydroSlots(cfg).eos });
     const spec = debrisSpec(cfg);
     if (spec) sim.debrisBuf = new DebrisBuffers(d, spec);
-    // 3D: self-gravity machinery is built for every run, so gravity can be switched on later.
-    // 2D: for an axisymmetric (R, z) run with self-gravity (its solver's passes in their 2D form).
-    // (A 1D run's is a prefix sum, the monopole passes': buildMonopole.)
-    const flatGravity = cylindrical(cfg) && cfg.ndim === 2 && isSelfGravity(cfg.gravity);
-    const gravity = async () => {
-      const u1 = [0, 1].map((p) => v(sim.state[p][0]));
-      // (With light particles of mass, their deposit is in the source and the moments too.)
-      const extra = sim.particles?.densitySource();
-      sim.redMp = await Multipoles.create(d, [sim.cap * BS, BS, depth], flatGravity ? 'amr/multipole_cyl.wgsl' : 'amr/multipole.wgsl', u1.map((t) => ({ 0: sim.params, 1: t, 30: sim.bt, ...(extra?.bindings ?? {}) })), 'amr multipole', cfg.symmetry, extra?.slots);
-      sim.grav = await AmrGravity.create({
-        device: d, slotsPerSide: sim.slotsPerSide, flat: cfg.ndim < 3, layers: sim.layers, levels: sim.levels, params: sim.params, bt: sim.bt,
-        listAll: sim.listAll, listLeaf: sim.listLeaf, listLevel: sim.listLevel, rg: sim.rg, clock: sim.clock, bh: sim.bh,
-        multipole: sim.redMp.result, stateU1: [sim.state[0][0], sim.state[1][0]], gfield: sim.gfield,
-        bins: sim.bins, listAct: sim.listAct, listUpd: sim.listUpd, binArgs: sim.binArgs, extra,
-      });
-      if (cfg.ndim === 3 && !flatGravity) {
-        // Self-gravity's net force on the gas (encodeSelfForce), free along every axis but a
-        // plane of mirror symmetry's.
-        const mirrored = (cfg.symmetry ?? []).reduce((m, s, a) => m | (s ? 1 << a : 0), 0);
-        [sim.redSelf, sim.pSelfFix] = await Promise.all([
-          Reducer.create(d, [sim.cap * BS, BS, depth], [SUM, SUM, SUM, SUM], 'amr/self_force.wgsl', {}, u1.map((t) => ({ 0: sim.params, 1: t, 4: v(sim.gfield), 30: sim.bt })), 'amr self-gravity net force'),
-          computePipeline(d, assemble('amr/gravity/self_force.wgsl', sim.particles ? { pself: 'particles/self_force_on.wgsl' } : {}), 'amr self-gravity net force off the field', { MASK: 7 & ~mirrored }),
-        ]);
-        sim.gSelfFix = bindGroup(d, sim.pSelfFix, { 0: sim.redSelf.result, 1: sim.grav.fix, ...((sim.particles ? { 2: sim.particles.sums } : {}) as Record<number, GPUBuffer>) });
-      }
-    };
+    // The self-gravity solver (multigrid, multipoles: some 25 passes, compiled alongside the
+    // update) only for a run with self-gravity: 3D, or an axisymmetric (R, z) run (its passes in
+    // their 2D form). Switched on later, it is built then (buildHydro). Without it the field
+    // atlas holds the point masses alone. (A 1D run's is a prefix sum, the monopole passes':
+    // buildMonopole.)
+    const solver = sim.wantsSolver;
     // (Light particles hold the step to their own speeds: particles/clock_on.wgsl.)
     const pclock: Record<string, string> = particleSetOn(cfg) && (particlesOn(cfg) || sim.timeBins === 0) ? { pclock: 'particles/clock_on.wgsl' } : {};
     // Light particles: their buffers now (their pipelines once the field and potential atlases exist),
@@ -984,10 +964,10 @@ export class AmrSim implements Simulation {
       computePipeline(d, assemble('gravity/bh_drift.wgsl'), 'point mass drift'),
       computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass kick'),
       computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass accelerations', { LIVE: 0 }),
-      // 2D without self-gravity, so no solver: the field atlas holds the point masses alone.
-      cfg.ndim < 3 && !flatGravity ? computePipeline(d, assemble('amr/gravity/field.wgsl', FIELD_SLOTS), 'amr point mass field') : undefined,
+      // No solver: the field atlas holds the point masses alone.
+      !solver ? computePipeline(d, assemble('amr/gravity/field.wgsl', FIELD_SLOTS), 'amr point mass field') : undefined,
       spec ? computePipeline(d, assemble('debris/census_amr.wgsl'), 'amr debris census') : undefined,
-      (cfg.ndim === 3 || flatGravity) && !cfg.viewOnly ? gravity() : undefined,
+      solver ? sim.buildSolver() : undefined,
     ]);
     await sim.particles?.build();
     sim.particles?.setSelfGravity(sim.selfGravity);
@@ -1189,6 +1169,14 @@ export class AmrSim implements Simulation {
    */
   async buildHydro(deferUpdate = false) {
     this.closeCycle();
+    if (this.solverMissing) {
+      // Self-gravity switched on in a run built without it: its solver now, its potential
+      // started as reset() starts it (refreshPotential() then solves it).
+      await this.buildSolver();
+      const flat = this.cfg.ndim < 3;
+      this.grav!.clear([...this.tree.lists().byLevel[0]].map((slot) => this.origin(slot).map((o, a) => (flat && a === 2 ? o : o - NG))));
+      this.particles?.setSelfGravity(this.selfGravity);
+    }
     const epoch = ++this.hydroEpoch;
     const d = this.device;
     const slots = this.slots;
@@ -1855,6 +1843,47 @@ export class AmrSim implements Simulation {
       tree.bcLo = c.bcLo;
       tree.bcHi = c.bcHi;
       this.device.queue.writeBuffer(this.bt, 0, tree.table() as Int32Array<ArrayBuffer>);
+    }
+  }
+
+  /** Self-gravity is on and needs the solver (3D, or axisymmetric 2D), not viewOnly. */
+  private get wantsSolver(): boolean {
+    const c = this.cfg;
+    return isSelfGravity(c.gravity) && !c.viewOnly && (c.ndim === 3 || (cylindrical(c) && c.ndim === 2));
+  }
+
+  /** Self-gravity switched on in a run built without its solver: buildHydro() builds it. */
+  get solverMissing(): boolean {
+    return this.wantsSolver && !this.grav;
+  }
+
+  /** Build the self-gravity solver: the multipoles, AmrGravity, and (3D) the net force's passes. */
+  private async buildSolver() {
+    const sim = this;
+    const cfg = this.cfg;
+    const d = this.device;
+    const v = (t: GPUTexture) => t.createView();
+    const depth = cfg.ndim < 3 ? 1 : BS;
+    const flatGravity = cylindrical(cfg) && cfg.ndim === 2;
+    const u1 = [0, 1].map((p) => v(sim.state[p][0]));
+    // (With light particles of mass, their deposit is in the source and the moments too.)
+    const extra = sim.particles?.densitySource();
+    sim.redMp = await Multipoles.create(d, [sim.cap * BS, BS, depth], flatGravity ? 'amr/multipole_cyl.wgsl' : 'amr/multipole.wgsl', u1.map((t) => ({ 0: sim.params, 1: t, 30: sim.bt, ...(extra?.bindings ?? {}) })), 'amr multipole', cfg.symmetry, extra?.slots);
+    sim.grav = await AmrGravity.create({
+      device: d, slotsPerSide: sim.slotsPerSide, flat: cfg.ndim < 3, layers: sim.layers, levels: sim.levels, params: sim.params, bt: sim.bt,
+      listAll: sim.listAll, listLeaf: sim.listLeaf, listLevel: sim.listLevel, rg: sim.rg, clock: sim.clock, bh: sim.bh,
+      multipole: sim.redMp.result, stateU1: [sim.state[0][0], sim.state[1][0]], gfield: sim.gfield,
+      bins: sim.bins, listAct: sim.listAct, listUpd: sim.listUpd, binArgs: sim.binArgs, extra,
+    });
+    if (cfg.ndim === 3 && !flatGravity) {
+      // Self-gravity's net force on the gas (encodeSelfForce), free along every axis but a
+      // plane of mirror symmetry's.
+      const mirrored = (cfg.symmetry ?? []).reduce((m, s, a) => m | (s ? 1 << a : 0), 0);
+      [sim.redSelf, sim.pSelfFix] = await Promise.all([
+        Reducer.create(d, [sim.cap * BS, BS, depth], [SUM, SUM, SUM, SUM], 'amr/self_force.wgsl', {}, u1.map((t) => ({ 0: sim.params, 1: t, 4: v(sim.gfield), 30: sim.bt })), 'amr self-gravity net force'),
+        computePipeline(d, assemble('amr/gravity/self_force.wgsl', sim.particles ? { pself: 'particles/self_force_on.wgsl' } : {}), 'amr self-gravity net force off the field', { MASK: 7 & ~mirrored }),
+      ]);
+      sim.gSelfFix = bindGroup(d, sim.pSelfFix, { 0: sim.redSelf.result, 1: sim.grav.fix, ...((sim.particles ? { 2: sim.particles.sums } : {}) as Record<number, GPUBuffer>) });
     }
   }
 

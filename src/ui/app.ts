@@ -2695,6 +2695,11 @@ function applySettings(list: { setting: Setting; value: unknown }[]) {
     });
     return;
   }
+  // Self-gravity switched on where the run was built without its solver: built with the passes.
+  if (gravity && sim) {
+    sim.cfg = cfg;
+    if (sim.solverMissing) shaders = true;
+  }
   if (eos && eos !== cfg.eos) switchEos(eos);
   else if (shaders) rebuildPipelines();
   else applyParams();
@@ -2943,11 +2948,12 @@ function bind() {
     const g = pending?.pick ?? { id: cfg.problem.id, n: cfg.n, ndim: cfg.ndim, levels: cfg.amrLevels };
     return { id: $<HTMLSelectElement>('variant').value || g.id, n: g.n, ndim: g.ndim, levels: g.levels };
   };
-  // A preset with a grid of its own (Problem.grid) opens on it; another keeps the grid chosen.
+  // A preset picked from the menus opens on its recommended grid, not the last run's: its own
+  // (Problem.grid), or else 3D, uniform, at the default size, as a link that names it opens.
   const pickedPreset = () => {
     const p = picked();
     const g = problemOf(p.id).grid;
-    return g ? { ...p, ndim: g.ndim ?? p.ndim, n: g.n ?? p.n, levels: g.amr ?? p.levels } : p;
+    return { ...p, ndim: g?.ndim ?? 3, n: g?.n ?? 0, levels: g?.amr ?? 0 };
   };
   on('problem', (el) => {
     // One of the user's own setups, from the library: opened as the custom setup.
@@ -6912,6 +6918,7 @@ let boundaryOwed = false;
  * whose held step reads dt = 0 until the next step sets it anew).
  */
 let playSteps = 0;
+const autoEl = $<HTMLInputElement>('auto');
 /**
  * Volume view with isosurfaces, while the run plays: a frame costs ~100 ms of GPU time on a large
  * mesh, and drawn every refresh it took most of the GPU from the steps. Frames are drawn at most
@@ -7236,6 +7243,8 @@ function tick(now: number) {
     refreshContourHover();
     renderer.densityCut = densityCut();
     renderer.slice = sliceLayout();
+    // A range the user fixed is not found anew (updateRange reads it only with Auto on).
+    renderer.wantRange = autoEl.checked;
     syncFrameTurn();
     // A costly view while the run plays: drawn within its budget (budgeted), the frame last drawn
     // shown meanwhile. (Half a refresh early is on time: refreshes do not land on the interval.)

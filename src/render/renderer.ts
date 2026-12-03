@@ -1113,6 +1113,12 @@ export class Renderer {
   private stale = true;
   /** The frame last drawn could not copy its range for reading back. */
   private rangeOwed = false;
+  /**
+   * Whether the range of what is drawn is wanted (the page's Auto range). Not while the user has
+   * fixed it: the plane views then skip the pass over the whole box that only finds it, and no
+   * view reads it back.
+   */
+  wantRange = true;
   /** When (performance.now()) a frame last copied its range for reading back. */
   private rangeAt = -Infinity;
 
@@ -1207,7 +1213,7 @@ export class Renderer {
     // different times: nothing is read from the state, and the frame is drawn from the map or
     // display atlas made at the cycle's last end (the mesh does not change within a cycle).
     const mid = !!sim.midCycle;
-    const copyRange = !mid && !this.rangeBusy && this.rangeCopied === null && (!plane || now - this.rangeAt >= 1000 / RANGE_HZ);
+    const copyRange = this.wantRange && !mid && !this.rangeBusy && this.rangeCopied === null && (!plane || now - this.rangeAt >= 1000 / RANGE_HZ);
     // A field with derivatives, on the block grid: the primitives they come from, of the state shown.
     if (!mid && DERIVATIVE_FIELDS.has(v.field)) sim.encodeDisplayPrimitives?.(enc);
     const cp2 = enc.beginComputePass();
@@ -1248,7 +1254,7 @@ export class Renderer {
       this.rangeOwed = false;
       this.rangeAt = now;
     } else {
-      this.rangeOwed = true;
+      this.rangeOwed = this.wantRange;
     }
 
     // A 2D run has nothing to ray-march: always show the plane.

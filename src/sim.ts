@@ -502,6 +502,11 @@ export interface Simulation {
    */
   readonly midCycle?: boolean;
   /**
+   * Self-gravity was switched on in a run built without its solver (AmrSim builds it only for a
+   * run with self-gravity): a rebuild of the passes (buildHydro) builds it, and the run goes on.
+   */
+  readonly solverMissing?: boolean;
+  /**
    * The last `units` steps of the last encodeSteps() call were held by the clock (taken at dt = 0,
    * they did nothing): the adaptive mesh does not count them toward its refinement checks.
    */
