@@ -771,3 +771,23 @@ COSMO_TESTS.push(
       ),
   },
 );
+
+// Comoving viscosity (docs/numerics.md section 22): a kinematic viscosity constant in proper units.
+const NU = 3e-4;
+COSMO_TESTS.push({
+  id: 'cosmo-wave-viscous',
+  name: 'Comoving viscosity: damped waves',
+  criterion: `${MHD_SETUP.replace(', with a uniform field B_0 (Alfven speed v_A = B_0 / sqrt(rho) at a = 1)', '')} and a kinematic viscosity constant in proper units (nu = 3e-4 H_0 / k^2 x 39, a damping nu k^2 / a^2 for a shear wave and 4/3 of it for a compressive one, which takes the amplitude of the oscillating Alfven wave down from 31% to 28% of its start by a = 1), against the reference with that damping: an Alfven wave (128^2, Omega_A = pi) within 0.15%, the same on blocks (64^2) within 0.5%, a sound wave (gamma = 4/3, 128^2, Omega_s = 1, no field) within 0.1% and on blocks (64^2) within 0.1%, a magnetosonic wave (v_A = 0.2, 128^2) within 0.15%`,
+  run: (gpu) =>
+    waveSuite(
+      gpu,
+      [
+        ['alfven', alfvenCase({ va: 0.5, nu: NU }), 0.0015],
+        ['alfven_blocks', alfvenCase({ va: 0.5, n: 64, nu: NU }), 0.005, true],
+        ['sound', waveCase({ gamma: 4 / 3, os: 1, gravity: false, n: 128, nu: NU }), 0.001],
+        ['sound_blocks', waveCase({ gamma: 4 / 3, os: 1, gravity: false, n: 64, nu: NU }), 0.001, true],
+        ['magnetosonic', waveCase({ gamma: 4 / 3, os: 1, field: 'magnetosonic', va: 0.2, gravity: false, n: 128, nu: NU }), 0.0015],
+      ],
+      (m) => m.alfven_end_delta < 0.3,
+    ),
+});

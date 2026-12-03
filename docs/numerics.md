@@ -3087,6 +3087,30 @@ $`\kappa = 0`$ 0.006%, growing 0.009%, the oscillating one at 64$`^2`$ 0.28% (a 
 cost being more than the tests have time for) $`\gamma = 4/3`$ 0.9% and $`\gamma = 5/3`$ 5.6%, the second
 being the dispersion of 32 cells over five periods as for the field-free wave (6.6% there).
 
+**Viscosity.** The Hubble flow has no shear, so the viscous stress of the peculiar velocity needs
+nothing the static module (`hydro/diffusion_core.wgsl`, shared with the MHD passes and the blocks) does
+not already have: with the comoving density, $`\mu_c = \rho_c\nu`$ for a kinematic viscosity $`\nu`$ constant
+in proper units, and the velocity difference over the proper cell $`a\,dx`$ (the one `g_dx` every gradient
+already carries), the stress, its momentum flux and the heating $`\tau:\nabla v`$ are the static ones in
+the proper frame; the comoving density only rescales both sides of the momentum equation. Three places
+needed the proper cell where they had the comoving one: the timestep's diffusion limit (`hydro/rates.wgsl`,
+`mhd/rates.wgsl`: $`D/(a\,dx)`$ as a speed, and the same for the blocks' assembly pass, which divides by a
+comoving $`dx`$ and multiplies by $`a`$ afterwards), the block update's face-flux tile
+(`amr/tile.wgsl`) and its fetch of a coarse-fine face's flux (`amr/update.wgsl`). The last two were found
+by a sound wave on blocks that was off by 6% (0.014% once they took the proper cell): the viscous flux
+at the coarse cell length is $`1/a`$ times too small and acts on the wrong scale. Conduction stays
+refused.
+
+Tested (`cosmo-wave-viscous`) with $`\nu = 3\times10^{-4}`$ (a damping $`\nu k^2/a^2 = 0.012/a^2`$ for a
+shear wave, $`4/3`$ of that for a compressive one), against the float64
+reference with that damping in $`\Gamma(a)`$: an Alfv&eacute;n wave (128$`^2`$) 0.06%, on blocks (64$`^2`$)
+0.21%, a sound wave ($`\gamma = 4/3`$, 128$`^2`$) 0.04% and on blocks 0.014%, a magnetosonic wave 0.05%;
+the damping takes the oscillating Alfv&eacute;n wave's amplitude at $`a = 1`$ from 31% to 28% of its start,
+a 10% effect the reference has and the errors above are a hundredth of. A viscosity constant in proper
+units is too strong at early times for Berlok's closed form (his appendix C takes $`\nu \propto a^{1/2}`$,
+a damping $`\Gamma a^{-3/2}`$, which the configuration cannot express), so the reference's RK4 stands
+in for it; the closed form of the undamped waves is tested above.
+
 ### Shearing box
 
 `physics.shear` sets up the local model of a differentially rotating disk: a Cartesian box

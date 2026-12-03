@@ -89,7 +89,7 @@ fn tile_fluxes(wid: vec3<u32>, li: u32) {
         g_face_wall = nb <= -2;
         g_face_slot = slot;
         g_face_l = lu;
-        g_dx = blk_dx(slot);
+        set_proper_dx(blk_dx(slot), clock.ah);
         g_fb_slot = slot;
         g_fb_l = lu - e;
         let F = flux_between(atl(blk_origin(slot), lu - e), e, axis);

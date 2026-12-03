@@ -569,9 +569,10 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   }
   if (STAGE == 2u && FRAME_ON && !self_gravity && !g_deposit) {
     // The gas's energy only: the field's own half of the drag is applied at the end (eb below).
-    let fs = frame_close(vec4<f32>(rho, mom), vec4<f32>(E - eb, eint, 0.0, 0.0), 0.5 * dt);
+    let eg = E - eb;
+    let fs = frame_close(vec4<f32>(rho, mom), vec4<f32>(eg, eint, 0.0, 0.0), 0.5 * dt);
     mom = fs.u1.yzw;
-    E = fs.u2.x + eb;
+    E += fs.u2.x - eg; // (exactly zero where the frame does no work: not E - eb + eb)
     eint = fs.u2.y;
   }
   // A cell beside a face the redo made first order (mhd/amr_fofc.wgsl) keeps its advected internal

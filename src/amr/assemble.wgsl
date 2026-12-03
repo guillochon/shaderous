@@ -122,7 +122,7 @@ fn main(
         if (RAD_RATE) { cr2 = rad_cs2(c, abs(w.w1.x), u.b.y); }
         let signal = sqrt(w.w2.y * w.w2.y * snd * snd + cr2);
         if (RAD_RATE) { w.w2.y = sqrt(w.w2.y * w.w2.y + cr2); }
-        var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * signal + diff_speed(abs(w.w1.x), w.w2.w);
+        var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * signal + diff_speed(abs(w.w1.x), w.w2.w) / select(1.0, P.cosmo.w, cosmo_on());
         // (Special relativity: each axis's fastest wave, summed: hydro/sr.wgsl.)
         if (SR) { rate = sr_rate(abs(w.w1.x), w.w1.yzw, w.w2.x); }
         // A spherical run: per axis over its own cell length (hydro/rates.wgsl).

@@ -116,7 +116,7 @@ fn main(
         var cs2 = w.w2.y * w.w2.y;
         if (RAD_RATE) { cs2 += rad_cs2(c, w.w1.x, u.b.y); }
         let cf = sqrt(cs2 + dot(B, B) / w.w1.x);
-        var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w);
+        var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w) / select(1.0, P.cosmo.w, cosmo_on());
         // Radiation: at most P.rad2.x sweeps of P.rad2.y dx / (d chat) a step (amr/assemble.wgsl).
         if (RAD_RATE) { rate = max(rate, P.cfl * P.geom.y * P.rad.y / (P.rad2.x * P.rad2.y)); }
         atomicMax(&wg_max[0], bitcast<u32>(rate / g_dx));

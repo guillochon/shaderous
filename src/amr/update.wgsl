@@ -261,7 +261,7 @@ fn match_faces(own: array<Faces, 3>, slot: i32, l: vec3<i32>) -> array<Faces, 3>
     let t1 = (axis + 1) % 3;
     let t2 = (axis + 2) % 3;
     let dx_own = g_dx;
-    g_dx = dx;
+    g_dx = select(dx, dx * g_dx_a, cosmo_on());
     var sum = flux_zero();
     for (var j = 0; j < n2; j++) {
       for (var i = 0; i < n1; i++) {
