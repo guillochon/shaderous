@@ -169,13 +169,12 @@ describe('hydrogen and helium: the free energy', () => {
     expect(rel(s.hn - 1, 0.4 * (eF / kT))).toBeLessThan(0.02);
   });
 
-  it('agrees with Model S (OPAL) along the Sun: pressure to 2.5% (0.8% rms), Gamma_1 to 1.5%', () => {
-    const t = readFileSync(new URL('../../tools/eos/data/fgong.l5bi.d.15', import.meta.url), 'utf8').split(/\r?\n/).slice(5).join(' ').replace(/(\d)([+-]\d)/g, '$1 $2').trim().split(/\s+/).map(Number).slice(15);
+  it('agrees with Model S (OPAL) along the Sun: pressure to 2.5% (1% rms), Gamma_1 to 1.5%', () => {
+    // Shells of Model S: [T, P, rho, X, Gamma_1] (tools/eos/make_fixtures.mjs)
+    const shells = JSON.parse(readFileSync(new URL('./fixtures/model_s.json', import.meta.url), 'utf8')) as number[][];
     let n = 0;
     let rmsP = 0;
-    for (let i = 1; i < 2482; i += 20) {
-      const v = t.slice(i * 25, i * 25 + 25);
-      const [T, P, rho, Xs, G1] = [v[2], v[3], v[4], v[5], v[9]];
+    for (const [T, P, rho, Xs, G1] of shells) {
       if (!(rho > 0) || !(T > 0)) continue;
       // Model S has atomic masses, the code nucleon numbers: the same mass is 0.8% more nuclei in hydrogen
       const rc = rho / (Xs * 1.00794 + (1 - Xs) * 1.00065);
@@ -194,7 +193,7 @@ describe('hydrogen and helium: the free energy', () => {
   });
 
   it('agrees with the CMS tables (Chabrier et al. 2019) in pressure: 8% where the gas is warm and below 100 g/cm^3, 20% in cooler dense gas', () => {
-    const pts = JSON.parse(readFileSync(new URL('../../tools/eos/data/cms_points.json', import.meta.url), 'utf8')) as { X: number; lr: number; lt: number; lp: number; g1: number }[];
+    const pts = JSON.parse(readFileSync(new URL('./fixtures/cms_points.json', import.meta.url), 'utf8')) as { X: number; lr: number; lt: number; lp: number; g1: number }[];
     let worstCool = 0, worstWarm = 0, worstG = 0;
     for (const p of pts) {
       const rho = 10 ** p.lr / (p.X * 1.00794 + (1 - p.X) * 1.00065);
