@@ -70,7 +70,11 @@ run of stage 0 (256^3, 2 levels) to t = 2 took 102.2 s with a viewer against 96.
   plain HTTP for frames (open decision 2), gzipped per viewer with SAME for what changed at or
   before the viewer's `since`. The level sent is the least any viewer asks for (each asks the
   finest its own budget holds); the variables the union; the bits the most.
-- Viewer (`?follow=URL`, API `follow`, `unfollow`; `src/stream/follow.ts`): waits for the run
+- Viewer (`?follow=URL`, API `follow`, `unfollow`, and "Follow a live run…" at the top of the
+  preset menu and the Setup dialog's presets, `src/ui/follow_live.ts`, which turns into "Stop
+  following NAME"; picking a preset or applying a setup stops following too; while it follows,
+  the address bar holds `?follow=`; a key the relay refuses fails at once;
+  `src/stream/follow.ts`): waits for the run
   to appear; builds a one-field view-only mesh from the header and the frame's blocks; bakes
   only the blocks that changed; a field whose variables are held is baked at once, another is
   asked for. A frame whose mesh differs from the one built changes the mesh in place (stage 1,

@@ -29,6 +29,7 @@ import { getSetup, listSetups, removeSetup, renameSetup, saveSetup } from './lib
 import { createPreview, type Preview } from './preview';
 import { searchSettings, zoneName } from './settings_search';
 import { bestRow, marked, searchRows, type Row, type SetupEntry } from '../setup_search';
+import { liveEntry } from '../follow_live';
 
 const PAGES: { page: Page; label: string; tip: string }[] = [
   { page: 'domain', label: 'Domain and grid', tip: 'Dimensions, resolution, the size of the box and its physical units' },
@@ -185,7 +186,14 @@ function build() {
   const fileInput = h('input', { type: 'file', multiple: true, accept: `.json,application/json,${MESH_ACCEPT}`, hidden: true, 'aria-label': 'Open a setup file, or add mesh files' });
   const newBtn = h('button', { type: 'button', text: 'New', title: 'An empty setup on the grid of the run: a box of still gas, to build on' });
   const openBtn = h('button', { type: 'button', text: 'Open file…', title: 'Open a .shaderous.json file, or add mesh files (STL, OBJ, PLY, glTF, GLB; an airfoil .dat or an SVG outline for 2D) as obstacles. Or drop them on this dialog' });
+  // Following a live run, above the presets as in the page's menu; the dialog closes once it follows.
+  const live = liveEntry(
+    { following: () => host?.live?.following() ?? null, follow: (url) => host!.live!.follow(url), stop: () => host?.live?.stop(), report: (e) => host?.live?.report(e) },
+    () => { if (el.open) el.close(); },
+    'live-entry sd-live',
+  );
   left.append(
+    live.el,
     h('h3', { text: 'Presets' }), presetSearch, presetHits, presetsEl,
     h('a', { class: 'sd-all', href: PRESETS_URL, target: '_blank', rel: 'noopener', text: 'All preset files on GitHub', title: 'The folder of preset files in the repository, to download them all' }),
     h('h3', { text: 'Your library' }), libraryEl,
@@ -1249,6 +1257,8 @@ function build() {
     el,
     open(to: SetupHost, opts: { file?: SetupSpec; notes?: string[] } = {}) {
       host = to;
+      live.el.hidden = !host.live;
+      live.refresh();
       // Each time it opens, the searches start empty.
       presetSearch.value = '';
       settingsSearch.value = '';

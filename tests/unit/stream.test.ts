@@ -6,6 +6,21 @@ import type { Snapshot } from '../../src/io/snapshot';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
 import { framePlan, uniformMesh } from '../../src/stream/gpu_pack';
 import { bakeVariables, blocksOfUniform, fieldVariables } from '../../src/io/view';
+import { isRunUrl } from '../../src/ui/follow_live';
+
+describe('isRunUrl (the Follow a live run box)', () => {
+  it('takes a relay address of a run, with or without a key', () => {
+    expect(isRunUrl('https://stream.astrocrash.net/runs/kh-1')).toBe(true);
+    expect(isRunUrl(' http://127.0.0.1:8722/runs/a.b_c/?key=x ')).toBe(true);
+    expect(isRunUrl('https://host/relay/runs/x?key=y')).toBe(true);
+  });
+  it('refuses anything else', () => {
+    expect(isRunUrl('stream.astrocrash.net/runs/x')).toBe(false);
+    expect(isRunUrl('https://host/runs/')).toBe(false);
+    expect(isRunUrl('https://host/runs/x/header')).toBe(false);
+    expect(isRunUrl('ftp://host/runs/x')).toBe(false);
+  });
+});
 
 const CELLS = 16 * 16 * 16;
 const info = { time: 0, steps: 0, level: 0, fileLevel: 0, caps: [{ leaves: 3, nodes: 3 }] };

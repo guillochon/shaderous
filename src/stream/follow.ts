@@ -167,7 +167,8 @@ export class Follower {
         await this.loadHeader();
         break;
       } catch (e) {
-        if (this.stopped) throw e;
+        // A key the relay refuses is not a run that has not started: say so at once.
+        if (this.stopped || (e as { refused?: boolean }).refused) throw e;
         this.status.error = e instanceof Error ? e.message : String(e);
         await new Promise((ok) => setTimeout(ok, 3000));
       }
@@ -211,6 +212,9 @@ export class Follower {
 
   private async loadHeader() {
     const res = await fetch(`${this.base}/header${this.q()}`);
+    if (res.status === 401 || res.status === 403) {
+      throw Object.assign(new Error(`the relay refused ${this.key ? 'this key' : 'to show the run without a key'} (${res.status}): add ?key=… with its viewing token`), { refused: true });
+    }
     if (!res.ok) throw new Error(`the relay has no run "${this.run}" yet (${res.status}): start the job with --stream`);
     this.header = await res.json();
   }

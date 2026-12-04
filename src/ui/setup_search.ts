@@ -232,13 +232,22 @@ export const marked = (label: string, hits: number[]) => {
  * Give the setup menu its searchable popup. `entries` lists the menu as it stands when the popup
  * opens; `pick` takes the setup (and the variant, when one was picked) chosen in it.
  */
-export function installSetupSearch(select: HTMLSelectElement, button: HTMLButtonElement, entries: () => SetupEntry[], pick: (value: string, variant?: string) => void) {
+export function installSetupSearch(
+  select: HTMLSelectElement,
+  button: HTMLButtonElement,
+  entries: () => SetupEntry[],
+  pick: (value: string, variant?: string) => void,
+  /** An entry above the search box (follow_live.ts), refreshed each time the popup opens. */
+  top?: (close: () => void) => { el: HTMLElement; refresh: () => void },
+) {
   const pop = document.createElement('div');
   pop.id = 'problem-pop';
   pop.hidden = true;
   pop.innerHTML = `<input type="search" id="setup-search" name="setup-search" placeholder="Search setups and variants" aria-label="Search setups" spellcheck="false" autocomplete="off" />
     <div class="list" role="listbox" tabindex="-1" aria-label="Setups"></div>`;
   document.body.append(pop);
+  const head = top?.(() => close(false));
+  if (head) pop.prepend(head.el);
   const input = pop.querySelector('input')!;
   const list = pop.querySelector<HTMLDivElement>('.list')!;
   let all: SetupEntry[] = [];
@@ -298,6 +307,7 @@ export function installSetupSearch(select: HTMLSelectElement, button: HTMLButton
     if (select.disabled) return;
     all = entries();
     input.value = '';
+    head?.refresh();
     pop.hidden = false;
     select.setAttribute('aria-expanded', 'true');
     place();

@@ -2,6 +2,7 @@
 // no simulation: it edits a copy of a setup document and hands it back.
 import type { SetupSpec } from '../../setup/spec';
 import type { UnitSystem } from '../../units/units';
+import type { LiveHost } from '../follow_live';
 
 export interface PresetEntry {
   id: string;
@@ -43,4 +44,6 @@ export interface SetupHost {
   units(spec: SetupSpec): UnitSystem | undefined;
   /** Whether the readouts are in physical units now. */
   physical(): boolean;
+  /** Following a run streamed live, for the entry above the presets; none, no entry. */
+  live?: LiveHost;
 }

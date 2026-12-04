@@ -62,6 +62,7 @@ import { openSetupDialog } from './setup/dialog';
 import { installFactorSteps } from './setup/forms';
 import { showShare } from './share';
 import { installSetupSearch } from './setup_search';
+import { liveEntry, type LiveHost } from './follow_live';
 import type { SetupHost } from './setup/host';
 import { getSetup, listSetups } from './setup/library';
 
@@ -354,6 +355,8 @@ installSetupSearch(
       $('variant').dispatchEvent(new Event('change'));
     } else problem.dispatchEvent(new Event('change'));
   },
+  // Built now, before liveHost below is defined: each call goes to it when made.
+  (close) => liveEntry({ following: () => liveHost.following(), follow: (url) => liveHost.follow(url), stop: () => liveHost.stop(), report: (e) => liveHost.report(e) }, close),
 );
 
 // The page opens on the preset it is about to load, not on the first in the menu.
@@ -2341,6 +2344,34 @@ async function showView(vf: ViewFile, name: string, opts: { oneField?: boolean; 
 
 /** The run followed live through a relay, if any (stream/follow.ts, plans/live-stream.md). */
 let follower: Follower | null = null;
+/** The relay address of the run followed (with its key), for the address bar. */
+let followUrl = '';
+
+/** Following a live run from the preset menu and the Setup dialog (follow_live.ts). */
+const liveHost: LiveHost = {
+  following: () => follower?.run ?? null,
+  follow: async (url) => {
+    await followRun(url);
+  },
+  stop: () => stopFollowing(),
+  report: (e) => reportError(e),
+};
+
+/** Stop following a streamed run (picking a preset does): the mesh stays as the last frame left it. */
+function stopFollowing() {
+  if (!follower) return null;
+  const status = follower.status;
+  follower.stop();
+  follower = null;
+  followUrl = '';
+  syncAddress(true);
+  // What it left is a view of the last frame, which no link rebuilds: a reload must not follow again.
+  if (new URLSearchParams(location.search).has('follow')) {
+    lastQuery = '';
+    history.replaceState(null, '', `${location.pathname}${headless ? '?headless=1' : ''}`);
+  }
+  return status;
+}
 
 /** Where the box is on the canvas: left, top, right, bottom as fractions of it (AppHooks.viewBounds); null when it cannot be told. */
 function boxOnScreen(): [number, number, number, number] | null {
@@ -2403,13 +2434,19 @@ async function followRun(url: string, opts: FollowOptions = {}): Promise<Followe
     opts,
   );
   follower = f;
+  followUrl = url;
   try {
     await f.start();
   } catch (e) {
+    // Stopped while it waited (or another run followed in its place): nothing went wrong.
+    if (follower !== f) return f.status;
     f.stop();
-    if (follower === f) follower = null;
+    follower = null;
+    followUrl = '';
+    syncAddress(true);
     throw e;
   }
+  syncAddress(true);
   return f.status;
 }
 
@@ -2482,6 +2519,14 @@ function linkQuery(): string {
 let lastQuery = '';
 let linkFrame = 0;
 function syncAddress(force = false) {
+  // A run followed live: the link follows it too.
+  if (follower && followUrl) {
+    const q = `follow=${encodeURIComponent(followUrl)}`;
+    if (q === lastQuery) return;
+    lastQuery = q;
+    history.replaceState(null, '', `${location.pathname}?${q}${headless ? '&headless=1' : ''}`);
+    return;
+  }
   if (!cfg || !sim || building) return;
   // A checkpoint open for viewing is its file's merged mesh, not a setup a link could rebuild.
   if (cfg.viewOnly) return;
@@ -3006,8 +3051,10 @@ function waitWith(edited: SetupSpec) {
 
 /** What the Setup dialog asks of the page (ui/setup/host.ts). */
 const setupHost: SetupHost = {
+  live: liveHost,
   running: () => runningSpec(waitingConfig() ?? cfg),
   async apply(spec) {
+    stopFollowing();
     // A preset that waits for Run (Autoload off) takes the edit and goes on waiting.
     if (waitingConfig()) waitWith(spec);
     else await applySpec(spec);
@@ -3086,6 +3133,7 @@ function bind() {
     return { ...p, ndim: g?.ndim ?? 3, n: g?.n ?? 0, levels: g?.amr ?? 0 };
   };
   on('problem', (el) => {
+    stopFollowing();
     // One of the user's own setups, from the library: opened as the custom setup.
     if (el.value.startsWith('lib:')) {
       const spec = getLibrarySetup(el.value.slice(4));
@@ -3099,11 +3147,15 @@ function bind() {
     load(id, n, ndim, levels);
   });
   on('variant', () => {
+    stopFollowing();
     const { id, n, ndim, levels } = pickedPreset();
     load(id, n, ndim, levels);
   });
   $('setup').addEventListener('click', () => openSetupDialog(setupHost));
-  $('surprise').addEventListener('click', () => void surpriseMe());
+  $('surprise').addEventListener('click', () => {
+    stopFollowing();
+    void surpriseMe();
+  });
   on('blocks', (el) => (view.showBlocks = el.checked));
   on('contours', (el) => {
     view.contours = el.checked;
@@ -7745,12 +7797,7 @@ const api = installApi(
     checkpointsOn: () => ckpt.on,
     writeCheckpoint: () => (sim ? saveCheckpoint(sim) : Promise.resolve()),
     follow: followRun,
-    unfollow() {
-      const status = follower?.status ?? null;
-      follower?.stop();
-      follower = null;
-      return status;
-    },
+    unfollow: stopFollowing,
   },
   ready,
 );
