@@ -1,6 +1,8 @@
 # Plan: groups of sinks and sources, and particles that move with the gas
 
-Status: not started. Written 2026-12-03.
+Status: not started. Written 2026-12-03. Revised the same day with the user's answers: Spread is
+the radius of the circle (a ball in 3D), each member gets the tool's full Flux and Mass, and Move
+w/ gas applies the full force a fluid parcel feels there (2.1).
 
 Two additions to the sink and source tools (`src/ui/app.ts`, the tool panel built around
 `toolParams` and placed by `placeMass` / `placeSource`):
@@ -23,30 +25,26 @@ Two additions to the sink and source tools (`src/ui/app.ts`, the tool panel buil
   - The slider is **logarithmic**, unlike Size's linear one, so it can reach from a few cells to
     most of the box. Use the `massPos`/`massAt` pattern, from 1 cell to 0.5 of the box.
   - `ToolSlider` gains `'spread'`, and `logSlider` covers it.
-  - The user said "the average distance between particles". As specified it is the circle's
-    radius; the mean spacing then follows from Count. If the slider should set the spacing
-    instead, the circle's radius would be spacing × √Count (2D) or ∛Count (3D). Decide this
-    before stage A.
+  - Spread is the radius of the region the group fills (decided). The mean spacing follows from
+    Count; the tooltip says roughly what it is.
 - **Random**, a toggle button shown when Count > 1 (`tool-random`, like `tool-fixed`).
   - **On:** the Count centres are drawn uniformly in the disk (2D), the ball (3D) or the span
-    (1D) of radius Spread around the click.
+    (1D) of radius Spread around the click point.
   - **Off:** they sit on a regular grid clipped to that circle (1.2).
 - Each tool (sink and source) keeps its own Count, Spread and Random in `toolParams`, as each now
   keeps its own Fixed.
 
 ### 1.2 Regular layout
 
-A square (2D) or cubic (3D) lattice with spacing h, centred on the click and clipped to the
-circle.
+A square (2D) or cubic (3D) lattice with spacing h, centred on the click point and clipped to
+the disk (2D) or ball (3D).
 - Pick h by bisection, so that exactly Count lattice points fall inside the circle. Where no h
   gives exactly Count, take the h that gives the nearest count at or above it, and drop the
   points farthest from the centre.
 - 1D: Count evenly spaced points across the span.
-- In the 3D view, the circle lies in the plane facing the viewer through the click point (as
-  `strokeAim` already uses `at.right` / `at.up`). Lay the grid out in that plane's axes, so the
-  preview matches what is placed.
-  - Open question: whether 3D wants a ball rather than a flat disk. The preview can only show a
-    disk, so start with the disk.
+- In 3D the group fills a ball (decided), centred on the 3D point `locate` gives for the click.
+  Align the lattice with the box's axes, not the view, so the same click from another angle
+  places the same group.
 - Random draws come from a seeded generator, but the session log records the **positions
   placed** (1.4), not the seed, so a replay doesn't depend on the generator.
 
@@ -72,12 +70,9 @@ circle.
 - `placeMass` and `placeSource` take one position. Add `placeGroup(kind, centre, vel, q)`: it
   computes the positions (1.2) and calls the existing function for each, at the shared drag
   velocity.
-- Each member's flux is the tool's flux, unchanged: Count members take or feed Count times as
-  much.
-  - Alternatively, the flux could be split between members. Splitting would make Count a pure
-    layout change. Not splitting is simpler to explain, and Flux's readout already says "per
-    sink". Pick one and say so in the Flux tooltip.
-- A sink with mass: each member gets the tool's Mass (not Mass / Count), for the same reason.
+- Each member gets the tool's full Flux and, for a sink with mass, its full Mass (decided). Count
+  members take or feed Count times as much, and weigh Count times as much. The Flux and Mass
+  tooltips say "each".
 - Session log (`src/ui/session.ts`): one `place` action per member, as now, so replay and
   `removePlaced` need no change.
   - Check that a group placed in one click is one undo step, if the tools have undo. Otherwise
@@ -91,8 +86,10 @@ circle.
 ### 1.5 Preview
 
 The brush preview (`drawBrush`) now draws one circle of radius Size. With Count > 1 it draws:
-- the **spread circle**, dashed, radius Spread;
-- **each member's Size circle**, at the positions the click would place.
+- the **spread circle**, dashed, radius Spread. In 3D this is the ball's outline as seen;
+- **each member's Size circle**, at the positions the click would place. In 3D these are
+  projected onto the screen, so members in front of and behind one another overlap. Draw members
+  nearer the viewer more strongly if that reads better.
   - For Random, draw a fresh random layout per pointer move? That flickers. Instead draw one
     layout from a seed held until the click; the click places that same layout, then draws a new
     seed.
@@ -103,21 +100,26 @@ The brush preview (`drawBrush`) now draws one circle of radius Size. With Count 
 
 ### 2.1 What it means
 
-The user asked that a sink or source that is not Fixed "feel forces applied by the fluid", on
-top of the gravity it feels now. A point particle in a gas feels:
-- **drag** toward the local gas velocity, `(u_gas − v) / t_s`, with stopping time t_s;
-- the **pressure-gradient** (buoyancy) force, `−∇p / ρ_p`. For a particle as dense as the gas,
-  that is the gas's own pressure acceleration.
-
-Proposal:
-- Drag with a stopping time set by the particle's Size: t_s = Size / c_s,local, the time sound
-  takes to cross it. That makes a small particle in hot gas follow the flow closely and a large
-  one lag.
-  - A fixed t_s in units of the local cell-crossing time is the simpler alternative.
-- Add the pressure term for massless particles, so that with t_s → 0 a particle is a tracer.
-  - Open question: should a sink with mass feel buoyancy? Not at first; drag only.
-- No new slider at first. If the coupling needs tuning, add a "Drag" slider (t_s as a multiple
-  of the default, logarithmic) in a later stage.
+A sink or source that is not Fixed should feel the full force a tracer particle would feel in
+that flow (decided): the acceleration of the gas parcel it sits in, on top of the gravity it
+already feels.
+- **The force:** every non-gravitational acceleration the gas there has, per unit mass:
+  `a_fluid = −∇p / ρ` plus, where the run has them, the magnetic force `(J × B) / ρ`, viscosity
+  and any other body forces the hydro update applies to the gas (rotating-frame terms, the
+  pull tool, the wind tunnel's driving). Gravity isn't added again; the kick already applies it.
+  A member with this on therefore accelerates exactly as the gas parcel around it does.
+- **No drag.** A member keeps any velocity of its own that differs from the gas's (the velocity a
+  mouse drag gave it at placement) and changes it by the same acceleration as the gas. Placed at rest in
+  gas at rest in balance, it stays at rest. Placed in a flow, it is carried as a parcel launched
+  at that velocity would be.
+- **The same for every member,** with or without a mass: a sink with mass doesn't push back on
+  the gas through this force (the gas's own force doesn't change). Its gravity still pulls on
+  the gas as it does now.
+- **The cleanest way to get every term:** the update's own per-cell momentum change, divided by
+  the density and minus its gravity term, read at the particle's position. If the passes don't
+  give that in one place, sum ∇p and the Lorentz force in the gather (2.2) and list the terms
+  left out.
+- No new slider.
 
 ### 2.2 Where it goes
 
@@ -126,24 +128,19 @@ Proposal:
     `fixed` / `onOrbit` / `massless` in the masses' flag word.
   - Never on a fixed mass. Allowed with `onOrbit`? No: on-orbit means the gas doesn't move it.
     Refuse the combination.
-  - It needs the gas velocity, sound speed and pressure gradient at each mass's position.
+  - It needs the gas's non-gravitational acceleration (2.1) at each mass's position.
     - The light particles already gather the gas (`particles/gather_uniform.wgsl`,
       `gather_blocks.wgsl`). Add a small gather for the heavy masses: one thread per mass, CIC
       over its cells, written to a per-mass vec4 beside `LP`.
     - On blocks, reuse the block lookup the light gather uses.
     - Rule from memory: no run-time-indexed function-scope arrays in WGSL.
-  - Momentum: a sink with mass that is dragged should push back on the gas, equal and opposite,
-    deposited the way the sink's accretion already returns momentum. A massless particle doesn't
-    push back. Do the massive case only if stage D shows it matters; otherwise document that the
-    drag doesn't push back.
 - **Light particles** (the query tool's pinned tracer, and any tool particle on the mesh), in
   `particles/kick.wgsl`: a new flag `PF_WITH_GAS` (64; check it's free beside `PF_STAR` = 32)
-  applies the same drag from the gather it already does.
+  applies the same acceleration, read through the gather it already does.
 - `PointMass` (`src/problems/types.ts`) gains `withGas?: boolean`. It is saved in snapshots and
   restarts, and read back in `Diagnostics['masses']`.
-- Implicit drag: a small t_s against a large dt would overshoot.
-  - Use the exact update `v ← u + (v − u) e^(−dt/t_s)` for the drag part.
-  - The timestep doesn't need to change.
+- The acceleration is the gas's own, which the run's timestep already resolves, so the timestep
+  doesn't need to change.
 
 ### 2.3 UI
 
@@ -174,24 +171,22 @@ B. **Sources too**, with the limits of 1.3 enforced and the eviction rule change
 C. **More sources.** Measure the hydro update with 8, 16 and 32 sources; raise `MAX_SOURCES` if
    the cost is acceptable; update the buffer packing.
 D. **Move w/ gas for heavy masses.**
-   - The flag, the gather, the drag kick and the tool toggle.
+   - The flag, the gather, the gas-force kick and the tool toggle.
    - GPU tests:
-     - a massless particle with Move w/ gas in a uniform flow reaches the flow's speed on its
-       stopping time;
+     - placed at rest in a hydrostatic atmosphere, it stays put (pressure balances gravity);
+       without Move w/ gas, it falls;
      - with Fixed it stays put;
-     - one in a Keplerian disk co-rotates;
-     - one released in a Sod tube follows the contact.
+     - placed on a circular orbit in a pressure-supported disk, it orbits at the gas's speed,
+       not the Keplerian one;
+     - released at the gas's speed in a Sod tube, it tracks the contact, to within a cell or
+       two;
+     - with a magnetic field: placed in a magnetically supported layer, it stays put.
 E. **Move w/ gas for light particles and the query pin.**
    - `PF_WITH_GAS` in `kick.wgsl`, the query popup's checkbox, session actions, API.
-   - A GPU test that a pinned tracer with the option follows a uniform flow.
-F. **Docs**: `docs/numerics.md` (the drag law and its exact update), `docs/api.md`, and the tool
-   tooltips.
+   - A GPU test that a pinned tracer with the option follows the gas of the Sod tube's contact.
+F. **Docs**: `docs/numerics.md` (the force and which terms it includes), `docs/api.md`, and the
+   tool tooltips.
 
-## 4. Open questions for the user
+## 4. Open questions
 
-- Spread: the radius of the circle (as written here), or the mean spacing between members?
-- In 3D, a flat disk facing the viewer, or a ball?
-- Flux and Mass per member, or split across the group?
-- Move w/ gas: drag only, or drag plus buoyancy? And should a dragged sink with mass push back on
-  the gas?
-- Should a tracer pinned by the query tool move with the gas by default?
+- Should a tracer pinned by the query tool move with the gas by default? Off until decided.
