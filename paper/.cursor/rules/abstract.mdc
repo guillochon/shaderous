@@ -13,7 +13,7 @@ The abstract of `paper/main.tex` must be **1920 characters or fewer** (`abstract
 
 - Count the collapsed abstract body (whitespace squeezed to single spaces), **including TeX commands**. For A&A's structured abstract, count all five parts together.
 - Journals add word limits (often 250 words); the journal skill's reference file gives the one for the selected class.
-- If the abstract is over the limit, cut whole side points (a list of methods, a second example, survey counts) before tightening sentences. `readability.mdc` rule 7 applies: do not compress.
+- If the abstract is over the limit, cut whole side points (a list of methods, a second example, survey counts) before tightening sentences. Rule 7 of `writing-style.mdc` applies: do not compress.
 
 ## No custom macros
 

@@ -4,9 +4,10 @@
     python util/edits.py render edits/example.py          # edits/example.html, one numbered item per change
     python util/edits.py apply edits/example.py 1,2       # apply only the approved items
 
-Rule numbers in a title refer to .cursor/rules/readability.mdc:
+Rule numbers in a title refer to the Readability section of .cursor/rules/writing-style.mdc:
   1 human verbs for people   2 keep the optional "that"   3 subject, verb and object close
   4 at most two stacked nouns   5 the common phrase   6 no ad hoc noun-to-verb coinages
+  7 do not compress for length   8 paragraphs under half a column (title a break [8])
 """
 
 # The file to edit, relative to the repo root. Default: paper/main.tex.

@@ -6,13 +6,12 @@ The manuscript conventions live in `.cursor/rules/*.mdc` and apply to every agen
 
 | Rule | Covers |
 |---|---|
-| `writing-style.mdc` | voice, tense, pronouns, banned words, section titles, ties, `\todo` |
-| `readability.mdc` | sentence-level rules for every prose edit (below) |
+| `writing-style.mdc` | voice, tense, readability rules 1-8 for sentences and paragraphs, pronouns, banned words, section titles, ties, `\todo` (below) |
 | `em-dashes.mdc` | em-dashes, sparingly |
 | `abstract.mdc` | 1920-character limit, no macros or citation commands in the title or abstract |
 | `verify-citations.mdc` | never cite from memory; check every bib change |
 | `figure-design.mdc` | one script per figure, shared style, placement |
-| `math-notation.mdc` | equations, notation, theorems and proofs |
+| `math-notation.mdc` | how to lay out a derivation; equations, notation, theorems and proofs |
 | `numbers-and-units.mdc` | traceable numbers, precision, units |
 | `research-sources.mdc` | where downloaded papers and notes go |
 | `compile.mdc` | how to build and what a clean build is |
@@ -20,9 +19,9 @@ The manuscript conventions live in `.cursor/rules/*.mdc` and apply to every agen
 
 The target journal and how to format for it are in the `journal` skill (`.claude/skills/journal/SKILL.md`). Use it for anything journal-specific: front matter, keywords, reference style, switching class, submission.
 
-Every prose edit follows these readability rules:
+Every prose edit follows the writing style:
 
-@.cursor/rules/readability.mdc
+@.cursor/rules/writing-style.mdc
 
 ## Before finishing a change
 
