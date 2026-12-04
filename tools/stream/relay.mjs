@@ -22,6 +22,14 @@
 //   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions? }; renewed while it watches
 //   GET  frame?vars=..&since=N&viewer=<id>  (viewer) the newest frame of its own mesh (its own
 //                        regions), gzipped; SAME where nothing changed since frame N, the last served it
+//   GET  socket          (viewer) a WebSocket, in place of events, viewers/<id> and frame: the
+//                        viewer sends JSON { t: 'want', viewer, ...as viewers/<id> } and
+//                        { t: 'next', vars, since, after }; the relay sends JSON { t: 'header' |
+//                        'end', ... } and, for each 'next', the first frame newer than `after`
+//                        as a binary message (gzipped, as frame), the moment there is one
+//
+// A reply is built once for each frame and what makes it (the variables, the viewer's mesh,
+// what the viewer holds), and the same bytes go to every viewer that asks for the same.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
@@ -29,6 +37,7 @@ import { parseArgs } from 'node:util';
 import { gzipSync, inflateSync } from 'node:zlib';
 import { blockKey, joinFrame, SAME, splitFrame } from '../../src/stream/wire.js';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
+import { acceptSocket } from './ws.mjs';
 
 const { values: o } = parseArgs({ options: { port: { type: 'string' }, host: { type: 'string' }, quiet: { type: 'boolean' } } });
 try {
@@ -40,8 +49,7 @@ const VIEW_TOKEN = process.env.SHADEROUS_RELAY_VIEW_TOKEN || '';
 if (!process.env.SHADEROUS_RELAY_JOB_TOKEN) log(`job token (set SHADEROUS_RELAY_JOB_TOKEN to choose one): ${JOB_TOKEN}`);
 /** A viewer that has not said what it wants for this long has gone. */
 const VIEWER_TTL_MS = 30_000;
-/** The shortest cadence a job is asked for, whatever a viewer asks. */
-/** The fastest a viewer may ask for frames: 30 a second. */
+/** The fastest a viewer may ask for frames (30 a second), whatever it asks. */
 const MIN_EVERY_MS = 33;
 /** Regions a viewer may ask for, and the job is asked for in all. */
 const MAX_VIEWER_REGIONS = 4;
@@ -53,7 +61,13 @@ const runs = new Map();
 function runOf(name) {
   let r = runs.get(name);
   if (!r) {
-    r = { header: null, headerSeq: 0, ended: null, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0 };
+    r = {
+      header: null, headerSeq: 0, ended: null, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0,
+      // this frame's replies (by what makes them) and viewers' meshes (by their regions); WebSockets
+      replies: new Map(), meshes: new Map(), sockets: new Set(),
+      // replies built and served again, frames taken but not logged
+      built: 0, shared: 0, unlogged: 0, lastLog: 0,
+    };
     runs.set(name, r);
   }
   return r;
@@ -95,6 +109,8 @@ function takeFrame(r, bytes) {
   for (const sk of [...r.store.keys()]) if (!live.has(sk)) r.store.delete(sk);
   r.json = json;
   r.lastFrameAt = Date.now();
+  r.replies.clear();
+  r.meshes.clear();
 }
 
 /**
@@ -115,30 +131,57 @@ function meshFor(r, viewer) {
   return { ...m, regions: own };
 }
 
+/** A viewer's mesh for this frame (meshFor), the same for every viewer with the same regions: with its hash and block keys. */
+function viewMesh(r, viewer) {
+  const k = JSON.stringify((viewer?.regions ?? []).filter((g) => g.level > r.json.level));
+  let vm = r.meshes.get(k);
+  if (!vm) {
+    const m = meshFor(r, viewer);
+    const keys = new Set();
+    for (let i = 0; i < m.levels.length; i++) keys.add(keyAt(m, i));
+    vm = { m, hash: shortHash(meshKey(m)), keys };
+    r.meshes.set(k, vm);
+  }
+  return vm;
+}
+
 /**
- * The newest frame for a viewer: the variables it asks for, of its own mesh (meshFor), SAME
- * where nothing changed since its frame `since`, when that is the frame the relay last served
- * it (so the blocks it holds are known).
+ * The newest frame for a viewer, gzipped: the variables it asks for, of its own mesh
+ * (meshFor), SAME where nothing changed since its frame `since`, when that is the frame the
+ * relay last served it (so the blocks it holds are known: those of the mesh served then). Built
+ * once for each frame and what makes it, then the same bytes for every viewer that asks so.
  */
-function frameFor(r, vars, since, viewerId) {
+function frameBody(r, vars, since, viewerId) {
   const j = r.json;
   const viewer = viewerId ? r.viewers.get(viewerId) : null;
   const want = vars.length ? j.vars.filter((v) => vars.includes(v) || v === 'rho') : j.vars;
-  const m = meshFor(r, viewer);
-  const held = viewer?.served && viewer.served.seq === since ? viewer.served.keys : null;
+  const vm = viewMesh(r, viewer);
+  const served = viewer?.served && viewer.served.seq === since ? viewer.served : null;
+  const key = `${want.join()}|${served ? `${since}:${served.hash}` : 0}|${vm.hash}`;
+  let body = r.replies.get(key);
+  if (body) r.shared++;
+  else {
+    body = gzipSync(buildFrame(r, want, since, served?.keys ?? null, vm.m), { level: 1 });
+    r.replies.set(key, body);
+    r.built++;
+  }
+  if (viewer) viewer.served = { seq: j.seq, keys: vm.keys, hash: vm.hash };
+  return body;
+}
+
+/** The frame of `want` over mesh `m`: SAME for a block `held` has, of a variable unchanged since `since`. */
+function buildFrame(r, want, since, held, m) {
+  const j = r.json;
   const sameOk = (v) => !!held && since > 0 && since >= (r.varSince.get(v) ?? Infinity) && since <= j.seq;
   const SAME_HEAD = new Uint8Array(12);
   const records = [];
-  const keys = new Set();
   for (let i = 0; i < m.levels.length; i++) {
     const k = keyAt(m, i);
-    keys.add(k);
     for (const v of want) {
       const e = r.store.get(`${k}|${v}`);
       records.push(sameOk(v) && held.has(k) && e.changed <= since ? SAME_HEAD : e.bytes);
     }
   }
-  if (viewer) viewer.served = { seq: j.seq, keys };
   const log = want.map((v) => j.log[j.vars.indexOf(v)]);
   const { inner: _i, ...rest } = j;
   return joinFrame({ ...rest, levels: m.levels, locations: m.locations, nodes: m.nodes, regions: m.regions, vars: want, log, since: want.every(sameOk) ? since : 0 }, records);
@@ -157,7 +200,8 @@ function takeRegions(list) {
 /** What the viewers want, summed up for the job. */
 function interest(r) {
   const now = Date.now();
-  for (const [id, v] of r.viewers) if (now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
+  // (One on a WebSocket stays while the socket is open.)
+  for (const [id, v] of r.viewers) if (!v.socket?.open && now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
   const vs = [...r.viewers.values()];
   if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0, regions: [] };
   const level = Math.min(...vs.map((v) => v.level));
@@ -183,6 +227,33 @@ function interest(r) {
 function send(r, event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of r.listeners) res.write(msg);
+  // Sockets ask for frames themselves ('next'): told of headers and the end.
+  if (event !== 'frame') for (const s of r.sockets) s.conn.text(JSON.stringify({ t: event, ...data }));
+}
+
+/** A viewer's wants (POST viewers/<id>, or 'want' on its socket), checked and kept; logged when they change. */
+function takeWants(r, name, viewerId, w, socket = null) {
+  const vars = Array.isArray(w.vars) ? w.vars.filter((v) => typeof v === 'string' && /^[\w.-]{1,32}$/.test(v)).slice(0, 16) : [];
+  const level = Number.isInteger(w.level) ? Math.max(0, Math.min(20, w.level)) : 0;
+  const bits = Number.isInteger(w.bits) ? Math.max(1, Math.min(32, w.bits)) : 12;
+  const everyMs = Number.isFinite(w.everyMs) ? Math.max(MIN_EVERY_MS, w.everyMs) : 1000;
+  const regions = takeRegions(w.regions);
+  const was = r.viewers.get(viewerId);
+  r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, seen: Date.now(), served: was?.served ?? null, socket: socket ?? was?.socket ?? null });
+  if (!was || was.vars.join() !== vars.join() || was.everyMs !== everyMs) log(`${name}: viewer ${viewerId}${socket ? ' (socket)' : ''} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
+  if (JSON.stringify(was?.regions ?? []) !== JSON.stringify(regions))
+    log(`${name}: viewer ${viewerId} regions ${regions.map((g) => `[${g.lo.join(',')}]-[${g.hi.join(',')}] to ${g.level}`).join('; ') || 'none'}`);
+}
+
+/** Answer each socket's 'next' that the newest frame answers. */
+function serveSockets(r) {
+  if (!r.json) return;
+  for (const s of r.sockets) {
+    const p = s.pending;
+    if (!p || r.json.seq <= p.after || !s.conn.open) continue;
+    s.pending = null;
+    s.conn.binary(frameBody(r, p.vars, p.since, s.viewer));
+  }
 }
 
 const frameEvent = (r) => ({ seq: r.json.seq, time: r.json.time, steps: r.json.steps, level: r.json.level, fileLevel: r.json.fileLevel, vars: r.json.vars, blocks: r.json.levels.length, mesh: shortHash(r.mesh), meshSince: r.meshSince, headerSeq: r.headerSeq });
@@ -233,6 +304,8 @@ const server = createServer(async (req, res) => {
       r.store.clear();
       r.mesh = '';
       r.varSince.clear();
+      r.replies.clear();
+      r.meshes.clear();
       log(`${name}: header ${r.headerSeq} (${r.header.ndim}D, root ${r.header.rootSize?.join(' x ')})`);
       send(r, 'header', { headerSeq: r.headerSeq });
       return reply(200, { headerSeq: r.headerSeq });
@@ -243,8 +316,15 @@ const server = createServer(async (req, res) => {
       const bytes = req.headers['content-encoding'] === 'deflate' ? inflateSync(body) : body;
       takeFrame(r, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
       r.bytesIn += body.length;
-      log(`${name}: frame ${r.json.seq}, t = ${r.json.time.toPrecision(5)}, ${r.json.levels.length} blocks to level ${r.json.level}, ${(body.length / 1e3).toFixed(0)} kB in`);
+      // A line a second at most (frames may come 30 a second), with the replies since.
+      if (Date.now() - r.lastLog >= 1000) {
+        const more = r.unlogged ? `; ${r.unlogged} more since the last line` : '';
+        log(`${name}: frame ${r.json.seq}, t = ${r.json.time.toPrecision(5)}, ${r.json.levels.length} blocks to level ${r.json.level}, ${(body.length / 1e3).toFixed(0)} kB in${more}; replies built ${r.built}, shared ${r.shared}`);
+        r.lastLog = Date.now();
+        r.unlogged = 0;
+      } else r.unlogged++;
       send(r, 'frame', frameEvent(r));
+      serveSockets(r);
       return reply(200, { seq: r.json.seq });
     }
     // The run ended, its last frame sent: viewers are told where and why it stopped.
@@ -272,17 +352,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (viewerId && req.method === 'POST') {
-      const w = JSON.parse((await readBody(req)).toString('utf8'));
-      const vars = Array.isArray(w.vars) ? w.vars.filter((v) => typeof v === 'string' && /^[\w.-]{1,32}$/.test(v)).slice(0, 16) : [];
-      const level = Number.isInteger(w.level) ? Math.max(0, Math.min(20, w.level)) : 0;
-      const bits = Number.isInteger(w.bits) ? Math.max(1, Math.min(32, w.bits)) : 12;
-      const everyMs = Number.isFinite(w.everyMs) ? Math.max(MIN_EVERY_MS, w.everyMs) : 5000;
-      const regions = takeRegions(w.regions);
-      const was = r.viewers.get(viewerId);
-      r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, seen: Date.now(), served: was?.served ?? null });
-      if (!was || was.vars.join() !== vars.join()) log(`${name}: viewer ${viewerId} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
-      if (JSON.stringify(was?.regions ?? []) !== JSON.stringify(regions))
-        log(`${name}: viewer ${viewerId} regions ${regions.map((g) => `[${g.lo.join(',')}]-[${g.hi.join(',')}] to ${g.level}`).join('; ') || 'none'}`);
+      takeWants(r, name, viewerId, JSON.parse((await readBody(req)).toString('utf8')));
       return reply(200, interest(r));
     }
     if (what === 'frame' && req.method === 'GET') {
@@ -290,7 +360,7 @@ const server = createServer(async (req, res) => {
       const vars = (url.searchParams.get('vars') ?? '').split(',').filter(Boolean);
       const since = Number(url.searchParams.get('since') ?? 0) || 0;
       const viewer = url.searchParams.get('viewer') ?? '';
-      const body = gzipSync(frameFor(r, vars, since, /^[\w-]{1,64}$/.test(viewer) ? viewer : ''), { level: 1 });
+      const body = frameBody(r, vars, since, /^[\w-]{1,64}$/.test(viewer) ? viewer : '');
       return reply(200, body, { 'content-type': 'application/octet-stream', 'content-encoding': 'gzip', 'x-frame-seq': String(r.json.seq), 'access-control-expose-headers': 'x-frame-seq' });
     }
     return reply(405, { error: 'not allowed' });
@@ -298,6 +368,45 @@ const server = createServer(async (req, res) => {
     log(`${name}: ${req.method} ${what}: ${e.message}`);
     return reply(e.status ?? 400, { error: e.message });
   }
+});
+
+// A viewer's WebSocket (GET socket): its wants and its requests for frames, answered as frames come.
+server.on('upgrade', (req, socket) => {
+  const url = new URL(req.url, 'http://relay');
+  const m = /^\/runs\/([\w.-]{1,64})\/socket$/.exec(url.pathname);
+  if (!m) return socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+  if (VIEW_TOKEN && bearer(req, url) !== VIEW_TOKEN) return socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
+  const conn = acceptSocket(req, socket);
+  if (!conn) return;
+  const name = m[1];
+  const r = runOf(name);
+  const s = { conn, viewer: '', pending: null };
+  r.sockets.add(s);
+  if (r.header) conn.text(JSON.stringify({ t: 'header', headerSeq: r.headerSeq }));
+  if (r.ended) conn.text(JSON.stringify({ t: 'end', ...r.ended }));
+  conn.onText = (text) => {
+    try {
+      const msg = JSON.parse(text);
+      if (msg.t === 'want' && /^[\w-]{1,64}$/.test(msg.viewer ?? '')) {
+        s.viewer = msg.viewer;
+        takeWants(r, name, s.viewer, msg, conn);
+      } else if (msg.t === 'next') {
+        const vars = Array.isArray(msg.vars) ? msg.vars.filter((v) => typeof v === 'string' && /^[\w.-]{1,32}$/.test(v)).slice(0, 16) : [];
+        s.pending = { vars, since: Number(msg.since) || 0, after: Number(msg.after) || 0 };
+        serveSockets(r);
+      }
+    } catch (e) {
+      log(`${name}: socket: ${e.message}`);
+    }
+  };
+  conn.onClose = () => {
+    r.sockets.delete(s);
+    const v = r.viewers.get(s.viewer);
+    if (v?.socket === conn) {
+      r.viewers.delete(s.viewer);
+      log(`${name}: viewer ${s.viewer} left (socket closed)`);
+    }
+  };
 });
 
 // Jobs post a frame every few seconds on one kept-alive connection: Node's default of 5 s closed

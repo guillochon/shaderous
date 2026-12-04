@@ -13,6 +13,7 @@ import type { FrameJson } from './wire.js';
 import { FrameDecoder, meshKey, type FrameBlocks } from './codec';
 import type { StreamHeader } from './job';
 import type { Region } from './regions.js';
+import { DEFAULT_EVERY_MS } from './cadence';
 
 export interface FollowHooks {
   device(): GPUDevice;
@@ -36,7 +37,7 @@ export interface FollowHooks {
 
 export interface FollowOptions {
   bits?: number;
-  /** how often to ask for a frame, in ms (default 1000; the relay's floor is 33, 30 a second) */
+  /** how often to ask for a frame, in ms (default 200, 5 a second; the relay's floor is 33, 30 a second) */
   everyMs?: number;
   level?: number;
   /** ask for finer blocks where the view is (stage 1); default true */
@@ -99,6 +100,14 @@ interface FrameEvent {
 const RENEW_MS = 10_000;
 /** Blocks baked at a time. */
 const BAKE_BATCH = 1024;
+/** How long the relay's WebSocket may take to open before the page follows without it. */
+const SOCKET_OPEN_MS = 5000;
+
+/** A gzipped message, unpacked. */
+async function gunzip(data: ArrayBuffer): Promise<Uint8Array> {
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
 
 export class Follower {
   readonly run: string;
@@ -107,6 +116,16 @@ export class Follower {
   private id = Math.random().toString(36).slice(2, 10);
   private header: (StreamHeader & { headerSeq: number }) | null = null;
   private events: EventSource | null = null;
+  /**
+   * The relay's WebSocket (relay.mjs GET socket), when it opened: the page asks for the next
+   * frame on it and the frame comes back the moment the relay has it (no notice, then a fetch).
+   * Without it (an older relay, a proxy that will not upgrade), server-sent events and fetches.
+   */
+  private ws: WebSocket | null = null;
+  /** a 'next' sent on the socket and not yet answered, and what it asked for */
+  private asked: { since: number; vars: string[]; field: number; species: string | null } | null = null;
+  /** the relay announced a header this page has not loaded */
+  private headerStale = false;
   private dec = new FrameDecoder();
   /** the mesh the page's run was built with (meshKey), and the header it was built from */
   private built = '';
@@ -174,6 +193,102 @@ export class Follower {
         await new Promise((ok) => setTimeout(ok, 3000));
       }
     }
+    if (!(await this.openSocket())) this.openEvents();
+    this.timers.push(setInterval(() => void this.ask(true), RENEW_MS));
+    // The field menu: a field whose variables are held is baked at once, another asked for.
+    this.timers.push(setInterval(() => void this.watchField(), 250));
+    await this.ask(true);
+    this.next();
+    return this.firstShown;
+  }
+
+  /** Whether the page follows over the relay's WebSocket (else events and fetches). */
+  get socket() {
+    return this.ws !== null;
+  }
+
+  /** Open the relay's WebSocket; false when it does not open (the page then uses events). */
+  private openSocket(): Promise<boolean> {
+    if (typeof WebSocket === 'undefined' || typeof DecompressionStream === 'undefined') return Promise.resolve(false);
+    return new Promise((done) => {
+      let opened = false;
+      const ws = new WebSocket(`${this.base.replace(/^http/, 'ws')}/socket${this.q()}`);
+      ws.binaryType = 'arraybuffer';
+      const timer = setTimeout(() => {
+        if (opened) return;
+        ws.close();
+        done(false);
+      }, SOCKET_OPEN_MS);
+      ws.onopen = () => {
+        opened = true;
+        clearTimeout(timer);
+        this.ws = ws;
+        done(true);
+      };
+      ws.onmessage = (e) => {
+        if (typeof e.data === 'string') this.onSocketText(e.data);
+        else void this.onSocketFrame(e.data as ArrayBuffer);
+      };
+      ws.onclose = () => {
+        clearTimeout(timer);
+        if (!opened) return done(false);
+        if (this.ws !== ws) return;
+        // Lost while following: on with events and fetches.
+        this.ws = null;
+        this.asked = null;
+        if (this.stopped) return;
+        console.warn(`follow ${this.run}: the relay's socket closed; following with events`);
+        this.openEvents();
+        void this.ask(true);
+      };
+    });
+  }
+
+  private onSocketText(text: string) {
+    const msg = JSON.parse(text);
+    if (msg.t === 'end') this.status.ended = { time: msg.time, steps: msg.steps, stopped: msg.stopped };
+    else if (msg.t === 'header') {
+      this.status.ended = null;
+      if (msg.headerSeq !== this.header?.headerSeq) this.headerStale = true;
+    }
+  }
+
+  /** Ask the relay, on the socket, for the first frame newer than the one shown. */
+  private next() {
+    if (!this.ws || this.asked || this.stopped || this.ws.readyState !== WebSocket.OPEN) return;
+    const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
+    const species = this.species();
+    const vars = this.needs(field, species);
+    // As pump: what is held carries over when the header is the one built and every variable is held.
+    const since = this.dec.seq && !this.headerStale && this.header?.headerSeq === this.builtHeader && vars.every((v) => this.dec.vars.includes(v)) ? this.dec.seq : 0;
+    this.asked = { since, vars, field, species };
+    this.ws.send(JSON.stringify({ t: 'next', vars, since, after: this.status.seq }));
+  }
+
+  /** A frame the socket brought, for the 'next' asked. */
+  private async onSocketFrame(data: ArrayBuffer) {
+    const a = this.asked;
+    if (!a || this.stopped) return;
+    this.busy = true;
+    try {
+      if (this.headerStale) {
+        this.headerStale = false;
+        await this.loadHeader();
+      }
+      const bytes = await gunzip(data);
+      if (!a.since) this.dec.reset();
+      await this.take(bytes, a.vars, a.field, a.species);
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.busy = false;
+      this.asked = null;
+    }
+    this.next();
+  }
+
+  /** Follow with server-sent events and a fetch for each frame (no socket). */
+  private openEvents() {
     this.events = new EventSource(`${this.base}/events${this.q()}`);
     this.events.addEventListener('frame', (e) => {
       this.latest = JSON.parse((e as MessageEvent).data);
@@ -189,11 +304,6 @@ export class Follower {
       const { headerSeq } = JSON.parse((e as MessageEvent).data);
       if (headerSeq !== this.header?.headerSeq) void this.loadHeader().catch((err) => this.fail(err));
     });
-    this.timers.push(setInterval(() => void this.ask(true), RENEW_MS));
-    // The field menu: a field whose variables are held is baked at once, another asked for.
-    this.timers.push(setInterval(() => void this.watchField(), 250));
-    await this.ask(true);
-    return this.firstShown;
   }
 
   /** Ask for a frame this often (ms) from now on. */
@@ -205,6 +315,9 @@ export class Follower {
   stop() {
     this.stopped = true;
     this.events?.close();
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.hooks.stage('');
@@ -273,7 +386,7 @@ export class Follower {
       vars: this.needs(field, this.species()),
       level: this.level,
       bits: this.opts.bits ?? 12,
-      everyMs: this.opts.everyMs ?? 1000,
+      everyMs: this.opts.everyMs ?? DEFAULT_EVERY_MS,
       ...(region ? { regions: [region] } : {}),
     };
   }
@@ -284,6 +397,10 @@ export class Follower {
     const text = JSON.stringify(this.want());
     if (!renew && text === this.wanted) return;
     this.wanted = text;
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ t: 'want', viewer: this.id, ...JSON.parse(text) }));
+      return;
+    }
     try {
       await fetch(`${this.base}/viewers/${this.id}${this.q()}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text });
     } catch (e) {
@@ -333,19 +450,7 @@ export class Follower {
       if (!since) this.dec.reset();
       const res = await fetch(`${this.base}/frame${this.q({ vars: vars.join(','), since, viewer: this.id })}`);
       if (!res.ok) throw new Error(`the relay's frame: ${res.status} ${await res.text()}`);
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      const { json, changed } = this.dec.decode(bytes);
-      // A frame made before the job heard this viewer's new field lacks a variable the field
-      // reads: it is held, not shown (baked, the variable would read as 0), until one that has it.
-      const missing = vars.filter((v) => !json.vars.includes(v));
-      this.status.waiting = missing;
-      if (missing.length) this.status.seq = json.seq;
-      else {
-        await this.show(json, changed, field, species);
-        Object.assign(this.status, { frames: this.status.frames + 1, seq: json.seq, time: json.time, steps: json.steps, level: json.level, fileLevel: json.fileLevel, blocks: json.levels.length, changed: changed.levels.length, bytes: bytes.length, error: '' });
-        this.choose(json);
-        this.resolveFirst();
-      }
+      await this.take(new Uint8Array(await res.arrayBuffer()), vars, field, species);
     } catch (e) {
       this.fail(e);
     } finally {
@@ -353,6 +458,22 @@ export class Follower {
     }
     // A newer frame came while this one was being shown.
     if (this.latest && this.latest.seq !== this.status.seq) void this.pump();
+  }
+
+  /** Decode a frame (the relay's bytes, unzipped) and show it, unless it lacks a variable `vars` needs. */
+  private async take(bytes: Uint8Array, vars: string[], field: number, species: string | null) {
+    const { json, changed } = this.dec.decode(bytes);
+    // A frame made before the job heard this viewer's new field lacks a variable the field
+    // reads: it is held, not shown (baked, the variable would read as 0), until one that has it.
+    const missing = vars.filter((v) => !json.vars.includes(v));
+    this.status.waiting = missing;
+    if (missing.length) this.status.seq = json.seq;
+    else {
+      await this.show(json, changed, field, species);
+      Object.assign(this.status, { frames: this.status.frames + 1, seq: json.seq, time: json.time, steps: json.steps, level: json.level, fileLevel: json.fileLevel, blocks: json.levels.length, changed: changed.levels.length, bytes: bytes.length, error: '' });
+      this.choose(json);
+      this.resolveFirst();
+    }
   }
 
   /** Tree blocks this device's atlas holds. */

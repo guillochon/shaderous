@@ -267,7 +267,7 @@ export const API_METHODS: ApiMethod[] = [
         type: 'object',
         properties: {
           bits: { type: 'integer', minimum: 1, maximum: 32, description: 'Bits a value (default 12)' },
-          everyMs: { type: 'number', minimum: 33, description: 'How often to ask for a frame, in ms (default 1000; the relay allows down to 33, 30 a second)' },
+          everyMs: { type: 'number', minimum: 33, description: 'How often to ask for a frame, in ms (default 200, 5 a second; the relay allows down to 33, 30 a second)' },
           level: { type: 'integer', minimum: 0, description: 'The finest level wanted (default: the finest this device holds)' },
         },
       },

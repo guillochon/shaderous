@@ -156,6 +156,20 @@ Test (2026-12-04): a local job (2D Kelvin-Helmholtz, 512^2, to t = 20) streamed 
 - The last frame came at t = 20, and the page's status read `ended` there.
 - The relay's memory peaked at 36 MB.
 
+**As built, frames up to 30 a second, over a WebSocket, shared between viewers.**
+- **Rate:** the page chooses from 30 fps down to one frame a minute, beside "Follow a live run…". The default is 5 fps (`src/stream/cadence.ts`), and the relay's floor is 33 ms.
+- **Job:** it queues its frames to the relay, in order and at most two in flight, instead of waiting for each. It asks what viewers want at most once a second, and skips a frame packed before the run stepped again.
+- **Socket:** a page follows over `GET /runs/NAME/socket` (`tools/stream/ws.mjs`, RFC 6455 with no dependency). It says what it wants, asks for "the first frame after N", and gets the gzipped frame the moment the relay has one. That replaces an event, then a fetch, for each frame. Without the socket (an older relay, or a proxy that will not upgrade), the page uses events and fetches as before.
+- **Shared replies:** the relay builds each frame's reply once for each set of variables, viewer mesh and frame the viewer holds, and sends the same bytes to every viewer that asks the same.
+
+Measured through stream.astrocrash.net (2D Kelvin-Helmholtz, 512^2, three levels, two pages at 10 fps on sockets):
+- The job made 6.3 frames a second, and each page showed 5.1.
+- The relay built 155 replies and shared 150 more.
+
+The limit is now the run's own batches. A frame is packed between batches, and an adaptive mesh steps one batch of about 100 ms of GPU time at a time (`src/ui/api.ts` BATCH_MS). Shorter batches while someone watches would move the re-mesh checks, so a watched run would differ from an unwatched one.
+
+At 30 fps the measured limit was the job's upload instead: 2048^2 with four levels gave 7.6 frames a second, about 545 kB each, roughly 4 MB/s.
+
 Next: a job on a pod streaming to it.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second

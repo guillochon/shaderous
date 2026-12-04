@@ -2,6 +2,8 @@
 // dialog alike. A press opens a box for the relay's address of a run (what `?follow=` takes,
 // src/stream/follow.ts); while a run is followed it offers to stop.
 
+import { DEFAULT_EVERY_MS } from '../stream/cadence';
+
 /** What the entry asks of the page. */
 export interface LiveHost {
   /** The name of the run followed now, or null. */
@@ -31,7 +33,7 @@ export const EVERY_CHOICES: { ms: number; label: string }[] = [
   { ms: 30_000, label: '30 s' },
   { ms: 60_000, label: '60 s' },
 ];
-export const DEFAULT_EVERY_MS = 1000;
+export { DEFAULT_EVERY_MS };
 
 /** A choice kept from before (localStorage) as one on offer, else the default. */
 export const everyChoice = (ms: unknown) => (EVERY_CHOICES.some((c) => c.ms === ms) ? (ms as number) : DEFAULT_EVERY_MS);

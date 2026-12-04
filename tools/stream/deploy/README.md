@@ -2,8 +2,8 @@
 
 The relay (`tools/stream/relay.mjs`) runs behind nginx, which holds the TLS certificate.
 
-- **Files:** `/opt/shaderous-relay`, with `package.json` set to `{"type": "module"}`. It holds the relay and the two modules it imports, at their paths in the repository:
-  - `tools/stream/relay.mjs`
+- **Files:** `/opt/shaderous-relay`, with `package.json` set to `{"type": "module"}`. It holds the relay and the modules it imports, at their paths in the repository:
+  - `tools/stream/relay.mjs` and `tools/stream/ws.mjs`
   - `src/stream/wire.js`
   - `src/stream/regions.js`
 - **Tokens:** `/etc/shaderous-relay.env`, mode 600, owned by root. It sets:
@@ -14,18 +14,18 @@ The relay (`tools/stream/relay.mjs`) runs behind nginx, which holds the TLS cert
   - Memory is capped at 400 MB.
 - **nginx:** `nginx-stream.astrocrash.net.conf`, installed as `/etc/nginx/sites-enabled/18-shaderous-relay`.
   - TLS comes from Let's Encrypt (`certbot certonly --webroot -w /var/www/html`, with `renew_hook = systemctl reload nginx`).
-  - The proxy does not buffer, so the server-sent events (`/events`) go through.
+  - The proxy does not buffer, so the server-sent events (`/events`) go through, and `/runs/NAME/socket` is upgraded to a WebSocket.
   - The read timeout is 1 h.
   - Uploads can be up to 512 MB.
   - There is no gzip, because frames arrive gzipped.
 
 Update the relay after a change:
 
-    scp tools/stream/relay.mjs astrocrash.net:/opt/shaderous-relay/tools/stream/
+    scp tools/stream/relay.mjs tools/stream/ws.mjs astrocrash.net:/opt/shaderous-relay/tools/stream/
     scp src/stream/wire.js src/stream/regions.js astrocrash.net:/opt/shaderous-relay/src/stream/
     ssh astrocrash.net 'systemctl restart shaderous-relay'
 
-Restarting drops the runs it holds. A running job sends its header again after one refused frame (409). Viewers' event streams reconnect on their own.
+Restarting drops the runs it holds. A running job sends its header again after one refused frame (409). A page following over the socket goes on with events, which reconnect on their own.
 
 Stream a run, with the tokens read from the server:
 
