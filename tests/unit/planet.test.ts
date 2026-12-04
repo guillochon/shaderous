@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { loadAneos, type AneosTable } from '../../src/eos/aneos';
-import { buildPlanet, EARTH } from '../../src/problems/planet';
+import { aneosFromE, loadAneos, type AneosTable } from '../../src/eos/aneos';
+import { buildPlanet, densityAt, EARTH, layeredGas } from '../../src/problems/planet';
 
 let pair: AneosTable;
 let icy: AneosTable;
@@ -53,7 +53,7 @@ describe('planets', () => {
     // Pluto: 0.0022 Earth masses, 1188 km (0.1865 Earth radii), about 70% rock by mass. The
     // water model has one solid, 1.25 g/cm^3 at 150 K where ice Ih is 0.92 (plans/aneos-eos.md):
     // the ice mantle, a third of the radius by volume, is a third too dense, so the body comes out
-    // about a fifth smaller in radius than the real one, not within a few percent.
+    // smaller than the real one: 7% (it was a fifth when the structure started under 1 GPa).
     const M = 0.0022 * EARTH.mass * 1e3;
     const pl = buildPlanet(icy, [{ xb: 1, fraction: 0.7 }, { xb: 0, fraction: 0.3 }], M, 150, 2000);
     const R = pl.R / (EARTH.radius * 100);
@@ -67,5 +67,35 @@ describe('planets', () => {
     expect(edge).toBeGreaterThan(0);
     expect(Math.abs(pl.p[edge + 1] / pl.p[edge] - 1)).toBeLessThan(0.05);
     expect(pl.rho[edge]).toBeGreaterThan(1.5 * pl.rho[edge + 1]);
+    // Its structure starts at a hundredth of the central pressure, not under 1 GPa of load: the
+    // pressure at the rock's edge is the ice's weight, about 0.26 GPa (it was 1.26 under the load).
+    const pc = pl.p[1];
+    expect(pl.pSurface).toBeLessThan(0.011 * pc);
+    expect(pl.p[edge] / 1e10).toBeGreaterThan(0.15);
+    expect(pl.p[edge] / 1e10).toBeLessThan(0.4);
+  });
+
+  it('a large planet still starts its structure at 1 GPa', () => {
+    const pl = buildPlanet(pair, [{ xb: 1, fraction: 0.3 }, { xb: 0, fraction: 0.7 }], EARTH.mass * 1e3, 2000);
+    expect(pl.pSurface).toBe(1e10);
+  });
+
+  it('a settled inner layer below its structure’s pressure has its own material’s density, not its top’s', () => {
+    // The icy world's rock core settled at the pressure of its edge throughout when the grid's
+    // potential put it below the structure's: its table ended there (problems/planet.ts layeredGas).
+    const M = 0.0022 * EARTH.mass * 1e3;
+    const layers = [{ xb: 1, fraction: 0.7 }, { xb: 0, fraction: 0.3 }];
+    const pl = buildPlanet(icy, layers, M, 150, 2000);
+    let edge = -1;
+    for (let i = 1; i < pl.layer.length - 1; i++) if (pl.layer[i] !== pl.layer[i + 1]) edge = i;
+    const gas = layeredGas(icy, pl, layers, 150, 1, 1, (r) => pl.at(r).layer);
+    // In cgs (cr = ce = 1): rock at a tenth of its edge's pressure is less dense than at the edge,
+    // and its energy gives back that pressure, not the edge's.
+    const pLow = 0.1 * pl.p[edge];
+    const rhoLow = densityAt(icy, 1, pLow, pl.T[edge]);
+    expect(rhoLow).toBeLessThan(pl.rho[edge]);
+    const e = gas.eint(rhoLow, 0) / rhoLow;
+    const back = aneosFromE(icy, rhoLow, e, 1).p;
+    expect(Math.abs(back / pLow - 1)).toBeLessThan(0.05);
   });
 });

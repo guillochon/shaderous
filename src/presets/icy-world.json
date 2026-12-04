@@ -4,7 +4,7 @@
   "id": "icy-world",
   "name": "Icy world",
   "group": "Stars and planets",
-  "blurb": "A Pluto-sized body: a rock core under a mantle of water ice, each along its adiabat from a 150 K surface, held up against its own gravity by the ANEOS equations of state of rock and water. Water's ANEOS has one solid, which is denser than ice Ih (1.25 g/cm³, not 0.92), so the body comes out about a fifth smaller in radius than a real ice of its mass; the liquid, the vapor and the dome are what an impact needs. Lengths in 0.2 Earth radii (1274 km), masses in 0.002 Earth masses.",
+  "blurb": "A Pluto-sized body: a rock core under a mantle of water ice, each along its adiabat from a 150 K surface, held up against its own gravity by the ANEOS equations of state of rock and water. Water's ANEOS has one solid, which is denser than ice Ih (1.25 g/cm³, not 0.92), so the body comes out about 7% smaller in radius than Pluto; the liquid, the vapor and the dome are what an impact needs. Lengths in 0.2 Earth radii (1274 km), masses in 0.002 Earth masses.",
   "extends": "planet",
   "variant": "Pluto's mass",
   "family": "icy-world",

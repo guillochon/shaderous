@@ -6,8 +6,9 @@
 // hydro reads them, de = p / rho^2 drho, so a layer displaced whole stays on it. Where two
 // layers meet, the pressure and the temperature are continuous and the density jumps.
 //
-// The structure is integrated inward from the surface, where the pressure is 1 GPa, for a
-// trial radius; the radius is the one at which the mass runs out exactly at the center.
+// The structure is integrated inward from the surface, where the pressure is 1 GPa or a
+// hundredth of the central pressure if that is less, for a trial radius; the radius is the one
+// at which the mass runs out exactly at the center.
 import { ASTRO, SI } from '../units/constants';
 import { gravityUnits } from '../units/units';
 import { ANEOS_RHO_MAX, aneosFromE, aneosFromP, aneosFromT, type AneosTable } from '../eos/aneos';
@@ -36,18 +37,26 @@ export interface Planet {
   p: Float64Array;
   T: Float64Array;
   layer: Int32Array;
+  /** the pressure at which the structure starts, at its surface (dyn/cm^2) */
+  pSurface: number;
   /** density, pressure and layer at a radius (zero density outside) */
   at(r: number): { rho: number; p: number; T: number; layer: number };
 }
 
 const G = SI.G * 1e3; // cm^3 / (g s^2)
 /**
- * Pressure at which the integration starts, dyn/cm^2: 1 GPa, some 30 km down in the Earth. The
- * table's cell that holds a material's edge (from its vapor dome into the condensed phase) is
- * soft, the pressure rising from nothing across it, and a structure started there would be
- * integrating the table's interpolation.
+ * Pressure at which the integration starts, dyn/cm^2, at most: 1 GPa, some 30 km down in the
+ * Earth. The table's cell that holds a material's edge (from its vapor dome into the condensed
+ * phase) is soft, the pressure rising from nothing across it, and a structure started there would
+ * be integrating the table's interpolation.
+ *
+ * In a small body 1 GPa is much of the weight: Pluto's center is at about 1.3 GPa. The structure
+ * then sits under a load that nothing on the grid holds up, and the settled planet came out far
+ * from it (the rock core of the icy world at the pressure of its edge throughout, six times the
+ * ice's above it). So the start is also at most P_SURFACE_SHARE of the central pressure.
  */
 const P_SURFACE = 1e10;
+const P_SURFACE_SHARE = 0.01;
 
 /** The density at which a material has pressure p at temperature T: its condensed branch, by bisection. */
 export function densityAt(t: AneosTable, xb: number, p: number, T: number, lo = 0.3, hi = 60): number {
@@ -69,7 +78,7 @@ interface Trial {
   layer: number[];
 }
 
-function integrate(t: AneosTable, layers: readonly PlanetLayer[], M: number, Ts: number, R: number, steps: number): Trial {
+function integrate(t: AneosTable, layers: readonly PlanetLayer[], M: number, Ts: number, R: number, steps: number, pS: number): Trial {
   const out: Trial = { left: 0, r: [], rho: [], p: [], T: [], layer: [] };
   // Mass inside each layer's outer edge, from the outermost in.
   const edges: number[] = [];
@@ -77,7 +86,7 @@ function integrate(t: AneosTable, layers: readonly PlanetLayer[], M: number, Ts:
   for (const l of layers) edges.push((acc += l.fraction * M));
   let li = layers.length - 1;
   let xb = layers[li].xb;
-  let rho = densityAt(t, xb, P_SURFACE, Ts);
+  let rho = densityAt(t, xb, pS, Ts);
   let e = aneosFromT(t, rho, Ts, xb).e;
   let m = M;
   let r = R;
@@ -146,22 +155,35 @@ function integrate(t: AneosTable, layers: readonly PlanetLayer[], M: number, Ts:
 export function buildPlanet(t: AneosTable, layers: readonly PlanetLayer[], M: number, Ts: number, steps = 2000): Planet {
   const total = layers.reduce((s, l) => s + l.fraction, 0);
   const ls = layers.map((l) => ({ xb: l.xb, fraction: l.fraction / total }));
-  // Between a body as dense throughout as its surface, and one thirty times denser.
-  const rhoS = densityAt(t, ls[ls.length - 1].xb, P_SURFACE, Ts);
-  let hi = Math.cbrt((3 * M) / (4 * Math.PI * rhoS));
-  let lo = hi / Math.cbrt(30);
-  let best: Trial | null = null;
-  for (let k = 0; k < 50; k++) {
-    const R = 0.5 * (lo + hi);
-    const tr = integrate(t, ls, M, Ts, R, steps);
-    if (tr.left > 0) {
-      // Mass left over at the center: too small. The nearest such trial is the planet.
-      lo = R;
-      best = tr;
-    } else hi = R;
-    if (hi - lo < 1e-9 * hi) break;
+  const solve = (pS: number): Trial => {
+    // Between a body as dense throughout as its surface, and one thirty times denser.
+    const rhoS = densityAt(t, ls[ls.length - 1].xb, pS, Ts);
+    let hi = Math.cbrt((3 * M) / (4 * Math.PI * rhoS));
+    let lo = hi / Math.cbrt(30);
+    let best: Trial | null = null;
+    for (let k = 0; k < 50; k++) {
+      const R = 0.5 * (lo + hi);
+      const tr = integrate(t, ls, M, Ts, R, steps, pS);
+      if (tr.left > 0) {
+        // Mass left over at the center: too small. The nearest such trial is the planet.
+        lo = R;
+        best = tr;
+      } else hi = R;
+      if (hi - lo < 1e-9 * hi) break;
+    }
+    if (!best) throw new Error('planet: no radius holds this mass');
+    return best;
+  };
+  // From 1 GPa; in a body whose center that is a large share of, again from that share of the
+  // center's pressure (twice: the first center was pressed by the load).
+  let pSurface = P_SURFACE;
+  let best = solve(pSurface);
+  for (let k = 0; k < 2; k++) {
+    const want = P_SURFACE_SHARE * best.p[best.p.length - 1];
+    if (!(want < 0.9 * pSurface)) break;
+    pSurface = want;
+    best = solve(pSurface);
   }
-  if (!best) throw new Error('planet: no radius holds this mass');
   const n = best.r.length;
   const r = new Float64Array(n + 1);
   const rho = new Float64Array(n + 1);
@@ -195,7 +217,7 @@ export function buildPlanet(t: AneosTable, layers: readonly PlanetLayer[], M: nu
     }
     return { rho: rho[i] + w * (rho[i + 1] - rho[i]), p: p[i] + w * (p[i + 1] - p[i]), T: T[i] + w * (T[i + 1] - T[i]), layer: layer[i] };
   };
-  return { R, M, rhoc: rho[0], r, rho, p, T, layer, at };
+  return { R, M, rhoc: rho[0], r, rho, p, T, layer, pSurface, at };
 }
 
 /**
@@ -203,7 +225,7 @@ export function buildPlanet(t: AneosTable, layers: readonly PlanetLayer[], M: nu
  * planet's own structure as one pressure p(h) of the enthalpy h = integral of dp / rho through
  * its layers, from the surface in; and for each layer its density at a pressure, so that a
  * cell of a layer settles to that layer's density at the pressure the grid's potential gives it.
- * Above the structure's surface (where p is 1 GPa) the outermost layer goes on along the
+ * Above the structure's surface (Planet.pSurface) the outermost layer goes on along the
  * isotherm of the surface's temperature, down to nothing: the way the planet's edge is built.
  * `cr`: g/cm^3 per code density, `ce`: erg/g per code specific energy.
  */
@@ -224,11 +246,33 @@ export function layeredGas(t: AneosTable, pl: Planet, layers: readonly PlanetLay
   // The outermost layer's isotherm below the structure's surface, from nearly nothing up.
   const ms = layers[top].xb;
   for (let k = 24; k >= 1; k--) {
-    const p = P_SURFACE * 10 ** (-0.25 * k);
+    const p = pl.pSurface * 10 ** (-0.25 * k);
     add(top, p, densityAt(t, ms, p, Ts));
   }
   // The structure from the surface in; p rises along it.
   for (let i = n - 1; i >= 1; i--) add(pl.layer[i], pl.p[i], pl.rho[i]);
+  // Each inner layer goes on below its own top's pressure along the isotherm of its top's
+  // temperature, as the outermost does above the surface. The grid's potential is not quite the
+  // structure's, and a cell of a layer that settles at a lower pressure than the structure gave
+  // that layer must still get its material's density there: read off the end of its table, every
+  // such cell took the density, and the pressure, of the layer's top (the icy world's rock core
+  // was at its edge's pressure throughout, six times the ice's above it).
+  for (let l = 0; l < top; l++) {
+    let i = -1;
+    for (let j = n - 1; j >= 1 && i < 0; j--) if (pl.layer[j] === l) i = j;
+    if (i < 0 || !tab[l].p.length) continue;
+    const ext = { p: [] as number[], rho: [] as number[] };
+    for (let k = 32; k >= 1; k--) {
+      const p = tab[l].p[0] * 10 ** (-0.25 * k);
+      const rho = densityAt(t, layers[l].xb, p, pl.T[i]);
+      if (rho < tab[l].rho[0] && (!ext.rho.length || rho > ext.rho[ext.rho.length - 1])) {
+        ext.p.push(p);
+        ext.rho.push(rho);
+      }
+    }
+    tab[l].p.unshift(...ext.p);
+    tab[l].rho.unshift(...ext.rho);
+  }
   // H(p), cgs: the enthalpy above the lowest pressure.
   const H = new Float64Array(all.p.length);
   for (let k = 1; k < H.length; k++) H[k] = H[k - 1] + (all.p[k] - all.p[k - 1]) * 0.5 * (1 / all.rho[k] + 1 / all.rho[k - 1]);
