@@ -71,6 +71,7 @@ export const SECTIONS = [
       F('headed', 'Show the browser (if headless Chrome finds no GPU adapter)'),
       F('low-priority', 'Run at below-normal CPU priority (the browser inherits it on Windows)'),
       F('gpu-memory GB', ["GPU memory the simulation may take (the panel's setting; default 2.5 on a", 'desktop): how many blocks the adaptive mesh can hold']),
+      F('stream URL', ["Stream the run live to a relay (tools/stream/relay.mjs) at", 'http(s)://host:port/runs/NAME, for pages that follow it; the token in', 'SHADEROUS_STREAM_TOKEN. Frames go out only while someone watches']),
       F('quiet', 'No progress messages'),
     ],
   },

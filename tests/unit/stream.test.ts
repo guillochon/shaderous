@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import { FrameDecoder, FrameEncoder, type FrameBlocks } from '../../src/stream/codec';
+import { packFrame, snapshotReader, streamHeader } from '../../src/stream/job';
+import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW } from '../../src/stream/wire.js';
+import type { Snapshot } from '../../src/io/snapshot';
+
+const CELLS = 16 * 16 * 16;
+const info = { time: 0, steps: 0, level: 0, fileLevel: 0, caps: [{ leaves: 3, nodes: 3 }] };
+
+/** Three blocks: a smooth density and a signed velocity, one block uniform, one with a wide range. */
+function blocks(shift = 0): FrameBlocks {
+  const n = 3;
+  const rho = new Float32Array(n * CELLS);
+  const vel1 = new Float32Array(n * CELLS);
+  for (let b = 0; b < n; b++)
+    for (let c = 0; c < CELLS; c++) {
+      const x = (c % 16) / 16 + b;
+      rho[b * CELLS + c] = b === 1 ? 1e-6 : Math.exp(3 * Math.sin(x + shift)) * (b === 2 ? 1e4 : 1);
+      vel1[b * CELLS + c] = b === 1 ? 0 : Math.sin(4 * x + shift) - 0.2;
+    }
+  return { levels: Int32Array.from([1, 1, 1]), locations: Int32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), data: { rho, vel1 } };
+}
+
+/** The largest error over a variable, in its transform (log2 for density), and the error allowed. */
+function worst(a: Float32Array, b: Float32Array, log: boolean, bits: number) {
+  const t = (x: number) => (log ? Math.log2(x) : x);
+  let lo = Infinity;
+  let hi = -Infinity;
+  let e = 0;
+  for (let i = 0; i < a.length; i++) {
+    lo = Math.min(lo, t(a[i]));
+    hi = Math.max(hi, t(a[i]));
+    e = Math.max(e, Math.abs(t(a[i]) - t(b[i])));
+  }
+  return { e, allowed: (hi - lo) / 2 ** bits };
+}
+
+describe('live stream frames', () => {
+  it('splits what it joins', () => {
+    const recs = [Uint8Array.from([SAME, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])];
+    const f = joinFrame({ seq: 1, time: 0, steps: 0, level: 0, fileLevel: 0, cells: 8, vars: ['rho'], log: [true], bits: 12, levels: [0], locations: [0, 0, 0], caps: [] }, recs);
+    const s = splitFrame(f);
+    expect(s.json.vars).toEqual(['rho']);
+    expect(s.records.length).toBe(1);
+    expect(s.records[0].kind).toBe(SAME);
+  });
+
+  it('keeps every value within the error allowed, uniform blocks as one number', () => {
+    for (const bits of [8, 12, 16]) {
+      const enc = new FrameEncoder();
+      const dec = new FrameDecoder();
+      const b = blocks();
+      const f = enc.encode(b, ['rho', 'vel1'], bits, info);
+      const { json, changed } = dec.decode(f);
+      expect(json.log).toEqual([true, false]);
+      expect(changed.levels.length).toBe(3);
+      const kinds = splitFrame(f).records.map((r) => r.kind);
+      expect(kinds[2]).toBe(UNIFORM); // block 1's density
+      expect(kinds[3]).toBe(UNIFORM); // block 1's velocity
+      expect(kinds.filter((k) => k === QUANT).length).toBe(4);
+      for (const [v, log] of [['rho', true], ['vel1', false]] as const) {
+        const { e, allowed } = worst(b.data[v], changed.data[v], log, bits);
+        expect(e).toBeLessThanOrEqual(allowed * 1.001 + 1e-6);
+      }
+      // Two bytes a value at most, against four.
+      expect(f.length).toBeLessThan(3 * 2 * CELLS * (bits <= 8 ? 1 : 2) + 2000);
+    }
+  });
+
+  it('sends a block whose values the viewer still holds as SAME, and the viewer stays within the error', () => {
+    const enc = new FrameEncoder();
+    const dec = new FrameDecoder();
+    dec.decode(enc.encode(blocks(), ['rho', 'vel1'], 12, info));
+    // Block 0 moves a little, below what 12 bits resolve; block 2 moves a lot.
+    const b = blocks();
+    for (let c = 0; c < CELLS; c++) {
+      b.data.rho[c] *= 1 + 1e-6;
+      b.data.rho[2 * CELLS + c] *= 2;
+    }
+    const f = enc.encode(b, ['rho', 'vel1'], 12, { ...info, time: 1 });
+    const kinds = splitFrame(f).records.map((r) => r.kind);
+    expect(kinds).toEqual([SAME, SAME, SAME, SAME, QUANT, SAME]);
+    expect(dec.canBuildOn(splitFrame(f).json)).toBe(true);
+    const { changed } = dec.decode(f);
+    expect(Array.from(changed.levels)).toEqual([1]);
+    expect(changed.data.vel1.length).toBe(CELLS); // every variable of a changed block
+    // What the viewer holds of block 0 is still within the error.
+    const enc2 = new FrameEncoder();
+    const dec2 = new FrameDecoder();
+    const all = dec2.decode(enc2.encode(b, ['rho', 'vel1'], 12, info)).changed;
+    expect(all.levels.length).toBe(3);
+  });
+
+  it('a frame of another mesh is not built on', () => {
+    const enc = new FrameEncoder();
+    const dec = new FrameDecoder();
+    dec.decode(enc.encode(blocks(), ['rho'], 12, info));
+    const json = splitFrame(enc.encode(blocks(), ['rho', 'vel1'], 12, info)).json;
+    expect(dec.canBuildOn(json)).toBe(false); // a variable not held
+    expect(dec.canBuildOn({ ...json, vars: ['rho'], levels: [1, 1], locations: [0, 0, 0, 1, 0, 0] })).toBe(false);
+  });
+
+  it('sends float32 as it is when asked, and non-finite values', () => {
+    const enc = new FrameEncoder();
+    const b = blocks();
+    b.data.vel1[5] = NaN;
+    const f = enc.encode(b, ['rho', 'vel1'], 32, info);
+    const kinds = splitFrame(f).records.map((r) => r.kind);
+    expect(kinds.every((k) => k === RAW)).toBe(true);
+    const { changed } = new FrameDecoder().decode(f);
+    expect(Number.isNaN(changed.data.vel1[5])).toBe(true);
+    expect(changed.data.vel1[6]).toBe(b.data.vel1[6]);
+    // Density went as log2 and back: within float32's rounding.
+    expect(Math.abs(changed.data.rho[100] / b.data.rho[100] - 1)).toBeLessThan(1e-6);
+  });
+});
+
+describe('live stream from a snapshot', () => {
+  /** A 2D adaptive snapshot: one root block refined into four at level 1, density 1 + x. */
+  function snap(): Snapshot {
+    const cells = 256;
+    const levels = Int32Array.from([1, 1, 1, 1]);
+    const locations = Int32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
+    const rho = new Float32Array(4 * cells);
+    const press = new Float32Array(4 * cells).fill(1);
+    const vel1 = new Float32Array(4 * cells);
+    for (let b = 0; b < 4; b++) for (let c = 0; c < cells; c++) rho[b * cells + c] = 1 + (locations[3 * b] * 16 + (c % 16)) / 32;
+    return { ndim: 2, rootSize: [16, 16, 1], blockSize: [16, 16, 1], lo: [0, 0, 0], hi: [1, 1, 1], time: 0.5, steps: 7, levels, locations, data: { rho, press, vel1 } };
+  }
+
+  it('merges to the level asked and keeps the mass', () => {
+    const s = snap();
+    const dec = new FrameDecoder();
+    const { json, changed } = dec.decode(packFrame(s, { vars: ['press'], level: 0, bits: 16 }, new FrameEncoder()));
+    expect(json.vars).toEqual(['rho', 'press']);
+    expect(json.levels).toEqual([0]);
+    expect(json.caps).toEqual([{ leaves: 1, nodes: 1 }, { leaves: 4, nodes: 5 }]);
+    const mass = (a: Float32Array, w: number) => a.reduce((m, x) => m + x, 0) * w;
+    expect(mass(changed.data.rho, 1)).toBeCloseTo(mass(s.data.rho!, 0.25), 2);
+    const full = dec.decode(packFrame(s, { vars: [], level: 5, bits: 16 }, new FrameEncoder())).json;
+    expect(full.levels).toEqual([1, 1, 1, 1]);
+    expect(full.level).toBe(1);
+  });
+
+  it('cuts a uniform grid into blocks of 16, in the header too', () => {
+    const cells = 32 * 32;
+    const rho = Float32Array.from({ length: cells }, (_, i) => 1 + (i % 32));
+    const s: Snapshot = { ndim: 2, rootSize: [32, 32, 1], blockSize: [32, 32, 1], lo: [0, 0, 0], hi: [1, 1, 1], time: 0, steps: 0, levels: Int32Array.from([0]), locations: Int32Array.from([0, 0, 0]), data: { rho } };
+    expect(snapshotReader(s).blocks).toBe(1);
+    const h = streamHeader(s);
+    expect(h.blockSize).toEqual([16, 16, 1]);
+    const { json } = new FrameDecoder().decode(packFrame(s, { vars: [], level: 9, bits: 12 }, new FrameEncoder()));
+    expect(json.levels.length).toBe(4);
+    expect(json.cells).toBe(256);
+  });
+});

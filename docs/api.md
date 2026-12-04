@@ -378,6 +378,30 @@ after and before merging; `oneField`; and `faces`, whether the face field is hel
 The GPU memory the adaptive mesh may use (the `gpumem` control), which a view-only load plans
 against.
 
+### `follow(url, { bits?, everyMs?, level? }) → state`, `unfollow()`
+
+Follow a run streamed live through a relay (`tools/stream/relay.mjs`, plans/live-stream.md):
+`url` is the run on the relay, `http(s)://host:port/runs/NAME`, with `?key=TOKEN` if the relay
+asks for one. The page shows it as a checkpoint opened with one field held: a mesh of the
+frame's blocks, the field shown baked from the frame's variables, updated with each frame the
+relay announces (only blocks that changed are baked again). It waits for the run if it has not
+started. The field menu asks the job for the variables the new field needs. `bits` (default 12)
+is the precision asked for, `everyMs` (default 5000) how often, `level` a cap on the finest level
+(default: the finest this device holds). Resolves with `state()` and `follow`, the status (frames
+shown, the last one's number, time, level and blocks), once the first frame is shown. A link
+does the same: `?follow=URL`. `unfollow()` stops, leaving the last frame shown, and returns the
+status.
+
+### `streamHeader()`, `streamFrame({ vars, level, bits })`, `streamReset()`
+
+The job's side of the live stream, which the runner's `--stream` drives (docs/headless.md):
+`streamHeader()` returns what a viewer needs once (the setup, the box, the root grid);
+`streamFrame` packs the run as it stands, merged to `level`, the variables `vars` (density
+always) at `bits` bits a value (above 16: float32), blocks a viewer still holds within the error
+sent as unchanged, and posts it to the server that serves the page; it returns the frame's
+`seq`, `time`, `level`, `blocks`, `bytes`, how many records were `same`, `uniform`, `quant` and
+`raw`, and `ms`. `streamReset()` makes the next frame whole.
+
 ### `state() → object`
 
 Returns `problem`, `label`, `ndim`, `n`, `amr`, `t`, `dt`, `steps`, `tEnd` (null if none),

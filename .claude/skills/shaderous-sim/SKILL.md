@@ -233,7 +233,7 @@ Every flag (`npm run headless -- --help` says what each takes):
 - Outputs: `--out DIR`, `--png`, `--width PX`, `--height PX`, `--overlays`, `--native`, `--view KEY=VALUE`, `--shot NAME:KEY=VALUE,..`, `--slice VAR`, `--slice-axis A`, `--slice-pos P`, `--slice-res R`, `--slice-format F`, `--profile NAME:FROM:TO[:FIELD,..]`, `--profile-n N`, `--profile-format F`, `--athdf`, `--athdf-every N`, `--debris`
 - Movie: `--mp4`, `--frame-dt DT`, `--frame-every N`, `--fps F`, `--bitrate M`, `--no-overlays`
 - Sweeps: `--vary KEY=V1,V2,..`
-- Other: `--url URL`, `--headed`, `--low-priority`, `--gpu-memory GB`, `--quiet`
+- Other: `--url URL`, `--headed`, `--low-priority`, `--gpu-memory GB`, `--stream URL`, `--quiet`
 <!-- /gen:cli-flag-list -->
 
 - Each run writes `manifest.json`, `diag.jsonl` (one line per output), and then whatever was

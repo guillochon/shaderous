@@ -1,0 +1,237 @@
+#!/usr/bin/env node
+// The live stream's relay (plans/live-stream.md, section 2.4): one process on a public server
+// between running jobs (the runner's --stream, tools/headless/cli.mjs) and the pages that follow
+// them. It keeps each run's header and the newest value of every block's variables, tells
+// viewers when a frame arrives (server-sent events), serves each viewer a frame of the variables
+// it asked for, with what it already holds sent as SAME, and sums up what the viewers want for
+// the job: the variables, the finest level all of them can hold, the bits, the cadence.
+//
+//   node tools/stream/relay.mjs [--port 8722] [--host 127.0.0.1]
+//
+// SHADEROUS_RELAY_JOB_TOKEN: what a job must send (Authorization: Bearer ...); made up and
+// printed when unset. SHADEROUS_RELAY_VIEW_TOKEN: what a viewer must send (?key= or Bearer);
+// with none, anyone who can reach the relay can watch.
+//
+// Routes, all under /runs/<run>:
+//   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
+//   POST frame           (job) a frame (stream/wire.js), deflated
+//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs }
+//   GET  header          (viewer) the header
+//   GET  events          (viewer) server-sent events: "header" and "frame" (seq, time, mesh, ...)
+//   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs }; renewed while it watches
+//   GET  frame?vars=..&since=N  (viewer) the newest frame, gzipped; SAME where nothing changed since frame N
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import os from 'node:os';
+import { parseArgs } from 'node:util';
+import { gzipSync, inflateSync } from 'node:zlib';
+import { blockKey, joinFrame, SAME, splitFrame } from '../../src/stream/wire.js';
+
+const { values: o } = parseArgs({ options: { port: { type: 'string' }, host: { type: 'string' }, quiet: { type: 'boolean' } } });
+try {
+  os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
+} catch {}
+const log = (m) => o.quiet || process.stderr.write(`[relay ${new Date().toISOString().slice(11, 19)}] ${m}\n`);
+const JOB_TOKEN = process.env.SHADEROUS_RELAY_JOB_TOKEN || randomBytes(16).toString('hex');
+const VIEW_TOKEN = process.env.SHADEROUS_RELAY_VIEW_TOKEN || '';
+if (!process.env.SHADEROUS_RELAY_JOB_TOKEN) log(`job token (set SHADEROUS_RELAY_JOB_TOKEN to choose one): ${JOB_TOKEN}`);
+/** A viewer that has not said what it wants for this long has gone. */
+const VIEWER_TTL_MS = 30_000;
+/** The shortest cadence a job is asked for, whatever a viewer asks. */
+const MIN_EVERY_MS = 1000;
+const MAX_BODY = 2 ** 30;
+
+/** Each run by name: its header, newest frame, the newest records by block and variable, its viewers and listeners. */
+const runs = new Map();
+function runOf(name) {
+  let r = runs.get(name);
+  if (!r) {
+    r = { header: null, headerSeq: 0, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0 };
+    runs.set(name, r);
+  }
+  return r;
+}
+
+const meshKey = (j) => `${j.levels.join(',')};${j.locations.join(',')}`;
+const keyAt = (j, i) => blockKey(j.levels[i], j.locations[3 * i], j.locations[3 * i + 1], j.locations[3 * i + 2]);
+const shortHash = (s) => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+};
+
+/** Take a job's frame into the run: the newest record of every block and variable, and when it last changed. */
+function takeFrame(r, bytes) {
+  const { json, records } = splitFrame(bytes);
+  const mk = meshKey(json);
+  if (mk !== r.mesh) {
+    r.mesh = mk;
+    r.meshSince = json.seq;
+  }
+  for (const v of json.vars) if (!r.varSince.has(v)) r.varSince.set(v, json.seq);
+  for (const v of [...r.varSince.keys()]) if (!json.vars.includes(v)) r.varSince.delete(v);
+  const live = new Set();
+  const V = json.vars.length;
+  for (let i = 0; i < json.levels.length; i++) {
+    const k = keyAt(json, i);
+    for (let j = 0; j < V; j++) {
+      const sk = `${k}|${json.vars[j]}`;
+      live.add(sk);
+      const rec = records[i * V + j];
+      if (rec.kind === SAME) {
+        if (!r.store.has(sk)) throw new Error(`frame ${json.seq}: block ${sk} is SAME, but the relay holds none (the job must start afresh)`);
+        continue;
+      }
+      r.store.set(sk, { bytes: rec.bytes.slice(), changed: json.seq });
+    }
+  }
+  for (const sk of [...r.store.keys()]) if (!live.has(sk)) r.store.delete(sk);
+  r.json = json;
+  r.lastFrameAt = Date.now();
+}
+
+/** The newest frame for a viewer: the variables it asks for, SAME where nothing changed since its frame `since`. */
+function frameFor(r, vars, since) {
+  const j = r.json;
+  const want = vars.length ? j.vars.filter((v) => vars.includes(v) || v === 'rho') : j.vars;
+  const sameOk = (v) => since > 0 && since >= r.meshSince && since >= (r.varSince.get(v) ?? Infinity) && since <= j.seq;
+  const SAME_HEAD = new Uint8Array(12);
+  const records = [];
+  for (let i = 0; i < j.levels.length; i++) {
+    const k = keyAt(j, i);
+    for (const v of want) {
+      const e = r.store.get(`${k}|${v}`);
+      records.push(sameOk(v) && e.changed <= since ? SAME_HEAD : e.bytes);
+    }
+  }
+  const log = want.map((v) => j.log[j.vars.indexOf(v)]);
+  return joinFrame({ ...j, vars: want, log, since: want.every(sameOk) ? since : 0 }, records);
+}
+
+/** What the viewers want, summed up for the job. */
+function interest(r) {
+  const now = Date.now();
+  for (const [id, v] of r.viewers) if (now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
+  const vs = [...r.viewers.values()];
+  if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0 };
+  return {
+    viewers: vs.length,
+    vars: [...new Set(vs.flatMap((v) => v.vars))],
+    level: Math.min(...vs.map((v) => v.level)),
+    bits: Math.max(...vs.map((v) => v.bits)),
+    everyMs: Math.max(MIN_EVERY_MS, Math.min(...vs.map((v) => v.everyMs))),
+  };
+}
+
+function send(r, event, data) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of r.listeners) res.write(msg);
+}
+
+const frameEvent = (r) => ({ seq: r.json.seq, time: r.json.time, steps: r.json.steps, level: r.json.level, fileLevel: r.json.fileLevel, vars: r.json.vars, blocks: r.json.levels.length, mesh: shortHash(r.mesh), meshSince: r.meshSince, headerSeq: r.headerSeq });
+
+function readBody(req) {
+  return new Promise((ok, fail) => {
+    const parts = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        fail(Object.assign(new Error('too large'), { status: 413 }));
+        req.destroy();
+      } else parts.push(c);
+    });
+    req.on('end', () => ok(Buffer.concat(parts)));
+    req.on('error', fail);
+  });
+}
+
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, content-encoding', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
+
+function bearer(req, url) {
+  const h = req.headers.authorization ?? '';
+  return h.startsWith('Bearer ') ? h.slice(7) : url.searchParams.get('key') ?? '';
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://relay');
+  const reply = (status, body, headers = {}) => {
+    const json = typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array ? body : JSON.stringify(body);
+    res.writeHead(status, { ...CORS, ...(typeof body === 'object' && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers }).end(json);
+  };
+  if (req.method === 'OPTIONS') return reply(204, '');
+  const m = /^\/runs\/([\w.-]{1,64})\/(header|frame|interest|events|viewers\/([\w-]{1,64}))$/.exec(url.pathname);
+  if (!m) return reply(404, { error: 'no such route' });
+  const [, name, what, viewerId] = m;
+  const job = (req.method === 'PUT' && what === 'header') || (req.method === 'POST' && what === 'frame') || what === 'interest';
+  const token = bearer(req, url);
+  if (job ? token !== JOB_TOKEN : VIEW_TOKEN && token !== VIEW_TOKEN) return reply(401, { error: 'wrong or missing token' });
+  const r = runOf(name);
+  try {
+    if (job && what === 'header') {
+      r.header = JSON.parse((await readBody(req)).toString('utf8'));
+      r.headerSeq++;
+      r.json = null;
+      r.store.clear();
+      r.mesh = '';
+      r.varSince.clear();
+      log(`${name}: header ${r.headerSeq} (${r.header.ndim}D, root ${r.header.rootSize?.join(' x ')})`);
+      send(r, 'header', { headerSeq: r.headerSeq });
+      return reply(200, { headerSeq: r.headerSeq });
+    }
+    if (job && what === 'frame') {
+      if (!r.header) return reply(409, { error: 'no header: PUT the header first' });
+      const body = await readBody(req);
+      const bytes = req.headers['content-encoding'] === 'deflate' ? inflateSync(body) : body;
+      takeFrame(r, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      r.bytesIn += body.length;
+      log(`${name}: frame ${r.json.seq}, t = ${r.json.time.toPrecision(5)}, ${r.json.levels.length} blocks to level ${r.json.level}, ${(body.length / 1e3).toFixed(0)} kB in`);
+      send(r, 'frame', frameEvent(r));
+      return reply(200, { seq: r.json.seq });
+    }
+    if (what === 'interest') return reply(200, interest(r));
+    if (what === 'header') return r.header ? reply(200, { ...r.header, headerSeq: r.headerSeq }) : reply(404, { error: 'the run has not started' });
+    if (what === 'events') {
+      res.writeHead(200, { ...CORS, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      res.write(': shaderous relay\n\n');
+      r.listeners.add(res);
+      if (r.header) res.write(`event: header\ndata: ${JSON.stringify({ headerSeq: r.headerSeq })}\n\n`);
+      if (r.json) res.write(`event: frame\ndata: ${JSON.stringify(frameEvent(r))}\n\n`);
+      const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+      req.on('close', () => {
+        clearInterval(ping);
+        r.listeners.delete(res);
+      });
+      return;
+    }
+    if (viewerId && req.method === 'POST') {
+      const w = JSON.parse((await readBody(req)).toString('utf8'));
+      const vars = Array.isArray(w.vars) ? w.vars.filter((v) => typeof v === 'string' && /^[\w.-]{1,32}$/.test(v)).slice(0, 16) : [];
+      const level = Number.isInteger(w.level) ? Math.max(0, Math.min(20, w.level)) : 0;
+      const bits = Number.isInteger(w.bits) ? Math.max(1, Math.min(32, w.bits)) : 12;
+      const everyMs = Number.isFinite(w.everyMs) ? Math.max(MIN_EVERY_MS, w.everyMs) : 5000;
+      const fresh = !r.viewers.has(viewerId);
+      r.viewers.set(viewerId, { vars, level, bits, everyMs, seen: Date.now() });
+      if (fresh) log(`${name}: viewer ${viewerId} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
+      return reply(200, interest(r));
+    }
+    if (what === 'frame' && req.method === 'GET') {
+      if (!r.json) return reply(404, { error: 'no frame yet' });
+      const vars = (url.searchParams.get('vars') ?? '').split(',').filter(Boolean);
+      const since = Number(url.searchParams.get('since') ?? 0) || 0;
+      const body = gzipSync(frameFor(r, vars, since), { level: 1 });
+      return reply(200, body, { 'content-type': 'application/octet-stream', 'content-encoding': 'gzip', 'x-frame-seq': String(r.json.seq), 'access-control-expose-headers': 'x-frame-seq' });
+    }
+    return reply(405, { error: 'not allowed' });
+  } catch (e) {
+    log(`${name}: ${req.method} ${what}: ${e.message}`);
+    return reply(e.status ?? 400, { error: e.message });
+  }
+});
+
+// Jobs post a frame every few seconds on one kept-alive connection: Node's default of 5 s closed
+// it just as the next frame came, which failed that frame ("fetch failed").
+server.keepAliveTimeout = 120_000;
+server.headersTimeout = 125_000;
+const port = Number(o.port ?? 8722);
+server.listen(port, o.host ?? '127.0.0.1', () => log(`listening on http://${o.host ?? '127.0.0.1'}:${port}`));

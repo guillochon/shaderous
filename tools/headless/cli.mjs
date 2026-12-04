@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import { helpText, OPTIONS } from './flags.mjs';
 import { debrisSummary, fetchSlice, lowerPriority, openSession, pngBytes, saveAthdf, sendMeshFiles, setupQuery, sliceArray, uploadAthdf } from './session.mjs';
 import { npyBytes } from './npy.mjs';
+import { Streamer } from '../stream/streamer.mjs';
 
 const HELP = `Usage: shaderous <command> [setup] [options]   (in a checkout: npm run headless -- <command> ...)
 
@@ -153,9 +154,38 @@ function combinations() {
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const tag = (t) => String(+t.toPrecision(6));
 
+/** The live stream (--stream), once the page is up. */
+let streamer = null;
+
+/**
+ * A run call with the live stream's frames between its pieces: cut at each frame that falls
+ * due (the page packs frames between steps, never during them), and put back together, so it
+ * returns as one call with the same arguments would have.
+ */
+async function runStreaming(call, args) {
+  const t0 = Date.now();
+  let taken = 0;
+  let r = null;
+  for (;;) {
+    await streamer.tick();
+    const due = streamer.msUntilDue();
+    const left = args.timeoutMs === undefined ? undefined : args.timeoutMs - (Date.now() - t0);
+    if (r && left !== undefined && left <= 0) return { ...r, taken, stopped: 'timeout' };
+    // Cut for the stream: its own time-out, not the caller's.
+    const cut = left === undefined || due < left;
+    const a = { ...args, timeoutMs: cut ? Math.max(1, due) : left };
+    if (args.steps !== undefined) a.steps = args.steps - taken;
+    r = await call('run', a);
+    taken += r.taken;
+    if (!(cut && r.stopped === 'timeout')) return { ...r, taken };
+    if (args.steps !== undefined && taken >= args.steps) return { ...r, taken, stopped: 'steps' };
+  }
+}
+
 /** One run of a setup, outputs into `dir`. Returns its summary. */
 async function runOne(session, q, dir) {
   const { call } = session;
+  const run = (args) => (streamer ? runStreaming(call, args) : call('run', args));
   const tw = Date.now();
   const wallMs = o.wall === undefined ? undefined : num(o.wall, 'wall') * 1000;
   if (wallMs !== undefined && !(wallMs > 0)) fail('--wall must be positive');
@@ -327,7 +357,7 @@ async function runOne(session, q, dir) {
     const tStart = (await call('state')).t;
     for (let j = Math.floor(tStart / every + 1e-9) + 1; ; j++) {
       const target = Math.min(j * every, until);
-      r = await call('run', { until: target, ...(steps !== undefined ? { steps: steps - r.steps } : {}), timeoutMs: limit() });
+      r = await run({ until: target, ...(steps !== undefined ? { steps: steps - r.steps } : {}), timeoutMs: limit() });
       const h = halt();
       stopped = h ?? r.stopped;
       const last = !!h || r.stopped !== 'time' || target >= until;
@@ -337,7 +367,7 @@ async function runOne(session, q, dir) {
   } else if (everyWallMs !== undefined) {
     // Outputs by the clock on the wall: each run call is held to the time until the next.
     for (;;) {
-      r = await call('run', { ...bound, ...(steps !== undefined ? { steps: steps - r.steps } : {}), timeoutMs: limit(everyWallMs) });
+      r = await run({ ...bound, ...(steps !== undefined ? { steps: steps - r.steps } : {}), timeoutMs: limit(everyWallMs) });
       const h = halt();
       // A 'timeout' is the output interval ending, unless --timeout itself was what ran out.
       const timedOut = r.stopped === 'timeout' && timeoutMs !== undefined && timeoutMs <= everyWallMs;
@@ -347,7 +377,7 @@ async function runOne(session, q, dir) {
       if (last) break;
     }
   } else {
-    r = await call('run', { ...bound, ...(steps !== undefined ? { steps } : {}), timeoutMs: limit() });
+    r = await run({ ...bound, ...(steps !== undefined ? { steps } : {}), timeoutMs: limit() });
     stopped = halt() ?? r.stopped;
     await output(true);
   }
@@ -365,6 +395,11 @@ async function runOne(session, q, dir) {
 const session = await openSession({ url: o.url, headed: o.headed, gpuMemory: o['gpu-memory'], log, stopOnGpuError: true });
 let code = 0;
 try {
+  if (o.stream) {
+    if (command !== 'run') fail('--stream goes with run');
+    if (o.mp4) fail('--stream and --mp4 do not go together (a movie is one long call)');
+    streamer = new Streamer({ url: o.stream, token: process.env.SHADEROUS_STREAM_TOKEN ?? '', call: session.call, log });
+  }
   if (command === 'describe') {
     const d = await session.call('describe');
     const id = setupArg;

@@ -4368,7 +4368,8 @@ export class AmrSim implements Simulation {
     const bufs = {
       ch: grow(old?.ch, ch.byteLength, store, 'view bake: primitives'),
       inp: grow(old?.inp, inp.byteLength, store, 'view bake: layout'),
-      view: old?.view ?? d.createBuffer({ label: 'view bake: field', size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+      // (The field shader's View struct, amr/field.wgsl: 80 bytes.)
+      view: old?.view ?? d.createBuffer({ label: 'view bake: field', size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     };
     this.bakeBufs = bufs;
     d.queue.writeBuffer(bufs.ch, 0, ch);

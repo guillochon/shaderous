@@ -39,6 +39,10 @@ import { factsOf, factsWithout, flatten, OPTIONS, optionAt, PART_OPTIONS, partFi
 import { FLOWS } from '../setup/parts/flow';
 import { cloneSetup, SETUP_FORMAT, setPath, type SetupSpec } from '../setup/spec';
 import { ensureMeshFiles, missingMeshFiles, putMeshFile } from '../geometry/store';
+import { FrameEncoder } from '../stream/codec';
+import { packFrame, streamHeader, type StreamRequest } from '../stream/job';
+import { splitFrame } from '../stream/wire.js';
+import type { Follower, FollowOptions } from '../stream/follow';
 
 /** What the page lends the API: its state, and the operations its own controls use. */
 export interface AppHooks {
@@ -60,6 +64,10 @@ export interface AppHooks {
   importSnapshot(snap: Snapshot, opts?: { switchBurn?: boolean }): Promise<string[]>;
   /** open an .athdf file for viewing only (plans/view-only.md): the level it was merged to, of the file's finest, and its leaf blocks before and after */
   viewFile(file: File | string, opts?: { oneField?: boolean; faces?: boolean }): Promise<{ level: number; fileLevel: number; blocks: number; fileBlocks: number; oneField: boolean; faces: boolean }>;
+  /** follow a run streamed live through a relay (stream/follow.ts): resolves once its first frame is shown */
+  follow(url: string, opts?: FollowOptions): Promise<Follower['status']>;
+  /** stop following; the status of the run that was followed, or null */
+  unfollow(): Follower['status'] | null;
   /** a view that holds one field: the file's cells under these points (io/view.ts probeFile); null for any other run */
   viewProbe(points: number[][]): Promise<{ at: number[]; level: number; values: Record<string, number> }[] | null>;
   /**
@@ -851,6 +859,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   let heldAthdf: Uint8Array | null = null;
   /** The snapshot snapshotOut() captured, until snapshotDone(). */
   let heldSnapshot: Snapshot | null = null;
+  /** The live stream's encoder (streamFrame): what was sent, so unchanged blocks go out as such. */
+  const streamEncoder = new FrameEncoder();
   /** The snapshot snapshotIn() set out, which snapshotPut() fills for loadSnapshot(). */
   let incomingSnapshot: { snap: Snapshot; arrays: Map<string, Int32Array | Float32Array> } | null = null;
   /** The .athdf file athdfPut is putting together for loadAthdf(), and how many bytes have come. */
@@ -1426,6 +1436,43 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       }),
     /** The GPU memory the adaptive mesh may use, in bytes: what a caller sizing a view-only load (snapshotIn's `view`) plans against. */
     viewBudget: () => serial(async () => memoryBudget()),
+    /** The live stream: what a viewer needs once to set up its mesh (stream/job.ts streamHeader). */
+    streamHeader: () =>
+      serial(async () => {
+        current();
+        const { snap } = await app.snapshot();
+        return streamHeader(snap);
+      }),
+    /** The live stream: pack a frame for `request` and post it to the server that serves the page (the runner). */
+    streamFrame: (request: StreamRequest) =>
+      serial(async () => {
+        current();
+        const t0 = performance.now();
+        const { snap } = await app.snapshot();
+        const bytes = packFrame(snap, request, streamEncoder);
+        const ms = Math.round(performance.now() - t0);
+        const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
+        if (!res.ok) {
+          // The relay did not take it: what it holds is not what this side thinks it sent.
+          streamEncoder.reset();
+          throw new Error(`the frame was not taken: ${await res.text()}`);
+        }
+        const head = splitFrame(bytes).json;
+        return { seq: head.seq, time: head.time, level: head.level, fileLevel: head.fileLevel, blocks: head.levels.length, ms, ...streamEncoder.last };
+      }),
+    /** The live stream: send the next frame whole. */
+    streamReset: () =>
+      serial(async () => {
+        streamEncoder.reset();
+      }),
+    /** Follow a run streamed live through a relay (stream/follow.ts). */
+    follow: (url: string, opts: FollowOptions = {}) =>
+      serial(async () => {
+        const status = await app.follow(url, opts);
+        return { ...(await state()), follow: status };
+      }),
+    /** Stop following a streamed run. */
+    unfollow: () => serial(async () => app.unfollow()),
     /** Start a run from the snapshot snapshotIn() and snapshotPut() put together, as loadAthdf() does from a file. */
     loadSnapshot: (opts: { switchBurn?: boolean } = {}) =>
       serial(async () => {

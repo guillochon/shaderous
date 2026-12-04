@@ -1,0 +1,81 @@
+// The job's side of the live stream (plans/live-stream.md, stage 0): a frame of the run's state,
+// its blocks merged to the level the viewers can hold, the variables they asked for, packed by
+// stream/codec.ts. For now the state comes from the run's snapshot (app.snapshot(): every leaf
+// read back from the GPU, the step pipeline drained); packing on the GPU without stopping the
+// run is the plan's next step.
+import type { AthdfReader } from '../io/athdf';
+import { blockCells, maxLevel, type Snapshot } from '../io/snapshot';
+import { blocksOfUniform, countAtCap, streamForView, type ViewBatch } from '../io/view';
+import { FrameEncoder } from './codec';
+
+/** What the viewers want of the job, as the relay sums it up (tools/stream/relay.mjs). */
+export interface StreamRequest {
+  /** variables to send (density is always among them) */
+  vars: string[];
+  /** the finest level to send: blocks finer are merged into their ancestors at it */
+  level: number;
+  /** bits per value (1 to 16; anything else sends float32) */
+  bits: number;
+}
+
+/** A snapshot held in memory as a reader of a file in parts, so io/view.ts merges it as it would a file. */
+export function snapshotReader(s: Snapshot): AthdfReader {
+  const cells = blockCells(s);
+  const variables = Object.keys(s.data).filter((v) => s.data[v]);
+  return {
+    blocks: s.levels.length,
+    cells,
+    variables,
+    hasFaces: false,
+    facesPerBlock: 0,
+    header: () => ({ ...s, data: {}, faces: undefined, particles: undefined }),
+    read: (name, b0, b1) => s.data[name]!.subarray(b0 * cells, b1 * cells),
+    readSlab: (name, block, z, y, x) => {
+      const [bx, by] = s.blockSize;
+      const a = s.data[name]!;
+      const out = new Float32Array((z[1] - z[0]) * (y[1] - y[0]) * (x[1] - x[0]));
+      let o = 0;
+      for (let k = z[0]; k < z[1]; k++) for (let j = y[0]; j < y[1]; j++) for (let i = x[0]; i < x[1]; i++) out[o++] = a[block * cells + (k * by + j) * bx + i];
+      return out;
+    },
+    readFaces: () => new Float32Array(0),
+    readParticles: () => null,
+    finish: (t) => t,
+    close: () => {},
+  };
+}
+
+/** What a viewer needs once to set up its mesh: the snapshot's fields but its blocks and data. */
+export type StreamHeader = Omit<Snapshot, 'levels' | 'locations' | 'data' | 'faces' | 'particles' | 'pressureAt' | 'view'>;
+
+export function streamHeader(s: Snapshot): StreamHeader {
+  // (A uniform grid's as frames cut it: blocks of 16, its root grid that many blocks.)
+  const { levels: _l, locations: _p, data: _d, faces: _f, particles: _q, pressureAt: _a, view: _v, ...rest } = blocksOfUniform(snapshotReader(s)).header();
+  return rest;
+}
+
+/** A frame of `s` for `req`, packed by `enc` (which remembers what it sent before). */
+export function packFrame(s: Snapshot, req: StreamRequest, enc: FrameEncoder): Uint8Array {
+  // A uniform grid is one block: cut into blocks of 16 as a viewer's mesh has them.
+  const r = blocksOfUniform(snapshotReader(s));
+  const head = r.header();
+  const fileLevel = maxLevel(head);
+  const level = Math.max(0, Math.min(req.level, fileLevel));
+  const vars = ['rho', ...req.vars.filter((v) => v !== 'rho' && r.variables.includes(v))];
+  const batches: ViewBatch[] = [];
+  streamForView(r, level, { vars, faces: false, emit: (b) => batches.push(b) });
+  const n = batches.reduce((m, b) => m + b.levels.length, 0);
+  const levels = new Int32Array(n);
+  const locations = new Int32Array(3 * n);
+  const data: Record<string, Float32Array> = {};
+  for (const v of vars) data[v] = new Float32Array(n * r.cells);
+  let o = 0;
+  for (const b of batches) {
+    levels.set(b.levels, o);
+    locations.set(b.locations, 3 * o);
+    for (const v of vars) data[v].set(b.data[v], o * r.cells);
+    o += b.levels.length;
+  }
+  const caps = Array.from({ length: fileLevel + 1 }, (_, l) => countAtCap(head, l));
+  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps });
+}

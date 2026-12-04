@@ -38,8 +38,31 @@ const MIME = {
  */
 const servedFiles = new Map();
 const SERVED_PREFIX = '/__shaderous-file/';
+/**
+ * Where the page's live-stream frames go (plans/live-stream.md: the page posts each packed frame
+ * to the server that serves it, as binary, rather than through page.evaluate): set by
+ * call.onStreamFrame. Answers once the frame has been taken, so the page sends one at a time.
+ */
+let streamSink = null;
+const STREAM_PATH = '/__shaderous-stream/frame';
+function serveStream(req, res) {
+  const parts = [];
+  req.on('data', (c) => parts.push(c));
+  req.on('end', async () => {
+    try {
+      if (!streamSink) throw new Error('this runner is not streaming');
+      await streamSink(Buffer.concat(parts));
+      res.writeHead(204).end();
+    } catch (e) {
+      res.writeHead(500, { 'content-type': 'text/plain' }).end(String(e?.message ?? e));
+    }
+  });
+  return true;
+}
+
 function serveRegistered(req, res) {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p === STREAM_PATH && req.method === 'POST') return serveStream(req, res);
   if (!p.startsWith(SERVED_PREFIX)) return false;
   const file = servedFiles.get(p.slice(SERVED_PREFIX.length).split('/')[0]);
   if (!file) return res.writeHead(404).end(), true;
@@ -270,6 +293,11 @@ export async function openSession(opts = {}) {
       return (await moduleServer).ssrLoadModule(id);
     };
   }
+  // The page's live-stream frames come here (call('streamFrame')): `fn(buffer)` takes each.
+  call.onStreamFrame = (fn) => {
+    if (!server) throw new Error('streaming needs the page served by this runner (no --url)');
+    streamSink = fn;
+  };
   // The page can fetch a file of this computer's from the server that serves it (viewAthdf).
   if (server) {
     call.serveFile = (file) => {

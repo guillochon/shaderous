@@ -10,6 +10,7 @@ import { canPickFolder, checkpointIndex, download, downloadBlob, downloadSink, n
 import { maxLevel, type Snapshot } from '../io/snapshot';
 import { AmrSim } from '../amr/amr_sim';
 import { bakeVariables, fileSpeciesGroups, planView, viewBakedBlockBytes, viewBlockBytes, viewFacesBlockBytes, type ViewBatch } from '../io/view';
+import type { Follower, FollowOptions } from '../stream/follow';
 import type { ViewFile } from '../io/view_open';
 import { DiagHistory, drawFull, drawSpark, fmt3 } from './diag_plot';
 import { fieldMeasure, readout, type Measure, type Readout } from './units_view';
@@ -2336,6 +2337,45 @@ async function showView(vf: ViewFile, name: string, opts: { oneField?: boolean; 
     if (opts.settle !== false) await settleView();
   } else vf.close();
   return { level: plan.level, fileLevel: plan.fileLevel, blocks: plan.leaves, fileBlocks: plan.fileLeaves, oneField: baked, faces: baked ? faces : vf.hasFaces };
+}
+
+/** The run followed live through a relay, if any (stream/follow.ts, plans/live-stream.md). */
+let follower: Follower | null = null;
+
+/** Follow a run streamed through a relay: shown as a view that holds one field, updated frame by frame. */
+async function followRun(url: string, opts: FollowOptions = {}): Promise<Follower['status']> {
+  follower?.stop();
+  follower = null;
+  closeViewing();
+  const { Follower } = await import('../stream/follow');
+  const f = new Follower(
+    url,
+    {
+      device: () => gpu.device,
+      sim: () => sim,
+      cfg: () => cfg,
+      view,
+      importSnapshot: async (snap, keep) => {
+        await importSnapshot(snap);
+        await idle();
+        if (keep) Object.assign(view, keep);
+        syncControls();
+      },
+      bakeable: (field) => !UNBAKEABLE.has(field),
+      invalidate: () => renderer.invalidate(),
+      stage: setLoadStage,
+    },
+    opts,
+  );
+  follower = f;
+  try {
+    await f.start();
+  } catch (e) {
+    f.stop();
+    if (follower === f) follower = null;
+    throw e;
+  }
+  return f.status;
 }
 
 /** A view that holds one field: the file's own cells under these points, as probe() reports them; null otherwise. */
@@ -7698,9 +7738,22 @@ const api = installApi(
     },
     checkpointsOn: () => ckpt.on,
     writeCheckpoint: () => (sim ? saveCheckpoint(sim) : Promise.resolve()),
+    follow: followRun,
+    unfollow() {
+      const status = follower?.status ?? null;
+      follower?.stop();
+      follower = null;
+      return status;
+    },
   },
   ready,
 );
+
+// A link with ?follow=<relay>/runs/<name>: follow that run once the page is up.
+{
+  const url = new URLSearchParams(location.search).get('follow');
+  if (url) void ready.then(() => api.follow(url)).catch((e) => console.warn(`follow: ${e instanceof Error ? e.message : String(e)}`));
+}
 
 // Handles for the console and for tests.
 Object.assign(window, { shaderousApp: { get sim() { return sim; }, get cfg() { return cfg; }, view, get diag() { return lastDiag; }, get batch() { return batch; }, get stepRate() { return stepRate; }, get fps() { return fps; }, get pollMs() { return pollMs; }, timing: { ...frameTiming, set: setTiming },

@@ -223,6 +223,44 @@ export const API_METHODS: ApiMethod[] = [
     changesRun: true,
   },
   { name: 'viewBudget', summary: 'The GPU memory the adaptive mesh may use, in bytes: what a caller sizing a view-only snapshot (snapshotIn with a `view` field) plans against.', args: [], changesRun: false },
+  { name: 'streamHeader', summary: 'The live stream (plans/live-stream.md): what a viewer needs once to set up its mesh for this run, the snapshot’s fields but its blocks and data (the setup, the box, the grid). The runner’s --stream sends it to the relay.', args: [], changesRun: false },
+  {
+    name: 'streamFrame',
+    summary: 'The live stream: pack a frame of the run as it stands, its blocks merged to `level`, the variables `vars` (density always) at `bits` bits a value, unchanged blocks sent as such, and post it to the server that serves the page (the runner, which passes it to the relay). Returns its number, time, blocks, bytes and how many records were of each kind.',
+    args: [
+      {
+        name: 'request',
+        type: 'object',
+        properties: {
+          vars: { type: 'array', items: { type: 'string' }, description: 'Variables: rho, press, vel1-3, r0, Bcc1-3, species' },
+          level: { type: 'integer', minimum: 0, description: 'The finest level sent; finer blocks are merged into their ancestors' },
+          bits: { type: 'integer', minimum: 1, maximum: 32, description: 'Bits a value, 1 to 16; anything more sends float32' },
+        },
+        required: ['vars', 'level', 'bits'],
+      },
+    ],
+    changesRun: false,
+  },
+  { name: 'streamReset', summary: 'The live stream: forget what frames were sent, so the next is sent whole (a relay started afresh).', args: [], changesRun: false },
+  {
+    name: 'follow',
+    summary: 'Follow a run streamed live through a relay (plans/live-stream.md): a mesh that holds the field shown, as viewing a checkpoint with one field does, updated with each frame the relay announces. The field menu asks the job for another field. Returns the state once the first frame is shown.',
+    args: [
+      { name: 'url', type: 'string', description: 'The run on the relay: http(s)://host:port/runs/NAME, with ?key=TOKEN when the relay asks for one' },
+      {
+        name: 'options',
+        optional: true,
+        type: 'object',
+        properties: {
+          bits: { type: 'integer', minimum: 1, maximum: 32, description: 'Bits a value (default 12)' },
+          everyMs: { type: 'number', minimum: 1000, description: 'How often to ask for a frame (default 5000)' },
+          level: { type: 'integer', minimum: 0, description: 'The finest level wanted (default: the finest this device holds)' },
+        },
+      },
+    ],
+    changesRun: true,
+  },
+  { name: 'unfollow', summary: 'Stop following a streamed run: the mesh stays as the last frame left it.', args: [], changesRun: false },
   { name: 'controls', summary: 'The control panel as it stands: every control’s id, kind, label, tooltip, value and options. Use with `control` to change settings mid-run.', args: [], changesRun: false },
   {
     name: 'control',

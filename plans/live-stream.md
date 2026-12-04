@@ -1,6 +1,50 @@
 # Plan: watching a cluster run live in the page
 
-Status (2026-12-04): an idea, nothing built.
+Status (2026-12-04): stage 0 built end to end and run locally (job, relay and viewer on one
+machine), with the pack done on the CPU from the run's snapshot rather than on the GPU.
+
+**As built, stage 0.**
+
+- Wire format (`src/stream/wire.js`, plain JavaScript so the relay reads it as it is): a JSON
+  part (time, the merged mesh, the variables, counts of blocks at each level) and one record per
+  block and variable, of four kinds: SAME, UNIFORM, QUANT (byte planes of 8- or 16-bit integers
+  over the block's range, log2 for density and pressure), RAW (float32, for bits above 16 or
+  non-finite values). Codec in `src/stream/codec.ts` (section 2.2's steps 1 to 3; the error
+  allowed is the variable's range over the frame over 2^bits), with unit tests
+  (`tests/unit/stream.test.ts`).
+- Job (`src/stream/job.ts`, API `streamHeader`, `streamFrame`, `streamReset`): the frame is
+  made from `app.snapshot()` (every leaf read back, the step pipeline drained) merged by
+  `streamForView` as a file is, a uniform grid cut into blocks of 16 (`blocksOfUniform`). It
+  stops the run while it packs: about 0.5 s for 645 blocks of a 3D run (all five variables).
+  The GPU pack of section 2.1 replaces this next.
+- Runner (`--stream URL`, token in `SHADEROUS_STREAM_TOKEN`; `tools/stream/streamer.mjs`): run
+  calls are cut where a frame falls due (`runStreaming` in `cli.mjs`); the page posts the frame
+  to the runner's own server (`/__shaderous-stream/frame`), which deflates it and posts it on.
+  No viewers: it asks every 3 s and packs nothing. A failed send waits 2, 5, 15, 60 s; a relay
+  that lost the run (409) or a block (400) gets the header again and a whole frame.
+- Relay (`tools/stream/relay.mjs`): no dependencies; server-sent events for announcements and
+  plain HTTP for frames (open decision 2), gzipped per viewer with SAME for what changed at or
+  before the viewer's `since`. The level sent is the least any viewer asks for (each asks the
+  finest its own budget holds); the variables the union; the bits the most.
+- Viewer (`?follow=URL`, API `follow`, `unfollow`; `src/stream/follow.ts`): waits for the run
+  to appear; builds a one-field view-only mesh from the header and the frame's blocks; bakes
+  only the blocks that changed; a field whose variables are held is baked at once, another is
+  asked for. A frame whose mesh differs from the one built rebuilds the mesh (importSnapshot),
+  keeping the viewer's own view settings; replacing blocks in place is still to do.
+- Found on the way: one-field view-only mode was broken on main since cf8fd88 (the field
+  shader's View struct grew to 80 bytes, the bake's uniform stayed 64): fixed in `AmrSim.bake`.
+
+Measured locally (this machine's Ampere GPU, all three at below-normal priority): Kelvin-Helmholtz in
+3D at 256^3 with 2 levels, 645 blocks: a frame of all five variables at 12 bits is 26.5 MB
+packed, 15 to 18 MB deflated (deflate gains little on the low byte plane); a frame with nothing
+changed 44 kB packed, 2 kB deflated; frames every 5 s with one viewer, 18 in a row without a
+failure once the relay's keep-alive outlasted the cadence. The viewer followed the run in the
+slice and volume views, switched density to pressure without waiting for a frame, and found a
+relay restarted under it on its own.
+
+Next: the GPU pack (section 2.1), so a frame does not stop the run; send only the variables a
+field needs (density alone needs one, not `bakeVariables`' five); a last frame when the run
+ends; replacing the mesh in place; then a pod.
 
 Goal: a large Shaderous run on a cluster GPU (Unity, a Runpod pod) is watched while it runs from
 any number of browsers running Shaderous, through a relay on a public web server. Nothing goes
