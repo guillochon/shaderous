@@ -43,7 +43,7 @@ plus density in half precision (what view-only's baked atlas holds, rg32float th
 block: 380 MB for every leaf, too much to send every frame. Merged to level 3 of 5 it is a few
 thousand blocks, tens of MB before the savings of section 2.2. A step takes 0.6 to 1.9 s there, and a
 viewer wants a frame every few seconds to a minute, so a frame of that size every 10 s is a few
-MB/s: fine from a pod, to be checked from Unity (section 2.6). Stage 1 brings the finest levels in
+MB/s: fine from a pod, and Unity reaches the internet too (section 2.6; its upload rate not yet measured). Stage 1 brings the finest levels in
 only where someone looks: a slice across the whole box at full resolution is the blocks the plane
 crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that at the level a
 1920-pixel screen resolves.
@@ -152,9 +152,19 @@ ratio on a double white dwarf frame, by step, and what each costs in GPU time.
 
 ### 2.6 Where the cluster connects from
 
-Runpod pods reach the internet: the first target. Whether Unity's compute nodes do is to be
-checked (`curl` from a GPU job); if not, the runner connects through an SSH tunnel to a login
-node opened by the job script, or the relay is reached through a proxy on the login node.
+Runpod pods reach the internet. So do Unity's compute nodes, checked 2026-12-04 with `curl`
+from short `srun` jobs on login8, `umd-cscdr-cpu001`, `uri-cpu075` (`cpu`), `gypsum-gpu002`
+(`gpu-preempt`, M40) and `uri-gpu006` (`gpu-preempt-highvram`, A100 80 GB): HTTPS and plain
+TCP on arbitrary ports (8080, 9443, through portquiz.net) answer, with no proxy set and none
+needed. Compute nodes leave through NAT, all from one public address (205.172.168.145); Unity's
+security statement puts every node that does not serve the world behind NAT. So the runner
+connects to the relay directly, and nothing on Unity's side has to change; inbound connections
+to a job are not possible, which this design never needs (the job always dials out). Apptainer
+shares the host's network by default, so the container changes nothing; to confirm on the first
+streamed run. Not yet measured: the upload rate from a GPU node through the NAT, for frames of
+tens of MB. Unity's acceptable-use policy forbids jobs that scrape the internet or trip
+malicious-traffic detectors; one long-lived connection to our own server is neither, but if the
+stream grows large, a note to hpc@umass.edu is courteous.
 
 ### 2.7 Testing
 
@@ -253,7 +263,7 @@ In situ tools exist but none serves raw, view-driven data to many browsers that 
 1. The GPU merge and pack in `AmrSim`, with its unit test against `readForView`; its cost on the
    2048^3 double white dwarf locally (fewer levels) and on a pod.
 2. The relay, the runner's `--stream`, the follow mode, all on localhost.
-3. A run on a pod watched from here; then Unity, with whatever section 2.6 finds.
+3. A run on a pod watched from here; then Unity (it reaches the relay directly: section 2.6).
 4. View-only's region at full resolution (issue #22) for local files, then stage 1.
 5. Stage 2, then stages 3 and 4 as other codes are wanted.
 6. `docs/` and the CHANGELOG at each stage that ships.
