@@ -99,12 +99,6 @@ const RENEW_MS = 10_000;
 /** Blocks baked at a time. */
 const BAKE_BATCH = 1024;
 
-const shortHash = (s: string) => {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return (h >>> 0).toString(36);
-};
-
 export class Follower {
   readonly run: string;
   private base: string;
@@ -128,7 +122,7 @@ export class Follower {
   private moving = '';
   private lastJson: FrameJson | null = null;
   /** frames shown, and the last one's number, time and what it took */
-  status = { frames: 0, builds: 0, seq: 0, time: 0, steps: 0, level: 0, fileLevel: 0, blocks: 0, changed: 0, bytes: 0, error: '' };
+  status = { frames: 0, builds: 0, remeshes: 0, seq: 0, time: 0, steps: 0, level: 0, fileLevel: 0, blocks: 0, changed: 0, bytes: 0, error: '' };
   private firstShown: Promise<void>;
   private resolveFirst!: () => void;
   private rejectFirst!: (e: Error) => void;
@@ -302,8 +296,9 @@ export class Follower {
       const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
       const species = this.species();
       const vars = bakeVariables(field, species);
-      // What is held carries over when the mesh is the one held and the header the same.
-      const since = this.dec.seq && ev.mesh === shortHash(this.dec.mesh) && ev.headerSeq === this.builtHeader ? this.dec.seq : 0;
+      // What is held carries over, block by block, when the header is the same and every
+      // variable asked for is held (the relay sends SAME only for blocks the frame `since` had).
+      const since = this.dec.seq && ev.headerSeq === this.builtHeader && vars.every((v) => this.dec.vars.includes(v)) ? this.dec.seq : 0;
       if (!since) this.dec.reset();
       const res = await fetch(`${this.base}/frame${this.q({ vars: vars.join(','), since })}`);
       if (!res.ok) throw new Error(`the relay's frame: ${res.status} ${await res.text()}`);
@@ -346,7 +341,21 @@ export class Follower {
   private async show(json: FrameJson, changed: FrameBlocks, field: number, species: string | null) {
     const h = this.header!;
     const mk = meshKey(json);
-    if (mk !== this.built || h.headerSeq !== this.builtHeader) {
+    // Another mesh of the same run: split and merge blocks in place, and bake those that are new
+    // (a block in both meshes keeps its field; the decoder lists the new ones as changed).
+    const sim = this.hooks.sim();
+    const inPlace =
+      mk !== this.built &&
+      h.headerSeq === this.builtHeader &&
+      this.baked.field >= 0 &&
+      sim instanceof AmrSim &&
+      sim.setViewMesh(Int32Array.from(json.levels), Int32Array.from(json.locations));
+    if (inPlace) {
+      this.built = mk;
+      this.status.remeshes++;
+      const same = field === this.baked.field && species === this.baked.species;
+      await this.bake(same ? changed : this.dec.all(), field, species);
+    } else if (mk !== this.built || h.headerSeq !== this.builtHeader) {
       this.hooks.stage(`Building ${this.run}'s mesh: ${json.levels.length} blocks to level ${json.level} of ${json.fileLevel}`);
       const { headerSeq: _s, ...head } = h;
       const snap: Snapshot = {
@@ -356,7 +365,9 @@ export class Follower {
         levels: Int32Array.from(json.levels),
         locations: Int32Array.from(json.locations),
         data: {},
-        view: { level: json.level, nodes: json.nodes ?? json.caps[json.level].nodes, fileLevel: json.fileLevel, baked: true },
+        // (The run's every level, so later meshes finer where viewers look fit in place; an
+        // atlas with room for more blocks than this mesh has, within what the device holds.)
+        view: { level: json.fileLevel, nodes: Math.min(this.capacity(), Math.ceil(1.5 * (json.nodes ?? json.caps[json.level].nodes)) + 64), fileLevel: json.fileLevel, baked: true },
       };
       // (Building takes the job's view settings from its setup: after the first, keep the viewer's.)
       const shown = this.built ? { ...this.hooks.view } : null;
@@ -370,7 +381,6 @@ export class Follower {
       await this.bake(this.dec.all(), field, species);
     } else if (field !== this.baked.field || species !== this.baked.species) await this.bake(this.dec.all(), field, species);
     else await this.bake(changed, field, species);
-    const sim = this.hooks.sim();
     if (sim) this.hooks.device().queue.writeBuffer(sim.clockBuffer, 0, clockState(this.hooks.cfg(), json.time, json.steps));
     this.hooks.invalidate();
   }

@@ -80,7 +80,6 @@ describe('live stream frames', () => {
     const f = enc.encode(b, ['rho', 'vel1'], 12, { ...info, time: 1 });
     const kinds = splitFrame(f).records.map((r) => r.kind);
     expect(kinds).toEqual([SAME, SAME, SAME, SAME, QUANT, SAME]);
-    expect(dec.canBuildOn(splitFrame(f).json)).toBe(true);
     const { changed } = dec.decode(f);
     expect(Array.from(changed.levels)).toEqual([1]);
     expect(changed.data.vel1.length).toBe(CELLS); // every variable of a changed block
@@ -91,13 +90,25 @@ describe('live stream frames', () => {
     expect(all.levels.length).toBe(3);
   });
 
-  it('a frame of another mesh is not built on', () => {
+  it('a frame of another mesh builds on the blocks the two share', () => {
     const enc = new FrameEncoder();
     const dec = new FrameDecoder();
-    dec.decode(enc.encode(blocks(), ['rho'], 12, info));
-    const json = splitFrame(enc.encode(blocks(), ['rho', 'vel1'], 12, info)).json;
-    expect(dec.canBuildOn(json)).toBe(false); // a variable not held
-    expect(dec.canBuildOn({ ...json, vars: ['rho'], levels: [1, 1], locations: [0, 0, 0, 1, 0, 0] })).toBe(false);
+    dec.decode(enc.encode(blocks(), ['rho', 'vel1'], 12, info));
+    // Block 1 goes; a new one comes, with block 2's values.
+    const b = blocks();
+    const next: FrameBlocks = {
+      levels: Int32Array.from([1, 1, 1]),
+      locations: Int32Array.from([0, 0, 0, 0, 1, 0, 1, 1, 0]),
+      data: Object.fromEntries(Object.entries(b.data).map(([v, a]) => [v, Float32Array.from([...a.subarray(0, CELLS), ...a.subarray(2 * CELLS), ...a.subarray(2 * CELLS)])])),
+    };
+    const f = enc.encode(next, ['rho', 'vel1'], 12, { ...info, time: 1 });
+    expect(splitFrame(f).records.map((r) => r.kind)).toEqual([SAME, SAME, SAME, SAME, QUANT, QUANT]);
+    const { changed } = dec.decode(f);
+    expect(Array.from(changed.locations)).toEqual([1, 1, 0]);
+    expect(dec.all().levels.length).toBe(3);
+    // A SAME the viewer does not hold is refused.
+    const dec2 = new FrameDecoder();
+    expect(() => dec2.decode(f)).toThrow(/none is held/);
   });
 
   it('sends float32 as it is when asked, and non-finite values', () => {

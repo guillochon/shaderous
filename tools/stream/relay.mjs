@@ -97,7 +97,9 @@ function takeFrame(r, bytes) {
 function frameFor(r, vars, since) {
   const j = r.json;
   const want = vars.length ? j.vars.filter((v) => vars.includes(v) || v === 'rho') : j.vars;
-  const sameOk = (v) => since > 0 && since >= r.meshSince && since >= (r.varSince.get(v) ?? Infinity) && since <= j.seq;
+  // (Across meshes too: a record unchanged since `since` is of a block held without a break
+  // since then, so in frame `since`'s mesh, which the viewer holds.)
+  const sameOk = (v) => since > 0 && since >= (r.varSince.get(v) ?? Infinity) && since <= j.seq;
   const SAME_HEAD = new Uint8Array(12);
   const records = [];
   for (let i = 0; i < j.levels.length; i++) {

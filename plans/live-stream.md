@@ -29,8 +29,8 @@ one machine), with the pack done on the CPU from the run's snapshot rather than 
 - Viewer (`?follow=URL`, API `follow`, `unfollow`; `src/stream/follow.ts`): waits for the run
   to appear; builds a one-field view-only mesh from the header and the frame's blocks; bakes
   only the blocks that changed; a field whose variables are held is baked at once, another is
-  asked for. A frame whose mesh differs from the one built rebuilds the mesh (importSnapshot),
-  keeping the viewer's own view settings; replacing blocks in place is still to do.
+  asked for. A frame whose mesh differs from the one built changes the mesh in place (stage 1,
+  below), or rebuilds it (importSnapshot) keeping the viewer's own view settings.
 - Found on the way: one-field view-only mode was broken on main since cf8fd88 (the field
   shader's View struct grew to 80 bytes, the bake's uniform stayed 64): fixed in `AmrSim.bake`.
 
@@ -65,12 +65,20 @@ regions do the work): the unzoomed slice asked for the slab at z = 0.5 to level 
 went from 64 blocks to 288; zoomed 4x on a corner, the region shrank to the screen's part of the
 slab and frames fell to 106 to 113 blocks (4.3 to 4.6 MB packed, against 11.8 MB).
 
-Still to do in stage 1: the status line says "to level 0 of 2" for a mesh that is finer in the
-region; a frame whose region changed rebuilds the viewer's mesh (as any mesh change does).
+Mesh changes in place (`AmrSim.setViewMesh`): a frame of another mesh merges and splits the
+viewer's tree to it (merging finest first, then splitting coarsest first: the coarser of two
+balanced meshes is balanced, so every step is), a leaf in both meshes keeping its slot and baked
+field, and only new leaves are baked. The viewer is built with the run's every level and an atlas
+half as large again as its first mesh (plus 64 blocks, within the device); a mesh past that, or a
+step balance refuses, builds the view again. The decoder and the relay hold records by block
+across meshes, so a block unchanged since the viewer's frame goes as SAME whatever else changed.
+Run locally as above: 2 builds (the first, and the first region frame, past the first atlas),
+then every mesh change in place (5 in 12 frames, the run's own re-meshing and a zoom), drawn
+right. The status line now reads the run's levels, not the base level.
 
 Next: the GPU pack (section 2.1), so a frame does not stop the run; send only the variables a
 field needs (density alone needs one, not `bakeVariables`' five); a last frame when the run
-ends; replacing the mesh in place; then a pod.
+ends; each viewer served only its own regions; then a pod.
 
 Goal: a large Shaderous run on a cluster GPU (Unity, a Runpod pod) is watched while it runs from
 any number of browsers running Shaderous, through a relay on a public web server. Nothing goes

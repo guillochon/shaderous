@@ -4393,6 +4393,58 @@ export class AmrSim implements Simulation {
   }
 
   /**
+   * View only, one field held (a live stream's viewer, stream/follow.ts): change the mesh to
+   * these leaves in place, merging and splitting blocks of the tree so that a leaf in both
+   * meshes keeps its slot and its baked field. The leaves that are new (split, merged) hold
+   * nothing until baked. Returns false, the tree perhaps part changed, when the mesh cannot be
+   * reached in place (too many blocks for the atlas, finer than the run's levels, a step that
+   * balance refuses): build the view again then.
+   */
+  setViewMesh(levels: Int32Array, locations: Int32Array): boolean {
+    const c = this.cfg;
+    if (!c.viewOnly || !c.viewBaked) throw new Error('setViewMesh() is for a view that holds one field');
+    this.closeCycle();
+    const t = this.tree;
+    const three = c.ndim === 3;
+    const key = (l: number, x: number, y: number, z: number) => `${l}/${x}/${y}/${three ? z : 0}`;
+    // The blocks with children in the new mesh: every leaf's ancestors.
+    const leaves = new Set<string>();
+    const inner = new Map<string, [number, number[]]>();
+    for (let i = 0; i < levels.length; i++) {
+      const l = levels[i];
+      if (l > this.levels) return false;
+      const p = [locations[3 * i], locations[3 * i + 1], three ? locations[3 * i + 2] : 0];
+      leaves.add(key(l, p[0], p[1], p[2]));
+      for (let a = l - 1; a >= 0; a--) {
+        const q = p.map((v) => v >> (l - a));
+        const k = key(a, q[0], q[1], q[2]);
+        if (inner.has(k)) break;
+        inner.set(k, [a, q]);
+      }
+    }
+    if (leaves.size + inner.size > t.count + t.freeSlots) return false;
+    // Merge first, finest first: what is split now and not in the new mesh. (Both meshes are
+    // balanced, so the coarser of the two everywhere is too, and every step on the way.)
+    const merge = t.all().filter((b) => b.children && !inner.has(key(b.level, b.c[0], b.c[1], b.c[2] ?? 0)));
+    for (const p of merge.sort((a, b) => b.level - a.level)) {
+      if (!t.canCoarsen(p)) return false;
+      t.coarsen(p);
+    }
+    // Then split, coarsest first, to the new mesh.
+    for (const [l, q] of [...inner.values()].sort((a, b) => a[0] - b[0])) {
+      const b = t.get(l, q);
+      if (!b) return false;
+      if (!b.children && !t.refine(b).length) return false;
+    }
+    // (Balance split nothing more: the tree's leaves are the mesh's.)
+    const now = t.leaves();
+    if (now.length !== leaves.size || now.some((b) => !leaves.has(key(b.level, b.c[0], b.c[1], b.c[2] ?? 0)))) return false;
+    this.uploadTree();
+    this.treeVersion++;
+    return true;
+  }
+
+  /**
    * View only, one field held with the face field (viewFaces): put a batch's faces (io/view.ts
    * streamForView with faces) into the field's face atlas, leaf by leaf, for field lines.
    */

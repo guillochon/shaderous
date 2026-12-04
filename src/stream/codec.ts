@@ -217,11 +217,6 @@ export class FrameDecoder {
     return out;
   }
 
-  /** Whether a frame of this mesh and these variables can build on what is held (its SAME records refer to it). */
-  canBuildOn(json: Pick<FrameJson, 'levels' | 'locations' | 'vars'>): boolean {
-    return this.seq > 0 && meshKey(json) === this.mesh && json.vars.every((v) => this.vars.includes(v));
-  }
-
   reset() {
     this.held.clear();
     this.seq = 0;
@@ -239,11 +234,8 @@ export class FrameDecoder {
     const { json, records } = splitFrame(bytes);
     const n = json.levels.length;
     const cells = json.cells;
-    const mk = meshKey(json);
-    if (mk !== this.mesh) {
-      this.held.clear();
-      this.mesh = mk;
-    }
+    // (Another mesh keeps the blocks it shares with the one held: SAME refers to them.)
+    this.mesh = meshKey(json);
     const changed: number[] = [];
     const tmp = new Float32Array(cells);
     for (let i = 0; i < n; i++) {
@@ -264,6 +256,12 @@ export class FrameDecoder {
         any = true;
       });
       if (any) changed.push(i);
+    }
+    // Blocks of the last mesh not in this one; variables no longer sent.
+    const live = new Set(json.levels.map((_, i) => blockKey(json.levels[i], json.locations[3 * i], json.locations[3 * i + 1], json.locations[3 * i + 2])));
+    for (const [k, blk] of this.held) {
+      if (!live.has(k)) this.held.delete(k);
+      else for (const v of blk.keys()) if (!json.vars.includes(v)) blk.delete(v);
     }
     this.seq = json.seq;
     this.vars = json.vars.slice();
