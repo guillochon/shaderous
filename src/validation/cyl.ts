@@ -39,6 +39,35 @@ async function totals(sim: Sim) {
   return { m, pz, l, e };
 }
 
+/**
+ * The species test of a curved grid (cyl-species, sph-species): three species, the middle one
+ * uniform at 0.2, from the fractions X0 and X1 before and after with the densities and cell
+ * volumes of each. Adds its metrics to `m` under `tag`; whether they pass.
+ */
+export function judgeSpecies(m: Record<string, number>, tag: string, X0: Float32Array[], X1: Float32Array[], rho0: (q: number) => number, rho1: (q: number) => number, dv0: (q: number) => number, dv1: (q: number) => number): boolean {
+  const mass = (X: Float32Array[], rho: (q: number) => number, dv: (q: number) => number) => X.map((x) => x.reduce((t, v, q) => t + v * rho(q) * dv(q), 0));
+  const a = mass(X0, rho0, dv0);
+  const b = mass(X1, rho1, dv1);
+  let flat = 0;
+  let sum = 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let q = 0; q < X1[0].length; q++) {
+    flat = Math.max(flat, Math.abs(X1[1][q] - 0.2));
+    sum = Math.max(sum, Math.abs(X1[0][q] + X1[1][q] + X1[2][q] - 1));
+    for (const x of X1) {
+      lo = Math.min(lo, x[q]);
+      hi = Math.max(hi, x[q]);
+    }
+  }
+  const drift = Math.max(...b.map((v, i) => Math.abs(v / a[i] - 1)));
+  const gas = (rho: (q: number) => number, dv: (q: number) => number, count: number) => { let t = 0; for (let q = 0; q < count; q++) t += rho(q) * dv(q); return t; };
+  m[`${tag}_gas_mass_drift`] = Math.abs(gas(rho1, dv1, X1[0].length) / gas(rho0, dv0, X0[0].length) - 1);
+  b.forEach((v, i) => (m[`${tag}_species_${i}_mass_drift`] = v / a[i] - 1));
+  Object.assign(m, { [`${tag}_uniform_species_error`]: flat, [`${tag}_sum_error`]: sum, [`${tag}_min`]: lo, [`${tag}_max`]: hi, [`${tag}_species_mass_drift`]: drift });
+  return flat < 1e-4 && sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && drift < 1e-5;
+}
+
 export const CYL_TESTS: TestDef[] = [
   {
     id: 'cyl-rest',
@@ -488,36 +517,13 @@ export const CYL_TESTS: TestDef[] = [
       }, { bcLo: [REFLECT, OUTFLOW, PERIODIC], bcHi: [OUTFLOW, OUTFLOW, PERIODIC], tEnd: 0.05, species: ['he4', 'c12', 'o16'] });
       const m: Record<string, number> = {};
       let pass = true;
-      const judge = (tag: string, X0: Float32Array[], X1: Float32Array[], rho0: (q: number) => number, rho1: (q: number) => number, dv0: (q: number) => number, dv1: (q: number) => number) => {
-        const mass = (X: Float32Array[], rho: (q: number) => number, dv: (q: number) => number) => X.map((x) => x.reduce((t, v, q) => t + v * rho(q) * dv(q), 0));
-        const a = mass(X0, rho0, dv0);
-        const b = mass(X1, rho1, dv1);
-        let flat = 0;
-        let sum = 0;
-        let lo = Infinity;
-        let hi = -Infinity;
-        for (let q = 0; q < X1[0].length; q++) {
-          flat = Math.max(flat, Math.abs(X1[1][q] - 0.2));
-          sum = Math.max(sum, Math.abs(X1[0][q] + X1[1][q] + X1[2][q] - 1));
-          for (const x of X1) {
-            lo = Math.min(lo, x[q]);
-            hi = Math.max(hi, x[q]);
-          }
-        }
-        const drift = Math.max(...b.map((v, i) => Math.abs(v / a[i] - 1)));
-        const gas = (rho: (q: number) => number, dv: (q: number) => number, count: number) => { let t = 0; for (let q = 0; q < count; q++) t += rho(q) * dv(q); return t; };
-        m[`${tag}_gas_mass_drift`] = Math.abs(gas(rho1, dv1, X1[0].length) / gas(rho0, dv0, X0[0].length) - 1);
-        b.forEach((v, i) => (m[`${tag}_species_${i}_mass_drift`] = v / a[i] - 1));
-        Object.assign(m, { [`${tag}_uniform_species_error`]: flat, [`${tag}_sum_error`]: sum, [`${tag}_min`]: lo, [`${tag}_max`]: hi, [`${tag}_species_mass_drift`]: drift });
-        pass &&= flat < 1e-4 && sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && drift < 1e-5;
-      };
       await withSim(gpu, blast, n, { ndim: 2 }, async (sim) => {
         const ringDv = (q: number) => 2 * Math.PI * ((q % n) + 0.5) * dx * dx * dx;
         const s0 = await sim.readState();
         const X0 = await sim.readSpecies();
         await sim.runToEnd();
         const s1 = await sim.readState();
-        judge('uniform', X0, await sim.readSpecies(), (q) => s0.u1[4 * q], (q) => s1.u1[4 * q], ringDv, ringDv);
+        pass = judgeSpecies(m, 'uniform', X0, await sim.readSpecies(), (q) => s0.u1[4 * q], (q) => s1.u1[4 * q], ringDv, ringDv) && pass;
       });
       await withAmr(gpu, blast, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
         const c0 = await sim.readLeaves();
@@ -525,7 +531,7 @@ export const CYL_TESTS: TestDef[] = [
         await sim.runToEnd();
         const c1 = await sim.readLeaves();
         const leaf = (c: typeof c0) => (q: number) => 2 * Math.PI * c.x[q] * c.dx[q] * c.dx[q];
-        judge('blocks', X0, await sim.readLeafSpecies(), (q) => c0.u1[4 * q], (q) => c1.u1[4 * q], leaf(c0), leaf(c1));
+        pass = judgeSpecies(m, 'blocks', X0, await sim.readLeafSpecies(), (q) => c0.u1[4 * q], (q) => c1.u1[4 * q], leaf(c0), leaf(c1)) && pass;
         m.blocks_levels = new Set(Array.from(c1.dx)).size;
       });
       pass &&= m.blocks_levels > 1;

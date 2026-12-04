@@ -5,7 +5,7 @@
 import { initGpu, type Gpu } from '../gpu/device';
 import { configFor, Sim, type LimiterKind } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
-import { column, withAmr, withSim } from './tests';
+import { column, runTo, withAmr, withSim } from './tests';
 import { exactRiemann } from '../reference/riemann_exact';
 import { sodX } from '../presets/names';
 import { advection } from '../presets/names';
@@ -16,13 +16,6 @@ import type { Problem } from '../problems/types';
 
 let gpuPromise: Promise<Gpu> | null = null;
 const gpu = () => (gpuPromise ??= initGpu());
-
-/** Run a simulation to time t (it may already be there). */
-async function runTo(sim: Sim | AmrSim, t: number) {
-  sim.cfg.tEnd = t;
-  sim.writeParams();
-  await sim.runToEnd();
-}
 
 // --- hydrodynamics ---------------------------------------------------------------------------
 

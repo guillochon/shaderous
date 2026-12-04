@@ -396,6 +396,32 @@ export async function withAmr<T>(gpu: Gpu, problem: Problem, n: number, over: Pa
   }
 }
 
+/** A run on blocks where the configuration is adaptive (amrLevels > 0), else on the uniform grid. */
+export async function withRun<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: Simulation) => Promise<T>) {
+  const cfg = configFor(problem, n, over);
+  const sim: Simulation = cfg.amrLevels > 0 ? await AmrSim.create(gpu, cfg) : await Sim.create(gpu, cfg);
+  try {
+    return await fn(sim);
+  } finally {
+    sim.destroy();
+  }
+}
+
+/** Step a run exactly n times. */
+export async function stepN(sim: Sim | AmrSim, n: number) {
+  const enc = sim.device.createCommandEncoder();
+  sim.encodeSteps(enc, n);
+  sim.device.queue.submit([enc.finish()]);
+  await sim.device.queue.onSubmittedWorkDone();
+}
+
+/** Run to time t (the run's end time set to it). */
+export async function runTo(sim: Simulation, t: number) {
+  sim.cfg.tEnd = t;
+  sim.writeParams();
+  return sim.runToEnd();
+}
+
 // Detonations (problems/detonation.ts): where the front is, as the farthest point along the line
 // y = 0 at which the pressure falls through 10, between the fuel's 1 and the spike's 42. With
 // gamma 1.2 the pressure is 0.2 e_int.

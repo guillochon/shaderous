@@ -1,35 +1,18 @@
 // A galaxy's static potential and its gas disk (plans/hybrid-particles.md G4.4).
 import { all, OUTFLOW, PERIODIC, type Problem } from '../problems/types';
 import { AmrSim } from '../amr/amr_sim';
-import { configFor, Sim, type SimConfig, type Simulation } from '../sim';
-import type { Gpu } from '../gpu/device';
+import { Sim, type Simulation } from '../sim';
 import type { ParticleData } from '../particles/particles';
 import { galaxyVc2, type GalaxySpec } from '../gravity/galaxy';
 import { presetSpec } from '../presets/index';
 import { compileSetup } from '../setup/compile';
 import { cloneSetup } from '../setup/spec';
-import type { TestDef } from './tests';
+import { runTo, withRun, type TestDef } from './tests';
 import { diskRings as ringStats, ringToomre, type RingCells } from '../gravity/rings';
 import { buildCluster, seeded } from '../setup/parts/cluster';
 
 /** The reference galaxy of the galaxy presets (kpc, 10 km/s, G = 1). */
 const MW: GalaxySpec = { halo: { v0: 22, rc: 6, q: 1 }, disk: { gm: 1720, a: 3, b: 0.3 }, bulge: { gm: 430, a: 0.5 } };
-
-async function withSim<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: Simulation) => Promise<T>) {
-  const cfg = configFor(problem, n, over);
-  const sim: Simulation = cfg.amrLevels > 0 ? await AmrSim.create(gpu, cfg) : await Sim.create(gpu, cfg);
-  try {
-    return await fn(sim);
-  } finally {
-    sim.destroy();
-  }
-}
-
-async function runTo(sim: Simulation, t: number) {
-  sim.cfg.tEnd = t;
-  sim.writeParams();
-  await sim.runToEnd();
-}
 
 /** Rings of `n` tracers at each radius, in the plane, on the potential's circular orbits. */
 function rings(radii: number[], n: number): ParticleData {
@@ -230,7 +213,7 @@ export const GALAXY_TESTS: TestDef[] = [
           galaxy: MW,
           particles: () => rings(radii, 32),
         };
-        await withSim(gpu, problem, n, { ndim, amrLevels, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, problem, n, { ndim, amrLevels, tEnd: 0 }, async (sim) => {
           await runTo(sim, T);
           const p = await sim.particles!.read();
           let dr = 0;
@@ -266,7 +249,7 @@ export const GALAXY_TESTS: TestDef[] = [
       const at = [4, 8, 12];
       let pass = true;
       for (const n of [256, 512]) {
-        await withSim(gpu, galaxyDisk(2), n, { ndim: 2, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, galaxyDisk(2), n, { ndim: 2, tEnd: 0 }, async (sim) => {
           const a = await diskRings(sim, 12, at, 0.5);
           await runTo(sim, T);
           const b = await diskRings(sim, 12, at, 0.5);
@@ -282,7 +265,7 @@ export const GALAXY_TESTS: TestDef[] = [
       {
         const spec = cloneSetup(presetSpec('galaxy-disk-3d')!);
         const problem = compileSetup(spec).problem;
-        await withSim(gpu, problem, 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, problem, 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
           const a = await diskRings(sim, 12, at, 0.5);
           await runTo(sim, T);
           const b = await diskRings(sim, 12, at, 0.5);
@@ -323,7 +306,7 @@ export const GALAXY_TESTS: TestDef[] = [
       const T = (2 * 2 * Math.PI) / 2.2;
       for (const id of ['galaxy-shocks', 'galaxy-disk']) {
         const problem = compileSetup(cloneSetup(presetSpec(id)!)).problem;
-        await withSim(gpu, problem, 512, { ndim: 2, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, problem, 512, { ndim: 2, tEnd: 0 }, async (sim) => {
           const d0 = await sim.diagnostics();
           await runTo(sim, T);
           const r = await ring(sim, 6);
@@ -350,7 +333,7 @@ export const GALAXY_TESTS: TestDef[] = [
       const m: Record<string, number> = {};
       const T = 2.35;
       let pass = false;
-      await withSim(gpu, gasDisk(3, 0), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+      await withRun(gpu, gasDisk(3, 0), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
         const a0 = await diskRings(sim, 12, [], 1);
         const r0 = ringStats(await ringCells(sim), 5, 11, 1);
         await runTo(sim, T);
@@ -377,7 +360,7 @@ export const GALAXY_TESTS: TestDef[] = [
       const m: Record<string, number> = {};
       const T = 2.35;
       for (const Q of [0.7, 2]) {
-        await withSim(gpu, gasDisk(Q, 0.01), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, gasDisk(Q, 0.01), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
           const p0 = armPower(ringStats(await ringCells(sim), 5, 11, 1));
           await runTo(sim, T);
           const p1 = armPower(ringStats(await ringCells(sim), 5, 11, 1));
@@ -410,7 +393,7 @@ export const GALAXY_TESTS: TestDef[] = [
       const T = 0.01;
       const tff = Math.sqrt((3 * Math.PI) / 32);
       for (const sn of [0, 10]) {
-        await withSim(gpu, box(sn), n, { ndim: 3, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, box(sn), n, { ndim: 3, tEnd: 0 }, async (sim) => {
           const d0 = await sim.diagnostics();
           await runTo(sim, T);
           const d = await sim.diagnostics();
@@ -452,7 +435,7 @@ export const GALAXY_TESTS: TestDef[] = [
       const N = 500000;
       let hold = false;
       for (const Q of [2, 1.2]) {
-        await withSim(gpu, liveDisk(Q, N), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, liveDisk(Q, N), 256, { ndim: 3, amrLevels: 3, tEnd: 0 }, async (sim) => {
           const a = starRings(await sim.particles!.read(), N, at, 1, 15);
           await runTo(sim, 2.35);
           const b = starRings(await sim.particles!.read(), N, at, 1, 15);
@@ -505,7 +488,7 @@ export const GALAXY_TESTS: TestDef[] = [
         }
         return e;
       };
-      await withSim(gpu, problem, n, { ndim: 3, tEnd: 0, cfl: 0.1 }, async (sim) => {
+      await withRun(gpu, problem, n, { ndim: 3, tEnd: 0, cfl: 0.1 }, async (sim) => {
         const d0 = await sim.diagnostics();
         const e0 = d0.eInt + d0.eKin;
         const gained = (d: Awaited<ReturnType<Simulation['diagnostics']>>) => d.eInt + d.eKin - e0 + ((d.particles?.sinkMass ?? 0) / d0.mass) * e0;
@@ -551,7 +534,7 @@ export const GALAXY_TESTS: TestDef[] = [
       });
       for (const ret of [0.1, 0]) {
         const tag = ret ? 'return' : 'none';
-        await withSim(gpu, box(ret), n, { ndim: 3, tEnd: 0, cfl: 0.02 }, async (sim) => {
+        await withRun(gpu, box(ret), n, { ndim: 3, tEnd: 0, cfl: 0.02 }, async (sim) => {
           const d0 = await sim.diagnostics();
           await runTo(sim, T);
           const d = await sim.diagnostics();
@@ -591,13 +574,13 @@ export const GALAXY_TESTS: TestDef[] = [
         return { pos, vel: new Float32Array(3 * n), mass: 0.1 / n };
       };
       for (const n of [0, 1e3, 1e4, 1e5, 1e6, 4e6]) {
-        await withSim(gpu, box(n ? spread(n) : undefined, n), 256, { ndim: 3, tEnd: 1e9 }, async (sim) => {
+        await withRun(gpu, box(n ? spread(n) : undefined, n), 256, { ndim: 3, tEnd: 1e9 }, async (sim) => {
           m[`uniform_spread_${n}`] = await msPerStep(sim, 5, 30);
         });
       }
       for (const n of [1e6, 4e6]) {
         const c = buildCluster({ kind: 'cluster', count: n, mass: 0.1, radius: 0.05, velocities: 'virial', seed: 5 }, { G: 1, ndim: 3 });
-        await withSim(gpu, box(c, n), 256, { ndim: 3, tEnd: 1e9 }, async (sim) => {
+        await withRun(gpu, box(c, n), 256, { ndim: 3, tEnd: 1e9 }, async (sim) => {
           m[`uniform_packed_${n}`] = await msPerStep(sim, 5, 30);
         });
       }
@@ -609,7 +592,7 @@ export const GALAXY_TESTS: TestDef[] = [
           problem.particles = () => disk;
           problem.particleCapacity = n;
         }
-        await withSim(gpu, problem, 512, { ndim: 3, amrLevels: 4, tEnd: 1e9 }, async (sim) => {
+        await withRun(gpu, problem, 512, { ndim: 3, amrLevels: 4, tEnd: 1e9 }, async (sim) => {
           m[`galaxy_${n}`] = await msPerStep(sim, 10, 40);
         });
       }

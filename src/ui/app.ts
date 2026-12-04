@@ -58,6 +58,7 @@ import { changeBetween, runningSpec, sameSetup, setSetting, type Setting } from 
 import { SessionRecorder, base64ToF32, planeOutline, pullOps, pullStep, queryDiff, type Action, type MassRole, type PlaneShape, type StarAction } from './session';
 import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type SetupSpec } from '../setup/spec';
 import { openSetupDialog } from './setup/dialog';
+import { installFactorSteps } from './setup/forms';
 import { showShare } from './share';
 import { installSetupSearch } from './setup_search';
 import type { SetupHost } from './setup/host';
@@ -367,41 +368,8 @@ document.addEventListener('keydown', (e) => {
   if (['text', 'number', 'search', 'url', 'email', 'tel', 'password'].includes(el.type)) el.blur();
 });
 
-// Fields with a factor: a click of the arrows (or an arrow key) multiplies or divides the value
-// by it, rounded to three figures, instead of adding one. The browser takes its own step
-// first; that tells the direction, and the value it started from is noted on the press.
-{
-  const from = new WeakMap<HTMLInputElement, number>();
-  const factorOf = (t: EventTarget | null) => (t instanceof HTMLInputElement && t.dataset.factor ? +t.dataset.factor : 0);
-  const note = (e: Event) => {
-    if (factorOf(e.target)) from.set(e.target as HTMLInputElement, +(e.target as HTMLInputElement).value);
-  };
-  side.addEventListener('pointerdown', note, true);
-  side.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') note(e);
-  }, true);
-  side.addEventListener('input', (e) => {
-    const el = e.target as HTMLInputElement;
-    const k = factorOf(el);
-    // Typing comes with an input type; a step of the arrows does not.
-    if (!k || (e as InputEvent).inputType) return;
-    const v0 = from.get(el);
-    // A field that is off at zero names the value its first step up goes to (data-start), and
-    // steps back down to zero from there.
-    const start = el.dataset.start ? +el.dataset.start : 0;
-    // From zero or an empty field there is otherwise nothing to multiply: the browser's step stands.
-    if (v0 === undefined || el.value === '' || (!(v0 > 0) && !start)) return;
-    const dir = Math.sign(+el.value - v0);
-    if (!dir) return;
-    let v = +(v0 * k ** dir).toPrecision(3);
-    if (start && !(v0 > 0)) v = dir > 0 ? start : 0;
-    else if (start && dir < 0 && v0 <= start) v = 0;
-    if (el.min !== '') v = Math.max(+el.min, v);
-    if (el.max !== '') v = Math.min(+el.max, v);
-    el.value = String(v);
-    from.set(el, v);
-  }, true);
-}
+// Fields with a factor step by multiples of it (setup/forms.ts installFactorSteps).
+installFactorSteps(side);
 
 // On a phone the controls are a sheet under the simulation, closed until asked for.
 {

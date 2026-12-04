@@ -6,6 +6,7 @@ import type { Sim, SimConfig } from '../sim';
 import type { Gpu } from '../gpu/device';
 import { sphGrid } from '../spherical';
 import { withAmr, withSim, type TestDef } from './tests';
+import { judgeSpecies } from './cyl';
 import type { AmrSim } from '../amr/amr_sim';
 import { compileSetup } from '../setup/compile';
 import type { SetupSpec } from '../setup/spec';
@@ -281,29 +282,6 @@ export const SPH_TESTS: TestDef[] = [
       };
       const m: Record<string, number> = {};
       let pass = true;
-      const judge = (tag: string, X0: Float32Array[], X1: Float32Array[], rho0: (q: number) => number, rho1: (q: number) => number, dv0: (q: number) => number, dv1: (q: number) => number) => {
-        const mass = (X: Float32Array[], rho: (q: number) => number, dv: (q: number) => number) => X.map((x) => x.reduce((t, v, q) => t + v * rho(q) * dv(q), 0));
-        const a = mass(X0, rho0, dv0);
-        const b = mass(X1, rho1, dv1);
-        let flat = 0;
-        let sum = 0;
-        let lo = Infinity;
-        let hi = -Infinity;
-        for (let q = 0; q < X1[0].length; q++) {
-          flat = Math.max(flat, Math.abs(X1[1][q] - 0.2));
-          sum = Math.max(sum, Math.abs(X1[0][q] + X1[1][q] + X1[2][q] - 1));
-          for (const x of X1) {
-            lo = Math.min(lo, x[q]);
-            hi = Math.max(hi, x[q]);
-          }
-        }
-        const drift = Math.max(...b.map((v, i) => Math.abs(v / a[i] - 1)));
-        const gas = (rho: (q: number) => number, dv: (q: number) => number, count: number) => { let t = 0; for (let q = 0; q < count; q++) t += rho(q) * dv(q); return t; };
-        m[`${tag}_gas_mass_drift`] = Math.abs(gas(rho1, dv1, X1[0].length) / gas(rho0, dv0, X0[0].length) - 1);
-        b.forEach((v, i) => (m[`${tag}_species_${i}_mass_drift`] = v / a[i] - 1));
-        Object.assign(m, { [`${tag}_uniform_species_error`]: flat, [`${tag}_sum_error`]: sum, [`${tag}_min`]: lo, [`${tag}_max`]: hi, [`${tag}_species_mass_drift`]: drift });
-        pass &&= flat < 1e-4 && sum < 1e-5 && lo > -1e-4 && hi < 1 + 1e-4 && drift < 1e-5;
-      };
       await withSim(gpu, withSpecies(128), 128, { ndim: 2 }, async (sim) => {
         const g = sphGrid(sim.cfg);
         const dv = (q: number) => g.volume(q % g.n, Math.floor(q / g.n));
@@ -311,7 +289,7 @@ export const SPH_TESTS: TestDef[] = [
         const X0 = await sim.readSpecies();
         await sim.runToEnd();
         const s1 = await sim.readState();
-        judge('uniform', X0, await sim.readSpecies(), (q) => s0.u1[4 * q], (q) => s1.u1[4 * q], dv, dv);
+        pass = judgeSpecies(m, 'uniform', X0, await sim.readSpecies(), (q) => s0.u1[4 * q], (q) => s1.u1[4 * q], dv, dv) && pass;
       });
       await withAmr(gpu, withSpecies(256), 256, { ndim: 2, amrLevels: 2 }, async (sim) => {
         const a = await leafCells(sim);
@@ -323,7 +301,7 @@ export const SPH_TESTS: TestDef[] = [
           for (const { g, i, j, q } of l.cells) v[q] = g.volume(i, j);
           return (q: number) => v[q];
         };
-        judge('blocks', X0, await sim.readLeafSpecies(), (q) => a.c.u1[4 * q], (q) => b.c.u1[4 * q], vol(a), vol(b));
+        pass = judgeSpecies(m, 'blocks', X0, await sim.readLeafSpecies(), (q) => a.c.u1[4 * q], (q) => b.c.u1[4 * q], vol(a), vol(b)) && pass;
         m.blocks_levels = new Set(b.cells.map((x) => x.g.n)).size;
       });
       pass &&= m.blocks_levels > 1;

@@ -14,7 +14,7 @@ import { problemById } from '../presets/index';
 import { leafCells } from './sph';
 import { sphGrid } from '../spherical';
 import { PARAM_BYTES, type Sim, type SimConfig } from '../sim';
-import { withAmr, withSim, type TestDef } from './tests';
+import { stepN, withAmr, withSim, type TestDef } from './tests';
 import type { AmrSim, LeafCells } from '../amr/amr_sim';
 
 const G53 = 5 / 3;
@@ -106,14 +106,6 @@ async function totals(sim: Sim, gasOnly = false): Promise<number[]> {
 
 /** Proper density of each leaf cell of a block grid. */
 const leafRho = (c: LeafCells) => Array.from({ length: c.count }, (_, q) => closedForm({ D: c.u1[4 * q], S: [c.u1[4 * q + 1], c.u1[4 * q + 2], c.u1[4 * q + 3]], tau: c.u2[4 * q] }, c.u2[4 * q + 1], G53).rho);
-
-/** Step a run exactly n times. */
-async function stepN(sim: Sim, n: number) {
-  const enc = sim.device.createCommandEncoder();
-  sim.encodeSteps(enc, n);
-  sim.device.queue.submit([enc.finish()]);
-  await sim.device.queue.onSubmittedWorkDone();
-}
 
 /** A tube along x: the two states at x < 0 and x > 0 (velocities along x and y). */
 const tubeInit = (L: SrState1D, R: SrState1D) => (x: number) => (x < 0 ? at(L.rho, L.p, L.vx, L.vt) : at(R.rho, R.p, R.vx, R.vt));

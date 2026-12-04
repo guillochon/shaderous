@@ -24,7 +24,7 @@
 // 0 to 1e30, a point mass of any G M).
 import { checkSetup } from './check';
 import { compiledFrom } from './compile';
-import { factsOf, factsWithout, flatten, formOf, OPTIONS, PART_OPTIONS, partFields, type Choice, type Option, type Rule, type Value } from './options';
+import { faces, factsOf, factsWithout, flatten, formOf, OPTIONS, PART_OPTIONS, partFields, type Choice, type Option, type Rule, type Value } from './options';
 import { partIds } from './parts/bodies';
 import { FLOWS } from './parts/flow';
 import { cloneSetup, getPath, setPath, SETUP_FORMAT, SETUP_VERSION, type Part, type PartKind, type SetupSpec, type Vec3 } from './spec';
@@ -142,10 +142,6 @@ export function features(): Feature[] {
 }
 
 const trivial = (v: unknown) => v === undefined || v === null || v === false || v === 0 || v === '';
-const facesOf = (s: SetupSpec): number[] => {
-  const k = s.domain?.ndim ?? 3;
-  return [...(s.domain?.bc?.lo ?? [1, 1, 1]).slice(0, k), ...(s.domain?.bc?.hi ?? [1, 1, 1]).slice(0, k)];
-};
 
 /** Whether a value at a feature's path makes the feature present. */
 function holdsValue(f: Feature, at: unknown): boolean {
@@ -164,7 +160,7 @@ export function hasFeature(doc: SetupSpec, f: Feature): boolean {
   const parts = doc.parts ?? [];
   switch (f.type) {
     case 'face':
-      return facesOf(doc).includes(f.code!);
+      return faces(doc).includes(f.code!);
     case 'option':
       return holdsValue(f, getPath(doc, f.path!));
     case 'part':
@@ -755,7 +751,7 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
   'gravity.self': (doc, want, _v, ctx) => {
     const ph = (doc.physics ??= {});
     if (!want) return (ph.gravity = 'off'), true;
-    ph.gravity = facesOf(doc).every((b) => b === PERIODIC) && ndimOf(doc) === 3 ? 'periodic' : 'isolated';
+    ph.gravity = faces(doc).every((b) => b === PERIODIC) && ndimOf(doc) === 3 ? 'periodic' : 'isolated';
     if (ph.gravity === 'isolated') openFaces(doc);
     if (!(typeof ph.G === 'string' || (ph.G ?? 1) > 0)) ph.G = 1;
     return !!ctx;
@@ -1256,7 +1252,7 @@ function dress(doc: SetupSpec, ctx: Ctx): SetupSpec {
 /** Whether a document's mass should stay what it was: walls and periodic faces, and no source or sink. */
 export function closedBox(doc: SetupSpec): boolean {
   const shut = new Set(BOUNDARIES.filter((b) => b.periodic || b.wall).map((b) => b.code));
-  if (!facesOf(doc).every((b) => shut.has(b))) return false;
+  if (!faces(doc).every((b) => shut.has(b))) return false;
   if ((doc.physics?.fluff?.va ?? 0) > 0) return false;
   // (A flow whose cells are held drives gas from them: the jet's nozzle, seed 30030.)
   return !(doc.parts ?? []).some((p) => (p.kind === 'mass' && (p.sink ?? 1) > 0) || (p.kind === 'star' && !!p.core) || p.kind === 'inflow' || p.kind === 'tunnel' || (p.kind === 'disk' && !!p.damp) || (p.kind === 'flow' && p.name === 'jet-breakout'));

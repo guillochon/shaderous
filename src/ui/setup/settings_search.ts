@@ -46,7 +46,8 @@ interface Root {
   zone?: number;
 }
 
-const zoneName = (z: ZoneSpec, i: number) =>
+/** A zone's name, or a description of its shape where it has none. */
+export const zoneName = (z: ZoneSpec, i: number) =>
   z.name || (z.shape === 'cone' ? `cone from ${z.from?.at ?? '?'} to ${z.to?.at ?? '?'}` : z.shape === 'sphere' ? `${z.rIn ? 'shell' : 'sphere'} about ${z.at ?? '?'}` : '') || `zone ${i + 1}`;
 
 /** The places options live in a document: the general table, each part's fields, each zone's. */

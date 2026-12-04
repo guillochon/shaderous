@@ -5,7 +5,7 @@
 import { REFLECT, type Prim, type Problem } from '../problems/types';
 import type { Sim, SimConfig } from '../sim';
 import { sphGrid } from '../spherical';
-import { withAmr, withSim, type TestDef } from './tests';
+import { stepN, withAmr, withSim, type TestDef } from './tests';
 import type { AmrSim } from '../amr/amr_sim';
 import { problemById } from '../presets/index';
 import { closedForm } from '../reference/sr';
@@ -22,14 +22,6 @@ function ball(rMin: number, rMax: number, log: boolean, init: (r: number, th: nu
 }
 const at = (rho: number, p: number, vr = 0, vt = 0, vp = 0): Prim => ({ rho, vx: vr, vy: vt, vz: vp, p, s: 0 });
 const OPEN: Partial<SimConfig> = { ndim: 3, limiter: 'mc' };
-
-/** Step a run exactly n times. */
-async function stepN(sim: Sim | AmrSim, n: number) {
-  const enc = sim.device.createCommandEncoder();
-  sim.encodeSteps(enc, n);
-  sim.device.queue.submit([enc.finish()]);
-  await sim.device.queue.onSubmittedWorkDone();
-}
 
 /** Totals of mass and energy over the cells, with their volumes. */
 async function totals(sim: Sim) {

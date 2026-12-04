@@ -3,7 +3,7 @@
 // 2D but for the star, small enough to share the GPU.
 import { all, OUTFLOW, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
 import type { Sim, SimConfig } from '../sim';
-import { withAmr, withSim, type TestDef } from './tests';
+import { runTo, withAmr, withSim, type TestDef } from './tests';
 import { AmrSim } from '../amr/amr_sim';
 import { capture, restartFrom } from '../io/capture';
 import { configFor, Sim as SimClass } from '../sim';
@@ -55,13 +55,6 @@ async function cells(sim: Sim) {
   const { u1, u2 } = await sim.readState();
   const R = await sim.rad!.read();
   return { u1, u2, R, n: sim.nx * sim.ny * sim.nz };
-}
-
-/** Run to time t (the run's end time set to it). */
-async function runTo(sim: Sim | AmrSim, t: number) {
-  sim.cfg.tEnd = t;
-  sim.writeParams();
-  return sim.runToEnd();
 }
 
 /** The root of 1.5 T + a T^4 = e (ideal gas, gamma 5/3, rho 1): the equilibrium temperature. */

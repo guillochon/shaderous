@@ -137,7 +137,7 @@ export interface PartOption {
 const parts = (s: SetupSpec) => s.parts ?? [];
 const count = (s: SetupSpec, f: (p: Part) => boolean) => parts(s).filter(f).length;
 // A 2D run has no z faces, a 1D run no y or z faces: what its document says of them does not count.
-const faces = (s: SetupSpec): number[] => {
+export const faces = (s: SetupSpec): number[] => {
   const k = s.domain?.ndim ?? 3;
   return [...(s.domain?.bc?.lo ?? [1, 1, 1]).slice(0, k), ...(s.domain?.bc?.hi ?? [1, 1, 1]).slice(0, k)];
 };

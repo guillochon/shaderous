@@ -1,27 +1,16 @@
 // Validation tests of the light particles (plans/hybrid-particles.md part 1, section 7).
 // Registered in tests.ts after the others.
 import type { Gpu } from '../gpu/device';
-import { configFor, Sim, type SimConfig, type Simulation } from '../sim';
+import { configFor, Sim, type Simulation } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
 import { all, type PointMass, type Problem } from '../problems/types';
 import { OUTFLOW, PERIODIC } from '../problems/boundaries';
 import type { ParticleData } from '../particles/particles';
-import type { TestDef } from './tests';
+import { runTo, withRun, type TestDef } from './tests';
 import { problemById } from '../presets/index';
 import { buildCluster } from '../setup/parts/cluster';
 import { capture, restartFrom } from '../io/capture';
 import { readAthdf, writeAthdf } from '../io/athdf';
-
-// (tests.ts imports this file, so its helpers are not imported back: these are their few lines.)
-async function withSim<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: Simulation) => Promise<T>) {
-  const cfg = configFor(problem, n, over);
-  const sim: Simulation = cfg.amrLevels > 0 ? await AmrSim.create(gpu, cfg) : await Sim.create(gpu, cfg);
-  try {
-    return await fn(sim);
-  } finally {
-    sim.destroy();
-  }
-}
 
 const emptyGas = (over: Partial<Problem>): Problem => ({
   id: 'particles', label: 'Particles', blurb: '', eos: 'ideal', eosParams: { gamma: 5 / 3 },
@@ -29,13 +18,6 @@ const emptyGas = (over: Partial<Problem>): Problem => ({
   init: () => () => ({ rho: 1e-6, vx: 0, vy: 0, vz: 0, p: 1e-9, s: 0 }),
   ...over,
 });
-
-/** Run to time t (exactly). */
-async function runTo(sim: Simulation, t: number) {
-  sim.cfg.tEnd = t;
-  sim.writeParams();
-  await sim.runToEnd();
-}
 
 /** A ring of `n` tracers at radius r in the plane z = 0, on circular orbits about a softened mass. */
 function ring(n: number, r: number, gm: number, soft: number): ParticleData {
@@ -65,7 +47,7 @@ async function tracerOrbit(gpu: Gpu, ndim: 2 | 3, n: number, amrLevels = 0, refi
     // On blocks: the mass's neighborhood at the finest level, so the ring crosses changes of level.
     refineMasses: refine,
   });
-  return withSim(gpu, problem, n, { ndim, amrLevels, tEnd: 0 }, async (sim) => {
+  return withRun(gpu, problem, n, { ndim, amrLevels, tEnd: 0 }, async (sim) => {
     await runTo(sim, period);
     const p = await sim.particles!.read();
     let radius = 0;
@@ -132,7 +114,7 @@ async function tracerInStar(gpu: Gpu, n: number, amrLevels: number) {
     masses: (): PointMass[] => [{ gm: 1e-9, pos: [-x0, 0, 0], vel: [0, 0, 0], massless: true, sinkRadius: 0 }],
     particles: () => ({ pos: new Float32Array([x0, 0, 0]), vel: new Float32Array(3), mass: 0 }),
   };
-  return withSim(gpu, problem, n, { ndim: 3, amrLevels, tEnd: 0 }, async (sim) => {
+  return withRun(gpu, problem, n, { ndim: 3, amrLevels, tEnd: 0 }, async (sim) => {
     // About half an oscillation (omega^2 = 4 pi G rho_c / 3 at the center).
     const half = Math.PI / Math.sqrt((4 * Math.PI) / 3);
     const times = Array.from({ length: 8 }, (_, i) => (half * (i + 1)) / 8);
@@ -239,14 +221,14 @@ export const PARTICLE_TESTS: TestDef[] = [
       const data: ParticleData = { pos, vel, mass: 0 };
       const T = 1.25 * 4 / 0.5;
       const wrap = (x: number) => ((((x + 2) % 4) + 4) % 4) - 2;
-      const periodic = await withSim(gpu, emptyGas({ bcLo: all(PERIODIC), bcHi: all(PERIODIC), particles: () => data }), 32, { ndim: 3, tEnd: 0 }, async (sim) => {
+      const periodic = await withRun(gpu, emptyGas({ bcLo: all(PERIODIC), bcHi: all(PERIODIC), particles: () => data }), 32, { ndim: 3, tEnd: 0 }, async (sim) => {
         await runTo(sim, T);
         const p = await sim.particles!.read();
         let err = 0;
         for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) err = Math.max(err, Math.abs(p.pos[3 * i + k] - wrap(pos[3 * i + k] + vel[3 * i + k] * T)));
         return err;
       });
-      const open = await withSim(gpu, emptyGas({ particles: () => data }), 32, { ndim: 3, tEnd: 0 }, async (sim) => {
+      const open = await withRun(gpu, emptyGas({ particles: () => data }), 32, { ndim: 3, tEnd: 0 }, async (sim) => {
         await runTo(sim, T);
         return (await sim.diagnostics()).particles!;
       });
@@ -279,7 +261,7 @@ export const PARTICLE_TESTS: TestDef[] = [
       const d = 0.5;
       const m = 0.5;
       const period = 2 * Math.PI * Math.sqrt(d ** 3 / (2 * m));
-      const orbit = (vcycles?: number) => withSim(gpu, selfGravityVoid({ particles: () => pair(m, d) }), 64, { ndim: 3, tEnd: 0, ...(vcycles ? { vcycles } : {}) }, async (sim) => {
+      const orbit = (vcycles?: number) => withRun(gpu, selfGravityVoid({ particles: () => pair(m, d) }), 64, { ndim: 3, tEnd: 0, ...(vcycles ? { vcycles } : {}) }, async (sim) => {
         // The orbit's energy, from the positions and velocities (the mesh's own energy includes each
         // particle's potential in its own cloud, which changes as it crosses cells).
         const energyOf = (p: { pos: Float32Array; vel: Float32Array }) => {
@@ -312,7 +294,7 @@ export const PARTICLE_TESTS: TestDef[] = [
       'A Plummer sphere (mass 1, scale radius 0.1, 6.4 cells) of 20,000 particles with velocities from its own equilibrium, in near-empty gas with isolated self-gravity, for ten crossing times (t = 0.8): the radii holding 10%, 50% and 90% of the mass change by less than 10%, and the energy by less than 2%',
     async run(gpu) {
       const cluster = buildCluster({ kind: 'cluster', count: 20000, mass: 1, radius: 0.1, velocities: 'virial', seed: 7 }, { G: 1, ndim: 3 });
-      return withSim(gpu, selfGravityVoid({ particles: () => cluster }), 128, { ndim: 3, tEnd: 0 }, async (sim) => {
+      return withRun(gpu, selfGravityVoid({ particles: () => cluster }), 128, { ndim: 3, tEnd: 0 }, async (sim) => {
         const p0 = await sim.particles!.read();
         const r0 = lagrangian(p0.pos, p0.flags, [0.1, 0.5, 0.9]);
         const d0 = (await sim.diagnostics()).particles!;
@@ -346,7 +328,7 @@ export const PARTICLE_TESTS: TestDef[] = [
         masses: (): PointMass[] => [{ gm: m, pos: [-d / 2, 0, 0], vel: [0, -v, 0], sinkRadius: 0, soft }],
         particles: () => ({ pos: new Float32Array([d / 2, 0, 0]), vel: new Float32Array([0, v, 0]), mass: m }),
       });
-      const run = (vcycles?: number) => withSim(gpu, problem, 64, { ndim: 3, tEnd: 0, ...(vcycles ? { vcycles } : {}) }, async (sim) => {
+      const run = (vcycles?: number) => withRun(gpu, problem, 64, { ndim: 3, tEnd: 0, ...(vcycles ? { vcycles } : {}) }, async (sim) => {
         let sep = 0;
         let mom = 0;
         let back = 0;
@@ -379,7 +361,7 @@ export const PARTICLE_TESTS: TestDef[] = [
         },
         particles: () => cluster,
       });
-      return withSim(gpu, problem, 64, { ndim: 3, tEnd: 0 }, async (sim) => {
+      return withRun(gpu, problem, 64, { ndim: 3, tEnd: 0 }, async (sim) => {
         // About the time they take to meet.
         await runTo(sim, 2.2);
         const d = await sim.diagnostics();
@@ -402,7 +384,7 @@ export const PARTICLE_TESTS: TestDef[] = [
       const cluster = buildCluster({ kind: 'cluster', count: 20000, mass: 1, radius: 0.1, velocities: 'virial', seed: 7 }, { G: 1, ndim: 3 });
       // (The near-empty gas, thinner than refineRho, asks for no refinement of its own as it falls into the particles' pull.)
       const levelsOf = (sim: Simulation) => new Set((sim as AmrSim).tree.leaves().map((b) => b.level)).size;
-      const plummer = await withSim(gpu, selfGravityVoid({ particles: () => cluster, init: () => faint(0.15), refineDense: 1e-6, refineRho: 2e-6 }), 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
+      const plummer = await withRun(gpu, selfGravityVoid({ particles: () => cluster, init: () => faint(0.15), refineDense: 1e-6, refineRho: 2e-6 }), 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
         const start = levelsOf(sim);
         const p0 = await sim.particles!.read();
         const r0 = lagrangian(p0.pos, p0.flags, [0.1, 0.5, 0.9]);
@@ -414,7 +396,7 @@ export const PARTICLE_TESTS: TestDef[] = [
       const d = 0.5;
       const m = 0.5;
       const period = 2 * Math.PI * Math.sqrt(d ** 3 / (2 * m));
-      const two = await withSim(gpu, selfGravityVoid({ particles: () => pair(m, d), init: () => faint(0.5), refineDense: 1e-6, refineRho: 2e-6 }), 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
+      const two = await withRun(gpu, selfGravityVoid({ particles: () => pair(m, d), init: () => faint(0.5), refineDense: 1e-6, refineRho: 2e-6 }), 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
         let sep = 0;
         let mom = 0;
         for (let i = 1; i <= 8; i++) {
@@ -445,7 +427,7 @@ export const PARTICLE_TESTS: TestDef[] = [
       // The time a pull of G m / (2 dx)^2 takes to move it one coarse cell: sqrt(2 dx / a).
       const T = Math.sqrt((2 * dxc) / (1 / (4 * dxc * dxc)));
       const problem = selfGravityVoid({ box, init: () => faint, refineDense: 1e-6, refineRho: 2e-6, particles: () => ({ pos: new Float32Array([x0, 0, 0]), vel: new Float32Array(3), mass: 1 }) });
-      return withSim(gpu, problem, 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
+      return withRun(gpu, problem, 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
         const levels = new Set((sim as AmrSim).tree.leaves().map((b) => b.level)).size;
         await runTo(sim, T);
         const p = await sim.particles!.read();
@@ -471,7 +453,7 @@ export const PARTICLE_TESTS: TestDef[] = [
       for (const amrLevels of [0, 1]) {
         const tag = amrLevels ? 'blocks' : 'uniform';
         const n = amrLevels ? 128 : 64;
-        await withSim(gpu, problem, n, { ndim: 3, amrLevels, tEnd: 0 }, async (a) => {
+        await withRun(gpu, problem, n, { ndim: 3, amrLevels, tEnd: 0 }, async (a) => {
           await runTo(a, 0.1);
           if (a instanceof AmrSim) a.flush();
           const snap = await readAthdf(await writeAthdf(await capture(a, { program: 'shaderous', build: 'test', query: '' })));
@@ -522,7 +504,7 @@ export const PARTICLE_TESTS: TestDef[] = [
         const n = amrLevels ? 128 : 64;
         const dx = 1 / n;
         const problem = amrLevels ? { ...sis(dx), refineDense: CS2 / (2 * Math.PI * 0.2 ** 2) } : sis(dx);
-        await withSim(gpu, problem, n, { ndim: 3, amrLevels, tEnd: 0 }, async (sim) => {
+        await withRun(gpu, problem, n, { ndim: 3, amrLevels, tEnd: 0 }, async (sim) => {
           const d0 = await sim.diagnostics();
           const m0 = d0.mass + (d0.particles?.mass ?? 0);
           const heaviest = async () => {
@@ -571,7 +553,7 @@ export const PARTICLE_TESTS: TestDef[] = [
           // (Half the barotropic sphere's threshold, which its inner cells hold: they give gas from the start.)
           sinks: { density: (0.5 * Math.PI * CS2) / (16 / 64 ** 2), ...(luminosity > 0 ? { luminosity, starRadius: 0.25 } : {}) },
         };
-        return withSim(gpu, problem, 64, { ndim: 3, tEnd: 0 }, async (sim) => {
+        return withRun(gpu, problem, 64, { ndim: 3, tEnd: 0 }, async (sim) => {
           const d0 = await sim.diagnostics();
           const p0 = await sim.particles!.read();
           const sink0 = p0.mass[0];
@@ -608,7 +590,7 @@ export const PARTICLE_TESTS: TestDef[] = [
       const cloudMass = 4.3;
       const metrics: Record<string, number> = {};
       // The first sink's time without turbulence: sampled every tenth of a free-fall time.
-      const first = await withSim(gpu, base, 128, { ndim: 3, amrLevels: 1, tEnd: 0, params: { ...configFor(base, 128, {}).params, alpha: 0 } }, async (sim) => {
+      const first = await withRun(gpu, base, 128, { ndim: 3, amrLevels: 1, tEnd: 0, params: { ...configFor(base, 128, {}).params, alpha: 0 } }, async (sim) => {
         for (let i = 1; i <= 16; i++) {
           await runTo(sim, (tff * i) / 10);
           if ((await sim.diagnostics()).particles!.sinks > 0) return (i / 10);
@@ -616,7 +598,7 @@ export const PARTICLE_TESTS: TestDef[] = [
         return Infinity;
       });
       const turbulent = async (until: number) =>
-        withSim(gpu, base, 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
+        withRun(gpu, base, 128, { ndim: 3, amrLevels: 1, tEnd: 0 }, async (sim) => {
           const d0 = await sim.diagnostics();
           const m0 = d0.mass;
           await runTo(sim, tff);

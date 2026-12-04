@@ -27,7 +27,7 @@ import { h, installFactorSteps, renderOptions, type Form, type FormChoice, type 
 import type { SetupHost } from './host';
 import { getSetup, listSetups, removeSetup, renameSetup, saveSetup } from './library';
 import { createPreview, type Preview } from './preview';
-import { searchSettings } from './settings_search';
+import { searchSettings, zoneName } from './settings_search';
 import { bestRow, marked, searchRows, type Row, type SetupEntry } from '../setup_search';
 
 const PAGES: { page: Page; label: string; tip: string }[] = [
@@ -869,9 +869,6 @@ function build() {
     zoneCards[j]?.querySelector<HTMLElement>(by < 0 ? '.sd-up' : '.sd-down')?.focus();
   }
 
-  const zoneTitle = (z: ZoneSpec, i: number) =>
-    z.name || (z.shape === 'cone' ? `cone from ${z.from?.at ?? '?'} to ${z.to?.at ?? '?'}` : z.shape === 'sphere' ? `${z.rIn ? 'shell' : 'sphere'} about ${z.at ?? '?'}` : '') || `zone ${i + 1}`;
-
   /** The zones' cards, built again when the list itself changed: a zone added, removed, moved, renamed, or reshaped. */
   function buildZones() {
     const zones = draft.mesh?.zones ?? [];
@@ -880,7 +877,7 @@ function build() {
     zoneCards = zones.map((z, i) => {
       const bodyId = `sd-zone-${i}`;
       const toggle = h('button', { type: 'button', class: 'sd-toggle', 'aria-expanded': String(openZones.has(i)), 'aria-controls': bodyId, title: 'Show or hide this zone’s settings' },
-        h('span', { class: 'sd-kind', text: `Tier ${z.tier ?? '?'}` }), h('span', { class: 'sd-id', text: zoneTitle(z, i) }));
+        h('span', { class: 'sd-kind', text: `Tier ${z.tier ?? '?'}` }), h('span', { class: 'sd-id', text: zoneName(z, i) }));
       const up = h('button', { type: 'button', class: 'sd-up', text: '↑', title: 'Move up: where zones overlap, the one listed first holds the gas', 'aria-label': `Move zone ${i + 1} up` });
       const down = h('button', { type: 'button', class: 'sd-down', text: '↓', title: 'Move down: where zones overlap, the one listed first holds the gas', 'aria-label': `Move zone ${i + 1} down` });
       const remove = h('button', { type: 'button', class: 'sd-remove', text: 'Remove', title: 'Take this zone out of the setup', 'aria-label': `Remove zone ${i + 1}` });
@@ -1115,7 +1112,7 @@ function build() {
       partsKey = key;
       buildParts();
     }
-    const zKey = JSON.stringify((draft.mesh?.zones ?? []).map((z, i) => [z.shape, z.tier, zoneTitle(z, i)]));
+    const zKey = JSON.stringify((draft.mesh?.zones ?? []).map((z, i) => [z.shape, z.tier, zoneName(z, i)]));
     if (zKey !== zonesKey) {
       zonesKey = zKey;
       buildZones();

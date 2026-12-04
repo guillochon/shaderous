@@ -1547,6 +1547,31 @@ export function writeMassRadii(d: GPUDevice, bh: GPUBuffer, c: SimConfig, dx: nu
 }
 
 /**
+ * Keep only the point masses whose bits are set in `mask`, closing up the list
+ * (gravity/bh_remove.wgsl); returns the pass's pipeline, compiled here when `pipe` is not given:
+ * at once (a few lines), since the masses' places among the run's change as the caller returns.
+ * The pass is queued behind whatever steps are in flight.
+ */
+export function dropMasses(d: GPUDevice, bh: GPUBuffer, mask: number, pipe?: GPUComputePipeline): GPUComputePipeline {
+  const keep = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  d.queue.writeBuffer(keep, 0, new Uint32Array([mask >>> 0, 0, 0, 0]));
+  pipe ??= d.createComputePipeline({
+    label: 'point mass removal',
+    layout: 'auto',
+    compute: { module: d.createShaderModule({ code: assemble('gravity/bh_remove.wgsl') }), entryPoint: 'main' },
+  });
+  const enc = d.createCommandEncoder();
+  const pass = enc.beginComputePass({ label: 'point mass removal' });
+  pass.setPipeline(pipe);
+  pass.setBindGroup(0, bindGroup(d, pipe, { 0: bh, 1: keep }));
+  pass.dispatchWorkgroups(1);
+  pass.end();
+  d.queue.submit([enc.finish()]);
+  keep.destroy();
+  return pipe;
+}
+
+/**
  * Hold a tracer (a massless point mass, not on an orbit) where it is, or let it go to move as
  * the forces on it take it. Held, it is also brought to rest: let go again, it starts from rest.
  */
@@ -3743,24 +3768,7 @@ export class Sim implements Simulation {
     if (!gone.size) return;
     let mask = 0;
     for (let i = 0; i < this.nMasses; i++) if (!gone.has(i)) mask |= 1 << i;
-    const d = this.device;
-    const keep = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    d.queue.writeBuffer(keep, 0, new Uint32Array([mask >>> 0, 0, 0, 0]));
-    // Compiled where it is first needed, at once (a few lines): the masses' places among the
-    // run's change as this returns, and the pass is queued behind whatever steps are in flight.
-    this.pRemove ??= d.createComputePipeline({
-      label: 'point mass removal',
-      layout: 'auto',
-      compute: { module: d.createShaderModule({ code: assemble('gravity/bh_remove.wgsl') }), entryPoint: 'main' },
-    });
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass({ label: 'point mass removal' });
-    pass.setPipeline(this.pRemove);
-    pass.setBindGroup(0, bindGroup(d, this.pRemove, { 0: this.bh, 1: keep }));
-    pass.dispatchWorkgroups(1);
-    pass.end();
-    d.queue.submit([enc.finish()]);
-    keep.destroy();
+    this.pRemove = dropMasses(this.device, this.bh, mask, this.pRemove);
     this.nMasses -= gone.size;
     this.writeParams();
     this.refreshPotential();

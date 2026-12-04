@@ -654,7 +654,7 @@ function makeControl(o: Option, control: Control, path: string, id: string, b: B
 
 /**
  * Number fields with a factor (data-factor): a click of the arrows or an arrow key multiplies or
- * divides the value by it, rounded to three figures, as the side bar's fields do. The browser
+ * divides the value by it, rounded to three figures (the side bar's fields too). The browser
  * takes its own step first; that tells the direction, and the value it started from is noted
  * on the press.
  */

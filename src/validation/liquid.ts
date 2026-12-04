@@ -1,32 +1,14 @@
 // Validation tests of the weakly compressible liquid (plans/incompressible.md, stage 1; eos/liquid.wgsl).
 // Registered in tests.ts after the others.
 import { assemble } from '../gpu/shaders';
-import { bindGroup, computePipeline, type Gpu } from '../gpu/device';
-import { configFor, PARAM_BYTES, Sim, type SimConfig } from '../sim';
+import { bindGroup, computePipeline } from '../gpu/device';
+import { PARAM_BYTES, Sim, type SimConfig } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
 import { defaultEosParams, EOS_MODULES, eosConstants1, eosConstants2, makeEos } from '../eos/eos';
 import { problemById } from '../presets/index';
 import { compiledFrom } from '../setup/compile';
 import type { Problem } from '../problems/types';
-import type { TestDef } from './tests';
-
-// (tests.ts imports this file, so its helpers are not imported back: these are their few lines.)
-async function withSim<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: Sim) => Promise<T>) {
-  const sim = await Sim.create(gpu, configFor(problem, n, over));
-  try {
-    return await fn(sim);
-  } finally {
-    sim.destroy();
-  }
-}
-async function withAmr<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: AmrSim) => Promise<T>) {
-  const sim = await AmrSim.create(gpu, configFor(problem, n, over));
-  try {
-    return await fn(sim);
-  } finally {
-    sim.destroy();
-  }
-}
+import { withAmr, withSim, type TestDef } from './tests';
 
 /**
  * Ghia, Ghia & Shin (1982), Table I, Re = 100: u along the vertical line through the center of
@@ -69,7 +51,7 @@ export const greshoGas = (mach: number): Problem =>
   }).problem;
 
 /** The liquid's sound speed set to `c0` on a preset's configuration. */
-const withC0 = (c0: number): Partial<SimConfig> => ({ eosParams: { ...defaultEosParams(), liqRho: 1, liqC: c0 } });
+export const withC0 = (c0: number): Partial<SimConfig> => ({ eosParams: { ...defaultEosParams(), liqRho: 1, liqC: c0 } });
 
 export const LIQUID_TESTS: TestDef[] = [
   {

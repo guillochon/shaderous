@@ -1,10 +1,8 @@
 // Validation tests of implicit pressure (plans/incompressible.md, stage 2; src/pressure):
 // the multigrid solver on its own, and the liquid's implicit step on the uniform grid.
 // Registered in tests.ts after the others.
-import type { Gpu } from '../gpu/device';
 import { configFor, Sim, type SimConfig } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
-import { defaultEosParams } from '../eos/eos';
 import { presetSpec, problemById } from '../presets/index';
 import { compileSetup } from '../setup/compile';
 import { cloneSetup } from '../setup/spec';
@@ -14,28 +12,10 @@ import { mixMoments, problemCoefficients } from '../species/mixture';
 const PTOL = 0.03;
 import { all, PERIODIC, type Problem } from '../problems/types';
 import { PF_CLOSED, PF_OPEN, PF_PERIODIC, PressureSolver } from '../pressure/multigrid';
-import { cavityError, GHIA_RE100, greshoGas } from './liquid';
-import { column } from './tests';
+import { cavityError, GHIA_RE100, greshoGas, withC0 } from './liquid';
+import { column, withAmr, withSim } from './tests';
 import { exactRiemann } from '../reference/riemann_exact';
 import type { TestDef } from './tests';
-
-async function withSim<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: Sim) => Promise<T>) {
-  const sim = await Sim.create(gpu, configFor(problem, n, over));
-  try {
-    return await fn(sim);
-  } finally {
-    sim.destroy();
-  }
-}
-
-async function withAmr<T>(gpu: Gpu, problem: Problem, n: number, over: Partial<SimConfig>, fn: (s: AmrSim) => Promise<T>) {
-  const sim = await AmrSim.create(gpu, configFor(problem, n, over));
-  try {
-    return await fn(sim);
-  } finally {
-    sim.destroy();
-  }
-}
 
 /** A run on blocks from start to end: what the tests below read of it. */
 async function measureBlocks(sim: AmrSim) {
@@ -67,8 +47,6 @@ async function measureBlocks(sim: AmrSim) {
 }
 
 const IMPLICIT: Partial<SimConfig> = { pressure: 'implicit', acousticCfl: 1e6 };
-/** The liquid's sound speed set to `c0` on a preset's configuration. */
-const withC0 = (c0: number): Partial<SimConfig> => ({ eosParams: { ...defaultEosParams(), liqRho: 1, liqC: c0 } });
 
 /**
  * The operator of pressure/stencil.wgsl in float64: (A p)_c for coefficients `coef` (four per
