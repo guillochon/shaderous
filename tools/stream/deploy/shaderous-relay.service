@@ -1,0 +1,31 @@
+[Unit]
+Description=Shaderous live stream relay (stream.astrocrash.net)
+Documentation=https://github.com/guillochon/shaderous/blob/main/plans/live-stream.md
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/shaderous-relay
+# SHADEROUS_RELAY_JOB_TOKEN (what a job sends) and SHADEROUS_RELAY_VIEW_TOKEN (what a viewer sends; empty: anyone may watch).
+EnvironmentFile=/etc/shaderous-relay.env
+ExecStart=/usr/bin/node /opt/shaderous-relay/tools/stream/relay.mjs --host 127.0.0.1 --port 8722
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=shaderous-relay
+# Holds every run in memory (the newest frame of each, some 10x a frame at peak); writes nothing.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=400M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

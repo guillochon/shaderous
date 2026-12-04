@@ -1,7 +1,7 @@
 # Plan: watching a cluster run live in the page
 
-Status (2026-12-04): stages 0 and 1 built end to end and run locally (job, relay and viewer on
-one machine). Every run's frames are made on the GPU while the run goes on (below): merged and
+Status (2026-12-04): stages 0 and 1 built end to end; the relay runs at stream.astrocrash.net (job and viewer
+tested from this machine). Every run's frames are made on the GPU while the run goes on (below): merged and
 quantized there, so the page reads back only the records and posts them.
 
 **As built, frames on the GPU (section 2.1).** Adaptive runs (`AmrSim.streamPack`) and uniform
@@ -141,7 +141,18 @@ and vel1, never the five; frames of 1024 blocks 547 kB with one variable, 1083 k
 would be some 2.7 MB); one frame held at a switch; the last frame at t = 40 exactly, step 115895,
 and the viewer's status `ended` there.
 
-Next: a pod.
+**As built, the relay on a server.** The relay runs at `https://stream.astrocrash.net/runs/NAME`, behind nginx with a Let's Encrypt certificate, as a systemd service. Its tokens are in a root-only env file. `tools/stream/deploy/README.md` has the files, the setup and how to update it.
+
+The server has one core and 2 GB of memory. The service is capped at 400 MB, which leaves room for about 30 MB frames at the rule of thumb above.
+
+Test (2026-12-04): a local job (2D Kelvin-Helmholtz, 512^2, to t = 20) streamed over the internet to the server, with a headless page on this machine following through the server. Results:
+- The page showed the first frame 5.2 s after it began to follow.
+- The relay received 197 kB gzipped for a 547 kB frame with one variable, and about 390 kB for a 1083 kB frame with two.
+- The page switched fields as before.
+- The last frame came at t = 20, and the page's status read `ended` there.
+- The relay's memory peaked at 36 MB.
+
+Next: a job on a pod streaming to it.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second
 viewer in Node asking for the opposite corner): the job sent the union, 144 blocks with the

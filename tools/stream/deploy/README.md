@@ -1,0 +1,35 @@
+# The relay on a server (stream.astrocrash.net)
+
+The relay (`tools/stream/relay.mjs`) runs behind nginx, which holds the TLS certificate.
+
+- **Files:** `/opt/shaderous-relay`, with `package.json` set to `{"type": "module"}`. It holds the relay and the two modules it imports, at their paths in the repository:
+  - `tools/stream/relay.mjs`
+  - `src/stream/wire.js`
+  - `src/stream/regions.js`
+- **Tokens:** `/etc/shaderous-relay.env`, mode 600, owned by root. It sets:
+  - `SHADEROUS_RELAY_JOB_TOKEN`, which a job sends.
+  - `SHADEROUS_RELAY_VIEW_TOKEN`, which a viewer sends as `?key=`. If it is empty, anyone may watch.
+- **Service:** `shaderous-relay.service`, installed in `/etc/systemd/system/`.
+  - The relay listens on 127.0.0.1:8722, as a dynamic user that can write nothing.
+  - Memory is capped at 400 MB.
+- **nginx:** `nginx-stream.astrocrash.net.conf`, installed as `/etc/nginx/sites-enabled/18-shaderous-relay`.
+  - TLS comes from Let's Encrypt (`certbot certonly --webroot -w /var/www/html`, with `renew_hook = systemctl reload nginx`).
+  - The proxy does not buffer, so the server-sent events (`/events`) go through.
+  - The read timeout is 1 h.
+  - Uploads can be up to 512 MB.
+  - There is no gzip, because frames arrive gzipped.
+
+Update the relay after a change:
+
+    scp tools/stream/relay.mjs astrocrash.net:/opt/shaderous-relay/tools/stream/
+    scp src/stream/wire.js src/stream/regions.js astrocrash.net:/opt/shaderous-relay/src/stream/
+    ssh astrocrash.net 'systemctl restart shaderous-relay'
+
+Restarting drops the runs it holds. A running job sends its header again after one refused frame (409). Viewers' event streams reconnect on their own.
+
+Stream a run, with the tokens read from the server:
+
+    export SHADEROUS_STREAM_TOKEN=$(ssh astrocrash.net 'sed -n s/^SHADEROUS_RELAY_JOB_TOKEN=//p /etc/shaderous-relay.env')
+    node tools/headless/cli.mjs run --problem kelvin-helmholtz --dim 2 --n 512 --stream https://stream.astrocrash.net/runs/NAME
+
+To follow it, a page uses `https://stream.astrocrash.net/runs/NAME?key=VIEW_TOKEN`.
