@@ -9,19 +9,20 @@ description as built. Departures from the text below:
   say free energy). ANEOS's p and s are not the derivatives of the F it reports in the fluid
   with ionization: they differ by 1 to 13% at 2e4 K in the iron alloy. A Hermite table of F
   with p and s as slopes was wrong by 3% at the median there. Each material has two bicubic
-  Hermite tables with limited slopes, asinh(p / 1e9) and ln(e - E_c), and a table is 2.2 MB,
-  not "well under a megabyte".
+  Hermite tables with limited slopes, asinh(p / 1e9) and ln(e - E_c), and a table is 5.8 MB
+  (1048 densities, fine where solids reach zero pressure), not "well under a megabyte".
 - **Two materials are tabulated, not solved in the shader** (section 6 planned a 2D Newton
   iteration per mixed cell). The closure is solved in the page when a pair is first asked for
-  (1.4 s), into tables at mass fractions 1/4, 1/2 and 3/4, and a cell blends the two on either
-  side of its own. The shader reads a mixture exactly as it reads one material.
+  (1.4 s), into tables at mass fractions 1/4, 1/2 and 3/4. A cell between two of them is closed in
+  the shader after all, but in one dimension: each level at its own density, brought to one
+  pressure (2026-12-04; blending the two at the cell's density crushed the lighter one).
 - **The shared table module (section 7, step 3) is shared in part.** ANEOS loads its files
   with `loadTableData`, binds its table as `EOS_TAB` (binding 22) with `bindTable`, and reads it
   with the Hermite basis of `eos/table_tex.wgsl` and `hermite` in `src/eos/table.ts`. The
   lookup and the Newton solve (`tab_lookup`, `tab_solve`, `tableLookup`) are not used: they
   take one free energy per node, one column per temperature, and solve for a derivative of it,
   where an ANEOS row holds the pressure's columns, the energy's and the cold curve, a pair's
-  five mixtures are blended before they are read, and the temperature comes from the value
+  mixed cells read two levels at two densities, and the temperature comes from the value
   itself by bisection over the nodes.
 - **Planets are settled in layers, and that is not enough** (2026-12-03). The settle's
   barotrope carries a density-at-enthalpy per layer, so h + phi = C holds through the core-mantle

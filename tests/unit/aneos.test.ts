@@ -128,7 +128,9 @@ describe('ANEOS, two materials in a cell', () => {
       for (const rho of [3.5, 5, 7, 10, 14]) {
         for (const T of [500, 2000, 5000, 12000]) {
           const s = aneosSplit(tab.pyrolite, tab.fe85si15, rho, T, X);
-          expect(rel(s.pA, s.pB)).toBeLessThan(1e-6);
+          // To a part in a million, or to 1 dyn/cm^2 where both are on a vapor's plateau (iron
+          // stretched at 2000 K: 1e-6 dyn/cm^2, which the table reads as nothing).
+          expect(Math.abs(s.pA - s.pB)).toBeLessThan(1e-6 * Math.max(s.pA, s.pB) + 1);
           // Both materials condensed and pressed: the pressure is no accident of rounding.
           if (s.pA > 1e10) err.push(rel(aneosFromT(tab.pair, rho, T, X).p, s.pA));
         }

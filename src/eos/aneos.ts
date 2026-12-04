@@ -27,6 +27,7 @@
 // energy are tabulated themselves, side by side along a row with the cold curve after them, and
 // a pair's levels are read each at its own density.
 import { ANEOS_META as M } from './aneos_meta';
+import { aneosUOfX, aneosXOfU } from './aneos_grid';
 import { ANEOS_DIAG, ANEOS_FILE_WIDTH, ANEOS_WIDTH, withDiagnostics } from './aneos_diag';
 import { bindTable, hermite as hb, hermite1 as hb1, loadTableData, type EosTable } from './table';
 
@@ -54,14 +55,14 @@ const { x0: X0, y0: Y0, d: D, nr: NR, nt: NT, ps: PS } = M;
 /** Texels per row: psi's NT, lam's NT, the cold curve, and the diagnostic block (eos/aneos_diag.ts). */
 const W = ANEOS_WIDTH;
 const LN10 = Math.LN10;
-/** Per ln rho or ln T, from per grid step. */
+/** Per ln T, from per grid step (along rho a place's own: AtX.sx). */
 const SC = 1 / (D * LN10);
 /** A pair's tables are at mass fractions k / ANEOS_INTERVALS of its second material. */
 export const ANEOS_INTERVALS = 4;
 export const ANEOS_T_MIN = 10 ** Y0;
 export const ANEOS_T_MAX = 10 ** (Y0 + D * (NT - 1));
 export const ANEOS_RHO_MIN = 10 ** X0;
-export const ANEOS_RHO_MAX = 10 ** (X0 + D * (NR - 1));
+export const ANEOS_RHO_MAX = 10 ** aneosXOfU(NR - 1).x;
 /** The least c^2 the equation of state returns, (cm/s)^2: inside the vapor dome it nearly vanishes. */
 export const ANEOS_C2_MIN = 1e7;
 /** And the most: 100 km/s. */
@@ -141,10 +142,10 @@ function markReferenceDensities(d: Float32Array, levels: number) {
       const mid = 0.5 * (lo + hi);
       const x = Math.min(Math.max(mid, 0), NR - 1.0001);
       const i = Math.floor(x);
-      if (PS * Math.sinh(column(v, 0, { i, u: x - i, thin: 1 })[0]) > P_REF) hi = mid;
+      if (PS * Math.sinh(column(v, 0, { i, u: x - i, thin: 1, sx: 0 })[0]) > P_REF) hi = mid;
       else lo = mid;
     }
-    d[((l * NR) * W + 2 * NT) * 4 + REF_LANE] = 10 ** (X0 + D * 0.5 * (lo + hi));
+    d[((l * NR) * W + 2 * NT) * 4 + REF_LANE] = 10 ** aneosXOfU(0.5 * (lo + hi)).x;
   }
 }
 
@@ -177,19 +178,25 @@ const tex = (v: View, col: number, row: number, c: number): number => {
   return v.w > 0 ? a + v.w * (v.d[((v.hi + row) * W + col) * 4 + c] - a) : a;
 };
 
-/** Where a density (g/cm^3) lies along x: the row below it, the place between rows, and rho over the table's least where it is below that. */
+/**
+ * Where a density (g/cm^3) lies along x: the row below it, the place between rows, rho over the
+ * table's least where it is below that, and what turns a slope per row into one per ln rho
+ * (the rows are not evenly spaced: eos/aneos_grid.ts).
+ */
 interface AtX {
   i: number;
   u: number;
   thin: number;
+  sx: number;
 }
 
 function atX(rho: number): AtX {
-  const x = (Math.log10(rho) - X0) / D;
-  const thin = x < 0 ? rho / ANEOS_RHO_MIN : 1;
-  const xc = Math.min(Math.max(x, 0), NR - 1.0001);
+  const lx = Math.log10(rho);
+  const g = aneosUOfX(lx);
+  const thin = lx < X0 ? rho / ANEOS_RHO_MIN : 1;
+  const xc = Math.min(Math.max(g.u, 0), NR - 1.0001);
   const i = Math.floor(xc);
-  return { i, u: xc - i, thin };
+  return { i, u: xc - i, thin, sx: 1 / (aneosXOfU(xc).s * LN10) };
 }
 
 /** A column of the table at a place along x: the value there and its slope along y, per grid step. */
@@ -276,7 +283,7 @@ function cold(v: View, a: AtX): [number, number] {
   const s1 = tex(v, c, a.i + 1, 1);
   // Thinner than the table: the cold curve of its least density, as a gas's is flat.
   if (a.thin < 1) return [e0, 0];
-  return [A[0] * e0 + A[1] * s0 + A[2] * e1 + A[3] * s1, (A1[0] * e0 + A1[1] * s0 + A1[2] * e1 + A1[3] * s1) * SC];
+  return [A[0] * e0 + A[1] * s0 + A[2] * e1 + A[3] * s1, (A1[0] * e0 + A1[1] * s0 + A1[2] * e1 + A1[3] * s1) * a.sx];
 }
 
 function at(v: View, a: AtX, y: number): At {
@@ -298,8 +305,8 @@ function at(v: View, a: AtX, y: number): At {
   };
   const [ec, ecR] = cold(v, a);
   return {
-    psi: comb(0, A, B), psiR: comb(0, A1, B) * SC, psiT: comb(0, A, B1) * SC,
-    lam: comb(NT, A, B), lamR: comb(NT, A1, B) * SC, lamT: comb(NT, A, B1) * SC,
+    psi: comb(0, A, B), psiR: comb(0, A1, B) * a.sx, psiT: comb(0, A, B1) * SC,
+    lam: comb(NT, A, B), lamR: comb(NT, A1, B) * a.sx, lamT: comb(NT, A, B1) * SC,
     ec, ecR,
   };
 }
@@ -365,21 +372,34 @@ function stateAt(v: View, a: AtX, y: number, rho: number): AneosState {
 // materials were at 0.26 GPa, with energies up to five times their own: the plumes of vapor that
 // tore the icy world's mantle off.
 //
-// So each level is read at its own density: first the cell's, scaled by the ratio of the level's
-// reference density to the mixture's (which share the volume as they would at P_REF), then
-// moved to one pressure by Newton's method on how the volume is shared. Linearized, level k at
-// ln rho_k + d_k has p_k + K_k d_k (K = dp/dln rho), and the shares phi_k = m_k rho / rho_k keep
-// the volume when sum phi_k d_k = 0: the common pressure is then sum(phi p / K) / sum(phi / K),
-// Reuss's mean, and d_k = (p - p_k) / K_k. The sound speed is Wood's,
-// 1 / (rho c^2) = sum phi_k / (rho_k c_k^2), and the energy the two's by mass. That makes a
-// cell's state one function of its density and temperature, which the solves by energy and by
-// pressure both search along the temperature, so that each is the other's inverse.
+// So each level is read at its own density, set by how the two share the volume: the first
+// holds the share 1 / (1 + e^-u), so rho_0 = m_0 rho (1 + e^-u) and rho_1 = m_1 rho (1 + e^u).
+// u starts where the two would share it at P_REF (each at the cell's density scaled by its
+// reference density over the mixture's), and is moved until the pressures agree (mixState).
+// The pressure is then Reuss's mean, sum(phi p / K) / sum(phi / K), with K = dp/dln rho and the
+// shares phi_k = m_k rho / rho_k; the sound speed is Wood's, 1 / (rho c^2) = sum phi_k /
+// (rho_k c_k^2), and the energy the two's by mass. That makes a cell's state one function of
+// its density and temperature, which the solves by energy and by pressure both search along the
+// temperature, so that each is the other's inverse; and the balance must converge, since a state
+// that is not one smooth function of the temperature is not one the solve can search (see
+// mixState for what did not).
 
-/** Newton steps of the pressure balance between two levels (AN_MIX_STEPS), and the most one may move ln rho. */
-export const ANEOS_MIX_STEPS = 3;
-const MIX_STEP_MAX = 0.5;
+/** False position in the balance is on asinh(p / MIX_PS), dyn/cm^2: p spans too many decades. */
+const MIX_PS = 1e6;
+/**
+ * The balance also stops once the pressures agree to this, dyn/cm^2: where both levels are
+ * stretched below their reference densities both are vapor pressures, next to nothing, and
+ * agreeing to a part in 1e4 there would take u to 1e-10.
+ */
+const MIX_P_ABS = 1e6;
+/** The widest the volume-share logit goes: a level's share down to e^-40. */
+const MIX_U_MAX = 40;
+/** Steps of the pressure balance between two levels (AN_MIX_STEPS): most stop within three. */
+export const ANEOS_MIX_STEPS = 20;
 /** The least dp/dln rho the balance divides by, dyn/cm^2: a level in its vapor dome has next to none. */
 const MIX_K_MIN = 1e3;
+/** The balance stops once the two pressures agree to this, relative to them (AN_MIX_TOL). */
+export const ANEOS_MIX_TOL = 1e-4;
 /** Steps of false position inside a cell of the table, for a mixed cell's temperature (AN_MIX_Y). */
 export const ANEOS_MIX_Y = 6;
 
@@ -405,39 +425,85 @@ function mixState(v: View, rho: number, y: number): Mix {
   const L = [levelView(v.d, v.lo), levelView(v.d, v.hi)];
   const m = [1 - v.w, v.w];
   const [r0, r1, rm] = refs(v);
-  const lnr: [number, number] = [Math.log((rho * r0) / rm), Math.log((rho * r1) / rm)];
+  // The place is u, the logit of the first level's share of the volume, phi = 1 / (1 + e^-u),
+  // so rho_0 = m_0 rho (1 + e^-u) and rho_1 = m_1 rho (1 + e^u), as buildPair has it: the
+  // balance is often where one level takes nearly all the volume (rock pressed onto its liquid
+  // edge in water vapor), which a level's own ln rho reaches only asymptotically.
+  const lm = [Math.log(m[0] * rho), Math.log(m[1] * rho)];
+  const lnr: [number, number] = [0, 0];
+  const softplus = (x: number) => (x > 0 ? x + Math.log1p(Math.exp(-x)) : Math.log1p(Math.exp(x)));
+  const place = (u: number) => {
+    lnr[0] = lm[0] + softplus(-u);
+    lnr[1] = lm[1] + softplus(u);
+  };
   const evalAt = (k: number): Full => {
     const r = Math.exp(lnr[k]);
     return fullAt(L[k], atX(r), y, r);
   };
-  // The volume exactly: sum m_k / rho_k = 1 / rho.
-  const keepVolume = () => {
-    const c = Math.log(rho * (m[0] * Math.exp(-lnr[0]) + m[1] * Math.exp(-lnr[1])));
-    lnr[0] += c;
-    lnr[1] += c;
+  // p_1 - p_0 rises with u (the first let go, the second pressed), so the root is bracketed from
+  // the start: at each end a level is at the table's greatest density. Newton's step on the
+  // pressures where it stays inside the bracket (a condensed level's pressure is close to linear
+  // in its ln rho near its edge, where the root often is), else false position on their asinh
+  // (the Illinois rule) once both ends have been evaluated, else bisection; the bracket shrinks
+  // with every step, and the steps stop once the two pressures agree. A level on the plateau of
+  // its vapor dome or stretched below its reference density has next to no K, and Newton's step
+  // from there is far outside.
+  //
+  // What did not work: moving one level's ln rho (z) instead of u, the root sits where that
+  // level takes nearly all the volume, z -> ln(m rho), which no step reaches; capping the steps
+  // at 0.5 or 1 in z and taking 6 or 8 of them, they ended unconverged in 7 to 14% of the mixed
+  // states, and keeping the closest iterate made the state jump between neighboring
+  // temperatures. The icy world's rock-ice interface blew apart by t = 0.4 with those, and a
+  // giant impact took four times the steps.
+  const lTop = Math.log(ANEOS_RHO_MAX);
+  const span = (k: number) => {
+    const q = lTop - lm[k];
+    return q > 1e-4 ? Math.log(Math.expm1(q)) : -MIX_U_MAX;
   };
-  keepVolume();
+  let ul = Math.max(-span(0), -MIX_U_MAX);
+  let uh = Math.max(Math.min(span(1), MIX_U_MAX), ul);
+  let gl = NaN;
+  let gh = NaN;
+  let side = 0;
+  // Start where the two share the volume as they would at P_REF: phi = m_0 rm / r0.
+  const phi0 = Math.min(Math.max((m[0] * rm) / r0, 1e-12), 1 - 1e-7);
+  let u = Math.min(Math.max(Math.log(phi0 / (1 - phi0)), ul), uh);
+  place(u);
   let f = [evalAt(0), evalAt(1)];
   const phi = [0, 0];
   const K = [0, 0];
-  const balance = (): number => {
-    let num = 0;
-    let den = 0;
+  const shares = () => {
     for (let k = 0; k < 2; k++) {
       phi[k] = (m[k] * rho) / Math.exp(lnr[k]);
       K[k] = Math.max(f[k].pR, MIX_K_MIN);
-      num += (phi[k] * f[k].p) / K[k];
-      den += phi[k] / K[k];
     }
-    return num / den;
   };
   for (let it = 0; it < ANEOS_MIX_STEPS; it++) {
-    const p = balance();
-    for (let k = 0; k < 2; k++) lnr[k] += Math.min(Math.max((p - f[k].p) / K[k], -MIX_STEP_MAX), MIX_STEP_MAX);
-    keepVolume();
+    if (Math.abs(f[0].p - f[1].p) < ANEOS_MIX_TOL * (Math.abs(f[0].p) + Math.abs(f[1].p)) + MIX_P_ABS) break;
+    shares();
+    const g = Math.asinh(f[1].p / MIX_PS) - Math.asinh(f[0].p / MIX_PS);
+    if (g < 0) {
+      if (side === -1) gh *= 0.5;
+      [ul, gl, side] = [u, g, -1];
+    } else {
+      if (side === 1) gl *= 0.5;
+      [uh, gh, side] = [u, g, 1];
+    }
+    // d ln rho_0 / du = -phi_1, d ln rho_1 / du = phi_0.
+    let next = u - (f[1].p - f[0].p) / (K[1] * phi[0] + K[0] * phi[1]);
+    if (!(next > ul && next < uh)) next = gh > gl ? ul - (gl * (uh - ul)) / (gh - gl) : 0.5 * (ul + uh);
+    u = next;
+    place(u);
     f = [evalAt(0), evalAt(1)];
   }
-  const p = balance();
+  shares();
+  let num = 0;
+  let den = 0;
+  for (let k = 0; k < 2; k++) {
+    num += (phi[k] * f[k].p) / K[k];
+    den += phi[k] / K[k];
+  }
+  const p = num / den;
   let wood = 0;
   for (let k = 0; k < 2; k++) wood += phi[k] / (Math.exp(lnr[k]) * f[k].c2);
   const e = m[0] * f[0].e + m[1] * f[1].e;
@@ -614,8 +680,11 @@ export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
     const o1 = ((i + 1) * W + col) * 4;
     return A[0] * d[o0 + c] + A[1] * d[o0 + c + 1] + A[2] * d[o1 + c] + A[3] * d[o1 + c + 1];
   };
-  // Pressure at x (grid steps along log rho, any value) and node column j; as a gas below the table.
+  // Pressure at x (a row place, any value) and node column j; as a gas below the table (whose
+  // rows are 0.025 dex apart at its foot: eos/aneos_grid.ts).
   const pOf = (d: Float32Array, j: number, x: number): number => PS * Math.sinh(along(d, j, x, 0)) * (x < 0 ? 10 ** (x * D) : 1);
+  const lxRow = new Float64Array(NR);
+  for (let i = 0; i < NR; i++) lxRow[i] = aneosXOfU(i).x;
   const eOf = (d: Float32Array, j: number, x: number): number => along(d, 2 * NT, Math.max(x, 0), 0) + Math.exp(along(d, NT + j, x, 0));
   const ecOf = (d: Float32Array, x: number): number => along(d, 2 * NT, Math.max(x, 0), 0);
   const psi = new Float64Array(NR * NT);
@@ -636,14 +705,14 @@ export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
   const top = NR - 1;
   for (let l = 1; l < ANEOS_INTERVALS; l++) {
     const X = l / ANEOS_INTERVALS;
-    const la = Math.log10(1 - X) / D;
-    const lb = Math.log10(X) / D;
+    const la = Math.log10(1 - X);
+    const lb = Math.log10(X);
     for (let j = 0; j < NT; j++) {
       for (let i = 0; i < NR; i++) {
-        // In grid steps of log rho: rho_a = (1 - X) rho / phi and rho_b = X rho / (1 - phi), with
+        // As row places: rho_a = (1 - X) rho / phi and rho_b = X rho / (1 - phi), with
         // phi = 1 / (1 + exp(-u)). A density past the table's densest reads as its densest.
-        const xaOf = (u: number): number => Math.min(i + la + Math.log10(1 + Math.exp(-u)) / D, top);
-        const xbOf = (u: number): number => Math.min(i + lb + Math.log10(1 + Math.exp(u)) / D, top);
+        const xaOf = (u: number): number => Math.min(aneosUOfX(lxRow[i] + la + Math.log10(1 + Math.exp(-u))).u, top);
+        const xbOf = (u: number): number => Math.min(aneosUOfX(lxRow[i] + lb + Math.log10(1 + Math.exp(u))).u, top);
         let lo = -60;
         let hi = 60;
         for (let k = 0; k < 52; k++) {

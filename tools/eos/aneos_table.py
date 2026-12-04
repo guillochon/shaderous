@@ -3,7 +3,8 @@ and water for planetary impacts.
 
 Each material's published input deck (its ANEOS.INPUT: sources in plans/aneos-eos.md) is run
 through pyaneos, the Python port of M-ANEOS, on one grid shared by every material: uniform in
-x = log10 rho and y = log10 T. NOTENSION is added to the deck, so the stretched solid below its
+y = log10 T, and along x = log10 rho uniform in a row place u with x = h(u), fine where the solids
+and liquids reach zero pressure (grid_segments). NOTENSION is added to the deck, so the stretched solid below its
 reference density is tabulated as the solid in equilibrium with its vapor, and the pressure is
 positive everywhere.
 
@@ -18,7 +19,10 @@ Hermite interpolation:
     lam(x, y) = ln(e - E_c(rho))              the energy above the cold curve, erg/g
 
 The cold curve E_c(rho) = F(rho, T0) + E_off is the free energy of the lowest isotherm, so the
-energy above it is T0 s(rho, T0) there, positive, and rises with T. Node slopes are ANEOS's own
+energy above it is T0 s(rho, T0) there, and rises with T; where that is not positive (ANEOS's
+entropy is negative at T0 in places), E_c is set below the energy, and the texel's fourth lane
+holds the difference, F - E_c. Where ANEOS's energy falls along T (water pressed past 10 g/cm^3)
+it is held to a rise of CV_MIN per kelvin. Node slopes are ANEOS's own
 derivatives (by differences of a part in 1e4), limited as a monotone cubic's are (Fritsch &
 Carlson 1980), so the interpolant rises along T wherever the nodes do: the solve for the
 temperature (by bisection on the nodes, then inside one cell) needs that. The cross derivative
@@ -26,9 +30,9 @@ is the difference of the limited slopes.
 
 One file per material, src/eos/aneos/<name>.bin: rgba32float, NR rows (log rho) of 2 NT + 1
 texels:
-  texels 0 .. NT-1       (psi, psi_x, psi_y, psi_xy), derivatives per grid step
+  texels 0 .. NT-1       (psi, psi_x, psi_y, psi_xy), derivatives per row and per column
   texels NT .. 2 NT-1    (lam, lam_x, lam_y, lam_xy)
-  texel 2 NT             the cold curve: (E_c, dE_c/dx per grid step, 0, 0), erg/g
+  texel 2 NT             the cold curve: (E_c, dE_c/du per row, 0, F - E_c), erg/g
 
     python tools/eos/aneos_table.py <pyaneos checkout> <name>=<dir with ANEOS.INPUT> ...
     python tools/eos/aneos_table.py <pyaneos checkout> --check <name>=<dir> ...   (also pyaneos
@@ -51,11 +55,93 @@ HERE = Path(__file__).parent
 SRC = HERE.parents[1] / "src" / "eos"
 L = math.log(10)
 
-# The grid, shared by all materials.
+# The grid, shared by all materials. Uniform in log10 T; along log10 rho uniform in a row index
+# u, with x = log10 rho = h(u) (grid_segments): steps of D_X where nothing is sharp, and fine
+# steps over the densities at which the solids and liquids reach zero pressure. There the
+# pressure climbs by gigapascals in a few parts in a thousand of density, and at 0.025 dex the
+# cubic through a row's nodes put rock at 0.26 GPa (the icy world's core edge) at 0.007 GPa.
 X0, X1 = -8.0, 2.0        # log10 rho, g/cm^3
 Y0, Y1 = 1.7, 6.0         # log10 T, K
-D = 0.025
-NR = round((X1 - X0) / D) + 1
+D = 0.025                 # step of y, and of x where coarse
+D_X = 0.025
+# (from x, to x, step): water and ice (zero pressure at 0.08 to 0.24 dex below 300 K), then
+# rock and iron alloy (0.49 to 0.54 dex and 0.80 to 0.89 dex, up to 2000 K).
+BANDS = [(-0.05, 0.46, 0.0025), (0.46, 0.92, 0.001)]
+# The ratio of one row's step to the next where the step changes: geometrically, so that h is
+# smooth (C1) and a node's slope per row is one number on both sides of it.
+RAMP = 1.15
+
+
+def grid_segments():
+    """Pieces of h: (u0, x0, s0, lnr), h(u) = x0 + s0 (e^(lnr t) - 1) / lnr with t = u - u0
+    (x0 + s0 t where lnr = 0), each up to the next's u0. The last runs past X1."""
+    segs = []
+    u, x, s = 0.0, X0, D_X
+
+    def add(s1, width=None):
+        # From step s to s1 geometrically, or at step s for `width` dex.
+        nonlocal u, x, s
+        if width is not None:
+            segs.append((u, x, s, 0.0))
+            u += width / s
+            x += width
+            return
+        lnr = math.copysign(math.log(RAMP), s1 - s)
+        n = math.log(s1 / s) / lnr
+        segs.append((u, x, s, lnr))
+        u += n
+        x += (s1 - s) / lnr
+        s = s1
+
+    ramp_width = lambda a, b: abs(b - a) / math.log(RAMP)
+    for k, (a, b, f) in enumerate(BANDS):
+        if s != f:
+            w = ramp_width(s, f)
+            if x + w < a:
+                add(None, a - w - x)
+            add(f)
+        else:
+            if x < a:
+                add(None, a - x)
+        add(None, b - x)
+    w = ramp_width(s, D_X)
+    add(D_X)
+    add(None, X1 + 1.0 - x)
+    return segs
+
+
+SEGS = grid_segments()
+
+
+def h_of(u):
+    """log10 rho at row place u (array), and dh/du."""
+    u = np.asarray(u, float)
+    x = np.empty_like(u)
+    dx = np.empty_like(u)
+    for k, (u0, x0, s0, lnr) in enumerate(SEGS):
+        hi = SEGS[k + 1][0] if k + 1 < len(SEGS) else np.inf
+        sel = (u >= u0) & (u < hi) if k > 0 else u < hi
+        t = u[sel] - u0
+        if lnr == 0:
+            x[sel], dx[sel] = x0 + s0 * t, s0
+        else:
+            x[sel], dx[sel] = x0 + s0 * np.expm1(lnr * t) / lnr, s0 * np.exp(lnr * t)
+    return x, dx
+
+
+def u_of(x):
+    """The row place of log10 rho x (array): h's inverse."""
+    x = np.asarray(x, float)
+    u = np.empty_like(x)
+    for k, (u0, x0, s0, lnr) in enumerate(SEGS):
+        hi = SEGS[k + 1][1] if k + 1 < len(SEGS) else np.inf
+        sel = (x >= x0) & (x < hi) if k > 0 else x < hi
+        d = x[sel] - x0
+        u[sel] = u0 + (d / s0 if lnr == 0 else np.log1p(lnr * d / s0) / lnr)
+    return u
+
+
+NR = int(math.floor(u_of(np.array([X1]))[0] + 1e-9)) + 1
 NT = round((Y1 - Y0) / D) + 1
 P_S = 1e9                 # dyn/cm^2
 # File units of pyaneos (GPa, MJ/kg, MJ/K/kg) to cgs.
@@ -126,9 +212,20 @@ def limit(m, f, axis):
     return np.where(same, sgn * np.clip(sgn * m, 0, cap), 0.0)
 
 
+CV_MIN = 1e3                # erg/g/K: 1e-4 J/(g K), below any solid's at 50 K
+
+
+def rising(e, T):
+    """Energies (NT, ND) along T held to rise by at least CV_MIN dT from node to node."""
+    out = e.copy()
+    for j in range(1, len(T)):
+        out[j] = np.maximum(out[j], out[j - 1] + CV_MIN * (T[j] - T[j - 1]))
+    return out
+
+
 def build(m):
     """The table of one material: (NR, 2 NT + 1, 4) float64, and E_off."""
-    x = X0 + D * np.arange(NR)
+    x, dxdu = h_of(np.arange(NR))
     y = Y0 + D * np.arange(NT)
     rho = 10.0**x
     T = 10.0**y
@@ -136,15 +233,28 @@ def build(m):
     eps = 1e-4
     fT = [evaluate(m, rho, T * (1 + s)) for s in (eps, -eps)]
     fR = [evaluate(m, rho * (1 + s), T) for s in (eps, -eps)]
-    Ec = f["F"][0]
-    dEc = (fR[0]["F"][0] - fR[1]["F"][0]) / (2 * eps)            # per ln rho
+    # The energy rises along each isochore: where ANEOS's falls as it warms (water pressed past
+    # 10 g/cm^3, below a few hundred kelvin: a heat capacity below zero), it is held to a rise of
+    # CV_MIN, so that a temperature is one energy's and the lowest isotherm the least energy.
+    for g in (f, fR[0], fR[1]):
+        g["e"] = rising(g["e"], T)
+    # The cold curve: the lowest isotherm's free energy, or less where its energy is below that
+    # (ANEOS's entropy is negative there: rock at 50 K), so that the energy above it is positive.
+    # It was clipped there, and rock at 50 K read 7e6 erg/g too much energy, tens of kelvin.
+    # The shift, F - E_c, is the texel's fourth lane: the entropy there is (e - E_c - shift) / T0.
+    gap = 0.5 * (f["e"][1] - f["e"][0])
+    cold_of = lambda g: np.minimum(g["F"][0], g["e"][0] - gap)
+    Ec = cold_of(f)
+    shift = f["F"][0] - Ec
+    dEc = (cold_of(fR[0]) - cold_of(fR[1])) / (2 * eps)            # per ln rho
     eth = lambda g, ec: np.maximum(g["e"] - ec[None, :], 1e-30)
-    # In x (per grid step): d/dx = ln 10 d/dln rho.
+    # Per row along x: d/du = ln 10 (dh/du) d/dln rho; per row along y: ln 10 D d/dln T.
+    LX = L * dxdu[None, :]
     psi = np.arcsinh(f["p"] / P_S)
-    psi_x = (np.arcsinh(fR[0]["p"] / P_S) - np.arcsinh(fR[1]["p"] / P_S)) / (2 * eps) * L * D
+    psi_x = (np.arcsinh(fR[0]["p"] / P_S) - np.arcsinh(fR[1]["p"] / P_S)) / (2 * eps) * LX
     psi_y = (np.arcsinh(fT[0]["p"] / P_S) - np.arcsinh(fT[1]["p"] / P_S)) / (2 * eps) * L * D
     lam = np.log(eth(f, Ec))
-    lam_x = (np.log(eth(fR[0], Ec + eps * dEc)) - np.log(eth(fR[1], Ec - eps * dEc))) / (2 * eps) * L * D
+    lam_x = (np.log(eth(fR[0], Ec + eps * dEc)) - np.log(eth(fR[1], Ec - eps * dEc))) / (2 * eps) * LX
     lam_y = (np.log(eth(fT[0], Ec)) - np.log(eth(fT[1], Ec))) / (2 * eps) * L * D
     eoff = max(0.0, -Ec.min()) + 1e8
     tab = np.zeros((NR, 2 * NT + 1, 4))
@@ -159,7 +269,8 @@ def build(m):
         tab[:, c, 2] = vy.T
         tab[:, c, 3] = vxy.T
     tab[:, 2 * NT, 0] = Ec + eoff
-    tab[:, 2 * NT, 1] = dEc * L * D
+    tab[:, 2 * NT, 1] = dEc * L * dxdu
+    tab[:, 2 * NT, 3] = shift
     return tab, eoff
 
 
@@ -169,7 +280,7 @@ def hb(t):
 
 def lookup(tab, lr, lt):
     """Pressure and energy per gram (cgs) from the table, as the float64 mirror reads it."""
-    xs = np.clip((lr - X0) / D, 0, NR - 1.0001)
+    xs = np.clip(u_of(lr), 0, NR - 1.0001)
     ys = np.clip((lt - Y0) / D, 0, NT - 1.0001)
     i = np.floor(xs).astype(int)
     j = np.floor(ys).astype(int)
@@ -191,7 +302,8 @@ def lookup(tab, lr, lt):
 def report(m, tab, eoff, rng):
     """The table against ANEOS between its nodes, by phase: relative errors of p and e."""
     n = 6000
-    lr = rng.uniform(X0, X1, n)
+    # Half uniform in log rho, half in the row place (the fine rows).
+    lr = np.concatenate([rng.uniform(X0, X1, n // 2), h_of(rng.uniform(0, NR - 1, n - n // 2))[0]])
     lt = rng.uniform(Y0, Y1, n)
     from pyaneos.driver import evaluate_grid  # noqa: F401
 
@@ -242,17 +354,39 @@ def check_published(m_plain, deck_dir):
 
 
 def write_shared():
-    meta = {"x0": X0, "y0": Y0, "d": D, "nr": NR, "nt": NT, "ps": P_S}
+    segs = [[float(v) for v in sg] for sg in SEGS]
+    meta = {"x0": X0, "y0": Y0, "d": D, "nr": NR, "nt": NT, "ps": P_S, "segs": segs}
     (SRC / "aneos_meta.ts").write_text(
         "// Generated by tools/eos/aneos_table.py: do not edit. The grid every ANEOS material's table\n"
         "// is on (src/eos/aneos.ts): log10 of g/cm^3 and of kelvin, and the pressure scale of psi, dyn/cm^2.\n"
+        "// Along log10 rho the rows are uniform in a place u, with x = h(u) in pieces\n"
+        "// [u0, x0, s0, lnr]: x = x0 + s0 (e^(lnr t) - 1) / lnr, t = u - u0 (x0 + s0 t where lnr = 0).\n"
         f"export const ANEOS_META = {json.dumps(meta)} as const;\n"
     )
+    # The inverse of h in the shader: one branch per piece, as constants (an array indexed at run
+    # time would go to local memory).
+    lines = []
+    for k, (u0, x0, s0, lnr) in enumerate(segs):
+        call = f"an_piece(x, {x0!r}, {u0!r}, {s0!r}, {lnr!r})"
+        if k + 1 < len(segs):
+            lines.append(f"  if (x < {segs[k + 1][1]!r}) {{ return {call}; }}")
+        else:
+            lines.append(f"  return {call};")
     (SRC / "aneos_consts.wgsl").write_text(
         "// Generated by tools/eos/aneos_table.py: do not edit. The grid of the ANEOS tables\n"
         "// (eos/aneos.wgsl, src/eos/aneos.ts).\n"
         f"const AN_X0: f32 = {X0!r};\nconst AN_Y0: f32 = {Y0!r};\nconst AN_D: f32 = {D!r};\n"
         f"const AN_NR: i32 = {NR};\nconst AN_NT: i32 = {NT};\nconst AN_PS: f32 = {P_S!r};\n"
+        "// log10 rho of the top row, g/cm^3.\n"
+        f"const AN_X_TOP: f32 = {float(h_of(np.array([NR - 1.0]))[0][0])!r};\n"
+        "// The row place u of x = log10 rho, and dx/du there (src/eos/aneos_meta.ts says how the rows lie).\n"
+        "fn an_piece(x: f32, x0: f32, u0: f32, s0: f32, lnr: f32) -> vec2<f32> {\n"
+        "  let d = x - x0;\n"
+        "  if (lnr == 0.0) { return vec2<f32>(u0 + d / s0, s0); }\n"
+        "  let q = 1.0 + lnr * d / s0;\n"
+        "  return vec2<f32>(u0 + log(q) / lnr, s0 * q);\n"
+        "}\n"
+        "fn an_grid(x: f32) -> vec2<f32> {\n" + "\n".join(lines) + "\n}\n"
     )
 
 

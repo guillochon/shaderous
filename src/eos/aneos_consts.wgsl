@@ -3,6 +3,24 @@
 const AN_X0: f32 = -8.0;
 const AN_Y0: f32 = 1.7;
 const AN_D: f32 = 0.025;
-const AN_NR: i32 = 401;
+const AN_NR: i32 = 1048;
 const AN_NT: i32 = 173;
 const AN_PS: f32 = 1000000000.0;
+// log10 rho of the top row, g/cm^3.
+const AN_X_TOP: f32 = 1.994465355619683;
+// The row place u of x = log10 rho, and dx/du there (src/eos/aneos_meta.ts says how the rows lie).
+fn an_piece(x: f32, x0: f32, u0: f32, s0: f32, lnr: f32) -> vec2<f32> {
+  let d = x - x0;
+  if (lnr == 0.0) { return vec2<f32>(u0 + d / s0, s0); }
+  let q = 1.0 + lnr * d / s0;
+  return vec2<f32>(u0 + log(q) / lnr, s0 * q);
+}
+fn an_grid(x: f32) -> vec2<f32> {
+  if (x < -0.2109880316317012) { return an_piece(x, -8.0, 0.0, 0.025, 0.0); }
+  if (x < -0.050000000000000266) { return an_piece(x, -0.2109880316317012, 311.56047873473193, 0.025, -0.13976194237515863); }
+  if (x < 0.45999999999999996) { return an_piece(x, -0.050000000000000266, 328.03552948075895, 0.0025, 0.0); }
+  if (x < 0.47073253544211335) { return an_piece(x, 0.45999999999999996, 532.035529480759, 0.0025, -0.13976194237515863); }
+  if (x < 0.92) { return an_piece(x, 0.47073253544211335, 538.5916113175052, 0.001, 0.0); }
+  if (x < 1.0917205670738144) { return an_piece(x, 0.92, 987.8590758753919, 0.001, 0.13976194237515863); }
+  return an_piece(x, 1.0917205670738144, 1010.8902084581653, 0.025, 0.0);
+}

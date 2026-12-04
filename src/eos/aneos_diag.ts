@@ -4,9 +4,10 @@
 // is loaded, and stored as one more block of each row: NT texels (s, vapor fraction, 0, 0), read
 // with bilinear weights. Nothing the hydro does depends on them.
 //
-// Entropy. The lowest isotherm's energy above the cold curve is T0 s(rho, T0) (aneos_table.py
-// says why), and along an isochore ds = de / T, with e = E_c + exp(lam) and lam tabulated:
-//   s(rho, T) = exp(lam(rho, T0)) / T0 + integral of exp(lam) (dlam/dy) / T dy,
+// Entropy. The lowest isotherm's energy above the cold curve is T0 s(rho, T0) plus the cold
+// texel's shift (aneos_table.py says why), and along an isochore ds = de / T, with
+// e = E_c + exp(lam) and lam tabulated:
+//   s(rho, T) = (exp(lam(rho, T0)) - shift) / T0 + integral of exp(lam) (dlam/dy) / T dy,
 // by the trapezoid rule between nodes. Its zero is ANEOS's. erg/g/K.
 //
 // Vapor fraction. The vapor dome is where the pressure does not depend on density at a given
@@ -18,18 +19,24 @@
 // least density the vapor is too thin for the table to resolve (a rock at 1000 K): rho_v is
 // taken as 0 and the fraction in the dome as 0. Above the critical temperature there is no
 // dome, and the fluid counts as vapor below the critical density (where the dome closed) and as
-// liquid above it. The edges are at the table's nodes, 0.025 dex apart.
+// liquid above it. The edges are at the table's nodes (0.025 dex apart, and 0.001 to 0.0025 where
+// the solids and liquids reach zero pressure: eos/aneos_grid.ts).
 import { ANEOS_META as M } from './aneos_meta';
+import { aneosXOfU } from './aneos_grid';
 
-const { x0: X0, y0: Y0, d: D, nr: NR, nt: NT, ps: PS } = M;
+const { y0: Y0, d: D, nr: NR, nt: NT, ps: PS } = M;
 /** The texel at which a row's diagnostic block starts (after psi's, lam's and the cold curve). */
 export const ANEOS_DIAG = 2 * NT + 1;
 /** Texels per row of a table as the files hold it, and with the diagnostic block. */
 export const ANEOS_FILE_WIDTH = 2 * NT + 1;
 export const ANEOS_WIDTH = 3 * NT + 1;
 
-/** A run of nodes this flat in ln p is the dome: the gas side changes by D ln 10 = 0.058 per node. */
+/**
+ * A run of nodes this flat in ln p per 0.025 dex of density is the dome: the gas side changes by
+ * 0.025 ln 10 = 0.058 there.
+ */
 const FLAT = 0.01;
+const FLAT_STEP = 0.025;
 /** The shortest run that is a dome and not the noise at the critical point, in nodes. */
 const MIN_RUN = 3;
 
@@ -43,7 +50,7 @@ export function aneosDiagnostics(d: Float32Array, width = ANEOS_FILE_WIDTH): { s
   // for a constant heat capacity: ln(T1 / T0) / (T1 - T0). (The tabulated slopes are limited, so not used.)
   const step = Math.log(10) * D;
   for (let i = 0; i < NR; i++) {
-    let acc = eth(i, 0) / T(0);
+    let acc = (eth(i, 0) - d[(i * width + 2 * NT) * 4 + 3]) / T(0);
     s[i * NT] = acc;
     for (let j = 1; j < NT; j++) {
       acc += ((eth(i, j) - eth(i, j - 1)) * step) / (T(j) - T(j - 1));
@@ -51,7 +58,9 @@ export function aneosDiagnostics(d: Float32Array, width = ANEOS_FILE_WIDTH): { s
     }
   }
   const p = (i: number, j: number) => PS * Math.sinh(d[(i * width + j) * 4]);
-  const rho = (i: number) => 10 ** (X0 + D * i);
+  const lx = new Float64Array(NR);
+  for (let i = 0; i < NR; i++) lx[i] = aneosXOfU(i).x;
+  const rho = (i: number) => 10 ** lx[i];
   const runs: ([number, number] | null)[] = [];
   for (let j = 0; j < NT; j++) {
     // The longest run of nodes on the plateau.
@@ -63,7 +72,7 @@ export function aneosDiagnostics(d: Float32Array, width = ANEOS_FILE_WIDTH): { s
       if (i < NR) {
         const a = p(i - 1, j);
         const b = p(i, j);
-        flat = (a <= 0 && b <= 0) || Math.abs(Math.log(b / a)) < FLAT;
+        flat = (a <= 0 && b <= 0) || Math.abs(Math.log(b / a)) < (FLAT * (lx[i] - lx[i - 1])) / FLAT_STEP;
       }
       if (flat && start < 0) start = i - 1;
       if (!flat && start >= 0) {

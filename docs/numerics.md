@@ -3906,9 +3906,16 @@ change, and not made.
 | `forsterite` | Forsterite-ANEOS-SLVTv1.0G1 ([Stewart et al. 2019][StewartForsterite]) | rock, as the older calculations have it |
 
 Each material's published input deck is run through pyaneos ([Stewart 2026][pyaneos]), the
-Python port of M-ANEOS, on one grid for all of them: 401 densities from $`10^{-8}`$ to
-$`100\ \mathrm{g\,cm^{-3}}`$ and 173 temperatures from 50 K to $`10^6`$ K, uniform in the
-logarithms at 0.025 dex. pyaneos reproduces each published table at its own nodes to
+Python port of M-ANEOS, on one grid for all of them: 1048 densities from $`10^{-8}`$ to
+$`100\ \mathrm{g\,cm^{-3}}`$ and 173 temperatures from 50 K to $`10^6`$ K. The temperatures are
+uniform in $`\log_{10}T`$ at 0.025 dex; the densities are 0.025 dex apart in $`\log_{10}\rho`$
+except where the solids and liquids reach zero pressure, 0.0025 dex from 0.89 to 2.9 g/cm³
+(water, rock) and 0.001 dex from 2.95 to 8.3 g/cm³ (rock, iron), with steps growing by 15% a
+row between (`grid_segments` in `tools/eos/aneos_table.py`). There the pressure climbs from
+nothing to a GPa within a percent of density, and at 0.025 dex the iron alloy's solid was off by
+23% (99th percentile, now $`4\times10^{-4}`$). The rows are uniform in a place $`u`$ with
+$`\log_{10}\rho = h(u)`$ made of pieces of $`x_0 + s_0(e^{rt} - 1)/r`$, inverted exactly in the
+shader (`an_grid`, generated in `eos/aneos_consts.wgsl`). pyaneos reproduces each published table at its own nodes to
 $`5\times10^{-9}`$, the precision the tables are printed to. The decks are run with pyaneos's
 `NOTENSION`: the solid stretched below its reference density is tabulated in equilibrium with
 its vapor, so the pressure is positive everywhere.
@@ -3930,10 +3937,18 @@ cross derivatives at every node, for bicubic Hermite interpolation:
 $`\psi`$ is linear in the pressure below $`P_s`$ (vapor, and a body's surface, where the
 pressure falls to nothing across one cell of the table) and logarithmic above. $`E_c`$, the
 cold curve, is the free energy of the lowest isotherm, so $`e - E_c`$ is $`T_0 s`$ there,
-positive, and rises with $`T`$; $`E_\text{off}`$ makes $`E_c`$ positive. The node slopes are
+and rises with $`T`$; $`E_\text{off}`$ makes $`E_c`$ positive. Where ANEOS's entropy at
+$`T_0`$ is not positive (it is negative in places), $`E_c`$ is set half a temperature step's
+energy below $`e(\rho, T_0)`$ instead, and the table keeps the difference $`F - E_c`$ for the
+entropy (below). Clipping $`e - E_c`$ at a floor there, as the first tables did, flattened
+whole isotherms: water's vapor dome was off by a factor of 24 in energy (99th percentile, now
+5%), pyrolite's by 67% (now 3%). Where ANEOS's energy falls with the temperature (water's heat
+capacity is negative above about 10 g/cm³ when cold) it is held to rise by at least
+$`10^3\ \mathrm{erg\,g^{-1}K^{-1}}`$, a temperature being otherwise not one function of the
+energy. The node slopes are
 ANEOS's own derivatives (differences of a part in $`10^4`$), limited as a monotone cubic's are
 ([Fritsch & Carlson 1980][FritschCarlson1980]): the interpolant then rises along $`T`$ wherever
-the nodes do, which the solve for the temperature needs. One table is 2.2 MB, fetched when a
+the nodes do, which the solve for the temperature needs. One table is 5.8 MB, fetched when a
 run asks for its material.
 
 On the GPU the table is the texture every tabulated equation of state reads (`EOS_TAB`,
@@ -3941,17 +3956,20 @@ On the GPU the table is the texture every tabulated equation of state reads (`EO
 are (`src/eos/table.ts`), with their bicubic Hermite basis. Their lookup and their solve for the
 temperature are not shared: those read one free energy, one column per temperature, and solve
 for a derivative of it. Here a row holds $`\psi`$'s columns, then $`\lambda`$'s, then the cold
-curve, a pair stacks its five mixtures along the rows and blends two before reading them, and
+curve, a pair stacks its five mixtures along the rows and reads a mixed cell from two of them
+at two densities (below), and
 the solve is for the value of $`\lambda`$ or $`\psi`$ itself, by bisection over the nodes and
 Newton's method on the cubic between them.
 
 Against ANEOS at 6000 random states per material, between the nodes, by its phase flag:
 
-| Phase | Pressure, median | 90th percentile | Energy, median | 90th percentile |
+| Phase | Pressure, median | 90th / 99th percentile | Energy, median | 90th / 99th percentile |
 |---|---|---|---|---|
-| Solid | $`10^{-8}`$ | $`10^{-5}`$ | $`3\times10^{-7}`$ | $`10^{-5}`$ |
-| Liquid and gas | $`10^{-6}`$ | $`2\times10^{-4}`$ | $`10^{-5}`$ | $`8\times10^{-4}`$ |
-| Vapor dome | rounding | 4 to 13% | $`10^{-5}`$ | up to the latent heat |
+| Solid | $`10^{-8}`$ | $`3\times10^{-7}`$ / $`2\times10^{-3}`$ | $`10^{-7}`$ | $`7\times10^{-5}`$ / $`8\times10^{-4}`$ |
+| Liquid and gas | $`5\times10^{-7}`$ | $`10^{-4}`$ / $`2\times10^{-3}`$ | $`3\times10^{-6}`$ | $`6\times10^{-4}`$ / $`4\times10^{-3}`$ |
+| Vapor dome | rounding | 4 to 13% / up to 2x | $`4\times10^{-6}`$ | 0.6% / 1 to 5% |
+
+(The worst of the four materials in each column; `errors` in each table's `.json`.)
 
 In the dome the saturation pressure rises by up to a factor of 20 from one temperature node to
 the next, and along the line where the last liquid boils away the energy rises by the latent
@@ -4001,12 +4019,38 @@ pressure at the cell's temperature:
 
 This closure is solved when the pair is first asked for, in the page (about a second), not in
 the shader: at every node, by bisection on $`\rho_a`$, for $`X = \tfrac14, \tfrac12,
-\tfrac34`$. The result is three more tables of the same form, between the two materials' own:
-the mixture's pressure, and its energy $`(1 - X)e_a + Xe_b`$. A cell reads the two tables on
-either side of its $`X`$, blended texel by texel, exactly as it reads one material. Between
-tables the blend is linear in $`\psi`$ and $`\lambda`$, which is an interpolation of the
-closure, not the closure: at the tables' own $`X`$ the pressure is each material's at its own
-density to 0.5% (90th percentile, both condensed).
+\tfrac34`$. The result is three more tables of the same form, between the two materials' own
+(five levels): the mixture's pressure, and its energy $`(1 - X)e_a + Xe_b`$.
+
+A cell between two levels is a mixture of those two, by mass $`1 - w`$ and $`w`$, and it is
+closed the same way, in the shader, each level read at its own density (`an_mix_state` in
+`eos/aneos.wgsl`, `mixState` in `eos/aneos.ts`). Reading both levels at the cell's density and
+blending the values, as the first version did, crushes the lighter one: next to the icy
+world's core a cell of 86% rock read 0.66 GPa where both materials were at 0.26 GPa, with
+energies up to five times their own, and the water boiled off its core. The two share the
+volume: with $`u`$ the logit of the first level's share, $`\rho_0 = m_0\rho(1 + e^{-u})`$ and
+$`\rho_1 = m_1\rho(1 + e^{u})`$, starting where they would share it at the reference pressure
+(each at the cell's density scaled by its reference density over the mixture's). $`p_1 - p_0`$
+rises with $`u`$, and at either end of $`u`$ one level is at the table's greatest density, so
+the root is bracketed from the start. Each step is Newton's on the pressures (slope
+$`K_1\phi_0 + K_0\phi_1`$, with $`K = \partial p/\partial\ln\rho`$ and the volume shares
+$`\phi_k = m_k\rho/\rho_k`$) where it stays inside the bracket, else false position on
+$`\operatorname{asinh}(p/10^6\ \mathrm{dyn\,cm^{-2}})`$ (the Illinois rule), else bisection;
+up to 20 steps, stopping once the pressures agree to $`10^{-4}`$ of their size or
+$`10^6`$ dyn/cm². Most cells stop within three. The logit matters: the balance is often where
+one level takes nearly all the volume (rock pressed onto its liquid edge in water vapor), and
+moving one level's own $`\ln\rho`$, as the first version of this did, reaches that only
+asymptotically. With 6 to 8 steps capped at 0.5 or 1 in it, 7 to 14% of mixed states ended
+unconverged, and the state jumped between neighboring temperatures, where the solve for the
+temperature searches it. The icy world's interface blew apart by $`t = 0.4`$, and a giant
+impact took four times its steps.
+The pressure is Reuss's mean, $`\sum\phi p/K \big/ \sum\phi/K`$, the energy the two's by mass,
+and the sound speed Wood's, $`1/(\rho c^2) = \sum\phi_k/(\rho_k c_k^2)`$. A cell's state is
+then one function of its density and temperature, which the solves by energy and by pressure
+both search along the temperature (false position over the table's cells), so each inverts the
+other: the GPU's round trip to $`2\times10^{-4}`$ (99th percentile). A mixture made at one
+pressure gives it back to $`10^{-4}`$ for water and rock and to 0.7% for rock and iron
+(`tests/unit/aneos_mix.test.ts`).
 
 ### Planets
 

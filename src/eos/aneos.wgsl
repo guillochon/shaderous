@@ -44,13 +44,18 @@ const AN_GRUN_MAX: f32 = 5.0;
 // Newton steps inside a cell of the table (ANEOS_NEWTON in eos/aneos.ts).
 const AN_NEWTON: i32 = 8;
 
-// Newton steps of the pressure balance of a mixed cell (ANEOS_MIX_STEPS), steps of false
+// Steps of the pressure balance of a mixed cell (ANEOS_MIX_STEPS), steps of false
 // position for its temperature (ANEOS_MIX_Y).
-const AN_MIX_STEPS: i32 = 3;
+const AN_MIX_STEPS: i32 = 20;
 const AN_MIX_Y: i32 = 6;
-// The most one balance step moves a level's ln rho, and the least dp/dln rho it divides by.
-const AN_MIX_STEP_MAX: f32 = 0.5;
+// The least dp/dln rho the balance divides by, its stopping rule (relative and dyn/cm^2), the
+// scale of the asinh its false position works on, dyn/cm^2, and the widest logit of a share
+// (MIX_K_MIN, ANEOS_MIX_TOL, MIX_P_ABS, MIX_PS, MIX_U_MAX in eos/aneos.ts).
 const AN_MIX_K_MIN: f32 = 1e3;
+const AN_MIX_TOL: f32 = 1e-4;
+const AN_MIX_P_ABS: f32 = 1e6;
+const AN_MIX_PS: f32 = 1e6;
+const AN_MIX_U_MAX: f32 = 40.0;
 // Where in the cold curve's texel of a level's first row its reference density is (eos/aneos.ts markReferenceDensities).
 const AN_REF_LANE: i32 = 2;
 
@@ -90,16 +95,18 @@ fn an_tex(col: i32, row: i32) -> vec4<f32> {
   return textureLoad(EOS_TAB, vec2<i32>(col, g_an_row + row), 0);
 }
 
-// Where a density (g/cm^3) lies along x: the row below, the place between rows, and rho over
-// the table's least density where it is below that (1 otherwise).
-struct AnX { i: i32, u: f32, thin: f32 }
+// Where a density (g/cm^3) lies along x: the row below, the place between rows, rho over the
+// table's least density where it is below that (1 otherwise), and what turns a slope per row
+// into one per ln rho (the rows are not evenly spaced: an_grid, src/eos/aneos_grid.ts).
+struct AnX { i: i32, u: f32, thin: f32, sx: f32 }
 fn an_x(rho: f32) -> AnX {
-  let x = (log(rho) / AN_LN10 - AN_X0) / AN_D;
+  let lx = log(rho) / AN_LN10;
   var thin = 1.0;
-  if (x < 0.0) { thin = exp(x * AN_D * AN_LN10); }
-  let xc = clamp(x, 0.0, f32(AN_NR) - 1.0001);
+  if (lx < AN_X0) { thin = exp((lx - AN_X0) * AN_LN10); }
+  let g = an_grid(clamp(lx, AN_X0, 3.0));
+  let xc = clamp(g.x, 0.0, f32(AN_NR) - 1.0001);
   let i = i32(floor(xc));
-  return AnX(i, xc - f32(i), thin);
+  return AnX(i, xc - f32(i), thin, 1.0 / (g.y * AN_LN10));
 }
 // A column of the table at a place along x: (value, slope along y per grid step).
 fn an_column(col: i32, a: AnX) -> vec2<f32> {
@@ -166,7 +173,7 @@ fn an_cold(a: AnX) -> vec2<f32> {
   let c1 = an_tex(2 * AN_NT, a.i + 1);
   let A = tab_hb(a.u);
   let A1 = tab_hb1(a.u);
-  return vec2<f32>(A.x * c0.x + A.y * c0.y + A.z * c1.x + A.w * c1.y, (A1.x * c0.x + A1.y * c0.y + A1.z * c1.x + A1.w * c1.y) / (AN_D * AN_LN10));
+  return vec2<f32>(A.x * c0.x + A.y * c0.y + A.z * c1.x + A.w * c1.y, (A1.x * c0.x + A1.y * c0.y + A1.z * c1.x + A1.w * c1.y) * a.sx);
 }
 
 // One block of the table at a place: (value, d/dln rho, d/dln T).
@@ -174,8 +181,7 @@ fn an_block(off: i32, a: AnX, j: i32, t: f32) -> vec3<f32> {
   let c = TabCell(an_tex(off + j, a.i), an_tex(off + j + 1, a.i), an_tex(off + j, a.i + 1), an_tex(off + j + 1, a.i + 1));
   let A = tab_hb(a.u);
   let B = tab_hb(t);
-  let s = 1.0 / (AN_D * AN_LN10);
-  return vec3<f32>(tab_comb(c, A, B), tab_comb(c, tab_hb1(a.u), B) * s, tab_comb(c, A, tab_hb1(t)) * s);
+  return vec3<f32>(tab_comb(c, A, B), tab_comb(c, tab_hb1(a.u), B) * a.sx, tab_comb(c, A, tab_hb1(t)) / (AN_D * AN_LN10));
 }
 
 // The state at a place of the table, cgs: s = (pressure, energy per gram, temperature, c^2), and
@@ -214,9 +220,9 @@ fn an_state(a: AnX, y: f32, rho: f32) -> vec4<f32> { return an_full(a, y, rho).s
 // ---- A cell between two levels of a pair (eos/aneos.ts, "A cell between two levels", says why
 // and how) ----
 // The two levels by mass (1 - w) and w share the cell's volume at one temperature and one
-// pressure: each is read at its own density, first the cell's scaled by its reference density
-// over the mixture's, then moved to one pressure by Newton's method on how the volume is shared
-// (Reuss's mean); the sound speed is Wood's and the energy the two's by mass.
+// pressure: each is read at its own density, set by how the volume is shared, which is moved
+// until the two pressures agree; the pressure is Reuss's mean, the sound speed Wood's and the
+// energy the two's by mass.
 
 // A level's state at ln rho `lnr` (g/cm^3) and temperature place y.
 fn an_level(row: i32, lnr: f32, y: f32) -> AnFull {
@@ -224,43 +230,82 @@ fn an_level(row: i32, lnr: f32, y: f32) -> AnFull {
   let r = exp(lnr);
   return an_full(an_x(r), y, r);
 }
-// The two levels' ln rho at the cell's density rho (g/cm^3), scaled by their reference densities.
-fn an_mix_start(rho: f32) -> vec2<f32> {
+// ln(1 + e^x), without overflow.
+fn an_softplus(x: f32) -> f32 {
+  if (x > 0.0) { return x + log(1.0 + exp(-x)); }
+  return log(1.0 + exp(x));
+}
+// The two levels' ln rho at the cell's density rho (g/cm^3) when the first holds the share
+// 1 / (1 + e^-u) of the volume.
+fn an_mix_lnr(rho: f32, u: f32) -> vec2<f32> {
+  return vec2<f32>(log((1.0 - g_an_w) * rho) + an_softplus(-u), log(g_an_w * rho) + an_softplus(u));
+}
+// The logit u at which a level of mass share m holds the table's top density (its bound).
+fn an_mix_span(rho: f32, m: f32) -> f32 {
+  let q = AN_X_TOP * AN_LN10 - log(m * rho);
+  if (q > 1e-4) { return log(exp(q) - 1.0); }
+  return -AN_MIX_U_MAX;
+}
+// The state of a mixed cell (s) at temperature place y, and its levels' ln rho, as mixState in
+// eos/aneos.ts, which says why: u, the logit of the first level's share of the volume, is moved
+// inside its bracket by Newton's step on the pressures, else false position on their asinh (the
+// Illinois rule), else bisection, until the two pressures agree.
+struct AnMix { s: vec4<f32>, lnr: vec2<f32> }
+fn an_mix_state(rho: f32, y: f32) -> AnMix {
   g_an_row = g_an_lo;
   let r0 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
   g_an_row = g_an_hi;
   let r1 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
   let rm = 1.0 / ((1.0 - g_an_w) / r0 + g_an_w / r1);
-  return vec2<f32>(log(rho * r0 / rm), log(rho * r1 / rm));
-}
-// The volume exactly: sum m_k / rho_k = 1 / rho.
-fn an_mix_volume(rho: f32, lnr: vec2<f32>) -> vec2<f32> {
-  let c = log(rho * ((1.0 - g_an_w) * exp(-lnr.x) + g_an_w * exp(-lnr.y)));
-  return lnr + vec2<f32>(c, c);
-}
-// The state of a mixed cell (s) at temperature place y, and its levels' ln rho.
-struct AnMix { s: vec4<f32>, lnr: vec2<f32> }
-fn an_mix_state(rho: f32, y: f32) -> AnMix {
-  var lnr = an_mix_volume(rho, an_mix_start(rho));
+  var ul = max(-an_mix_span(rho, 1.0 - g_an_w), -AN_MIX_U_MAX);
+  var uh = max(min(an_mix_span(rho, g_an_w), AN_MIX_U_MAX), ul);
+  // Start where the two share the volume as they would at P_REF.
+  let share = clamp((1.0 - g_an_w) * rm / r0, 1e-12, 1.0 - 1e-7);
+  var u = clamp(log(share / (1.0 - share)), ul, uh);
+  var lnr = an_mix_lnr(rho, u);
   var f0 = an_level(g_an_lo, lnr.x, y);
   var f1 = an_level(g_an_hi, lnr.y, y);
-  var phi0 = 0.0;
-  var phi1 = 0.0;
-  var k0 = 1.0;
-  var k1 = 1.0;
-  var p = 0.0;
-  for (var it = 0; it <= AN_MIX_STEPS; it++) {
-    phi0 = (1.0 - g_an_w) * rho * exp(-lnr.x);
-    phi1 = g_an_w * rho * exp(-lnr.y);
-    k0 = max(f0.pR, AN_MIX_K_MIN);
-    k1 = max(f1.pR, AN_MIX_K_MIN);
-    p = (phi0 * f0.s.x / k0 + phi1 * f1.s.x / k1) / (phi0 / k0 + phi1 / k1);
-    if (it == AN_MIX_STEPS) { break; }
-    lnr += vec2<f32>(clamp((p - f0.s.x) / k0, -AN_MIX_STEP_MAX, AN_MIX_STEP_MAX), clamp((p - f1.s.x) / k1, -AN_MIX_STEP_MAX, AN_MIX_STEP_MAX));
-    lnr = an_mix_volume(rho, lnr);
+  var gl = 0.0;
+  var gh = 0.0;
+  var have_l = false;
+  var have_h = false;
+  var side = 0;
+  for (var it = 0; it < AN_MIX_STEPS; it++) {
+    if (abs(f0.s.x - f1.s.x) < AN_MIX_TOL * (abs(f0.s.x) + abs(f1.s.x)) + AN_MIX_P_ABS) { break; }
+    let phi0 = (1.0 - g_an_w) * rho * exp(-lnr.x);
+    let phi1 = g_an_w * rho * exp(-lnr.y);
+    let k0 = max(f0.pR, AN_MIX_K_MIN);
+    let k1 = max(f1.pR, AN_MIX_K_MIN);
+    let g = asinh(f1.s.x / AN_MIX_PS) - asinh(f0.s.x / AN_MIX_PS);
+    if (g < 0.0) {
+      if (side == -1) { gh *= 0.5; }
+      ul = u;
+      gl = g;
+      have_l = true;
+      side = -1;
+    } else {
+      if (side == 1) { gl *= 0.5; }
+      uh = u;
+      gh = g;
+      have_h = true;
+      side = 1;
+    }
+    // d ln rho_0 / du = -phi_1, d ln rho_1 / du = phi_0.
+    var next = u - (f1.s.x - f0.s.x) / (k1 * phi0 + k0 * phi1);
+    if (!(next > ul && next < uh)) {
+      next = 0.5 * (ul + uh);
+      if (have_l && have_h && gh > gl) { next = ul - gl * (uh - ul) / (gh - gl); }
+    }
+    u = next;
+    lnr = an_mix_lnr(rho, u);
     f0 = an_level(g_an_lo, lnr.x, y);
     f1 = an_level(g_an_hi, lnr.y, y);
   }
+  let phi0 = (1.0 - g_an_w) * rho * exp(-lnr.x);
+  let phi1 = g_an_w * rho * exp(-lnr.y);
+  let k0 = max(f0.pR, AN_MIX_K_MIN);
+  let k1 = max(f1.pR, AN_MIX_K_MIN);
+  let p = (phi0 * f0.s.x / k0 + phi1 * f1.s.x / k1) / (phi0 / k0 + phi1 / k1);
   let wood = phi0 / (exp(lnr.x) * f0.s.w) + phi1 / (exp(lnr.y) * f1.s.w);
   let e = (1.0 - g_an_w) * f0.s.y + g_an_w * f1.s.y;
   let c2 = clamp(1.0 / (rho * wood), AN_C2_MIN, AN_C2_MAX);
