@@ -258,7 +258,7 @@ function turned(v: number[], k: number[], angle: number): number[] {
  * computed part is half the box along its mirrored axes, so that with the images the view is
  * the cube of the box (without them the part would be drawn stretched to a cube).
  * The view's box is then the whole configuration, and a fraction f of the computed box is at
- * 0.5 + f / 2 of it (mirrorDisplay); the shaders fold the view's positions back, |2 d - 1|.
+ * 0.5 + f / 2 of it; the shaders fold the view's positions back, |2 d - 1|.
  */
 export function mirrorShown(cfg: { ndim: 1 | 2 | 3; symmetry?: readonly boolean[]; n?: number; problem?: { mhd?: unknown } }, v: { mirrorImages: boolean }): [boolean, boolean, boolean] {
   const s = cfg.symmetry ?? [];
@@ -307,8 +307,7 @@ export function mapWindow(cfg: SimConfig, v: Pick<ViewState, 'zoom' | 'cx' | 'cy
   return hi - lo > 0.9 || !(hi > lo) ? null : [lo, hi];
 }
 
-/** A fraction of the computed box as a fraction of the view's box (mirrorShown), and back. */
-export const mirrorDisplay = (f: number, shown: boolean): number => (shown ? 0.5 + 0.5 * f : f);
+/** A fraction of the view's box (mirrorShown) as a fraction of the computed box. */
 export const mirrorComputed = (d: number, shown: boolean): number => (shown ? Math.abs(2 * d - 1) : d);
 
 /**

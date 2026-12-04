@@ -57,12 +57,6 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   return SrPrim(rho, u, p, sr_cs(rho, p), e);
 }
 
-// Lorentz factor of a cell, from its stored state (the closed form).
-fn sr_lorentz(u1: vec4<f32>, u2: vec4<f32>) -> f32 {
-  let w = sr_prim(u1, u2);
-  return sqrt(1.0 + dot3(w.u, w.u));
-}
-
 // Flux of (D, S, tau) along unit axis n, at the state (rho, u, p): D v_n, S v_n + p n, S_n - D v_n.
 struct SrFlux { D: f32, S: vec3<f32>, tau: f32 }
 fn sr_flux(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> SrFlux {

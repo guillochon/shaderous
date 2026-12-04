@@ -5,8 +5,6 @@ import { compileSetup } from '../../src/setup/compile';
 import { changeBetween, runningSpec, sameSetup, settingsOf, setSetting } from '../../src/setup/running';
 import { cloneSetup, setPath } from '../../src/setup/spec';
 import { configFor, unitConstants, type SimConfig } from '../../src/sim';
-import { physicalEosParams } from '../../src/eos/eos';
-import { problemUnits } from '../../src/problems/types';
 
 /** A preset's configuration on its own grid (or a small one). */
 function config(id: string): SimConfig {

@@ -16,7 +16,6 @@ import { maxAmrLevels, gridBytes, leafIndexBytes } from '../create';
 import { EOS_LABELS } from '../eos/eos';
 import { PRESET_IDS, presetSpec } from '../presets';
 import { configFor, onBlocks, Sim } from '../sim';
-import { checkSetup } from './check';
 import { compiledFrom } from './compile';
 import { FLOWS } from './parts/flow';
 import { cloneSetup, type Part, type SetupSpec } from './spec';

@@ -12,8 +12,6 @@ import { meanMolecularWeight, type Composition } from '../units/composition';
 
 export type OpacityKind = 'constant' | 'electron' | 'kramers' | 'dust';
 
-export const OPACITY_KINDS: readonly OpacityKind[] = ['constant', 'electron', 'kramers', 'dust'];
-
 export const OPACITY_LABELS: Record<OpacityKind, string> = {
   constant: 'Constant',
   electron: 'Electron scattering',

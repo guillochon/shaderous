@@ -277,9 +277,6 @@ fn sph_level(c: i32) -> SphGrid {
 fn sph_sin_face_g(j: i32, q: SphGrid) -> f32 {
   return sin(q.t0 + f32(min(j, q.nt - j)) * q.dt);
 }
-fn sph_sin_face(j: i32) -> f32 {
-  return sph_sin_face_g(j, sph_grid());
-}
 fn sph_cell_g(i: i32, j: i32, q: SphGrid) -> SphCell {
   var g: SphCell;
   let fi = f32(i) + 0.5;

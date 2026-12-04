@@ -439,7 +439,6 @@ function draw(view: View, scene: Scene, paths: number[][][], extent: number, leg
     ctx.drawImage(layer, 0, 0, size, size);
   }
 
-  const window_: number[][] = [[-extent, -extent], [extent, -extent], [extent, extent], [-extent, extent]];
   const polygon = (poly: number[][]) => {
     if (poly.length < 3) return;
     ctx.beginPath();

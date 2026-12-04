@@ -14,7 +14,7 @@
 // Against the exact gas, in the benchmark's single precision: T to 3e-5 and p to 1e-4 at worst,
 // c_s^2 to 5e-4 at the 99th percentile.
 import { HELM_META as M } from './helmholtz_meta';
-import { bindTable, EOS_TABLE_BINDING, loadTableData, tableBilinear, tableLookup, tableTexture, type EosTable } from './table';
+import { bindTable, loadTableData, tableBilinear, tableLookup, type EosTable } from './table';
 
 /** What the hydro needs at a state, per unit mass, cgs (see helm_thermo in eos/helmholtz.wgsl). */
 export interface HelmThermo {
@@ -48,11 +48,6 @@ const loaded = (): EosTable => {
   return table;
 };
 
-/** The table, once loaded (loadHelmholtz). */
-export function helmholtzTable(): Float32Array {
-  return loaded().data;
-}
-
 /** Load the table (once): from the page's assets in a browser, from disk under Node. */
 export function loadHelmholtz(): Promise<Float32Array> {
   if (table) return Promise.resolve(table.data);
@@ -63,11 +58,6 @@ export function loadHelmholtz(): Promise<Float32Array> {
     return data;
   })();
   return loading;
-}
-
-/** The table as a texture for binding 22 (eos/table.wgsl, EOS_TAB). */
-export function helmholtzTexture(device: GPUDevice): GPUTexture {
-  return tableTexture(device, loaded(), 'Helmholtz table');
 }
 
 /** h and its derivatives per ln n and ln T at log10(rho Ye) = lrye, log10 T = lt. */
@@ -317,6 +307,3 @@ export async function prepareHelmholtz(device: GPUDevice): Promise<void> {
   await loadHelmholtz();
   bindTable(device, 'helmholtz', loaded());
 }
-
-/** The binding of the table in eos/table.wgsl (EOS_TAB). */
-export const HELM_BINDING = EOS_TABLE_BINDING;

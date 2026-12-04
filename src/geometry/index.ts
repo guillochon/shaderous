@@ -15,8 +15,6 @@ export { buildSdf, sampleSdf, type DistanceField, type MeshReport, type SdfOptio
 
 /** File types read as triangles. */
 export const MESH_EXTENSIONS = ['stl', 'obj', 'ply', 'gltf', 'glb'] as const;
-/** File types read as 2D outlines. */
-export const OUTLINE_EXTENSIONS = ['dat', 'svg'] as const;
 
 export const extensionOf = (name: string): string => (name.match(/\.([a-z0-9]+)(?:[?#].*)?$/i)?.[1] ?? '').toLowerCase();
 

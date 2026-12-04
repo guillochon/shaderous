@@ -37,9 +37,6 @@ export interface WaveSystem {
   damping?: (a: number) => number;
 }
 
-/** The dimensionless wave numbers Omega = k V / H0 of Berlok's solutions. */
-export const omegaOf = (k: number, v: number): number => k * v;
-
 export interface WaveState {
   a: number;
   delta: Complex;

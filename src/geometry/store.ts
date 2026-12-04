@@ -38,7 +38,6 @@ export function putMeshFile(name: string, bytes: Uint8Array) {
   for (const k of [...fields.keys()]) if (k.startsWith(`${name}|`)) fields.delete(k);
 }
 export const hasMeshFile = (name: string): boolean => files.has(name) || name.startsWith('builtin:');
-export const meshFileBytes = (name: string): Uint8Array | undefined => files.get(name);
 
 /** The file names a setup's shapes refer to. */
 export function meshFilesOf(spec: { parts?: readonly unknown[] }): string[] {

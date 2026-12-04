@@ -150,12 +150,6 @@ function clip(sq: Pt[], poly: Pt[]): Pt[] {
   return out;
 }
 
-/** The share of the segment p..q inside the convex polygon (Cyrus-Beck). */
-function covered(p: Pt, q: Pt, poly: Pt[]): number {
-  const c = coveredPart(p, q, poly);
-  return c ? c[1] - c[0] : 0;
-}
-
 /** The part [t0, t1] of the segment p..q (t from 0 at p to 1 at q) inside the convex polygon, or null. */
 function coveredPart(p: Pt, q: Pt, poly: Pt[]): [number, number] | null {
   let t0 = 0, t1 = 1;

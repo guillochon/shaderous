@@ -1754,4 +1754,3 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   return { ...api, shoot: (opts?: ScreenshotOptions) => serial(() => shoot(opts)) };
 }
 
-export type ShaderousApi = ReturnType<typeof installApi>;

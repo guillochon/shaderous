@@ -3,7 +3,7 @@
 // shock (precursor, embedded shock and Zel'dovich spike) in the diffusion limit. Registered in
 // tests.ts: mhd-linear-waves after the Alfven wave, the radiation ones after RAD_TESTS.
 import { all, OUTFLOW, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
-import type { Sim, SimConfig } from '../sim';
+import type { Sim } from '../sim';
 import { cellField } from '../mhd/mhd';
 import { mhdEigenvector, profileAt, radLinearEvolve, radShockProfile, type MhdBackground, type MhdWaveKind, type RadLinearBackground } from '../reference/linear';
 import { withSim, type TestDef } from './tests';

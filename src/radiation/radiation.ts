@@ -8,7 +8,6 @@
 // between cells and exchanges energy and momentum with the gas, implicitly and cell by cell
 // (radiation/sweep.wgsl). The gas's side of the exchange collects in a texture of its own and
 // is folded into the state once the sweeps are done (radiation/commit.wgsl).
-import type { OpacityKind, OpacityParams } from '../opacity/opacity';
 import type { EosKind } from '../eos/eos';
 import type { SimConfig } from '../sim';
 
@@ -37,24 +36,6 @@ export const MAX_RAD_SWEEPS = 16;
  * section 3): they are equal at tau_c = 3 r c / (2.5 chat), so tau_0 = 2.5 / 3.
  */
 export const TAU_0 = 2.5 / 3;
-
-/** The radiation settings of a run (SimConfig). */
-export interface RadiationSettings {
-  radiation: RadiationKind;
-  opacity: OpacityKind;
-  opacityParams: OpacityParams;
-  /** The reduced speed of light chat, in code units (at most c). */
-  radChat: number;
-  /** The speed of light, in code units: from the problem's units, else 1 unless given. */
-  radC: number;
-  /** The radiation constant a, in code units: the equation of state's own, which it then leaves out. */
-  radA: number;
-  /** The reduced speed of light chosen per cell (true: section 3.4) or the same everywhere. */
-  radLocalC: boolean;
-  radSolver: RadSolver;
-  /** Sweeps per hydro step (1 to MAX_RAD_SWEEPS); the hydro step is at most this many sweeps' worth. */
-  radSweeps: number;
-}
 
 /** Levermore's Eddington factor chi(f) for the reduced flux f = |F| / (c E) (clamped to [0, 1]). */
 export function eddington(f: number): number {

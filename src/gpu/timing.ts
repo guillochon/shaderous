@@ -244,7 +244,7 @@ class BatchClock {
   private staging: GPUBuffer[] = [];
   private free: number[] = [];
   constructor(
-    private device: GPUDevice,
+    device: GPUDevice,
     private what = 'step batches are timed from the page',
   ) {
     this.set = device.createQuerySet({ label: 'batch clock', type: 'timestamp', count: 2 * CLOCK_SLOTS });

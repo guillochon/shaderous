@@ -20,7 +20,7 @@ import { formatSetup, readSetup } from '../../setup/codec';
 import { factsOf, factsWithout, flatten, OPTIONS, optionAt, PART_OPTIONS, partFields, unavailable, ZONE_FIELDS, type Control, type Issue, type Option, type Page, type Value } from '../../setup/options';
 import { partIds } from '../../setup/parts/bodies';
 import { changeBetween, sameSetup } from '../../setup/running';
-import { cloneSetup, emptySetup, featuredOf, featuredPaths, getPath, setPath, type Featured, type Part, type PartKind, type SetupSpec, type Vec3, type ZoneSpec } from '../../setup/spec';
+import { cloneSetup, emptySetup, featuredOf, featuredPaths, getPath, setPath, type Featured, type Part, type PartKind, type SetupSpec, type ZoneSpec } from '../../setup/spec';
 import { binaryZones } from '../../setup/zones';
 import type { UnitSystem } from '../../units/units';
 import { h, installFactorSteps, renderOptions, type Form, type FormChoice, type FormContext } from './forms';
