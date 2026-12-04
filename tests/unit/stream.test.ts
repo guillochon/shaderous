@@ -5,7 +5,7 @@ import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW } from '../../src/stre
 import type { Snapshot } from '../../src/io/snapshot';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
 import { framePlan, uniformMesh } from '../../src/stream/gpu_pack';
-import { blocksOfUniform } from '../../src/io/view';
+import { bakeVariables, blocksOfUniform, fieldVariables } from '../../src/io/view';
 
 const CELLS = 16 * 16 * 16;
 const info = { time: 0, steps: 0, level: 0, fileLevel: 0, caps: [{ leaves: 3, nodes: 3 }] };
@@ -206,6 +206,23 @@ describe('live stream from a snapshot', () => {
     const { json } = new FrameDecoder().decode(packFrame(s, { vars: [], level: 9, bits: 12 }, new FrameEncoder()));
     expect(json.levels.length).toBe(4);
     expect(json.cells).toBe(256);
+  });
+});
+
+describe('a viewer asks for what its field reads', () => {
+  it('asks for a subset of what baking could read, the density always', () => {
+    for (let f = 0; f < 40; f++)
+      for (const sp of [null, 'he4']) {
+        const need = fieldVariables(f, sp);
+        expect(need[0]).toBe('rho');
+        expect(need.every((v) => bakeVariables(f, sp).includes(v))).toBe(true);
+        expect(fieldVariables(f, sp, true)).toEqual(bakeVariables(f, sp));
+      }
+    expect(fieldVariables(0, null)).toEqual(['rho']);
+    expect(fieldVariables(3, null)).toEqual(['rho', 'press']);
+    expect(fieldVariables(6, null)).toEqual(['rho', 'vel2']);
+    expect(fieldVariables(19, 'he4')).toEqual(['rho', 'he4']);
+    expect(fieldVariables(26, null)).toEqual(['rho', 'press', 'Bcc1', 'Bcc2', 'Bcc3']);
   });
 });
 

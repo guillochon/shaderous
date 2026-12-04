@@ -5,7 +5,7 @@
 // what is held sent as SAME, and only blocks that changed are baked again. The field menu asks
 // the job for the variables the new field needs; the relay sums up what every viewer asks.
 import type { Snapshot } from '../io/snapshot';
-import { bakeVariables, viewBakedBlockBytes, type ViewBatch } from '../io/view';
+import { bakeVariables, fieldVariables, viewBakedBlockBytes, type ViewBatch } from '../io/view';
 import { AmrSim } from '../amr/amr_sim';
 import { clockState, type SimConfig, type Simulation } from '../sim';
 import type { ViewState } from '../render/renderer';
@@ -122,7 +122,13 @@ export class Follower {
   private moving = '';
   private lastJson: FrameJson | null = null;
   /** frames shown, and the last one's number, time and what it took */
-  status = { frames: 0, builds: 0, remeshes: 0, seq: 0, time: 0, steps: 0, level: 0, fileLevel: 0, blocks: 0, changed: 0, bytes: 0, error: '' };
+  status = {
+    frames: 0, builds: 0, remeshes: 0, seq: 0, time: 0, steps: 0, level: 0, fileLevel: 0, blocks: 0, changed: 0, bytes: 0, error: '',
+    /** variables the field shown reads that the last frame did not have (it was held, not shown) */
+    waiting: [] as string[],
+    /** the run's end, once its job says so (relay.mjs `end`): where it stopped, and why */
+    ended: null as { time: number; steps: number; stopped: string } | null,
+  };
   private firstShown: Promise<void>;
   private resolveFirst!: () => void;
   private rejectFirst!: (e: Error) => void;
@@ -171,7 +177,13 @@ export class Follower {
       this.latest = JSON.parse((e as MessageEvent).data);
       void this.pump();
     });
+    // The run ended (its last frame came before this): a next job of a chain sends a header again.
+    this.events.addEventListener('end', (e) => {
+      const { time, steps, stopped } = JSON.parse((e as MessageEvent).data);
+      this.status.ended = { time, steps, stopped };
+    });
     this.events.addEventListener('header', (e) => {
+      this.status.ended = null;
       const { headerSeq } = JSON.parse((e as MessageEvent).data);
       if (headerSeq !== this.header?.headerSeq) void this.loadHeader().catch((err) => this.fail(err));
     });
@@ -235,11 +247,19 @@ export class Follower {
     return level > this.level ? { lo, hi, level } : null;
   }
 
+  /**
+   * The variables field `field` needs (io/view.ts fieldVariables): the run's settings say
+   * whether it is relativistic once its mesh is built; before, all a field could need.
+   */
+  private needs(field: number, species: string | null) {
+    return this.built ? fieldVariables(field, species, this.hooks.cfg().relativity === 'special') : bakeVariables(field, species);
+  }
+
   private want() {
     const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
     const region = this.region();
     return {
-      vars: bakeVariables(field, this.species()),
+      vars: this.needs(field, this.species()),
       level: this.level,
       bits: this.opts.bits ?? 12,
       everyMs: this.opts.everyMs ?? 5000,
@@ -273,7 +293,7 @@ export class Follower {
     }
     await this.ask();
     // The variables the field needs are held: bake it now from what is held.
-    if (bakeVariables(field, species).every((v) => this.dec.vars.includes(v))) {
+    if (this.needs(field, species).every((v) => this.dec.vars.includes(v))) {
       this.busy = true;
       try {
         await this.bake(this.dec.all(), field, species);
@@ -295,7 +315,7 @@ export class Follower {
       if (ev.headerSeq !== this.header?.headerSeq) await this.loadHeader();
       const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
       const species = this.species();
-      const vars = bakeVariables(field, species);
+      const vars = this.needs(field, species);
       // What is held carries over, block by block, when the header is the same and every
       // variable asked for is held (the relay sends SAME only for blocks the frame `since` had).
       const since = this.dec.seq && ev.headerSeq === this.builtHeader && vars.every((v) => this.dec.vars.includes(v)) ? this.dec.seq : 0;
@@ -304,10 +324,17 @@ export class Follower {
       if (!res.ok) throw new Error(`the relay's frame: ${res.status} ${await res.text()}`);
       const bytes = new Uint8Array(await res.arrayBuffer());
       const { json, changed } = this.dec.decode(bytes);
-      await this.show(json, changed, field, species);
-      Object.assign(this.status, { frames: this.status.frames + 1, seq: json.seq, time: json.time, steps: json.steps, level: json.level, fileLevel: json.fileLevel, blocks: json.levels.length, changed: changed.levels.length, bytes: bytes.length, error: '' });
-      this.choose(json);
-      this.resolveFirst();
+      // A frame made before the job heard this viewer's new field lacks a variable the field
+      // reads: it is held, not shown (baked, the variable would read as 0), until one that has it.
+      const missing = vars.filter((v) => !json.vars.includes(v));
+      this.status.waiting = missing;
+      if (missing.length) this.status.seq = json.seq;
+      else {
+        await this.show(json, changed, field, species);
+        Object.assign(this.status, { frames: this.status.frames + 1, seq: json.seq, time: json.time, steps: json.steps, level: json.level, fileLevel: json.fileLevel, blocks: json.levels.length, changed: changed.levels.length, bytes: bytes.length, error: '' });
+        this.choose(json);
+        this.resolveFirst();
+      }
     } catch (e) {
       this.fail(e);
     } finally {

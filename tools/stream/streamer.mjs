@@ -59,6 +59,26 @@ export class Streamer {
     return body.length;
   }
 
+  /**
+   * The run ended (or stopped): a last frame of where it stands, at once, if anyone is
+   * watching, then the relay told it ended, and why. The next run starts with a header again.
+   * Never throws.
+   */
+  async finish({ time, steps, stopped }) {
+    while (this.ticking) await new Promise((ok) => setTimeout(ok, 50));
+    const frames = this.frames;
+    this.due = 0;
+    await this.tick();
+    try {
+      await this.fetch('end', { method: 'POST', body: JSON.stringify({ time, steps, stopped }), headers: { 'content-type': 'application/json' } });
+      this.log(`  stream: run ended (${stopped}), ${this.frames > frames ? 'its last frame sent' : 'no last frame (no one watching, or the relay out of reach)'}`);
+    } catch (e) {
+      this.log(`  stream: the relay was not told the run ended: ${e.message.split('\n')[0]}`);
+    }
+    this.headerSent = false;
+    this.due = 0;
+  }
+
   /** Send a frame if one is due and anyone is watching; never throws. */
   async tick() {
     if (Date.now() < this.due || this.ticking) return;

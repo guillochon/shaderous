@@ -474,6 +474,50 @@ export function bakeVariables(field: number, species: string | null): string[] {
 }
 
 /**
+ * Of bakeVariables, those field `field` reads (amr/field.wgsl `bake`, render/field_value.wgsl;
+ * a variable left out bakes as 0): what a live stream's viewer asks for (stream/follow.ts), the
+ * density always. Special relativity's fields all go through its primitives (sr_prim), as does
+ * a field not listed: every variable.
+ */
+export function fieldVariables(field: number, species: string | null, relativistic = false): string[] {
+  const all = bakeVariables(field, species);
+  if (relativistic) return all;
+  const vel = ['vel1', 'vel2', 'vel3'];
+  const pick = (more: string[]) => ['rho', ...more];
+  switch (field) {
+    case 0: // density
+    case 14: // refinement level
+      return pick([]);
+    case 1: // temperature
+    case 3: // pressure
+    case 9: // entropy function
+    case 10: // heating - cooling
+    case 17: // Jeans length
+    case 38: // specific entropy
+    case 39: // vapor fraction
+      return pick(['press']);
+    case 2:
+      return pick(['r0']);
+    case 4: // speed
+    case 16: // kinetic energy
+      return pick(vel);
+    case 5:
+    case 6:
+    case 7:
+      return pick([vel[field - 5]]);
+    case 8: // Mach number
+    case 18: // timestep limit
+      return pick(['press', ...vel]);
+    case 19:
+      return pick(species ? [species] : []);
+    default:
+      // The magnetic fields: B, and the gas pressure and density for beta and the MRI quality.
+      if (field >= 22 && field < 30) return pick(['press', 'Bcc1', 'Bcc2', 'Bcc3']);
+      return all;
+  }
+}
+
+/**
  * GPU bytes per atlas block of a view that holds one field (AmrSim with viewBaked): the field and
  * the density at each cell, no ghost cells (rg32float), and the display's atlas the ray-marcher
  * reads in 3D (render/renderer.ts, rgba16float, with ghost cells).

@@ -125,8 +125,23 @@ Run locally as above: 2 builds (the first, and the first region frame, past the 
 then every mesh change in place (5 in 12 frames, the run's own re-meshing and a zoom), drawn
 right. The status line now reads the run's levels, not the base level.
 
-Next: send only the variables a field needs (density alone needs one, not `bakeVariables`' five); a last frame when the run
-ends; then a pod.
+**As built, the variables a field reads, and the run's end.** A viewer asks for the variables
+its field reads (`fieldVariables`, `src/io/view.ts`): the density alone for density or the
+refinement level, with the pressure for temperature, pressure or entropy, one velocity for a
+component, B with the pressure for the magnetic fields, and so on; every variable for special
+relativity (its fields go through its primitives) and before the run's settings are known. The
+job sends the union of what its viewers ask for. A frame made before the job heard of a viewer's
+new field lacks what the field reads: the viewer holds it, not shown (`status.waiting`), until
+one that has it. When a run ends the runner sends a last frame of where it stopped at once, then
+`POST end` with the time, step and why (`Streamer.finish`); the relay announces `end` (and to a
+viewer that comes later) and clears it with the next header (a chained job); the viewer has it
+in `status.ended`. Run locally (2D Kelvin-Helmholtz, 512^2, to t = 40, a page following and
+switching density, pressure, velocity x): the job asked for rho, then rho and press, then rho
+and vel1, never the five; frames of 1024 blocks 547 kB with one variable, 1083 kB with two (five
+would be some 2.7 MB); one frame held at a switch; the last frame at t = 40 exactly, step 115895,
+and the viewer's status `ended` there.
+
+Next: a pod.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second
 viewer in Node asking for the opposite corner): the job sent the union, 144 blocks with the

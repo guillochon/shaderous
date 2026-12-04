@@ -397,6 +397,8 @@ async function runOne(session, q, dir) {
     stopped = halt() ?? r.stopped;
     await output(true);
   }
+  // The live stream's last frame: where the run stopped, and the relay told it ended.
+  if (streamer) await streamer.finish({ time: r.t, steps: r.steps, stopped });
   manifest.finished = new Date().toISOString();
   manifest.stopped = stopped;
   manifest.seconds = (Date.now() - t0) / 1000;

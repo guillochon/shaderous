@@ -15,9 +15,10 @@
 // Routes, all under /runs/<run>:
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
 //   POST frame           (job) a frame (stream/wire.js), deflated
+//   POST end             (job) the run ended, its last frame sent: JSON { time, steps, stopped }
 //   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions }
 //   GET  header          (viewer) the header
-//   GET  events          (viewer) server-sent events: "header" and "frame" (seq, time, mesh, ...)
+//   GET  events          (viewer) server-sent events: "header", "frame" (seq, time, mesh, ...) and "end"
 //   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions? }; renewed while it watches
 //   GET  frame?vars=..&since=N&viewer=<id>  (viewer) the newest frame of its own mesh (its own
 //                        regions), gzipped; SAME where nothing changed since frame N, the last served it
@@ -51,7 +52,7 @@ const runs = new Map();
 function runOf(name) {
   let r = runs.get(name);
   if (!r) {
-    r = { header: null, headerSeq: 0, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0 };
+    r = { header: null, headerSeq: 0, ended: null, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0 };
     runs.set(name, r);
   }
   return r;
@@ -215,10 +216,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { ...CORS, ...(typeof body === 'object' && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers }).end(json);
   };
   if (req.method === 'OPTIONS') return reply(204, '');
-  const m = /^\/runs\/([\w.-]{1,64})\/(header|frame|interest|events|viewers\/([\w-]{1,64}))$/.exec(url.pathname);
+  const m = /^\/runs\/([\w.-]{1,64})\/(header|frame|interest|end|events|viewers\/([\w-]{1,64}))$/.exec(url.pathname);
   if (!m) return reply(404, { error: 'no such route' });
   const [, name, what, viewerId] = m;
-  const job = (req.method === 'PUT' && what === 'header') || (req.method === 'POST' && what === 'frame') || what === 'interest';
+  const job = (req.method === 'PUT' && what === 'header') || (req.method === 'POST' && (what === 'frame' || what === 'end')) || what === 'interest';
   const token = bearer(req, url);
   if (job ? token !== JOB_TOKEN : VIEW_TOKEN && token !== VIEW_TOKEN) return reply(401, { error: 'wrong or missing token' });
   const r = runOf(name);
@@ -226,6 +227,7 @@ const server = createServer(async (req, res) => {
     if (job && what === 'header') {
       r.header = JSON.parse((await readBody(req)).toString('utf8'));
       r.headerSeq++;
+      r.ended = null;
       r.json = null;
       r.store.clear();
       r.mesh = '';
@@ -244,6 +246,14 @@ const server = createServer(async (req, res) => {
       send(r, 'frame', frameEvent(r));
       return reply(200, { seq: r.json.seq });
     }
+    // The run ended, its last frame sent: viewers are told where and why it stopped.
+    if (job && what === 'end') {
+      const e = JSON.parse((await readBody(req)).toString('utf8'));
+      r.ended = { time: Number(e.time) || 0, steps: Number(e.steps) || 0, stopped: String(e.stopped ?? '').slice(0, 64) };
+      log(`${name}: ended at t = ${r.ended.time.toPrecision(5)}, step ${r.ended.steps} (${r.ended.stopped})`);
+      send(r, 'end', r.ended);
+      return reply(200, r.ended);
+    }
     if (what === 'interest') return reply(200, interest(r));
     if (what === 'header') return r.header ? reply(200, { ...r.header, headerSeq: r.headerSeq }) : reply(404, { error: 'the run has not started' });
     if (what === 'events') {
@@ -252,6 +262,7 @@ const server = createServer(async (req, res) => {
       r.listeners.add(res);
       if (r.header) res.write(`event: header\ndata: ${JSON.stringify({ headerSeq: r.headerSeq })}\n\n`);
       if (r.json) res.write(`event: frame\ndata: ${JSON.stringify(frameEvent(r))}\n\n`);
+      if (r.ended) res.write(`event: end\ndata: ${JSON.stringify(r.ended)}\n\n`);
       const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
       req.on('close', () => {
         clearInterval(ping);
@@ -268,7 +279,7 @@ const server = createServer(async (req, res) => {
       const regions = takeRegions(w.regions);
       const was = r.viewers.get(viewerId);
       r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, seen: Date.now(), served: was?.served ?? null });
-      if (!was) log(`${name}: viewer ${viewerId} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
+      if (!was || was.vars.join() !== vars.join()) log(`${name}: viewer ${viewerId} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
       if (JSON.stringify(was?.regions ?? []) !== JSON.stringify(regions))
         log(`${name}: viewer ${viewerId} regions ${regions.map((g) => `[${g.lo.join(',')}]-[${g.hi.join(',')}] to ${g.level}`).join('; ') || 'none'}`);
       return reply(200, interest(r));
