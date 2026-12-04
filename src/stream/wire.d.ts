@@ -27,6 +27,10 @@ export interface FrameJson {
   locations: number[];
   /** leaves and tree blocks (with ancestors) the mesh would have merged to each level, 0 to fileLevel */
   caps: { leaves: number; nodes: number }[];
+  /** leaves and tree blocks (with ancestors) of the mesh sent: what the viewer's atlas must hold */
+  nodes?: number;
+  /** the boxes sent finer than `level` (stream/regions.ts), each with its level */
+  regions?: { lo: number[]; hi: number[]; level: number }[];
   /** for a frame the relay serves: the frame its SAME records refer to (0: none, every record explicit) */
   since?: number;
   [k: string]: unknown;

@@ -7,6 +7,7 @@ import type { AthdfReader } from '../io/athdf';
 import { blockCells, maxLevel, type Snapshot } from '../io/snapshot';
 import { blocksOfUniform, countAtCap, streamForView, type ViewBatch } from '../io/view';
 import { FrameEncoder } from './codec';
+import { regionCaps, type Region } from './regions';
 
 /** What the viewers want of the job, as the relay sums it up (tools/stream/relay.mjs). */
 export interface StreamRequest {
@@ -16,6 +17,8 @@ export interface StreamRequest {
   level: number;
   /** bits per value (1 to 16; anything else sends float32) */
   bits: number;
+  /** boxes to send finer than `level`, each to its own level (stage 1: where viewers look) */
+  regions?: Region[];
 }
 
 /** A snapshot held in memory as a reader of a file in parts, so io/view.ts merges it as it would a file. */
@@ -63,7 +66,10 @@ export function packFrame(s: Snapshot, req: StreamRequest, enc: FrameEncoder): U
   const level = Math.max(0, Math.min(req.level, fileLevel));
   const vars = ['rho', ...req.vars.filter((v) => v !== 'rho' && r.variables.includes(v))];
   const batches: ViewBatch[] = [];
-  streamForView(r, level, { vars, faces: false, emit: (b) => batches.push(b) });
+  // Finer inside the regions viewers look at (stage 1), graded to keep the mesh balanced.
+  const regions = (req.regions ?? []).filter((g) => g.level > level).map((g) => ({ ...g, level: Math.min(g.level, fileLevel) }));
+  const capOf = regions.length ? regionCaps(head, level, regions) : null;
+  streamForView(r, level, { vars, faces: false, emit: (b) => batches.push(b), ...(capOf ? { capOf: (b: number) => capOf[b] } : {}) });
   const n = batches.reduce((m, b) => m + b.levels.length, 0);
   const levels = new Int32Array(n);
   const locations = new Int32Array(3 * n);
@@ -77,5 +83,7 @@ export function packFrame(s: Snapshot, req: StreamRequest, enc: FrameEncoder): U
     o += b.levels.length;
   }
   const caps = Array.from({ length: fileLevel + 1 }, (_, l) => countAtCap(head, l));
-  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps });
+  // The tree the viewer builds for this mesh: its leaves and their ancestors (its atlas's slots).
+  const nodes = countAtCap({ ...head, levels, locations }, fileLevel).nodes;
+  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps, nodes, regions });
 }

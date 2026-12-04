@@ -17,7 +17,7 @@ export interface FrameBlocks {
 }
 
 /** What a frame says besides its blocks. */
-export type FrameInfo = Pick<FrameJson, 'time' | 'steps' | 'level' | 'fileLevel' | 'caps'>;
+export type FrameInfo = Pick<FrameJson, 'time' | 'steps' | 'level' | 'fileLevel' | 'caps' | 'nodes' | 'regions'>;
 
 const keyOf = (b: FrameBlocks, i: number) => blockKey(b.levels[i], b.locations[3 * i], b.locations[3 * i + 1], b.locations[3 * i + 2]);
 

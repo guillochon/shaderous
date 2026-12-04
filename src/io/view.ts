@@ -96,12 +96,13 @@ export interface ViewBatch {
  * divergence-free. A merged block is handed to `emit` as soon as the last of the file's blocks
  * inside it has been read, `batch` blocks at a time, so only the blocks still being filled are
  * held. `vars` picks the variables (all by default; the density is always read, as the mass
- * weight); `faces: false` leaves the faces out.
+ * weight); `faces: false` leaves the faces out. `capOf`: a level for each of the file's blocks in place
+ * of `cap` (stream/regions.ts: finer where a viewer looks), which must make a whole, balanced mesh.
  */
 export function streamForView(
   r: AthdfReader,
   cap: number,
-  opts: { vars?: string[]; faces?: boolean; chunk?: number; batch?: number; progress?: (fraction: number) => void; emit: (b: ViewBatch) => void },
+  opts: { vars?: string[]; faces?: boolean; chunk?: number; batch?: number; progress?: (fraction: number) => void; emit: (b: ViewBatch) => void; capOf?: (block: number) => number },
 ): void {
   const head = r.header();
   const act = activeAxes(head);
@@ -121,7 +122,7 @@ export function streamForView(
   const target = new Int32Array(nb);
   for (let b = 0; b < nb; b++) {
     const lv = head.levels[b];
-    const l = Math.min(lv, cap);
+    const l = Math.min(lv, opts.capOf ? opts.capOf(b) : cap);
     const c = [0, 1, 2].map((a) => (act.includes(a) ? head.locations[3 * b + a] >> (lv - l) : 0));
     const k = key(l, c[0], c[1], c[2]);
     let o = out.get(k);
@@ -184,7 +185,7 @@ export function streamForView(
     for (let b = b0; b < b1; b++) {
       const o = target[b];
       const lv = head.levels[b];
-      const s = lv - Math.min(lv, cap);
+      const s = lv - Math.min(lv, opts.capOf ? opts.capOf(b) : cap);
       const from = (b - b0) * cells;
       let blk = open.get(o);
       if (!blk) {

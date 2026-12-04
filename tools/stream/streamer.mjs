@@ -74,7 +74,7 @@ export class Streamer {
         return;
       }
       const t0 = Date.now();
-      const r = await this.call('streamFrame', { vars: want.vars, level: want.level, bits: want.bits });
+      const r = await this.call('streamFrame', { vars: want.vars, level: want.level, bits: want.bits, regions: want.regions ?? [] });
       this.due = t0 + want.everyMs;
       if (this.failures) this.log(`  stream: going again`);
       this.failures = 0;

@@ -1,7 +1,7 @@
 # Plan: watching a cluster run live in the page
 
-Status (2026-12-04): stage 0 built end to end and run locally (job, relay and viewer on one
-machine), with the pack done on the CPU from the run's snapshot rather than on the GPU.
+Status (2026-12-04): stages 0 and 1 built end to end and run locally (job, relay and viewer on
+one machine), with the pack done on the CPU from the run's snapshot rather than on the GPU.
 
 **As built, stage 0.**
 
@@ -41,6 +41,32 @@ changed 44 kB packed, 2 kB deflated; frames every 5 s with one viewer, 18 in a r
 failure once the relay's keep-alive outlasted the cadence. The viewer followed the run in the
 slice and volume views, switched density to pressure without waiting for a frame, and found a
 relay restarted under it on its own.
+
+**As built, stage 1 (regions).**
+
+- Viewer (`viewRegion` in `src/stream/follow.ts`): a flat view (slice, projection, 2D) asks for
+  the part of the box on the screen, a slab at the slice plane in 3D, down to the level whose
+  cells are about a pixel; the volume view asks for the whole box at that level. Rounded out to
+  1/64 of the box, sent once the view has held still for two ticks (half a second). The base
+  level is now the finest whose tree fits half the device's atlas; the region's level is the
+  finest whose blocks, by the region's share of the box, fit the other half.
+- Relay: takes up to 4 regions a viewer, checked; the job is asked for the union (the same box
+  once, at its finest level; at most 16, finest first). Each viewer is still served the whole
+  union frame: trimming per viewer comes later.
+- Job (`regionCaps` in `src/stream/regions.ts`, `capOf` in `streamForView`): each leaf is merged
+  to the base level, or to a region's level where its ancestor meets a region, then graded so
+  the mesh sent keeps 2:1 balance across faces, edges and corners, around a periodic box (the
+  viewer's tree builder would refine to keep it otherwise). Only the children touching a leaf
+  count; never finer than the run's own leaves. The frame carries `nodes` (the tree the viewer
+  builds, for its atlas budget) and `regions`. Unit tests in `tests/unit/stream_regions.test.ts`.
+
+Run locally (3D Kelvin-Helmholtz, 256^3, 2 levels; the viewer held to base level 0 to make the
+regions do the work): the unzoomed slice asked for the slab at z = 0.5 to level 2 and frames
+went from 64 blocks to 288; zoomed 4x on a corner, the region shrank to the screen's part of the
+slab and frames fell to 106 to 113 blocks (4.3 to 4.6 MB packed, against 11.8 MB).
+
+Still to do in stage 1: the status line says "to level 0 of 2" for a mesh that is finer in the
+region; a frame whose region changed rebuilds the viewer's mesh (as any mesh change does).
 
 Next: the GPU pack (section 2.1), so a frame does not stop the run; send only the variables a
 field needs (density alone needs one, not `bakeVariables`' five); a last frame when the run

@@ -12,6 +12,7 @@ import type { ViewState } from '../render/renderer';
 import type { FrameJson } from './wire.js';
 import { FrameDecoder, meshKey, type FrameBlocks } from './codec';
 import type { StreamHeader } from './job';
+import type { Region } from './regions';
 
 export interface FollowHooks {
   device(): GPUDevice;
@@ -26,12 +27,60 @@ export interface FollowHooks {
   invalidate(): void;
   /** the loading message (empty: none) */
   stage(text: string): void;
+  /** the view area in device pixels, and where the box is in it (AppHooks.viewBounds: left, top, right, bottom as fractions; null when it cannot be told) */
+  viewSize(): [number, number];
+  viewBounds(): [number, number, number, number] | null;
+  /** the slice or projection view (or a 2D run), rather than the volume */
+  flat(): boolean;
 }
 
 export interface FollowOptions {
   bits?: number;
   everyMs?: number;
   level?: number;
+  /** ask for finer blocks where the view is (stage 1); default true */
+  regions?: boolean;
+}
+
+/**
+ * The part of the box a flat view shows (slice, projection, a 2D run) and the level whose cells
+ * are about a pixel there: a region for the job to send finer (stream/regions.ts). Null when
+ * the whole box at the base level already resolves the screen, or the view cannot be told.
+ * Pure, for tests: `bounds` as AppHooks.viewBounds gives them.
+ */
+export function viewRegion(
+  v: Pick<ViewState, 'sliceAxis' | 'slicePos' | 'mode'>,
+  ndim: number,
+  rootCells: number,
+  size: [number, number],
+  bounds: [number, number, number, number] | null,
+  flat: boolean,
+  fileLevel: number,
+): Region | null {
+  if (!bounds) return null;
+  const [x0, y0, x1, y1] = bounds;
+  const px = Math.max((x1 - x0) * size[0], (y1 - y0) * size[1]);
+  if (!(px > 0)) return null;
+  // Cells across the box at a level: rootCells 2^level; the finest with cells of a pixel or more.
+  const level = Math.max(0, Math.min(fileLevel, Math.floor(Math.log2(px / rootCells) + 1e-9)));
+  if (!flat) return { lo: [0, 0, 0], hi: [1, 1, 1], level };
+  // The screen's axes: as render/slice.wgsl has them (normal z: x, y; normal y: x, z; normal x: y, z).
+  const axis = ndim < 3 ? 2 : v.sliceAxis;
+  const [ua, va] = axis === 2 ? [0, 1] : axis === 1 ? [0, 2] : [1, 2];
+  const clamp = (t: number) => Math.max(0, Math.min(1, t));
+  const lo = [0, 0, 0];
+  const hi = [1, 1, 1];
+  lo[ua] = clamp(-x0 / (x1 - x0));
+  hi[ua] = clamp((1 - x0) / (x1 - x0));
+  // (Screen y runs down; the box's v up.)
+  lo[va] = clamp(1 - (1 - y0) / (y1 - y0));
+  hi[va] = clamp(1 + y0 / (y1 - y0));
+  if (ndim === 3 && v.mode === 'slice') {
+    lo[axis] = clamp(v.slicePos - 1e-6);
+    hi[axis] = clamp(v.slicePos + 1e-6);
+  }
+  if (!(hi[ua] > lo[ua] && hi[va] > lo[va])) return null;
+  return { lo, hi, level };
 }
 
 /** What the relay announces of each frame (relay.mjs frameEvent). */
@@ -75,6 +124,9 @@ export class Follower {
   private timers: ReturnType<typeof setInterval>[] = [];
   private level: number;
   private wanted = '';
+  /** what the view wanted at the last tick (asked for when it holds still) */
+  private moving = '';
+  private lastJson: FrameJson | null = null;
   /** frames shown, and the last one's number, time and what it took */
   status = { frames: 0, builds: 0, seq: 0, time: 0, steps: 0, level: 0, fileLevel: 0, blocks: 0, changed: 0, bytes: 0, error: '' };
   private firstShown: Promise<void>;
@@ -163,12 +215,48 @@ export class Follower {
     return v.field === 19 ? (this.hooks.cfg().problem.species?.[v.species] ?? null) : null;
   }
 
+  /** The region this view wants finer than the base level, if any: rounded out to 1/64 of the box so small pans ask nothing new, its level held to what the device can hold beside the base. */
+  private region(): Region | null {
+    const h = this.header;
+    const json = this.lastJson;
+    if (!h || !json || this.opts.regions === false) return null;
+    const v = this.hooks.view;
+    const flat = this.hooks.flat();
+    const axis = h.ndim < 3 ? 2 : v.sliceAxis;
+    const screen = flat ? (axis === 2 ? [0, 1] : axis === 1 ? [0, 2] : [1, 2]) : [0, 1, 2];
+    const rootCells = Math.max(...screen.map((a) => h.rootSize[a]));
+    const r = viewRegion(v, h.ndim, rootCells, this.hooks.viewSize(), this.hooks.viewBounds(), flat, json.fileLevel);
+    if (!r) return null;
+    const lo = r.lo.map((t) => Math.floor(t * 64) / 64);
+    const hi = r.hi.map((t) => Math.ceil(t * 64) / 64);
+    // Blocks of the run's mesh at a level, in the share of the box the region covers (a slab
+    // one block thick for a slice): what the region would add to the viewer's atlas.
+    const act = [0, 1, 2].filter((a) => h.blockSize[a] > 1);
+    const budget = this.capacity() / 2;
+    let level = r.level;
+    for (; level > this.level; level--) {
+      const share = act.reduce((p, a) => p * Math.min(1, hi[a] - lo[a] + 2 / ((h.rootSize[a] / h.blockSize[a]) << level)), 1);
+      if (json.caps[level].nodes * share <= budget) break;
+    }
+    return level > this.level ? { lo, hi, level } : null;
+  }
+
+  private want() {
+    const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
+    const region = this.region();
+    return {
+      vars: bakeVariables(field, this.species()),
+      level: this.level,
+      bits: this.opts.bits ?? 12,
+      everyMs: this.opts.everyMs ?? 5000,
+      ...(region ? { regions: [region] } : {}),
+    };
+  }
+
   /** Tell the relay what this viewer wants (when it changed, or `renew`). */
   private async ask(renew = false) {
     if (this.stopped) return;
-    const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
-    const want = { vars: bakeVariables(field, this.species()), level: this.level, bits: this.opts.bits ?? 12, everyMs: this.opts.everyMs ?? 5000 };
-    const text = JSON.stringify(want);
+    const text = JSON.stringify(this.want());
     if (!renew && text === this.wanted) return;
     this.wanted = text;
     try {
@@ -182,7 +270,13 @@ export class Follower {
     if (this.stopped || this.busy || !this.dec.seq) return;
     const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
     const species = this.species();
-    if (field === this.baked.field && species === this.baked.species) return;
+    if (field === this.baked.field && species === this.baked.species) {
+      // The view moved: ask for its region once it has held still for two ticks.
+      const text = JSON.stringify(this.want());
+      if (text !== this.wanted && text === this.moving) await this.ask();
+      this.moving = text;
+      return;
+    }
     await this.ask();
     // The variables the field needs are held: bake it now from what is held.
     if (bakeVariables(field, species).every((v) => this.dec.vars.includes(v))) {
@@ -228,10 +322,16 @@ export class Follower {
     if (this.latest && this.latest.seq !== this.status.seq) void this.pump();
   }
 
-  /** The finest level this device holds, from the frame's counts of blocks at each level. */
-  private choose(json: FrameJson) {
+  /** Tree blocks this device's atlas holds. */
+  private capacity() {
     const h = this.header!;
-    const most = AmrSim.viewCapacity(this.hooks.device(), h.ndim, viewBakedBlockBytes(h.ndim), 0);
+    return AmrSim.viewCapacity(this.hooks.device(), h.ndim, viewBakedBlockBytes(h.ndim), 0);
+  }
+
+  /** The finest level this device holds everywhere, from the frame's counts of blocks at each level (half the atlas when regions take the rest). */
+  private choose(json: FrameJson) {
+    this.lastJson = json;
+    const most = this.capacity() / (this.opts.regions === false ? 1 : 2);
     let level = 0;
     json.caps.forEach((c, l) => {
       if (c.nodes <= most) level = l;
@@ -256,7 +356,7 @@ export class Follower {
         levels: Int32Array.from(json.levels),
         locations: Int32Array.from(json.locations),
         data: {},
-        view: { level: json.level, nodes: json.caps[json.level].nodes, fileLevel: json.fileLevel, baked: true },
+        view: { level: json.level, nodes: json.nodes ?? json.caps[json.level].nodes, fileLevel: json.fileLevel, baked: true },
       };
       // (Building takes the job's view settings from its setup: after the first, keep the viewer's.)
       const shown = this.built ? { ...this.hooks.view } : null;

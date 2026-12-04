@@ -2342,6 +2342,38 @@ async function showView(vf: ViewFile, name: string, opts: { oneField?: boolean; 
 /** The run followed live through a relay, if any (stream/follow.ts, plans/live-stream.md). */
 let follower: Follower | null = null;
 
+/** Where the box is on the canvas: left, top, right, bottom as fractions of it (AppHooks.viewBounds); null when it cannot be told. */
+function boxOnScreen(): [number, number, number, number] | null {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!(w > 0 && h > 0)) return null;
+  if (flatView()) {
+    // The box is a square, as locate() maps the canvas onto it.
+    const { span, shift } = sliceLayout();
+    const side = span * view.zoom;
+    const x0 = w / 2 - shift - view.cx * side;
+    const y0 = h / 2 - (1 - view.cy) * side;
+    return [x0 / w, y0 / h, (x0 + side) / w, (y0 + side) / h];
+  }
+  // The volume: the box's eight corners, as the camera projects them.
+  const f = cameraFrame(view, w / h);
+  const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < 8; i++) {
+    const rel = [0, 1, 2].map((k) => ((i >> k) & 1) - 0.5 - f.eye[k]);
+    const along = (v: number[]) => rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+    const z = along(f.fwd);
+    // A corner beside or behind the camera has no place on the screen.
+    if (z < 0.05) return null;
+    const x = (along(f.right) / (z * (w / h) * f.tan) + 1) / 2;
+    const y = (1 - along(f.up) / (z * f.tan)) / 2;
+    b[0] = Math.min(b[0], x);
+    b[1] = Math.min(b[1], y);
+    b[2] = Math.max(b[2], x);
+    b[3] = Math.max(b[3], y);
+  }
+  return b;
+}
+
 /** Follow a run streamed through a relay: shown as a view that holds one field, updated frame by frame. */
 async function followRun(url: string, opts: FollowOptions = {}): Promise<Follower['status']> {
   follower?.stop();
@@ -2364,6 +2396,9 @@ async function followRun(url: string, opts: FollowOptions = {}): Promise<Followe
       bakeable: (field) => !UNBAKEABLE.has(field),
       invalidate: () => renderer.invalidate(),
       stage: setLoadStage,
+      viewSize: () => [canvas.width, canvas.height],
+      viewBounds: boxOnScreen,
+      flat: flatView,
     },
     opts,
   );
@@ -7540,36 +7575,7 @@ const api = installApi(
     view,
     canvas,
     viewSize: () => [canvas.width, canvas.height] as [number, number],
-    viewBounds() {
-      const w = canvas.clientWidth;
-      const h = canvas.clientHeight;
-      if (!(w > 0 && h > 0)) return null;
-      if (flatView()) {
-        // The box is a square, as locate() maps the canvas onto it.
-        const { span, shift } = sliceLayout();
-        const side = span * view.zoom;
-        const x0 = w / 2 - shift - view.cx * side;
-        const y0 = h / 2 - (1 - view.cy) * side;
-        return [x0 / w, y0 / h, (x0 + side) / w, (y0 + side) / h];
-      }
-      // The volume: the box's eight corners, as the camera projects them.
-      const f = cameraFrame(view, w / h);
-      const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (let i = 0; i < 8; i++) {
-        const rel = [0, 1, 2].map((k) => ((i >> k) & 1) - 0.5 - f.eye[k]);
-        const along = (v: number[]) => rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
-        const z = along(f.fwd);
-        // A corner beside or behind the camera has no place on the screen.
-        if (z < 0.05) return null;
-        const x = (along(f.right) / (z * (w / h) * f.tan) + 1) / 2;
-        const y = (1 - along(f.up) / (z * f.tan)) / 2;
-        b[0] = Math.min(b[0], x);
-        b[1] = Math.min(b[1], y);
-        b[2] = Math.max(b[2], x);
-        b[3] = Math.max(b[3], y);
-      }
-      return b;
-    },
+    viewBounds: boxOnScreen,
     background: () => backgroundCss(view.light),
     resolutions: () => ({ 1: RES_1D, 2: RES_2D, 3: RES_3D, uniformMax: { 1: uniformMax(1), 2: uniformMax(2), 3: uniformMax(3) } }),
     idle,

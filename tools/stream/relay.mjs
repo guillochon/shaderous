@@ -15,10 +15,10 @@
 // Routes, all under /runs/<run>:
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
 //   POST frame           (job) a frame (stream/wire.js), deflated
-//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs }
+//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions }
 //   GET  header          (viewer) the header
 //   GET  events          (viewer) server-sent events: "header" and "frame" (seq, time, mesh, ...)
-//   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs }; renewed while it watches
+//   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions? }; renewed while it watches
 //   GET  frame?vars=..&since=N  (viewer) the newest frame, gzipped; SAME where nothing changed since frame N
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -39,6 +39,9 @@ if (!process.env.SHADEROUS_RELAY_JOB_TOKEN) log(`job token (set SHADEROUS_RELAY_
 const VIEWER_TTL_MS = 30_000;
 /** The shortest cadence a job is asked for, whatever a viewer asks. */
 const MIN_EVERY_MS = 1000;
+/** Regions a viewer may ask for, and the job is asked for in all. */
+const MAX_VIEWER_REGIONS = 4;
+const MAX_REGIONS = 16;
 const MAX_BODY = 2 ** 30;
 
 /** Each run by name: its header, newest frame, the newest records by block and variable, its viewers and listeners. */
@@ -108,18 +111,39 @@ function frameFor(r, vars, since) {
   return joinFrame({ ...j, vars: want, log, since: want.every(sameOk) ? since : 0 }, records);
 }
 
+/** A viewer's regions (stream/regions.ts), checked: boxes in fractions of the domain, each with a level; a few at most. */
+function takeRegions(list) {
+  if (!Array.isArray(list)) return [];
+  const unit = (a) => Array.isArray(a) && a.length === 3 && a.every((t) => Number.isFinite(t) && t >= 0 && t <= 1);
+  return list
+    .filter((g) => g && unit(g.lo) && unit(g.hi) && g.lo.every((t, i) => t <= g.hi[i]) && Number.isInteger(g.level) && g.level >= 0 && g.level <= 20)
+    .slice(0, MAX_VIEWER_REGIONS)
+    .map((g) => ({ lo: g.lo, hi: g.hi, level: g.level }));
+}
+
 /** What the viewers want, summed up for the job. */
 function interest(r) {
   const now = Date.now();
   for (const [id, v] of r.viewers) if (now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
   const vs = [...r.viewers.values()];
-  if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0 };
+  if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0, regions: [] };
+  const level = Math.min(...vs.map((v) => v.level));
+  // Every viewer's regions finer than the level all are sent at, the same box once (finest
+  // level), the finest first when there are too many.
+  const boxes = new Map();
+  for (const g of vs.flatMap((v) => v.regions ?? [])) {
+    if (g.level <= level) continue;
+    const k = `${g.lo}|${g.hi}`;
+    if (!boxes.has(k) || boxes.get(k).level < g.level) boxes.set(k, g);
+  }
+  const regions = [...boxes.values()].sort((a, b) => b.level - a.level).slice(0, MAX_REGIONS);
   return {
     viewers: vs.length,
     vars: [...new Set(vs.flatMap((v) => v.vars))],
-    level: Math.min(...vs.map((v) => v.level)),
+    level,
     bits: Math.max(...vs.map((v) => v.bits)),
     everyMs: Math.max(MIN_EVERY_MS, Math.min(...vs.map((v) => v.everyMs))),
+    regions,
   };
 }
 
@@ -210,9 +234,12 @@ const server = createServer(async (req, res) => {
       const level = Number.isInteger(w.level) ? Math.max(0, Math.min(20, w.level)) : 0;
       const bits = Number.isInteger(w.bits) ? Math.max(1, Math.min(32, w.bits)) : 12;
       const everyMs = Number.isFinite(w.everyMs) ? Math.max(MIN_EVERY_MS, w.everyMs) : 5000;
-      const fresh = !r.viewers.has(viewerId);
-      r.viewers.set(viewerId, { vars, level, bits, everyMs, seen: Date.now() });
-      if (fresh) log(`${name}: viewer ${viewerId} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
+      const regions = takeRegions(w.regions);
+      const was = r.viewers.get(viewerId);
+      r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, seen: Date.now() });
+      if (!was) log(`${name}: viewer ${viewerId} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
+      if (JSON.stringify(was?.regions ?? []) !== JSON.stringify(regions))
+        log(`${name}: viewer ${viewerId} regions ${regions.map((g) => `[${g.lo.join(',')}]-[${g.hi.join(',')}] to ${g.level}`).join('; ') || 'none'}`);
       return reply(200, interest(r));
     }
     if (what === 'frame' && req.method === 'GET') {
