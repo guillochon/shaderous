@@ -17,15 +17,15 @@
 // Two materials in one cell (an iron core against a rock mantle, and wherever they are stirred)
 // share its volume so that both have the cell's temperature and one pressure. That closure is
 // solved here, once, when the pair is first asked for: tables of the mixture at mass fractions
-// 0, 1/4, 1/2, 3/4 and 1 of the second material, in the same form as a material's own. The
-// shader blends the two tables on either side of a cell's mass fraction, texel by texel, and
-// reads the blend as it reads one material.
+// 0, 1/4, 1/2, 3/4 and 1 of the second material, in the same form as a material's own. A cell
+// between two of them reads both, each at its own density, the two sharing its volume at one
+// pressure ("A cell between two levels" below).
 //
 // Loading, the texture (binding 22, EOS_TAB, shared with the other tables) and the Hermite basis
 // are eos/table.ts's. Its lookup (tableLookup) is not used: it reads one free energy, one column
 // per temperature, whose derivatives are the pressure and the energy; here the pressure and the
 // energy are tabulated themselves, side by side along a row with the cold curve after them, and
-// a pair's levels are blended before they are read.
+// a pair's levels are read each at its own density.
 import { ANEOS_META as M } from './aneos_meta';
 import { ANEOS_DIAG, ANEOS_FILE_WIDTH, ANEOS_WIDTH, withDiagnostics } from './aneos_diag';
 import { bindTable, hermite as hb, hermite1 as hb1, loadTableData, type EosTable } from './table';
@@ -119,8 +119,33 @@ export async function loadAneos(key: string): Promise<AneosTable> {
     key, levels, data: levels === 1 ? data[0] : buildPair(data[0], data[1]),
     width: W, rows: levels * NR, x0: X0, dx: D, nx: NR, y0: Y0, dy: D, ny: NT,
   };
+  if (levels > 1) markReferenceDensities(t.data, levels);
   tables.set(key, t);
   return t;
+}
+
+/**
+ * Each level of a pair's reference density (g/cm^3): where its lowest isotherm's pressure is
+ * P_REF, written into the third lane of the cold curve's texel of the level's first row (eos/
+ * aneos.wgsl an_ref reads it). A cell between two levels starts each at the cell's density
+ * scaled by the ratio of the level's to the mixture's (mixState).
+ */
+const P_REF = 1e9;
+const REF_LANE = 2;
+function markReferenceDensities(d: Float32Array, levels: number) {
+  for (let l = 0; l < levels; l++) {
+    const v: View = { d, lo: l * NR, hi: l * NR, w: 0 };
+    let lo = 0;
+    let hi = NR - 1;
+    for (let k = 0; k < 60; k++) {
+      const mid = 0.5 * (lo + hi);
+      const x = Math.min(Math.max(mid, 0), NR - 1.0001);
+      const i = Math.floor(x);
+      if (PS * Math.sinh(column(v, 0, { i, u: x - i, thin: 1 })[0]) > P_REF) hi = mid;
+      else lo = mid;
+    }
+    d[((l * NR) * W + 2 * NT) * 4 + REF_LANE] = 10 ** (X0 + D * 0.5 * (lo + hi));
+  }
 }
 
 /** The table of a key, once loaded (loadAneos). */
@@ -291,11 +316,19 @@ export interface AneosState {
   c2: number;
 }
 
+/** A state with the slopes the mixture's solve needs: per ln rho (pR, eR) and per ln T (pT, eT). */
+interface Full extends AneosState {
+  pR: number;
+  pT: number;
+  eR: number;
+  eT: number;
+}
+
 /**
  * The state at a place of the table. Thinner than the table's least density the gas is taken
  * as ideal: its pressure that of the least density times `thin`, its energy the same.
  */
-function stateAt(v: View, a: AtX, y: number, rho: number): AneosState {
+function fullAt(v: View, a: AtX, y: number, rho: number): Full {
   const q = at(v, a, y);
   // The tables' pressures are positive (NOTENSION): so is what is read between their nodes.
   const psi = Math.max(q.psi, 0);
@@ -307,42 +340,193 @@ function stateAt(v: View, a: AtX, y: number, rho: number): AneosState {
   const pT = PS * ch * q.psiT * a.thin;
   const pR = a.thin < 1 ? p : PS * ch * q.psiR;
   const eT = eth * q.lamT;
+  const eR = a.thin < 1 ? 0 : q.ecR + eth * q.lamR;
   // c^2 = (dp/drho)_T + (dp/dT)^2 T / (rho^2 c_v), every term positive (an_state in
   // eos/aneos.wgsl says why not the form with the energy's slope along the density).
   let c2 = Math.max(pR, 0) / rho;
   if (eT > 0 && pT > 0) c2 += (Math.min(Math.max(pT / (eT * rho), 0), ANEOS_GRUN_MAX) * pT) / rho;
   c2 = Math.min(Math.max(c2, ANEOS_C2_MIN), ANEOS_C2_MAX);
-  return { p, e: q.ec + eth, T: 10 ** (Y0 + D * y), c2 };
+  return { p, e: q.ec + eth, T: 10 ** (Y0 + D * y), c2, pR, pT, eR, eT };
+}
+
+function stateAt(v: View, a: AtX, y: number, rho: number): AneosState {
+  const { p, e, T, c2 } = fullAt(v, a, y, rho);
+  return { p, e, T, c2 };
+}
+
+// ---- A cell between two levels of a pair ----
+//
+// A pair's levels are the mixture at mass fractions k / ANEOS_INTERVALS (buildPair). A cell at a
+// fraction between two is a mixture of those two, by mass (1 - w) and w, sharing its volume at
+// one temperature and one pressure, as the levels' own two materials do. Reading both at the
+// cell's density and blending the values, as the table was read until 2026-12, is not that: at
+// the density of a rock-rich cell the water-rich level is crushed, and a cell of 99% rock and 1%
+// water next to the icy world's core read 0.07 GPa, and one of 86% rock 0.66 GPa, where both
+// materials were at 0.26 GPa, with energies up to five times their own: the plumes of vapor that
+// tore the icy world's mantle off.
+//
+// So each level is read at its own density: first the cell's, scaled by the ratio of the level's
+// reference density to the mixture's (which share the volume as they would at P_REF), then
+// moved to one pressure by Newton's method on how the volume is shared. Linearized, level k at
+// ln rho_k + d_k has p_k + K_k d_k (K = dp/dln rho), and the shares phi_k = m_k rho / rho_k keep
+// the volume when sum phi_k d_k = 0: the common pressure is then sum(phi p / K) / sum(phi / K),
+// Reuss's mean, and d_k = (p - p_k) / K_k. The sound speed is Wood's,
+// 1 / (rho c^2) = sum phi_k / (rho_k c_k^2), and the energy the two's by mass. That makes a
+// cell's state one function of its density and temperature, which the solves by energy and by
+// pressure both search along the temperature, so that each is the other's inverse.
+
+/** Newton steps of the pressure balance between two levels (AN_MIX_STEPS), and the most one may move ln rho. */
+export const ANEOS_MIX_STEPS = 3;
+const MIX_STEP_MAX = 0.5;
+/** The least dp/dln rho the balance divides by, dyn/cm^2: a level in its vapor dome has next to none. */
+const MIX_K_MIN = 1e3;
+/** Steps of false position inside a cell of the table, for a mixed cell's temperature (AN_MIX_Y). */
+export const ANEOS_MIX_Y = 6;
+
+const levelView = (d: Float32Array, row0: number): View => ({ d, lo: row0, hi: row0, w: 0 });
+/** Whether a view reads one level (an end of a pair, or a material alone). */
+const single = (v: View): boolean => !(v.w > 1e-6 && v.w < 1 - 1e-6);
+/** The one level a single view reads. */
+const only = (v: View): View => (v.w >= 1 - 1e-6 ? levelView(v.d, v.hi) : levelView(v.d, v.lo));
+/** The reference densities of a view's two levels (markReferenceDensities), and the mixture's. */
+function refs(v: View): [number, number, number] {
+  const r0 = tex(levelView(v.d, v.lo), 2 * NT, 0, REF_LANE);
+  const r1 = tex(levelView(v.d, v.hi), 2 * NT, 0, REF_LANE);
+  return [r0, r1, 1 / ((1 - v.w) / r0 + v.w / r1)];
+}
+
+/** A mixed cell's state at temperature place y, and its levels' ln rho. */
+interface Mix {
+  s: AneosState;
+  lnr: [number, number];
+}
+
+function mixState(v: View, rho: number, y: number): Mix {
+  const L = [levelView(v.d, v.lo), levelView(v.d, v.hi)];
+  const m = [1 - v.w, v.w];
+  const [r0, r1, rm] = refs(v);
+  const lnr: [number, number] = [Math.log((rho * r0) / rm), Math.log((rho * r1) / rm)];
+  const evalAt = (k: number): Full => {
+    const r = Math.exp(lnr[k]);
+    return fullAt(L[k], atX(r), y, r);
+  };
+  // The volume exactly: sum m_k / rho_k = 1 / rho.
+  const keepVolume = () => {
+    const c = Math.log(rho * (m[0] * Math.exp(-lnr[0]) + m[1] * Math.exp(-lnr[1])));
+    lnr[0] += c;
+    lnr[1] += c;
+  };
+  keepVolume();
+  let f = [evalAt(0), evalAt(1)];
+  const phi = [0, 0];
+  const K = [0, 0];
+  const balance = (): number => {
+    let num = 0;
+    let den = 0;
+    for (let k = 0; k < 2; k++) {
+      phi[k] = (m[k] * rho) / Math.exp(lnr[k]);
+      K[k] = Math.max(f[k].pR, MIX_K_MIN);
+      num += (phi[k] * f[k].p) / K[k];
+      den += phi[k] / K[k];
+    }
+    return num / den;
+  };
+  for (let it = 0; it < ANEOS_MIX_STEPS; it++) {
+    const p = balance();
+    for (let k = 0; k < 2; k++) lnr[k] += Math.min(Math.max((p - f[k].p) / K[k], -MIX_STEP_MAX), MIX_STEP_MAX);
+    keepVolume();
+    f = [evalAt(0), evalAt(1)];
+  }
+  const p = balance();
+  let wood = 0;
+  for (let k = 0; k < 2; k++) wood += phi[k] / (Math.exp(lnr[k]) * f[k].c2);
+  const e = m[0] * f[0].e + m[1] * f[1].e;
+  const c2 = Math.min(Math.max(1 / (rho * wood), ANEOS_C2_MIN), ANEOS_C2_MAX);
+  return { s: { p, e, T: 10 ** (Y0 + D * y), c2 }, lnr };
+}
+
+/**
+ * The place along y at which a mixed cell's energy ('e') or pressure ('p'), each with its levels
+ * balanced at that temperature (mixState), is `goal`: a cell's state is one function of rho and
+ * y, so the solve by energy and the solve by pressure are each other's inverse. Both rise along y.
+ * Bisection on the nodes, then false position inside the cell (the Illinois rule), as solveY.
+ */
+function mixSolve(v: View, rho: number, which: 'e' | 'p', goal: number): Mix {
+  const at = (y: number): [number, Mix] => {
+    const q = mixState(v, rho, y);
+    return [(which === 'e' ? q.s.e : q.s.p) - goal, q];
+  };
+  let lo = 0;
+  let hi = NT - 1;
+  let [glo, q] = at(lo);
+  if (!(glo < 0)) return q;
+  let qhi: Mix;
+  let ghi: number;
+  [ghi, qhi] = at(hi);
+  if (!(ghi > 0)) return qhi;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    const [gm] = at(mid);
+    if (gm <= 0) [lo, glo] = [mid, gm];
+    else [hi, ghi] = [mid, gm];
+  }
+  let a0 = lo;
+  let a1 = hi;
+  let side = 0;
+  let y = lo + (ghi > glo ? -glo / (ghi - glo) : 0.5);
+  for (let k = 0; k < ANEOS_MIX_Y; k++) {
+    const [f] = at(y);
+    if (f > 0) {
+      a1 = y;
+      ghi = f;
+      if (side === 1) glo *= 0.5;
+      side = 1;
+    } else {
+      a0 = y;
+      glo = f;
+      if (side === -1) ghi *= 0.5;
+      side = -1;
+    }
+    y = ghi > glo ? a0 - (glo * (a1 - a0)) / (ghi - glo) : 0.5 * (a0 + a1);
+  }
+  return mixState(v, rho, Math.min(Math.max(y, 0), NT - 1));
 }
 
 /** The least energy per gram (erg/g) a state of density rho may have: the table's lowest isotherm's (eos_eint_floor in eos/aneos.wgsl). */
 export function aneosEnergyFloor(t: AneosTable, rho: number, xb = 0): number {
   const v = view(t, xb);
+  if (!single(v)) return mixState(v, rho, 0).s.e;
+  const o = only(v);
   const a = atX(rho);
-  return cold(v, a)[0] + Math.exp(column(v, NT, a)[0]);
+  return cold(o, a)[0] + Math.exp(column(o, NT, a)[0]);
 }
 
 /** The state of density rho (g/cm^3) and energy e (erg/g, with the table's offset), at mass fraction xb of the table's second material. */
 export function aneosFromE(t: AneosTable, rho: number, e: number, xb = 0, its?: number): AneosState {
   const v = view(t, xb);
+  if (!single(v)) return mixSolve(v, rho, 'e', e).s;
+  const o = only(v);
   const a = atX(rho);
-  const eth = e - cold(v, a)[0];
-  const y = eth > 0 ? solveY(v, NT, a, Math.log(eth), its) : 0;
-  return stateAt(v, a, y, rho);
+  const eth = e - cold(o, a)[0];
+  const y = eth > 0 ? solveY(o, NT, a, Math.log(eth), its) : 0;
+  return stateAt(o, a, y, rho);
 }
 
 /** The state of density rho and pressure p (dyn/cm^2). */
 export function aneosFromP(t: AneosTable, rho: number, p: number, xb = 0, its?: number): AneosState {
   const v = view(t, xb);
+  if (!single(v)) return mixSolve(v, rho, 'p', p).s;
+  const o = only(v);
   const a = atX(rho);
-  return stateAt(v, a, solveY(v, 0, a, Math.asinh(p / (PS * a.thin)), its), rho);
+  return stateAt(o, a, solveY(o, 0, a, Math.asinh(p / (PS * a.thin)), its), rho);
 }
 
 /** The state of density rho and temperature T (K). */
 export function aneosFromT(t: AneosTable, rho: number, T: number, xb = 0): AneosState {
   const v = view(t, xb);
   const y = Math.min(Math.max((Math.log10(T) - Y0) / D, 0), NT - 1);
-  return stateAt(v, atX(rho), y, rho);
+  if (!single(v)) return mixState(v, rho, y).s;
+  return stateAt(only(v), atX(rho), y, rho);
 }
 
 /**
@@ -351,10 +535,28 @@ export function aneosFromT(t: AneosTable, rho: number, T: number, xb = 0): Aneos
  * rho (g/cm^3) and energy e (erg/g, with the table's offset). The shader's an_diag.
  */
 export function aneosDiag(t: AneosTable, rho: number, e: number, xb = 0): { s: number; vapor: number } {
-  const v = view(t, xb);
+  const v0 = view(t, xb);
+  if (!single(v0)) {
+    // A mixed cell: its two levels at the densities its balance gives them, by mass.
+    const q = mixSolve(v0, rho, 'e', e);
+    const y = Math.min(Math.max((Math.log10(q.s.T) - Y0) / D, 0), NT - 1);
+    const out = { s: 0, vapor: 0 };
+    for (let k = 0; k < 2; k++) {
+      const d = diagAt(levelView(v0.d, k === 0 ? v0.lo : v0.hi), atX(Math.exp(q.lnr[k])), y);
+      const m = k === 0 ? 1 - v0.w : v0.w;
+      out.s += m * d.s;
+      out.vapor += m * d.vapor;
+    }
+    return out;
+  }
+  const v = only(v0);
   const a = atX(rho);
   const eth = e - cold(v, a)[0];
   const y = eth > 0 ? solveY(v, NT, a, Math.log(eth)) : 0;
+  return diagAt(v, a, y);
+}
+
+function diagAt(v: View, a: AtX, y: number): { s: number; vapor: number } {
   const j = Math.min(Math.floor(y), NT - 2);
   const tt = y - j;
   const out = [0, 0];

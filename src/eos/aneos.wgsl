@@ -10,8 +10,9 @@
 // cgs and kelvin; the code's units are converted on the way in and out.
 //
 // Two materials: the table then holds the mixture at five mass fractions of the second
-// (eos/aneos.ts buildPair), stacked along the rows, and a cell reads the two on either side of
-// its own fraction, blended texel by texel. The fraction is g_comp.y (species/mixture.ts).
+// (eos/aneos.ts buildPair), stacked along the rows. A cell at one of them reads it alone; a cell
+// between two reads both, each at its own density, the two sharing the cell's volume at one
+// pressure (an_mix_state). The fraction is g_comp.y (species/mixture.ts).
 //
 // The texture is EOS_TAB and the Hermite basis tab_hb, tab_comb (eos/table_tex.wgsl), as the
 // free energies' of eos/table.wgsl. That module's lookup and solve are not used: they take the
@@ -43,18 +44,33 @@ const AN_GRUN_MAX: f32 = 5.0;
 // Newton steps inside a cell of the table (ANEOS_NEWTON in eos/aneos.ts).
 const AN_NEWTON: i32 = 8;
 
+// Newton steps of the pressure balance of a mixed cell (ANEOS_MIX_STEPS), steps of false
+// position for its temperature (ANEOS_MIX_Y).
+const AN_MIX_STEPS: i32 = 3;
+const AN_MIX_Y: i32 = 6;
+// The most one balance step moves a level's ln rho, and the least dp/dln rho it divides by.
+const AN_MIX_STEP_MAX: f32 = 0.5;
+const AN_MIX_K_MIN: f32 = 1e3;
+// Where in the cold curve's texel of a level's first row its reference density is (eos/aneos.ts markReferenceDensities).
+const AN_REF_LANE: i32 = 2;
+
 // For the few uses outside the module (the entropy the view shows).
 fn eos_gamma() -> f32 { return 5.0 / 3.0; }
 fn eos_gm1() -> f32 { return 2.0 / 3.0; }
 
-// Which rows a cell reads: the tables on either side of its mass fraction, and the weight of the upper.
+// Which rows a cell reads. A material alone, or a cell at an end of a pair, reads one level; a
+// cell between two levels of a pair reads both, each at its own density (an_mix_state).
 var<private> g_an_lo: i32 = 0;
 var<private> g_an_hi: i32 = 0;
 var<private> g_an_w: f32 = 0.0;
-fn an_view() {
+// The level the reads below are of (its first row).
+var<private> g_an_row: i32 = 0;
+// Returns whether the cell is between two levels; if not, g_an_row is its one level.
+fn an_view() -> bool {
   g_an_lo = 0;
   g_an_hi = 0;
   g_an_w = 0.0;
+  g_an_row = 0;
   if (COMP) {
     let levels = i32(textureDimensions(EOS_TAB).y) / AN_NR;
     if (levels > 1) {
@@ -65,11 +81,13 @@ fn an_view() {
       g_an_w = f - f32(l);
     }
   }
+  if (g_an_w > 1e-6 && g_an_w < 1.0 - 1e-6) { return true; }
+  g_an_row = g_an_lo;
+  if (g_an_w >= 1.0 - 1e-6) { g_an_row = g_an_hi; }
+  return false;
 }
 fn an_tex(col: i32, row: i32) -> vec4<f32> {
-  let a = textureLoad(EOS_TAB, vec2<i32>(col, g_an_lo + row), 0);
-  if (g_an_w > 0.0) { return mix(a, textureLoad(EOS_TAB, vec2<i32>(col, g_an_hi + row), 0), g_an_w); }
-  return a;
+  return textureLoad(EOS_TAB, vec2<i32>(col, g_an_row + row), 0);
 }
 
 // Where a density (g/cm^3) lies along x: the row below, the place between rows, and rho over
@@ -160,14 +178,16 @@ fn an_block(off: i32, a: AnX, j: i32, t: f32) -> vec3<f32> {
   return vec3<f32>(tab_comb(c, A, B), tab_comb(c, tab_hb1(a.u), B) * s, tab_comb(c, A, tab_hb1(t)) * s);
 }
 
-// The state at a place of the table, cgs: (pressure, energy per gram, temperature, c^2).
+// The state at a place of the table, cgs: s = (pressure, energy per gram, temperature, c^2), and
+// pR = dp/dln rho, which a mixed cell's balance needs.
 // c^2 = (dp/drho)_T + (dp/dT)_rho^2 T / (rho^2 c_v), every term of it positive. (The speed of the
 // system the hydro solves is (dp/drho)_e + (p / rho^2) (dp/de)_rho, which is the same where the
 // table is consistent with a free energy; it holds the energy's slope along the density, which
 // in the vapor dome is the latent heat's and large, times a ratio of two slopes along T that in
 // cold gas are both next to nothing. Cold dust at 100 K came out at 26 km/s and set the timestep
 // of a whole run.)
-fn an_state(a: AnX, y: f32, rho: f32) -> vec4<f32> {
+struct AnFull { s: vec4<f32>, pR: f32 }
+fn an_full(a: AnX, y: f32, rho: f32) -> AnFull {
   let j = min(i32(floor(y)), AN_NT - 2);
   let t = y - f32(j);
   let ps = an_block(0, a, j, t);
@@ -187,13 +207,113 @@ fn an_state(a: AnX, y: f32, rho: f32) -> vec4<f32> {
   var c2 = max(pR, 0.0) / rho;
   if (eT > 0.0 && pT > 0.0) { c2 += clamp(pT / (eT * rho), 0.0, AN_GRUN_MAX) * pT / rho; }
   c2 = clamp(c2, AN_C2_MIN, AN_C2_MAX);
-  return vec4<f32>(p, ec.x + eth, exp((AN_Y0 + AN_D * y) * AN_LN10), c2);
+  return AnFull(vec4<f32>(p, ec.x + eth, exp((AN_Y0 + AN_D * y) * AN_LN10), c2), pR);
+}
+fn an_state(a: AnX, y: f32, rho: f32) -> vec4<f32> { return an_full(a, y, rho).s; }
+
+// ---- A cell between two levels of a pair (eos/aneos.ts, "A cell between two levels", says why
+// and how) ----
+// The two levels by mass (1 - w) and w share the cell's volume at one temperature and one
+// pressure: each is read at its own density, first the cell's scaled by its reference density
+// over the mixture's, then moved to one pressure by Newton's method on how the volume is shared
+// (Reuss's mean); the sound speed is Wood's and the energy the two's by mass.
+
+// A level's state at ln rho `lnr` (g/cm^3) and temperature place y.
+fn an_level(row: i32, lnr: f32, y: f32) -> AnFull {
+  g_an_row = row;
+  let r = exp(lnr);
+  return an_full(an_x(r), y, r);
+}
+// The two levels' ln rho at the cell's density rho (g/cm^3), scaled by their reference densities.
+fn an_mix_start(rho: f32) -> vec2<f32> {
+  g_an_row = g_an_lo;
+  let r0 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
+  g_an_row = g_an_hi;
+  let r1 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
+  let rm = 1.0 / ((1.0 - g_an_w) / r0 + g_an_w / r1);
+  return vec2<f32>(log(rho * r0 / rm), log(rho * r1 / rm));
+}
+// The volume exactly: sum m_k / rho_k = 1 / rho.
+fn an_mix_volume(rho: f32, lnr: vec2<f32>) -> vec2<f32> {
+  let c = log(rho * ((1.0 - g_an_w) * exp(-lnr.x) + g_an_w * exp(-lnr.y)));
+  return lnr + vec2<f32>(c, c);
+}
+// The state of a mixed cell (s) at temperature place y, and its levels' ln rho.
+struct AnMix { s: vec4<f32>, lnr: vec2<f32> }
+fn an_mix_state(rho: f32, y: f32) -> AnMix {
+  var lnr = an_mix_volume(rho, an_mix_start(rho));
+  var f0 = an_level(g_an_lo, lnr.x, y);
+  var f1 = an_level(g_an_hi, lnr.y, y);
+  var phi0 = 0.0;
+  var phi1 = 0.0;
+  var k0 = 1.0;
+  var k1 = 1.0;
+  var p = 0.0;
+  for (var it = 0; it <= AN_MIX_STEPS; it++) {
+    phi0 = (1.0 - g_an_w) * rho * exp(-lnr.x);
+    phi1 = g_an_w * rho * exp(-lnr.y);
+    k0 = max(f0.pR, AN_MIX_K_MIN);
+    k1 = max(f1.pR, AN_MIX_K_MIN);
+    p = (phi0 * f0.s.x / k0 + phi1 * f1.s.x / k1) / (phi0 / k0 + phi1 / k1);
+    if (it == AN_MIX_STEPS) { break; }
+    lnr += vec2<f32>(clamp((p - f0.s.x) / k0, -AN_MIX_STEP_MAX, AN_MIX_STEP_MAX), clamp((p - f1.s.x) / k1, -AN_MIX_STEP_MAX, AN_MIX_STEP_MAX));
+    lnr = an_mix_volume(rho, lnr);
+    f0 = an_level(g_an_lo, lnr.x, y);
+    f1 = an_level(g_an_hi, lnr.y, y);
+  }
+  let wood = phi0 / (exp(lnr.x) * f0.s.w) + phi1 / (exp(lnr.y) * f1.s.w);
+  let e = (1.0 - g_an_w) * f0.s.y + g_an_w * f1.s.y;
+  let c2 = clamp(1.0 / (rho * wood), AN_C2_MIN, AN_C2_MAX);
+  return AnMix(vec4<f32>(p, e, f0.s.z, c2), lnr);
+}
+// The mixed cell of density rho (g/cm^3) whose energy per gram (by_e) or pressure is `goal`, each
+// with its levels balanced at that temperature: bisection on the nodes, then false position inside
+// the cell (the Illinois rule), as mixSolve in eos/aneos.ts.
+fn an_mix_gap(rho: f32, y: f32, by_e: bool, goal: f32) -> f32 {
+  let s = an_mix_state(rho, y).s;
+  return select(s.x, s.y, by_e) - goal;
+}
+fn an_mix_solve(rho: f32, by_e: bool, goal: f32) -> AnMix {
+  var lo = 0;
+  var hi = AN_NT - 1;
+  var glo = an_mix_gap(rho, 0.0, by_e, goal);
+  if (!(glo < 0.0)) { return an_mix_state(rho, 0.0); }
+  var ghi = an_mix_gap(rho, f32(hi), by_e, goal);
+  if (!(ghi > 0.0)) { return an_mix_state(rho, f32(hi)); }
+  for (var k = 0; k < 8; k++) {
+    if (hi - lo <= 1) { break; }
+    let mid = (lo + hi) / 2;
+    let g = an_mix_gap(rho, f32(mid), by_e, goal);
+    if (g <= 0.0) { lo = mid; glo = g; } else { hi = mid; ghi = g; }
+  }
+  var a0 = f32(lo);
+  var a1 = f32(hi);
+  var side = 0;
+  var y = 0.5 * (a0 + a1);
+  if (ghi > glo) { y = a0 - glo / (ghi - glo); }
+  for (var k = 0; k < AN_MIX_Y; k++) {
+    let f = an_mix_gap(rho, y, by_e, goal);
+    if (f > 0.0) {
+      a1 = y;
+      ghi = f;
+      if (side == 1) { glo *= 0.5; }
+      side = 1;
+    } else {
+      a0 = y;
+      glo = f;
+      if (side == -1) { ghi *= 0.5; }
+      side = -1;
+    }
+    y = 0.5 * (a0 + a1);
+    if (ghi > glo) { y = a0 - glo * (a1 - a0) / (ghi - glo); }
+  }
+  return an_mix_state(rho, clamp(y, 0.0, f32(AN_NT - 1)));
 }
 
 // By the energy: rho and eint in code units.
 fn an_from_e(rho: f32, eint: f32) -> vec4<f32> {
-  an_view();
   let rc = rho * P.eos.x;
+  if (an_view()) { return an_mix_solve(rc, true, eint / rho * P.eos.y).s; }
   let a = an_x(rc);
   let eth = eint / rho * P.eos.y - an_cold(a).x;
   var y = 0.0;
@@ -202,10 +322,11 @@ fn an_from_e(rho: f32, eint: f32) -> vec4<f32> {
 }
 // By the pressure.
 fn an_from_p(rho: f32, p: f32) -> vec4<f32> {
-  an_view();
   let rc = rho * P.eos.x;
+  let pc = p * P.eos.x * P.eos.y;
+  if (an_view()) { return an_mix_solve(rc, false, pc).s; }
   let a = an_x(rc);
-  let y = an_solve(0, a, asinh(p * P.eos.x * P.eos.y / (AN_PS * a.thin)));
+  let y = an_solve(0, a, asinh(pc / (AN_PS * a.thin)));
   return an_state(a, y, rc);
 }
 fn an_p(s: vec4<f32>) -> f32 { return s.x / (P.eos.x * P.eos.y); }
@@ -227,9 +348,9 @@ fn eos_prim(rho: f32, eint: f32) -> vec2<f32> {
   return vec2<f32>(an_p(s), an_cs(s));
 }
 fn eos_eint_from_T(rho: f32, T: f32) -> f32 {
-  an_view();
   let rc = rho * P.eos.x;
   let y = clamp((log(max(T * P.eos.z, 1e-30)) / AN_LN10 - AN_Y0) / AN_D, 0.0, f32(AN_NT - 1));
+  if (an_view()) { return an_eint(an_mix_state(rc, y).s, rho); }
   return an_eint(an_state(an_x(rc), y, rc), rho);
 }
 // What the view shows besides the state (eos/aneos_diag.ts): at a place of the table, the
@@ -243,9 +364,20 @@ fn an_diag(a: AnX, y: f32) -> vec2<f32> {
   return mix(r0, r1, a.u).xy;
 }
 fn an_diag_e(rho: f32, eint: f32) -> vec2<f32> {
-  an_view();
-  let a = an_x(rho * P.eos.x);
-  let eth = eint / rho * P.eos.y - an_cold(a).x;
+  let rc = rho * P.eos.x;
+  let e = eint / rho * P.eos.y;
+  if (an_view()) {
+    // A mixed cell: its two levels at the densities its balance gives them, by mass.
+    let q = an_mix_solve(rc, true, e);
+    let y = clamp((log(q.s.z) / AN_LN10 - AN_Y0) / AN_D, 0.0, f32(AN_NT - 1));
+    g_an_row = g_an_lo;
+    let d0 = an_diag(an_x(exp(q.lnr.x)), y);
+    g_an_row = g_an_hi;
+    let d1 = an_diag(an_x(exp(q.lnr.y)), y);
+    return (1.0 - g_an_w) * d0 + g_an_w * d1;
+  }
+  let a = an_x(rc);
+  let eth = e - an_cold(a).x;
   var y = 0.0;
   if (eth > 0.0) { y = an_solve(AN_NT, a, log(eth)); }
   return an_diag(a, y);
@@ -258,7 +390,8 @@ fn eos_vapor_fraction(rho: f32, eint: f32) -> f32 { return an_diag_e(rho, eint).
 // the cell would hand on energy it does not have, step after step (a planet's surface, where gas
 // expanding into near-vacuum lands on the isotherm, lost all it had in half a dynamical time).
 fn eos_eint_floor(rho: f32) -> f32 {
-  an_view();
-  let a = an_x(rho * P.eos.x);
+  let rc = rho * P.eos.x;
+  if (an_view()) { return rho * an_mix_state(rc, 0.0).s.y / P.eos.y; }
+  let a = an_x(rc);
   return rho * (an_cold(a).x + exp(an_column(AN_NT, a).x)) / P.eos.y;
 }
