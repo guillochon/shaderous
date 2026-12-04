@@ -41,9 +41,9 @@ the finest levels reachable and many viewers affordable.
 The double white dwarf at 2048^3 on Unity holds 23,000 to 28,000 blocks of 16^3 cells. One field
 plus density in half precision (what view-only's baked atlas holds, rg32float there) is 16 kB a
 block: 380 MB for every leaf, too much to send every frame. Merged to level 3 of 5 it is a few
-thousand blocks, tens of MB, deflated perhaps by half. A step takes 0.6 to 1.9 s there, and a
+thousand blocks, tens of MB before the savings of section 2.2. A step takes 0.6 to 1.9 s there, and a
 viewer wants a frame every few seconds to a minute, so a frame of that size every 10 s is a few
-MB/s: fine from a pod, to be checked from Unity (section 4). Stage 1 brings the finest levels in
+MB/s: fine from a pod, to be checked from Unity (section 2.6). Stage 1 brings the finest levels in
 only where someone looks: a slice across the whole box at full resolution is the blocks the plane
 crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that at the level a
 1920-pixel screen resolves.
@@ -60,8 +60,8 @@ crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that 
   mass), and the field is baked after merging, from the merged primitives (a temperature from
   averaged density and pressure, not an average of temperatures), as `readForView` then
   `amr/field.wgsl` `bake` do for a file.
-- **Out**: half precision (log for positive fields, the choice view-only's atlas makes), packed
-  block after block into one storage buffer, copied to a mappable one. The tree for the frame
+- **Out**: each block quantized as section 2.2 says, packed block after block into one storage
+  buffer, copied to a mappable one. The tree for the frame
   (level and position of each block sent) is small and comes from `BlockTree` on the CPU.
 - **Never stalls the run**: the pack is encoded between steps, after the step's own work, and
   read back with `mapAsync` while stepping goes on, as the pipelined re-mesh checks are; while a
@@ -75,7 +75,42 @@ crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that 
   from the headroom, never shrinking the blocks the run may hold; refused with a message when
   there is none).
 
-### 2.2 The runner (on the cluster)
+### 2.2 Compression
+
+The level cap is the largest saving. After it, in order of what each gives for its work:
+
+1. **Blocks that carry nothing new** (lossless). A block whose values are all the same to within
+   the precision sent (the low-density background around the double white dwarf, most of its
+   box) goes out as one number. A block unchanged since the last frame sent for the same request,
+   to within that precision, goes out as "same" (most blocks far from the action, at a cadence of
+   seconds). Both are found in the pack pass, so they shrink the readback too, not only the
+   network. Unchanged blocks need the job to keep, per request, the last frame sent: one coarse
+   frame's worth of GPU memory, taken from the headroom with the merge's scratch atlas.
+2. **Reduced precision with a chosen error** (lossy). Each block sends its minimum and maximum
+   (in log for positive fields, as view-only's atlas does) and N-bit integers between them. A
+   colour map has 256 levels, so 10 to 12 bits of a block's own range are invisible in a slice
+   or a volume render; the error is exactly half a quantization step, and known. Precision is
+   part of what a viewer asks for, with field and level: a display asks for 12 bits (the
+   default), a viewer probing values or plotting a profile for more, up to half or single
+   precision. Half precision alone (about three significant digits) is the fallback for a block
+   whose range is too wide for the bits asked (a shock inside it), so no block loses more than
+   half precision would.
+3. **Lossless coding of what is left**. Raw floats deflate poorly (10 to 30%: their low mantissa
+   bits look like noise); small integers from step 2 deflate much better, and better still after
+   a byte shuffle (all high bytes, then all low bytes, as Blosc does) or a difference from the
+   neighbouring cell (as fpzip does). The runner does this with Node's zlib, on CPU the job
+   leaves idle; the viewer undoes it with the browser's own `DecompressionStream` (gzip and
+   deflate everywhere; zstd or a predictive coder would need a WebAssembly decoder).
+4. **A float compressor, later: ZFP**. It codes floats in cubes of 4^3 cells, exactly 64 to a
+   block, with fixed-rate and fixed-accuracy modes and a CUDA version; at the errors a display
+   allows, published ratios are 10 to 50. SZ (prediction and error-bounded quantization, cuSZ on
+   GPUs) is the alternative. It needs a WGSL port, or coding on the CPU after readback, and a
+   WebAssembly decoder in the viewer: worth it if 1 to 3 measured on a real frame fall short.
+
+Stage 0 does 1 and 2 in the pack and 3 in the runner. The first measurement after it works: the
+ratio on a double white dwarf frame, by step, and what each costs in GPU time.
+
+### 2.3 The runner (on the cluster)
 
 - `cli.mjs --stream <relay url>` with the token in an environment variable (not on the command
   line, where `ps` and Slurm show it). The page posts each packed frame as binary to the
@@ -83,13 +118,13 @@ crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that 
   `session.mjs`), not through `page.evaluate` (whose base64 chunks are how `snapshotOut` moves a
   whole state, too slow for this).
 - The runner keeps one outgoing WebSocket to the relay: sends the run's header once (setup
-  document, build version, box, units) and then frames, deflated; receives what viewers want
-  (section 2.4) and hands it to the page. If the relay is unreachable it retries with backoff and
+  document, build version, box, units) and then frames, compressed (section 2.2); receives what viewers want
+  (section 2.5) and hands it to the page. If the relay is unreachable it retries with backoff and
   the run goes on; streaming never stops or slows the run.
 - The chained Slurm jobs (`dwd.sbatch`) pass `--stream` on, so a viewer follows a run across its
   segments; a new segment sends its header again.
 
-### 2.3 The relay (public server)
+### 2.4 The relay (public server)
 
 - Node, one process: the job connects with its token; viewers connect with a link token of their
   own (a run need not be public). Several runs at once, each by a name.
@@ -97,16 +132,17 @@ crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that 
   once and can scrub back a little), and forwards each new frame to the viewers that asked for
   that field and level.
 - Keeps the viewers and what each wants, and sends the job the union: the fields asked for, the
-  finest level cap any viewer can hold, the shortest cadence (bounded below by the job's own
+  finest level cap any viewer can hold, the most bits any asks for, the shortest cadence (bounded below by the job's own
   minimum). No viewers: the job packs nothing.
 
-### 2.4 The viewer (the page)
+### 2.5 The viewer (the page)
 
 - `?follow=<relay url>/<run>` (and the API and MCP: `follow(url)`): reads the header, builds a
   view-only `AmrSim` for the run's setup, and fills it from each frame. Run, Step and Reset are
   disabled as in view-only mode; the summary says "Following <run>, t = ..., to level L of M".
 - What the viewer asks for: its field (changing the field menu asks for another), its level cap
   (the finest its budget holds, from `AmrSim.viewBlockBytes`, as view-only computes), its
+  precision (section 2.2), its
   cadence (a paused viewer asks for none and keeps the frame it has).
 - Needed in the client: replacing the whole tree and its blocks of a view-only `AmrSim` from a
   frame without rebuilding the device objects (today a view load builds the atlas once); blocks
@@ -114,13 +150,13 @@ crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that 
 - Between frames the display may blend the two latest where the tree did not change, so
   playback is not a slideshow.
 
-### 2.5 Where the cluster connects from
+### 2.6 Where the cluster connects from
 
 Runpod pods reach the internet: the first target. Whether Unity's compute nodes do is to be
 checked (`curl` from a GPU job); if not, the runner connects through an SSH tunnel to a login
 node opened by the job script, or the relay is reached through a proxy on the login node.
 
-### 2.6 Testing
+### 2.7 Testing
 
 Locally first: a job run by `cli.mjs` on this GPU, the relay on localhost, viewers as pages on
 another port (the shared dev server reloads pages on edits: GPU tests run on a static build).
@@ -207,8 +243,8 @@ In situ tools exist but none serves raw, view-driven data to many browsers that 
    retries, the cluster's network and the chained jobs.
 2. Frames to viewers over the WebSocket, or announced on it and fetched by HTTP (which caches
    and proxies more easily, and suits stage 1's shared pieces).
-3. Deflate in the runner (Node's zlib, CPU the job does not use) or in the page
-   (`CompressionStream`); or no compression of half floats at all, if it gains little.
+3. Whether the default precision is 12 bits of each block's range or a fixed error relative to
+   the viewer's colour range (fewer bits where a block's range is small against the display's).
 4. Whether the viewer must run the job's build: the field arrives baked, so a different build
    mostly works; the header carries the version and the viewer says when it differs.
 
@@ -217,7 +253,7 @@ In situ tools exist but none serves raw, view-driven data to many browsers that 
 1. The GPU merge and pack in `AmrSim`, with its unit test against `readForView`; its cost on the
    2048^3 double white dwarf locally (fewer levels) and on a pod.
 2. The relay, the runner's `--stream`, the follow mode, all on localhost.
-3. A run on a pod watched from here; then Unity, with whatever section 2.5 finds.
+3. A run on a pod watched from here; then Unity, with whatever section 2.6 finds.
 4. View-only's region at full resolution (issue #22) for local files, then stage 1.
 5. Stage 2, then stages 3 and 4 as other codes are wanted.
 6. `docs/` and the CHANGELOG at each stage that ships.
