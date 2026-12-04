@@ -2,144 +2,190 @@
 
 Status (2026-12-04): an idea, nothing built.
 
-Goal: a simulation running on a cluster (Athena++, or another code that writes the same blocks)
-is watched while it runs from any number of browsers running Shaderous, through a relay on a
-public web server. Each viewer gets only the data its own view needs, and the relay tells the
-simulation what is being looked at, so that the simulation writes only that.
+Goal: a large Shaderous run on a cluster GPU (Unity, a Runpod pod) is watched while it runs from
+any number of browsers running Shaderous, through a relay on a public web server. Nothing goes
+through files: the running job packs what viewers are looking at straight from its GPU and
+streams it. Each viewer gets only what its own view needs, and the relay tells the job what is
+being looked at, so the job packs only that. Other codes (Athena++ and the like) come later,
+first through their files, then in situ.
 
-The client half mostly exists: `io/athdf.ts` reads Athena++ checkpoints, and view-only mode
-(`plans/view-only.md`, `SimConfig.viewOnly` and `viewBaked`, API `viewAthdf(url?)`) shows a file
-too large for this device by merging its fine blocks to a level that fits, holding one field.
-Following a run is, at first, that loader applied to each new frame.
+Shaderous on both ends makes the first step simpler than a general tool would be: the viewer
+receives the run's setup document, so it knows the problem, the equation of state, the species,
+the point masses and the box exactly, and the field it is sent is what its own menus would show.
+The viewer's display is view-only mode (`plans/view-only.md`: `SimConfig.viewOnly` and
+`viewBaked`, one field baked per block, nothing stepped), fed from the network instead of a file.
 
 ### Non-goals
 
 - Steering: viewers never change the physics, the refinement or the time step. They change only
-  what the simulation writes out for them.
-- Images rendered on the cluster (what ParaView Web and trame do). The point is that each viewer
-  renders, slices and probes on its own GPU.
-- Replacing the simulation's own outputs and checkpoints: those go on unchanged.
+  what the job packs for them.
+- Images rendered on the cluster (what ParaView Web and trame do). Each viewer renders, slices
+  and probes on its own GPU.
+- Replacing the job's own outputs: screenshots, checkpoints and `diag.jsonl` go on as now.
+- Exactness: a viewer sees the run at the cadence and resolution it asked for, in half
+  precision. Numbers that matter come from the job's own diagnostics and checkpoints.
 
 | Stage | What it adds |
 |---|---|
-| 0 | Prototype: whole frames from a folder watcher, a relay that stores them, a follow mode |
-| 1 | Tiles: the relay cuts frames into blocks; viewers fetch a coarse whole and the blocks in view |
-| 2 | Interest: viewers say what they show; the relay serves and caches by the union of views |
-| 3 | The simulation hook: the code writes only the blocks in the interest set |
-| 4 | Fork: continue the run here from the latest frame, at lower resolution |
+| 0 | Live from a Shaderous job: the whole box, one field, to a level cap; job, relay and viewers |
+| 1 | Regions: each viewer's view decides the blocks and levels; the relay serves and caches by the union of views |
+| 2 | Fork: continue the run here from the latest frame, at lower resolution |
+| 3 | Other codes through files (an `.athdf` watcher); AthenaK's format |
+| 4 | Other codes in situ (ADIOS2, Ascent) |
 
-Stage 0 is the first useful thing (watch a run, coarse). Stage 1 makes it affordable for many
-viewers. Stage 3 removes the cost of whole dumps on the cluster's side.
+Stage 0 is the first useful thing: watch a 2048^3 double white dwarf from a laptop. Stage 1 makes
+the finest levels reachable and many viewers affordable.
 
-## 1. Why not whole frames
+## 1. Sizes
 
-A 512^3 dump of five float32 variables is 2.7 GB; a 1024^3 one, 21 GB. The 3.5 GB magnetized
-checkpoint in `plans/view-only.md` opens at level 3 of 5 in the default 2.5 GB budget, so most of
-what would be sent is merged away on arrival. Whole frames serve one viewer on a fast link, at a
-cadence of minutes. Sending only what the view shows, at the resolution its pixels resolve,
-divides that by tens to thousands: a slice across the whole of a 1024^3 run needs the finest
-level (1024 cells across fewer than 1920 pixels), but only the blocks the plane crosses, 16
-cells thick: one field of it in half precision is 1024^2 x 16 x 2 bytes, 32 MB, against 21 GB.
-Zoomed out in a 3D view, coarse levels suffice and it is less again.
+The double white dwarf at 2048^3 on Unity holds 23,000 to 28,000 blocks of 16^3 cells. One field
+plus density in half precision (what view-only's baked atlas holds, rg32float there) is 16 kB a
+block: 380 MB for every leaf, too much to send every frame. Merged to level 3 of 5 it is a few
+thousand blocks, tens of MB, deflated perhaps by half. A step takes 0.6 to 1.9 s there, and a
+viewer wants a frame every few seconds to a minute, so a frame of that size every 10 s is a few
+MB/s: fine from a pod, to be checked from Unity (section 4). Stage 1 brings the finest levels in
+only where someone looks: a slice across the whole box at full resolution is the blocks the plane
+crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that at the level a
+1920-pixel screen resolves.
 
-## 2. Pieces
+## 2. Stage 0: live from a Shaderous job
 
-1. **Uploader** (on the cluster). Compute nodes usually cannot reach the internet, so it runs on
-   a login or data-transfer node and only opens outgoing connections (no firewall changes). In
-   stages 0 to 2 it watches the run's output folder for new `.athdf` files and sends them; no
-   change to the simulation. Cluster rules on long-lived processes on login nodes vary: a cron
-   job running the upload, or a data-transfer node, is the fallback.
-2. **Relay** (public server; Node, like the rest of the tooling). Accepts frames with a token;
-   keeps the latest few; tells connected viewers when a frame arrives (WebSocket, or server-sent
-   events with plain HTTP fetches for the data); from stage 1 serves blocks; from stage 2 keeps
-   the viewers and their views, and publishes the interest set.
-3. **Follow mode** (the page). `?follow=<relay url>`, an API call and an MCP tool: loads each new
-   frame through the view-only path, with the time slider over the frames received.
+### 2.1 Packing on the GPU (the job's page)
 
-## 3. Stage 0: prototype
+- **What**: for a frame, the leaves' field (any the field menu offers, the derived ones too) and
+  density, at most at level L. Leaves finer than L are merged to their ancestor at L first. The
+  running tree keeps nothing in parents (`amr/tree.ts`: coarse data is restricted on the fly), so
+  the merge is a GPU pass into a scratch atlas of the ancestors needed, finest level first, with
+  view-only's rules (density and pressure by volume, velocities and scalars by mass, species by
+  mass), and the field is baked after merging, from the merged primitives (a temperature from
+  averaged density and pressure, not an average of temperatures), as `readForView` then
+  `amr/field.wgsl` `bake` do for a file.
+- **Out**: half precision (log for positive fields, the choice view-only's atlas makes), packed
+  block after block into one storage buffer, copied to a mappable one. The tree for the frame
+  (level and position of each block sent) is small and comes from `BlockTree` on the CPU.
+- **Never stalls the run**: the pack is encoded between steps, after the step's own work, and
+  read back with `mapAsync` while stepping goes on, as the pipelined re-mesh checks are; while a
+  frame is still being read or sent, the next one is skipped. Unlike `readLeaves`, it does not
+  `closeCycle` or `flush`, so it does not end a batch of steps. With time bins on, a frame is
+  taken only where all bins are in step.
+- **Also in a frame**: time, step, the field's range, point masses and sinks, light particles
+  (positions, decimated past a cap), the diagnostics line `diag.jsonl` gets.
+- **Cost to measure**: the pack's GPU time and its copy against the step (target: under 1% at
+  the frame cadence), and the scratch atlas's memory against the run's budget (target: taken
+  from the headroom, never shrinking the blocks the run may hold; refused with a message when
+  there is none).
 
-- Uploader: a shell loop (`inotifywait` or polling, then `curl` of each new file) or a short
-  Python script.
-- Relay: one upload endpoint, one announce channel, files served whole (with HTTP range support,
-  which the view-only reader can use later).
-- Page: on each announcement, `viewAthdf(url)` of the new frame, keeping the camera, field and
-  colour range. Frames arrive minutes apart, so a full reload is acceptable here.
-- Between frames, the display may blend the two latest (same tree only), so playback is not a
-  slideshow.
+### 2.2 The runner (on the cluster)
 
-## 4. Stage 1: tiles
+- `cli.mjs --stream <relay url>` with the token in an environment variable (not on the command
+  line, where `ps` and Slurm show it). The page posts each packed frame as binary to the
+  runner's own local HTTP server (the one that already serves files to the page,
+  `session.mjs`), not through `page.evaluate` (whose base64 chunks are how `snapshotOut` moves a
+  whole state, too slow for this).
+- The runner keeps one outgoing WebSocket to the relay: sends the run's header once (setup
+  document, build version, box, units) and then frames, deflated; receives what viewers want
+  (section 2.4) and hands it to the page. If the relay is unreachable it retries with backoff and
+  the run goes on; streaming never stops or slows the run.
+- The chained Slurm jobs (`dwd.sbatch`) pass `--stream` on, so a viewer follows a run across its
+  segments; a new segment sends its header again.
 
-- The relay reads each frame once and writes it as tiles: one per block (level and logical
-  position, as `BlockTree` keys them) and variable, in half precision (log for positive fields,
-  as decided for view-only's atlas), compressed. Plus the tree and the metadata as a small JSON.
-- A viewer first fetches the tree and a coarse version of the whole domain (merged to a level
-  chosen from its budget: what view-only computes today), then the blocks of the region in view
-  at the level its pixels need, replacing their ancestors. This is view-only stage 4's "region at
-  full resolution" (issue #22), fed from the network instead of an open file; building that
-  first, for local files, is the natural way in.
-- Needed in the client: adding and replacing blocks in a view-only `AmrSim` without rebuilding
-  it (today a view load builds the atlas once), and dropping blocks that left the view when the
-  budget is full.
-- Several viewers asking for the same block get the same cached tile.
+### 2.3 The relay (public server)
 
-## 5. Stage 2: the interest set
+- Node, one process: the job connects with its token; viewers connect with a link token of their
+  own (a run need not be public). Several runs at once, each by a name.
+- Keeps the header and the latest frame (and the last few, so a viewer joining sees something at
+  once and can scrub back a little), and forwards each new frame to the viewers that asked for
+  that field and level.
+- Keeps the viewers and what each wants, and sends the job the union: the fields asked for, the
+  finest level cap any viewer can hold, the shortest cadence (bounded below by the job's own
+  minimum). No viewers: the job packs nothing.
+
+### 2.4 The viewer (the page)
+
+- `?follow=<relay url>/<run>` (and the API and MCP: `follow(url)`): reads the header, builds a
+  view-only `AmrSim` for the run's setup, and fills it from each frame. Run, Step and Reset are
+  disabled as in view-only mode; the summary says "Following <run>, t = ..., to level L of M".
+- What the viewer asks for: its field (changing the field menu asks for another), its level cap
+  (the finest its budget holds, from `AmrSim.viewBlockBytes`, as view-only computes), its
+  cadence (a paused viewer asks for none and keeps the frame it has).
+- Needed in the client: replacing the whole tree and its blocks of a view-only `AmrSim` from a
+  frame without rebuilding the device objects (today a view load builds the atlas once); blocks
+  whose tree position did not change are written in place.
+- Between frames the display may blend the two latest where the tree did not change, so
+  playback is not a slideshow.
+
+### 2.5 Where the cluster connects from
+
+Runpod pods reach the internet: the first target. Whether Unity's compute nodes do is to be
+checked (`curl` from a GPU job); if not, the runner connects through an SSH tunnel to a login
+node opened by the job script, or the relay is reached through a proxy on the login node.
+
+### 2.6 Testing
+
+Locally first: a job run by `cli.mjs` on this GPU, the relay on localhost, viewers as pages on
+another port (the shared dev server reloads pages on edits: GPU tests run on a static build).
+Unit tests: the GPU merge against `readForView`'s CPU merge on the same state (mass, momentum,
+scalar kept to 1e-4, as view-only's tests); a frame's blocks against `slice` of the run. Then a
+pod, then Unity.
+
+## 3. Stage 1: regions
 
 What a viewer asks for, sent when its view changes (debounced) and renewed while it stays:
 
 - **Region**: for a slice or projection, the blocks the visible area crosses; for the volume
-  view, the blocks inside the view frustum (much more: the volume view needs every line of
-  sight). A margin around the view hides small pans.
+  view, the blocks inside the view frustum (much more: it needs every line of sight). A margin
+  around the view hides small pans.
 - **Level**: the finest whose cells are at least about a screen pixel. Finer is wasted.
-- **Variables**: the field shown and what it is derived from (temperature needs density and
-  pressure; the volume view's density cut needs density, as view-only's baked atlas has).
-- **Cadence**: how often it wants a new frame (a paused viewer wants none).
+- **Field and cadence**, as in stage 0.
 
 Requests name a region and a resolution, not block ids: the tree changes between frames as the
-mesh refines, and a block asked for may no longer exist.
+mesh refines. The relay rounds requests to blocks, takes the union across viewers and sends it to
+the job, which packs those blocks at those levels (the stage 0 merge, by region). The coarse
+whole box at a low cadence stays in the set while anyone watches, so a viewer that moves
+somewhere new has something to show at once and refines when its blocks come. Several viewers
+asking for the same block get the same cached piece. Viewers that stop renewing expire.
 
-The relay rounds requests to blocks, takes the union across viewers, and publishes it as the
-interest set (an endpoint the simulation polls). Viewers that stop renewing expire after a
-timeout. The coarse whole domain at a low cadence is always in the set while anyone watches, so a
-viewer that moves somewhere new has something to show at once and refines when its blocks come.
+In the client this is view-only stage 4's "region at full resolution" (issue #22), fed from the
+network: blocks added and replaced inside a coarse whole, and dropped when they leave the view
+and the budget is full. Building that for local files first is a natural way in.
 
-## 6. Stage 3: the simulation hook
+A cap in the job: at most so many MB a frame; past it, the lowest-priority requests (finest
+levels first, then the least-watched regions) are dropped.
 
-- Every N steps (or every so much simulated or wall time), rank 0 fetches the interest set from
-  the relay (outgoing, so the firewall story stays simple; through a proxy on the login node if
-  compute nodes have no outbound access at all) and broadcasts it.
-- Each rank turns the regions into its own current blocks at the asked level (restricting finer
-  ones to it, as view-only's merge does: density and pressure by volume, velocities by mass) and
-  sends them.
-- Transport: rather than a new one, write through ADIOS2 (its SST engine to a gatherer on the
-  login node, its DataMan engine over the wide area, which compresses with ZFP), or through
-  Ascent's Conduit data model, so codes that already speak one of these (AMReX codes such as
-  Nyx and Castro build with Ascent; PIConGPU streams through openPMD and ADIOS2) feed the relay
-  without changes of their own. libyt (GAMER, Enzo) is the closest existing thing in spirit: data
-  stays in the simulation's memory and a remote client asks for what it wants.
-- A cap: at most so many MB an output, or a share of wall time; past it, the lowest-priority
-  requests (finest levels first, then least-watched regions) are dropped. With no viewers the
-  interest set is empty and the code writes nothing extra.
-- Athena++ has none of these libraries; the hook would be a user output in its problem
-  generator interface, or a small patch. AthenaK writes its own binary format, so for stages 0
-  to 2 the relay needs a reader for it.
+## 4. Stage 2: fork
 
-## 7. Stage 4: fork
+The latest frames are the run's state, so "Run from here" applies: continue it in this page at
+the resolution that fits, for what-if tests while the big run goes on. That needs the primitives,
+not one baked field: a fork asks the job for a frame with all of them (once, at the level cap
+that fits here), as a snapshot `loadSnapshot` takes.
 
-The latest frame is a snapshot like any restart, so "Run from here" (view-only stage 5) applies:
-continue the cluster run's state in this page at the resolution that fits, for what-if tests
-while the big run goes on. The setup comes from the file's metadata; whatever the remote code
-does that Shaderous does not is a mismatch to report, not to hide.
+## 5. Stage 3: other codes, through files
 
-## 8. Security and cost
+The relay and the viewer stay; the job side is replaced by an uploader on the cluster that
+watches a run's output folder for new `.athdf` files and sends them (a login or data-transfer
+node; only outgoing connections). The relay merges each file (`readForView`, in Node) into the
+frames stage 0 defines, for the fields viewers ask, and with stage 1, by region. The header is
+built from the file's metadata. AthenaK writes its own binary format, so a reader for it.
 
-- Uploads and the simulation's polling need a token; viewers a link with its own token (a run
-  may not be public).
-- Viewers influence the cluster job's I/O, so requests are rate-limited and capped per viewer,
-  and the relay, not a viewer, decides the interest set.
+## 6. Stage 4: other codes, in situ
+
+A hook in the other code: every N steps rank 0 fetches the union of views from the relay and
+broadcasts it; each rank packs its blocks in the region at the level asked and sends them.
+Rather than a new transport, write through ADIOS2 (SST within the site, DataMan over the wide
+area, with ZFP compression) or Ascent's Conduit model, so codes that already speak one of these
+(AMReX codes such as Nyx and Castro build with Ascent; PIConGPU streams through openPMD and
+ADIOS2) feed the relay through one consumer on the login node. Athena++ has none of these: a
+user output in its problem generator, or a small patch.
+
+## 7. Security and cost
+
+- The job's and the viewers' tokens are separate; the job's never reaches a page.
+- Viewers influence what the job packs, so requests are capped per viewer and the relay, not a
+  viewer, decides the union; the job bounds the cadence and frame size whatever it is asked.
 - The relay's egress is the running cost; it scales with what viewers look at, not with the
-  run's size, once stage 1 is in.
+  run's size.
 
-## 9. Precedents
+## 8. Precedents
 
 In situ tools exist but none serves raw, view-driven data to many browsers that render it:
 
@@ -150,28 +196,28 @@ In situ tools exist but none serves raw, view-driven data to many browsers that 
   Summit (sampling that keeps halos).
 - ADIOS2 (ORNL): I/O with file or streaming engines; SST within a site, DataMan across sites
   (KSTAR fusion data from Korea to US analysis).
-- libyt: yt and Jupyter inside GAMER and Enzo.
+- libyt: yt and Jupyter inside GAMER and Enzo; data stays in the simulation's memory and a
+  remote client asks for what it wants, the closest in spirit.
 - ParaView Web and trame: ParaView in a browser, by streamed images.
 
-## 10. Open decisions
+## 9. Open decisions
 
-1. WebSocket or server-sent events plus HTTP for tiles: SSE and plain fetches cache and proxy
-   more easily; WebSocket carries the viewers' requests on the same connection.
-2. Tile format: our own (tree JSON plus compressed half-precision blocks) or a standard one
-   (Zarr shards, which browsers can read by HTTP ranges).
-3. Whether the relay re-tiles `.athdf` files (stages 0 to 2) in Node with the existing reader,
-   or the uploader does it on the cluster side (less to upload, more to install there).
-4. How the simulation side is written: an ADIOS2 or Ascent consumer on the login node that
-   forwards to the relay (works for any code that speaks them), or a small library linked into
-   the code that talks to the relay directly.
+1. Whether the page talks to the relay itself (a WebSocket from Chromium) instead of through the
+   runner: one hop fewer, but the token would be in the page, and the runner already handles
+   retries, the cluster's network and the chained jobs.
+2. Frames to viewers over the WebSocket, or announced on it and fetched by HTTP (which caches
+   and proxies more easily, and suits stage 1's shared pieces).
+3. Deflate in the runner (Node's zlib, CPU the job does not use) or in the page
+   (`CompressionStream`); or no compression of half floats at all, if it gains little.
+4. Whether the viewer must run the job's build: the field arrives baked, so a different build
+   mostly works; the header carries the version and the viewer says when it differs.
 
-## 11. Order of work
+## 10. Order of work
 
-1. Stage 0: relay, folder-watching uploader, follow mode over whole files. Try it on a Unity or
-   Runpod run.
-2. View-only's region at full resolution (issue #22) for local files, with blocks added and
-   replaced in a view-only `AmrSim`.
-3. Stage 1 tiles in the relay; the follow mode fetches a coarse whole and the blocks in view.
-4. Stage 2 interest set; measure egress against stage 0 with a few viewers.
-5. Stage 3 hook in one code (Athena++ through a user output, or an AMReX code through Ascent).
-6. Stage 4, then `docs/` and the CHANGELOG.
+1. The GPU merge and pack in `AmrSim`, with its unit test against `readForView`; its cost on the
+   2048^3 double white dwarf locally (fewer levels) and on a pod.
+2. The relay, the runner's `--stream`, the follow mode, all on localhost.
+3. A run on a pod watched from here; then Unity, with whatever section 2.5 finds.
+4. View-only's region at full resolution (issue #22) for local files, then stage 1.
+5. Stage 2, then stages 3 and 4 as other codes are wanted.
+6. `docs/` and the CHANGELOG at each stage that ships.
