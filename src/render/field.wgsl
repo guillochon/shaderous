@@ -206,3 +206,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   }
   range_end(lix);
 }
+
+// The live stream's pack (stream/pack.wgsl): a uniform grid's blocks are its cells, cut 16 a
+// side (io/view.ts blocksOfUniform), all at the finest level, so a sample is a cell.
+fn pack_texel(cell: vec3<i32>, level: u32, k: i32) -> vec3<i32> {
+  return min(cell, vec3<i32>(P.dims.xyz) - 1);
+}
+fn pack_bcc(c: vec3<i32>) -> vec3<f32> { return bcell(c); }
+fn pack_flat() -> bool { return P.dims.z == 1u; }
+fn pack_line() -> bool { return P.dims.y == 1u; }
+#include "stream/pack.wgsl"

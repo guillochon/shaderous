@@ -14,6 +14,8 @@ import { bodyForcesFrom, FORCE_CHANNELS, forcesOn, WallForces, wallSlots, type B
 import { cutGeometry, cutSlot, CutTextures, type CutGeometry } from './hydro/cut';
 import { MAX_MOVING, movingBodies, movingFlags } from './hydro/moving';
 import { beginPass } from './gpu/timing';
+import { encodeStreamPack, packPipeline, readStreamPack, streamVars, type StreamPackPlanner, type StreamPacked } from './stream/gpu_encode';
+import { uniformMesh } from './stream/gpu_pack';
 import { Multigrid } from './gravity/multigrid';
 import { LumpReader, lumpGrid } from './gravity/lumps';
 import { MassSums } from './gravity/mass_sums';
@@ -3841,6 +3843,39 @@ export class Sim implements Simulation {
   }
   get speciesStride(): number {
     return this.speciesGroups ? this.nz : 0;
+  }
+
+  /** The live stream's pack (stream/pack.wgsl in render/field.wgsl). */
+  private pPack?: GPUComputePipeline;
+  /** A uniform grid's live stream frames are made on the GPU (stream/gpu_pack.ts StreamSource) when cut into blocks of 16. */
+  get canStreamPack(): boolean {
+    return [this.nx, this.ny, this.nz].every((n) => n === 1 || n % 16 === 0);
+  }
+  /** The grid as the live stream's frames cut it (io/view.ts blocksOfUniform), its level, and the variables packed. */
+  streamGrid() {
+    const m = uniformMesh([this.nx, this.ny, this.nz]);
+    return { rootSize: m.rootSize, blockSize: m.blockSize, fileLevel: m.fileLevel, vars: streamVars(!!this.mhd, this.speciesGroups ? this.cfg.problem.species : []) };
+  }
+  /**
+   * The live stream's frame made on the GPU from the state as it stands (AmrSim.streamPack): a
+   * submission of its own, between the page's batches of steps, read back while they go on.
+   */
+  async streamPack(plan: StreamPackPlanner): Promise<StreamPacked> {
+    const d = this.device;
+    if (!this.pPack) {
+      const h = hydroSlots(this.cfg);
+      const code = assemble(Sim.fieldShader, { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
+      this.pPack = await packPipeline(d, code);
+    }
+    const m = uniformMesh([this.nx, this.ny, this.nz]);
+    const p = plan({ levels: m.levels, locations: m.locations });
+    const enc = d.createCommandEncoder();
+    const res = { 9: this.noFaces().createView(), ...this.fieldResources(this.cur, this.speciesCur), 0: this.params };
+    const packed = encodeStreamPack(d, enc, this.pPack, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
+    const clock = d.createBuffer({ label: 'stream pack: clock', size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    enc.copyBufferToBuffer(this.clock, 0, clock, 0, CLOCK_BYTES);
+    d.queue.submit([enc.finish()]);
+    return readStreamPack({ clock, scratch: packed.scratch, read: packed.read, plan: p });
   }
   get radCur(): number {
     return this.rad?.cur ?? 0;

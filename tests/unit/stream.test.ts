@@ -4,7 +4,8 @@ import { packFrame, snapshotReader, streamHeader } from '../../src/stream/job';
 import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW } from '../../src/stream/wire.js';
 import type { Snapshot } from '../../src/io/snapshot';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
-import { framePlan } from '../../src/stream/gpu_pack';
+import { framePlan, uniformMesh } from '../../src/stream/gpu_pack';
+import { blocksOfUniform } from '../../src/io/view';
 
 const CELLS = 16 * 16 * 16;
 const info = { time: 0, steps: 0, level: 0, fileLevel: 0, caps: [{ leaves: 3, nodes: 3 }] };
@@ -205,5 +206,25 @@ describe('live stream from a snapshot', () => {
     const { json } = new FrameDecoder().decode(packFrame(s, { vars: [], level: 9, bits: 12 }, new FrameEncoder()));
     expect(json.levels.length).toBe(4);
     expect(json.cells).toBe(256);
+  });
+});
+
+describe('live stream on the GPU', () => {
+  it("cuts a uniform grid as the snapshot path does (Sim.streamPack's mesh)", () => {
+    for (const [nx, ny, nz] of [
+      [64, 32, 1],
+      [48, 48, 48],
+      [256, 1, 1],
+      [128, 128, 1],
+    ]) {
+      const ndim = nz > 1 ? 3 : ny > 1 ? 2 : 1;
+      const s: Snapshot = { ndim, rootSize: [nx, ny, nz], blockSize: [nx, ny, nz], lo: [0, 0, 0], hi: [1, 1, 1], time: 0, steps: 0, levels: Int32Array.from([0]), locations: Int32Array.from([0, 0, 0]), data: { rho: new Float32Array(nx * ny * nz) } };
+      const h = blocksOfUniform(snapshotReader(s)).header();
+      const m = uniformMesh([nx, ny, nz]);
+      expect(m.rootSize).toEqual(h.rootSize);
+      expect(m.blockSize).toEqual(h.blockSize);
+      expect(Array.from(m.levels)).toEqual(Array.from(h.levels));
+      expect(Array.from(m.locations)).toEqual(Array.from(h.locations));
+    }
   });
 });

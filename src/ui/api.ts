@@ -41,8 +41,7 @@ import { cloneSetup, SETUP_FORMAT, setPath, type SetupSpec } from '../setup/spec
 import { ensureMeshFiles, missingMeshFiles, putMeshFile } from '../geometry/store';
 import { FrameEncoder } from '../stream/codec';
 import { packFrame, streamHeader, type StreamRequest } from '../stream/job';
-import { encodePacked, framePlan } from '../stream/gpu_pack';
-import { BS } from '../amr/tree';
+import { GpuFrameEncoder, isStreamSource, type StreamSource } from '../stream/gpu_pack';
 import { splitFrame } from '../stream/wire.js';
 import type { Follower, FollowOptions } from '../stream/follow';
 
@@ -861,8 +860,18 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   let heldAthdf: Uint8Array | null = null;
   /** The snapshot snapshotOut() captured, until snapshotDone(). */
   let heldSnapshot: Snapshot | null = null;
-  /** The live stream's encoder (streamFrame): what was sent, so unchanged blocks go out as such. */
-  const streamEncoder = new FrameEncoder();
+  /**
+   * The live stream's encoders (streamFrame): what was sent, so unchanged blocks go out as
+   * such. Frames are made on the GPU from the running state, or on the CPU from a snapshot (a
+   * check, `cpu`); they count on together, and a frame from one leaves the other's memory stale.
+   */
+  const streamCount = { seq: 0 };
+  const streamEncoder = new FrameEncoder(streamCount);
+  let gpuEncoder: GpuFrameEncoder | null = null;
+  const resetStream = () => {
+    streamEncoder.reset();
+    gpuEncoder?.reset();
+  };
   /** The snapshot snapshotIn() set out, which snapshotPut() fills for loadSnapshot(). */
   let incomingSnapshot: { snap: Snapshot; arrays: Map<string, Int32Array | Float32Array> } | null = null;
   /** The .athdf file athdfPut is putting together for loadAthdf(), and how many bytes have come. */
@@ -1448,20 +1457,16 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     /** The live stream: pack a frame for `request` and post it to the server that serves the page (the runner). */
     streamFrame: async (request: StreamRequest) => {
       const sim = app.sim();
-      const gpu = sim instanceof AmrSim && sim.canStreamPack && !request.cpu;
-      // On the GPU (AmrSim.streamPack): not in turn with other calls, so a run going on is not
+      const gpu = isStreamSource(sim) && sim.canStreamPack && !request.cpu;
+      // On the GPU (stream/gpu_pack.ts): not in turn with other calls, so a run going on is not
       // stopped; packed at the end of the cycle being stepped, or at once between runs.
       const pack = async () => {
-        const s = sim as AmrSim;
-        const c = app.cfg();
-        const n0 = s.n >> c.amrLevels;
-        const flat = c.ndim < 3;
-        const grid = { rootSize: [n0, n0, flat ? 1 : n0], blockSize: [BS, BS, flat ? 1 : BS] };
+        const s = sim as unknown as StreamSource & { device: GPUDevice };
+        if (gpuEncoder?.device !== s.device) gpuEncoder = new GpuFrameEncoder(s.device, streamCount);
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error('the frame was not packed within 60 s')), 60_000)));
         try {
-          const packed = await Promise.race([s.streamPack((mesh) => framePlan(mesh, grid, c.amrLevels, request)), late]);
-          return encodePacked(packed, request.bits, streamEncoder);
+          return await Promise.race([gpuEncoder.frame(s, request), late]);
         } finally {
           clearTimeout(timer);
         }
@@ -1469,23 +1474,33 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       const send = async () => {
         if (!gpu) current();
         const t0 = performance.now();
-        const bytes = gpu ? await pack() : packFrame((await app.snapshot()).snap, request, streamEncoder);
+        let bytes: Uint8Array;
+        try {
+          bytes = gpu ? await pack() : packFrame((await app.snapshot()).snap, request, streamEncoder);
+        } catch (e) {
+          resetStream();
+          throw e;
+        }
+        // (What the viewers hold is now this encoder's: the other's memory of it is stale.)
+        if (gpu) streamEncoder.reset();
+        else gpuEncoder?.reset();
         const ms = Math.round(performance.now() - t0);
         const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
         if (!res.ok) {
           // The relay did not take it: what it holds is not what this side thinks it sent.
-          streamEncoder.reset();
+          resetStream();
           throw new Error(`the frame was not taken: ${await res.text()}`);
         }
         const head = splitFrame(bytes).json;
-        return { seq: head.seq, time: head.time, level: head.level, fileLevel: head.fileLevel, blocks: head.levels.length, ms, gpu, ...streamEncoder.last };
+        const last = gpu ? gpuEncoder!.last : streamEncoder.last;
+        return { seq: head.seq, time: head.time, level: head.level, fileLevel: head.fileLevel, blocks: head.levels.length, ms, gpu, ...last };
       };
       return gpu ? send() : serial(send);
     },
     /** The live stream: send the next frame whole. */
     streamReset: () =>
       serial(async () => {
-        streamEncoder.reset();
+        resetStream();
       }),
     /** Follow a run streamed live through a relay (stream/follow.ts). */
     follow: (url: string, opts: FollowOptions = {}) =>

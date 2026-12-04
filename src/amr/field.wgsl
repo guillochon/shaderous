@@ -366,61 +366,23 @@ fn bake(@builtin(global_invocation_id) gid: vec3<u32>) {
   textureStore(BKW, bk_texel(slot, l), vec4<f32>(x, rho, 0.0, 0.0));
 }
 
-// `pack`: the live stream's frame from the running state (stream/gpu_pack.ts,
-// plans/live-stream.md section 2.1). Each target block of the frame, at its own level, is the
-// leaf cells under it merged as io/view.ts merges a file: density, pressure by volume, velocity
-// and the passive scalar by mass. Each target cell samples the leaves under it at the finest
-// level beneath the block (2^depth samples an axis), a sample the leaf cell there, so a coarser
-// leaf counts by its volume. BAKE_IN: [0] targets, [1] variables, [2..8) each variable's code
-// (0 rho, 1 press, 2-4 vel1-3, 5 r0), then per target its level, block position (3) and depth.
-// PACK_OUT: per target, per variable, the block's cells as [z][y][x].
-@group(0) @binding(27) var<storage, read_write> PACK_OUT: array<f32>;
-const PACK_HEAD = 8u;
-
-@compute @workgroup_size(8, 8, 4)
-fn pack(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let n = BAKE_IN[0];
-  let nv = BAKE_IN[1];
-  let t = gid.x / u32(BS);
-  let depthZ = select(u32(BS), 1u, is2d());
-  if (t >= n || gid.y >= u32(BS) || gid.z >= depthZ) { return; }
-  let l = vec3<i32>(i32(gid.x % u32(BS)), i32(gid.y), i32(gid.z));
-  let h = PACK_HEAD + 5u * t;
-  let level = BAKE_IN[h];
-  let at = vec3<i32>(i32(BAKE_IN[h + 1u]), i32(BAKE_IN[h + 2u]), i32(BAKE_IN[h + 3u]));
-  let k = 1 << BAKE_IN[h + 4u];
-  let kz = select(k, 1, is2d());
+// The live stream's pack (stream/pack.wgsl): the leaf cell under each sample.
+fn pack_texel(cell: vec3<i32>, level: u32, k: i32) -> vec3<i32> {
   let ncell = f32(i32(P.amr.y << level) * BS * k);
-  var srho = 0.0;
-  var sp = 0.0;
-  var sm = vec3<f32>(0.0);
-  var ss = 0.0;
-  for (var z = 0; z < kz; z++) {
-    for (var y = 0; y < k; y++) {
-      for (var x = 0; x < k; x++) {
-        let q = (vec3<f32>((at * BS + l) * k + vec3<i32>(x, y, z)) + 0.5) / ncell;
-        let f = leaf_at(q);
-        let u1 = textureLoad(U1, f.c, 0);
-        let u2 = textureLoad(U2, f.c, 0);
-        let rho = max(u1.x, P.rho_floor);
-        comp_use(comp_tex(f.c));
-        srho += rho;
-        sp += eos_pressure(rho, u2.y);
-        sm += u1.yzw;
-        ss += u2.z;
-      }
-    }
-  }
-  let N = f32(k * k * kz);
-  let cells = u32(BS * BS) * depthZ;
-  let i = (gid.z * u32(BS) + gid.y) * u32(BS) + gid.x % u32(BS);
-  for (var v = 0u; v < nv; v++) {
-    let code = BAKE_IN[2u + v];
-    var x = srho / N;
-    if (code == 1u) { x = sp / N; }
-    // (Components chosen by select: no run-time index into a vector.)
-    if (code >= 2u && code <= 4u) { x = select(select(sm.z, sm.y, code == 3u), sm.x, code == 2u) / srho; }
-    if (code == 5u) { x = ss / srho; }
-    PACK_OUT[(t * nv + v) * cells + i] = x;
-  }
+  return leaf_at((vec3<f32>(cell) + 0.5) / ncell).c;
 }
+// (From the block's own faces, texel BS holding its upper ones: magnetic_value above.)
+fn pack_bcc(c: vec3<i32>) -> vec3<f32> {
+  let lo = textureLoad(BF, c, 0).xyz;
+  var hi = lo;
+  for (var a = 0; a < 3; a++) {
+    if ((a == 2 && is2d()) || (a == 1 && is1d())) { break; }
+    var e = vec3<i32>(0);
+    e[a] = 1;
+    hi[a] = textureLoad(BF, c + e, 0)[a];
+  }
+  return 0.5 * (lo + hi);
+}
+fn pack_flat() -> bool { return is2d(); }
+fn pack_line() -> bool { return is1d(); }
+#include "stream/pack.wgsl"

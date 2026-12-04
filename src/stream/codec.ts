@@ -27,7 +27,6 @@ export class FrameEncoder {
   private held = new Map<string, Float32Array>();
   /** per variable, whether it went out in log2 last */
   private wasLog = new Map<string, boolean>();
-  private seq = 0;
   /** what the last frame held, by kind: for the runner's log */
   last = { same: 0, uniform: 0, quant: 0, raw: 0, bytes: 0 };
 
@@ -36,6 +35,9 @@ export class FrameEncoder {
     this.held.clear();
     this.wasLog.clear();
   }
+
+  /** `counter`: the frames' sequence, shared with another encoder of the same stream (stream/gpu_pack.ts). */
+  constructor(private counter = { seq: 0 }) {}
 
   encode(blocks: FrameBlocks, vars: string[], bits: number, info: FrameInfo): Uint8Array {
     const n = blocks.levels.length;
@@ -131,7 +133,7 @@ export class FrameEncoder {
     for (let i = 0; i < n; i++) for (let k = 0; k < vars.length; k++) records.push(perVar[k][i]);
     const json: FrameJson = {
       ...info,
-      seq: ++this.seq,
+      seq: ++this.counter.seq,
       cells,
       vars,
       log: logs,

@@ -1,8 +1,9 @@
 // The job's side of the live stream (plans/live-stream.md, stage 0): a frame of the run's state,
 // its blocks merged to the level the viewers can hold, the variables they asked for, packed by
-// stream/codec.ts. For now the state comes from the run's snapshot (app.snapshot(): every leaf
-// read back from the GPU, the step pipeline drained); packing on the GPU without stopping the
-// run is the plan's next step.
+// stream/codec.ts, from the run's snapshot (app.snapshot(): every leaf read back from the GPU,
+// the step pipeline drained). Runs make their frames on the GPU instead, without stopping
+// (stream/gpu_pack.ts); this is the check they are held to (StreamRequest.cpu) and what a run
+// the GPU cannot pack (a uniform grid whose sides are not multiples of 16) falls back on.
 import type { AthdfReader } from '../io/athdf';
 import { blockCells, maxLevel, type Snapshot } from '../io/snapshot';
 import { blocksOfUniform, countAtCap, streamForView, type ViewBatch } from '../io/view';
