@@ -1,7 +1,14 @@
 # Plan: mixed rock-water cells that keep their pressure
 
-Status (2026-12-04): the failing test is written (`aneos-sliding-interface`, run in the GPU suite
-as a known failure). The fix below is not started.
+Status (2026-12-04): fixed for now without the five-equation model (see "What fixed it" below),
+by three changes: the composition guard fires between ANEOS materials at any difference, so faces
+at a material interface are first order; the update reads the new state with the composition the
+step leaves the cell with; and first-order faces keep the cell's hydrostatic pressure change.
+`aneos-sliding-interface` passes (pressure within 5e-5 of its own, at rest and carried across), and
+the icy world holds to t = 10, uniform and adaptive. Carried across the grid, though, cold rock
+gains energy at its surface faces, mixture or not ("Carried across the grid" below). The five-equation model stays the plan if a
+first-order mixed layer spreads too far in a long collision, or if shocks through mixed cells show
+the same trouble.
 
 ## The problem
 
@@ -30,14 +37,153 @@ What the diagnostics showed (center slices every 0.5 to t = 8 at 128^3, on 3fcb2
   the body still blew up, at t = 4 instead of 5.
 - **The test.** `aneos-sliding-interface`: a pyrolite disc in water at 0.28 GPa and 156 K, carried
   across a periodic 64^2 box at 2.6 km/s. An interface moving at uniform pressure and velocity
-  should keep them uniform. Today the pressure ranges from 0.21 to 11.9 times its own, with speeds
-  a quarter of water's sound speed. At rest it drifts to 0.94 of its own by t = 0.5.
+  should keep them uniform. Before the fix the pressure ranged from 0.21 to 11.9 times its own,
+  with speeds a quarter of water's sound speed. (At rest it held to 1e-4; a drift to 0.94 first
+  measured there came from code units rounded in the test.)
 
 This is the known failure of mixing two materials by mass at one pressure and temperature: it
 cannot keep a moving interface in pressure balance (Abgrall 1996; Karni 1994). Gases forgive it.
 Stiff condensed matter does not, and a planet sliding across the grid mixes all the time.
 
-## The fix: a volume-fraction (five-equation) model
+## What fixed it
+
+Three changes, all needed (docs/numerics.md section 12 has them as they landed):
+
+1. **A guard for materials** (`species/mixture.ts`, COMP_JUMP_MATERIALS): faces of a cell next to
+   one of another composition go to first order, at any difference in the mass fraction (moment
+   y). With the gases' thresholds (1% to 5% in w) cells of 99.5% rock beside mixed ones stayed
+   second order. Without the guard the disc's pressure ranged over 0 to 8.4 times its own.
+2. **The new state read with its new composition** (`hydro/comp_after.wgsl`, in both update
+   passes). This was the hidden one. The update applied the floor on the internal energy (the
+   table's lowest isotherm, `dual_energy`) with the composition the cell started the step with:
+   a water cell that took in a fifth of its volume of rock read as water squeezed to 1.76 g/cm^3,
+   whose least energy is twice the mixture's, and was raised to it (1.5 times the pressure). It
+   showed only at full-size steps from the sharp start: a debug run that stopped at t = 0.004,
+   0.008, ... kept every cell above the floor, and passed, which first made the guard alone look
+   enough (in the suite it gave 0.97 to 1.08).
+3. **Hydrostatic balance at first order** (`to_side`, `hydro/flux.wgsl`): a first-order cell keeps
+   the hydrostatic part of its face pressure, -rho dphi / 2, with the density along its adiabat.
+   The guard alone moved `planet-settled`'s central density by 2.1% (bound: 40% of the reference's
+   2.3%); with this, 0.7% (1.3% before any of this).
+
+Also tried: the face internal energy taken from the cell instead of the face's own equation of
+state (0.83 to 1.15 with the gas-threshold guard and the floor bug; not kept).
+
+With all three: the sliding test holds the pressure to 5e-5, at rest and carried across, and the
+icy world (128^3, to t = 10) keeps its mass to 1e-6, uniform and with two levels of refinement,
+and its total energy settles after the start-up damping (-0.79844 from t = 4 on). Its mixed cells
+(5% to 95% rock) stay at 148 to 155 K, against 1000 to 2000 K by t = 5 before. All six ANEOS GPU
+tests pass. The cost: 16.5 ms a step on the icy world, against 14.8 (+11%).
+
+Left open:
+
+- **MHD.** The magnetized update passes (`mhd/update.wgsl`, `mhd/amr_update.wgsl`) do not call
+  comp_after; a magnetized run with two ANEOS materials still reads the new state with the old
+  composition.
+- **A mixed layer at first order spreads.** Measured below (carried across the grid): the whole
+  mantle is mixed after the body has moved one radius.
+- **Moving bodies.** Carried across the grid, a body with cold rock gains energy (below; cause
+  not yet found). Not yet checked: moon-forming-impact's energy drift.
+
+## Carried across the grid (2026-12-04, after f741219)
+
+The icy world in a box twice the preset's (8 units, 0.2 Earth radii each), 256 cells across at
+the finest of two refinement levels (the preset's 1/32 cell), start-up damping off, started at
+(-1.8, -0.9, 0) and moving at (0.9, 0.45, 0): 800 m/s, about Pluto's escape speed, to t = 4
+(four body radii). The same body at the same place at rest, for comparison.
+
+| run | eTot at t = 0 | eTot at t = 2 | eTot at t = 4 |
+| --- | --- | --- | --- |
+| icy world at rest | -0.79499 | -0.79482 | -0.79484 |
+| icy world moving | -0.2381 | -0.1508 | -0.0942 |
+| all water, moving | 0.21116 | 0.21110 | 0.21087 |
+| all rock, moving | -0.3670 | -0.1655 | +0.2135 |
+| icy world moving, before f741219 | -0.2381 | +0.5774 | (+1.01 at t = 3) |
+
+(The bulk motion's kinetic energy is 0.557; mass is kept exactly in all.) The moving icy world
+gains 26% of it as heat by t = 4: internal energy 0.122 to 0.214, and the body swells (eGrav
+-0.917 to -0.868). **The gain is the rock's, not the mixture's:** water alone carried the same
+way keeps its energy to 1e-3 of the heat, and rock alone gains more than the icy world.
+Today's fix halves it but does not touch the cause. A pressure floor 1e-32 in place of 1e-18
+changes nothing (eTot at t = 2 the same to 1e-4).
+
+**First suspect (not the main cause: see "Tried" below): the face's internal energy, inverted
+from its pressure.** to_side reconstructs
+density and pressure and takes the internal energy from them (eos_face). For cold rock at or
+below its zero-pressure density (3.33 g/cm^3 at 150 K) the pressure is 1e-20 dyn/cm^2 at any
+temperature up to where vapor appears, so the inversion is degenerate: any positive pressure is
+read as rock in the vapor dome, at the temperature whose vapor pressure it is (aneosFromP):
+
+| rho / rho0 | p = 3.6e-8 (the floor) | p = 1e2 | p = 1e7 dyn/cm^2 |
+| --- | --- | --- | --- |
+| 1.0 | 491 K | 491 K | 495 K |
+| 0.9 | 1284 K | 2114 K | 2118 K |
+| 0.5 | 1284 K | 2205 K | 3736 K |
+
+against 150 K and 3.4e7 erg/g above the table's lowest isotherm for the rock itself; the
+excess is 2e9 to 7e10 erg/g, where the bulk motion's kinetic energy is 2.5e9 erg/g. Water at
+the same states reads 50 to 250 K. Carried across the grid, the body's surface cells are part
+rock, part space: their densities fall below rho0, and the reconstructed face pressure,
+between a full neighbor's (about 5e8) and theirs, is positive. Each such face hands its cell
+rock at a thousand or more kelvin. At rest no energy crosses a face, which is why the settled
+tests never saw it. In the moving all-rock body the hot cells (over 500 K) are at a median
+density of 0.83 of the central one (below rho0, 0.985 of it), in a shell at the surface, all
+round; cells at the 50 K floor, likewise below rho0, sit beside them.
+
+**The mixed layer spreads at first order.** In the moving icy world every water cell holds 5% to
+95% rock by t = 1 (the body has moved 32 cells; first-order upwinding spreads a front by about
+sqrt(32), 5 or 6 cells, and the mantle is about 8 cells thick). The guard then keeps every
+face in it first order, so the layer does not sharpen again.
+
+### Tried: bounding the face's energy by its cells' (2026-12-04, not kept)
+
+Fix 2 above, built: each face's internal energy per mass clamped to its two cells' range at the
+start of the step, widened by that range and by a quarter of the face's p / rho, for ANEOS alone
+(an EOS_FLAT_P constant); the cells' energies from U2 / U1 on the uniform grid and from the
+primitives (W2.w) on the block grid, whose ghosts alone are filled, with prim_from_cons no longer
+replacing a floored cell's energy by the pressure floor's inverse. Unit tests passed. Results,
+total energy gained (code units; the bulk kinetic energy is 0.557):
+
+| run | f741219 | with the bound |
+| --- | --- | --- |
+| all rock, 256^3 AMR, to t = 2 | +0.20 | +0.27 |
+| all rock, 128^3 AMR, to t = 2 | +0.27 | +0.35 |
+| all rock, 128^3 uniform, to t = 2 | +0.27 | +0.35 |
+| icy world, 256^3 AMR, to t = 4 | +0.144 | +0.099 |
+
+Worse for rock alone, better for the icy world: not the main cause, and not kept.
+
+### What is established
+
+- **Not the block grid**: uniform and adaptive grids gain the same (+0.27 at 128^3 to t = 2).
+- **Not the surface alone**: a 2D disc of the same cold rock (1 bar, 150 K) in gas 1e-9 as dense,
+  without gravity, carried once across a periodic box, keeps its internal energy to 1e-5 of its
+  kinetic and its total to 1e-10, with or without the bound. It takes gravity, and rock.
+- **Not the build before f741219 either**: it gains as much (+0.27; the mixed-cell fix neither
+  causes nor cures it).
+- **Gravity's switches make it worse, not better**: without the well-balanced reconstruction the
+  gain at 128^3 by t = 1.5 is 0.87 against 0.17; with kick-form gravitational work, 0.34 (these
+  three with the bound).
+- **Nothing in the update rebuilds the total energy here** (dual_energy keeps E for ANEOS,
+  EOS_KEEP_TOTAL; the Jeans floor is off; fluff only takes energy away), so the sum of E changes
+  only through the fluxes, which conserve it, and the gravitational work. Yet total energy (with
+  the potential energy, which moves by 0.007) grows by 0.17 while the kinetic grows by 0.016 (the
+  body speeds up by 1.4%, a self-force of the grid). Next: a per-step budget, the sum of E against
+  the sum of the flux-form work (dw) and the change of the potential energy, to see which of the
+  two is wrong; then the same budget for the all-water body, which conserves.
+- **The heat is at the surface**: the outer three cells, hot cells (over 500 K) beside cells at
+  the 50 K floor, at densities below rock's zero-pressure density.
+
+The reproducer is the GPU test `aneos-moving-rock` (128^3 uniform, to t = 1.5, 90 s), in
+KNOWN_FAILING: it gains 19% of the bulk kinetic energy, against under 1% to pass.
+
+### Other fixes
+
+- **Sharpen the mixed layer**: a compressive limiter for the composition (THINC, or
+  Xiao et al. 2005), so a front carried across the grid stays two or three cells wide instead of
+  spreading; the five-equation model needs it as well.
+
+## The fallback: a volume-fraction (five-equation) model
 
 As in Allaire, Clerc & Kokh (2002) and Kapila et al. (2001):
 
@@ -71,9 +217,9 @@ As in Allaire, Clerc & Kokh (2002) and Kapila et al. (2001):
 
 ## Also seen
 
-- **The starting state.** In the test, the GPU reads some cells differently from the CPU that
-  set them: the starting pressure range is 3% wide and its coldest cell is at the 50 K floor.
-  Rock's pressure barely depends on its temperature, so a small difference in energy is a large
-  one in temperature. This happens in pure rock too (the all-rock body has cells at the floor).
+- **The starting state.** Rock's pressure barely depends on its temperature, so a small
+  difference in energy is a large one in temperature: the all-rock body has cells at the 50 K
+  floor. (In the test this first looked like the GPU reading cells differently; it was code units
+  rounded in the test.)
 - **Water alone.** The all-water body keeps 50 to 100 K of temperature noise, though it stays
   steady.

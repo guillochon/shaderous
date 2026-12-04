@@ -141,6 +141,7 @@ fn shear_face(c: vec3<i32>, own: Flux, upper: bool) -> Flux {
 }
 #include <species>
 #include "hydro/advance.wgsl"
+#include "hydro/comp_after.wgsl"
 #include "hydro/sources.wgsl"
 #include "hydro/damping.wgsl"
 #include <cooling>
@@ -407,6 +408,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     g_sr_sigma = sr_entropy(w0.a.x, w0.b.x);
     g_sr_shock = p0.b.z;
   }
+  // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl).
+  if (COMP) { comp_use(comp_after(c, fx, fy, fz, u1.x + g_aref.x, select(1.0, 1.0 / cut_at(c).x, CUT))); }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
   if (has_sources()) { nw = apply_sources(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt); }
   nw = apply_damping(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt, clock.t);

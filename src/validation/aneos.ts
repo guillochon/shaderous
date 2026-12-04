@@ -4,13 +4,15 @@ import { assemble } from '../gpu/shaders';
 import { bindGroup, computePipeline } from '../gpu/device';
 import { configFor, PARAM_BYTES, Sim } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
-import { problemById } from '../presets/index';
+import { preset, problemById } from '../presets/index';
 import { impactDebris } from '../debris/impact';
 import { ANEOS_MATERIALS, loadAneos, prepareAneos } from '../eos/aneos';
 import { all, PERIODIC, type Problem } from '../problems/types';
 import { aneosKeyOf, defaultEosParams, EOS_MODULES, eosConstants1, eosConstants2, makeEos, physicalEosParams } from '../eos/eos';
 import { compSlot } from '../species/mixture';
 import { densityAt, PLANET_UNITS } from '../problems/planet';
+import { unitOf } from '../units/units';
+import { compileSetup } from '../setup/compile';
 import type { TestDef } from './tests';
 
 export const ANEOS_TESTS: TestDef[] = [
@@ -265,16 +267,17 @@ export const ANEOS_TESTS: TestDef[] = [
     id: 'aneos-sliding-interface',
     name: 'Rock in water carried across the grid at one pressure (ANEOS, 2D)',
     criterion:
-      'A disc of pyrolite in water (radius a quarter of the box, 64^2), both at 0.28 GPa and 156 K (the icy world’s core edge), carried once across the periodic box at (0.3, 0.15) Earth radii per code time (2.6 km/s, a third of the sound speed of rock): the pressure stays within 5% of the range it started in and the speed off the carrying velocity under 1% of the sound speed of water, as an interface moving at uniform pressure and velocity should keep them uniform. At rest, the pressure stays within 1e-3 of its starting range and speeds under 1e-4 of the sound speed of water. (Barely compressed rock has a bulk modulus some 300 times this pressure, so a mixed cell whose density and composition disagree by 0.3% reads a pressure off by its whole size. The starting range is itself 3% wide, and its coldest cell is at the 50 K floor: the GPU reads some cells differently from the CPU that set them, which matters in rock, whose pressure barely depends on its temperature. Measured before the fix it was written for (plans/aneos-mixed-cells.md): at rest the pressure fell to 0.94 of its own by t = 0.5; carried across, it ranged from 0.21 to 11.9 of its own, with speeds a quarter of water’s sound speed)',
+      'A disc of pyrolite in water (radius a quarter of the box, 64^2), both at 0.28 GPa and 156 K (the icy world’s core edge), carried once across the periodic box at (0.3, 0.15) Earth radii per code time (2.6 km/s, a third of the sound speed of rock): the pressure stays within 5% of the range it started in and the speed off the carrying velocity under 1% of the sound speed of water, as an interface moving at uniform pressure and velocity should keep them uniform. At rest, the pressure stays within 1e-3 of its starting range and speeds under 1e-4 of the sound speed of water. (Barely compressed rock has a bulk modulus some 300 times this pressure, so a mixed cell whose density and composition disagree by 0.3% reads a pressure off by its whole size. Before the fix it was written for (plans/aneos-mixed-cells.md), carried across, the pressure ranged from 0.21 to 11.9 of its own, with speeds a quarter of water’s sound speed; with it, both cases hold the pressure to 5e-5)',
     async run(gpu) {
       const p0 = 2.8e9;
       const T0 = 156;
       const t = await loadAneos('water+pyrolite');
       const rhoW = densityAt(t, 0, p0, T0);
       const rhoR = densityAt(t, 1, p0, T0);
-      // Code units of PLANET_UNITS: 23.09 g/cm^3 and 1.445e13 dyn/cm^2 (an Earth mass per Earth radius cubed, times 7.91 km/s squared).
-      const RU = 23.09;
-      const PU = RU * 7.909e5 ** 2;
+      // Code units of density (g/cm^3) and pressure (dyn/cm^2), exactly: rounded, they make rock's
+      // starting state unreachable (a density 0.01% high reads a pressure 4% high, at any temperature).
+      const RU = unitOf(PLANET_UNITS, 'density') * 1e-3;
+      const PU = unitOf(PLANET_UNITS, 'pressure') * 10;
       const cW = 0.5; // a lower bound on water's sound speed here, code units (about 4 km/s)
       const disc = (moving: boolean, tEnd: number): Problem => ({
         id: 'rock-in-water', label: 'Rock in water', blurb: '', eos: 'aneos', eosParams: { gamma: 5 / 3 },
@@ -321,6 +324,37 @@ export const ANEOS_TESTS: TestDef[] = [
         }
       }
       return { pass, metrics };
+    },
+  },
+  {
+    id: 'aneos-moving-rock',
+    name: 'A Pluto of cold rock carried across the grid (ANEOS, 3D)',
+    criterion:
+      'The icy world made of rock alone (150 K surface, Pluto’s mass, 128^3 in a box of 8 units, no start-up damping), moving at (0.9, 0.45, 0) code units (800 m/s, about its escape speed): by t = 1.5 its internal energy has grown by under 1% of the bulk motion’s kinetic energy, as a body that only translates should. (Failing: it gains 19% by t = 1.5 (f741219), in a shell of hot and floored cells at its surface; water alone keeps its energy, and the same rock at rest does. plans/aneos-mixed-cells.md, "Carried across the grid")',
+    async run(gpu) {
+      const spec = JSON.parse(JSON.stringify(preset('icy-world').spec));
+      spec.domain.box = 8;
+      spec.physics = { ...(spec.physics ?? {}), startDamping: { rate: 0, time: 0 } };
+      Object.assign(spec.parts[0], { material: 'pyrolite', coreMaterial: 'pyrolite', pos: [-1.8, -0.9, 0], vel: [0.9, 0.45, 0] });
+      const c = compileSetup(spec);
+      const sim = await Sim.create(gpu, configFor(c.problem, 128, { ndim: 3, tEnd: 1.5, ...c.overrides, amrLevels: 0 }));
+      try {
+        const d0 = await sim.diagnostics();
+        const steps = await sim.runToEnd();
+        const d = await sim.diagnostics();
+        const gain = (d.eInt - d0.eInt) / d0.eKin;
+        const metrics = {
+          eint_gain_over_ekin0: gain,
+          etot_gain_over_ekin0: (d.eTot - d0.eTot) / d0.eKin,
+          ekin_gain_over_ekin0: (d.eKin - d0.eKin) / d0.eKin,
+          egrav_gain_over_ekin0: (d.eGrav - d0.eGrav) / d0.eKin,
+          mass_drift: Math.abs(d.mass - d0.mass) / d0.mass,
+          steps,
+        };
+        return { pass: Number.isFinite(d.eTot) && gain < 0.01, metrics };
+      } finally {
+        sim.destroy();
+      }
     },
   },
 ];

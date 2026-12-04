@@ -21,6 +21,7 @@
 #include <eos>
 #include <limiter>
 #include "hydro/dual_energy.wgsl"
+#include "hydro/comp_after.wgsl"
 #include "hydro/pfloor.wgsl"
 #include "hydro/fluff.wgsl"
 #include "amr/grid.wgsl"
@@ -542,6 +543,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     g_sr_sigma = sr_entropy(abs(w0.a.x), w0.b.x);
     g_sr_shock = p0.b.z;
   }
+  // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl).
+  if (COMP) { comp_use(comp_after(c, fx, fy, fz, u1.x + g_aref.x, 1.0)); }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
   if (g_deposit) {
     // The kicks, sources and cooling of this step were applied when it started.
