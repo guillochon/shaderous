@@ -505,4 +505,12 @@ describe('shapes of a group', () => {
     expect(has(errors, /its fuel, "fuel", is not a species/)).toBe(true);
     expect(has(errors, /its ash, "ash", is not a species/)).toBe(true);
   });
+
+  it('greys the refinement menu under a reference state, and says why', () => {
+    const spec = setup({ physics: { eos: 'ideal', reference: 'column' } });
+    const o = OPTION_BY_PATH['domain.amr'];
+    expect(o.excludes?.some((r) => r.fact === 'physics.reference')).toBe(true);
+    expect(has(texts({ ...spec, domain: { ...spec.domain, amr: 2 } }, 'error'), /Refinement: not with a reference state/)).toBe(true);
+    expect(has(texts({ ...spec, domain: { ...spec.domain, amr: 0 } }, 'error'), /Refinement: not with a reference state/)).toBe(false);
+  });
 });
