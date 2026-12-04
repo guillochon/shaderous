@@ -19,6 +19,8 @@ export interface StreamRequest {
   bits: number;
   /** boxes to send finer than `level`, each to its own level (stage 1: where viewers look) */
   regions?: Region[];
+  /** pack from the run's snapshot on the CPU even where the GPU could (stopping the run; a check) */
+  cpu?: boolean;
 }
 
 /** A snapshot held in memory as a reader of a file in parts, so io/view.ts merges it as it would a file. */

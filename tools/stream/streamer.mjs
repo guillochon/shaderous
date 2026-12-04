@@ -27,6 +27,8 @@ export class Streamer {
     this.headerSent = false;
     this.frames = 0;
     this.bytes = 0;
+    this.gpu = false;
+    this.ticking = false;
     call.onStreamFrame((buf) => this.forward(buf));
   }
 
@@ -59,7 +61,8 @@ export class Streamer {
 
   /** Send a frame if one is due and anyone is watching; never throws. */
   async tick() {
-    if (Date.now() < this.due) return;
+    if (Date.now() < this.due || this.ticking) return;
+    this.ticking = true;
     try {
       if (!this.headerSent) {
         const header = await this.call('streamHeader');
@@ -76,9 +79,11 @@ export class Streamer {
       const t0 = Date.now();
       const r = await this.call('streamFrame', { vars: want.vars, level: want.level, bits: want.bits, regions: want.regions ?? [] });
       this.due = t0 + want.everyMs;
+      // Packed on the GPU: the runner asks for frames while the run goes on (cli.mjs runStreaming).
+      this.gpu = !!r.gpu;
       if (this.failures) this.log(`  stream: going again`);
       this.failures = 0;
-      this.log(`  stream: frame ${r.seq}, t = ${r.time.toPrecision(5)}, ${r.blocks} blocks to level ${r.level}: ${(r.bytes / 1e3).toFixed(0)} kB packed (${r.same} same, ${r.uniform} uniform, ${r.quant} quantized) in ${r.ms} ms`);
+      this.log(`  stream: frame ${r.seq}, t = ${r.time.toPrecision(5)}, ${r.blocks} blocks to level ${r.level}: ${(r.bytes / 1e3).toFixed(0)} kB packed (${r.same} same, ${r.uniform} uniform, ${r.quant} quantized) in ${r.ms} ms${r.gpu ? ' on the GPU' : ''}`);
     } catch (e) {
       // The relay restarted (no header), or lost a block the job thinks it holds: start afresh.
       if (e.status === 409 || e.status === 400) this.headerSent = false;
@@ -86,6 +91,8 @@ export class Streamer {
       if (this.failures < 3 || this.failures % 10 === 0) this.log(`  stream: ${e.message.split('\n')[0]}; trying again in ${wait / 1000} s`);
       this.failures++;
       this.due = Date.now() + wait;
+    } finally {
+      this.ticking = false;
     }
   }
 }

@@ -1,7 +1,29 @@
 # Plan: watching a cluster run live in the page
 
 Status (2026-12-04): stages 0 and 1 built end to end and run locally (job, relay and viewer on
-one machine), with the pack done on the CPU from the run's snapshot rather than on the GPU.
+one machine). An adaptive run's frames are merged on the GPU while the run goes on (below);
+quantizing them is still done on the CPU, in the page.
+
+**As built, the GPU pack (section 2.1).** `AmrSim.streamPack` (2D and 3D adaptive runs, not
+special relativity or a magnetic field, which pack from a snapshot as before) takes a request
+and plans the blocks, at the end of the cycle being encoded or at once between cycles, from the
+mesh the GPU holds then (the CPU's tree runs ahead while a re-mesh waits). The plan is
+`framePlan` (`src/stream/gpu_pack.ts`): the same leaves, regions and blocks over them as
+`packFrame`, each with the levels from it down to its finest leaf. `amr/field.wgsl` `pack`
+merges each block's cells from the running state: one thread a cell, sampling the leaves under
+it at the finest level beneath the block, so a coarser leaf counts by its volume. Density and
+pressure (from the equation of state) are averaged by volume, velocity and the passive scalar by
+mass. It writes float32 into a buffer read back with `mapAsync`, with the clock, while stepping
+goes on; the page then quantizes it (`encodePacked`, `FrameEncoder`). `streamFrame` packed this
+way is not in turn with other API calls, so the runner asks for frames beside one uncut run call
+(`runStreaming`, once a frame has said `gpu`); `cpu: true` packs from the snapshot instead.
+
+Checked against the snapshot pack on one paused state (float32 frames): the same blocks, values
+equal to within 5e-7 of each block's largest (2D and 3D Kelvin-Helmholtz, with a region). The
+3D run of stage 0 (256^3, 2 levels) to t = 2 with a viewer at a 5 s cadence: 20 frames, 80 to
+250 ms each from the request (the wait for the cycle's end included), the run 102.2 s against
+96.9 s without streaming (5%), and the same 4342 steps. Next here: quantize on the GPU too, so
+the readback is the packed frame and the page's thread does nothing but post it.
 
 **As built, stage 0.**
 
@@ -16,7 +38,7 @@ one machine), with the pack done on the CPU from the run's snapshot rather than 
   made from `app.snapshot()` (every leaf read back, the step pipeline drained) merged by
   `streamForView` as a file is, a uniform grid cut into blocks of 16 (`blocksOfUniform`). It
   stops the run while it packs: about 0.5 s for 645 blocks of a 3D run (all five variables).
-  The GPU pack of section 2.1 replaces this next.
+  The GPU pack (above) replaced this for adaptive runs.
 - Runner (`--stream URL`, token in `SHADEROUS_STREAM_TOKEN`; `tools/stream/streamer.mjs`): run
   calls are cut where a frame falls due (`runStreaming` in `cli.mjs`); the page posts the frame
   to the runner's own server (`/__shaderous-stream/frame`), which deflates it and posts it on.
@@ -81,8 +103,7 @@ Run locally as above: 2 builds (the first, and the first region frame, past the 
 then every mesh change in place (5 in 12 frames, the run's own re-meshing and a zoom), drawn
 right. The status line now reads the run's levels, not the base level.
 
-Next: the GPU pack (section 2.1), so a frame does not stop the run; send only the variables a
-field needs (density alone needs one, not `bakeVariables`' five); a last frame when the run
+Next: quantizing on the GPU; send only the variables a field needs (density alone needs one, not `bakeVariables`' five); a last frame when the run
 ends; then a pod.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second

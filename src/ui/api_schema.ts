@@ -235,6 +235,7 @@ export const API_METHODS: ApiMethod[] = [
           vars: { type: 'array', items: { type: 'string' }, description: 'Variables: rho, press, vel1-3, r0, Bcc1-3, species' },
           level: { type: 'integer', minimum: 0, description: 'The finest level sent; finer blocks are merged into their ancestors' },
           bits: { type: 'integer', minimum: 1, maximum: 32, description: 'Bits a value, 1 to 16; anything more sends float32' },
+          cpu: { type: 'boolean', description: 'Pack from the run’s snapshot on the CPU, stopping the run, even where the GPU could pack it while the run goes on (a check)' },
           regions: {
             type: 'array',
             description: 'Boxes sent finer than `level`, each down to its own level (the mesh graded around them to keep 2:1 balance)',

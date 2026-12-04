@@ -4,6 +4,7 @@ import { packFrame, snapshotReader, streamHeader } from '../../src/stream/job';
 import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW } from '../../src/stream/wire.js';
 import type { Snapshot } from '../../src/io/snapshot';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
+import { framePlan } from '../../src/stream/gpu_pack';
 
 const CELLS = 16 * 16 * 16;
 const info = { time: 0, steps: 0, level: 0, fileLevel: 0, caps: [{ leaves: 3, nodes: 3 }] };
@@ -182,6 +183,16 @@ describe('live stream from a snapshot', () => {
     }
     // None: the four root blocks.
     expect(cappedMesh(leaves, regionCaps(leaves, 0, [])).levels).toEqual([0, 0, 0, 0]);
+    // The GPU pack plans the same blocks from the mesh (in its own order), each with the
+    // levels from it down to the finest leaf under it.
+    const plan = framePlan({ levels: s.levels, locations: s.locations }, s, 2, { vars: ['press', 'Bcc1'], level: 0, bits: 12, regions: [a, b] });
+    const key = (l: ArrayLike<number>, p: ArrayLike<number>, i: number) => `${l[i]}/${p[3 * i]},${p[3 * i + 1]},${p[3 * i + 2]}`;
+    const planned = Array.from(plan.levels, (_, i) => key(plan.levels, plan.locations, i));
+    expect(new Set(planned)).toEqual(sent);
+    expect(new Set(planned.slice(0, plan.leaves))).toEqual(new Set(json.levels.slice(0, L).map((_, i) => key(json.levels, json.locations, i))));
+    expect(Array.from(plan.depth)).toEqual(Array.from(plan.levels, (l) => 2 - l));
+    expect(plan.vars).toEqual(['rho', 'press']);
+    expect(plan.nodes).toBe(json.nodes);
   });
 
   it('cuts a uniform grid into blocks of 16, in the header too', () => {

@@ -163,6 +163,22 @@ let streamer = null;
  * returns as one call with the same arguments would have.
  */
 async function runStreaming(call, args) {
+  // Frames packed on the GPU (the last said so): asked for while the run goes on, uncut.
+  if (streamer.gpu) {
+    let going = true;
+    const beside = (async () => {
+      while (going) {
+        await streamer.tick();
+        await new Promise((ok) => setTimeout(ok, Math.max(50, Math.min(500, streamer.msUntilDue()))));
+      }
+    })();
+    try {
+      return await call('run', args);
+    } finally {
+      going = false;
+      await beside;
+    }
+  }
   const t0 = Date.now();
   let taken = 0;
   let r = null;

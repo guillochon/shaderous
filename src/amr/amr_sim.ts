@@ -184,6 +184,26 @@ export interface LeafCells {
 /** Why a checkpoint opened for viewing does not step. */
 export const VIEW_ONLY_REFUSAL = 'this checkpoint is open for viewing only: load it to run it (it may need more GPU memory than this device has)';
 
+/**
+ * A live stream's frame as AmrSim.streamPack packs it: the blocks, each at its level with the
+ * finest leaf under it `depth` levels down, and the variables' codes (field.wgsl `pack`). The
+ * planner (stream/gpu_pack.ts) may add what it needs back with the values.
+ */
+export interface StreamPackPlan {
+  levels: Int32Array;
+  locations: Int32Array;
+  depth: Int32Array;
+  codes: number[];
+}
+export type StreamPackPlanner = (mesh: { levels: Int32Array; locations: Int32Array }) => StreamPackPlan;
+/** A pack read back: its plan, per block per variable the cells, and the clock where it was taken. */
+export interface StreamPacked {
+  plan: StreamPackPlan;
+  data: Float32Array;
+  time: number;
+  steps: number;
+}
+
 export class AmrSim implements Simulation {
   /** The damping zone's probe for the query readout, made on first use. */
   private dampProbe?: Promise<DampProbe>;
@@ -1782,6 +1802,13 @@ export class AmrSim implements Simulation {
       this.cyclesDropped++;
     }
     this.openCycle = null;
+    // (A frame waiting for the cycle: packed from the state as it stands, as the diagnostics.)
+    if (this.packWant && !this.packEncoded) {
+      const enc = this.device.createCommandEncoder();
+      this.encodePack(enc);
+      this.device.queue.submit([enc.finish()]);
+      this.readPack();
+    }
     const go = this.diagAtClose;
     this.diagAtClose = null;
     this.diagEncoded = false;
@@ -1820,6 +1847,8 @@ export class AmrSim implements Simulation {
       this.encodeDiagRead(enc);
       this.diagEncoded = true;
     }
+    // A live stream's frame waiting for the cycle's end: every block in step here.
+    if (this.packWant) this.encodePack(enc);
     const cycle = 1 << this.binK;
     // What the cycle asked for (amr/bins_cap.wgsl), for the cycle BIN_ASK_LAG after it.
     const ask = { value: null, buf: this.device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), wait: null };
@@ -2872,6 +2901,8 @@ export class AmrSim implements Simulation {
     this.meshVersion++;
     const d = this.device;
     const { all, leaves, byLevel } = this.tree.lists();
+    // (What a live stream's pack reads the GPU's tree as, once one has asked: streamPack.)
+    if (this.gpuLeaves) this.gpuLeaves = this.leafMesh();
     this.nAll = all.length;
     this.dtStale = true;
     this.nLeaf = leaves.length;
@@ -3950,6 +3981,7 @@ export class AmrSim implements Simulation {
       this.diagAtClose = null;
       go?.();
     }
+    this.readPack();
     this.burn?.poll?.();
     this.pollBins();
     this.readAsks();
@@ -4390,6 +4422,120 @@ export class AmrSim implements Simulation {
     const err = await d.popErrorScope();
     if (err) throw new Error(`the field could not be baked: ${err.message}`);
     await d.queue.onSubmittedWorkDone();
+  }
+
+  /** The live stream's pack (field.wgsl `pack`), and a request waiting for a cycle's end. */
+  private pPack?: GPUComputePipeline;
+  private packWant: { plan: StreamPackPlanner; done: (r: StreamPacked) => void; fail: (e: Error) => void } | null = null;
+  /** A pack encoded with the cycle just encoded, to read back once submitted. */
+  private packEncoded: { out: GPUBuffer; scratch: GPUBuffer[]; plan: ReturnType<StreamPackPlanner>; done: (r: StreamPacked) => void; fail: (e: Error) => void } | null = null;
+  /** The leaves the GPU's tree has (as of the last uploadTree): the CPU's tree runs ahead of it while a re-mesh waits (pending). */
+  private gpuLeaves: { levels: Int32Array; locations: Int32Array } | null = null;
+
+  /** The CPU tree's leaves, level and position, in tree order. */
+  private leafMesh() {
+    const ls = this.tree.leaves();
+    const locations = new Int32Array(3 * ls.length);
+    ls.forEach((b, i) => locations.set([b.c[0], b.c[1], b.c[2] ?? 0], 3 * i));
+    return { levels: Int32Array.from(ls, (b) => b.level), locations };
+  }
+
+  /** Whether this run can be packed on the GPU for the live stream (else: from a snapshot). */
+  get canStreamPack(): boolean {
+    const c = this.cfg;
+    return !c.viewOnly && c.ndim >= 2 && c.relativity !== 'special' && !this.mhd;
+  }
+
+  /**
+   * The live stream's frame packed on the GPU from the running state (plans/live-stream.md,
+   * section 2.1), without ending a batch of steps: at the end of the cycle being encoded, or at
+   * once between cycles, and read back while stepping goes on. `plan` says, from the mesh as the
+   * GPU has it then, which blocks to send (each at its own level, the finest leaf under it
+   * `depth` levels down) and which variables (codes as field.wgsl `pack`).
+   */
+  async streamPack(plan: StreamPackPlanner): Promise<StreamPacked> {
+    if (!this.canStreamPack) throw new Error('this run is not packed on the GPU');
+    if (this.packWant || this.packEncoded) throw new Error('a frame is being packed already');
+    const d = this.device;
+    if (!this.pPack) {
+      const h = hydroSlots(this.cfg);
+      const code = assemble('amr/field.wgsl', { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, relativity: h.relativity });
+      this.pPack = await computePipeline(d, code, 'stream pack', {}, 'pack');
+    }
+    if (!this.gpuLeaves) {
+      // The first frame: the GPU's tree is the CPU's but while a re-mesh waits to be applied.
+      if (this.pending) throw new Error('the mesh is being changed: the next frame will be packed');
+      this.gpuLeaves = this.leafMesh();
+    }
+    return new Promise<StreamPacked>((done, fail) => {
+      this.packWant = { plan, done, fail };
+      if (!this.openCycle) {
+        const enc = d.createCommandEncoder();
+        this.encodePack(enc);
+        d.queue.submit([enc.finish()]);
+        this.readPack();
+      }
+    });
+  }
+
+  private encodePack(enc: GPUCommandEncoder) {
+    const w = this.packWant;
+    if (!w) return;
+    this.packWant = null;
+    const d = this.device;
+    const mesh = this.gpuLeaves!;
+    let p: ReturnType<StreamPackPlanner>;
+    try {
+      p = w.plan(mesh);
+    } catch (e) {
+      w.fail(e instanceof Error ? e : new Error(String(e)));
+      return;
+    }
+    const n = p.levels.length;
+    const nv = p.codes.length;
+    // (One dispatch: blocks of 16 across x, at most 65535 workgroups of 8.)
+    if (n * 2 > 65535) return w.fail(new Error(`a frame of ${n} blocks is more than one pack takes (32767)`));
+    const cells = this.cfg.ndim === 3 ? BS * BS * BS : BS * BS;
+    const inp = new Uint32Array(8 + 5 * n);
+    inp[0] = n;
+    inp[1] = nv;
+    p.codes.forEach((c, k) => (inp[2 + k] = c));
+    for (let t = 0; t < n; t++) inp.set([p.levels[t], p.locations[3 * t], p.locations[3 * t + 1], p.locations[3 * t + 2], p.depth[t]], 8 + 5 * t);
+    const bytes = Math.max(16, n * nv * cells * 4);
+    const store = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+    const inBuf = d.createBuffer({ label: 'stream pack: blocks', size: Math.ceil(inp.byteLength / 16) * 16, usage: store });
+    d.queue.writeBuffer(inBuf, 0, inp);
+    const outBuf = d.createBuffer({ label: 'stream pack: values', size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const read = d.createBuffer({ label: 'stream pack: read back', size: CLOCK_BYTES + bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    if (n) {
+      const g = bindGroupUsed(d, this.pPack!, { ...this.fieldResources(this.cur, this.speciesCur), 0: this.params, 19: inBuf, 27: outBuf }, 'stream pack');
+      const pass = beginPass(enc);
+      pass.setPipeline(this.pPack!);
+      pass.setBindGroup(0, g);
+      pass.dispatchWorkgroups(n * 2, BS / 8, this.cfg.ndim === 3 ? BS / 4 : 1);
+      pass.end();
+    }
+    enc.copyBufferToBuffer(this.clock, 0, read, 0, CLOCK_BYTES);
+    enc.copyBufferToBuffer(outBuf, 0, read, CLOCK_BYTES, bytes);
+    this.packEncoded = { out: read, scratch: [inBuf, outBuf], plan: p, done: w.done, fail: w.fail };
+  }
+
+  /** Read back a pack once what encoded it is submitted. */
+  private readPack() {
+    const e = this.packEncoded;
+    if (!e) return;
+    this.packEncoded = null;
+    e.out
+      .mapAsync(GPUMapMode.READ)
+      .finally(() => e.scratch.forEach((b) => b.destroy()))
+      .then(() => {
+        const a = new Float32Array(e.out.getMappedRange().slice(0));
+        e.out.unmap();
+        e.out.destroy();
+        const clock = a.subarray(0, CLOCK_BYTES / 4);
+        e.done({ plan: e.plan, data: a.subarray(CLOCK_BYTES / 4), time: clock[1] + clock[0], steps: clock[3] + (clock[0] > 0 ? 1 : 0) });
+      })
+      .catch((err) => e.fail(err instanceof Error ? err : new Error(String(err))));
   }
 
   /**
