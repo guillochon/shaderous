@@ -112,6 +112,11 @@ const xpoint: FlowDef<{ b0: number; alpha: number; p: number }> = {
     alpha: { label: 'Stress', default: 1.2, min: 0.5, max: 3, step: 0.05, tip: 'alpha, how far the null is squeezed: 1 is current-free (in equilibrium), 1.2 a 20% compression' },
     p: { label: 'Pressure', default: 0.05, min: 1e-4, max: 100, factor: 1.5, tip: 'Gas pressure, uniform at the start' },
   },
+  // A test of its own: gas of density 1 and a field B0 of order one, in no units. Beside a star
+  // the field threads the vacuum around it (density down to the floor, 1e-6): there the Alfven
+  // speed B / sqrt(rho) is about 870, the step is cfl dx / 870, and the run reaches t = 1e-3 in 300
+  // steps (random test seeds 40360 and 40362, on the radiation-star and sub-chandra presets).
+  issues: (ctx) => (ctx.spec.parts?.some((part) => part.kind === 'star' || part.kind === 'mass') ? 'the X-point is a test of its own, gas of density 1 with a field of order one: beside a star or a point mass, its field threads the near-vacuum around it, where the Alfven speed is in the hundreds and the run cannot advance. Take out the star or the point mass' : null),
   potential: (ctx, q) => {
     const L = ctx.box;
     return (x, y) => [0, 0, (q.b0 / (2 * L)) * (y * y - q.alpha * q.alpha * x * x)];

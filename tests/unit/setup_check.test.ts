@@ -31,6 +31,9 @@ describe('checkSetup', () => {
     expect(has(flow('first-core'), /needs physical units/i)).toBe(true);
     expect(has(flow('co-ignition'), /needs physical units/i)).toBe(true);
     expect(has(flow('helium-shell-ignition'), /needs a white dwarf/i)).toBe(true);
+    // Seeds 40360, 40362: the X-point's field in the near-vacuum around a star (Alfven speed ~870, dt ~1e-6).
+    const xp = texts(setup({ domain: { ndim: 3, n: 64 } }, [{ kind: 'star', id: 's', type: 'polytrope', mass: 1, radius: 0.3, n: 3 }, { kind: 'flow', name: 'x-point' }]), 'error');
+    expect(has(xp, /test of its own/i)).toBe(true);
     // The link of a random setup that never advanced: the shell on a polytrope (dt ~ 1e-12).
     const onPolytrope = texts(setup({ domain: { ndim: 3, n: 64, units: { length: { unit: 'Rearth', value: 1 }, mass: { unit: 'Mearth', value: 1 } } }, physics: { eos: 'helmholtz', species: 'aprox13' } }, [{ kind: 'star', id: 's', type: 'polytrope', mass: 0.185, radius: 0.0859, n: 1.5 }, { kind: 'flow', name: 'helium-shell-ignition' }]), 'error');
     expect(has(onPolytrope, /needs a white dwarf/i)).toBe(true);
