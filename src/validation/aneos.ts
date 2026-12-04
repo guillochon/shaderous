@@ -4,7 +4,7 @@ import { assemble } from '../gpu/shaders';
 import { bindGroup, computePipeline } from '../gpu/device';
 import { configFor, PARAM_BYTES, Sim } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
-import { problemById } from '../presets/index';
+import { preset, problemById } from '../presets/index';
 import { impactDebris } from '../debris/impact';
 import { ANEOS_MATERIALS, loadAneos, prepareAneos } from '../eos/aneos';
 import { all, PERIODIC, type Problem } from '../problems/types';
@@ -12,6 +12,7 @@ import { aneosKeyOf, defaultEosParams, EOS_MODULES, eosConstants1, eosConstants2
 import { compSlot } from '../species/mixture';
 import { densityAt, PLANET_UNITS } from '../problems/planet';
 import { unitOf } from '../units/units';
+import { compileSetup } from '../setup/compile';
 import type { TestDef } from './tests';
 
 export const ANEOS_TESTS: TestDef[] = [
@@ -323,6 +324,37 @@ export const ANEOS_TESTS: TestDef[] = [
         }
       }
       return { pass, metrics };
+    },
+  },
+  {
+    id: 'aneos-moving-rock',
+    name: 'A Pluto of cold rock carried across the grid (ANEOS, 3D)',
+    criterion:
+      'The icy world made of rock alone (150 K surface, Pluto’s mass, 128^3 in a box of 8 units, no start-up damping), moving at (0.9, 0.45, 0) code units (800 m/s, about its escape speed): by t = 1.5 its internal energy has grown by under 1% of the bulk motion’s kinetic energy, as a body that only translates should. (Failing: it gains 19% by t = 1.5 (f741219), in a shell of hot and floored cells at its surface; water alone keeps its energy, and the same rock at rest does. plans/aneos-mixed-cells.md, "Carried across the grid")',
+    async run(gpu) {
+      const spec = JSON.parse(JSON.stringify(preset('icy-world').spec));
+      spec.domain.box = 8;
+      spec.physics = { ...(spec.physics ?? {}), startDamping: { rate: 0, time: 0 } };
+      Object.assign(spec.parts[0], { material: 'pyrolite', coreMaterial: 'pyrolite', pos: [-1.8, -0.9, 0], vel: [0.9, 0.45, 0] });
+      const c = compileSetup(spec);
+      const sim = await Sim.create(gpu, configFor(c.problem, 128, { ndim: 3, tEnd: 1.5, ...c.overrides, amrLevels: 0 }));
+      try {
+        const d0 = await sim.diagnostics();
+        const steps = await sim.runToEnd();
+        const d = await sim.diagnostics();
+        const gain = (d.eInt - d0.eInt) / d0.eKin;
+        const metrics = {
+          eint_gain_over_ekin0: gain,
+          etot_gain_over_ekin0: (d.eTot - d0.eTot) / d0.eKin,
+          ekin_gain_over_ekin0: (d.eKin - d0.eKin) / d0.eKin,
+          egrav_gain_over_ekin0: (d.eGrav - d0.eGrav) / d0.eKin,
+          mass_drift: Math.abs(d.mass - d0.mass) / d0.mass,
+          steps,
+        };
+        return { pass: Number.isFinite(d.eTot) && gain < 0.01, metrics };
+      } finally {
+        sim.destroy();
+      }
     },
   },
 ];

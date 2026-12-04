@@ -82,8 +82,8 @@ Left open:
   composition.
 - **A mixed layer at first order spreads.** Measured below (carried across the grid): the whole
   mantle is mixed after the body has moved one radius.
-- **Moving bodies.** Carried across the grid, a body with cold rock gains energy (below). Not
-  yet checked: moon-forming-impact's energy drift.
+- **Moving bodies.** Carried across the grid, a body with cold rock gains energy (below; cause
+  not yet found). Not yet checked: moon-forming-impact's energy drift.
 
 ## Carried across the grid (2026-12-04, after f741219)
 
@@ -107,7 +107,8 @@ way keeps its energy to 1e-3 of the heat, and rock alone gains more than the icy
 Today's fix halves it but does not touch the cause. A pressure floor 1e-32 in place of 1e-18
 changes nothing (eTot at t = 2 the same to 1e-4).
 
-**The cause: the face's internal energy, inverted from its pressure.** to_side reconstructs
+**First suspect (not the main cause: see "Tried" below): the face's internal energy, inverted
+from its pressure.** to_side reconstructs
 density and pressure and takes the internal energy from them (eos_face). For cold rock at or
 below its zero-pressure density (3.33 g/cm^3 at 150 K) the pressure is 1e-20 dyn/cm^2 at any
 temperature up to where vapor appears, so the inversion is degenerate: any positive pressure is
@@ -134,18 +135,53 @@ round; cells at the 50 K floor, likewise below rho0, sit beside them.
 sqrt(32), 5 or 6 cells, and the mantle is about 8 cells thick). The guard then keeps every
 face in it first order, so the layer does not sharpen again.
 
-### Fixes to try
+### Tried: bounding the face's energy by its cells' (2026-12-04, not kept)
 
-1. **Carry each cell's specific internal energy to its faces**, and take the face's internal
-   energy from it (reconstructed with the same limiter, or bounded by the two cells'), keeping
-   the inversion for the sound speed only. General (any equation of state with a flat p(e));
-   costs a ninth value in the primitives (Q), the predictor and the stored primitives.
-2. **Bound the face's specific energy by the two cells' own** (each from its conserved state),
-   keeping the inverted value elsewhere. Cheaper to reason about, but needs the cells'
-   energies at the faces as 1 does.
-3. **Sharpen the mixed layer**: a compressive limiter for the composition (THINC, or
-   Xiao et al. 2005), so a front carried across the grid stays two or three cells wide instead of
-   spreading; the five-equation model needs it as well.
+Fix 2 above, built: each face's internal energy per mass clamped to its two cells' range at the
+start of the step, widened by that range and by a quarter of the face's p / rho, for ANEOS alone
+(an EOS_FLAT_P constant); the cells' energies from U2 / U1 on the uniform grid and from the
+primitives (W2.w) on the block grid, whose ghosts alone are filled, with prim_from_cons no longer
+replacing a floored cell's energy by the pressure floor's inverse. Unit tests passed. Results,
+total energy gained (code units; the bulk kinetic energy is 0.557):
+
+| run | f741219 | with the bound |
+| --- | --- | --- |
+| all rock, 256^3 AMR, to t = 2 | +0.20 | +0.27 |
+| all rock, 128^3 AMR, to t = 2 | +0.27 | +0.35 |
+| all rock, 128^3 uniform, to t = 2 | +0.27 | +0.35 |
+| icy world, 256^3 AMR, to t = 4 | +0.144 | +0.099 |
+
+Worse for rock alone, better for the icy world: not the main cause, and not kept.
+
+### What is established
+
+- **Not the block grid**: uniform and adaptive grids gain the same (+0.27 at 128^3 to t = 2).
+- **Not the surface alone**: a 2D disc of the same cold rock (1 bar, 150 K) in gas 1e-9 as dense,
+  without gravity, carried once across a periodic box, keeps its internal energy to 1e-5 of its
+  kinetic and its total to 1e-10, with or without the bound. It takes gravity, and rock.
+- **Not the build before f741219 either**: it gains as much (+0.27; the mixed-cell fix neither
+  causes nor cures it).
+- **Gravity's switches make it worse, not better**: without the well-balanced reconstruction the
+  gain at 128^3 by t = 1.5 is 0.87 against 0.17; with kick-form gravitational work, 0.34 (these
+  three with the bound).
+- **Nothing in the update rebuilds the total energy here** (dual_energy keeps E for ANEOS,
+  EOS_KEEP_TOTAL; the Jeans floor is off; fluff only takes energy away), so the sum of E changes
+  only through the fluxes, which conserve it, and the gravitational work. Yet total energy (with
+  the potential energy, which moves by 0.007) grows by 0.17 while the kinetic grows by 0.016 (the
+  body speeds up by 1.4%, a self-force of the grid). Next: a per-step budget, the sum of E against
+  the sum of the flux-form work (dw) and the change of the potential energy, to see which of the
+  two is wrong; then the same budget for the all-water body, which conserves.
+- **The heat is at the surface**: the outer three cells, hot cells (over 500 K) beside cells at
+  the 50 K floor, at densities below rock's zero-pressure density.
+
+The reproducer is the GPU test `aneos-moving-rock` (128^3 uniform, to t = 1.5, 90 s), in
+KNOWN_FAILING: it gains 19% of the bulk kinetic energy, against under 1% to pass.
+
+### Other fixes
+
+- **Sharpen the mixed layer**: a compressive limiter for the composition (THINC, or
+  Xiao et al. 2005), so a front carried across the grid stays two or three cells wide instead of
+  spreading; the five-equation model needs it as well.
 
 ## The fallback: a volume-fraction (five-equation) model
 

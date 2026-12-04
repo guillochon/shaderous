@@ -14,7 +14,7 @@ const TESTS = [
   'exact-riemann', 'exact-noh', 'exact-noh-cartesian', 'exact-uniform-collapse', 'exact-coggeshall', 'exact-detonation',
   'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-cooling', 'sr-amr-unrefined', 'sr-amr-blast', 'sr-amr-bins', 'sr-amr-conservation', 'sr-amr-blast-2d', 'sr-sph-rest', 'sr-sph-blast', 'sr-jet-axisymmetric', 'sr-jet-breakout-cooling', 'sr-jet-breakout', 'sr-sph-amr-blast', 'sr-jet-breakout-amr', 'sr-wall', 'sr-wall-obstacle', 'sr-wave', 'sr-species', 'sr-cyl-rest', 'sr-cyl-blast', 'sr-cyl-swirl', 'sr-cyl-balance',
   'liquid-eos', 'liquid-gresho', 'liquid-taylor-green', 'liquid-cavity', 'liquid-amr',
-  'aneos-eos', 'planet-rest', 'planet-settled', 'planet-jeans-floor', 'giant-impact', 'aneos-sliding-interface',
+  'aneos-eos', 'planet-rest', 'planet-settled', 'planet-jeans-floor', 'giant-impact', 'aneos-sliding-interface', 'aneos-moving-rock',
   'psplit-solver', 'psplit-gresho', 'psplit-2d-3d', 'psplit-taylor-green', 'psplit-cavity', 'psplit-obstacle', 'psplit-balance', 'psplit-acoustic', 'psplit-amr-unrefined', 'psplit-amr-gresho', 'psplit-amr-regrid', 'psplit-amr-3d', 'psplit-amr-shear', 'psplit-gas-gresho', 'psplit-amr-gas', 'psplit-sod', 'psplit-amr-sod', 'psplit-moving-jump', 'psplit-amr-balance', 'psplit-amr-field', 'psplit-species', 'psplit-species-eos', 'psplit-gas-balance', 'psplit-gas-polytrope', 'psplit-gas-star-vacuum', 'psplit-gas-star-moving', 'psplit-amr-polytrope', 'psplit-masses', 'psplit-amr-wake',
   'thin-plate-blocks', 'turbine-blocks', 'force-balance', 'force-balance-moving', 'cylinder-forces', 'sphere-drag', 'piston', 'galilean-drag', 'mesh-vs-shape', 'rotor-frame',
   'cut-rest', 'cut-balance', 'cut-galilean-rest', 'cut-airfoil', 'cut-cylinder-re40', 'cut-sphere-re100', 'cut-turbine', 'cut-turbine-span', 'cut-turbine-sense', 'cut-sections-check', 'cut-sections', 'cut-sections-box', 'cut-sections-dt',
@@ -46,7 +46,10 @@ const SLOW: Record<string, number> = { 'mhd-near-vacuum': 15, 'mhd-near-vacuum-b
  * Tests that fail until the fix they were written for lands (each with its plan), run as expected
  * failures: one that starts to pass is reported, to be moved out of here.
  */
-const KNOWN_FAILING = new Set<string>([]);
+const KNOWN_FAILING = new Set<string>([
+  // plans/aneos-mixed-cells.md, "Carried across the grid": cold rock heats at its surface when it moves.
+  'aneos-moving-rock',
+]);
 
 for (const id of TESTS) {
   test(id, async ({ page }) => {
