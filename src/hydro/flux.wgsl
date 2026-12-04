@@ -57,7 +57,22 @@ fn unrot(v: vec3<f32>, axis: i32) -> vec3<f32> {
 // `rf` is the reference on this side (hydro/ref_on.wgsl ref_face) for a gas stored as its
 // deviation from one, whose half-step state and increments are deviations: the face's whole
 // density and pressure are the reference's at the face plus them. Zero otherwise.
-fn to_side(pr: Q, s: Q, sgn: f32, axis: i32, lo: vec2<f32>, rf: vec4<f32>) -> Side {
+//
+// `df` is the potential step the increment was given toward this face (face_flux's dfl, dfr), and
+// `cs` the cell's sound speed at the start of the step (load_q's b.z). A cell taken toward first
+// order (comp_jump: where two materials meet) keeps, in that share, the hydrostatic part of its
+// pressure increment, -rho df, carried along its own adiabat: the density by dp / c^2 and the
+// internal energy by h drho, h = (rho e + p) / rho. Without it the face pressure is the cell's,
+// and in a planet every face of the core-mantle boundary pushed with half a cell's weight
+// (planet-settled: the central density moved by 2.1% where second order moved it by 1.3%).
+// It is added to the state the equation of state gives for the face before it: solved for the
+// shifted state, a mixed cell's nested solve took so many more steps that the icy world's steps
+// took 1.5 times as long (2.3 times with its sound speed solved for too, not taken from the
+// stored primitives). Only a step small beside the pressure, as everywhere inside a planet, is
+// carried: a cell first order for its positivity at a surface has steps as large as its
+// pressure, and the face state there went to the floors (the planet gained 5% of its mass by
+// t = 0.1).
+fn to_side(pr: Q, s: Q, sgn: f32, axis: i32, lo: vec2<f32>, rf: vec4<f32>, df: f32, cs: f32) -> Side {
   let hs = 0.5 * sgn * (1.0 - pr.b.w);
   let a = pr.a + hs * s.a;
   let b = pr.b.xy + hs * s.b.xy;
@@ -73,6 +88,16 @@ fn to_side(pr: Q, s: Q, sgn: f32, axis: i32, lo: vec2<f32>, rf: vec4<f32>) -> Si
     let f = eos_face(o.rho, o.p);
     o.cs = f.x;
     o.eint = f.y;
+    if (COMP && pr.b.w > 0.0 && df != 0.0) {
+      let dp = -0.5 * sgn * pr.b.w * pr.a.x * df;
+      if (abs(dp) < 0.1 * o.p) {
+        let dr = clamp(dp / max(cs * cs, 1.0e-30), -0.1 * o.rho, 0.1 * o.rho);
+        o.eint += (o.eint + o.p) / o.rho * dr;
+        o.rho += dr;
+        o.p += dp;
+        o.pd += dp;
+      }
+    }
   } else {
     // Barotropic: the face pressure is a function of the face density, not reconstructed.
     let st = baro_state(o.rho);
@@ -88,8 +113,9 @@ fn to_side(pr: Q, s: Q, sgn: f32, axis: i32, lo: vec2<f32>, rf: vec4<f32>) -> Si
 // and kr are the two cells' composition moments. dfl and dfr are the potential steps that the
 // two sides' edge increments were given toward this face (edge_up's and edge_dn's `df`; zero
 // without the balanced reconstruction). rl and rr are the two sides' references (ref_face) for
-// a gas stored as its deviation from one, zero otherwise.
-fn face_flux(l: Q, ls: Q, r: Q, rs: Q, axis: i32, kl: vec4<f32>, kr: vec4<f32>, dfl: f32, dfr: f32, rl: vec4<f32>, rr: vec4<f32>) -> Flux {
+// a gas stored as its deviation from one, zero otherwise. csl and csr are the two cells' sound
+// speeds at the start of the step (load_q's b.z), for to_side.
+fn face_flux(l: Q, ls: Q, r: Q, rs: Q, axis: i32, kl: vec4<f32>, kr: vec4<f32>, dfl: f32, dfr: f32, rl: vec4<f32>, rr: vec4<f32>, csl: f32, csr: f32) -> Flux {
   var w = max(l.b.z, r.b.z);            // carbuncle fix: HLL next to flagged shocks
   // A barotropic gas takes HLL: it has no contact wave to resolve (HLLC was tried on its
   // collapse problems: no different). A liquid keeps HLLC, for the shear wave: HLL damps a jump
@@ -116,9 +142,9 @@ fn face_flux(l: Q, ls: Q, r: Q, rs: Q, axis: i32, kl: vec4<f32>, kr: vec4<f32>, 
   }
   let lo = 0.5 * vec2<f32>(min(al.x, ar.x), pb);
   comp_use(kl);
-  let sl = to_side(l, ls, 1.0, axis, lo, rl);
+  let sl = to_side(l, ls, 1.0, axis, lo, rl, dfl, csl);
   comp_use(kr);
-  let sr = to_side(r, rs, -1.0, axis, lo, rr);
+  let sr = to_side(r, rs, -1.0, axis, lo, rr, dfr, csr);
   var F = riemann_flux(sl, sr, w);
   F.mom = unrot(F.mom, axis);
   return F;
@@ -244,8 +270,8 @@ fn axis_fluxes(c: vec3<i32>, e: vec3<i32>, axis: i32, w0: Q, p0: Q) -> Faces {
     g_qr = vec2<f32>(0.0);
   }
   return Faces(
-    add_diffusion(wall_face(face_flux(pm1, sm, p0, lo, axis, km1, k0, fm, t.x, ref_face(r0, r1, r2, 1.0, fm), ref_face(r1, r2, r3, -1.0, t.x)), below, axis, nm1.a[axis + 1]), c - e, e, axis, nm1, w0),
-    add_diffusion(wall_face(face_flux(p0, hi, pp1, sp, axis, k0, kp1, t.y, fp, ref_face(r1, r2, r3, 1.0, t.y), ref_face(r2, r3, r4, -1.0, fp)), above, axis, np1.a[axis + 1]), c, e, axis, w0, np1),
+    add_diffusion(wall_face(face_flux(pm1, sm, p0, lo, axis, km1, k0, fm, t.x, ref_face(r0, r1, r2, 1.0, fm), ref_face(r1, r2, r3, -1.0, t.x), wm1.b.z, w0.b.z), below, axis, nm1.a[axis + 1]), c - e, e, axis, nm1, w0),
+    add_diffusion(wall_face(face_flux(p0, hi, pp1, sp, axis, k0, kp1, t.y, fp, ref_face(r1, r2, r3, 1.0, t.y), ref_face(r2, r3, r4, -1.0, fp), w0.b.z, wp1.b.z), above, axis, np1.a[axis + 1]), c, e, axis, w0, np1),
   );
 }
 
@@ -343,7 +369,7 @@ fn flux_between(a: vec3<i32>, e: vec3<i32>, axis: i32) -> Flux {
     g_qs = vec2<f32>(0.0);
     g_qr = vec2<f32>(0.0);
   }
-  return add_diffusion(wall_face(face_flux(pl, sl, pr, sr, axis, kl, kr, fl, fr, ref_face(r0, r1, r2, 1.0, fl), ref_face(r1, r2, r3, -1.0, fr)), wall, axis, vw), a, e, axis, nl, nr);
+  return add_diffusion(wall_face(face_flux(pl, sl, pr, sr, axis, kl, kr, fl, fr, ref_face(r0, r1, r2, 1.0, fl), ref_face(r1, r2, r3, -1.0, fr), wl.b.z, wr.b.z), wall, axis, vw), a, e, axis, nl, nr);
 }
 
 fn flux_zero() -> Flux {

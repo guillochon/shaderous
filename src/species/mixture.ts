@@ -125,7 +125,7 @@ export function problemCoefficients(p: MixtureProblem, gamma: number): Moments[]
 
 /** The <comp> slot for a problem and the run's gamma (see compSlot). */
 export const problemCompSlot = (p: MixtureProblem, gamma: number, groups: number): string =>
-  compSlot(problemCoefficients(p, gamma), groups, hydrogenParticles(p.composition ?? COMPOSITIONS.solar));
+  compSlot(problemCoefficients(p, gamma), groups, hydrogenParticles(p.composition ?? COMPOSITIONS.solar), !!speciesMaterials(p.species));
 
 const f = (x: number): string => {
   const s = Math.fround(x).toPrecision(9);
@@ -135,9 +135,10 @@ const f = (x: number): string => {
 /**
  * The <comp> slot of every shader (included by hydro/common.wgsl): for a uniform composition
  * eos/comp_off.wgsl, sized for the species passes when there are tracers; otherwise the
- * varying one with the coefficients written in.
+ * varying one with the coefficients written in. `materials`: the species are two ANEOS
+ * materials (speciesMaterials), whose composition guard is their own (comp_jump).
  */
-export function compSlot(coeffs: readonly Moments[] | null, groups: number, zh1 = 2): string {
+export function compSlot(coeffs: readonly Moments[] | null, groups: number, zh1 = 2, materials = false): string {
   if (!coeffs) {
     if (groups === 0) return 'eos/comp_off.wgsl';
     return `const COMP = false;
@@ -168,6 +169,7 @@ fn comp_first_order(c: vec3<i32>) -> f32 { return 0.0; }
 // Particles per hydrogen nucleus, its electrons included (eos/ionizing.wgsl: o = x - COMP_ZH1 z).
 const COMP_ZH1: f32 = ${f(zh1)};
 ${COMP_ON_HEADER}
+${materials ? COMP_JUMP_MATERIALS : COMP_JUMP_GASES}
 // Moments of a cell from its rho X (or X), groups of four, normalized by their sum as
 // fractions() normalizes them; a cell with none is all the first species.
 fn comp_moments(u: array<vec4<f32>, COMP_NG>) -> vec4<f32> {
@@ -200,11 +202,25 @@ fn comp_store(c: vec3<i32>, k: vec4<f32>) { textureStore(KO, c, k); }
 // toward the cell as it is by the weight and record it as their first-order flag (the w of the
 // half-step state, KF here), for the species passes to do the same.
 @group(0) @binding(24) var KF: texture_3d<f32>;
-fn comp_jump(a: vec4<f32>, b: vec4<f32>) -> f32 {
+fn comp_first_order(c: vec3<i32>) -> f32 { return textureLoad(KF, c, 0).w; }`;
+
+const COMP_JUMP_GASES = `fn comp_jump(a: vec4<f32>, b: vec4<f32>) -> f32 {
   let rel = abs(a.x * b.w - b.x * a.w) / (a.x * b.w);
   return clamp((rel - 0.01) * 25.0, 0.0, 1.0);
-}
-fn comp_first_order(c: vec3<i32>) -> f32 { return textureLoad(KF, c, 0).w; }`;
+}`;
+
+// Two ANEOS materials (rock and water, say) have the same x and w, so the gases' guard never
+// fires between them; theirs compares the mass fraction of the second, the moment y. And it fires
+// at any difference: condensed matter is so stiff (pyrolite at 0.3 GPa has a bulk modulus 300
+// times its pressure) that a face where density and composition disagree by 1e-4 reads a pressure
+// off by several percent. Every face of a cell next to one of another composition is then first
+// order (aneos-sliding-interface, a disc of rock in water carried across the grid: without it the
+// pressure ranged over 0 to 8.4 times its own, with it it holds to 5e-5; docs/numerics.md
+// section 12 has the two fixes it needs beside it). The mixed layer spreads as a first-order one
+// does. The ramp, from 1e-6 to 1e-5, keeps round-off from switching it.
+const COMP_JUMP_MATERIALS = `fn comp_jump(a: vec4<f32>, b: vec4<f32>) -> f32 {
+  return clamp((abs(a.y - b.y) - 1e-6) * 1.1111111e5, 0.0, 1.0);
+}`;
 
 /**
  * The <comp_src> slot of amr/assemble.wgsl: where the composition varies, the moments of every

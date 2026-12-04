@@ -1394,6 +1394,44 @@ round-off into differences between mirror-image cells (5% in the shock-bubble pr
 $`10^{-6}`$ now). A threshold of 0.1% made every mixed cell first order, and the mixing layer
 smeared itself ever wider.
 
+**Two ANEOS materials** (rock and water, say: the mixture closure of
+[§25](#25-aneos-materials-and-planets)) need three things more, each found on a pyrolite disc
+in water carried across the grid at one pressure and temperature (`aneos-sliding-interface`;
+transported exactly upwind at one velocity, cells at one pressure and temperature mix to that
+pressure and temperature, so the pressure should stay uniform). Condensed matter is far stiffer
+than a gas (pyrolite at 0.3 GPa has a bulk modulus some 300 times its pressure): a cell whose
+density, energy and composition disagree by $`10^{-4}`$ already reads a pressure off by several
+percent. Before these the disc's pressure ranged over 0.21 to 11.9 times its own.
+
+- **The guard.** The two materials have the same moments $`x`$ and $`w`$, so the gases' guard
+  never fires between them. Theirs compares the mass fraction of the second, the moment $`y`$,
+  and fires at any difference: its weight rises from 0 at a difference of $`10^{-6}`$ to 1 at
+  $`10^{-5}`$ (`species/mixture.ts`). With the gases' thresholds, cells of 99.5% rock beside
+  mixed ones stayed second order. Without the guard (and with the next fix) the pressure ranged
+  over 0 to 8.4 times its own. The cost is a mixed layer that spreads as a first-order one does.
+- **The new state read with its new composition.** The update reads the state it has just made
+  (the floor on the internal energy in `dual_energy`, the sources, the cooling) with the
+  composition the cell ends the step with (`hydro/comp_after.wgsl`): its own and its upwind
+  neighbors' moments carried by the step's mass fluxes, which is what the species pass, first
+  order there, then finds. Read with the composition it started the step with, a water cell
+  that took in a fifth of its volume of rock in one step read as water squeezed to 1.76
+  g/cm$`^3`$, whose least energy is twice the mixture's whole energy; the energy was raised to it
+  and the pressure to 1.5 times its neighbors'. (The floor also hid this: steps a little shorter
+  at the start, where the jump is sharpest, kept every cell above it, and the disc held its
+  pressure; at the full step it ranged over 0.97 to 1.08.) With both, it holds to
+  $`5\times10^{-5}`$.
+- **Balance at first order.** A cell that the guard takes toward first order keeps, in that
+  share, the hydrostatic part of its pressure increment toward each face, $`-\rho\,\Delta\phi/2`$,
+  carried along its own adiabat: the density by $`\Delta p/c^2`$ and the internal energy by
+  $`h\,\Delta\rho`$ (`to_side` in `hydro/flux.wgsl`), where that step is under a tenth of its
+  pressure. Without it every face of a planet's core-mantle boundary pushed with half a cell's
+  weight: `planet-settled`'s central density moved by 2.1% (1.3% at second order before the
+  guard; 0.7% with this). A cell first order for its positivity at a surface has steps as large
+  as its pressure, and carried there the face state went to the floors. The carry is added to the
+  face state the equation of state gives before it: solved for the shifted state instead, a mixed
+  cell's nested solve took so many more steps that the icy world's steps took 1.5 times as long
+  (now 1.1).
+
 ## 13. Self-gravity
 
 ### Multigrid on the uniform grid

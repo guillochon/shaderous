@@ -1,7 +1,13 @@
 # Plan: mixed rock-water cells that keep their pressure
 
-Status (2026-12-04): the failing test is written (`aneos-sliding-interface`, run in the GPU suite
-as a known failure). The fix below is not started.
+Status (2026-12-04): fixed for now without the five-equation model (see "What fixed it" below),
+by three changes: the composition guard fires between ANEOS materials at any difference, so faces
+at a material interface are first order; the update reads the new state with the composition the
+step leaves the cell with; and first-order faces keep the cell's hydrostatic pressure change.
+`aneos-sliding-interface` passes (pressure within 5e-5 of its own, at rest and carried across), and
+the icy world holds to t = 10, uniform and adaptive. The five-equation model stays the plan if a
+first-order mixed layer spreads too far in a long collision, or if shocks through mixed cells show
+the same trouble.
 
 ## The problem
 
@@ -30,14 +36,55 @@ What the diagnostics showed (center slices every 0.5 to t = 8 at 128^3, on 3fcb2
   the body still blew up, at t = 4 instead of 5.
 - **The test.** `aneos-sliding-interface`: a pyrolite disc in water at 0.28 GPa and 156 K, carried
   across a periodic 64^2 box at 2.6 km/s. An interface moving at uniform pressure and velocity
-  should keep them uniform. Today the pressure ranges from 0.21 to 11.9 times its own, with speeds
-  a quarter of water's sound speed. At rest it drifts to 0.94 of its own by t = 0.5.
+  should keep them uniform. Before the fix the pressure ranged from 0.21 to 11.9 times its own,
+  with speeds a quarter of water's sound speed. (At rest it held to 1e-4; a drift to 0.94 first
+  measured there came from code units rounded in the test.)
 
 This is the known failure of mixing two materials by mass at one pressure and temperature: it
 cannot keep a moving interface in pressure balance (Abgrall 1996; Karni 1994). Gases forgive it.
 Stiff condensed matter does not, and a planet sliding across the grid mixes all the time.
 
-## The fix: a volume-fraction (five-equation) model
+## What fixed it
+
+Three changes, all needed (docs/numerics.md section 12 has them as they landed):
+
+1. **A guard for materials** (`species/mixture.ts`, COMP_JUMP_MATERIALS): faces of a cell next to
+   one of another composition go to first order, at any difference in the mass fraction (moment
+   y). With the gases' thresholds (1% to 5% in w) cells of 99.5% rock beside mixed ones stayed
+   second order. Without the guard the disc's pressure ranged over 0 to 8.4 times its own.
+2. **The new state read with its new composition** (`hydro/comp_after.wgsl`, in both update
+   passes). This was the hidden one. The update applied the floor on the internal energy (the
+   table's lowest isotherm, `dual_energy`) with the composition the cell started the step with:
+   a water cell that took in a fifth of its volume of rock read as water squeezed to 1.76 g/cm^3,
+   whose least energy is twice the mixture's, and was raised to it (1.5 times the pressure). It
+   showed only at full-size steps from the sharp start: a debug run that stopped at t = 0.004,
+   0.008, ... kept every cell above the floor, and passed, which first made the guard alone look
+   enough (in the suite it gave 0.97 to 1.08).
+3. **Hydrostatic balance at first order** (`to_side`, `hydro/flux.wgsl`): a first-order cell keeps
+   the hydrostatic part of its face pressure, -rho dphi / 2, with the density along its adiabat.
+   The guard alone moved `planet-settled`'s central density by 2.1% (bound: 40% of the reference's
+   2.3%); with this, 0.7% (1.3% before any of this).
+
+Also tried: the face internal energy taken from the cell instead of the face's own equation of
+state (0.83 to 1.15 with the gas-threshold guard and the floor bug; not kept).
+
+With all three: the sliding test holds the pressure to 5e-5, at rest and carried across, and the
+icy world (128^3, to t = 10) keeps its mass to 1e-6, uniform and with two levels of refinement,
+and its total energy settles after the start-up damping (-0.79844 from t = 4 on). Its mixed cells
+(5% to 95% rock) stay at 148 to 155 K, against 1000 to 2000 K by t = 5 before. All six ANEOS GPU
+tests pass. The cost: 16.5 ms a step on the icy world, against 14.8 (+11%).
+
+Left open:
+
+- **MHD.** The magnetized update passes (`mhd/update.wgsl`, `mhd/amr_update.wgsl`) do not call
+  comp_after; a magnetized run with two ANEOS materials still reads the new state with the old
+  composition.
+- **A mixed layer at first order spreads.** In a long collision the first-order interface widens
+  by numerical diffusion; how fast at the resolutions used is not yet measured.
+- **Moving bodies.** The icy world carried across the grid, and moon-forming-impact's energy
+  drift, are the next checks.
+
+## The fallback: a volume-fraction (five-equation) model
 
 As in Allaire, Clerc & Kokh (2002) and Kapila et al. (2001):
 
@@ -71,9 +118,9 @@ As in Allaire, Clerc & Kokh (2002) and Kapila et al. (2001):
 
 ## Also seen
 
-- **The starting state.** In the test, the GPU reads some cells differently from the CPU that
-  set them: the starting pressure range is 3% wide and its coldest cell is at the 50 K floor.
-  Rock's pressure barely depends on its temperature, so a small difference in energy is a large
-  one in temperature. This happens in pure rock too (the all-rock body has cells at the floor).
+- **The starting state.** Rock's pressure barely depends on its temperature, so a small
+  difference in energy is a large one in temperature: the all-rock body has cells at the 50 K
+  floor. (In the test this first looked like the GPU reading cells differently; it was code units
+  rounded in the test.)
 - **Water alone.** The all-water body keeps 50 to 100 K of temperature noise, though it stays
   steady.

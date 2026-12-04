@@ -11,6 +11,7 @@ import { all, PERIODIC, type Problem } from '../problems/types';
 import { aneosKeyOf, defaultEosParams, EOS_MODULES, eosConstants1, eosConstants2, makeEos, physicalEosParams } from '../eos/eos';
 import { compSlot } from '../species/mixture';
 import { densityAt, PLANET_UNITS } from '../problems/planet';
+import { unitOf } from '../units/units';
 import type { TestDef } from './tests';
 
 export const ANEOS_TESTS: TestDef[] = [
@@ -265,16 +266,17 @@ export const ANEOS_TESTS: TestDef[] = [
     id: 'aneos-sliding-interface',
     name: 'Rock in water carried across the grid at one pressure (ANEOS, 2D)',
     criterion:
-      'A disc of pyrolite in water (radius a quarter of the box, 64^2), both at 0.28 GPa and 156 K (the icy world’s core edge), carried once across the periodic box at (0.3, 0.15) Earth radii per code time (2.6 km/s, a third of the sound speed of rock): the pressure stays within 5% of the range it started in and the speed off the carrying velocity under 1% of the sound speed of water, as an interface moving at uniform pressure and velocity should keep them uniform. At rest, the pressure stays within 1e-3 of its starting range and speeds under 1e-4 of the sound speed of water. (Barely compressed rock has a bulk modulus some 300 times this pressure, so a mixed cell whose density and composition disagree by 0.3% reads a pressure off by its whole size. The starting range is itself 3% wide, and its coldest cell is at the 50 K floor: the GPU reads some cells differently from the CPU that set them, which matters in rock, whose pressure barely depends on its temperature. Measured before the fix it was written for (plans/aneos-mixed-cells.md): at rest the pressure fell to 0.94 of its own by t = 0.5; carried across, it ranged from 0.21 to 11.9 of its own, with speeds a quarter of water’s sound speed)',
+      'A disc of pyrolite in water (radius a quarter of the box, 64^2), both at 0.28 GPa and 156 K (the icy world’s core edge), carried once across the periodic box at (0.3, 0.15) Earth radii per code time (2.6 km/s, a third of the sound speed of rock): the pressure stays within 5% of the range it started in and the speed off the carrying velocity under 1% of the sound speed of water, as an interface moving at uniform pressure and velocity should keep them uniform. At rest, the pressure stays within 1e-3 of its starting range and speeds under 1e-4 of the sound speed of water. (Barely compressed rock has a bulk modulus some 300 times this pressure, so a mixed cell whose density and composition disagree by 0.3% reads a pressure off by its whole size. Before the fix it was written for (plans/aneos-mixed-cells.md), carried across, the pressure ranged from 0.21 to 11.9 of its own, with speeds a quarter of water’s sound speed; with it, both cases hold the pressure to 5e-5)',
     async run(gpu) {
       const p0 = 2.8e9;
       const T0 = 156;
       const t = await loadAneos('water+pyrolite');
       const rhoW = densityAt(t, 0, p0, T0);
       const rhoR = densityAt(t, 1, p0, T0);
-      // Code units of PLANET_UNITS: 23.09 g/cm^3 and 1.445e13 dyn/cm^2 (an Earth mass per Earth radius cubed, times 7.91 km/s squared).
-      const RU = 23.09;
-      const PU = RU * 7.909e5 ** 2;
+      // Code units of density (g/cm^3) and pressure (dyn/cm^2), exactly: rounded, they make rock's
+      // starting state unreachable (a density 0.01% high reads a pressure 4% high, at any temperature).
+      const RU = unitOf(PLANET_UNITS, 'density') * 1e-3;
+      const PU = unitOf(PLANET_UNITS, 'pressure') * 10;
       const cW = 0.5; // a lower bound on water's sound speed here, code units (about 4 km/s)
       const disc = (moving: boolean, tEnd: number): Problem => ({
         id: 'rock-in-water', label: 'Rock in water', blurb: '', eos: 'aneos', eosParams: { gamma: 5 / 3 },
