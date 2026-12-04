@@ -14,7 +14,7 @@ const TESTS = [
   'exact-riemann', 'exact-noh', 'exact-noh-cartesian', 'exact-uniform-collapse', 'exact-coggeshall', 'exact-detonation',
   'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-cooling', 'sr-amr-unrefined', 'sr-amr-blast', 'sr-amr-bins', 'sr-amr-conservation', 'sr-amr-blast-2d', 'sr-sph-rest', 'sr-sph-blast', 'sr-jet-axisymmetric', 'sr-jet-breakout-cooling', 'sr-jet-breakout', 'sr-sph-amr-blast', 'sr-jet-breakout-amr', 'sr-wall', 'sr-wall-obstacle', 'sr-wave', 'sr-species', 'sr-cyl-rest', 'sr-cyl-blast', 'sr-cyl-swirl', 'sr-cyl-balance',
   'liquid-eos', 'liquid-gresho', 'liquid-taylor-green', 'liquid-cavity', 'liquid-amr',
-  'aneos-eos', 'planet-rest', 'planet-settled', 'planet-jeans-floor', 'giant-impact',
+  'aneos-eos', 'planet-rest', 'planet-settled', 'planet-jeans-floor', 'giant-impact', 'aneos-sliding-interface',
   'psplit-solver', 'psplit-gresho', 'psplit-2d-3d', 'psplit-taylor-green', 'psplit-cavity', 'psplit-obstacle', 'psplit-balance', 'psplit-acoustic', 'psplit-amr-unrefined', 'psplit-amr-gresho', 'psplit-amr-regrid', 'psplit-amr-3d', 'psplit-amr-shear', 'psplit-gas-gresho', 'psplit-amr-gas', 'psplit-sod', 'psplit-amr-sod', 'psplit-moving-jump', 'psplit-amr-balance', 'psplit-amr-field', 'psplit-species', 'psplit-species-eos', 'psplit-gas-balance', 'psplit-gas-polytrope', 'psplit-gas-star-vacuum', 'psplit-gas-star-moving', 'psplit-amr-polytrope', 'psplit-masses', 'psplit-amr-wake',
   'thin-plate-blocks', 'turbine-blocks', 'force-balance', 'force-balance-moving', 'cylinder-forces', 'sphere-drag', 'piston', 'galilean-drag', 'mesh-vs-shape', 'rotor-frame',
   'cut-rest', 'cut-balance', 'cut-galilean-rest', 'cut-airfoil', 'cut-cylinder-re40', 'cut-sphere-re100', 'cut-turbine', 'cut-turbine-span', 'cut-turbine-sense', 'cut-sections-check', 'cut-sections', 'cut-sections-box', 'cut-sections-dt',
@@ -42,9 +42,17 @@ test('the page lists the same tests as this file', async ({ page }) => {
  */
 const SLOW: Record<string, number> = { 'mhd-near-vacuum': 15, 'mhd-near-vacuum-bins': 15, 'rad-blocks-star': 15, 'cylinder-forces': 20, 'sphere-drag': 30, 'cut-airfoil': 30, 'cut-cylinder-re40': 30, 'cut-sphere-re100': 60, 'cut-turbine-span': 60, 'cut-turbine': 300, 'cut-turbine-sense': 30, 'cut-sections-check': 30, 'cut-sections': 360, 'cut-sections-box': 60, 'cut-sections-dt': 120 };
 
+/**
+ * Tests that fail until the fix they were written for lands (each with its plan), run as expected
+ * failures: one that starts to pass is reported, to be moved out of here.
+ * aneos-sliding-interface: mixed rock-water cells lose pressure balance (plans/aneos-mixed-cells.md).
+ */
+const KNOWN_FAILING = new Set(['aneos-sliding-interface']);
+
 for (const id of TESTS) {
   test(id, async ({ page }) => {
     if (SLOW[id]) test.setTimeout(SLOW[id] * 60_000);
+    test.fail(KNOWN_FAILING.has(id), 'a known failure: see KNOWN_FAILING');
     // What a test logs (details of a failure) goes to the report.
     page.on('console', (m) => m.type() === 'log' && console.log(m.text()));
     await page.goto('/validate.html');
