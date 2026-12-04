@@ -43,7 +43,7 @@ plus density in half precision (what view-only's baked atlas holds, rg32float th
 block: 380 MB for every leaf, too much to send every frame. Merged to level 3 of 5 it is a few
 thousand blocks, tens of MB before the savings of section 2.2. A step takes 0.6 to 1.9 s there, and a
 viewer wants a frame every few seconds to a minute, so a frame of that size every 10 s is a few
-MB/s: fine from a pod, and Unity reaches the internet too (section 2.6; its upload rate not yet measured). Stage 1 brings the finest levels in
+MB/s: fine from a pod, and Unity reaches the internet too and uploads 20 to 30 MB/s on one connection (section 2.6). Stage 1 brings the finest levels in
 only where someone looks: a slice across the whole box at full resolution is the blocks the plane
 crosses, 2048^2 x 16 cells x 4 bytes, 270 MB at level 5, and a fraction of that at the level a
 1920-pixel screen resolves.
@@ -161,8 +161,14 @@ security statement puts every node that does not serve the world behind NAT. So 
 connects to the relay directly, and nothing on Unity's side has to change; inbound connections
 to a job are not possible, which this design never needs (the job always dials out). Apptainer
 shares the host's network by default, so the container changes nothing; to confirm on the first
-streamed run. Not yet measured: the upload rate from a GPU node through the NAT, for frames of
-tens of MB. Unity's acceptable-use policy forbids jobs that scrape the internet or trip
+streamed run. Upload, measured the same day by POSTing 100 MB of random bytes to
+speed.cloudflare.com (a nearby edge, so this is the campus's way out, not the path to a relay
+far away): login8 24 and 31 MB/s on one connection; `gpu058` (`gpu-preempt-highvram`) 29, 22
+and 14 MB/s on one, 81 MB/s on four together; `gypsum-gpu074` (`gpu-preempt`) 38, 29 and 32
+MB/s on one, 72 MB/s on four. So one connection carries about 20 to 30 MB/s, and varies with
+the load from others: a compressed frame of tens of MB takes one or two seconds, and a frame
+every 10 s uses a tenth of one connection. Several connections would help only if frames grow
+past that; a relay far from Massachusetts will see less. Unity's acceptable-use policy forbids jobs that scrape the internet or trip
 malicious-traffic detectors; one long-lived connection to our own server is neither, but if the
 stream grows large, a note to hpc@umass.edu is courteous.
 
