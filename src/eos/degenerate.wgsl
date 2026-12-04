@@ -15,7 +15,7 @@
 //
 // P.eos = (gamma, unused, R, a), P.eos2 = (rho_d, A, 0, 0). In single precision the thermal
 // part is resolved only where it is more than about 1e-6 of the degenerate pressure. Where the
-// composition varies (eos/comp_on), R is scaled by the cell's g_comp.x and rho_d divided by its
+// composition varies (species/mixture.ts compSlot), R is scaled by the cell's g_comp.x and rho_d divided by its
 // g_comp.y (Ye relative to the reference's), and gamma is the cell's (eos_gamma).
 const EOS_HAS_ENERGY = true;
 // Where E - KE cannot be trusted, keep E as the conservative update made it and take the
@@ -28,7 +28,7 @@ const EOS_KEEP_TOTAL = true;
 
 #include "eos/quartic.wgsl"
 
-// The gas's adiabatic index, and gamma - 1. Where the composition varies (eos/comp_on) they are
+// The gas's adiabatic index, and gamma - 1. Where the composition varies (species/mixture.ts compSlot) they are
 // the cell's: 1 + x / w from its particles x and heat capacity w (species/mixture.ts).
 fn eos_gamma() -> f32 {
   if (COMP) { return 1.0 + g_comp.x / g_comp.w; }

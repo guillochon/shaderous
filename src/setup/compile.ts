@@ -574,7 +574,7 @@ export function compileSetup(input: SetupSpec): Compiled {
   for (const f of flows) if (f.def.damping) damping = f.def.damping(flowCtx(spec, d.ndim ?? 3), f.values as never) ?? damping;
 
   // The field is built once for each parameters and dimensions, not on every call: the adaptive
-  // mesh asks for it once per block (amr/amr_mhd.ts blockFaces), and building it (the stars, a
+  // mesh asks for it once per block (mhd/amr_mhd.ts blockFaces), and building it (the stars, a
   // cloud's random field summed on its lattice: 0.3 s) for each of hundreds of blocks held loads
   // at their initial conditions for minutes (random test seeds 20342 and 20381).
   let fieldKey: string | undefined;

@@ -16,13 +16,13 @@
 // method kept inside a bracket (the two values of x bound it), in a fixed number of steps.
 //
 // P.eos = (gamma, unused, unused, unused), P.eos2 = (h, o, T_i, rho_s). Where the composition
-// varies (eos/comp_on), h and o are the cell's own: g_comp.z, and g_comp.x less the hydrogen's
+// varies (species/mixture.ts compSlot), h and o are the cell's own: g_comp.z, and g_comp.x less the hydrogen's
 // particles; gamma is the cell's (eos_gamma).
 const EOS_HAS_ENERGY = true;
 // Where E - KE cannot be trusted, rebuild E from the advected e_int (hydro/dual_energy.wgsl).
 const EOS_KEEP_TOTAL = false;
 
-// The gas's adiabatic index, and gamma - 1. Where the composition varies (eos/comp_on) they are
+// The gas's adiabatic index, and gamma - 1. Where the composition varies (species/mixture.ts compSlot) they are
 // the cell's: 1 + x / w from its particles x and heat capacity w (species/mixture.ts).
 fn eos_gamma() -> f32 {
   if (COMP) { return 1.0 + g_comp.x / g_comp.w; }

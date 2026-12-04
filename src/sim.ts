@@ -1626,7 +1626,7 @@ export function unpackMasses(f: Float32Array, count: number): Required<PointMass
 /** One application of an editing brush (edit/brush_core.wgsl). */
 export interface BrushOp {
   /**
-   * `eos-out` and `eos-in` act on every cell: see convertEos() in ui/app.ts and edit/brush_core.wgsl.
+   * `eos-out` and `eos-in` act on every cell: see switchEos in ui/app.ts and edit/brush_core.wgsl.
    * `field` and `pull` change the magnetic field (edit/field_brush_core.wgsl): scale it by
    * exp(amount) at full weight, or carry it by `vel` (fractions of the box).
    */
@@ -2003,7 +2003,7 @@ export function packParams(
   f.set([...domainLo(c), 0], 96);
   f.set(rotationOf(c), 100);
   // The fourth: a mask of the mirrored axes halved on a rectangular grid (src/domain.ts
-  // gridDims), for the block grid's fractions (amr/grid.wgsl cube_frac).
+  // gridDims), for the block grid's fractions (amr/grid.wgsl cube_scale).
   const gd = gridDims(c);
   const halved = [0, 1, 2].reduce((m, a) => m | (gd[a] * 2 === c.n ? 1 << a : 0), 0);
   u.set([...[0, 1, 2].map((a) => (a === 0 && cylindrical(c) ? 2 : c.symmetry?.[a] ? 1 : 0)), halved], 104);

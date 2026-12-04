@@ -1,5 +1,5 @@
 // What one cell contributes to the sums a rotating frame that follows a binary keeps its axis by
-// (gravity/bh_kick.wgsl follow_binary, gravity/frame_sums.ts): of gas denser than the frame's
+// (gravity/bh_kick.wgsl follow_binary, src/sim.ts FRAME_SUMS): of gas denser than the frame's
 // threshold (Masses.track2.z), its mass m and
 //   0 m   1 m x   2 m y   3 m x^2   4 m y^2   5 m x y   6 m v_x   7 m v_y
 //   8 m x v_x   9 m y v_y   10 m (x v_y + y v_x)

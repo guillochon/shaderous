@@ -1,12 +1,12 @@
 // Ideal gas, p = (gamma - 1) e_int. Temperature in units where p = rho T for the reference
-// composition. Where the composition varies (eos/comp_on), p = x rho T and e_int = w rho T with
+// composition. Where the composition varies (species/mixture.ts compSlot), p = x rho T and e_int = w rho T with
 // x = g_comp.x the particles per unit mass relative to the reference's and w = g_comp.w the heat
 // capacity likewise (species/mixture.ts): gamma - 1 = x / w.
 const EOS_HAS_ENERGY = true;
 // Where E - KE cannot be trusted, rebuild E from the advected e_int (hydro/dual_energy.wgsl).
 const EOS_KEEP_TOTAL = false;
 
-// The gas's adiabatic index, and gamma - 1. Where the composition varies (eos/comp_on) they are
+// The gas's adiabatic index, and gamma - 1. Where the composition varies (species/mixture.ts compSlot) they are
 // the cell's: 1 + x / w from its particles x and heat capacity w (species/mixture.ts).
 fn eos_gamma() -> f32 {
   if (COMP) { return 1.0 + g_comp.x / g_comp.w; }

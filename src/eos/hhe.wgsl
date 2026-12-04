@@ -11,7 +11,7 @@
 //
 // The table is for one composition, the run's hydrogen mass fraction X (the rest helium): six
 // shipped tables are blended in X when the run is bound (eos/hhe.ts). A composition that varies
-// from cell to cell (eos/comp_on) is not followed.
+// from cell to cell (species/mixture.ts compSlot) is not followed.
 // The lookup and the solve for the temperature are eos/table.wgsl, shared with
 // eos/helmholtz.wgsl; inside, everything is in cgs, kelvin and per unit mass.
 //

@@ -36,7 +36,7 @@
 // its particle is made after the pass, which keeps the particles' buffers out of this one. The
 // claim word is read and reset here, cell by cell.
 // The threshold is the density at which the Jeans length is four finest cells, unless the
-// setup gives one (src/particles/sinks.ts). Requires the host's N1 (the updated state) and G
+// setup gives one (src/sim.ts sinkThreshold). Requires the host's N1 (the updated state) and G
 // (the field; w the potential), and <psinkgrid>.
 #include "particles/common.wgsl"
 #include "particles/sinks_common.wgsl"

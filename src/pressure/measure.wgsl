@@ -1,4 +1,4 @@
-// The residual of the finest level, measured for the gate (pressure/gate.wgsl): the largest
+// The residual of the finest level, measured for the tally (pressure/tally.wgsl): the largest
 // |b - A p| and the largest |b| over the grid, as float bits (non-negative floats order as their
 // bits do). A workgroup folds its cells into shared atomics and one invocation hands the result
 // on, so the buffer sees one update per workgroup.

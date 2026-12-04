@@ -5,7 +5,7 @@
 
 // One side of a face: e_int is the internal energy per unit volume.
 struct MSide { rho: f32, v: vec3<f32>, p: f32, s: f32, cs: f32, eint: f32, bt: vec2<f32> }
-// Flux through a face, in the rotated frame until mhd_face_flux turns the momentum back:
+// Flux through a face, in the rotated frame until face_of (mhd/face_flux.wgsl) turns the momentum back:
 //   (m, mom) mass and momentum; e total energy; bt the tangential fields' fluxes,
 //   F_n(B_t1) and F_n(B_t2); ei and s the internal energy's and the scalar's advective parts;
 //   vn the face velocity, for the internal energy's p div v.

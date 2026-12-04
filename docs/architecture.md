@@ -709,7 +709,7 @@ Shaderous runs on one GPU, inside the memory the browser grants. Its radiation t
 M1: [numerics.md](numerics.md#24-radiation-transport)) and its implicit pressure take one
 timestep for all blocks, and its diffusion is explicit. Single precision is enough for the shipped
 problems. Round-off is biased, though, when a uniform background sits exactly on a power of two
-(see `problems/advection.ts`), and long integrations accumulate errors that double precision
+(see `setup/parts/flows/advection.ts`), and long integrations accumulate errors that double precision
 would not.
 
 The main choices came from WebGPU's restrictions, but they do not depend on it.

@@ -1,6 +1,6 @@
 // Light particles (plans/hybrid-particles.md part 1): thousands to millions of points that live
 // on the mesh. They feel gravity by reading the field where they are (particles/kick.wgsl) and,
-// once they have mass, pull on the gas through the Poisson solve (particles/deposit.wgsl).
+// once they have mass, pull on the gas through the Poisson solve (particles/deposit_uniform.wgsl, deposit_blocks.wgsl).
 // Requires P (hydro/common.wgsl). Layout matches src/particles/particles.ts.
 //
 // Structure of arrays, one entry per slot, `count` slots in use (dead ones among them):
@@ -10,7 +10,7 @@
 
 const PF_DEAD = 1u;     // left the box (or removed): skipped by every pass until compacted
 const PF_FIXED = 2u;    // held where it is
-const PF_SINK = 4u;     // accretes gas (particles/accrete.wgsl)
+const PF_SINK = 4u;     // accretes gas (particles/sinks_on.wgsl)
 const PF_TOOL = 8u;     // placed by a tool, drawn with a marker of its own
 const PF_GONE = 16u;    // (with PF_DEAD) removed by a tool, not lost through a face
 const PF_STAR = 32u;    // a star made from the gas by the Schmidt law (particles/sinks_on.wgsl): it takes no gas

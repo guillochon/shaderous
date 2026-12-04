@@ -2,12 +2,12 @@
 // only an edge (3D) or a vertex (2D) are neighbors too, since constrained transport defines each
 // edge's field from every block around it. These are found through the leaf index IDX. Off
 // (EDGES false) for hydro, which needs face neighbors alone. Requires P, amr/grid.wgsl and
-// bindings IDX (texture_3d<u32>) and, for diag_min, the bins read (`k_of`).
+// the binding IDX (texture_3d<u32>).
 override EDGES: bool = false;
 
-// The leaves sharing an edge or vertex of leaf `slot` (not a face), passed to `visit` as the
-// slots found: two points along each edge in 3D (finer leaves split it in two), one per vertex
-// in 2D. Writes them to `out` (at most 24) and returns how many.
+// The leaves sharing an edge or vertex of leaf `slot` (not a face), found at two points along
+// each edge in 3D (finer leaves split it in two), one per vertex in 2D. Writes them to `out`
+// (at most 24) and returns how many.
 fn diag_leaves(slot: i32, out: ptr<function, array<i32, 24>>) -> i32 {
   var count = 0;
   let level = u32(bt(slot, 0u));

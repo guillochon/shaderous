@@ -2,7 +2,7 @@
 //   p     = R rho T + a T^4 / 3
 //   e_int = R rho T / (gamma - 1) + a T^4
 // P.eos = (gamma, unused, R, a). Temperature comes from a fixed-count Newton iteration. Where
-// the composition varies (eos/comp_on), R is scaled by the cell's g_comp.x and gamma is the
+// the composition varies (species/mixture.ts compSlot), R is scaled by the cell's g_comp.x and gamma is the
 // cell's (eos_gamma).
 const EOS_HAS_ENERGY = true;
 // Where E - KE cannot be trusted, rebuild E from the advected e_int (hydro/dual_energy.wgsl).
@@ -10,7 +10,7 @@ const EOS_KEEP_TOTAL = false;
 
 #include "eos/quartic.wgsl"
 
-// The gas's adiabatic index, and gamma - 1. Where the composition varies (eos/comp_on) they are
+// The gas's adiabatic index, and gamma - 1. Where the composition varies (species/mixture.ts compSlot) they are
 // the cell's: 1 + x / w from its particles x and heat capacity w (species/mixture.ts).
 fn eos_gamma() -> f32 {
   if (COMP) { return 1.0 + g_comp.x / g_comp.w; }

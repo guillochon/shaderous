@@ -519,7 +519,7 @@ export interface MhdSpec {
    */
   faces?: (n: number, nz: number) => Float32Array;
   /**
-   * Or, on blocks, a leaf's faces as amr/amr_mhd.ts blockFaces lays them out, from its level
+   * Or, on blocks, a leaf's faces as mhd/amr_mhd.ts blockFaces lays them out, from its level
    * and position in blocks: a run restarted from a file of its own mesh.
    */
   block?: (level: number, c: number[]) => Float32Array;

@@ -422,7 +422,7 @@ export async function runTo(sim: Simulation, t: number) {
   return sim.runToEnd();
 }
 
-// Detonations (problems/detonation.ts): where the front is, as the farthest point along the line
+// Detonations (setup/parts/flows/detonation.ts): where the front is, as the farthest point along the line
 // y = 0 at which the pressure falls through 10, between the fuel's 1 and the spike's 42. With
 // gamma 1.2 the pressure is 0.2 e_int.
 const DET_P = 10;

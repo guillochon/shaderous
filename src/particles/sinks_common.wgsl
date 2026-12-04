@@ -28,7 +28,7 @@
 //          not depend on the order the stars run in. The kick heats the cell by it and resets it.
 //   then the mass they return with it (SP.f.x of a star's mass over the window), one word a cell,
 //          2^-20 of a star of mass SP.d.w a unit (sn_munit); the kick adds it to the cell's gas.
-// Requires P and HEAD (particles/common.wgsl, or particles/sinks_head.wgsl in the kick).
+// Requires P and HEAD (particles/common.wgsl).
 
 const PH_COUNT_S = 3u;
 const PH_NEXT_ID_S = 7u;

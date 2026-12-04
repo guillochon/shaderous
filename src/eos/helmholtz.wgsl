@@ -28,7 +28,7 @@
 // P.eos2 = (rho_d, A of the zero-temperature electrons in code units (eos/degenerate.wgsl), Ye
 //           of the reference composition, and the multiplier of the Coulomb terms: 1, or 0
 //           for none)
-// The ions per atomic mass unit are 1 / mu - Ye. Where the composition varies (eos/comp_on),
+// The ions per atomic mass unit are 1 / mu - Ye. Where the composition varies (species/mixture.ts compSlot),
 // Ye is the reference's times g_comp.y, and the ions per atomic mass unit are
 // g_comp.x / mu - Ye (g_comp.x counts ions and electrons).
 // Float64 mirror: src/eos/helmholtz.ts.

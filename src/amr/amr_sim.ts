@@ -4807,7 +4807,7 @@ export class AmrSim implements Simulation {
   }
 
   /**
-   * The faces of each of `leaves` (amr/amr_mhd.ts blockFaces' layout: (BS + 1)^d texels of four
+   * The faces of each of `leaves` (mhd/amr_mhd.ts blockFaces' layout: (BS + 1)^d texels of four
    * floats, the fourth unused), as the run holds them now.
    */
   async leafFaces(leaves: Block[]): Promise<Float32Array[]> {

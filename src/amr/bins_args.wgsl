@@ -1,7 +1,7 @@
 // Closes the lists of a substep (amr/bins_lists.wgsl): their counts, the workgroup counts of
 // the passes dispatched over them, and running totals of the blocks worked on.
 //
-// ARGS holds one (x, y, z) triple per kind of dispatch; the offsets are BIN_ARGS in
+// ARGS holds one (x, y, z) triple per kind of dispatch; the offsets are ARG(i) in
 // src/amr/amr_sim.ts and must match:
 //   0  padded pass over LA          1  interior pass over LU       2  interior pass over LL
 //   3..7   multigrid, all cells of LA at sublevels of 16, 8, 4, 2, 1 cells per block side

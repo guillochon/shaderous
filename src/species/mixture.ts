@@ -27,7 +27,7 @@
 // A run without species, or with species that are only tracers (any name that is not a
 // nuclide), keeps one composition everywhere, and its shaders are built exactly as before
 // (eos/comp_off.wgsl). Otherwise the moments live in a texture of their own, one texel per
-// cell (eos/comp_on.wgsl): the species passes write them whenever they write rho X, and the
+// cell (compSlot below): the species passes write them whenever they write rho X, and the
 // hydro passes read them before every call to the equation of state.
 import { COMPOSITIONS, SPECIES, meanMolecularWeight, nuclearAverages, type Composition, type Species } from '../units/composition';
 import { SPECIES_PER_GROUP } from './species';

@@ -1,5 +1,5 @@
 // What measures the magnetorotational instability of a disk in the x-y plane around the first
-// point mass (problems/mri_disk.ts): the directions of the cylinder about the mass, its softened
+// point mass (the mri-disk preset): the directions of the cylinder about the mass, its softened
 // Keplerian angular velocity, and the quality factors of Hawley, Guan & Krolik (2011),
 //   Q = 2 pi |B_i| / (sqrt(rho) Omega dx),
 // the cells across the fastest-growing MRI wavelength of the field's vertical (i = z) and
