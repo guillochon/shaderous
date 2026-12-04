@@ -19,13 +19,15 @@
 //   GET  header          (viewer) the header
 //   GET  events          (viewer) server-sent events: "header" and "frame" (seq, time, mesh, ...)
 //   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions? }; renewed while it watches
-//   GET  frame?vars=..&since=N  (viewer) the newest frame, gzipped; SAME where nothing changed since frame N
+//   GET  frame?vars=..&since=N&viewer=<id>  (viewer) the newest frame of its own mesh (its own
+//                        regions), gzipped; SAME where nothing changed since frame N, the last served it
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { gzipSync, inflateSync } from 'node:zlib';
 import { blockKey, joinFrame, SAME, splitFrame } from '../../src/stream/wire.js';
+import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
 
 const { values: o } = parseArgs({ options: { port: { type: 'string' }, host: { type: 'string' }, quiet: { type: 'boolean' } } });
 try {
@@ -93,24 +95,51 @@ function takeFrame(r, bytes) {
   r.lastFrameAt = Date.now();
 }
 
-/** The newest frame for a viewer: the variables it asks for, SAME where nothing changed since its frame `since`. */
-function frameFor(r, vars, since) {
+/**
+ * The mesh a viewer is sent: the job's leaves merged to the frame's level, and finer only in
+ * the viewer's own regions (stream/regions.js), its blocks picked from the job's leaves and the
+ * blocks over them it sent (`inner`). Every viewer the job's leaves when none.
+ */
+function meshFor(r, viewer) {
   const j = r.json;
+  const L = j.levels.length - (j.inner ?? 0);
+  const leaves = { levels: j.levels.slice(0, L), locations: j.locations.slice(0, 3 * L) };
+  const own = (viewer?.regions ?? []).filter((g) => g.level > j.level);
+  if (!j.inner || !r.header) return { ...leaves, nodes: j.nodes, regions: j.regions };
+  const caps = regionCaps({ ...leaves, rootSize: r.header.rootSize, blockSize: r.header.blockSize }, j.level, own);
+  const m = cappedMesh(leaves, caps);
+  // (Every block must be one the job sent; one that is not, the job's leaves whole.)
+  for (let i = 0; i < m.levels.length; i++) if (!r.store.has(`${keyAt(m, i)}|rho`)) return { ...leaves, nodes: j.nodes, regions: j.regions };
+  return { ...m, regions: own };
+}
+
+/**
+ * The newest frame for a viewer: the variables it asks for, of its own mesh (meshFor), SAME
+ * where nothing changed since its frame `since`, when that is the frame the relay last served
+ * it (so the blocks it holds are known).
+ */
+function frameFor(r, vars, since, viewerId) {
+  const j = r.json;
+  const viewer = viewerId ? r.viewers.get(viewerId) : null;
   const want = vars.length ? j.vars.filter((v) => vars.includes(v) || v === 'rho') : j.vars;
-  // (Across meshes too: a record unchanged since `since` is of a block held without a break
-  // since then, so in frame `since`'s mesh, which the viewer holds.)
-  const sameOk = (v) => since > 0 && since >= (r.varSince.get(v) ?? Infinity) && since <= j.seq;
+  const m = meshFor(r, viewer);
+  const held = viewer?.served && viewer.served.seq === since ? viewer.served.keys : null;
+  const sameOk = (v) => !!held && since > 0 && since >= (r.varSince.get(v) ?? Infinity) && since <= j.seq;
   const SAME_HEAD = new Uint8Array(12);
   const records = [];
-  for (let i = 0; i < j.levels.length; i++) {
-    const k = keyAt(j, i);
+  const keys = new Set();
+  for (let i = 0; i < m.levels.length; i++) {
+    const k = keyAt(m, i);
+    keys.add(k);
     for (const v of want) {
       const e = r.store.get(`${k}|${v}`);
-      records.push(sameOk(v) && e.changed <= since ? SAME_HEAD : e.bytes);
+      records.push(sameOk(v) && held.has(k) && e.changed <= since ? SAME_HEAD : e.bytes);
     }
   }
+  if (viewer) viewer.served = { seq: j.seq, keys };
   const log = want.map((v) => j.log[j.vars.indexOf(v)]);
-  return joinFrame({ ...j, vars: want, log, since: want.every(sameOk) ? since : 0 }, records);
+  const { inner: _i, ...rest } = j;
+  return joinFrame({ ...rest, levels: m.levels, locations: m.locations, nodes: m.nodes, regions: m.regions, vars: want, log, since: want.every(sameOk) ? since : 0 }, records);
 }
 
 /** A viewer's regions (stream/regions.ts), checked: boxes in fractions of the domain, each with a level; a few at most. */
@@ -238,7 +267,7 @@ const server = createServer(async (req, res) => {
       const everyMs = Number.isFinite(w.everyMs) ? Math.max(MIN_EVERY_MS, w.everyMs) : 5000;
       const regions = takeRegions(w.regions);
       const was = r.viewers.get(viewerId);
-      r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, seen: Date.now() });
+      r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, seen: Date.now(), served: was?.served ?? null });
       if (!was) log(`${name}: viewer ${viewerId} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
       if (JSON.stringify(was?.regions ?? []) !== JSON.stringify(regions))
         log(`${name}: viewer ${viewerId} regions ${regions.map((g) => `[${g.lo.join(',')}]-[${g.hi.join(',')}] to ${g.level}`).join('; ') || 'none'}`);
@@ -248,7 +277,8 @@ const server = createServer(async (req, res) => {
       if (!r.json) return reply(404, { error: 'no frame yet' });
       const vars = (url.searchParams.get('vars') ?? '').split(',').filter(Boolean);
       const since = Number(url.searchParams.get('since') ?? 0) || 0;
-      const body = gzipSync(frameFor(r, vars, since), { level: 1 });
+      const viewer = url.searchParams.get('viewer') ?? '';
+      const body = gzipSync(frameFor(r, vars, since, /^[\w-]{1,64}$/.test(viewer) ? viewer : ''), { level: 1 });
       return reply(200, body, { 'content-type': 'application/octet-stream', 'content-encoding': 'gzip', 'x-frame-seq': String(r.json.seq), 'access-control-expose-headers': 'x-frame-seq' });
     }
     return reply(405, { error: 'not allowed' });

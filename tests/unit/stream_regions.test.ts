@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { regionCaps } from '../../src/stream/regions';
+import { regionCaps } from '../../src/stream/regions.js';
 import { viewRegion } from '../../src/stream/follow';
 
 /** A mesh refined everywhere to `level`: root blocks of 16 cells, `roots` of them on each active axis. */

@@ -1,35 +1,27 @@
 // Where the live stream sends finer blocks (plans/live-stream.md, section 3): the run's mesh
 // merged to a base level everywhere, and to a finer level inside the regions viewers look at,
 // graded so that the mesh a viewer builds keeps 2:1 balance (amr/tree.ts: its builder refines
-// neighbors to keep it, so a mesh without it would not be the one sent).
-import type { Snapshot } from '../io/snapshot';
+// neighbors to keep it, so a mesh without it would not be the one sent). Plain JavaScript, as
+// stream/wire.js: the job grades the union of every viewer's regions, and the relay
+// (tools/stream/relay.mjs) each viewer's own within what the job sent.
 
-/** A box in fractions of the domain (0 to 1 on each axis) wanted down to `level`. */
-export interface Region {
-  lo: number[];
-  hi: number[];
-  level: number;
-}
-
-type Mesh = Pick<Snapshot, 'levels' | 'locations' | 'rootSize' | 'blockSize'>;
-
-const key = (l: number, c: number[]) => `${l}/${c[0]}/${c[1]}/${c[2]}`;
+const key = (l, c) => `${l}/${c[0]}/${c[1]}/${c[2]}`;
 
 /**
  * The level each of the mesh's leaves is merged to: `base`, or a region's level where the
  * block at that level meets the region, and finer wherever 2:1 balance across faces, edges and
  * corners (and around a periodic box) asks for it. Never finer than the leaf.
  */
-export function regionCaps(m: Mesh, base: number, regions: Region[]): Int32Array {
+export function regionCaps(m, base, regions) {
   const act = [0, 1, 2].filter((a) => m.blockSize[a] > 1);
   const roots = [0, 1, 2].map((a) => (act.includes(a) ? m.rootSize[a] / m.blockSize[a] : 1));
   const n = m.levels.length;
   // Every block of the run's tree that has children: only these can be split in what is sent.
-  const inner = new Set<string>();
-  const anc = (b: number, l: number) => [0, 1, 2].map((a) => (act.includes(a) ? m.locations[3 * b + a] >> (m.levels[b] - l) : 0));
+  const inner = new Set();
+  const anc = (b, l) => [0, 1, 2].map((a) => (act.includes(a) ? m.locations[3 * b + a] >> (m.levels[b] - l) : 0));
   for (let b = 0; b < n; b++) for (let l = 0; l < m.levels[b]; l++) inner.add(key(l, anc(b, l)));
   // A block's box meets a region wanting it split: the region's level is finer than the block's.
-  const wants = (l: number, c: number[]) =>
+  const wants = (l, c) =>
     regions.some(
       (r) =>
         r.level > l &&
@@ -41,13 +33,13 @@ export function regionCaps(m: Mesh, base: number, regions: Region[]): Int32Array
         }),
     );
   // Split in what is sent: blocks of the tree with children, coarser than base or wanted by a region.
-  const split = new Set<string>();
+  const split = new Set();
   for (const k of inner) {
     const [l, x, y, z] = k.split('/').map(Number);
     if (l < base || wants(l, [x, y, z])) split.add(k);
   }
   // (A block is split only if its parent is: drop those under one that is not.)
-  const parentSplit = (l: number, c: number[]) => l === 0 || split.has(key(l - 1, c.map((v, a) => (act.includes(a) ? v >> 1 : 0))));
+  const parentSplit = (l, c) => l === 0 || split.has(key(l - 1, c.map((v, a) => (act.includes(a) ? v >> 1 : 0))));
   for (let changed = true; changed; ) {
     changed = false;
     for (const k of [...split]) {
@@ -59,7 +51,7 @@ export function regionCaps(m: Mesh, base: number, regions: Region[]): Int32Array
     }
   }
   // Balance: a leaf of what is sent beside a block split twice more is split too.
-  const offsets: number[][] = [];
+  const offsets = [];
   for (let dz = -1; dz <= 1; dz++)
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++) {
@@ -69,17 +61,17 @@ export function regionCaps(m: Mesh, base: number, regions: Region[]): Int32Array
       }
   // The children of the neighbor at offset d that touch the block: on an axis it is beside,
   // only the half nearer it.
-  const touching = (l: number, c: number[], d: number[]) => {
-    const half = (a: number) => (!act.includes(a) ? [0] : d[a] > 0 ? [2 * c[a]] : d[a] < 0 ? [2 * c[a] + 1] : [2 * c[a], 2 * c[a] + 1]);
-    const out: number[][] = [];
+  const touching = (c, d) => {
+    const half = (a) => (!act.includes(a) ? [0] : d[a] > 0 ? [2 * c[a]] : d[a] < 0 ? [2 * c[a] + 1] : [2 * c[a], 2 * c[a] + 1]);
+    const out = [];
     for (const z of half(2)) for (const y of half(1)) for (const x of half(0)) out.push([x, y, z]);
     return out;
   };
   for (let changed = true; changed; ) {
     changed = false;
     // The leaves of what is sent: unsplit blocks whose parent is split.
-    const leaves: [number, number[]][] = [];
-    const seen = new Set<string>();
+    const leaves = [];
+    const seen = new Set();
     for (let b = 0; b < n; b++) {
       let l = 0;
       while (l < m.levels[b] && split.has(key(l, anc(b, l)))) l++;
@@ -97,7 +89,7 @@ export function regionCaps(m: Mesh, base: number, regions: Region[]): Int32Array
           const side = roots[a] << l;
           return act.includes(a) ? (((v + d[a]) % side) + side) % side : 0;
         });
-        return touching(l, nb, d).some((ch) => split.has(key(l + 1, ch)));
+        return touching(nb, d).some((ch) => split.has(key(l + 1, ch)));
       });
       if (deeper) {
         split.add(key(l, c));
@@ -112,4 +104,31 @@ export function regionCaps(m: Mesh, base: number, regions: Region[]): Int32Array
     caps[b] = l;
   }
   return caps;
+}
+
+/**
+ * The mesh `caps` make of `m`: each leaf merged to its cap, the same block once, in the order
+ * their first leaf comes; and its tree blocks (with their ancestors), what a viewer's atlas holds.
+ */
+export function cappedMesh(m, caps) {
+  const levels = [];
+  const locations = [];
+  const seen = new Set();
+  const nodes = new Set();
+  for (let b = 0; b < m.levels.length; b++) {
+    const l = caps[b];
+    const s = m.levels[b] - l;
+    const c = [m.locations[3 * b] >> s, m.locations[3 * b + 1] >> s, m.locations[3 * b + 2] >> s];
+    const k = key(l, c);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    levels.push(l);
+    locations.push(c[0], c[1], c[2]);
+    for (let a = l; a >= 0; a--) {
+      const ak = key(a, c.map((v) => v >> (l - a)));
+      if (nodes.has(ak)) break;
+      nodes.add(ak);
+    }
+  }
+  return { levels, locations, nodes: nodes.size };
 }

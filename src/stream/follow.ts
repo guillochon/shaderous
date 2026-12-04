@@ -12,7 +12,7 @@ import type { ViewState } from '../render/renderer';
 import type { FrameJson } from './wire.js';
 import { FrameDecoder, meshKey, type FrameBlocks } from './codec';
 import type { StreamHeader } from './job';
-import type { Region } from './regions';
+import type { Region } from './regions.js';
 
 export interface FollowHooks {
   device(): GPUDevice;
@@ -300,7 +300,7 @@ export class Follower {
       // variable asked for is held (the relay sends SAME only for blocks the frame `since` had).
       const since = this.dec.seq && ev.headerSeq === this.builtHeader && vars.every((v) => this.dec.vars.includes(v)) ? this.dec.seq : 0;
       if (!since) this.dec.reset();
-      const res = await fetch(`${this.base}/frame${this.q({ vars: vars.join(','), since })}`);
+      const res = await fetch(`${this.base}/frame${this.q({ vars: vars.join(','), since, viewer: this.id })}`);
       if (!res.ok) throw new Error(`the relay's frame: ${res.status} ${await res.text()}`);
       const bytes = new Uint8Array(await res.arrayBuffer());
       const { json, changed } = this.dec.decode(bytes);

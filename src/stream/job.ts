@@ -7,7 +7,7 @@ import type { AthdfReader } from '../io/athdf';
 import { blockCells, maxLevel, type Snapshot } from '../io/snapshot';
 import { blocksOfUniform, countAtCap, streamForView, type ViewBatch } from '../io/view';
 import { FrameEncoder } from './codec';
-import { regionCaps, type Region } from './regions';
+import { regionCaps, type Region } from './regions.js';
 
 /** What the viewers want of the job, as the relay sums it up (tools/stream/relay.mjs). */
 export interface StreamRequest {
@@ -70,6 +70,37 @@ export function packFrame(s: Snapshot, req: StreamRequest, enc: FrameEncoder): U
   const regions = (req.regions ?? []).filter((g) => g.level > level).map((g) => ({ ...g, level: Math.min(g.level, fileLevel) }));
   const capOf = regions.length ? regionCaps(head, level, regions) : null;
   streamForView(r, level, { vars, faces: false, emit: (b) => batches.push(b), ...(capOf ? { capOf: (b: number) => capOf[b] } : {}) });
+  const leaves = batches.reduce((m, b) => m + b.levels.length, 0);
+  // The blocks over the regions' finer leaves, from the base level down: the relay serves each
+  // viewer its own regions (within these) by picking blocks, not merging them (`inner`).
+  if (capOf) {
+    const want = new Set<string>();
+    let deepest = level;
+    for (let b = 0; b < capOf.length; b++)
+      for (let l = level; l < capOf[b]; l++) {
+        const s = head.levels[b] - l;
+        want.add(`${l}/${head.locations[3 * b] >> s}/${head.locations[3 * b + 1] >> s}/${head.locations[3 * b + 2] >> s}`);
+        deepest = Math.max(deepest, l);
+      }
+    for (let l = level; l <= deepest && want.size; l++)
+      streamForView(r, l, {
+        vars,
+        faces: false,
+        capOf: (b: number) => Math.min(capOf[b], l),
+        emit: (b) => {
+          const keep: number[] = [];
+          for (let i = 0; i < b.levels.length; i++) if (b.levels[i] === l && want.has(`${l}/${b.locations[3 * i]}/${b.locations[3 * i + 1]}/${b.locations[3 * i + 2]}`)) keep.push(i);
+          if (!keep.length) return;
+          const cells = r.cells;
+          const data: Record<string, Float32Array> = {};
+          for (const v of vars) {
+            data[v] = new Float32Array(keep.length * cells);
+            keep.forEach((i, j) => data[v].set(b.data[v].subarray(i * cells, (i + 1) * cells), j * cells));
+          }
+          batches.push({ levels: Int32Array.from(keep.map((i) => b.levels[i])), locations: Int32Array.from(keep.flatMap((i) => [...b.locations.subarray(3 * i, 3 * i + 3)])), data });
+        },
+      });
+  }
   const n = batches.reduce((m, b) => m + b.levels.length, 0);
   const levels = new Int32Array(n);
   const locations = new Int32Array(3 * n);
@@ -84,6 +115,6 @@ export function packFrame(s: Snapshot, req: StreamRequest, enc: FrameEncoder): U
   }
   const caps = Array.from({ length: fileLevel + 1 }, (_, l) => countAtCap(head, l));
   // The tree the viewer builds for this mesh: its leaves and their ancestors (its atlas's slots).
-  const nodes = countAtCap({ ...head, levels, locations }, fileLevel).nodes;
-  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps, nodes, regions });
+  const nodes = countAtCap({ ...head, levels: levels.subarray(0, leaves), locations: locations.subarray(0, 3 * leaves) }, fileLevel).nodes;
+  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps, nodes, regions, inner: n - leaves });
 }

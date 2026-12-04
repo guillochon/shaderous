@@ -31,6 +31,8 @@ export interface FrameJson {
   nodes?: number;
   /** the boxes sent finer than `level` (stream/regions.ts), each with its level */
   regions?: { lo: number[]; hi: number[]; level: number }[];
+  /** for a job's frame: how many of the blocks listed, the last, are not leaves but the blocks over the regions' leaves down to `level` (the relay picks each viewer's mesh from them) */
+  inner?: number;
   /** for a frame the relay serves: the frame its SAME records refer to (0: none, every record explicit) */
   since?: number;
   [k: string]: unknown;

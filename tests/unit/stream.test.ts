@@ -3,6 +3,7 @@ import { FrameDecoder, FrameEncoder, type FrameBlocks } from '../../src/stream/c
 import { packFrame, snapshotReader, streamHeader } from '../../src/stream/job';
 import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW } from '../../src/stream/wire.js';
 import type { Snapshot } from '../../src/io/snapshot';
+import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
 
 const CELLS = 16 * 16 * 16;
 const info = { time: 0, steps: 0, level: 0, fileLevel: 0, caps: [{ leaves: 3, nodes: 3 }] };
@@ -151,6 +152,36 @@ describe('live stream from a snapshot', () => {
     const full = dec.decode(packFrame(s, { vars: [], level: 5, bits: 16 }, new FrameEncoder())).json;
     expect(full.levels).toEqual([1, 1, 1, 1]);
     expect(full.level).toBe(1);
+  });
+
+  it('sends the blocks over a region, so each viewer can be sent its own regions', () => {
+    // Four root blocks, each refined to level 2: 64 leaves.
+    const cells = 256;
+    const levels: number[] = [];
+    const locations: number[] = [];
+    for (let y = 0; y < 8; y++)
+      for (let x = 0; x < 8; x++) {
+        levels.push(2);
+        locations.push(x, y, 0);
+      }
+    const rho = Float32Array.from({ length: 64 * cells }, (_, i) => 1 + (i % 97) / 97);
+    const s: Snapshot = { ndim: 2, rootSize: [32, 32, 1], blockSize: [16, 16, 1], lo: [0, 0, 0], hi: [1, 1, 1], time: 0, steps: 0, levels: Int32Array.from(levels), locations: Int32Array.from(locations), data: { rho } };
+    const a = { lo: [0.4, 0.4, 0], hi: [0.45, 0.45, 1], level: 2 };
+    const b = { lo: [0.9, 0.1, 0], hi: [0.95, 0.15, 1], level: 2 };
+    const { json } = splitFrame(packFrame(s, { vars: [], level: 0, bits: 12, regions: [a, b] }, new FrameEncoder()));
+    const L = json.levels.length - json.inner!;
+    expect(json.inner).toBeGreaterThan(0);
+    const sent = new Set(json.levels.map((l, i) => `${l}/${json.locations.slice(3 * i, 3 * i + 3)}`));
+    const leaves = { levels: json.levels.slice(0, L), locations: json.locations.slice(0, 3 * L), rootSize: s.rootSize, blockSize: s.blockSize };
+    // A viewer of either region, or of none: every block of its mesh is among those sent.
+    for (const own of [[a], [b], []]) {
+      const m = cappedMesh(leaves, regionCaps(leaves, 0, own));
+      const keys = m.levels.map((l, i) => `${l}/${m.locations.slice(3 * i, 3 * i + 3)}`);
+      expect(keys.every((k) => sent.has(k))).toBe(true);
+      expect(m.levels.length).toBeLessThan(L);
+    }
+    // None: the four root blocks.
+    expect(cappedMesh(leaves, regionCaps(leaves, 0, [])).levels).toEqual([0, 0, 0, 0]);
   });
 
   it('cuts a uniform grid into blocks of 16, in the header too', () => {

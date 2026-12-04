@@ -51,9 +51,14 @@ relay restarted under it on its own.
   level is now the finest whose tree fits half the device's atlas; the region's level is the
   finest whose blocks, by the region's share of the box, fit the other half.
 - Relay: takes up to 4 regions a viewer, checked; the job is asked for the union (the same box
-  once, at its finest level; at most 16, finest first). Each viewer is still served the whole
-  union frame: trimming per viewer comes later.
-- Job (`regionCaps` in `src/stream/regions.ts`, `capOf` in `streamForView`): each leaf is merged
+  once, at its finest level; at most 16, finest first). Each viewer is served its own mesh: the
+  job's leaves graded again to the frame's level and that viewer's regions alone (`regionCaps`
+  and `cappedMesh` run in the relay: `src/stream/regions.js` is plain JavaScript, as `wire.js`).
+  The relay merges nothing: besides its leaves the job sends the blocks over every finer leaf
+  down to the base level (`inner`, the last blocks of its frame; about 1/7 more in 3D), and the
+  relay picks each viewer's blocks among them. SAME goes to a viewer for a block it was sent in
+  the frame it names as `since`, which the relay remembers per viewer (`?viewer=<id>`).
+- Job (`regionCaps` in `src/stream/regions.js`, `capOf` in `streamForView`): each leaf is merged
   to the base level, or to a region's level where its ancestor meets a region, then graded so
   the mesh sent keeps 2:1 balance across faces, edges and corners, around a periodic box (the
   viewer's tree builder would refine to keep it otherwise). Only the children touching a leaf
@@ -78,7 +83,12 @@ right. The status line now reads the run's levels, not the base level.
 
 Next: the GPU pack (section 2.1), so a frame does not stop the run; send only the variables a
 field needs (density alone needs one, not `bakeVariables`' five); a last frame when the run
-ends; each viewer served only its own regions; then a pod.
+ends; then a pod.
+
+Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second
+viewer in Node asking for the opposite corner): the job sent the union, 144 blocks with the
+blocks over them; the page was served 120, the second viewer 78 (641 kB at 12 bits for density),
+and a frame with nothing changed 1.9 kB to each.
 
 Goal: a large Shaderous run on a cluster GPU (Unity, a Runpod pod) is watched while it runs from
 any number of browsers running Shaderous, through a relay on a public web server. Nothing goes
