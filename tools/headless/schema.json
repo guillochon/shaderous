@@ -1639,8 +1639,8 @@
       },
       "everyMs": {
        "type": "number",
-       "minimum": 1000,
-       "description": "How often to ask for a frame (default 5000)"
+       "minimum": 33,
+       "description": "How often to ask for a frame, in ms (default 1000; the relay allows down to 33, 30 a second)"
       },
       "level": {
        "type": "integer",

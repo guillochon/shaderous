@@ -114,6 +114,8 @@ export class GpuFrameEncoder {
   readonly device: GPUDevice;
   /** what the last frame held, by kind: for the runner's log */
   last = { same: 0, uniform: 0, quant: 0, raw: 0, bytes: 0 };
+  /** the last frame's step and blocks: a frame of the same, every block the same, is not sent */
+  private lastKey = '';
 
   constructor(
     device: GPUDevice,
@@ -125,10 +127,14 @@ export class GpuFrameEncoder {
 
   reset() {
     this.quant.reset();
+    this.lastKey = '';
   }
 
-  /** A frame of `src` for `req`. */
-  async frame(src: StreamSource, req: StreamRequest): Promise<Uint8Array> {
+  /**
+   * A frame of `src` for `req`; null when it would say nothing new: packed before the run took
+   * another step (frames asked for faster than it steps), with the same blocks, all the same.
+   */
+  async frame(src: StreamSource, req: StreamRequest): Promise<Uint8Array | null> {
     await this.quant.ready();
     const g = src.streamGrid();
     let fp: FramePlan | undefined;
@@ -140,6 +146,10 @@ export class GpuFrameEncoder {
     const p = fp!;
     const q = packed.result as QuantResult;
     const n = p.levels.length;
+    const key = `${packed.steps}|${p.vars.join()}|${p.levels.join()}|${p.locations.join()}`;
+    const same = q.counts.same === n && key === this.lastKey;
+    this.lastKey = key;
+    if (same) return null;
     const json: FrameJson = {
       time: packed.time,
       steps: packed.steps,

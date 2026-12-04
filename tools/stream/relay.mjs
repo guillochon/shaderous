@@ -41,7 +41,8 @@ if (!process.env.SHADEROUS_RELAY_JOB_TOKEN) log(`job token (set SHADEROUS_RELAY_
 /** A viewer that has not said what it wants for this long has gone. */
 const VIEWER_TTL_MS = 30_000;
 /** The shortest cadence a job is asked for, whatever a viewer asks. */
-const MIN_EVERY_MS = 1000;
+/** The fastest a viewer may ask for frames: 30 a second. */
+const MIN_EVERY_MS = 33;
 /** Regions a viewer may ask for, and the job is asked for in all. */
 const MAX_VIEWER_REGIONS = 4;
 const MAX_REGIONS = 16;

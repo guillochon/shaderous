@@ -62,7 +62,7 @@ import { openSetupDialog } from './setup/dialog';
 import { installFactorSteps } from './setup/forms';
 import { showShare } from './share';
 import { installSetupSearch } from './setup_search';
-import { liveEntry, type LiveHost } from './follow_live';
+import { everyChoice, liveEntry, type LiveHost } from './follow_live';
 import type { SetupHost } from './setup/host';
 import { getSetup, listSetups } from './setup/library';
 
@@ -356,7 +356,7 @@ installSetupSearch(
     } else problem.dispatchEvent(new Event('change'));
   },
   // Built now, before liveHost below is defined: each call goes to it when made.
-  (close) => liveEntry({ following: () => liveHost.following(), follow: (url) => liveHost.follow(url), stop: () => liveHost.stop(), report: (e) => liveHost.report(e) }, close),
+  (close) => liveEntry({ following: () => liveHost.following(), follow: (url) => liveHost.follow(url), stop: () => liveHost.stop(), report: (e) => liveHost.report(e), every: () => liveHost.every(), setEvery: (ms) => liveHost.setEvery(ms) }, close),
 );
 
 // The page opens on the preset it is about to load, not on the first in the menu.
@@ -2347,11 +2347,29 @@ let follower: Follower | null = null;
 /** The relay address of the run followed (with its key), for the address bar. */
 let followUrl = '';
 
+/** How often a run followed asks for a frame (ms): the follow entry's choice, kept in this browser. */
+const EVERY_KEY = 'shaderous.followEveryMs';
+let followEvery = (() => {
+  try {
+    return everyChoice(Number(localStorage.getItem(EVERY_KEY)));
+  } catch {
+    return everyChoice(undefined);
+  }
+})();
+
 /** Following a live run from the preset menu and the Setup dialog (follow_live.ts). */
 const liveHost: LiveHost = {
   following: () => follower?.run ?? null,
   follow: async (url) => {
-    await followRun(url);
+    await followRun(url, { everyMs: followEvery });
+  },
+  every: () => followEvery,
+  setEvery: (ms) => {
+    followEvery = everyChoice(ms);
+    try {
+      localStorage.setItem(EVERY_KEY, String(followEvery));
+    } catch {}
+    follower?.setEvery(followEvery);
   },
   stop: () => stopFollowing(),
   report: (e) => reportError(e),
@@ -7805,7 +7823,7 @@ const api = installApi(
 // A link with ?follow=<relay>/runs/<name>: follow that run once the page is up.
 {
   const url = new URLSearchParams(location.search).get('follow');
-  if (url) void ready.then(() => api.follow(url)).catch((e) => console.warn(`follow: ${e instanceof Error ? e.message : String(e)}`));
+  if (url) void ready.then(() => api.follow(url, { everyMs: followEvery })).catch((e) => console.warn(`follow: ${e instanceof Error ? e.message : String(e)}`));
 }
 
 // Handles for the console and for tests.

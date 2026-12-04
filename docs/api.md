@@ -386,7 +386,7 @@ asks for one. The page shows it as a checkpoint opened with one field held: a me
 frame's blocks, the field shown baked from the frame's variables, updated with each frame the
 relay announces (only blocks that changed are baked again). It waits for the run if it has not
 started. The field menu asks the job for the variables the new field needs. `bits` (default 12)
-is the precision asked for, `everyMs` (default 5000) how often, `level` a cap on the finest level
+is the precision asked for, `everyMs` (default 1000; down to 33, 30 a second) how often, `level` a cap on the finest level
 (default: the finest this device holds). Resolves with `state()` and `follow`, the status (frames
 shown, the last one's number, time, level and blocks), once the first frame is shown. A link
 does the same: `?follow=URL`. `unfollow()` stops, leaving the last frame shown, and returns the

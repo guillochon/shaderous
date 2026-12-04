@@ -36,6 +36,7 @@ export interface FollowHooks {
 
 export interface FollowOptions {
   bits?: number;
+  /** how often to ask for a frame, in ms (default 1000; the relay's floor is 33, 30 a second) */
   everyMs?: number;
   level?: number;
   /** ask for finer blocks where the view is (stage 1); default true */
@@ -195,6 +196,12 @@ export class Follower {
     return this.firstShown;
   }
 
+  /** Ask for a frame this often (ms) from now on. */
+  setEvery(ms: number) {
+    this.opts.everyMs = ms;
+    void this.ask();
+  }
+
   stop() {
     this.stopped = true;
     this.events?.close();
@@ -266,7 +273,7 @@ export class Follower {
       vars: this.needs(field, this.species()),
       level: this.level,
       bits: this.opts.bits ?? 12,
-      everyMs: this.opts.everyMs ?? 5000,
+      everyMs: this.opts.everyMs ?? 1000,
       ...(region ? { regions: [region] } : {}),
     };
   }

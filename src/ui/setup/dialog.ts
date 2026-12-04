@@ -188,7 +188,7 @@ function build() {
   const openBtn = h('button', { type: 'button', text: 'Open file…', title: 'Open a .shaderous.json file, or add mesh files (STL, OBJ, PLY, glTF, GLB; an airfoil .dat or an SVG outline for 2D) as obstacles. Or drop them on this dialog' });
   // Following a live run, above the presets as in the page's menu; the dialog closes once it follows.
   const live = liveEntry(
-    { following: () => host?.live?.following() ?? null, follow: (url) => host!.live!.follow(url), stop: () => host?.live?.stop(), report: (e) => host?.live?.report(e) },
+    { following: () => host?.live?.following() ?? null, follow: (url) => host!.live!.follow(url), stop: () => host?.live?.stop(), report: (e) => host?.live?.report(e), every: () => host?.live?.every() ?? 1000, setEvery: (ms) => host?.live?.setEvery(ms) },
     () => { if (el.open) el.close(); },
     'live-entry sd-live',
   );

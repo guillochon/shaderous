@@ -1474,7 +1474,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       const send = async () => {
         if (!gpu) current();
         const t0 = performance.now();
-        let bytes: Uint8Array;
+        let bytes: Uint8Array | null;
         try {
           bytes = gpu ? await pack() : packFrame((await app.snapshot()).snap, request, streamEncoder);
         } catch (e) {
@@ -1485,6 +1485,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         if (gpu) streamEncoder.reset();
         else gpuEncoder?.reset();
         const ms = Math.round(performance.now() - t0);
+        // Nothing new since the last frame (the run has not stepped): none sent.
+        if (!bytes) return { skipped: true, ms, gpu };
         const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
         if (!res.ok) {
           // The relay did not take it: what it holds is not what this side thinks it sent.

@@ -64,8 +64,10 @@ input[type='checkbox'] { margin: 0 6px 0 0; }
 /* Follow a live run (follow_live.ts): above the presets, in the menu's popup and the Setup dialog. */
 .live-entry { flex: none; display: flex; flex-direction: column; gap: 4px; }
 #problem-pop .live-entry { padding: 6px 6px 6px; border-bottom: 1px solid var(--line); }
+.live-entry .live-row { display: flex; gap: 4px; }
+.live-entry .live-every { flex: none; width: auto; height: 28px; padding: 0 4px; }
 .live-entry .live-open {
-  display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; padding: 0 8px;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px;
   text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .live-entry .live-open b { color: var(--accent); font-weight: 600; }

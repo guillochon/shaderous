@@ -169,7 +169,7 @@ async function runStreaming(call, args) {
     const beside = (async () => {
       while (going) {
         await streamer.tick();
-        await new Promise((ok) => setTimeout(ok, Math.max(50, Math.min(500, streamer.msUntilDue()))));
+        await new Promise((ok) => setTimeout(ok, Math.max(5, Math.min(500, streamer.msUntilDue()))));
       }
     })();
     try {
