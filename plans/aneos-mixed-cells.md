@@ -5,7 +5,8 @@ by three changes: the composition guard fires between ANEOS materials at any dif
 at a material interface are first order; the update reads the new state with the composition the
 step leaves the cell with; and first-order faces keep the cell's hydrostatic pressure change.
 `aneos-sliding-interface` passes (pressure within 5e-5 of its own, at rest and carried across), and
-the icy world holds to t = 10, uniform and adaptive. The five-equation model stays the plan if a
+the icy world holds to t = 10, uniform and adaptive. Carried across the grid, though, cold rock
+gains energy at its surface faces, mixture or not ("Carried across the grid" below). The five-equation model stays the plan if a
 first-order mixed layer spreads too far in a long collision, or if shocks through mixed cells show
 the same trouble.
 
@@ -79,10 +80,72 @@ Left open:
 - **MHD.** The magnetized update passes (`mhd/update.wgsl`, `mhd/amr_update.wgsl`) do not call
   comp_after; a magnetized run with two ANEOS materials still reads the new state with the old
   composition.
-- **A mixed layer at first order spreads.** In a long collision the first-order interface widens
-  by numerical diffusion; how fast at the resolutions used is not yet measured.
-- **Moving bodies.** The icy world carried across the grid, and moon-forming-impact's energy
-  drift, are the next checks.
+- **A mixed layer at first order spreads.** Measured below (carried across the grid): the whole
+  mantle is mixed after the body has moved one radius.
+- **Moving bodies.** Carried across the grid, a body with cold rock gains energy (below). Not
+  yet checked: moon-forming-impact's energy drift.
+
+## Carried across the grid (2026-12-04, after f741219)
+
+The icy world in a box twice the preset's (8 units, 0.2 Earth radii each), 256 cells across at
+the finest of two refinement levels (the preset's 1/32 cell), start-up damping off, started at
+(-1.8, -0.9, 0) and moving at (0.9, 0.45, 0): 800 m/s, about Pluto's escape speed, to t = 4
+(four body radii). The same body at the same place at rest, for comparison.
+
+| run | eTot at t = 0 | eTot at t = 2 | eTot at t = 4 |
+| --- | --- | --- | --- |
+| icy world at rest | -0.79499 | -0.79482 | -0.79484 |
+| icy world moving | -0.2381 | -0.1508 | -0.0942 |
+| all water, moving | 0.21116 | 0.21110 | 0.21087 |
+| all rock, moving | -0.3670 | -0.1655 | +0.2135 |
+| icy world moving, before f741219 | -0.2381 | +0.5774 | (+1.01 at t = 3) |
+
+(The bulk motion's kinetic energy is 0.557; mass is kept exactly in all.) The moving icy world
+gains 26% of it as heat by t = 4: internal energy 0.122 to 0.214, and the body swells (eGrav
+-0.917 to -0.868). **The gain is the rock's, not the mixture's:** water alone carried the same
+way keeps its energy to 1e-3 of the heat, and rock alone gains more than the icy world.
+Today's fix halves it but does not touch the cause. A pressure floor 1e-32 in place of 1e-18
+changes nothing (eTot at t = 2 the same to 1e-4).
+
+**The cause: the face's internal energy, inverted from its pressure.** to_side reconstructs
+density and pressure and takes the internal energy from them (eos_face). For cold rock at or
+below its zero-pressure density (3.33 g/cm^3 at 150 K) the pressure is 1e-20 dyn/cm^2 at any
+temperature up to where vapor appears, so the inversion is degenerate: any positive pressure is
+read as rock in the vapor dome, at the temperature whose vapor pressure it is (aneosFromP):
+
+| rho / rho0 | p = 3.6e-8 (the floor) | p = 1e2 | p = 1e7 dyn/cm^2 |
+| --- | --- | --- | --- |
+| 1.0 | 491 K | 491 K | 495 K |
+| 0.9 | 1284 K | 2114 K | 2118 K |
+| 0.5 | 1284 K | 2205 K | 3736 K |
+
+against 150 K and 3.4e7 erg/g above the table's lowest isotherm for the rock itself; the
+excess is 2e9 to 7e10 erg/g, where the bulk motion's kinetic energy is 2.5e9 erg/g. Water at
+the same states reads 50 to 250 K. Carried across the grid, the body's surface cells are part
+rock, part space: their densities fall below rho0, and the reconstructed face pressure,
+between a full neighbor's (about 5e8) and theirs, is positive. Each such face hands its cell
+rock at a thousand or more kelvin. At rest no energy crosses a face, which is why the settled
+tests never saw it. In the moving all-rock body the hot cells (over 500 K) are at a median
+density of 0.83 of the central one (below rho0, 0.985 of it), in a shell at the surface, all
+round; cells at the 50 K floor, likewise below rho0, sit beside them.
+
+**The mixed layer spreads at first order.** In the moving icy world every water cell holds 5% to
+95% rock by t = 1 (the body has moved 32 cells; first-order upwinding spreads a front by about
+sqrt(32), 5 or 6 cells, and the mantle is about 8 cells thick). The guard then keeps every
+face in it first order, so the layer does not sharpen again.
+
+### Fixes to try
+
+1. **Carry each cell's specific internal energy to its faces**, and take the face's internal
+   energy from it (reconstructed with the same limiter, or bounded by the two cells'), keeping
+   the inversion for the sound speed only. General (any equation of state with a flat p(e));
+   costs a ninth value in the primitives (Q), the predictor and the stored primitives.
+2. **Bound the face's specific energy by the two cells' own** (each from its conserved state),
+   keeping the inverted value elsewhere. Cheaper to reason about, but needs the cells'
+   energies at the faces as 1 does.
+3. **Sharpen the mixed layer**: a compressive limiter for the composition (THINC, or
+   Xiao et al. 2005), so a front carried across the grid stays two or three cells wide instead of
+   spreading; the five-equation model needs it as well.
 
 ## The fallback: a volume-fraction (five-equation) model
 
