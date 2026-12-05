@@ -100,6 +100,8 @@ the finest of two refinement levels (the preset's 1/32 cell), start-up damping o
 | all water, moving | 0.21116 | 0.21110 | 0.21087 |
 | all rock, moving | -0.3670 | -0.1655 | +0.2135 |
 | icy world moving, before f741219 | -0.2381 | +0.5774 | (+1.01 at t = 3) |
+| icy world moving, limits fixed (caffbad) | -0.2381 | -0.23793 | -0.23797 |
+| all rock moving, limits fixed (caffbad) | -0.3670 | -0.36678 | -0.36717 |
 
 (The bulk motion's kinetic energy is 0.557; mass is kept exactly in all.) The moving icy world
 gains 26% of it as heat by t = 4: internal energy 0.122 to 0.214, and the body swells (eGrav
@@ -215,6 +217,9 @@ KE_new + min(E - KE_old, capped e_int): the limits only take energy away. For a 
 is the stored e_int, it is what it was. With it `aneos-moving-rock` passes: total energy kept to
 1e-5 of the bulk kinetic energy (-4% internal, +2.8% kinetic, +1.3% potential; the body still
 speeds up by 1.4%, the grid's self-force, now paid from its heat).
+
+At 256^3 with two refinement levels, to t = 4, the icy world moving keeps its total energy to
+2e-4 of the bulk kinetic energy and rock alone to 3e-4 (table above; they gained 26% and 104%).
 
 ### Other fixes
 
