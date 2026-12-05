@@ -118,9 +118,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // stopped. Such a run has no limits, P.fluff.x being zero, and is never changed here.)
   let tame = tame_fluff(rho, mom, eint);
   if (tame.changed) {
+    E = tamed_total(0.5 * dot(tame.mom, tame.mom) / rho, E - 0.5 * dot(mom, mom) / rho, emag + tame.eint);
     mom = tame.mom;
     eint = tame.eint;
-    E = 0.5 * dot(mom, mom) / rho + emag + eint;
   }
 
   textureStore(O1, c, vec4<f32>(u1.x, mom));

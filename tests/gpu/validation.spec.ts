@@ -46,10 +46,7 @@ const SLOW: Record<string, number> = { 'mhd-near-vacuum': 15, 'mhd-near-vacuum-b
  * Tests that fail until the fix they were written for lands (each with its plan), run as expected
  * failures: one that starts to pass is reported, to be moved out of here.
  */
-const KNOWN_FAILING = new Set<string>([
-  // plans/aneos-mixed-cells.md, "Carried across the grid": cold rock heats at its surface when it moves.
-  'aneos-moving-rock',
-]);
+const KNOWN_FAILING = new Set<string>([]);
 
 for (const id of TESTS) {
   test(id, async ({ page }) => {

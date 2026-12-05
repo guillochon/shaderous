@@ -384,7 +384,7 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
   let tame = tame_fluff(rho, mom, en.y);
   if (tame.changed) {
     mout = tame.mom;
-    en = vec2<f32>(0.5 * dot(mout, mout) / rho + eb + tame.eint, tame.eint);
+    en = vec2<f32>(tamed_total(0.5 * dot(mout, mout) / rho, en.x - 0.5 * dot(mom, mom) / rho, eb + tame.eint), tame.eint);
   }
   var st = NewState(vec4<f32>(rho, mout), vec4<f32>(en.x, en.y, sc, flag));
   // The damping zone and start-up damping over the whole step, on the gas alone: B^2 / 2 stays out of it.

@@ -99,9 +99,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   let tame = tame_fluff(u1.x, mom, eint);
   if (tame.changed) {
+    E = tamed_total(0.5 * dot3(tame.mom, tame.mom) / u1.x, E - 0.5 * dot3(mom, mom) / u1.x, emag + tame.eint);
     mom = tame.mom;
     eint = tame.eint;
-    E = 0.5 * dot3(mom, mom) / u1.x + emag + eint;
   }
   textureStore(O1, c, vec4<f32>(u1.x, mom));
   textureStore(O2, c, vec4<f32>(E, eint, u2.z, u2.w));
