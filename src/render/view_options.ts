@@ -13,7 +13,7 @@ export const MAX_ZOOM = 1024;
  */
 export const MAX_ZOOM_1D = 65536;
 /** Volume view: the nearest and farthest the camera comes to the point it orbits, in box lengths. */
-export const MIN_DIST = 0.225;
+export const MIN_DIST = 0.05625;
 export const MAX_DIST = 6;
 /** Most contour lines the slice and projection views draw. */
 export const MAX_CONTOURS = 40;

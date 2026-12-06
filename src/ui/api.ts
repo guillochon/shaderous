@@ -123,6 +123,8 @@ export interface AppHooks {
   athdf(): Promise<{ time: number; bytes: Uint8Array; stem: string }>;
   /** the state of the gas as a snapshot, which athdf() writes to a file */
   snapshot(): Promise<{ snap: Snapshot; stem: string }>;
+  /** snapshot() without its cells (io/capture.ts captureHead): the grid, blocks, time and metadata, in milliseconds */
+  snapshotHead(): Promise<Snapshot>;
   setColormap(name: string): void;
   setInvert(on: boolean): void;
   /** The volume view's opacity curve (render/transfer.ts), and setting it. */
@@ -1536,8 +1538,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     streamHeader: () =>
       serial(async () => {
         current();
-        const { snap } = await app.snapshot();
-        return streamHeader(snap);
+        // (Its cells are not needed: read back and converted, a large run's took minutes, the run stopped.)
+        return streamHeader(await app.snapshotHead());
       }),
     /** The live stream: pack a frame for `request` and post it to the server that serves the page (the runner). */
     streamFrame: async (request: StreamRequest) => {

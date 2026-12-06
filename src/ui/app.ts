@@ -5,7 +5,7 @@ import { initGpu, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileProgress, endLoadStage, forgetCompileSetup, loadStage, resetCompileCount, setLoadStage, watchLoading } from '../gpu/progress';
 import { allocationSurvived, autoBudget, GB, lastCrash, memoryBudget, setAdapter, setUserBudget, userBudget, forgetCrashes } from '../gpu/memory';
 import { batchClock, drawClock, frameClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
-import { capture, restartFrom } from '../io/capture';
+import { capture, captureHead, restartFrom } from '../io/capture';
 import { canPickFolder, checkpointIndex, download, downloadBlob, downloadSink, nextCheckpoint, pickFolder, type CheckpointSink } from '../io/checkpoints';
 import { maxLevel, type Snapshot } from '../io/snapshot';
 import { AmrSim } from '../amr/amr_sim';
@@ -647,9 +647,12 @@ function syncTools() {
   // A point mass in 1D would be a sheet or a line: not one the run's gravity knows.
   const noSink = cfg?.ndim === 1 ? 'Point masses are not available in 1D' : '';
   if (noSink && tool === 'sink') tool = null;
+  // A run followed live, or a checkpoint open for viewing, cannot be edited: only the tools that read it stay.
+  const lookOnly = !!follower || (!!cfg?.viewOnly && !pending);
+  if (lookOnly && tool !== null && !readsOnly(tool)) tool = null;
   for (const t of TOOLS) {
     const b = $<HTMLButtonElement>(`tool-${t.kind}`);
-    b.hidden = (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink);
+    b.hidden = (lookOnly && !readsOnly(t.kind)) || (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink);
     b.setAttribute('aria-pressed', String(tool === t.kind));
     b.disabled = (t.kind === 'temperature' && noTemp) || (t.kind === 'star' && !!noStar) || (t.kind === 'obstacle' && !!noObstacle) || (t.kind === 'sink' && !!noSink);
     b.title = !b.disabled ? toolTitle(t) : t.kind === 'star' ? noStar : t.kind === 'obstacle' ? noObstacle : t.kind === 'sink' ? noSink : 'This equation of state ties the temperature to the density';
@@ -1511,6 +1514,8 @@ function syncControls() {
   $<HTMLInputElement>('slicepos').disabled = two || view.mode === 'projection';
   const axisLabel = view.mode === 'projection' && !two ? 'Line of sight' : 'Slice normal';
   const axisRow = $('row-axis');
+  // The volume view has no plane and no line of sight to pick.
+  axisRow.hidden = !two && view.mode === 'volume';
   if (axisRow.querySelector('span')!.textContent !== axisLabel) axisRow.querySelector('span')!.textContent = axisLabel;
   axisRow.title = view.mode === 'projection' && !two ? 'The axis the projection sums along' : 'The axis the slice is perpendicular to';
   const self = isSelfGravity(cfg.gravity);
@@ -2041,9 +2046,12 @@ async function athdfOf(s: Simulation) {
   return { time: snap.time, bytes, stem: `shaderous-${cfg.problem.id}-${cfg.ndim}d-${cfg.n}` };
 }
 
+/** What a snapshot of this page's run says it was written by. */
+const snapshotMeta = () => ({ program: 'shaderous' as const, build: BUILD, query: linkQuery(), setup: cfg.problem.setup });
+
 /** The state of the gas as a snapshot, with the stem of its file's name. */
 async function snapshotOf(s: Simulation) {
-  const snap = await capture(s, { program: 'shaderous', build: BUILD, query: linkQuery(), setup: cfg.problem.setup });
+  const snap = await capture(s, snapshotMeta());
   return { snap, stem: `shaderous-${cfg.problem.id}-${cfg.ndim}d-${cfg.n}` };
 }
 
@@ -7867,6 +7875,7 @@ const api = installApi(
     rangedByDrawing: (d) => $<HTMLInputElement>('auto').checked && (projecting() || view.field >= d.ranges.length || !!cfg.viewBaked),
     athdf: () => athdfOf(sim!),
     snapshot: () => snapshotOf(sim!),
+    snapshotHead: () => captureHead(sim!, snapshotMeta()),
     setColormap(name) {
       editor.set(editor.points, name);
       pushTransfer();
