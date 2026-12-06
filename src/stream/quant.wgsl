@@ -8,9 +8,12 @@
 //   qcode (a workgroup per block and variable): SAME when every value is within the error
 //     allowed of what the viewer holds, UNIFORM when the block's range is within it, RAW when a
 //     value is not finite (or bits say float32), else QUANT; and what the viewer holds after
+// and, when asked (QIN[5], the row length), a fourth:
+//   qpred (a workgroup per block and variable): a QUANT record made PRED, as codec.ts
+//     predictRecord does (what the viewer holds is unchanged: the same integers)
 //
 // QIN: [0] blocks, [1] variables, [2] cells per block, [3] bits (0: float32), [4] words per
-// record slot, then per variable (from 8) 1 if it may go out in log2, and (from 8 + nv) its place
+// record slot, [5] the blocks' rows to predict along (0: no prediction; at most 4096 cells), then per variable (from 8) 1 if it may go out in log2, and (from 8 + nv) its place
 // in the last frame's FRAME_PREV (NONE: not in it), then (from 8 + 2 nv) per block and variable
 // the index of what the viewer holds in HELD_PREV (NONE: nothing). HELD_PREV and FRAME_PREV are
 // the HELD_NEW and FRAME of the frame encoded before, read back or not.
@@ -32,6 +35,7 @@ const SAME = 0u;
 const UNIFORM = 1u;
 const QUANT = 2u;
 const RAW = 3u;
+const PRED = 4u;
 const BIG = 3.0e38;
 const WG = 256u;
 
@@ -237,4 +241,73 @@ fn qlogs() {
   let nv = QIN[1];
   let at = QIN[0] * nv * QIN[4];
   for (var v = 0u; v < nv; v++) { OUT[at + v] = u32(FRAME[4u * v]); }
+}
+
+// A QUANT record made PRED in place (codec.ts predictRecord): the integers to workgroup memory,
+// two to a word, then each one's difference from the median predictor of LOCO-I, modulo 2^bits,
+// zigzagged. The prediction reads integers other threads wrote: hence workgroup memory, and
+// blocks of at most 4096 cells (the caller predicts no larger ones).
+var<workgroup> p_q: array<u32, 2048>;
+var<workgroup> p_head: u32;
+
+fn pq(c: u32) -> u32 {
+  return (p_q[c >> 1u] >> (16u * (c & 1u))) & 0xffffu;
+}
+
+fn med(c: u32, row: u32) -> u32 {
+  let x = c % row;
+  if (c < row) {
+    if (x == 0u) { return 0u; }
+    return pq(c - 1u);
+  }
+  if (x == 0u) { return pq(c - row); }
+  let a = pq(c - 1u);
+  let b = pq(c - row);
+  let d = pq(c - row - 1u);
+  if (d >= max(a, b)) { return min(a, b); }
+  if (d <= min(a, b)) { return max(a, b); }
+  return a + b - d;
+}
+
+@compute @workgroup_size(256)
+fn qpred(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) i: u32) {
+  let nv = QIN[1];
+  let cells = QIN[2];
+  let slot = QIN[4];
+  let row = QIN[5];
+  let o = (wg.x * nv + wg.y) * slot;
+  if (i == 0u) { p_head = OUT[o]; }
+  let h = workgroupUniformLoad(&p_head);
+  if ((h & 255u) != QUANT) { return; }
+  let planes = (h >> 8u) & 255u;
+  let bits = (h >> 16u) & 255u;
+  let words = cells / 4u;
+  for (var w = i; w < words; w += WG) {
+    let a = OUT[o + 3u + w];
+    var b = 0u;
+    if (planes == 2u) { b = OUT[o + 3u + words + w]; }
+    let q0 = (a & 255u) | ((b & 255u) << 8u);
+    let q1 = ((a >> 8u) & 255u) | (((b >> 8u) & 255u) << 8u);
+    let q2 = ((a >> 16u) & 255u) | (((b >> 16u) & 255u) << 8u);
+    let q3 = (a >> 24u) | ((b >> 24u) << 8u);
+    p_q[2u * w] = q0 | (q1 << 16u);
+    p_q[2u * w + 1u] = q2 | (q3 << 16u);
+  }
+  workgroupBarrier();
+  let mask = (1u << bits) - 1u;
+  let half = 1u << (bits - 1u);
+  for (var w = i; w < words; w += WG) {
+    var lo8 = 0u;
+    var hi8 = 0u;
+    for (var j = 0u; j < 4u; j++) {
+      let c = 4u * w + j;
+      let d = (pq(c) - med(c, row)) & mask;
+      let z = select(2u * (mask + 1u - d) - 1u, 2u * d, d < half);
+      lo8 |= (z & 255u) << (8u * j);
+      hi8 |= ((z >> 8u) & 255u) << (8u * j);
+    }
+    OUT[o + 3u + w] = lo8;
+    if (planes == 2u) { OUT[o + 3u + words + w] = hi8; }
+  }
+  if (i == 0u) { OUT[o] = PRED | (planes << 8u) | (bits << 16u) | (row << 24u); }
 }

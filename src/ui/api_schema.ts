@@ -235,6 +235,7 @@ export const API_METHODS: ApiMethod[] = [
           vars: { type: 'array', items: { type: 'string' }, description: 'Variables: rho, press, vel1-3, r0, Bcc1-3, species' },
           level: { type: 'integer', minimum: 0, description: 'The finest level sent; finer blocks are merged into their ancestors' },
           bits: { type: 'integer', minimum: 1, maximum: 32, description: 'Bits a value, 1 to 16; anything more sends float32' },
+          predict: { type: 'boolean', description: 'Send each quantized value as its difference from a prediction from its neighbours (smaller once compressed; every viewer must be able to undo it)' },
           cpu: { type: 'boolean', description: 'Pack from the run’s snapshot on the CPU, stopping the run, even where the GPU could pack it while the run goes on (a check)' },
           regions: {
             type: 'array',
@@ -263,7 +264,7 @@ export const API_METHODS: ApiMethod[] = [
         name: 'opts',
         type: ['object', 'null'],
         properties: {
-          request: { type: 'object', description: 'As streamFrame’s request (vars, level, bits, regions)' },
+          request: { type: 'object', description: 'As streamFrame’s request (vars, level, bits, regions, predict)' },
           everyMs: { type: 'number', minimum: 1, description: 'Milliseconds of stepping between frames' },
         },
         required: ['request', 'everyMs'],

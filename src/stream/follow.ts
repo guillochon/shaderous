@@ -459,6 +459,8 @@ export class Follower {
       level: this.level,
       bits: this.opts.bits ?? 12,
       everyMs: this.opts.everyMs ?? DEFAULT_EVERY_MS,
+      // (This page undoes predicted records: the job may send them once every viewer says so.)
+      pred: true,
       ...(region ? { regions: [region] } : {}),
     };
   }

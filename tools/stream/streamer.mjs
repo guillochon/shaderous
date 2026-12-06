@@ -188,7 +188,7 @@ export class Streamer {
         this.due = Date.now() + IDLE_POLL_MS;
         return;
       }
-      const request = { vars: want.vars, level: want.level, bits: want.bits, regions: want.regions ?? [] };
+      const request = { vars: want.vars, level: want.level, bits: want.bits, regions: want.regions ?? [], predict: want.pred === true };
       // Packed on the GPU, the run going on: frames tapped from its steps, the request asked
       // again each time the viewers are (a frame here and there at a run's end: finish).
       if (this.gpu && !this.final) {

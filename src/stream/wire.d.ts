@@ -5,6 +5,7 @@ export declare const SAME: 0;
 export declare const UNIFORM: 1;
 export declare const QUANT: 2;
 export declare const RAW: 3;
+export declare const PRED: 4;
 export declare const HEAD: 12;
 
 /** The JSON part of a frame (plans/live-stream.md). */

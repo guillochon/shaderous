@@ -20,6 +20,8 @@ export interface StreamRequest {
   bits: number;
   /** boxes to send finer than `level`, each to its own level (stage 1: where viewers look) */
   regions?: Region[];
+  /** send integers predicted from their neighbours (PRED records, smaller once compressed): every viewer can undo it */
+  predict?: boolean;
   /** pack from the run's snapshot on the CPU even where the GPU could (stopping the run; a check) */
   cpu?: boolean;
 }
@@ -119,5 +121,5 @@ export function packFrame(s: Snapshot, req: StreamRequest, enc: FrameEncoder): U
   const caps = Array.from({ length: fileLevel + 1 }, (_, l) => countAtCap(head, l));
   // The tree the viewer builds for this mesh: its leaves and their ancestors (its atlas's slots).
   const nodes = countAtCap({ ...head, levels: levels.subarray(0, leaves), locations: locations.subarray(0, 3 * leaves) }, fileLevel).nodes;
-  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps, nodes, regions, inner: n - leaves });
+  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps, nodes, regions, inner: n - leaves }, req.predict && head.blockSize[0] <= 255 ? head.blockSize[0] : 0);
 }

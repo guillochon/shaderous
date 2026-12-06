@@ -16,10 +16,10 @@
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
 //   POST frame           (job) a frame (stream/wire.js), deflated
 //   POST end             (job) the run ended, its last frame sent: JSON { time, steps, stopped }
-//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions }
+//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred }
 //   GET  header          (viewer) the header
 //   GET  events          (viewer) server-sent events: "header", "frame" (seq, time, mesh, ...) and "end"
-//   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions? }; renewed while it watches
+//   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions?, pred? }; renewed while it watches
 //   GET  frame?vars=..&since=N&viewer=<id>  (viewer) the newest frame of its own mesh (its own
 //                        regions), gzipped; SAME where nothing changed since frame N, the last served it
 //   GET  socket          (viewer) a WebSocket, in place of events, viewers/<id> and frame: the
@@ -208,7 +208,7 @@ function interest(r) {
   // (One on a WebSocket stays while the socket is open.)
   for (const [id, v] of r.viewers) if (!v.socket?.open && now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
   const vs = [...r.viewers.values()];
-  if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0, regions: [] };
+  if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0, regions: [], pred: false };
   const level = Math.min(...vs.map((v) => v.level));
   // Every viewer's regions finer than the level all are sent at, the same box once (finest
   // level), the finest first when there are too many.
@@ -226,6 +226,8 @@ function interest(r) {
     bits: Math.max(...vs.map((v) => v.bits)),
     everyMs: Math.max(MIN_EVERY_MS, Math.min(...vs.map((v) => v.everyMs))),
     regions,
+    // Integers predicted (PRED records) only when every viewer can undo them.
+    pred: vs.every((v) => v.pred),
   };
 }
 
@@ -244,7 +246,7 @@ function takeWants(r, name, viewerId, w, socket = null) {
   const everyMs = Number.isFinite(w.everyMs) ? Math.max(MIN_EVERY_MS, w.everyMs) : 1000;
   const regions = takeRegions(w.regions);
   const was = r.viewers.get(viewerId);
-  r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, seen: Date.now(), served: was?.served ?? null, socket: socket ?? was?.socket ?? null });
+  r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, pred: w.pred === true, seen: Date.now(), served: was?.served ?? null, socket: socket ?? was?.socket ?? null });
   if (!was || was.vars.join() !== vars.join() || was.everyMs !== everyMs) log(`${name}: viewer ${viewerId}${socket ? ' (socket)' : ''} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
   if (JSON.stringify(was?.regions ?? []) !== JSON.stringify(regions))
     log(`${name}: viewer ${viewerId} regions ${regions.map((g) => `[${g.lo.join(',')}]-[${g.hi.join(',')}] to ${g.level}`).join('; ') || 'none'}`);

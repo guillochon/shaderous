@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FrameDecoder, FrameEncoder, type FrameBlocks } from '../../src/stream/codec';
+import { decodeRecord, FrameDecoder, FrameEncoder, predictRecord, type FrameBlocks } from '../../src/stream/codec';
 import { packFrame, snapshotReader, streamHeader } from '../../src/stream/job';
-import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW } from '../../src/stream/wire.js';
+import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW, PRED, HEAD } from '../../src/stream/wire.js';
 import type { Snapshot } from '../../src/io/snapshot';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
 import { framePlan, uniformMesh } from '../../src/stream/gpu_pack';
@@ -82,6 +82,54 @@ describe('live stream frames', () => {
       }
       // Two bytes a value at most, against four.
       expect(f.length).toBeLessThan(3 * 2 * CELLS * (bits <= 8 ? 1 : 2) + 2000);
+    }
+  });
+
+  it('undoes predicted integers exactly, at every width, for rows of any length', () => {
+    let seed = 1;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+    for (const bits of [1, 5, 8, 9, 12, 16])
+      for (const [cells, row] of [[16, 16], [256, 16], [4096, 16], [60, 6]]) {
+        const L = 2 ** bits - 1;
+        const planes = bits <= 8 ? 1 : 2;
+        for (const shape of ['noise', 'smooth', 'edges']) {
+          const q = Array.from({ length: cells }, (_, c) =>
+            shape === 'noise' ? Math.floor(rand() * (L + 1)) : shape === 'smooth' ? Math.round((L * (1 + Math.sin(c / 7) * Math.cos(c / row / 3))) / 2) : (c % row < row / 2) !== (c % 3 === 0) ? L : 0,
+          );
+          const r = new Uint8Array(HEAD + planes * cells);
+          r[0] = QUANT;
+          r[1] = planes;
+          r[2] = bits;
+          new DataView(r.buffer).setFloat32(8, L, true);
+          q.forEach((v, c) => {
+            r[HEAD + c] = v & 255;
+            if (planes === 2) r[HEAD + cells + c] = v >> 8;
+          });
+          predictRecord(r, cells, row);
+          expect(r[0]).toBe(PRED);
+          expect(r[3]).toBe(row);
+          const out = new Float32Array(cells);
+          decodeRecord(r, cells, out);
+          expect(Array.from(out)).toEqual(q);
+        }
+      }
+  });
+
+  it('predicts integers when asked, smaller once compressed, the viewer holding the same values', async () => {
+    const gzipped = async (b: Uint8Array) => (await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).byteLength;
+    for (const bits of [8, 12]) {
+      const b = blocks();
+      const plain = new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info);
+      const pred = new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info, 16);
+      expect(pred.length).toBe(plain.length);
+      const kinds = splitFrame(pred).records.map((r) => r.kind);
+      expect(kinds.filter((k) => k === PRED).length).toBe(4);
+      expect(kinds.filter((k) => k === QUANT).length).toBe(0);
+      const a = new FrameDecoder().decode(plain).changed;
+      const p = new FrameDecoder().decode(pred).changed;
+      expect(Array.from(p.data.rho)).toEqual(Array.from(a.data.rho));
+      expect(Array.from(p.data.vel1)).toEqual(Array.from(a.data.vel1));
+      expect(await gzipped(pred)).toBeLessThan(await gzipped(plain));
     }
   });
 

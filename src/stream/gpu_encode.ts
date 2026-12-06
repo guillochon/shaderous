@@ -6,7 +6,7 @@
 import { bindGroupUsed, computePipeline } from '../gpu/device';
 import { assemble } from '../gpu/shaders';
 import { beginPass } from '../gpu/timing';
-import { HEAD, RAW, blockKey } from './wire.js';
+import { HEAD, PRED, QUANT, RAW, blockKey } from './wire.js';
 
 /**
  * A frame as the GPU packs it: the blocks, each at its level with the finest cell under it
@@ -90,6 +90,8 @@ export interface QuantFrame {
   locations: Int32Array;
   vars: string[];
   bits: number;
+  /** the blocks' rows (cells across x) to send integers predicted along (PRED records), or 0 */
+  predict?: number;
 }
 export interface QuantResult {
   /** per block, per variable, the record (stream/wire.ts) */
@@ -107,7 +109,7 @@ export interface QuantResult {
  * (stream/tap.ts); they must be read back in the order encoded.
  */
 export class GpuQuantizer {
-  private pipes?: Record<'qrange' | 'qframe' | 'qcode' | 'qlogs', GPUComputePipeline>;
+  private pipes?: Record<'qrange' | 'qframe' | 'qcode' | 'qlogs' | 'qpred', GPUComputePipeline>;
   /** what the viewers hold, per record of the last frame encoded (null: nothing) */
   private held: GPUBuffer | null = null;
   /** "block key|variable" to its record in `held` */
@@ -131,8 +133,8 @@ export class GpuQuantizer {
     if (this.pipes) return;
     const code = assemble('stream/quant.wgsl');
     const d = this.device;
-    const [qrange, qframe, qcode, qlogs] = await Promise.all((['qrange', 'qframe', 'qcode', 'qlogs'] as const).map((e) => computePipeline(d, code, `stream ${e}`, {}, e)));
-    this.pipes = { qrange, qframe, qcode, qlogs };
+    const [qrange, qframe, qcode, qlogs, qpred] = await Promise.all((['qrange', 'qframe', 'qcode', 'qlogs', 'qpred'] as const).map((e) => computePipeline(d, code, `stream ${e}`, {}, e)));
+    this.pipes = { qrange, qframe, qcode, qlogs, qpred };
   }
 
   /** Encode the records of `values` (per block, per variable, `cells` each); read them once submitted. */
@@ -147,7 +149,9 @@ export class GpuQuantizer {
     const slot = 3 + (planes * cells) / 4;
     const keys = Array.from({ length: n }, (_, i) => blockKey(f.levels[i], f.locations[3 * i], f.locations[3 * i + 1], f.locations[3 * i + 2]));
     const qin = new Uint32Array(8 + 2 * nv + n * nv);
-    qin.set([n, nv, cells, raw ? 0 : f.bits, slot]);
+    // (qpred holds a block's integers in workgroup memory: 4096 at most.)
+    const row = !raw && f.predict && f.predict <= 255 && cells <= 4096 && cells % f.predict === 0 ? f.predict : 0;
+    qin.set([n, nv, cells, raw ? 0 : f.bits, slot, row]);
     f.vars.forEach((v, k) => {
       qin[8 + k] = LOG_VARS.has(v) ? 1 : 0;
       qin[8 + nv + k] = this.varWas.get(v) ?? NONE;
@@ -177,6 +181,7 @@ export class GpuQuantizer {
     run(p.qrange, n, nv);
     run(p.qframe, nv);
     run(p.qcode, n, nv);
+    if (row) run(p.qpred, n, nv);
     run(p.qlogs, 1);
     pass.end();
     enc.copyBufferToBuffer(out, 0, read, 0, outBytes);
@@ -200,10 +205,10 @@ export class GpuQuantizer {
         for (let r = 0; r < n * nv; r++) {
           const o = r * slot * 4;
           const kind = bytes[o];
-          const size = kind === 2 ? HEAD + bytes[o + 1] * cells : kind === RAW ? (raw ? HEAD + 4 * cells : -1) : HEAD;
+          const size = kind === QUANT || kind === PRED ? HEAD + bytes[o + 1] * cells : kind === RAW ? (raw ? HEAD + 4 * cells : -1) : HEAD;
           if (kind === 0) counts.same++;
           else if (kind === 1) counts.uniform++;
-          else if (kind === 2) counts.quant++;
+          else if (kind === QUANT || kind === PRED) counts.quant++;
           else counts.raw++;
           if (size < 0) missing.push(r);
           else records[r] = bytes.subarray(o, o + size);

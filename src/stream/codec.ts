@@ -4,7 +4,7 @@
 // spanning the block's own range, in log2 for positive variables. The error allowed, for each
 // variable of a frame, is its range over the whole frame over 2^bits (in the transform), so
 // every value a viewer holds is within that of the run's, whichever kind of record brought it.
-import { blockKey, HEAD, joinFrame, QUANT, RAW, SAME, splitFrame, UNIFORM, type FrameJson } from './wire.js';
+import { blockKey, HEAD, joinFrame, PRED, QUANT, RAW, SAME, splitFrame, UNIFORM, type FrameJson } from './wire.js';
 
 /** Variables sent as log2 of the value when positive everywhere in a frame. */
 const LOG_VARS = new Set(['rho', 'press']);
@@ -39,7 +39,8 @@ export class FrameEncoder {
   /** `counter`: the frames' sequence, shared with another encoder of the same stream (stream/gpu_pack.ts). */
   constructor(private counter = { seq: 0 }) {}
 
-  encode(blocks: FrameBlocks, vars: string[], bits: number, info: FrameInfo): Uint8Array {
+  /** `predict`: the blocks' rows (cells across x) to send integers predicted (PRED records), or 0 (QUANT). */
+  encode(blocks: FrameBlocks, vars: string[], bits: number, info: FrameInfo, predict = 0): Uint8Array {
     const n = blocks.levels.length;
     const cells = n ? blocks.data[vars[0]].length / n : 0;
     const keys = Array.from({ length: n }, (_, i) => keyOf(blocks, i));
@@ -120,6 +121,7 @@ export class FrameEncoder {
           if (planes === 2) r[HEAD + cells + c] = q >> 8;
           keep[c] = flo + q * step;
         }
+        if (predict) predictRecord(r, cells, predict);
         recs.push(r);
         this.held.set(hk, keep);
         counts.quant++;
@@ -159,6 +161,48 @@ function head(kind: number, planes: number, bits: number, lo: number, hi: number
   return r;
 }
 
+/**
+ * The median predictor of LOCO-I for cell `c` of a block whose rows are `row` cells long, from
+ * the integers before it: the left cell on the first row, the cell above at a row's start, else
+ * the median of left, up and left + up - up-left. (In 3D a slice's first row predicts from the
+ * last row of the slice before: rows run on across slices.)
+ */
+function med(q: Uint16Array, c: number, row: number): number {
+  const x = c % row;
+  if (c < row) return x ? q[c - 1] : 0;
+  if (!x) return q[c - row];
+  const a = q[c - 1];
+  const b = q[c - row];
+  const d = q[c - row - 1];
+  if (d >= Math.max(a, b)) return Math.min(a, b);
+  if (d <= Math.min(a, b)) return Math.max(a, b);
+  return a + b - d;
+}
+
+/**
+ * A QUANT record (`cells` cells, rows `row` long) made PRED in place: each integer replaced by
+ * its difference from med() modulo 2^bits, zigzagged so that small differences either way are
+ * small numbers (0, -1, 1, -2 as 0, 1, 2, 3), which still fit in `bits` bits. As stream/quant.wgsl
+ * qpred does on the GPU.
+ */
+export function predictRecord(r: Uint8Array, cells: number, row: number) {
+  const planes = r[1];
+  const bits = r[2] | (r[3] << 8);
+  const q = new Uint16Array(cells);
+  for (let c = 0; c < cells; c++) q[c] = planes === 2 ? r[HEAD + c] | (r[HEAD + cells + c] << 8) : r[HEAD + c];
+  const mask = 2 ** bits - 1;
+  const half = 2 ** (bits - 1);
+  for (let c = 0; c < cells; c++) {
+    const d = (q[c] - med(q, c, row)) & mask;
+    const z = d < half ? 2 * d : 2 * (mask + 1 - d) - 1;
+    r[HEAD + c] = z & 255;
+    if (planes === 2) r[HEAD + cells + c] = z >> 8;
+  }
+  r[0] = PRED;
+  r[2] = bits;
+  r[3] = row;
+}
+
 /** One record's values in the transform, into `out`; false for SAME (out untouched). */
 export function decodeRecord(bytes: Uint8Array, cells: number, out: Float32Array): boolean {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -175,13 +219,46 @@ export function decodeRecord(bytes: Uint8Array, cells: number, out: Float32Array
     out.set(new Float32Array(b.buffer));
     return true;
   }
-  if (kind !== QUANT) throw new Error(`a stream record of unknown kind ${kind}`);
+  if (kind !== QUANT && kind !== PRED) throw new Error(`a stream record of unknown kind ${kind}`);
   const planes = bytes[1];
-  const L = 2 ** dv.getUint16(2, true) - 1;
+  const bits = bytes[2];
+  const L = 2 ** bits - 1;
   const step = (dv.getFloat32(8, true) - lo) / L;
-  for (let c = 0; c < cells; c++) {
-    const q = planes === 2 ? bytes[HEAD + c] | (bytes[HEAD + cells + c] << 8) : bytes[HEAD + c];
-    out[c] = lo + q * step;
+  if (kind === QUANT) {
+    for (let c = 0; c < cells; c++) {
+      const q = planes === 2 ? bytes[HEAD + c] | (bytes[HEAD + cells + c] << 8) : bytes[HEAD + c];
+      out[c] = lo + q * step;
+    }
+    return true;
+  }
+  // Undo predictRecord, cell by cell (each prediction needs the integers before it).
+  const row = bytes[3];
+  if (!row) throw new Error('a predicted stream record without its row length');
+  // (med() inlined, row by row, the neighbours carried along: this runs for every cell of every
+  // frame a viewer is sent.)
+  const q = new Uint16Array(cells);
+  const hiAt = planes === 2 ? HEAD + cells : -1;
+  const M = L + 1;
+  for (let c0 = 0; c0 < cells; c0 += row) {
+    let a = 0; // the cell to the left (decoded)
+    let e = 0; // the cell up-left
+    for (let x = 0; x < row; x++) {
+      const c = c0 + x;
+      const z = hiAt < 0 ? bytes[HEAD + c] : bytes[HEAD + c] | (bytes[hiAt + c] << 8);
+      const d = z & 1 ? M - ((z + 1) >> 1) : z >> 1;
+      let p: number;
+      if (c0 === 0) p = a;
+      else {
+        const b = q[c - row];
+        if (x === 0) p = b;
+        else if (a < b) p = e >= b ? a : e <= a ? b : a + b - e;
+        else p = e >= a ? b : e <= b ? a : a + b - e;
+        e = b;
+      }
+      a = (p + d) & L;
+      q[c] = a;
+      out[c] = lo + a * step;
+    }
   }
   return true;
 }

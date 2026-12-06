@@ -13,19 +13,25 @@
 //   QUANT (2)    `planes` byte planes of `cells` bytes each (the low bytes of every cell's
 //                integer, then the high bytes), integers 0 to 2^bits - 1 spanning lo to hi
 //   RAW (3)      four byte planes of the cells' float32s (the same shuffle)
+//   PRED (4)     as QUANT, but each integer replaced by its difference from a prediction from
+//                the cells before it (stream/codec.ts predictRecord: the median predictor of
+//                LOCO-I, from the left, up and up-left cells, rows `row` cells long), modulo
+//                2^bits, zigzagged (0, -1, 1, -2, ...); the head's u16 says bits | row << 8
 // Values are in the variable's transform (the JSON's `log`: log2 of the value, or the value).
-// Byte planes compress far better than interleaved bytes (deflate, by the runner and relay).
+// Byte planes compress far better than interleaved bytes (deflate, by the runner and relay), and
+// predicted integers better still (the low byte of a quantized value is noise to a byte coder).
 
 export const MAGIC = 0x31464853; // "SHF1", little-endian
 export const SAME = 0;
 export const UNIFORM = 1;
 export const QUANT = 2;
 export const RAW = 3;
+export const PRED = 4;
 export const HEAD = 12;
 
 /** Bytes of a record's payload, from its kind and planes. */
 export function payloadBytes(kind, planes, cells) {
-  return kind === QUANT ? planes * cells : kind === RAW ? 4 * cells : 0;
+  return kind === QUANT || kind === PRED ? planes * cells : kind === RAW ? 4 * cells : 0;
 }
 
 /** A frame from its JSON part and its records (Uint8Arrays, heads included), in order. */

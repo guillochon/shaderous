@@ -226,7 +226,26 @@ Those sizes flatter zstd: in this KH setup the right half of the box is an exact
 
 So on data without copies zstd is about as small as gzip, only faster. The low byte plane is noise to a byte-wise coder (8.00 bits a byte) until each cell is predicted from its neighbours: with the median predictor of LOCO-I (left, up, up-left) inside each block, 28% smaller.
 
+The runner sends zstd at level 1 (for the speed) when the relay names it in its reply to the header (`encodings`; Node 22.15 or later at both ends), and deflate otherwise, so old relays and old runners still work. Locally at 512^2 and 30 fps (density only): the job sent 27.5 frames a second, each page showed 24.7, and the relay received 192 kB a frame.
+
 Chrome 158's `DecompressionStream` takes gzip and deflate only (no zstd, no brotli), so the relay still gzips what it serves. zstd there would need a decoder in the page (fzstd in plain JavaScript, zstddec in WebAssembly) for speed alone, not size.
+
+### Predicted integers (PRED records)
+
+A PRED record is a QUANT record whose integers are each replaced by the difference from the median predictor of LOCO-I (left, up, up-left within the block; rows run on across a 3D block's slices), modulo 2^bits and zigzagged, so it fits the same planes. Its head's u16 holds bits | row << 8, so the record says its own row length. The GPU makes them in a pass after qcode (`qpred`, the block's integers in workgroup memory: blocks of up to 4096 cells); the CPU encoder with `predictRecord`. What the viewer holds is unchanged: the same integers, decoded.
+
+The job predicts only when every viewer says it can undo it (`pred` in its wants; the relay's interest says `pred` when all do). An older relay never says it, and an older page watching turns it off for all.
+
+Checked on the GPU, the same state packed with and without: identical values decoded, for 2D at 8 and 12 bits, 3D (16^3 blocks) and three levels. Sizes of whole frames (four variables):
+
+| Run | Plain, gzip 1 | Predicted, gzip 1 | Plain, zstd 1 | Predicted, zstd 1 |
+|---|---|---|---|---|
+| KH 512^2, 12 bits | 1268 kB | 864 kB | 605 kB | 460 kB |
+| KH 64^3, 12 bits | 1131 kB | 946 kB | 435 kB | 461 kB |
+| KH 256^2, three levels | 183 kB | 149 kB | 85 kB | 83 kB |
+| KH 256^2, 8 bits | 102 kB | 63 kB | 95 kB | 59 kB |
+
+(zstd's figures again include the copied half of the box, which prediction can make it miss.) Undoing it costs the viewer about 5.5 ms more per million cells (a 2 MB frame decodes in 31 ms instead of 25, warm). Locally at 512^2 and 30 fps (density only), the relay received 153 kB a frame instead of 192 kB, and each page showed 25.8 frames a second; with a page of the older build watching too, frames went plain (191 kB), and both showed 26.2.
 
 Next: a job on a pod streaming to it.
 
