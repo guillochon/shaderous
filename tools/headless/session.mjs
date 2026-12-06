@@ -50,19 +50,42 @@ const SERVED_PREFIX = '/__shaderous-file/';
 let streamSink = null;
 const STREAM_PATH = '/__shaderous-stream/frame';
 const STREAM_SOCKET = '/__shaderous-stream/socket';
-/** The largest frame the socket takes. */
-const STREAM_MAX_BYTES = 512 << 20;
-/** A server's upgrade to the frames' socket: each binary message to the sink in turn, answered "ok" or "error: why". */
+/**
+ * The largest piece of a frame the socket takes. A frame comes in pieces (STREAM_PIECE_BYTES in
+ * src/ui/api.ts), never whole: Chrome's DevTools protocol hands Playwright every message the page
+ * sends on a WebSocket, as base64 in one string, and a frame of 400 MB or more (a 4096^3 run with
+ * a viewer's region to level 7) made one longer than Node's strings can be: the runner died
+ * (ERR_STRING_TOO_LONG in Playwright's pipe).
+ */
+const STREAM_MAX_PIECE = 64 << 20;
+/** The largest frame, its pieces together. */
+const STREAM_MAX_BYTES = 2 * 1024 ** 3;
+/**
+ * A server's upgrade to the frames' socket: a frame's pieces (binary messages) and then "end",
+ * each frame to the sink in turn and answered "ok" or "error: why".
+ */
 function serveStreamSocket(req, socket) {
   if (new URL(req.url, 'http://x').pathname !== STREAM_SOCKET) return false;
-  const conn = acceptSocket(req, socket, { maxMessage: STREAM_MAX_BYTES });
+  const conn = acceptSocket(req, socket, { maxMessage: STREAM_MAX_PIECE });
   if (!conn) return true;
   let turn = Promise.resolve();
+  let pieces = [];
+  let size = 0;
   conn.onBinary = (buf) => {
+    pieces.push(buf);
+    size += buf.length;
+  };
+  conn.onText = (text) => {
+    if (text !== 'end') return;
+    const parts = pieces;
+    const bytes = size;
+    pieces = [];
+    size = 0;
     turn = turn.then(async () => {
       try {
         if (!streamSink) throw new Error('this runner is not streaming');
-        await streamSink(buf);
+        if (bytes > STREAM_MAX_BYTES) throw new Error(`a frame of ${(bytes / 1048576).toFixed(0)} MB, more than ${STREAM_MAX_BYTES / 1048576} MB`);
+        await streamSink(parts.length === 1 ? parts[0] : Buffer.concat(parts, bytes));
         conn.text('ok');
       } catch (e) {
         conn.text(`error: ${e?.message ?? e}`);

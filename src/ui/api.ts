@@ -910,6 +910,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
    * The WebSocket frames go to the server on (tools/headless/session.mjs STREAM_SOCKET), each
    * answered "ok" or "error: why" in turn; null where it does not open (frames are posted then).
    */
+  /** A frame goes to the runner's socket in pieces of this many bytes (sendFrame). */
+  const STREAM_PIECE_BYTES = 8 << 20;
   let frameSocket: Promise<{ ws: WebSocket; waiting: ((answer: string) => void)[] } | null> | null = null;
   const openFrameSocket = () =>
     new Promise<{ ws: WebSocket; waiting: ((answer: string) => void)[] } | null>((done) => {
@@ -938,13 +940,19 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         if (opened) frameSocket = null;
       };
     });
-  /** Send a frame to the server that serves the page: null once taken, else why not. */
+  /**
+   * Send a frame to the server that serves the page: null once taken, else why not. On the socket
+   * in pieces of STREAM_PIECE_BYTES and then "end" (Chrome's DevTools protocol copies each message
+   * to the runner as one base64 string: a whole frame of 400 MB was more than Node's strings
+   * hold, and the runner died; tools/headless/session.mjs STREAM_MAX_PIECE).
+   */
   const sendFrame = async (bytes: Uint8Array): Promise<string | null> => {
     const sock = await (frameSocket ??= openFrameSocket());
     if (sock && sock.ws.readyState === WebSocket.OPEN) {
       const answer = await new Promise<string>((ok) => {
         sock.waiting.push(ok);
-        sock.ws.send(bytes as Uint8Array<ArrayBuffer>);
+        for (let o = 0; o < bytes.length; o += STREAM_PIECE_BYTES) sock.ws.send(bytes.subarray(o, Math.min(bytes.length, o + STREAM_PIECE_BYTES)) as Uint8Array<ArrayBuffer>);
+        sock.ws.send('end');
       });
       return answer === 'ok' ? null : answer.replace(/^error: /, '');
     }
