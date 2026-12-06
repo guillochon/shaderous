@@ -7,6 +7,8 @@ export declare const QUANT: 2;
 export declare const RAW: 3;
 export declare const PRED: 4;
 export declare const HEAD: 12;
+/** The part of a frame before its records. */
+export declare function frameHead(json: object): Uint8Array;
 
 /** The JSON part of a frame (plans/live-stream.md). */
 export interface FrameJson {

@@ -34,18 +34,25 @@ export function payloadBytes(kind, planes, cells) {
   return kind === QUANT || kind === PRED ? planes * cells : kind === RAW ? 4 * cells : 0;
 }
 
-/** A frame from its JSON part and its records (Uint8Arrays, heads included), in order. */
-export function joinFrame(json, records) {
+/** The part of a frame before its records: the magic, the JSON's length, the JSON, zeros to a multiple of 4. */
+export function frameHead(json) {
   const text = new TextEncoder().encode(JSON.stringify(json));
-  const start = 8 + Math.ceil(text.length / 4) * 4;
-  let size = start;
-  for (const r of records) size += r.length;
-  const out = new Uint8Array(size);
+  const out = new Uint8Array(8 + Math.ceil(text.length / 4) * 4);
   const dv = new DataView(out.buffer);
   dv.setUint32(0, MAGIC, true);
   dv.setUint32(4, text.length, true);
   out.set(text, 8);
-  let o = start;
+  return out;
+}
+
+/** A frame from its JSON part and its records (Uint8Arrays, heads included), in order. */
+export function joinFrame(json, records) {
+  const head = frameHead(json);
+  let size = head.length;
+  for (const r of records) size += r.length;
+  const out = new Uint8Array(size);
+  out.set(head, 0);
+  let o = head.length;
   for (const r of records) {
     out.set(r, o);
     o += r.length;

@@ -45,8 +45,9 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import zlib, { gzipSync, inflateSync } from 'node:zlib';
-import { blockKey, joinFrame, SAME, splitFrame } from '../../src/stream/wire.js';
+import zlib, { inflateSync } from 'node:zlib';
+import { blockKey, frameHead } from '../../src/stream/wire.js';
+import { gzipParts, RecordStore } from './store.mjs';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
 import { acceptSocket } from './ws.mjs';
 
@@ -81,7 +82,7 @@ function runOf(name) {
   if (!r) {
     r = {
       // busy: what holds the run up, as its job said (POST status), and since when (Date.now())
-      header: null, headerSeq: 0, ended: null, busy: null, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0,
+      header: null, headerSeq: 0, ended: null, busy: null, json: null, store: new RecordStore(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0,
       // this frame's replies (by what makes them) and viewers' meshes (by their regions); WebSockets
       replies: new Map(), meshes: new Map(), sockets: new Set(),
       // replies built and served again, frames taken but not logged
@@ -114,7 +115,7 @@ const shortHash = (s) => {
 
 /** Take a job's frame into the run: the newest record of every block and variable, and when it last changed. */
 function takeFrame(r, bytes) {
-  const { json, records } = splitFrame(bytes);
+  const json = r.store.take(bytes);
   const mk = meshKey(json);
   if (mk !== r.mesh) {
     r.mesh = mk;
@@ -122,22 +123,6 @@ function takeFrame(r, bytes) {
   }
   for (const v of json.vars) if (!r.varSince.has(v)) r.varSince.set(v, json.seq);
   for (const v of [...r.varSince.keys()]) if (!json.vars.includes(v)) r.varSince.delete(v);
-  const live = new Set();
-  const V = json.vars.length;
-  for (let i = 0; i < json.levels.length; i++) {
-    const k = keyAt(json, i);
-    for (let j = 0; j < V; j++) {
-      const sk = `${k}|${json.vars[j]}`;
-      live.add(sk);
-      const rec = records[i * V + j];
-      if (rec.kind === SAME) {
-        if (!r.store.has(sk)) throw new Error(`frame ${json.seq}: block ${sk} is SAME, but the relay holds none (the job must start afresh)`);
-        continue;
-      }
-      r.store.set(sk, { bytes: rec.bytes.slice(), changed: json.seq });
-    }
-  }
-  for (const sk of [...r.store.keys()]) if (!live.has(sk)) r.store.delete(sk);
   r.json = json;
   r.lastFrameAt = Date.now();
   r.replies.clear();
@@ -158,7 +143,7 @@ function meshFor(r, viewer) {
   const caps = regionCaps({ ...leaves, rootSize: r.header.rootSize, blockSize: r.header.blockSize }, j.level, own);
   const m = cappedMesh(leaves, caps);
   // (Every block must be one the job sent; one that is not, the job's leaves whole.)
-  for (let i = 0; i < m.levels.length; i++) if (!r.store.has(`${keyAt(m, i)}|rho`)) return { ...leaves, nodes: j.nodes, regions: j.regions };
+  for (let i = 0; i < m.levels.length; i++) if (!r.store.has(keyAt(m, i), 'rho')) return { ...leaves, nodes: j.nodes, regions: j.regions };
   return { ...m, regions: own };
 }
 
@@ -192,7 +177,7 @@ function frameBody(r, vars, since, viewerId) {
   let body = r.replies.get(key);
   if (body) r.shared++;
   else {
-    body = gzipSync(buildFrame(r, want, since, served?.keys ?? null, vm.m), { level: 1 });
+    body = gzipParts(buildFrame(r, want, since, served?.keys ?? null, vm.m));
     r.replies.set(key, body);
     r.built++;
   }
@@ -200,7 +185,7 @@ function frameBody(r, vars, since, viewerId) {
   return body;
 }
 
-/** The frame of `want` over mesh `m`: SAME for a block `held` has, of a variable unchanged since `since`. */
+/** The frame of `want` over mesh `m`, in its parts (head, then records): SAME for a block `held` has, of a variable unchanged since `since`. */
 function buildFrame(r, want, since, held, m) {
   const j = r.json;
   const sameOk = (v) => !!held && since > 0 && since >= (r.varSince.get(v) ?? Infinity) && since <= j.seq;
@@ -209,13 +194,14 @@ function buildFrame(r, want, since, held, m) {
   for (let i = 0; i < m.levels.length; i++) {
     const k = keyAt(m, i);
     for (const v of want) {
-      const e = r.store.get(`${k}|${v}`);
+      const e = r.store.get(k, v);
       records.push(sameOk(v) && held.has(k) && e.changed <= since ? SAME_HEAD : e.bytes);
     }
   }
   const log = want.map((v) => j.log[j.vars.indexOf(v)]);
   const { inner: _i, ...rest } = j;
-  return joinFrame({ ...rest, levels: m.levels, locations: m.locations, nodes: m.nodes, regions: m.regions, vars: want, log, since: want.every(sameOk) ? since : 0 }, records);
+  records.unshift(frameHead({ ...rest, levels: m.levels, locations: m.locations, nodes: m.nodes, regions: m.regions, vars: want, log, since: want.every(sameOk) ? since : 0 }));
+  return records;
 }
 
 /** A viewer's regions (stream/regions.ts), checked: boxes in fractions of the domain, each with a level; a few at most. */
