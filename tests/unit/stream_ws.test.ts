@@ -17,7 +17,9 @@ const cat = (parts: Uint8Array[]) => {
 function clientFrame(opcode: number, payload: Uint8Array, fin = true) {
   const mask = [0x37, 0xfa, 0x21, 0x3d];
   const n = payload.length;
-  const head = n < 126 ? [(fin ? 0x80 : 0) | opcode, 0x80 | n] : [(fin ? 0x80 : 0) | opcode, 0x80 | 126, n >> 8, n & 255];
+  const b0 = (fin ? 0x80 : 0) | opcode;
+  const big = [0, 0, 0, 0, (n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const head = n < 126 ? [b0, 0x80 | n] : n < 65536 ? [b0, 0x80 | 126, n >> 8, n & 255] : [b0, 0x80 | 127, ...big];
   return cat([Uint8Array.from(head), Uint8Array.from(mask), payload.map((b, i) => b ^ mask[i & 3])]);
 }
 
@@ -55,6 +57,20 @@ describe('the relay WebSocket (tools/stream/ws.mjs)', () => {
       [1, 'hello'],
       [1, long],
     ]);
+  });
+
+  it('reads a large masked binary message (a frame from the page) in uneven chunks, and one after it', () => {
+    const got: [number, Uint8Array][] = [];
+    const r = new FrameReader((op, p) => got.push([op, p]), 4 << 20);
+    const payload = Uint8Array.from({ length: 1_000_003 }, (_, i) => (i * 2654435761) >>> 24);
+    const bytes = cat([clientFrame(2, payload), clientFrame(1, enc('ok'))]);
+    // Uneven chunks, so the payload starts at every alignment of the bytes it is copied from.
+    for (let i = 0, k = 1; i < bytes.length; i += k, k = (k * 7 + 3) % 65521) r.push(bytes.subarray(i, i + k));
+    expect(got.length).toBe(2);
+    expect(got[0][0]).toBe(2);
+    expect(got[0][1].length).toBe(payload.length);
+    expect(got[0][1].every((b, i) => b === payload[i])).toBe(true);
+    expect([got[1][0], dec(got[1][1])]).toEqual([1, 'ok']);
   });
 
   it('refuses a message larger than allowed', () => {

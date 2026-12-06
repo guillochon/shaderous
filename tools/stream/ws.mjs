@@ -29,11 +29,28 @@ export function encodeFrame(opcode, payload) {
  * Reads frames from the bytes a client sends: `push` them as they come; `onFrame(opcode,
  * payload)` gets each whole message (continuations joined) and each control frame.
  */
+/** XOR `p` with the 4-byte `mask` repeated, a word at a time where the bytes are aligned. */
+function unmask(p, mask) {
+  let i = 0;
+  if (p.byteOffset % 4 === 0 && p.length >= 16) {
+    const words = p.length >> 2;
+    const w = new Uint32Array(p.buffer, p.byteOffset, words);
+    const m = new Uint32Array(new Uint8Array(mask).buffer)[0];
+    for (let k = 0; k < words; k++) w[k] ^= m;
+    i = words << 2;
+  }
+  for (; i < p.length; i++) p[i] ^= mask[i & 3];
+}
+
 export class FrameReader {
   constructor(onFrame, maxMessage = 1 << 20) {
     this.onFrame = onFrame;
     this.maxMessage = maxMessage;
-    this.buf = Buffer.alloc(0);
+    // Bytes not yet parsed, kept as chunks until there are enough for the frame they start (a large
+    // message comes in many chunks: joined once, not once per chunk).
+    this.pending = [];
+    this.pendingLen = 0;
+    this.need = 0;
     this.parts = [];
     this.partOp = 0;
     this.partLen = 0;
@@ -41,21 +58,34 @@ export class FrameReader {
 
   push(chunk) {
     const c = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    this.buf = this.buf.length ? Buffer.concat([this.buf, c]) : c;
+    this.pending.push(c);
+    this.pendingLen += c.length;
+    if (this.pendingLen < this.need) return;
+    let b = this.pending.length === 1 ? this.pending[0] : Buffer.concat(this.pending);
+    this.pending = [];
+    this.pendingLen = 0;
+    this.need = 0;
+    // Too few bytes for the frame they start: kept until `need` have come.
+    const wait = (need) => {
+      if (b.length) {
+        this.pending = [b];
+        this.pendingLen = b.length;
+      }
+      this.need = need;
+    };
     for (;;) {
-      const b = this.buf;
-      if (b.length < 2) return;
+      if (b.length < 2) return wait(2);
       const fin = (b[0] & 0x80) !== 0;
       const op = b[0] & 0x0f;
       const masked = (b[1] & 0x80) !== 0;
       let n = b[1] & 0x7f;
       let at = 2;
       if (n === 126) {
-        if (b.length < 4) return;
+        if (b.length < 4) return wait(4);
         n = b.readUInt16BE(2);
         at = 4;
       } else if (n === 127) {
-        if (b.length < 10) return;
+        if (b.length < 10) return wait(10);
         const big = b.readBigUInt64BE(2);
         if (big > BigInt(this.maxMessage)) throw new Error('message too large');
         n = Number(big);
@@ -64,10 +94,10 @@ export class FrameReader {
       if (n > this.maxMessage) throw new Error('message too large');
       const maskAt = at;
       if (masked) at += 4;
-      if (b.length < at + n) return;
+      if (b.length < at + n) return wait(at + n);
       const payload = Buffer.from(b.subarray(at, at + n));
-      if (masked) for (let i = 0; i < n; i++) payload[i] ^= b[maskAt + (i & 3)];
-      this.buf = b.subarray(at + n);
+      if (masked) unmask(payload, b.subarray(maskAt, maskAt + 4));
+      b = b.subarray(at + n);
       if (op >= 8) {
         this.onFrame(op, payload);
         continue;
@@ -93,10 +123,11 @@ export class FrameReader {
 
 /**
  * Take an HTTP upgrade request as a WebSocket. Returns the connection: `text(s)`, `binary(buf)`,
- * `close()`, `buffered()` (bytes not yet handed to the network), and handlers `onText` and
- * `onClose` to set. A ping goes out every `pingMs` so proxies keep the connection.
+ * `close()`, `buffered()` (bytes not yet handed to the network), and handlers `onText`,
+ * `onBinary` and `onClose` to set. A ping goes out every `pingMs` so proxies keep the
+ * connection; a message over `maxMessage` bytes closes it.
  */
-export function acceptSocket(req, socket, { pingMs = 20_000 } = {}) {
+export function acceptSocket(req, socket, { pingMs = 20_000, maxMessage = 1 << 20 } = {}) {
   const key = req.headers['sec-websocket-key'];
   if (!key || (req.headers.upgrade ?? '').toLowerCase() !== 'websocket') {
     socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
@@ -107,6 +138,7 @@ export function acceptSocket(req, socket, { pingMs = 20_000 } = {}) {
   let open = true;
   const conn = {
     onText: () => {},
+    onBinary: () => {},
     onClose: () => {},
     get open() {
       return open;
@@ -131,13 +163,14 @@ export function acceptSocket(req, socket, { pingMs = 20_000 } = {}) {
   };
   const reader = new FrameReader((op, payload) => {
     if (op === 1) conn.onText(payload.toString('utf8'));
+    else if (op === 2) conn.onBinary(payload);
     else if (op === 9) socket.write(encodeFrame(10, payload));
     else if (op === 8) {
       // The client closes: answered, and the connection ends ('close' follows).
       if (open) socket.end(encodeFrame(8, Buffer.alloc(0)));
       open = false;
     }
-  });
+  }, maxMessage);
   socket.on('data', (chunk) => {
     try {
       reader.push(chunk);

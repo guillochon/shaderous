@@ -42,6 +42,7 @@
     "tools/headless/close.mjs",
     "tools/headless/flags.mjs",
     "tools/stream/streamer.mjs",
+    "tools/stream/ws.mjs",
     "tools/headless/npy.mjs",
     "tools/headless/schema.json"
   ],

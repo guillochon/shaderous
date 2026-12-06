@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { closeBrowser } from './close.mjs';
+import { acceptSocket } from '../stream/ws.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // SHADEROUS_DIST: another built page (a frozen build, kept while the source changes under a long batch).
@@ -39,12 +40,36 @@ const MIME = {
 const servedFiles = new Map();
 const SERVED_PREFIX = '/__shaderous-file/';
 /**
- * Where the page's live-stream frames go (plans/live-stream.md: the page posts each packed frame
+ * Where the page's live-stream frames go (plans/live-stream.md: the page sends each packed frame
  * to the server that serves it, as binary, rather than through page.evaluate): set by
- * call.onStreamFrame. Answers once the frame has been taken, so the page sends one at a time.
+ * call.onStreamFrame. Each is answered once taken, so the page sends one at a time. On a
+ * WebSocket (STREAM_SOCKET; Chrome's fetch uploads a 2 MB frame at a quarter of the speed), or
+ * posted (STREAM_PATH) where the socket does not open.
  */
 let streamSink = null;
 const STREAM_PATH = '/__shaderous-stream/frame';
+const STREAM_SOCKET = '/__shaderous-stream/socket';
+/** The largest frame the socket takes. */
+const STREAM_MAX_BYTES = 512 << 20;
+/** A server's upgrade to the frames' socket: each binary message to the sink in turn, answered "ok" or "error: why". */
+function serveStreamSocket(req, socket) {
+  if (new URL(req.url, 'http://x').pathname !== STREAM_SOCKET) return false;
+  const conn = acceptSocket(req, socket, { maxMessage: STREAM_MAX_BYTES });
+  if (!conn) return true;
+  let turn = Promise.resolve();
+  conn.onBinary = (buf) => {
+    turn = turn.then(async () => {
+      try {
+        if (!streamSink) throw new Error('this runner is not streaming');
+        await streamSink(buf);
+        conn.text('ok');
+      } catch (e) {
+        conn.text(`error: ${e?.message ?? e}`);
+      }
+    });
+  };
+  return true;
+}
 function serveStream(req, res) {
   const parts = [];
   req.on('data', (c) => parts.push(c));
@@ -95,6 +120,7 @@ async function serveDist() {
       res.writeHead(404).end();
     }
   });
+  server.on('upgrade', (req, socket) => serveStreamSocket(req, socket) || socket.destroy());
   await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((ok) => server.close(() => ok())) };
 }
@@ -158,7 +184,15 @@ export async function openSession(opts = {}) {
       logLevel: 'error',
       clearScreen: false,
       // Ahead of Vite's own handlers, whose page fallback would answer the files' URLs.
-      plugins: [{ name: 'shaderous-served-files', configureServer: (s) => void s.middlewares.use((req, res, next) => serveRegistered(req, res) || next()) }],
+      plugins: [
+        {
+          name: 'shaderous-served-files',
+          configureServer: (s) => {
+            s.middlewares.use((req, res, next) => serveRegistered(req, res) || next());
+            s.httpServer?.on('upgrade', (req, socket) => void serveStreamSocket(req, socket));
+          },
+        },
+      ],
     });
     await server.listen();
     base = server.resolvedUrls.local[0];

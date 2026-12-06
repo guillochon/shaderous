@@ -885,21 +885,70 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     const gen = streamGen;
     const go = postTail.then(async () => {
       if (gen !== streamGen) return;
-      const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
-      if (!res.ok) {
+      const refused = await sendFrame(bytes);
+      if (refused !== null) {
         // The relay did not take it: what it holds is not what this side thinks it sent.
         resetStream();
-        throw new Error(`the frame was not taken: ${await res.text()}`);
+        throw new Error(`the frame was not taken: ${refused}`);
       }
     });
     postTail = go.catch(() => {});
     return go;
   };
   /**
-   * The frames tapped from the steps (streamTap): those packed and not yet taken by the server
-   * (at most TAP_AHEAD), and what went out since the runner last asked.
+   * The WebSocket frames go to the server on (tools/headless/session.mjs STREAM_SOCKET), each
+   * answered "ok" or "error: why" in turn; null where it does not open (frames are posted then).
    */
-  const TAP_AHEAD = 2;
+  let frameSocket: Promise<{ ws: WebSocket; waiting: ((answer: string) => void)[] } | null> | null = null;
+  const openFrameSocket = () =>
+    new Promise<{ ws: WebSocket; waiting: ((answer: string) => void)[] } | null>((done) => {
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/__shaderous-stream/socket`);
+      } catch {
+        return done(null);
+      }
+      ws.binaryType = 'arraybuffer';
+      const sock = { ws, waiting: [] as ((answer: string) => void)[] };
+      const timer = setTimeout(() => (ws.close(), done(null)), 3000);
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+        clearTimeout(timer);
+        done(sock);
+      };
+      ws.onmessage = (e) => sock.waiting.shift()?.(String(e.data));
+      ws.onclose = () => {
+        clearTimeout(timer);
+        done(null);
+        // Lost: what was sent and not answered is refused, and the next frame opens it again.
+        // (One that never opened stays shut: frames are posted from then on.)
+        for (const w of sock.waiting.splice(0)) w("error: the runner's socket closed");
+        if (opened) frameSocket = null;
+      };
+    });
+  /** Send a frame to the server that serves the page: null once taken, else why not. */
+  const sendFrame = async (bytes: Uint8Array): Promise<string | null> => {
+    const sock = await (frameSocket ??= openFrameSocket());
+    if (sock && sock.ws.readyState === WebSocket.OPEN) {
+      const answer = await new Promise<string>((ok) => {
+        sock.waiting.push(ok);
+        sock.ws.send(bytes as Uint8Array<ArrayBuffer>);
+      });
+      return answer === 'ok' ? null : answer.replace(/^error: /, '');
+    }
+    const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
+    return res.ok ? null : await res.text();
+  };
+  /**
+   * The frames tapped from the steps (streamTap): those packed and not yet taken by the server
+   * (at most TAP_AHEAD, and TAP_AHEAD_BYTES by the last frame's size: each holds GPU buffers a few
+   * times its size until read back), and what went out since the runner last asked. A frame
+   * spends a batch and its trip to the server on its way: two on their way held a 2 MB frame of
+   * 512^2 to 13 a second, four to 25.
+   */
+  const TAP_AHEAD = 4;
+  const TAP_AHEAD_BYTES = 32 << 20;
   let tapping: { sim: StreamSource; request: StreamRequest; everyMs: number; ahead: number } | null = null;
   const tapNews = () => ({ frames: 0, bytes: 0, dropped: 0, last: null as null | Record<string, number>, error: null as string | null });
   let tapSince = tapNews();
@@ -1572,7 +1621,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
           const ms = paces.get(sim as unknown as Simulation)?.msPerStep;
           return ms ? Math.max(1, Math.round(t.everyMs / ms)) : 1;
         },
-        ready: () => t.ahead < TAP_AHEAD,
+        ready: () => t.ahead < TAP_AHEAD && (t.ahead === 0 || t.ahead * enc.last.bytes < TAP_AHEAD_BYTES),
         take: (bytes) => {
           if (!bytes) {
             done();

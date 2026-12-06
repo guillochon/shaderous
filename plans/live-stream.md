@@ -188,6 +188,19 @@ With a relay on the same machine, two viewers at 30 fps (one with the viewer cod
 
 Locally the new viewer only matches the old one: with next to no delay on the link, asking ahead gains nothing. A first version spaced frames by their mean arrival gap with no cap. Arrivals follow the page's own asks, so a slow first frame (the mesh being built) held every later frame back by about half a second. The gap is now capped at the interval the viewer asked for.
 
+**The uniform grid's slow frames.** Two causes, both on the job's page:
+- **Posting:** Chrome's `fetch` uploads slowly: a 2 MB frame took 56 to 81 ms from the page to the runner on the same machine, against 11 ms from Node. The run's batch readbacks resolved only after the post, so the run waited on it. A session could also fall into a loop: the slower steps looked, the more often the tap packed (it spaces frames by the measured time per step), and the smaller batches became. In that state 3000 steps took 40 s instead of 1, a frame costing the run 100 to 375 ms.
+- **Frames in flight:** at most two, and each spends a batch and its trip to the runner on its way. That held 2 MB frames to 13 a second.
+
+Now frames go from the page to the runner over a WebSocket (`/__shaderous-stream/socket` on the runner's server, `tools/stream/ws.mjs`), with a post as the fallback. A 2 MB frame takes 19 ms. Up to four frames may be on their way, and no more than 32 MB going by the last frame's size. `ws.mjs` now takes binary messages up to a size the server sets. It joins a message's chunks once, not once per chunk, and unmasks a word at a time.
+
+Measured after (512^2 uniform, 2 MB frames, the job alone): over 12 runs a frame cost the run 0 to 11 ms, and no session fell into the loop. Four in flight gave 18 to 25 frames a second when asked for 30.
+
+With a relay on the same machine, two viewers at 30 fps:
+- 512^2 uniform (546 kB frames, density only): the job sent 26.5 frames a second, and each page showed 24.0, in two runs out of three. One run gave 13, unexplained.
+- 256^2 with three levels: the job sent 31, and each page showed 28.8.
+- On the runner, a 546 kB frame took 4 ms to deflate and 9 ms to post, and the relay took 5 to 7 ms on it.
+
 Next: a job on a pod streaming to it.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second
