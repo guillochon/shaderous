@@ -975,6 +975,9 @@ export class AmrSim implements Simulation {
     // two never share a run, as a setup's particles turn the timesteps off: timeBins.)
     if (particleSetOn(cfg) && (particlesOn(cfg) || sim.timeBins === 0)) sim.particles = new ParticleSet(sim.particleHost(), initialParticles(cfg, sim.dx0 / (1 << sim.levels)).capacity);
     const light = sim.particles?.lightPull() ?? { slots: {}, bindings: {} };
+    // The point masses' passes: in a view only (nothing stepped) for masses whose field it
+    // shows (encodeSolve at reset), else not compiled (their sums alone took 1.1 s).
+    const massPasses = !cfg.viewOnly || followsBinary(cfg) || (!spherical(cfg) && initialMasses(cfg, sim.massDx).length > 0);
     [sim.redDt, sim.pClock, sim.pFlag, sim.redBh, sim.pBhDrift, sim.pBhKick, sim.pBhEval, sim.pMassField, sim.pCensus] = await Promise.all([
       Reducer.create(
         d,
@@ -989,13 +992,15 @@ export class AmrSim implements Simulation {
       computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock', { PER_DX: 1, ...clockPressure(cfg) }),
       computePipeline(d, assemble('amr/flag.wgsl', flagSlots), 'amr flag'),
       // Point masses, in 2D and 3D: their reduction over the leaf cells and their orbit passes.
-      MassSums.create(
-        d, MAX_MASSES, [sim.cap * BS, BS, depth], 'amr/bh_moment.wgsl', { bins: 'amr/bins_off.wgsl' },
-        [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: sim.clock, 30: sim.bt })), 'amr point masses',
-      ),
-      computePipeline(d, assemble('gravity/bh_drift.wgsl'), 'point mass drift'),
-      computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass kick'),
-      computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass accelerations', { LIVE: 0 }),
+      massPasses
+        ? MassSums.create(
+            d, MAX_MASSES, [sim.cap * BS, BS, depth], 'amr/bh_moment.wgsl', { bins: 'amr/bins_off.wgsl' },
+            [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: sim.clock, 30: sim.bt })), 'amr point masses',
+          )
+        : undefined,
+      massPasses ? computePipeline(d, assemble('gravity/bh_drift.wgsl'), 'point mass drift') : undefined,
+      massPasses ? computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass kick') : undefined,
+      massPasses ? computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass accelerations', { LIVE: 0 }) : undefined,
       // No solver: the field atlas holds the point masses alone.
       !solver ? computePipeline(d, assemble('amr/gravity/field.wgsl', FIELD_SLOTS), 'amr point mass field') : undefined,
       spec ? computePipeline(d, assemble('debris/census_amr.wgsl'), 'amr debris census') : undefined,
@@ -1046,16 +1051,18 @@ export class AmrSim implements Simulation {
         gHold: bindGroup(d, pHold, { 1: sim.flags, 2: ref, 3: diff, 4: sim.clock, 5: u, 6: cand }),
       };
     }
-    sim.gBhDrift = bindGroup(d, sim.pBhDrift, { 0: sim.params, 1: sim.clock, 2: sim.bh });
+    if (sim.pBhDrift) sim.gBhDrift = bindGroup(d, sim.pBhDrift, { 0: sim.params, 1: sim.clock, 2: sim.bh });
     if (followsBinary(cfg)) {
       sim.redFrame = await Reducer.create(
         d, [sim.cap * BS, BS, depth], new Array(FRAME_SUMS).fill(SUM), 'amr/frame_moment.wgsl', {},
         [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: v(sim.gfield), 30: sim.bt })), 'amr binary frame',
       );
     } else sim.frameZeros = frameZeros(d);
-    const kick = { 0: sim.params, 1: sim.clock, 2: sim.redBh.result, 3: sim.bh, 4: sim.redFrame?.result ?? sim.frameZeros!, ...light.bindings };
-    sim.gBhKick = bindGroup(d, sim.pBhKick, kick);
-    sim.gBhEval = bindGroup(d, sim.pBhEval, kick);
+    if (sim.redBh && sim.pBhKick && sim.pBhEval) {
+      const kick = { 0: sim.params, 1: sim.clock, 2: sim.redBh.result, 3: sim.bh, 4: sim.redFrame?.result ?? sim.frameZeros!, ...light.bindings };
+      sim.gBhKick = bindGroup(d, sim.pBhKick, kick);
+      sim.gBhEval = bindGroup(d, sim.pBhEval, kick);
+    }
     if ((spherical(cfg) && (isSelfGravity(cfg.gravity) || (cfg.problem.masses?.(cfg.params, cfg.G, cfg.problem.box / cfg.n, cfg.ndim).length ?? 0) > 0)) || (cfg.ndim === 1 && isSelfGravity(cfg.gravity))) await sim.buildMonopole();
     if (sim.pMassField) {
       // The potential bindings are never read (there is none), but the pass declares them.
@@ -1074,6 +1081,8 @@ export class AmrSim implements Simulation {
 
   /** Bins of per-block timesteps in use (0 = off). */
   private get timeBins(): number {
+    // A view (viewOnly) steps nothing: none of their passes is compiled.
+    if (this.cfg.viewOnly) return 0;
     // Species are moved with one timestep for all blocks (amr/species.wgsl).
     if (this.speciesGroups > 0) return 0;
     // So is the radiation, and all blocks sweep together (amr/radiation.ts).
@@ -1172,12 +1181,13 @@ export class AmrSim implements Simulation {
   /**
    * The hydro passes' pipelines for the current settings (compiled once, see gpu/device.ts). A
    * magnetized run steps with the MHD passes alone: no prediction or update (the update, the
-   * slowest pass of all to compile, would only hold its load up).
+   * slowest pass of all to compile, would only hold its load up); and a view (viewOnly) steps
+   * not at all.
    */
   private hydroPipelines() {
     const d = this.device;
     const slots = this.slots;
-    const hydro = !this.cfg.problem.mhd;
+    const hydro = !this.cfg.problem.mhd && !this.cfg.viewOnly;
     return [
       computePipeline(d, assemble('amr/assemble.wgsl', slots), 'amr assemble'),
       hydro ? computePipeline(d, assemble('amr/predict.wgsl', slots), 'amr predict') : null,

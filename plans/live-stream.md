@@ -260,7 +260,7 @@ Checked on the GPU, the same state packed with and without: identical values dec
   - The run that was going when the first frame said the frames are packed on the GPU stayed in pieces cut a second long for the whole run (the rest of a 120 s `--wall` here): the tap's request changed only between pieces. That run now goes on uncut, ticked beside (`runBeside`).
   - A tick waiting for room in the relay's queue no longer puts off asking for the wants.
   - Left: the frames already packed for the old request (up to four in flight) and the frame cadence. The first switch, 5 s after a viewer opens on the same machine as the job, could still take 2 to 5 s: the job's Node stalled for up to 2 s while the viewer compiled its pipelines (a CPU profile: the process not scheduled, not busy).
-- The view still asks for the solver's pipelines it never runs: 44 compute pipelines, 2.4 s of compiling on a cold cache, the slowest the update (1.6 s), the point-mass sums (1.1 s) and the prediction (0.6 s). It needs about four (field, slice, projection, view bake).
+- The view asked for the solver's pipelines it never runs: 44 compute pipelines, 2.4 s of compiling on a cold cache, the slowest the update (1.6 s), the point-mass sums (1.1 s) and the prediction (0.6 s). A view (`viewOnly`, so also a checkpoint opened for viewing) now builds no prediction or update, no time bins, and no point-mass passes unless the run has point masses (or a frame following a binary): 15 compute pipelines, 0.77 s (KH 256², following). The slowest left is the assembly (0.64 s), which fields with derivatives need; the correction, brush, clock and refinement flag are still built (bound in many places) and never run.
 
 Next: a job on a pod streaming to it.
 
