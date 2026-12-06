@@ -39,6 +39,8 @@
     "tools/headless/cli.mjs",
     "tools/headless/mcp.mjs",
     "tools/headless/session.mjs",
+    "tools/headless/athdf_writer.mjs",
+    "tools/headless/athdf_worker.mjs",
     "tools/headless/close.mjs",
     "tools/headless/flags.mjs",
     "tools/stream/streamer.mjs",

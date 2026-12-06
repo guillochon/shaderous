@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } fr
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { helpText, OPTIONS } from './flags.mjs';
-import { debrisSummary, fetchSlice, lowerPriority, openSession, pngBytes, saveAthdf, sendMeshFiles, setupQuery, sliceArray, uploadAthdf } from './session.mjs';
+import { athdfWritten, debrisSummary, fetchSlice, lowerPriority, openSession, pngBytes, sendMeshFiles, setupQuery, sliceArray, startAthdf, uploadAthdf } from './session.mjs';
 import { npyBytes } from './npy.mjs';
 import { Streamer } from '../stream/streamer.mjs';
 
@@ -273,8 +273,19 @@ async function runOne(session, q, dir) {
 
   const t0 = Date.now();
   let k = 0;
+  // The checkpoint being written (startAthdf): a worker thread writes it while the run steps on.
+  // It is waited for before the next is taken out of the page, at the last output, and before
+  // the runner exits; a failed write is told at once and fails the run at its next output.
+  let writing = null;
+  let writeError = null;
+  const writeDone = async () => {
+    await writing;
+    writing = null;
+    if (writeError) throw writeError;
+  };
   /** Diagnostics and the requested files, at the run's current time. */
   const output = async (last = false) => {
+    if (writeError) throw writeError;
     const d = await call('diagnostics');
     const name = `${String(k).padStart(4, '0')}-t${tag(d.t)}`;
     // Not at a resumed run's first output: that state is the file it was loaded from.
@@ -338,8 +349,19 @@ async function runOne(session, q, dir) {
         (p ? `  dM/dt peak ${p.peakMsunPerYear.toPrecision(3)} Msun/yr at ${p.peakDaysAfterPericenter.toPrecision(3)} d after pericenter` : ''));
     }
     if (checkpoint) {
-      await saveAthdf(call, path.join(dir, `${name}.athdf`));
+      await writeDone();
+      const ts = Date.now();
+      const w = await startAthdf(call, path.join(dir, `${name}.athdf`));
       files.push(`${name}.athdf`);
+      const tOut = Date.now();
+      writing = w.written.then(
+        (f) => log(`    ${name}.athdf: ${(f.bytes / 1e6).toFixed(1)} MB, out of the page in ${((tOut - ts) / 1000).toFixed(1)} s, written in ${((Date.now() - tOut) / 1000).toFixed(1)} s`),
+        (e) => {
+          writeError = e;
+          log(`    ${name}.athdf was not written: ${e.message}`);
+        },
+      );
+      if (last) await writeDone();
     }
     manifest.outputs.push({ output: k, t: d.t, steps: d.steps, files, ...(slices.length ? { slices } : {}), ...(profiles.length ? { profiles } : {}) });
     writeManifest();
@@ -466,6 +488,8 @@ try {
   process.stderr.write(`error: ${e.message}\n`);
   code = 1;
 } finally {
+  // A checkpoint still being written (a run that failed while it was) is finished first.
+  await athdfWritten();
   await session.close();
 }
 process.exit(code);

@@ -9,6 +9,7 @@ import { createServer as createHttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeAthdfInWorker } from './athdf_writer.mjs';
 import { closeBrowser } from './close.mjs';
 import { acceptSocket } from '../stream/ws.mjs';
 
@@ -375,7 +376,44 @@ export async function fetchSlice(call, opts) {
  * problem and time); `pick(name)` may choose the path from it. Returns { file, name, time, bytes }.
  */
 export async function saveAthdf(call, pick) {
-  if (call.loadModule) return saveAthdfHere(call, pick);
+  return (await startAthdf(call, pick)).written;
+}
+
+/** The write in flight (startAthdf): one at a time, so one checkpoint's arrays are held at most. */
+let inFlight = null;
+
+/** Resolves when no .athdf file is being written (startAthdf), whether the last write failed or not. */
+export async function athdfWritten() {
+  while (inFlight) await inFlight.catch(() => {});
+}
+
+/**
+ * saveAthdf in two parts: the state is taken out of the page now, and the file written while
+ * the caller carries on (stepping the run). Resolves, once the state is out, to { file, name,
+ * time, written }, `written` a promise of what saveAthdf returns (it rejects if the write
+ * fails). A write still in flight from before is waited for first, whether it failed or not:
+ * its own `written` says how it went. With no source here to write from (call.loadModule) the
+ * page writes the file, and it is written before this resolves.
+ */
+export async function startAthdf(call, pick) {
+  if (!call.loadModule) {
+    const r = await saveAthdfInPage(call, pick);
+    return { file: r.file, name: r.name, time: r.time, written: Promise.resolve(r) };
+  }
+  await athdfWritten();
+  const { file, name, snap } = await snapshotHere(call, pick);
+  const time = snap.time;
+  // gzip level 1, as the page writes its files.
+  const written = writeAthdfInWorker(file, snap, 1).then((bytes) => ({ file, name, time, bytes }));
+  const mine = (inFlight = written.finally(() => {
+    if (inFlight === mine) inFlight = null;
+  }));
+  mine.catch(() => {});
+  return { file, name, time, written };
+}
+
+/** saveAthdf with the page writing the file, brought here in pieces. */
+async function saveAthdfInPage(call, pick) {
   const f = await call('athdf', { chunked: true });
   const file = typeof pick === 'function' ? pick(f.name) : pick;
   const CHUNK = 64 * 1024 * 1024;
@@ -447,9 +485,8 @@ function arraysOf(snap) {
   return out;
 }
 
-/** saveAthdf with the file written here: the page hands over the snapshot's arrays in pieces. */
-async function saveAthdfHere(call, pick) {
-  const { writeAthdfFile, h5 } = await athdfHere(call);
+/** The page's snapshot brought here in pieces (snapshotOut, snapshotChunk), and where it goes. */
+async function snapshotHere(call, pick) {
   const out = await call('snapshotOut');
   const file = typeof pick === 'function' ? pick(out.name) : pick;
   const snap = { ...out.header, data: {} };
@@ -467,9 +504,7 @@ async function saveAthdfHere(call, pick) {
   } finally {
     await call('snapshotDone');
   }
-  // gzip level 1, as the page writes its files.
-  await writeAthdfFile(file, snap, h5, 1);
-  return { file, name: out.name, time: snap.time, bytes: statSync(file).size };
+  return { file, name: out.name, snap };
 }
 
 /** uploadAthdf with the file read here: the page is handed the snapshot's arrays in pieces. */

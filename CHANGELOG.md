@@ -20,6 +20,15 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Changed
 
+- **The runner steps on while a checkpoint is written.** The `.athdf` file is assembled and
+  compressed by a worker thread once the state is out of the page, so the GPU, the steps and the
+  live stream no longer wait for HDF5: on a 1,408-block 3D white dwarf (a 345 MB file) the main
+  thread's longest stall while writing went from the whole write (16 to 115 s) to 0.1 s, and a
+  5-minute run with a checkpoint every other output took 2,399 steps instead of 1,426. One file is
+  written at a time (the next checkpoint, the last output and the runner's exit wait for it), as
+  `NAME.athdf.part` renamed when whole; a failed write is logged at once and stops the run at its
+  next output. The writer's thread ends with each file, so its memory (some 100 MB more than
+  before while it writes) is given back, and no more GPU memory is used.
 - **A binary is let go on a circular orbit after start-up damping.** While `physics.startDamping`
   holds the stars, a frame that follows the binary is now steered toward the rate at which
   self-gravity holds each star in orbit (`frame.balance` in the diagnostics). Before, the frame
