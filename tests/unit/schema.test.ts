@@ -115,8 +115,8 @@ describe('the view', () => {
     expect(decodeLink(q, report).view).toEqual({ mode: 'slice', field: 2, sliceAxis: 1, slicePos: 0.25, minRho: 0.5, opacity: 80, yaw: 9, pitch: 1, dist: 3, tx: 0.1, ty: 0.2, tz: 0.3, zoom: 4, cx: 0.6, cy: 0.7, nContours: 12, surfaceOpacity: 0.25, fieldLineCount: 300, log: false, showBlocks: false, contours: true, fog: false, light: true, box: false, fieldLines: true });
     expect(report.ignored).toEqual([]);
     // Out of range: held, and said so.
-    const held = decodeLink(new URLSearchParams({ problem: 'kelvin-helmholtz', zoom: '1000', axis: '7', field: '99', ncont: '0' }), report).view;
-    expect(held).toMatchObject({ zoom: 256, sliceAxis: 2, nContours: 1 });
+    const held = decodeLink(new URLSearchParams({ problem: 'kelvin-helmholtz', zoom: '100000', axis: '7', field: '99', ncont: '0' }), report).view;
+    expect(held).toMatchObject({ zoom: 1024, sliceAxis: 2, nContours: 1 });
     expect(report.ignored.length).toBe(4);
   });
 });
