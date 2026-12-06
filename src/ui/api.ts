@@ -5,6 +5,7 @@
 // Every call returns a promise, and everything it resolves to is plain JSON (numbers, strings,
 // arrays, objects; binary files as base64), so it crosses page.evaluate() and similar bridges
 // intact. Calls that change the run are served one at a time, in the order they were made.
+import { toBase64 } from '../io/base64';
 import { isSessionLog, type Action, type SessionLog } from './session';
 import type { Gpu } from '../gpu/device';
 import { memoryBudget } from '../gpu/memory';
@@ -332,17 +333,6 @@ export interface Shot {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Bytes as base64, without building one giant string of char codes. */
-async function toBase64(bytes: Uint8Array): Promise<string> {
-  const url = await new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result as string);
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(new Blob([bytes as Uint8Array<ArrayBuffer>]));
-  });
-  return url.slice(url.indexOf(',') + 1);
-}
 
 /**
  * The arrays of a snapshot by name ("levels", "locations", "faces", "data.<variable>"), as
@@ -1490,6 +1480,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       serial(async () => {
         const a = heldSnapshot && snapshotArrays(heldSnapshot).find(([k]) => k === key)?.[1];
         if (!a) throw new Error(`no array "${key}" is held: call snapshotOut first`);
+        // (A download given up on is let go first: its copy is no use now.)
+        dropDownload();
         const bytes = bytesOf(a);
         const end = Math.min(bytes.length, offset + length);
         return { offset, end, base64: await toBase64(bytes.subarray(offset, end)) };

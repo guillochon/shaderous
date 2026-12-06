@@ -361,8 +361,13 @@ export async function openSession(opts = {}) {
     for (let offset = 0; offset < total; ) {
       const length = Math.min(SNAPSHOT_PART, total - offset);
       // The download the call starts (a listener of our own, let go whether or not one comes).
+      // Given up on after DOWNLOAD_WAIT_MS: a download that never begins must not hold the run.
       let take;
-      const came = new Promise((ok) => (take = ok));
+      let timer;
+      const came = new Promise((ok, no) => {
+        take = ok;
+        timer = setTimeout(() => no(new Error(`no download of the part at byte ${offset} began in ${DOWNLOAD_WAIT_MS / 1000} s`)), DOWNLOAD_WAIT_MS);
+      });
       page.on('download', take);
       let download;
       let part;
@@ -370,6 +375,7 @@ export async function openSession(opts = {}) {
         part = await call('snapshotDownload', offset, length, `snapshot-${offset}.bin`);
         download = await came;
       } finally {
+        clearTimeout(timer);
         page.off('download', take);
       }
       const file = await download.path();
@@ -540,6 +546,8 @@ async function athdfHere(call) {
 const SNAPSHOT_CHUNK = 64 * 1024 * 1024;
 /** The most of a snapshot one download (snapshotDownload) carries: the browser holds a copy of it meanwhile. */
 const SNAPSHOT_PART = 256 * 1024 * 1024;
+/** How long a snapshot part's download may take to begin. */
+const DOWNLOAD_WAIT_MS = 60_000;
 
 /** Put a snapshot's array in its place: "levels", "locations", "faces", "eint" or "data.<variable>". */
 function placeArray(snap, key, a) {
@@ -572,8 +580,11 @@ async function snapshotHere(call, pick) {
       try {
         await call.downloadSnapshot(arrays);
         sent = true;
-      } catch {
-        // (The chunks below fill the arrays from the start.)
+      } catch (e) {
+        // Said once, and not tried again this run: on a GPU node of a cluster a failed download
+        // left the browser's blob storage broken. (The chunks below fill the arrays from the start.)
+        console.error(`  checkpoint: the browser's downloads failed (${e?.message ?? e}); base64 from now on`);
+        call.downloadSnapshot = null;
       }
     }
     if (!sent) {
