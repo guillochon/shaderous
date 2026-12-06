@@ -253,6 +253,42 @@ fn main() {
 // law is left out once W is under 1e-3: w divides by A^2 + B^2, which then vanishes. When W is
 // 0 and the step would take Omega past 0 the frame stops for good (track.w 5): Omega 0, no
 // Euler force, an inertial frame from then on.
+// While the start-up damping holds the stars (Params.calm, hydro/damping.wgsl), the axis law
+// cannot find the orbit: the damping takes away the motion it measures, so the frame stays at
+// Omega_0 while the stars' pull on each other changes as they settle on the grid and the donor
+// starts to overflow. Held at the wrong Omega, the stars creep in or out, and when the damping
+// ends they are let go off their orbit, onto an eccentric one. So while the damping holds them,
+// the frame is also steered toward the Omega at which self-gravity holds each star in orbit, as
+// the settling's OrbitFinder (problems/settle.ts) finds it before the run: with M, R and F each
+// side's mass, center of mass (from the gas's, c) and self-gravity's force on it,
+//   Omega^2 = -sum F . R / sum M |R|^2,
+// the forces within a side cancelling. For as long as the damping lasts the frame follows it
+// closely (BALANCE_TIME): steered at a rate that faded with the damping, it fell behind as the
+// pull grew, the stars crept inward for it (pulling harder still), and were let go 0.5% slow
+// for their orbit. The stars, damped toward rest in the frame, turn with it. -1: none to take.
+const BALANCE_TIME = 0.4;  // in the run's time units: a tenth of a white dwarf binary's orbit and less
+fn balance_omega2(c: vec2<f32>) -> f32 {
+  if (P.sym.x != 0u || P.sym.y != 0u || P.sym.z != 0u) { return -1.0; }
+  var num = 0.0;
+  var den = 0.0;
+  for (var o = 13; o <= 18; o += 5) {
+    let m = FR[o];
+    if (!(m > 0.0)) { return -1.0; }
+    let r = vec2<f32>(FR[o + 1], FR[o + 2]) / m - c;
+    num -= dot(vec2<f32>(FR[o + 3], FR[o + 4]), r);
+    den += m * dot(r, r);
+  }
+  if (!(den > 0.0) || !(num > 0.0)) { return -1.0; }
+  return num / den;
+}
+
+// How strongly the start-up damping holds the gas at time t, from 1 at the start to 0
+// (hydro/damping.wgsl start_damping_rate over its rate).
+fn calm_weight(t: f32) -> f32 {
+  if (!(P.calm.x > 0.0) || !(t < P.calm.y)) { return 0.0; }
+  return 0.5 * (1.0 + cos(3.14159265 * max(t, 0.0) / P.calm.y));
+}
+
 const RELEASE_E_HI = 0.7;  // two touching uniform spheres: 0.71; any star more concentrated: more
 const RELEASE_E_LO = 0.3;
 fn follow_binary() {
@@ -354,6 +390,16 @@ fn follow_binary() {
     let w = 0.5 * (a * db - bq * da) / q2;
     let phi = 0.5 * atan2(s.x * bq - s.y * a, s.x * a + s.y * bq);
     wdot = weight * (2.0 * k * w + k * k * phi);
+  }
+  let held = calm_weight(clock.t);
+  if (held > 0.0 && n == 0u) {
+    let w2 = balance_omega2(c);
+    if (w2 > 0.0) {
+      let wb = sign(t.x) * sqrt(w2);
+      wdot += (wb - t.x) / BALANCE_TIME;
+      // (reported with the diagnostics: src/sim.ts frameOf)
+      BH.frame.w = wb;
+    }
   }
   // Slowing at Omega_0 per starting orbit: at rest within an orbit of the handover's end.
   let ramp = t.z * t.z / 6.28318531;

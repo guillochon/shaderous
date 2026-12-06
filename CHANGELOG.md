@@ -20,6 +20,11 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Changed
 
+- **A binary is let go on a circular orbit after start-up damping.** While `physics.startDamping`
+  holds the stars, a frame that follows the binary is now steered toward the rate at which
+  self-gravity holds each star in orbit (`frame.balance` in the diagnostics). Before, the frame
+  stayed at its starting rate, the stars crept inward, and they were let go onto an eccentric
+  orbit: the 0.6 + 0.9 Msun white dwarfs' frame rate swung by 1.6% each orbit, now by 0.2%.
 - **Hydrogen and helium equation of state at stellar densities.** Pressure ionization is now
   calibrated (an excluded volume per bound electron), and the free energy has degenerate electrons and a
   faded Debye-Hückel Coulomb term. Along Model S (OPAL) the Sun's pressure is within 0.9% rms and Γ1

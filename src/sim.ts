@@ -1492,7 +1492,7 @@ export function frameTrack(c: SimConfig, _masses?: readonly Required<PointMass>[
 }
 
 /** Channels of a followed frame's sums over the gas (gravity/frame_cell.wgsl). */
-export const FRAME_SUMS = 13;
+export const FRAME_SUMS = 23;
 
 /** The point-mass kick's frame sums where the frame follows no binary: zeros it never reads. */
 export function frameZeros(d: GPUDevice): GPUBuffer {
@@ -1899,6 +1899,7 @@ function frameOf(bh: Float32Array): Pick<Diagnostics, 'frame'> {
   if (!(bh[7] >= 1)) return {};
   const frame: NonNullable<Diagnostics['frame']> = { omega: bh[4], omegaDot: bh[5], omega0: bh[6] };
   if (bh[7] >= 3) frame.release = { binaryLike: bh[11] >= 0 ? bh[11] : null, atRest: bh[7] >= 5 };
+  if (bh[3] !== 0) frame.balance = bh[3];
   return { frame };
 }
 
@@ -2061,7 +2062,8 @@ export interface Diagnostics {
    * (smoothed, 1 for two points, 0 for a body symmetric about z; null until taken) and whether
    * the frame has come to rest
    */
-  frame?: { omega: number; omegaDot: number; omega0: number; release?: { binaryLike: number | null; atRest: boolean } };
+  /** balance: while the start-up damping holds the stars, the Omega their pull asks for (gravity/bh_kick.wgsl balance_omega2) */
+  frame?: { omega: number; omegaDot: number; omega0: number; balance?: number; release?: { binaryLike: number | null; atRest: boolean } };
   /**
    * The mirrored axes (SimConfig.symmetry): the totals above are then those of the whole
    * configuration, of which the grid holds one 2^k-th (unfoldDiagnostics).
@@ -2619,7 +2621,7 @@ export class Sim implements Simulation {
       hydro,
     ]);
     if (followsBinary(cfg)) {
-      sim.redFrame = await Reducer.create(d, [nx, ny, nz], new Array(FRAME_SUMS).fill(SUM), 'gravity/frame_moment.wgsl', {}, [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]) })), 'binary frame');
+      sim.redFrame = await Reducer.create(d, [nx, ny, nz], new Array(FRAME_SUMS).fill(SUM), 'gravity/frame_moment.wgsl', {}, [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: v(sim.gfield) })), 'binary frame');
     } else sim.frameZeros = frameZeros(d);
     const phi = sim.mg.phi;
     await sim.particles?.build();
