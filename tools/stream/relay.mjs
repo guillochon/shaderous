@@ -25,7 +25,8 @@
 //                        sent none: src/stream/codec.ts ShowRanges)
 //                        (wants: a hash of the rest, which each frame's reply carries too, so the
 //                        job asks again as soon as it changes)
-//   GET  header          (viewer) the header
+//   GET  header          (viewer) the header, and the blocks at each level of the last frame
+//                        (caps), so a viewer asks its first frame at the level it can hold
 //   GET  events          (viewer) server-sent events: "header", "frame" (seq, time, mesh, ...), "end"
 //                        and "busy" ({ what, ms }: what holds the run up, for ms so far; what null: over)
 //   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions?, pred?, ranges? }; renewed while it watches
@@ -416,7 +417,7 @@ const server = createServer(async (req, res) => {
       return reply(200, busyEvent(r));
     }
     if (what === 'interest') return reply(200, interest(r));
-    if (what === 'header') return r.header ? reply(200, { ...r.header, headerSeq: r.headerSeq }) : reply(404, { error: 'the run has not started' });
+    if (what === 'header') return r.header ? reply(200, { ...r.header, headerSeq: r.headerSeq, ...(r.json?.caps ? { caps: r.json.caps } : {}) }) : reply(404, { error: 'the run has not started' });
     if (what === 'events') {
       res.writeHead(200, { ...CORS, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(': shaderous relay\n\n');

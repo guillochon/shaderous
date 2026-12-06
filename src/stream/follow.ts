@@ -158,7 +158,8 @@ export class Follower {
   private base: string;
   private key: string;
   private id = Math.random().toString(36).slice(2, 10);
-  private header: (StreamHeader & { headerSeq: number }) | null = null;
+  // (caps: the blocks at each level of the relay's last frame, when it had one.)
+  private header: (StreamHeader & { headerSeq: number; caps?: FrameJson['caps'] }) | null = null;
   private events: EventSource | null = null;
   /**
    * The relay's WebSocket (relay.mjs GET socket), when it opened: the page asks for the next
@@ -259,6 +260,9 @@ export class Follower {
         await new Promise((ok) => setTimeout(ok, 3000));
       }
     }
+    // The level this device holds, from the relay's last frame, before the first frame is asked
+    // (else it comes at the base level, and the right one a frame later: 10 s, say).
+    if (this.header?.caps) this.chooseLevel(this.header.caps);
     // The field menu: a field whose variables are held is baked at once, another asked for.
     this.timers.push(setInterval(() => void this.watchField(), 100));
     await this.connect();
@@ -714,16 +718,20 @@ export class Follower {
   /** The finest level this device holds everywhere, from the frame's counts of blocks at each level (half the atlas when regions take the rest). */
   private choose(json: FrameJson) {
     this.lastJson = json;
+    if (this.chooseLevel(json.caps)) void this.ask();
+  }
+
+  /** Set the level from counts of blocks at each level (choose); true when it changed. */
+  private chooseLevel(caps: FrameJson['caps']) {
     const most = this.capacity() / (this.opts.regions === false ? 1 : 2);
     let level = 0;
-    json.caps.forEach((c, l) => {
+    caps.forEach((c, l) => {
       if (c.nodes <= most) level = l;
     });
     if (this.opts.level !== undefined) level = Math.min(level, this.opts.level);
-    if (level !== this.level) {
-      this.level = level;
-      void this.ask();
-    }
+    if (level === this.level) return false;
+    this.level = level;
+    return true;
   }
 
   private async show(json: FrameJson, changed: FrameBlocks, field: number, species: string | null) {

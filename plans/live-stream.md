@@ -97,7 +97,12 @@ relay restarted under it on its own.
   cells are about a pixel; the volume view asks for the whole box at that level. Rounded out to
   1/64 of the box, sent once the view has held still for two ticks (half a second). The base
   level is now the finest whose tree fits half the device's atlas; the region's level is the
-  finest whose blocks, by the region's share of the box, fit the other half.
+  finest whose blocks, by the region's share of the box, fit the other half. The counts it
+  picks by come with the relay's header reply (`caps`, from its last frame), so a viewer that
+  joins a run going on asks for that level from the start. Before, it asked for level 0 until
+  a frame came, and the first frame shown was the root blocks alone for a whole frame interval
+  (10 s at one frame in 10 s). The first viewer of a run has no counts yet, and still starts at
+  level 0.
 - Relay: takes up to 4 regions a viewer, checked; the job is asked for the union (the same box
   once, at its finest level; at most 16, finest first). Each viewer is served its own mesh: the
   job's leaves graded again to the frame's level and that viewer's regions alone (`regionCaps`
