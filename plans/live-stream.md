@@ -213,11 +213,20 @@ Codecs on six real frames (KH 512^2, four variables, 2.16 MB packed), Node 22, p
 | zstd 3 | 618 kB | 6.0 ms | 2.7 ms |
 | brotli 1 | 675 kB | 4.6 ms | 6.2 ms |
 
-A delta filter on the quantized values before coding saved only about 10%.
+Those sizes flatter zstd: in this KH setup the right half of the box is an exact copy of the left (two whole waves across x), and only zstd's large window (deflate's is 32 kB) finds the copy. On the left half alone (1073 kB packed; times scaled to a whole frame):
 
-The runner now sends zstd at level 1 when the relay names it in its reply to the header (`encodings`; Node 22.15 or later at both ends), and deflate otherwise, so old relays and old runners still work. Locally at 512^2 and 30 fps (density only): the job sent 27.5 frames a second, and each page showed 24.7; the relay received 192 kB a frame.
+| Coding | Size | Compress |
+|---|---|---|
+| gzip 1 | 694 kB | 25 ms |
+| gzip, Huffman only | 919 kB | 13 ms |
+| zstd 1 | 665 kB | 7 ms |
+| 2D prediction (MED), then gzip 1 | 503 kB | 22 ms |
+| 2D prediction, then gzip RLE | 567 kB | 11 ms |
+| 2D prediction, then zstd 1 | 518 kB | 6 ms |
 
-Chrome 158's `DecompressionStream` takes gzip and deflate only (no zstd, no brotli), so the relay still gzips what it serves.
+So on data without copies zstd is about as small as gzip, only faster. The low byte plane is noise to a byte-wise coder (8.00 bits a byte) until each cell is predicted from its neighbours: with the median predictor of LOCO-I (left, up, up-left) inside each block, 28% smaller.
+
+Chrome 158's `DecompressionStream` takes gzip and deflate only (no zstd, no brotli), so the relay still gzips what it serves. zstd there would need a decoder in the page (fzstd in plain JavaScript, zstddec in WebAssembly) for speed alone, not size.
 
 Next: a job on a pod streaming to it.
 
