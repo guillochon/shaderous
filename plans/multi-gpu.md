@@ -181,6 +181,47 @@ Two options, to decide after stage 2:
    Halos cross a process boundary over a local socket, never through Playwright/CDP (base64,
    far too slow). One extra copy each way.
 
+### 5.9 What the live stream already has (plans/live-stream.md)
+
+The live stream (built since this draft, 2026-12) moves blocks out of a running page's GPU to
+other processes. Some of its parts overlap with what stages 2, 6 and 7 need. Whether to build on
+them, or keep the two apart, is undecided: the stream was built for a different load, and
+sharing code would tie the two together.
+
+Parts that may apply:
+
+- **A binary channel from page to runner.** Each packed frame goes from the page to the Node
+  runner over a WebSocket served by the runner (`tools/headless/session.mjs`), not through
+  Playwright/CDP, with a few frames in flight. This is close to what option 2 of 5.8 (one
+  Chromium per GPU, Node between them) needs for halos crossing a process boundary.
+- **Blocks gathered on the GPU from inside a batch of steps.** The tap (`src/stream/tap.ts`,
+  `gpu_pack.ts`) copies chosen blocks into one buffer between steps, without stopping the run,
+  and hands it to the runner. Mirror refreshes (5.2) are a gather of chosen blocks too, though
+  every step rather than every few hundred ms.
+- **Blocks named by level and location, and a mesh rebuilt from a list of leaves.** Each viewer
+  asks for regions and gets the blocks over them; `AmrSim.setViewMesh` sets a tree from the
+  leaves' levels and locations. A piece's mirrors (which remote blocks it holds) and the mesh
+  after a repartition (5.6) are similar bookkeeping.
+- **Running on one GPU while drawing on another**, which the stream does today: a modest form of
+  sharing the work, without splitting the simulation.
+
+Where the stream differs from what this plan needs:
+
+- **Exactness.** Frames are lossy (quantized, predicted, compressed). Halos must be bit for bit
+  (section 6), so the encoding would not be used, only the gathering and the transport.
+- **Cadence and latency.** Frames go a few times a second, and a slow link only lowers the frame
+  rate. Halos go every step (with time bins, every substep), and every piece waits for them.
+- **Direction.** The stream fans out from one job to many viewers through a relay over HTTP. The
+  pieces exchange with their neighbours in both directions, and a relay hop would be too slow.
+- **Global reductions, time-bin agreement, gravity and migration** (5.4 to 5.6) have no
+  counterpart in the stream.
+
+Measured while building the stream, possibly useful for estimates here: on the RTX 3080, zstd at
+level 1 compresses a 2 MB frame in about 4 ms; Chrome's `fetch` uploads a 2 MB body at about a
+quarter of the speed of a WebSocket; and a runner's Node process sharing its machine with
+another page compiling pipelines stalled for up to 2 s (CPU starvation, not work), a risk for
+several Chromium processes on one node.
+
 ## 6. Testing on one GPU
 
 Stages 1 to 5 need only the RTX 3080 (section 3), with the same check at every rung: a split
