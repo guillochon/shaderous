@@ -277,6 +277,11 @@ async function runOne(session, q, dir) {
   const output = async (last = false) => {
     const d = await call('diagnostics');
     const name = `${String(k).padStart(4, '0')}-t${tag(d.t)}`;
+    // Not at a resumed run's first output: that state is the file it was loaded from.
+    const checkpoint = athdfEvery !== undefined && (last || (athdfEvery > 0 && k % athdfEvery === 0 && !(o.from && k === 0)));
+    // The steps stop while outputs are written (a checkpoint of a large run: minutes), and the
+    // live stream's frames with them: its viewers are told why.
+    await streamer?.busy(`writing ${checkpoint ? 'a checkpoint' : 'outputs'} at t = ${tag(d.t)}`, d.t);
     const files = [];
     const { mesh } = await call('state');
     appendFileSync(path.join(dir, 'diag.jsonl'), JSON.stringify({ output: k, wall: (Date.now() - t0) / 1000, ...(mesh ? { mesh } : {}), ...d }) + '\n');
@@ -332,14 +337,14 @@ async function runOne(session, q, dir) {
       log(`    debris: escaped ${s.totals.escaped.toPrecision(4)}  in box ${s.totals.inBox.toPrecision(4)}  core ${s.totals.core.toPrecision(5)}  bound ${s.totals.bound.toPrecision(4)}` +
         (p ? `  dM/dt peak ${p.peakMsunPerYear.toPrecision(3)} Msun/yr at ${p.peakDaysAfterPericenter.toPrecision(3)} d after pericenter` : ''));
     }
-    // Not at a resumed run's first output: that state is the file it was loaded from.
-    if (athdfEvery !== undefined && (last || (athdfEvery > 0 && k % athdfEvery === 0 && !(o.from && k === 0)))) {
+    if (checkpoint) {
       await saveAthdf(call, path.join(dir, `${name}.athdf`));
       files.push(`${name}.athdf`);
     }
     manifest.outputs.push({ output: k, t: d.t, steps: d.steps, files, ...(slices.length ? { slices } : {}), ...(profiles.length ? { profiles } : {}) });
     writeManifest();
     log(`  t = ${tag(d.t)}  steps ${d.steps}  mass ${d.mass.toPrecision(7)}  eTot ${d.eTot.toPrecision(7)}  (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    await streamer?.busy(null);
     k++;
   };
 

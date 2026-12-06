@@ -139,7 +139,15 @@ new field lacks what the field reads: the viewer holds it, not shown (`status.wa
 one that has it. When a run ends the runner sends a last frame of where it stopped at once, then
 `POST end` with the time, step and why (`Streamer.finish`); the relay announces `end` (and to a
 viewer that comes later) and clears it with the next header (a chained job); the viewer has it
-in `status.ended`. Run locally (2D Kelvin-Helmholtz, 512^2, to t = 40, a page following and
+in `status.ended`. While the runner writes outputs the steps stop, and the frames with them (a
+checkpoint of the double white dwarf, 21,900 blocks and 1.8 GB, took about 12 minutes, the page
+saying only "last frame 9 min ago"): before each output it sends `POST status` `{ busy: "writing
+a checkpoint at t = 68", t }` (`Streamer.busy`, after the frames queued, a 3 s limit, never
+failing the run), and `{ busy: null }` after. The relay announces `busy` (with how long so far,
+and to a viewer that comes later) and clears it on null, a header, the end, or a frame of a
+later time than `t` (one sent before, arriving late, does not). The page's status bar then says
+`following NAME: writing a checkpoint at t = 68, 4 min so far, last frame 4 min ago`, once it has
+lasted a second (outputs without a checkpoint take less). Run locally (2D Kelvin-Helmholtz, 512^2, to t = 40, a page following and
 switching density, pressure, velocity x): the job asked for rho, then rho and press, then rho
 and vel1, never the five; frames of 1024 blocks 547 kB with one variable, 1083 kB with two (five
 would be some 2.7 MB); one frame held at a switch; the last frame at t = 40 exactly, step 115895,
@@ -260,7 +268,7 @@ Measured at KH 512^2, 12 bits, the GPU and CPU encoders agreeing: frames shrank 
 ### The page while following
 
 - Run turns into Pause while a run is followed, and into Follow once paused. Paused, the page asks the relay for nothing: its socket (or events) closed, its wants no longer renewed, so the relay forgets the viewer at once. Its field can still change, baked from what is held. Follow loads the header again (the run may have started afresh) and goes on from what is held. Step and Reset stay off.
-- The status bar says `following NAME: last frame 0.2 s ago, 5.2 frames/s, 1.6 Mbit/s` (over the last 3 s, bytes as they came on the wire, gzipped), `paused, last frame N s ago`, `connecting to NAME`, the run's end, and the relay's error, if any. Never "paused" for the page's own run.
+- The status bar says `following NAME: last frame 0.2 s ago, 5.2 frames/s, 1.6 Mbit/s` (over the last 3 s, bytes as they came on the wire, gzipped), `paused, last frame N s ago`, `connecting to NAME`, what holds the run up (`writing a checkpoint at t = 68, 4 min so far`), the run's end, and the relay's error, if any. Never "paused" for the page's own run.
 - A link with `?follow=` no longer builds its preset's run first (it waits, as with Autoload off, until the first frame builds the view). Before, a page compiled the preset's 51 compute and 13 render pipelines, then the view's.
 - The preset menu says `Following NAME` (an entry under Your setups), not the first preset; picking it again goes on following, any other stops.
 - A chip under the status line says `Waiting for the first frame from NAME…`, or `Waiting for pressure from NAME…` after the field changes and until a frame with its variables has been baked (`Follower.waiting()`); paused, that the field comes when following goes on. The range moved at once before: only the picture waited.

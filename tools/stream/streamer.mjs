@@ -150,6 +150,26 @@ export class Streamer {
   }
 
   /**
+   * Tell the viewers what holds the run up at its time `t` ("writing a checkpoint at t = 68", say),
+   * or that it is over (null), before and after work that stops the steps and with them the
+   * frames. The frames queued go first (a few seconds at most), so the relay hears it after
+   * them. Quick, and never throws: a relay out of reach is no reason to hold the run up longer.
+   */
+  async busy(what, t) {
+    if (!this.headerSent) return;
+    await Promise.race([this.drain(), new Promise((ok) => setTimeout(ok, 5000))]);
+    try {
+      const res = await fetch(`${this.url}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ busy: what, ...(Number.isFinite(t) ? { t } : {}) }),
+        headers: { ...this.headers, 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(3000),
+      });
+      await res.arrayBuffer();
+    } catch {}
+  }
+
+  /**
    * The run ended (or stopped): a last frame of where it stands, at once, if anyone is
    * watching, then the relay told it ended, and why. The next run starts with a header again.
    * Never throws.

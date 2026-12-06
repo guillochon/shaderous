@@ -7686,20 +7686,25 @@ function statusLine(s: Simulation, live: boolean): string {
 
 /**
  * The status bar's word on a run followed live: connecting, following (how long since a frame
- * came, frames and bits a second over the last few seconds), paused, or ended; and the relay's
- * error, if any.
+ * came, frames and bits a second over the last few seconds), paused, or ended; what holds the
+ * run up, if its job says (outputs being written: frames stop meanwhile); and the relay's error,
+ * if any.
  */
 function followNote(f: Follower): string {
   const st = f.status;
   const link = f.link();
   const ms = link.sinceMs ?? 0;
-  const ago = ms < 1000 ? `${(ms / 1000).toFixed(1)} s` : ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`;
+  const span = (ms: number) => (ms < 1000 ? `${(ms / 1000).toFixed(1)} s` : ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
+  const ago = span(ms);
   const bits = link.bytesPerSec * 8;
   const rate = bits >= 1e6 ? `${(bits / 1e6).toFixed(1)} Mbit/s` : `${Math.round(bits / 1e3)} kbit/s`;
   const err = st.error ? ` (relay: ${st.error.length > 80 ? st.error.slice(0, 77) + '...' : st.error})` : '';
   if (!followShown) return `connecting to ${f.run}${err}`;
   if (f.paused) return `following ${f.run}: paused, last frame ${ago} ago${err}`;
   const end = st.ended ? `, run ended (${st.ended.stopped || 'stopped'})` : '';
+  // (Not for a second: outputs without a checkpoint are written in less, and would only flicker.)
+  const held = st.busy && !st.ended ? performance.now() - st.busy.since : 0;
+  if (held >= 1000) return `following ${f.run}: ${st.busy!.what}, ${span(held)} so far, last frame ${ago} ago${err}`;
   return `following ${f.run}: last frame ${ago} ago, ${link.framesPerSec.toFixed(1)} frames/s, ${rate}${end}${err}`;
 }
 

@@ -210,6 +210,8 @@ export class Follower {
     waiting: [] as string[],
     /** the run's end, once its job says so (relay.mjs `end`): where it stopped, and why */
     ended: null as { time: number; steps: number; stopped: string } | null,
+    /** what holds the run up, as its job says (relay.mjs `busy`: outputs being written, say), and since when (performance.now()) */
+    busy: null as { what: string; since: number } | null,
   };
   private firstShown: Promise<void>;
   private resolveFirst!: () => void;
@@ -265,6 +267,8 @@ export class Follower {
 
   /** Open the link to the relay (its socket, else events and fetches), say what this viewer wants, and ask for a frame. */
   private async connect() {
+    // (The relay says on connecting what holds the run up, if anything.)
+    this.status.busy = null;
     if (!(await this.openSocket())) this.openEvents();
     if (this.stopped || this.pausedNow) return this.disconnect();
     this.renew = setInterval(() => void this.ask(true), RENEW_MS);
@@ -387,6 +391,7 @@ export class Follower {
         this.asked = null;
         if (this.stopped || this.pausedNow) return;
         console.warn(`follow ${this.run}: the relay's socket closed; following with events`);
+        this.status.busy = null;
         this.openEvents();
         void this.ask(true);
       };
@@ -396,6 +401,7 @@ export class Follower {
   private onSocketText(text: string) {
     const msg = JSON.parse(text);
     if (msg.t === 'end') this.status.ended = { time: msg.time, steps: msg.steps, stopped: msg.stopped };
+    else if (msg.t === 'busy') this.onBusy(msg);
     else if (msg.t === 'header') {
       this.status.ended = null;
       if (msg.headerSeq !== this.header?.headerSeq) this.headerStale = true;
@@ -490,11 +496,17 @@ export class Follower {
       const { time, steps, stopped } = JSON.parse((e as MessageEvent).data);
       this.status.ended = { time, steps, stopped };
     });
+    this.events.addEventListener('busy', (e) => this.onBusy(JSON.parse((e as MessageEvent).data)));
     this.events.addEventListener('header', (e) => {
       this.status.ended = null;
       const { headerSeq } = JSON.parse((e as MessageEvent).data);
       if (headerSeq !== this.header?.headerSeq) void this.loadHeader().catch((err) => this.fail(err));
     });
+  }
+
+  /** What holds the run up (relay.mjs `busy`: { what, ms so far }; what null: nothing). */
+  private onBusy(msg: { what: string | null; ms: number }) {
+    this.status.busy = msg.what ? { what: String(msg.what), since: performance.now() - (Number(msg.ms) || 0) } : null;
   }
 
   /** Ask for a frame this often (ms) from now on. */

@@ -16,6 +16,9 @@
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
 //   POST frame           (job) a frame (stream/wire.js), deflated
 //   POST end             (job) the run ended, its last frame sent: JSON { time, steps, stopped }
+//   POST status          (job) what holds the run up, JSON { busy: "writing a checkpoint at t = 68", t },
+//                        or { busy: null } once over (a header ends it too, and a frame of a
+//                        time past t: one sent before, arriving late, does not)
 //   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred, ranges, wants }
 //                        (ranges: per variable, the colour ranges viewers show it in, [lo, hi, log]
 //                        each, or null where one shows a field computed from it, or a viewer
@@ -23,7 +26,8 @@
 //                        (wants: a hash of the rest, which each frame's reply carries too, so the
 //                        job asks again as soon as it changes)
 //   GET  header          (viewer) the header
-//   GET  events          (viewer) server-sent events: "header", "frame" (seq, time, mesh, ...) and "end"
+//   GET  events          (viewer) server-sent events: "header", "frame" (seq, time, mesh, ...), "end"
+//                        and "busy" ({ what, ms }: what holds the run up, for ms so far; what null: over)
 //   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions?, pred?, ranges? }; renewed while it watches
 //                        (ranges: per variable, [lo, hi, log] or null)
 //   GET  frame?vars=..&since=N&viewer=<id>  (viewer) the newest frame of its own mesh (its own
@@ -31,7 +35,7 @@
 //   GET  socket          (viewer) a WebSocket, in place of events, viewers/<id> and frame: the
 //                        viewer sends JSON { t: 'want', viewer, ...as viewers/<id> } and
 //                        { t: 'next', vars, since, after }; the relay sends JSON { t: 'header' |
-//                        'end', ... } and, for each 'next', the first frame newer than `after`
+//                        'end' | 'busy', ... } and, for each 'next', the first frame newer than `after`
 //                        as a binary message (gzipped, as frame), the moment there is one
 //
 // A reply is built once for each frame and what makes it (the variables, the viewer's mesh,
@@ -75,7 +79,8 @@ function runOf(name) {
   let r = runs.get(name);
   if (!r) {
     r = {
-      header: null, headerSeq: 0, ended: null, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0,
+      // busy: what holds the run up, as its job said (POST status), and since when (Date.now())
+      header: null, headerSeq: 0, ended: null, busy: null, json: null, store: new Map(), meshSince: 0, varSince: new Map(), mesh: '', viewers: new Map(), listeners: new Set(), lastFrameAt: 0, bytesIn: 0,
       // this frame's replies (by what makes them) and viewers' meshes (by their regions); WebSockets
       replies: new Map(), meshes: new Map(), sockets: new Set(),
       // replies built and served again, frames taken but not logged
@@ -84,6 +89,18 @@ function runOf(name) {
     runs.set(name, r);
   }
   return r;
+}
+
+/** The busy event: what holds the run up and for how long so far (ms), or what null. */
+const busyEvent = (r) => (r.busy ? { what: r.busy.what, ms: Date.now() - r.busy.since } : { what: null, ms: 0 });
+
+/** What holds the run up at its time t, as its job says (null: nothing); viewers told when it changes. */
+function setBusy(r, name, what, t = -Infinity) {
+  if ((r.busy?.what ?? null) === what) return;
+  if (what) log(`${name}: busy: ${what}`);
+  else if (r.busy) log(`${name}: busy no more (${((Date.now() - r.busy.since) / 1000).toFixed(0)} s)`);
+  r.busy = what ? { what, t, since: Date.now() } : null;
+  send(r, 'busy', busyEvent(r));
 }
 
 const meshKey = (j) => `${j.levels.join(',')};${j.locations.join(',')}`;
@@ -339,10 +356,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { ...CORS, ...(typeof body === 'object' && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers }).end(json);
   };
   if (req.method === 'OPTIONS') return reply(204, '');
-  const m = /^\/runs\/([\w.-]{1,64})\/(header|frame|interest|end|events|viewers\/([\w-]{1,64}))$/.exec(url.pathname);
+  const m = /^\/runs\/([\w.-]{1,64})\/(header|frame|interest|end|status|events|viewers\/([\w-]{1,64}))$/.exec(url.pathname);
   if (!m) return reply(404, { error: 'no such route' });
   const [, name, what, viewerId] = m;
-  const job = (req.method === 'PUT' && what === 'header') || (req.method === 'POST' && (what === 'frame' || what === 'end')) || what === 'interest';
+  const job = (req.method === 'PUT' && what === 'header') || (req.method === 'POST' && (what === 'frame' || what === 'end' || what === 'status')) || what === 'interest';
   const token = bearer(req, url);
   if (job ? token !== JOB_TOKEN : VIEW_TOKEN && token !== VIEW_TOKEN) return reply(401, { error: 'wrong or missing token' });
   const r = runOf(name);
@@ -351,6 +368,7 @@ const server = createServer(async (req, res) => {
       r.header = JSON.parse((await readBody(req)).toString('utf8'));
       r.headerSeq++;
       r.ended = null;
+      setBusy(r, name, null);
       r.json = null;
       r.store.clear();
       r.mesh = '';
@@ -378,6 +396,8 @@ const server = createServer(async (req, res) => {
       } else r.unlogged++;
       send(r, 'frame', frameEvent(r));
       serveSockets(r);
+      // (A frame from after: the run is going again, whether or not its job said so.)
+      if (r.busy && r.json.time > r.busy.t) setBusy(r, name, null);
       return reply(200, { seq: r.json.seq, wants: interest(r).wants });
     }
     // The run ended, its last frame sent: viewers are told where and why it stopped.
@@ -385,8 +405,15 @@ const server = createServer(async (req, res) => {
       const e = JSON.parse((await readBody(req)).toString('utf8'));
       r.ended = { time: Number(e.time) || 0, steps: Number(e.steps) || 0, stopped: String(e.stopped ?? '').slice(0, 64) };
       log(`${name}: ended at t = ${r.ended.time.toPrecision(5)}, step ${r.ended.steps} (${r.ended.stopped})`);
+      setBusy(r, name, null);
       send(r, 'end', r.ended);
       return reply(200, r.ended);
+    }
+    // What holds the run up (outputs being written, say), or null once over: viewers say so.
+    if (job && what === 'status') {
+      const s = JSON.parse((await readBody(req)).toString('utf8'));
+      setBusy(r, name, typeof s.busy === 'string' && s.busy ? s.busy.slice(0, 120) : null, Number.isFinite(s.t) ? s.t : -Infinity);
+      return reply(200, busyEvent(r));
     }
     if (what === 'interest') return reply(200, interest(r));
     if (what === 'header') return r.header ? reply(200, { ...r.header, headerSeq: r.headerSeq }) : reply(404, { error: 'the run has not started' });
@@ -397,6 +424,7 @@ const server = createServer(async (req, res) => {
       if (r.header) res.write(`event: header\ndata: ${JSON.stringify({ headerSeq: r.headerSeq })}\n\n`);
       if (r.json) res.write(`event: frame\ndata: ${JSON.stringify(frameEvent(r))}\n\n`);
       if (r.ended) res.write(`event: end\ndata: ${JSON.stringify(r.ended)}\n\n`);
+      if (r.busy) res.write(`event: busy\ndata: ${JSON.stringify(busyEvent(r))}\n\n`);
       const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
       req.on('close', () => {
         clearInterval(ping);
@@ -437,6 +465,7 @@ server.on('upgrade', (req, socket) => {
   r.sockets.add(s);
   if (r.header) conn.text(JSON.stringify({ t: 'header', headerSeq: r.headerSeq }));
   if (r.ended) conn.text(JSON.stringify({ t: 'end', ...r.ended }));
+  if (r.busy) conn.text(JSON.stringify({ t: 'busy', ...busyEvent(r) }));
   conn.onText = (text) => {
     try {
       const msg = JSON.parse(text);
