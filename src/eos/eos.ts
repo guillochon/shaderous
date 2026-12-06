@@ -333,6 +333,8 @@ export function mixtureParams(kind: EosKind, params: EosParams, k: readonly numb
  * it are the same ambient gas.
  */
 const SOLVED_EINT: ReadonlySet<EosKind> = new Set(['gas_radiation', 'ionizing', 'helmholtz', 'hhe', 'aneos']);
+/** The kind's pressure comes of a solve for the temperature, cell by cell (microseconds a cell). */
+export const eosSolves = (kind: EosKind): boolean => SOLVED_EINT.has(kind);
 
 /**
  * eintFromP remembering its last two answers. It is a function of (rho, p) alone, so an answer

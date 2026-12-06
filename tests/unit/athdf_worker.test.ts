@@ -1,8 +1,12 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import h5wasm from 'h5wasm/node';
 
 import { readAthdfFile, writeAthdfFile, type H5 } from '../../src/io/athdf';
-import type { Snapshot } from '../../src/io/snapshot';
+import { fillPressure, pressureOf, type PressureSource, type Snapshot } from '../../src/io/snapshot';
+import { defaultEosParams, makeEos, physicalEosParams } from '../../src/eos/eos';
+import { loadHelmholtz } from '../../src/eos/helmholtz';
+import { COMPOSITIONS } from '../../src/units/composition';
+import { WD_UNITS } from '../../src/problems/white_dwarf';
 // @ts-expect-error JavaScript, without types: Node's files (the project is checked without Node's types)
 import { base64, exists, join, list, readBytes, remove, tempDir } from './node_files.mjs';
 // The headless runner's: checkpoints written by a worker thread while the run carries on.
@@ -118,5 +122,58 @@ describe('checkpoints written by a worker thread', () => {
     const r = await readAthdfFile(second.file, h5);
     expect(r.steps).toBe(80);
     expect(Array.from(r.data.he4!)).toEqual(Array.from(sample(2).data.he4!));
+  });
+
+  describe('with the pressure left to the writer (capture deferPressure)', () => {
+    beforeAll(async () => {
+      await loadHelmholtz();
+    });
+    /** A carbon-oxygen white dwarf's gas with helium in places: the Helmholtz equation of state and species. */
+    const source: PressureSource = {
+      eos: 'helmholtz',
+      eosParams: { ...defaultEosParams(), ...physicalEosParams(WD_UNITS, COMPOSITIONS.carbonOxygen) },
+      problem: { species: ['he4', 'c12', 'o16'], composition: COMPOSITIONS.carbonOxygen },
+    };
+    /** sample() as capture() gives it with deferPressure: no pressure, each cell's internal energy instead. */
+    function deferred(): { snap: Snapshot; u1: Float32Array; u2: Float32Array; X: Float32Array[] } {
+      const snap = sample();
+      const n = snap.data.rho!.length;
+      const eos = makeEos('helmholtz', source.eosParams);
+      const X = ['he4', 'c12', 'o16'].map((k, s) => Float32Array.from({ length: n }, (_, i) => [0.1 + 0.3 * Math.sin(i) ** 2, 0.5, 0.4][s]));
+      snap.data = { ...snap.data, he4: X[0], c12: X[1], o16: X[2] };
+      const eint = new Float32Array(n);
+      const u1 = new Float32Array(4 * n);
+      const u2 = new Float32Array(4 * n);
+      for (let i = 0; i < n; i++) {
+        const rho = snap.data.rho![i];
+        eint[i] = eos.eintFromP(rho, 0.3 * rho ** 1.5 * (1 + 0.5 * Math.cos(i)));
+        u1[4 * i] = rho;
+        u2[4 * i + 1] = eint[i];
+      }
+      delete snap.data.press;
+      return { snap: { ...snap, eint, pressureSource: source }, u1, u2, X };
+    }
+
+    it('works out the same pressures the page would, bit for bit', () => {
+      const { snap, u1, u2, X } = deferred();
+      const at = pressureOf(source, u1, u2, X);
+      fillPressure(snap);
+      expect(snap.eint).toBeUndefined();
+      expect(snap.pressureSource).toBeUndefined();
+      const p = snap.data.press!;
+      expect(p.every((x) => Number.isFinite(x) && x > 0)).toBe(true);
+      expect(Array.from(p)).toEqual(Array.from(p, (_, i) => Math.fround(at(i))));
+    });
+
+    it('writes the file with them from the worker thread', async () => {
+      const want = deferred();
+      fillPressure(want.snap);
+      const file = join(dir, 'deferred.athdf');
+      await writeAthdfInWorker(file, deferred().snap, 1);
+      const r = await readAthdfFile(file, h5);
+      expect(Array.from(r.data.press!)).toEqual(Array.from(want.snap.data.press!));
+      expect(r.data.eint).toBeUndefined();
+      expect(Array.from(r.data.he4!)).toEqual(Array.from(want.snap.data.he4!));
+    });
   });
 });

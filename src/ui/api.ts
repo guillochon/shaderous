@@ -10,7 +10,7 @@ import type { Gpu } from '../gpu/device';
 import { memoryBudget } from '../gpu/memory';
 import type { LinkOverrides } from './link';
 import { decodeLink } from './link';
-import { capture } from '../io/capture';
+import { capture, type CaptureOptions } from '../io/capture';
 import { impactDebris, snapshotCells } from '../debris/impact';
 import { toCode } from '../units/units';
 import { AmrSim, VIEW_ONLY_REFUSAL } from '../amr/amr_sim';
@@ -122,7 +122,7 @@ export interface AppHooks {
   background(): string;
   athdf(): Promise<{ time: number; bytes: Uint8Array; stem: string }>;
   /** the state of the gas as a snapshot, which athdf() writes to a file */
-  snapshot(): Promise<{ snap: Snapshot; stem: string }>;
+  snapshot(opts?: CaptureOptions): Promise<{ snap: Snapshot; stem: string }>;
   /** snapshot() without its cells (io/capture.ts captureHead): the grid, blocks, time and metadata, in milliseconds */
   snapshotHead(): Promise<Snapshot>;
   setColormap(name: string): void;
@@ -352,6 +352,7 @@ function snapshotArrays(s: Snapshot): [string, Int32Array | Float32Array][] {
   const out: [string, Int32Array | Float32Array][] = [['levels', s.levels], ['locations', s.locations]];
   for (const [k, a] of Object.entries(s.data)) if (a) out.push([`data.${k}`, a]);
   if (s.faces) out.push(['faces', s.faces]);
+  if (s.eint) out.push(['eint', s.eint]);
   return out;
 }
 
@@ -862,6 +863,12 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   let recording: { status: RecordingStatus; stop: boolean } | null = null;
   /** The file athdf({ chunked: true }) made, until athdfChunk has read it out. */
   let heldAthdf: Uint8Array | null = null;
+  /** The Blob URL of snapshotDownload's last part, let go at the next part or snapshotDone(). */
+  let heldDownload: string | null = null;
+  const dropDownload = () => {
+    if (heldDownload) URL.revokeObjectURL(heldDownload);
+    heldDownload = null;
+  };
   /** The snapshot snapshotOut() captured, until snapshotDone(). */
   let heldSnapshot: Snapshot | null = null;
   /**
@@ -1457,14 +1464,16 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
      * The state of the gas as a snapshot held in the page, for a caller that writes the file
      * itself (the runner, whose files are not bounded by the page's memory): its fields but the
      * arrays, and each array's key, type and length. Read the arrays out with snapshotChunk, then
-     * call snapshotDone.
+     * call snapshotDone. `deferPressure`: an equation of state solved for the temperature leaves
+     * the pressure to the caller (io/snapshot.ts fillPressure): an array "eint" in its place,
+     * and the header's pressureSource.
      */
-    snapshotOut: () =>
+    snapshotOut: (opts: { deferPressure?: boolean } = {}) =>
       serial(async () => {
         current();
-        const { snap, stem } = await app.snapshot();
+        const { snap, stem } = await app.snapshot({ deferPressure: !!opts.deferPressure });
         heldSnapshot = snap;
-        const { levels: _l, locations: _p, data: _d, faces: _f, pressureAt: _a, ...header } = snap;
+        const { levels: _l, locations: _p, data: _d, faces: _f, pressureAt: _a, eint: _e, ...header } = snap;
         const arrays = snapshotArrays(snap).map(([key, a]) => ({ key, type: a instanceof Int32Array ? 'int32' : 'float32', length: a.length }));
         return { name: `${stem}-t${+snap.time.toPrecision(4)}.athdf`, header, arrays };
       }),
@@ -1477,10 +1486,38 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         const end = Math.min(bytes.length, offset + length);
         return { offset, end, base64: await toBase64(bytes.subarray(offset, end)) };
       }),
+    /**
+     * Bytes `offset` to `offset + length` of the held snapshot's arrays, end to end in
+     * snapshotOut's order, as a download named `name` (a Blob of them, which the browser writes
+     * to a file): for a caller driving the browser, which takes the file. Many times faster than
+     * snapshotChunk's base64 through the browser's debugging protocol. Returns the end.
+     */
+    snapshotDownload: (offset: number, length: number, name: string) =>
+      serial(async () => {
+        if (!heldSnapshot) throw new Error('no snapshot is held: call snapshotOut first');
+        dropDownload();
+        const parts: Uint8Array<ArrayBuffer>[] = [];
+        let at = 0;
+        const end = offset + length;
+        for (const [, a] of snapshotArrays(heldSnapshot)) {
+          const b = bytesOf(a);
+          const lo = Math.max(offset, at);
+          const hi = Math.min(end, at + b.length);
+          if (hi > lo) parts.push(b.subarray(lo - at, hi - at) as Uint8Array<ArrayBuffer>);
+          at += b.length;
+        }
+        heldDownload = URL.createObjectURL(new Blob(parts));
+        const link = document.createElement('a');
+        link.href = heldDownload;
+        link.download = name;
+        link.click();
+        return { offset, end: Math.min(end, at) };
+      }),
     /** Let the snapshot snapshotOut() holds go. */
     snapshotDone: () =>
       serial(async () => {
         heldSnapshot = null;
+        dropDownload();
       }),
     /** Set out a snapshot for loadSnapshot(): its fields but the arrays (as snapshotOut gives them), and the arrays' keys, types and lengths, to be filled by snapshotPut. */
     snapshotIn: (header: Omit<Snapshot, 'levels' | 'locations' | 'data'>, arrays: { key: string; type: 'int32' | 'float32'; length: number }[]) =>

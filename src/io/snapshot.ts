@@ -73,6 +73,13 @@ export interface Snapshot {
    */
   pressureAt?: (cell: number) => number;
   /**
+   * The pressure left to whoever takes the snapshot (capture's deferPressure; fillPressure works
+   * it out): no data.press, and each cell's internal energy density and what the pressure is
+   * worked out from instead.
+   */
+  eint?: Float32Array;
+  pressureSource?: PressureSource;
+  /**
    * Read to be viewed only (io/view.ts): its blocks merged to `level`, and the blocks of its tree
    * (leaves and their ancestors), which the atlas is sized for, and the file's own finest
    * level. `baked`: the view holds one field (SimConfig.viewBaked), and the snapshot has no data,
@@ -168,20 +175,51 @@ export function primitivesFrom(cfg: SimConfig, u1: Float32Array, u2: Float32Arra
  * a snapshot that is only sampled at some points can leave it to be worked out there
  * (Snapshot.pressureAt).
  */
-export function pressureOf(cfg: SimConfig, u1: Float32Array, u2: Float32Array, X: readonly Float32Array[] = []): (i: number) => number {
+export function pressureOf(cfg: PressureSource, u1: Float32Array, u2: Float32Array, X: readonly Float32Array[] = []): (i: number) => number {
+  const at = cellPressure(cfg, X);
+  return (i) => at(u1[4 * i], u2[4 * i + 1], i);
+}
+
+/** The pressure of cell i from its density and internal energy density, its species in X. */
+function cellPressure(cfg: PressureSource, X: readonly Float32Array[]): (rho: number, eint: number, i: number) => number {
   const eos = makeEos(cfg.eos, cfg.eosParams);
   const coeffs = X.length ? problemCoefficients(cfg.problem, cfg.eosParams.gamma) : null;
   const zh1 = hydrogenParticles(cfg.problem.composition);
   const x = new Array<number>(X.length);
-  return (i) => {
-    const rho = u1[4 * i];
+  return (rho, eint, i) => {
     let ce = eos;
     if (coeffs) {
       for (let s = 0; s < X.length; s++) x[s] = X[s][i];
       ce = makeEos(cfg.eos, cfg.eosParams, mixMoments(coeffs, x), zh1);
     }
-    return ce.hasEnergy ? ce.pressure(rho, u2[4 * i + 1]) : ce.pressure(rho, 0);
+    return ce.hasEnergy ? ce.pressure(rho, eint) : ce.pressure(rho, 0);
   };
+}
+
+/** What a snapshot's pressure is worked out from (Snapshot.pressureSource): the run's equation of state and composition. */
+export interface PressureSource {
+  eos: SimConfig['eos'];
+  eosParams: SimConfig['eosParams'];
+  problem: Pick<SimConfig['problem'], 'species' | 'composition' | 'speciesGamma'>;
+}
+
+/**
+ * Work out the pressure a snapshot was taken without (capture's deferPressure): data.press
+ * from its density, Snapshot.eint and species, the same numbers primitivesFrom() gives, and
+ * eint and pressureSource dropped. The equation of state's table must be loaded (loadEosTable).
+ */
+export function fillPressure(snap: Snapshot): void {
+  const src = snap.pressureSource;
+  const eint = snap.eint;
+  if (!src || !eint) return;
+  const rho = snap.data.rho!;
+  const X = (src.problem.species ?? []).map((k) => snap.data[k]).filter((a): a is Float32Array => !!a);
+  const at = cellPressure(src, X);
+  const press = new Float32Array(rho.length);
+  for (let i = 0; i < rho.length; i++) press[i] = at(rho[i], eint[i], i);
+  snap.data.press = press;
+  delete snap.eint;
+  delete snap.pressureSource;
 }
 
 /**

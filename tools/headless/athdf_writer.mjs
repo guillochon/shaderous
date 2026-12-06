@@ -10,27 +10,49 @@
 //
 // The file is written as NAME.part and renamed when whole, so no reader (nor --from) ever
 // takes a half-written checkpoint for one.
+//
+// A snapshot taken with deferPressure (an equation of state solved for the temperature, such as
+// Helmholtz: microseconds a cell) comes without its pressure: the worker works it out first
+// (io/snapshot.ts fillPressure), its table read from src/eos, so the page's thread is spared it.
 import { renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const ENTRY = path.join(REPO, 'src/io/athdf.ts');
+const SRC = path.join(REPO, 'src');
+/** The writer's module: the file writer, the pressure a snapshot was taken without, and the tables for it. */
+const ENTRY = '\0shaderous-athdf-writer';
+const ENTRY_SOURCE = [
+  `export { writeAthdfFile } from ${JSON.stringify(path.join(SRC, 'io/athdf.ts'))};`,
+  `export { fillPressure } from ${JSON.stringify(path.join(SRC, 'io/snapshot.ts'))};`,
+  `export { loadEosTable } from ${JSON.stringify(path.join(SRC, 'eos/tables.ts'))};`,
+].join('\n');
+/**
+ * Each module's import.meta.url its own file's, written in: run from a data: URL, the bundle
+ * still finds what its modules name beside them (the equation-of-state tables in src/eos).
+ */
+const ownUrl = {
+  name: 'shaderous-own-url',
+  resolveId: (id) => (id === ENTRY ? id : null),
+  load: (id) => (id === ENTRY ? ENTRY_SOURCE : null),
+  transform(code, id) {
+    if (id === ENTRY || !code.includes('import.meta.url')) return null;
+    return code.replaceAll('import.meta.url', JSON.stringify(pathToFileURL(id).href));
+  },
+};
 const WORKER = new URL('./athdf_worker.mjs', import.meta.url);
 
 let bundled = null;
-/** src/io/athdf.ts and what it imports as one ES module's source, built once. */
+/** The writer's module (ENTRY) and what it imports as one ES module's source, built once. */
 export function writerSource() {
   bundled ??= (async () => {
     const { rolldown } = await import('rolldown');
-    const b = await rolldown({ input: ENTRY, platform: 'node', external: ['h5wasm', /^h5wasm\//], logLevel: 'silent' });
+    const b = await rolldown({ input: ENTRY, platform: 'node', external: ['h5wasm', /^h5wasm\//], plugins: [ownUrl], logLevel: 'silent' });
     try {
       const { output } = await b.generate({ format: 'esm', codeSplitting: false });
       if (output.length !== 1) throw new Error(`the .athdf writer bundled to ${output.length} files, not one`);
-      // Run from a data: URL, the module's own URL is the source file's: what it imports
-      // through new URL(..., import.meta.url) (the EOS tables, never fetched here) still resolves.
-      return output[0].code.replaceAll('import.meta.url', JSON.stringify(pathToFileURL(ENTRY).href));
+      return output[0].code;
     } finally {
       await b.close();
     }
@@ -48,6 +70,7 @@ function buffersOf(snap) {
   add(snap.levels);
   add(snap.locations);
   add(snap.faces);
+  add(snap.eint);
   for (const a of Object.values(snap.data ?? {})) add(a);
   for (const a of Object.values(snap.particles ?? {})) add(a);
   return [...out];

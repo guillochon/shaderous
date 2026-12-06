@@ -20,6 +20,15 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Changed
 
+- **A checkpoint leaves the page ten times sooner.** On a 1,408-block 3D white dwarf (138 MB of
+  arrays) the run was held some 45 s for each checkpoint, now 3 to 5 s. Two parts: the pressure of
+  an equation of state solved for the temperature (Helmholtz, hydrogen-helium, ANEOS and the
+  others solved cell by cell) is no longer worked out on the page's one thread (30 s there) but
+  by the writer's thread while the run steps on, to the same numbers (`snapshotOut({ deferPressure
+  })`, `fillPressure`); and the arrays come out as files the browser saves, 256 MB at a time
+  (`snapshotDownload`), at 30 to 60 MB/s instead of 10 as base64 through the debugging protocol,
+  which a page of an older build still uses. The files are the same as before but for HDF5's
+  object times.
 - **The runner steps on while a checkpoint is written.** The `.athdf` file is assembled and
   compressed by a worker thread once the state is out of the page, so the GPU, the steps and the
   live stream no longer wait for HDF5: on a 1,408-block 3D white dwarf (a 345 MB file) the main

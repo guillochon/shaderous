@@ -5,7 +5,7 @@ import { initGpu, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileProgress, endLoadStage, forgetCompileSetup, loadStage, resetCompileCount, setLoadStage, watchLoading } from '../gpu/progress';
 import { allocationSurvived, autoBudget, GB, lastCrash, memoryBudget, setAdapter, setUserBudget, userBudget, forgetCrashes } from '../gpu/memory';
 import { batchClock, drawClock, frameClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
-import { capture, captureHead, restartFrom } from '../io/capture';
+import { capture, captureHead, restartFrom, type CaptureOptions } from '../io/capture';
 import { canPickFolder, checkpointIndex, download, downloadBlob, downloadSink, nextCheckpoint, pickFolder, type CheckpointSink } from '../io/checkpoints';
 import { maxLevel, type Snapshot } from '../io/snapshot';
 import { AmrSim } from '../amr/amr_sim';
@@ -2050,8 +2050,8 @@ async function athdfOf(s: Simulation) {
 const snapshotMeta = () => ({ program: 'shaderous' as const, build: BUILD, query: linkQuery(), setup: cfg.problem.setup });
 
 /** The state of the gas as a snapshot, with the stem of its file's name. */
-async function snapshotOf(s: Simulation) {
-  const snap = await capture(s, snapshotMeta());
+async function snapshotOf(s: Simulation, opts?: CaptureOptions) {
+  const snap = await capture(s, snapshotMeta(), opts);
   return { snap, stem: `shaderous-${cfg.problem.id}-${cfg.ndim}d-${cfg.n}` };
 }
 
@@ -7874,7 +7874,7 @@ const api = installApi(
     rangeSettled: () => renderer.rangeSettled(),
     rangedByDrawing: (d) => $<HTMLInputElement>('auto').checked && (projecting() || view.field >= d.ranges.length || !!cfg.viewBaked),
     athdf: () => athdfOf(sim!),
-    snapshot: () => snapshotOf(sim!),
+    snapshot: (opts) => snapshotOf(sim!, opts),
     snapshotHead: () => captureHead(sim!, snapshotMeta()),
     setColormap(name) {
       editor.set(editor.points, name);
