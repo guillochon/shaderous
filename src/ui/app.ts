@@ -100,9 +100,9 @@ function oneDChip(c: SimConfig | undefined): { text: string; title: string } | n
   if (g === 'cylindrical') return { text: 'cylindrically symmetric', title: 'A 1D run: only R is simulated. The view repeats each radius around the polar angle, as rings' };
   return { text: 'repeated along y', title: 'A 1D run: only x is simulated. The view repeats the row of cells along y, which is not part of the run' };
 }
-/** The deepest the slice view zooms: a 1D run's down to some 16 cells across (MAX_ZOOM_1D). */
+/** The deepest the slice view zooms: a 1D run's down to some 4 cells across (MAX_ZOOM_1D). */
 function maxZoom(): number {
-  return cfg?.ndim === 1 ? Math.min(MAX_ZOOM_1D, Math.max(MAX_ZOOM, cfg.n / 16)) : MAX_ZOOM;
+  return cfg?.ndim === 1 ? Math.min(MAX_ZOOM_1D, Math.max(MAX_ZOOM, cfg.n / 4)) : MAX_ZOOM;
 }
 /** The grid's size as the page writes it: 512², 128³, or 4096 cells in 1D. */
 const gridLabel = (n: number, ndim: 1 | 2 | 3) => (ndim === 1 ? `1D, ${n} cells` : `${n}${ndim === 2 ? '²' : '³'}`);
