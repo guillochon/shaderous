@@ -247,6 +247,13 @@ Checked on the GPU, the same state packed with and without: identical values dec
 
 (zstd's figures again include the copied half of the box, which prediction can make it miss.) Undoing it costs the viewer about 5.5 ms more per million cells (a 2 MB frame decodes in 31 ms instead of 25, warm). Locally at 512^2 and 30 fps (density only), the relay received 153 kB a frame instead of 192 kB, and each page showed 25.8 frames a second; with a page of the older build watching too, frames went plain (191 kB), and both showed 26.2.
 
+### The page while following
+
+- Run turns into Pause while a run is followed, and into Follow once paused. Paused, the page asks the relay for nothing: its socket (or events) closed, its wants no longer renewed, so the relay forgets the viewer at once. Its field can still change, baked from what is held. Follow loads the header again (the run may have started afresh) and goes on from what is held. Step and Reset stay off.
+- The status bar says `following NAME: last frame 0.2 s ago, 5.2 frames/s, 1.6 Mbit/s` (over the last 3 s, bytes as they came on the wire, gzipped), `paused, last frame N s ago`, `connecting to NAME`, the run's end, and the relay's error, if any. Never "paused" for the page's own run.
+- A link with `?follow=` no longer builds its preset's run first (it waits, as with Autoload off, until the first frame builds the view). Before, a page compiled the preset's 51 compute and 13 render pipelines, then the view's.
+- The view still asks for the solver's pipelines it never runs: 44 compute pipelines, 2.4 s of compiling on a cold cache, the slowest the update (1.6 s), the point-mass sums (1.1 s) and the prediction (0.6 s). It needs about four (field, slice, projection, view bake).
+
 Next: a job on a pod streaming to it.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second

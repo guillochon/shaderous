@@ -1556,13 +1556,25 @@ function syncControls() {
   syncOpacity();
   editor.setEditable(!solid);
   syncCmap();
-  $('run').textContent = driving ? 'Running' : running ? 'Pause' : 'Run';
+  $('run').textContent = follower ? (follower.paused ? 'Follow' : 'Pause') : driving ? 'Running' : running ? 'Pause' : 'Run';
   // A checkpoint open for viewing does not step; a run a script drives (window.shaderous.run) is
-  // the script's to stop.
+  // the script's to stop. A run followed live does not step here either: Run follows and pauses it.
   const looking = !!cfg.viewOnly && !pending;
   for (const id of ['run', 'step', 'reset'] as const) {
     const b = $<HTMLButtonElement>(id);
     b.dataset.title ??= b.title;
+    if (follower) {
+      b.disabled = id !== 'run' || !followShown;
+      b.title =
+        id !== 'run'
+          ? 'A run followed live steps on its own machine: this page shows its frames'
+          : !followShown
+            ? 'Waiting for the first frame of the run followed'
+            : follower.paused
+              ? 'Follow the run again: ask the relay for its frames (space)'
+              : 'Pause following: ask the relay for nothing more, the view staying on the last frame (space)';
+      continue;
+    }
     b.disabled = looking || (driving && id !== 'reset');
     b.title = looking
       ? 'This checkpoint is open for viewing only: Import state loads it to run, if this device has the GPU memory'
@@ -2346,6 +2358,8 @@ async function showView(vf: ViewFile, name: string, opts: { oneField?: boolean; 
 let follower: Follower | null = null;
 /** The relay address of the run followed (with its key), for the address bar. */
 let followUrl = '';
+/** The run followed has shown a frame: Run then follows and pauses it. */
+let followShown = false;
 
 /** How often a run followed asks for a frame (ms): the follow entry's choice, kept in this browser. */
 const EVERY_KEY = 'shaderous.followEveryMs';
@@ -2382,6 +2396,8 @@ function stopFollowing() {
   follower.stop();
   follower = null;
   followUrl = '';
+  followShown = false;
+  syncControls();
   syncAddress(true);
   // What it left is a view of the last frame, which no link rebuilds: a reload must not follow again.
   if (new URLSearchParams(location.search).has('follow')) {
@@ -2453,6 +2469,8 @@ async function followRun(url: string, opts: FollowOptions = {}): Promise<Followe
   );
   follower = f;
   followUrl = url;
+  followShown = false;
+  syncControls();
   try {
     await f.start();
   } catch (e) {
@@ -2461,8 +2479,13 @@ async function followRun(url: string, opts: FollowOptions = {}): Promise<Followe
     f.stop();
     follower = null;
     followUrl = '';
+    syncControls();
     syncAddress(true);
     throw e;
+  }
+  if (follower === f) {
+    followShown = true;
+    syncControls();
   }
   syncAddress(true);
   return f.status;
@@ -3262,6 +3285,14 @@ function bind() {
     applyParams();
   });
   $('run').addEventListener('click', () => {
+    // A run followed live: follow it, or pause following it.
+    if (follower) {
+      if (!followShown) return;
+      if (follower.paused) follower.resume().then(syncControls, (e) => reportError(e));
+      else follower.pause();
+      syncControls();
+      return;
+    }
     // A change waiting for Run (Autoload off): load it, then play.
     if (pending) return loadPending(true);
     if (cfg?.viewOnly) return;
@@ -7579,7 +7610,7 @@ function statusLine(s: Simulation, live: boolean): string {
   if (lastDiag?.scale !== undefined) parts.push(`a = ${lastDiag.scale.toPrecision(4)}, z = ${lastDiag.redshift!.toPrecision(4)}`);
   if (live) {
     const rec = recordProgress;
-    parts.push(recordingSize ? `recording: ${rec?.frames ?? 0} frames, ${(rec?.seconds ?? 0).toFixed(1)} s of movie` : pending ? 'press Run to load' : finished ? 'finished' : running ? `${batch} step${batch > 1 ? 's' : ''}/batch, ${stepRate.toFixed(0)} steps/s` : driving ? 'running (by a script)' : 'paused');
+    parts.push(recordingSize ? `recording: ${rec?.frames ?? 0} frames, ${(rec?.seconds ?? 0).toFixed(1)} s of movie` : follower ? followNote(follower) : pending ? 'press Run to load' : finished ? 'finished' : running ? `${batch} step${batch > 1 ? 's' : ''}/batch, ${stepRate.toFixed(0)} steps/s` : driving ? 'running (by a script)' : 'paused');
   }
   const pm = lastDiag?.masses ?? [];
   const acc = pm.reduce((a, m) => a + m.accreted, 0);
@@ -7591,6 +7622,25 @@ function statusLine(s: Simulation, live: boolean): string {
   if (mesh) parts.push(mesh);
   if (live && toolNotice) parts.push(toolNotice);
   return parts.join('  •  ');
+}
+
+/**
+ * The status bar's word on a run followed live: connecting, following (how long since a frame
+ * came, frames and bits a second over the last few seconds), paused, or ended; and the relay's
+ * error, if any.
+ */
+function followNote(f: Follower): string {
+  const st = f.status;
+  const link = f.link();
+  const ms = link.sinceMs ?? 0;
+  const ago = ms < 1000 ? `${(ms / 1000).toFixed(1)} s` : ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`;
+  const bits = link.bytesPerSec * 8;
+  const rate = bits >= 1e6 ? `${(bits / 1e6).toFixed(1)} Mbit/s` : `${Math.round(bits / 1e3)} kbit/s`;
+  const err = st.error ? ` (relay: ${st.error.length > 80 ? st.error.slice(0, 77) + '...' : st.error})` : '';
+  if (!followShown) return `connecting to ${f.run}${err}`;
+  if (f.paused) return `following ${f.run}: paused, last frame ${ago} ago${err}`;
+  const end = st.ended ? `, run ended (${st.ended.stopped || 'stopped'})` : '';
+  return `following ${f.run}: last frame ${ago} ago, ${link.framesPerSec.toFixed(1)} frames/s, ${rate}${end}${err}`;
 }
 
 /** The page is up: WebGPU found and the first run built (or failed, which window.shaderous reports). */
@@ -7627,7 +7677,10 @@ const ready = (async () => {
         console.warn(`the setup in the link could not be read: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    await build(first.problem, first.n, first.ndim, first.amr, false, first, undefined, !autoload);
+    // A link that follows a live run: the run is built from its first frame, as a view that
+    // compiles a handful of shaders, so the preset's own run (some fifty) is not built first.
+    const following = new URLSearchParams(location.search).has('follow');
+    await build(first.problem, first.n, first.ndim, first.amr, false, first, undefined, !autoload || following);
     requestAnimationFrame(tick);
   } catch (e) {
     fail(e);

@@ -103,11 +103,12 @@ const BAKE_BATCH = 1024;
 /** How long the relay's WebSocket may take to open before the page follows without it. */
 const SOCKET_OPEN_MS = 5000;
 
-/** A gzipped message, unpacked. */
 /** Frames the socket brings ahead of the one shown, at most. */
 const AHEAD = 2;
 /** The longest a frame waits for its turn (frames that come seldom are shown as they come). */
 const MAX_PACE_MS = 1000;
+/** Frames and bytes per second are over the arrivals of the last this many ms (Follower.link). */
+const RATE_WINDOW_MS = 3000;
 
 /** A 'next' asked on the socket. */
 interface Asked {
@@ -125,6 +126,7 @@ function frameHead(bytes: Uint8Array): { seq: number; vars: string[] } {
   return JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + n)));
 }
 
+/** A gzipped message, unpacked. */
 async function gunzip(data: ArrayBuffer): Promise<Uint8Array> {
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
@@ -166,7 +168,15 @@ export class Follower {
   private latest: FrameEvent | null = null;
   private busy = false;
   private stopped = false;
+  /** paused (pause()): nothing asked of the relay until resume() */
+  private pausedNow = false;
   private timers: ReturnType<typeof setInterval>[] = [];
+  /** the timer that renews this viewer's wants with the relay (cleared while paused) */
+  private renew: ReturnType<typeof setInterval> | null = null;
+  /** frames that arrived lately: when (performance.now()) and their bytes on the wire */
+  private arrivals: { at: number; bytes: number }[] = [];
+  /** when the last frame arrived (performance.now(); 0: none yet) */
+  private lastAt = 0;
   private level: number;
   private wanted = '';
   /** what the view wanted at the last tick (asked for when it holds still) */
@@ -216,6 +226,8 @@ export class Follower {
     for (;;) {
       try {
         await this.loadHeader();
+        // (The run is there now: what the waiting said is no longer so.)
+        this.status.error = '';
         break;
       } catch (e) {
         // A key the relay refuses is not a run that has not started: say so at once.
@@ -224,13 +236,88 @@ export class Follower {
         await new Promise((ok) => setTimeout(ok, 3000));
       }
     }
-    if (!(await this.openSocket())) this.openEvents();
-    this.timers.push(setInterval(() => void this.ask(true), RENEW_MS));
     // The field menu: a field whose variables are held is baked at once, another asked for.
     this.timers.push(setInterval(() => void this.watchField(), 250));
+    await this.connect();
+    return this.firstShown;
+  }
+
+  /** Open the link to the relay (its socket, else events and fetches), say what this viewer wants, and ask for a frame. */
+  private async connect() {
+    if (!(await this.openSocket())) this.openEvents();
+    if (this.stopped || this.pausedNow) return this.disconnect();
+    this.renew = setInterval(() => void this.ask(true), RENEW_MS);
     await this.ask(true);
     this.next();
-    return this.firstShown;
+  }
+
+  /** Close the link to the relay: no more requests (the relay forgets this viewer). */
+  private disconnect() {
+    this.events?.close();
+    this.events = null;
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
+    if (this.renew) clearInterval(this.renew);
+    this.renew = null;
+    // What was asked and not yet shown is dropped; what is held stays (and is built on after).
+    this.asked = null;
+    this.inbox = [];
+    this.got = null;
+    this.latest = null;
+    this.wanted = '';
+  }
+
+  /** Whether following is paused (pause()). */
+  get paused() {
+    return this.pausedNow;
+  }
+
+  /** Stop asking the relay for anything: the view stays on the last frame shown, its field still changeable. */
+  pause() {
+    if (this.pausedNow || this.stopped) return;
+    this.pausedNow = true;
+    this.disconnect();
+    this.arrivals = [];
+  }
+
+  /** Follow again after pause(): the header again (the run may have started afresh), then frames. */
+  async resume() {
+    if (!this.pausedNow || this.stopped) return;
+    this.pausedNow = false;
+    try {
+      await this.loadHeader();
+      this.status.error = '';
+    } catch (e) {
+      this.status.error = e instanceof Error ? e.message : String(e);
+    }
+    if (this.pausedNow || this.stopped) return;
+    await this.connect();
+  }
+
+  /**
+   * The link to the relay, for the status bar: how long since a frame arrived (ms; null before
+   * the first), frames and bytes per second over the last few seconds, and how frames come
+   * (the relay's socket, or events and fetches).
+   */
+  link(): { sinceMs: number | null; framesPerSec: number; bytesPerSec: number; transport: 'socket' | 'events' } {
+    const now = performance.now();
+    this.arrivals = this.arrivals.filter((a) => now - a.at <= RATE_WINDOW_MS);
+    const a = this.arrivals;
+    // Over the window, or since the first arrival in it when following began less long ago.
+    const span = a.length ? Math.max(1000, Math.min(RATE_WINDOW_MS, now - a[0].at)) : RATE_WINDOW_MS;
+    return {
+      sinceMs: this.lastAt ? now - this.lastAt : null,
+      framesPerSec: (a.length * 1000) / span,
+      bytesPerSec: (a.reduce((s, x) => s + x.bytes, 0) * 1000) / span,
+      transport: this.ws ? 'socket' : 'events',
+    };
+  }
+
+  /** A frame arrived with `bytes` on the wire: for link(). */
+  private arrived(bytes: number) {
+    this.lastAt = performance.now();
+    this.arrivals.push({ at: this.lastAt, bytes });
   }
 
   /** Whether the page follows over the relay's WebSocket (else events and fetches). */
@@ -267,7 +354,7 @@ export class Follower {
         // Lost while following: on with events and fetches.
         this.ws = null;
         this.asked = null;
-        if (this.stopped) return;
+        if (this.stopped || this.pausedNow) return;
         console.warn(`follow ${this.run}: the relay's socket closed; following with events`);
         this.openEvents();
         void this.ask(true);
@@ -302,6 +389,7 @@ export class Follower {
   private async onSocketFrame(data: ArrayBuffer) {
     const a = this.asked;
     if (!a || this.stopped) return;
+    this.arrived(data.byteLength);
     let bytes: Uint8Array;
     try {
       bytes = await gunzip(data);
@@ -386,10 +474,7 @@ export class Follower {
 
   stop() {
     this.stopped = true;
-    this.events?.close();
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close();
+    this.disconnect();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.hooks.stage('');
@@ -467,7 +552,7 @@ export class Follower {
 
   /** Tell the relay what this viewer wants (when it changed, or `renew`). */
   private async ask(renew = false) {
-    if (this.stopped) return;
+    if (this.stopped || this.pausedNow) return;
     const text = JSON.stringify(this.want());
     if (!renew && text === this.wanted) return;
     this.wanted = text;
@@ -511,7 +596,7 @@ export class Follower {
 
   /** Fetch and show the newest frame announced, one at a time. */
   private async pump() {
-    if (this.busy || this.stopped || !this.latest) return;
+    if (this.busy || this.stopped || this.pausedNow || !this.latest) return;
     const ev = this.latest;
     if (ev.seq === this.status.seq) return;
     this.busy = true;
@@ -526,7 +611,10 @@ export class Follower {
       if (!since) this.dec.reset();
       const res = await fetch(`${this.base}/frame${this.q({ vars: vars.join(','), since, viewer: this.id })}`);
       if (!res.ok) throw new Error(`the relay's frame: ${res.status} ${await res.text()}`);
-      await this.take(new Uint8Array(await res.arrayBuffer()), vars, field, species);
+      const body = new Uint8Array(await res.arrayBuffer());
+      // (The bytes on the wire are gzipped, the browser unpacking them: about what came.)
+      this.arrived(Number(res.headers.get('content-length')) || body.length);
+      await this.take(body, vars, field, species);
     } catch (e) {
       this.fail(e);
     } finally {
