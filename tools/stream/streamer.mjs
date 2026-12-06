@@ -3,10 +3,13 @@
 // want, has the page pack frames of that (window.shaderous.streamFrame, one at a time; or
 // streamTap, frames taken from inside the batches of steps on the GPU as the run goes on), which
 // the page posts back to this process (session.mjs call.onStreamFrame), and passes each frame
-// on, deflated.
+// on, compressed (zstd where the relay takes it, else deflate).
 // Nothing here may stop or slow the run: a relay that cannot be reached is tried again later,
 // and frames are skipped meanwhile.
-import { deflateSync } from 'node:zlib';
+import zlib, { constants, deflateSync } from 'node:zlib';
+
+// zstd came in Node 22.15: off the module, so older Node still loads this (and deflates).
+const { zstdCompressSync } = zlib;
 
 /** How often to ask the relay whether anyone is watching, when no one is. */
 const IDLE_POLL_MS = 3000;
@@ -49,6 +52,8 @@ export class Streamer {
     this.tapping = null;
     // While the header goes again, frames the page posts are of the stream before it: dropped.
     this.paused = false;
+    // How frames are compressed: what the relay said it takes, in its reply to the header.
+    this.encoding = 'deflate';
     call.onStreamFrame((buf) => this.forward(buf));
   }
 
@@ -79,12 +84,14 @@ export class Streamer {
   async forward(buf) {
     if (this.paused) return 0;
     if (this.queueError) throw this.queueError;
-    const body = deflateSync(buf, { level: 3 });
+    // zstd at its fastest level: a 2 MB frame in about 4 ms and half deflate's size (deflate 3, ~29 ms).
+    const zstd = this.encoding === 'zstd';
+    const body = zstd ? zstdCompressSync(buf, { params: { [constants.ZSTD_c_compressionLevel]: 1 } }) : deflateSync(buf, { level: 3 });
     this.queued++;
     this.queue = this.queue.then(async () => {
       try {
         if (this.queueError) return;
-        await this.fetch('frame', { method: 'POST', body, headers: { 'content-type': 'application/octet-stream', 'content-encoding': 'deflate' } });
+        await this.fetch('frame', { method: 'POST', body, headers: { 'content-type': 'application/octet-stream', 'content-encoding': zstd ? 'zstd' : 'deflate' } });
         this.frames++;
         this.bytes += body.length;
       } catch (e) {
@@ -160,13 +167,15 @@ export class Streamer {
           await this.untap();
           await this.drain();
           const header = await this.call('streamHeader');
-          await this.fetch('header', { method: 'PUT', body: JSON.stringify(header), headers: { 'content-type': 'application/json' } });
+          const res = await (await this.fetch('header', { method: 'PUT', body: JSON.stringify(header), headers: { 'content-type': 'application/json' } })).json().catch(() => ({}));
+          // An older relay names no encodings: it inflates deflate only.
+          this.encoding = zstdCompressSync && Array.isArray(res.encodings) && res.encodings.includes('zstd') ? 'zstd' : 'deflate';
           await this.call('streamReset');
         } finally {
           this.paused = false;
         }
         this.headerSent = true;
-        this.log(`  stream: header sent to ${this.url}`);
+        this.log(`  stream: header sent to ${this.url} (frames ${this.encoding === 'zstd' ? 'zstd' : 'deflated'})`);
       }
       // What the viewers want: asked each frame at a frame a second or slower, else once a second.
       if (!this.want || Date.now() - this.wantAt >= Math.min(INTEREST_MS, this.want.everyMs || INTEREST_MS) || !this.want.viewers) {

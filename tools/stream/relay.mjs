@@ -34,10 +34,15 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { gzipSync, inflateSync } from 'node:zlib';
+import zlib, { gzipSync, inflateSync } from 'node:zlib';
 import { blockKey, joinFrame, SAME, splitFrame } from '../../src/stream/wire.js';
 import { cappedMesh, regionCaps } from '../../src/stream/regions.js';
 import { acceptSocket } from './ws.mjs';
+
+// zstd came in Node 22.15: off the module (a named import would not load on older Node).
+const { zstdDecompressSync } = zlib;
+/** How the job may compress its frames (the header's reply says): zstd where this Node has it. */
+const ENCODINGS = zstdDecompressSync ? ['zstd', 'deflate'] : ['deflate'];
 
 const { values: o } = parseArgs({ options: { port: { type: 'string' }, host: { type: 'string' }, quiet: { type: 'boolean' } } });
 try {
@@ -308,12 +313,14 @@ const server = createServer(async (req, res) => {
       r.meshes.clear();
       log(`${name}: header ${r.headerSeq} (${r.header.ndim}D, root ${r.header.rootSize?.join(' x ')})`);
       send(r, 'header', { headerSeq: r.headerSeq });
-      return reply(200, { headerSeq: r.headerSeq });
+      return reply(200, { headerSeq: r.headerSeq, encodings: ENCODINGS });
     }
     if (job && what === 'frame') {
       if (!r.header) return reply(409, { error: 'no header: PUT the header first' });
       const body = await readBody(req);
-      const bytes = req.headers['content-encoding'] === 'deflate' ? inflateSync(body) : body;
+      const coding = req.headers['content-encoding'] ?? 'identity';
+      if (!ENCODINGS.includes(coding) && coding !== 'identity') return reply(415, { error: `frames come ${ENCODINGS.join(' or ')}, not ${coding}` });
+      const bytes = coding === 'zstd' ? zstdDecompressSync(body) : coding === 'deflate' ? inflateSync(body) : body;
       takeFrame(r, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
       r.bytesIn += body.length;
       // A line a second at most (frames may come 30 a second), with the replies since.

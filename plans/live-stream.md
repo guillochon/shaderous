@@ -201,6 +201,24 @@ With a relay on the same machine, two viewers at 30 fps:
 - 256^2 with three levels: the job sent 31, and each page showed 28.8.
 - On the runner, a 546 kB frame took 4 ms to deflate and 9 ms to post, and the relay took 5 to 7 ms on it.
 
+### zstd from the runner to the relay
+
+Codecs on six real frames (KH 512^2, four variables, 2.16 MB packed), Node 22, per frame:
+
+| Codec | Size | Compress | Decompress |
+|---|---|---|---|
+| deflate 3 (the runner's before) | 1350 kB | 29 ms | 5.1 ms |
+| deflate 1 (the relay's gzip for viewers) | 1392 kB | 24 ms | 5.3 ms |
+| zstd 1 | 670 kB | 3.7 ms | 2.4 ms |
+| zstd 3 | 618 kB | 6.0 ms | 2.7 ms |
+| brotli 1 | 675 kB | 4.6 ms | 6.2 ms |
+
+A delta filter on the quantized values before coding saved only about 10%.
+
+The runner now sends zstd at level 1 when the relay names it in its reply to the header (`encodings`; Node 22.15 or later at both ends), and deflate otherwise, so old relays and old runners still work. Locally at 512^2 and 30 fps (density only): the job sent 27.5 frames a second, and each page showed 24.7; the relay received 192 kB a frame.
+
+Chrome 158's `DecompressionStream` takes gzip and deflate only (no zstd, no brotli), so the relay still gzips what it serves.
+
 Next: a job on a pod streaming to it.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second
