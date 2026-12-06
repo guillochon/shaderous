@@ -745,7 +745,7 @@
    "key": "dist",
    "link": "dist",
    "type": "number",
-   "min": 0.225,
+   "min": 0.05625,
    "max": 6,
    "about": "Volume view: camera distance, in box lengths"
   },
