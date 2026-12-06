@@ -33,6 +33,27 @@ export interface FollowHooks {
   viewBounds(): [number, number, number, number] | null;
   /** the slice or projection view (or a 2D run), rather than the volume */
   flat(): boolean;
+  /** the colour range the view shows its field in, [lo, hi, log] (log 1: a log scale); null when not known for this field */
+  shownRange?(): [number, number, number] | null;
+}
+
+/** The fields that show one variable as it is (render/field_value.wgsl): their colour range is that variable's. */
+const SHOWN_AS_IS: Record<number, string> = { 0: 'rho', 3: 'press', 5: 'vel1', 6: 'vel2', 7: 'vel3' };
+
+/**
+ * A colour range widened to a grid of a quarter of its width or less (in the scale shown), so
+ * that what a viewer asks changes only when its range does by that much, not with every frame
+ * the range follows (the job then sends its variable to a range at most 1.5 times as wide).
+ */
+function snapRange([lo, hi, log]: [number, number, number]): [number, number, number] | null {
+  const f = log ? Math.log2 : (x: number) => x;
+  const a = f(lo);
+  const b = f(hi);
+  const w = b - a;
+  if (!(w > 0) || !Number.isFinite(w)) return null;
+  const g = 2 ** Math.floor(Math.log2(w / 4));
+  const [a2, b2] = [Math.floor(a / g) * g, Math.ceil(b / g) * g];
+  return log ? [2 ** a2, 2 ** b2, 1] : [a2, b2, 0];
 }
 
 export interface FollowOptions {
@@ -546,16 +567,35 @@ export class Follower {
     return this.built ? fieldVariables(field, species, this.hooks.cfg().relativity === 'special') : bakeVariables(field, species);
   }
 
+  /**
+   * The precision the job is to send each variable at (codec.ts ShowRanges): the colour range of
+   * a field that shows one variable as it is; a variable the field computes from, as precisely
+   * as its blocks allow (null); one the field does not read (density beside the pressure, say),
+   * the frame's own error allowed (left out).
+   */
+  private ranges(field: number, vars: string[]): Record<string, [number, number, number] | null> {
+    const asIs = this.built && this.hooks.cfg().relativity !== 'special' ? SHOWN_AS_IS[field] : undefined;
+    const shown = asIs ? this.hooks.shownRange?.() ?? null : null;
+    const out: Record<string, [number, number, number] | null> = {};
+    for (const v of vars) {
+      if (v === asIs) out[v] = shown ? snapRange(shown) : null;
+      else if (!asIs) out[v] = null;
+    }
+    return out;
+  }
+
   private want() {
     const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
     const region = this.region();
+    const vars = this.needs(field, this.species());
     return {
-      vars: this.needs(field, this.species()),
+      vars,
       level: this.level,
       bits: this.opts.bits ?? 12,
       everyMs: this.opts.everyMs ?? DEFAULT_EVERY_MS,
       // (This page undoes predicted records: the job may send them once every viewer says so.)
       pred: true,
+      ranges: this.ranges(field, vars),
       ...(region ? { regions: [region] } : {}),
     };
   }
@@ -582,8 +622,8 @@ export class Follower {
     const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
     const species = this.species();
     if (field === this.baked.field && species === this.baked.species) {
-      if (this.busy) return;
-      // The view moved: ask for its region once it has held still for two ticks.
+      // The view moved, or its colour range changed: asked once it has held still for two
+      // ticks, even while a frame is being shown.
       const text = JSON.stringify(this.want());
       if (text !== this.wanted && text === this.moving) await this.ask();
       this.moving = text;

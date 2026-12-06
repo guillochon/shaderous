@@ -129,6 +129,8 @@ export interface AppHooks {
   opacityCurve(): { x: number; a: number }[];
   setOpacityCurve(points: { x: number; a: number }[]): void;
   setAutoRange(on: boolean): void;
+  /** the view's lo and hi were just set for the field shown (a live stream's viewer tells the job: shownRange) */
+  rangeSet(): void;
   sync(): void;
   /** What the color bar and the triad show, for the view as it stands (render/overlays.ts). */
   overlayInfo(): OverlayInfo;
@@ -1112,7 +1114,10 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       app.setOpacityCurve(pts.map(([x, a]) => ({ x, a })).sort((p, q) => p.x - q.x));
     }
     Object.assign(app.view, v);
-    if (v.lo !== undefined || v.hi !== undefined) app.setAutoRange(false);
+    if (v.lo !== undefined || v.hi !== undefined) {
+      app.setAutoRange(false);
+      app.rangeSet();
+    }
     if (autoRange !== undefined) app.setAutoRange(autoRange);
     app.sync();
     // The colormap in force, as the panel's menu holds it (synced above), so that a caller can put it back.

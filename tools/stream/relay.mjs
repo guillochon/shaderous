@@ -16,12 +16,16 @@
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
 //   POST frame           (job) a frame (stream/wire.js), deflated
 //   POST end             (job) the run ended, its last frame sent: JSON { time, steps, stopped }
-//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred, wants }
+//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred, ranges, wants }
+//                        (ranges: per variable, the colour ranges viewers show it in, [lo, hi, log]
+//                        each, or null where one shows a field computed from it, or a viewer
+//                        sent none: src/stream/codec.ts ShowRanges)
 //                        (wants: a hash of the rest, which each frame's reply carries too, so the
 //                        job asks again as soon as it changes)
 //   GET  header          (viewer) the header
 //   GET  events          (viewer) server-sent events: "header", "frame" (seq, time, mesh, ...) and "end"
-//   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions?, pred? }; renewed while it watches
+//   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions?, pred?, ranges? }; renewed while it watches
+//                        (ranges: per variable, [lo, hi, log] or null)
 //   GET  frame?vars=..&since=N&viewer=<id>  (viewer) the newest frame of its own mesh (its own
 //                        regions), gzipped; SAME where nothing changed since frame N, the last served it
 //   GET  socket          (viewer) a WebSocket, in place of events, viewers/<id> and frame: the
@@ -61,6 +65,8 @@ const MIN_EVERY_MS = 33;
 /** Regions a viewer may ask for, and the job is asked for in all. */
 const MAX_VIEWER_REGIONS = 4;
 const MAX_REGIONS = 16;
+/** Colour ranges kept per variable (of every viewer's). */
+const MAX_RANGES = 16;
 const MAX_BODY = 2 ** 30;
 
 /** Each run by name: its header, newest frame, the newest records by block and variable, its viewers and listeners. */
@@ -216,7 +222,7 @@ function interestOf(r) {
   // (One on a WebSocket stays while the socket is open.)
   for (const [id, v] of r.viewers) if (!v.socket?.open && now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
   const vs = [...r.viewers.values()];
-  if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0, regions: [], pred: false };
+  if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0, regions: [], pred: false, ranges: {} };
   const level = Math.min(...vs.map((v) => v.level));
   // Every viewer's regions finer than the level all are sent at, the same box once (finest
   // level), the finest first when there are too many.
@@ -236,7 +242,37 @@ function interestOf(r) {
     regions,
     // Integers predicted (PRED records) only when every viewer can undo them.
     pred: vs.every((v) => v.pred),
+    ranges: rangesOf(vs),
   };
+}
+
+/**
+ * The colour ranges the viewers show each variable in: every viewer's, or null where one shows a
+ * field computed from it, or sent none (a page from before ranges: its variables as precisely as
+ * ever).
+ */
+function rangesOf(vs) {
+  const out = {};
+  for (const v of vs) {
+    const own = v.ranges ?? Object.fromEntries(v.vars.map((k) => [k, null]));
+    for (const [k, r] of Object.entries(own)) {
+      if (r === null) out[k] = null;
+      else if (out[k] !== null && (out[k] ??= []).length < MAX_RANGES) out[k].push(r);
+    }
+  }
+  return out;
+}
+
+/** A viewer's ranges ({ var: [lo, hi, log] | null }), checked; null when it sent none. */
+function takeRanges(ranges) {
+  if (!ranges || typeof ranges !== 'object' || Array.isArray(ranges)) return null;
+  const out = {};
+  for (const [k, r] of Object.entries(ranges).slice(0, 16)) {
+    if (!/^[\w.-]{1,32}$/.test(k)) continue;
+    const ok = Array.isArray(r) && r.length === 3 && r.every(Number.isFinite) && r[1] > r[0];
+    out[k] = ok ? [r[0], r[1], r[2] ? 1 : 0] : null;
+  }
+  return out;
 }
 
 function send(r, event, data) {
@@ -254,7 +290,7 @@ function takeWants(r, name, viewerId, w, socket = null) {
   const everyMs = Number.isFinite(w.everyMs) ? Math.max(MIN_EVERY_MS, w.everyMs) : 1000;
   const regions = takeRegions(w.regions);
   const was = r.viewers.get(viewerId);
-  r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, pred: w.pred === true, seen: Date.now(), served: was?.served ?? null, socket: socket ?? was?.socket ?? null });
+  r.viewers.set(viewerId, { vars, level, bits, everyMs, regions, pred: w.pred === true, ranges: takeRanges(w.ranges), seen: Date.now(), served: was?.served ?? null, socket: socket ?? was?.socket ?? null });
   if (!was || was.vars.join() !== vars.join() || was.everyMs !== everyMs) log(`${name}: viewer ${viewerId}${socket ? ' (socket)' : ''} (${vars.join(', ')}; level ${level}, ${bits} bits, every ${everyMs / 1000} s)`);
   if (JSON.stringify(was?.regions ?? []) !== JSON.stringify(regions))
     log(`${name}: viewer ${viewerId} regions ${regions.map((g) => `[${g.lo.join(',')}]-[${g.hi.join(',')}] to ${g.level}`).join('; ') || 'none'}`);

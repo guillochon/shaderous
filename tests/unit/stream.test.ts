@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeRecord, FrameDecoder, FrameEncoder, predictRecord, type FrameBlocks } from '../../src/stream/codec';
+import { decodeRecord, displayStep, FrameDecoder, FrameEncoder, predictRecord, type FrameBlocks } from '../../src/stream/codec';
 import { packFrame, snapshotReader, streamHeader } from '../../src/stream/job';
 import { joinFrame, splitFrame, SAME, UNIFORM, QUANT, RAW, PRED, HEAD } from '../../src/stream/wire.js';
 import type { Snapshot } from '../../src/io/snapshot';
@@ -131,6 +131,55 @@ describe('live stream frames', () => {
       expect(Array.from(p.data.vel1)).toEqual(Array.from(a.data.vel1));
       expect(await gzipped(pred)).toBeLessThan(await gzipped(plain));
     }
+  });
+
+  it('finds the error a colour range allows, in the transform the variable is sent in', () => {
+    const levels = 4096;
+    expect(displayStep(undefined, 'rho', true, levels)).toBe(-1);
+    expect(displayStep({}, 'rho', true, levels)).toBe(Infinity);
+    expect(displayStep({ rho: null }, 'rho', true, levels)).toBe(-1);
+    // The same scale: the range over the levels; the finest of several viewers'.
+    expect(displayStep({ vel1: [[-1, 1, 0], [0, 0.5, 0]] }, 'vel1', false, levels)).toBeCloseTo(0.5 / levels, 12);
+    expect(displayStep({ rho: [[1, 16, 1]] }, 'rho', true, levels)).toBeCloseTo(4 / levels, 12);
+    // A linear scale of a variable sent in log2: as fine as the top of the range needs.
+    expect(displayStep({ rho: [[0, 8, 0]] }, 'rho', true, levels)).toBeCloseTo(8 / levels / (8 * Math.LN2), 12);
+    // A log scale of a variable sent as it is: as fine as the bottom needs.
+    expect(displayStep({ vel1: [[2, 8, 1]] }, 'vel1', false, levels)).toBeCloseTo((2 / levels) * 2 * Math.LN2, 12);
+    // A range that says nothing: as precisely as each block allows.
+    expect(displayStep({ rho: [[-1, 8, 1]] }, 'rho', true, levels)).toBe(-1);
+    expect(displayStep({ rho: [[3, 3, 0]] }, 'rho', true, levels)).toBe(-1);
+  });
+
+  it('sends a variable no viewer shows to the frame’s error, smaller; one shown to its colour range', async () => {
+    const gzipped = async (b: Uint8Array) => (await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).byteLength;
+    const bits = 12;
+    const b = blocks();
+    const own = new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info, 16);
+    // Every variable a viewer shows a field computed from: as before, record for record.
+    expect(Array.from(new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info, 16, { rho: null, vel1: null }))).toEqual(Array.from(own));
+    // Shown by none: within the frame's error allowed, and smaller.
+    const coarse = new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info, 16, {});
+    const c = new FrameDecoder().decode(coarse).changed;
+    for (const [v, log] of [['rho', true], ['vel1', false]] as const) {
+      const { e, allowed } = worst(b.data[v], c.data[v], log, bits);
+      expect(e).toBeLessThanOrEqual(allowed * 1.001 + 1e-6);
+    }
+    expect(await gzipped(coarse)).toBeLessThan(await gzipped(own));
+    // Shown in a colour range narrower than a block's range over the levels: as precisely as the
+    // block allows (a range never makes a block finer than that), as before.
+    const o = new FrameDecoder().decode(own).changed;
+    const narrow = new FrameDecoder().decode(new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info, 16, { vel1: [[-0.1, 0.1, 0]] })).changed;
+    expect(Array.from(narrow.data.vel1)).toEqual(Array.from(o.data.vel1));
+    // Within a range's levels where they are coarser than the block's.
+    const mid = new FrameDecoder().decode(new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info, 16, { vel1: [[-0.5, 0.5, 0]] })).changed;
+    let e = 0;
+    for (let i = 0; i < b.data.vel1.length; i++) e = Math.max(e, Math.abs(b.data.vel1[i] - mid.data.vel1[i]));
+    expect(e).toBeLessThanOrEqual((1 / 2 ** bits) * 1.001);
+    // Density shown on a linear scale, sent in log2: within the range's levels below its top.
+    const lin = new FrameDecoder().decode(new FrameEncoder().encode(b, ['rho', 'vel1'], bits, info, 16, { rho: [[0, 20, 0]] })).changed;
+    e = 0;
+    for (let i = 0; i < b.data.rho.length; i++) if (b.data.rho[i] <= 20) e = Math.max(e, Math.abs(b.data.rho[i] - lin.data.rho[i]));
+    expect(e).toBeLessThanOrEqual((20 / 2 ** bits) * 1.001);
   });
 
   it('sends a block whose values the viewer still holds as SAME, and the viewer stays within the error', () => {

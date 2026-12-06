@@ -4,6 +4,7 @@
 // stepping goes on. Without the simulation classes: AmrSim and Sim call encodeStreamPack with
 // their own pipeline and textures, and stream/gpu_pack.ts plans the blocks and assembles the frame.
 import { bindGroupUsed, computePipeline } from '../gpu/device';
+import { displayStep, type ShowRanges } from './codec';
 import { assemble } from '../gpu/shaders';
 import { beginPass } from '../gpu/timing';
 import { HEAD, PRED, QUANT, RAW, blockKey } from './wire.js';
@@ -92,6 +93,8 @@ export interface QuantFrame {
   bits: number;
   /** the blocks' rows (cells across x) to send integers predicted along (PRED records), or 0 */
   predict?: number;
+  /** the colour ranges viewers show the variables in (codec.ts ShowRanges) */
+  ranges?: ShowRanges;
 }
 export interface QuantResult {
   /** per block, per variable, the record (stream/wire.ts) */
@@ -148,7 +151,7 @@ export class GpuQuantizer {
     const planes = raw ? 4 : f.bits <= 8 ? 1 : 2;
     const slot = 3 + (planes * cells) / 4;
     const keys = Array.from({ length: n }, (_, i) => blockKey(f.levels[i], f.locations[3 * i], f.locations[3 * i + 1], f.locations[3 * i + 2]));
-    const qin = new Uint32Array(8 + 2 * nv + n * nv);
+    const qin = new Uint32Array(8 + 2 * nv + n * nv + 2 * nv);
     // (qpred holds a block's integers in workgroup memory: 4096 at most.)
     const row = !raw && f.predict && f.predict <= 255 && cells <= 4096 && cells % f.predict === 0 ? f.predict : 0;
     qin.set([n, nv, cells, raw ? 0 : f.bits, slot, row]);
@@ -157,6 +160,14 @@ export class GpuQuantizer {
       qin[8 + nv + k] = this.varWas.get(v) ?? NONE;
     });
     for (let t = 0; t < n; t++) f.vars.forEach((v, k) => (qin[8 + 2 * nv + t * nv + k] = this.heldAt.get(`${keys[t]}|${v}`) ?? NONE));
+    // The error the viewers' colours allow, sent in log2 and as it is (qframe picks): -1, as
+    // precisely as each block allows; 3e38, no viewer shows it.
+    const qf = new Float32Array(qin.buffer);
+    const at = 8 + 2 * nv + n * nv;
+    f.vars.forEach((v, k) => [true, false].forEach((log, j) => {
+      const e = raw ? -1 : displayStep(f.ranges, v, log, 2 ** f.bits);
+      qf[at + 2 * k + j] = e === Infinity ? 3e38 : e;
+    }));
     const S = GPUBufferUsage.STORAGE;
     const buf = (label: string, size: number, usage: number) => d.createBuffer({ label: `stream quant: ${label}`, size: Math.max(16, Math.ceil(size / 4) * 4), usage });
     const qinBuf = buf('header', qin.byteLength, S | GPUBufferUsage.COPY_DST);

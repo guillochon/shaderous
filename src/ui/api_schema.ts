@@ -237,6 +237,7 @@ export const API_METHODS: ApiMethod[] = [
           bits: { type: 'integer', minimum: 1, maximum: 32, description: 'Bits a value, 1 to 16; anything more sends float32' },
           predict: { type: 'boolean', description: 'Send each quantized value as its difference from a prediction from its neighbours (smaller once compressed; every viewer must be able to undo it)' },
           cpu: { type: 'boolean', description: 'Pack from the run’s snapshot on the CPU, stopping the run, even where the GPU could pack it while the run goes on (a check)' },
+          ranges: { type: 'object', description: 'Per variable, the colour ranges viewers show it in, [lo, hi, log] each (log 1: a log scale), or null where one shows a field computed from it: the precision each needs. A variable not listed goes out to the frame’s own error allowed (its range over 2^bits); without ranges, every variable as precisely as its block’s range allows' },
           regions: {
             type: 'array',
             description: 'Boxes sent finer than `level`, each down to its own level (the mesh graded around them to keep 2:1 balance)',

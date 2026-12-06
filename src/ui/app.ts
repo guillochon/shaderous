@@ -2500,6 +2500,7 @@ async function followRun(url: string, opts: FollowOptions = {}): Promise<Followe
       viewSize: () => [canvas.width, canvas.height],
       viewBounds: boxOnScreen,
       flat: flatView,
+      shownRange,
     },
     opts,
   );
@@ -3482,6 +3483,7 @@ function bind() {
     const k = units().scale(viewMeasure());
     view.lo = numOr($<HTMLInputElement>('lo'), view.lo * k) / k;
     view.hi = numOr($<HTMLInputElement>('hi'), view.hi * k) / k;
+    rangeSet();
   };
   on('lo', manual);
   on('hi', manual);
@@ -6698,7 +6700,27 @@ function updateRange(d: Diagnostics) {
   }
   view.lo = lo;
   view.hi = hi;
+  rangeSet();
   showRange();
+}
+
+/** The field and scale the view's lo and hi were last set for (rangeSet), as rangeKeyNow() says it. */
+let rangedFor = '';
+const rangeKeyNow = () => `${view.field}|${view.species}|${view.log && !LINEAR_FIELDS.has(view.field)}`;
+/** The view's lo and hi were just set for the field shown. */
+function rangeSet() {
+  rangedFor = rangeKeyNow();
+}
+
+/**
+ * The colour range the view shows its field in, [lo, hi, log] (log 1: a log scale), for a live
+ * stream's viewer to tell the job (stream/follow.ts): null when it is not yet the range of this
+ * field and scale (the field just changed), or in the projection view (whose colours are of
+ * columns, not cells).
+ */
+function shownRange(): [number, number, number] | null {
+  if (rangedFor !== rangeKeyNow() || projecting() || !(view.hi > view.lo)) return null;
+  return [view.lo, view.hi, view.log && !LINEAR_FIELDS.has(view.field) ? 1 : 0];
 }
 
 // The live readouts are written into text nodes created once, inside fixed-size boxes with
@@ -7856,6 +7878,7 @@ const api = installApi(
     setAutoRange(on) {
       $<HTMLInputElement>('auto').checked = on;
     },
+    rangeSet,
     sync: () => syncControls(),
     runningSpec: () => runningSpec(cfg),
     applySpec,

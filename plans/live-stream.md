@@ -247,6 +247,16 @@ Checked on the GPU, the same state packed with and without: identical values dec
 
 (zstd's figures again include the copied half of the box, which prediction can make it miss.) Undoing it costs the viewer about 5.5 ms more per million cells (a 2 MB frame decodes in 31 ms instead of 25, warm). Locally at 512^2 and 30 fps (density only), the relay received 153 kB a frame instead of 192 kB, and each page showed 25.8 frames a second; with a page of the older build watching too, frames went plain (191 kB), and both showed 26.2.
 
+### Precision from the frame and the viewers' colour ranges
+
+Sending only the bits that changed since the last frame (temporal deltas) was measured first, and is useless at the live cadence: KH 512^2 frames 0.2 s apart change in nearly every cell by more than a step of 12 bits, so the differences cost as much as the values.
+
+What does help is not quantizing a quiet block finer than the rest of the frame. A block's 12 bits of its own range give a block whose values span 1e-4 of the frame's range steps 1e-4 times finer than any other block, which no display can show. Now each variable has a frame-wide error allowed, eps = (frame's range) / 2^bits, in the transform (log2 for density and pressure when positive). A block is quantized with step max(blockRange / L, 2 eps), its record's hi widened to lo + step L, so decoders are unchanged. Tests for SAME and UNIFORM use the same eps.
+
+To avoid banding where a viewer's colour range is narrower than the frame's, each viewer tells the job the range it shows (`ranges` in its wants: `{var: [lo, hi, log]}`), for a field that shows one variable as it is (density, pressure, the velocity components; not relativistic runs, not the projection view). A variable a field computes from is sent as `null`: the block's own precision, as before. A variable the field does not read is left out: the frame's eps. The page snaps its range to a grid of a quarter of its width or less, so wants change only when the range does by that much. The relay merges per variable: any `null` wins, otherwise the lists are joined (16 at most), and a viewer that sends no `ranges` makes all its variables `null`. The job uses eps = min(frame eps, the finest any range needs), and never refines past the block's own 12 bits. Without `ranges` at all (an older relay or job), every block keeps its own precision.
+
+Measured at KH 512^2, 12 bits, the GPU and CPU encoders agreeing: frames shrank by 53 to 57% (582 to 271 kB after zstd, four variables), and the worst errors matched the theory: 3.7e-4 in log2 with no ranges, 1.8e-4 with density shown over the middle half of its range on a log scale, 20/4096 on a linear scale [0, 20]. On the wire, with a page showing density, about 750 kbit a frame instead of 1275 (41% less). A manual colour range reaches the relay 0.1 to 0.2 s after it is set, and a range 0.01 wide around density 1.5 shades smoothly, without bands.
+
 ### The page while following
 
 - Run turns into Pause while a run is followed, and into Follow once paused. Paused, the page asks the relay for nothing: its socket (or events) closed, its wants no longer renewed, so the relay forgets the viewer at once. Its field can still change, baked from what is held. Follow loads the header again (the run may have started afresh) and goes on from what is held. Step and Reset stay off.
@@ -526,8 +536,9 @@ In situ tools exist but none serves raw, view-driven data to many browsers that 
    retries, the cluster's network and the chained jobs.
 2. Frames to viewers over the WebSocket, or announced on it and fetched by HTTP (which caches
    and proxies more easily, and suits stage 1's shared pieces).
-3. Whether the default precision is 12 bits of each block's range or a fixed error relative to
-   the viewer's colour range (fewer bits where a block's range is small against the display's).
+3. ~~Whether the default precision is 12 bits of each block's range or a fixed error relative to
+   the viewer's colour range.~~ Decided: no finer than the frame's error, or than the viewers'
+   colour ranges need ("Precision from the frame and the viewers' colour ranges", above).
 4. Whether the viewer must run the job's build: the field arrives baked, so a different build
    mostly works; the header carries the version and the viewer says when it differs.
 

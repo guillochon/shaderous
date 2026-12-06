@@ -156,7 +156,7 @@ export class GpuFrameEncoder {
         const p = framePlan(mesh, g, g.fileLevel, req, g.vars);
         fp = p;
         gen = this.gen;
-        return { ...p, finish: (enc, values, n) => this.quant.encode(enc, values, n, { levels: p.levels, locations: p.locations, vars: p.vars, bits: req.bits, predict: req.predict ? g.blockSize[0] : 0 }) };
+        return { ...p, finish: (enc, values, n) => this.quant.encode(enc, values, n, { levels: p.levels, locations: p.locations, vars: p.vars, bits: req.bits, predict: req.predict ? g.blockSize[0] : 0, ranges: req.ranges }) };
       },
       done: (packed) => take(this.assemble(packed, fp!, gen, cells, req.bits)),
       fail: (e) => {

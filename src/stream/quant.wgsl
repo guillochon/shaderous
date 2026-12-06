@@ -4,10 +4,13 @@
 //   qrange (a workgroup per block and variable): the block's range of its finite values, and
 //     whether all are finite
 //   qframe (a workgroup per variable): the frame's range; log2 if the variable may be sent so
-//     and is positive everywhere; the error allowed, the range over 2^bits in the transform
+//     and is positive everywhere; the error allowed, the range over 2^bits in the transform, or
+//     what the viewers' colours allow when that is less (stored negated when the integers'
+//     step is each block's own: viewers show a field computed from the variable)
 //   qcode (a workgroup per block and variable): SAME when every value is within the error
 //     allowed of what the viewer holds, UNIFORM when the block's range is within it, RAW when a
-//     value is not finite (or bits say float32), else QUANT; and what the viewer holds after
+//     value is not finite (or bits say float32), else QUANT, its step no finer than twice the
+//     error allowed (the record's top widened to say so); and what the viewer holds after
 // and, when asked (QIN[5], the row length), a fourth:
 //   qpred (a workgroup per block and variable): a QUANT record made PRED, as codec.ts
 //     predictRecord does (what the viewer holds is unchanged: the same integers)
@@ -15,7 +18,9 @@
 // QIN: [0] blocks, [1] variables, [2] cells per block, [3] bits (0: float32), [4] words per
 // record slot, [5] the blocks' rows to predict along (0: no prediction; at most 4096 cells), then per variable (from 8) 1 if it may go out in log2, and (from 8 + nv) its place
 // in the last frame's FRAME_PREV (NONE: not in it), then (from 8 + 2 nv) per block and variable
-// the index of what the viewer holds in HELD_PREV (NONE: nothing). HELD_PREV and FRAME_PREV are
+// the index of what the viewer holds in HELD_PREV (NONE: nothing), then per variable two f32s:
+// the error the viewers' colours allow in log2 and as it is (codec.ts displayStep: -1, the
+// block's own step; 3e38, none shows it). HELD_PREV and FRAME_PREV are
 // the HELD_NEW and FRAME of the frame encoded before, read back or not.
 // OUT: per block and variable a slot of QIN[4] words: the record's head (codec.ts head(): kind,
 // planes, bits; lo; hi) and its byte planes; a RAW record that does not fit (a value not
@@ -117,7 +122,13 @@ fn qframe(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
       g1 = log2(g1);
     }
     let bits = QIN[3];
-    let eps = select(0.0, (g1 - g0) / exp2(f32(bits)), bits != 0u && g1 > g0);
+    var eps = select(0.0, (g1 - g0) / exp2(f32(bits)), bits != 0u && g1 > g0);
+    let shown = bitcast<f32>(QIN[8u + 2u * nv + n * nv + 2u * v + select(1u, 0u, log)]);
+    if (shown < 0.0) {
+      eps = -eps;
+    } else {
+      eps = min(eps, shown);
+    }
     FRAME[4u * v] = select(0.0, 1.0, log);
     FRAME[4u * v + 1u] = g0;
     FRAME[4u * v + 2u] = g1;
@@ -139,7 +150,8 @@ fn qcode(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) 
   let v = wg.y;
   let rec = wg.x * nv + v;
   let log = FRAME[4u * v] != 0.0;
-  let eps = FRAME[4u * v + 3u];
+  let own = FRAME[4u * v + 3u] < 0.0;
+  let eps = abs(FRAME[4u * v + 3u]);
   let raw = bits == 0u;
   let prev = QIN[8u + 2u * nv + rec];
   // Held in the same transform as this frame's (log2 or not), to compare with.
@@ -214,6 +226,8 @@ fn qcode(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) 
     for (var c = i; c < cells; c += WG) { HELD_NEW[base + c] = mid; }
     return;
   }
+  // (No finer than twice the error allowed: the record's top widened to say so.)
+  if (!own) { hi = lo + max((hi - lo) / L, 2.0 * eps) * L; }
   if (i == 0u) { OUT[o] = head(QUANT, planes, bits); OUT[o + 1u] = bitcast<u32>(lo); OUT[o + 2u] = bitcast<u32>(hi); }
   let scale = L / (hi - lo);
   let step = (hi - lo) / L;

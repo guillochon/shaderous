@@ -2,12 +2,51 @@
 // variable goes out as SAME when the viewer's copy is still within the error allowed, as one
 // number when the block is uniform to within it, and otherwise as integers of `bits` bits
 // spanning the block's own range, in log2 for positive variables. The error allowed, for each
-// variable of a frame, is its range over the whole frame over 2^bits (in the transform), so
-// every value a viewer holds is within that of the run's, whichever kind of record brought it.
+// variable of a frame, is its range over the whole frame over 2^bits (in the transform), or less
+// where a viewer's colour range needs less (displayStep), so every value a viewer holds is
+// within that of the run's, whichever kind of record brought it. The integers' step is the
+// block's range over 2^bits - 1, but no finer than twice the error allowed (a smooth block's
+// integers then span less than `bits` bits, and compress to less): unless the viewers show a
+// field computed from the variable, where it is the block's own (StreamRequest.ranges).
 import { blockKey, HEAD, joinFrame, PRED, QUANT, RAW, SAME, splitFrame, UNIFORM, type FrameJson } from './wire.js';
 
 /** Variables sent as log2 of the value when positive everywhere in a frame. */
 const LOG_VARS = new Set(['rho', 'press']);
+
+/**
+ * Per variable, the colour ranges viewers show it in, as [lo, hi, log] (log 1: a log scale), in
+ * the variable's own units; null where a viewer shows a field computed from it. A variable not
+ * listed may go out to the frame's error allowed; with no ranges at all, every variable goes out
+ * as precisely as its block's range allows (a relay or viewer from before ranges).
+ */
+export type ShowRanges = Record<string, [number, number, number][] | null>;
+
+/**
+ * The error allowed in variable `v` (in its transform: log2 when `log`) for the viewers to see no
+ * steps in their colours: `levels` levels across each one's colour range, at the end of the range
+ * where the transform is coarsest. -1: as precisely as each block's range allows (a computed
+ * field, or a range that says nothing); Infinity: no viewer shows it (the frame's error allowed).
+ */
+export function displayStep(ranges: ShowRanges | undefined, v: string, log: boolean, levels: number): number {
+  if (!ranges) return -1;
+  if (!(v in ranges)) return Infinity;
+  const list = ranges[v];
+  if (!list) return -1;
+  let e = Infinity;
+  for (const [a, b, d] of list) {
+    const shown = !!d;
+    if (!(b > a) || (shown && !(a > 0))) return -1;
+    const width = shown ? Math.log2(b) - Math.log2(a) : b - a;
+    if (!(width > 0) || !Number.isFinite(width)) return -1;
+    const step = width / levels;
+    // A log scale of a variable sent as it is: finest at the bottom of the range; a linear
+    // scale of one sent in log2: at the top.
+    const x = shown === log ? step : log ? (b > 0 ? step / (b * Math.LN2) : -1) : step * a * Math.LN2;
+    if (!(x > 0)) return -1;
+    e = Math.min(e, x);
+  }
+  return e;
+}
 
 /** Blocks of a merged mesh with their variables (io/view.ts ViewBatch). */
 export interface FrameBlocks {
@@ -39,8 +78,11 @@ export class FrameEncoder {
   /** `counter`: the frames' sequence, shared with another encoder of the same stream (stream/gpu_pack.ts). */
   constructor(private counter = { seq: 0 }) {}
 
-  /** `predict`: the blocks' rows (cells across x) to send integers predicted (PRED records), or 0 (QUANT). */
-  encode(blocks: FrameBlocks, vars: string[], bits: number, info: FrameInfo, predict = 0): Uint8Array {
+  /**
+   * `predict`: the blocks' rows (cells across x) to send integers predicted (PRED records), or 0
+   * (QUANT). `ranges`: the colour ranges viewers show the variables in (ShowRanges).
+   */
+  encode(blocks: FrameBlocks, vars: string[], bits: number, info: FrameInfo, predict = 0, ranges?: ShowRanges): Uint8Array {
     const n = blocks.levels.length;
     const cells = n ? blocks.data[vars[0]].length / n : 0;
     const keys = Array.from({ length: n }, (_, i) => keyOf(blocks, i));
@@ -67,7 +109,11 @@ export class FrameEncoder {
         if (x[c] < gmin) gmin = x[c];
         if (x[c] > gmax) gmax = x[c];
       }
-      const eps = raw || !(gmax > gmin) ? 0 : (gmax - gmin) / (L + 1);
+      const frameEps = raw || !(gmax > gmin) ? 0 : (gmax - gmin) / (L + 1);
+      // The viewers' colours: as precisely as each block allows (own), or to the error allowed.
+      const shown = raw ? -1 : displayStep(ranges, v, log, L + 1);
+      const own = shown < 0;
+      const eps = own ? frameEps : Math.min(frameEps, shown);
       const recs: Uint8Array[] = [];
       for (let i = 0; i < n; i++) {
         const cur = x.subarray(i * cells, (i + 1) * cells);
@@ -108,8 +154,9 @@ export class FrameEncoder {
           counts.uniform++;
           continue;
         }
+        // (No finer than twice the error allowed: the record's top widened to say so.)
         const flo = Math.fround(lo);
-        const fhi = Math.fround(hi);
+        const fhi = own ? Math.fround(hi) : Math.fround(flo + Math.max((hi - lo) / L, 2 * eps) * L);
         const r = new Uint8Array(HEAD + planes * cells);
         r.set(head(QUANT, planes, bits, flo, fhi));
         const keep = new Float32Array(cells);

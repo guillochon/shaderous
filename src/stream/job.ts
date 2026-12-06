@@ -7,7 +7,7 @@
 import type { AthdfReader } from '../io/athdf';
 import { blockCells, maxLevel, type Snapshot } from '../io/snapshot';
 import { blocksOfUniform, countAtCap, streamForView, type ViewBatch } from '../io/view';
-import { FrameEncoder } from './codec';
+import { FrameEncoder, type ShowRanges } from './codec';
 import { regionCaps, type Region } from './regions.js';
 
 /** What the viewers want of the job, as the relay sums it up (tools/stream/relay.mjs). */
@@ -22,6 +22,8 @@ export interface StreamRequest {
   regions?: Region[];
   /** send integers predicted from their neighbours (PRED records, smaller once compressed): every viewer can undo it */
   predict?: boolean;
+  /** the colour ranges viewers show the variables in (codec.ts ShowRanges): what precision each needs */
+  ranges?: ShowRanges;
   /** pack from the run's snapshot on the CPU even where the GPU could (stopping the run; a check) */
   cpu?: boolean;
 }
@@ -121,5 +123,5 @@ export function packFrame(s: Snapshot, req: StreamRequest, enc: FrameEncoder): U
   const caps = Array.from({ length: fileLevel + 1 }, (_, l) => countAtCap(head, l));
   // The tree the viewer builds for this mesh: its leaves and their ancestors (its atlas's slots).
   const nodes = countAtCap({ ...head, levels: levels.subarray(0, leaves), locations: locations.subarray(0, 3 * leaves) }, fileLevel).nodes;
-  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps, nodes, regions, inner: n - leaves }, req.predict && head.blockSize[0] <= 255 ? head.blockSize[0] : 0);
+  return enc.encode({ levels, locations, data }, vars, req.bits, { time: s.time, steps: s.steps, level, fileLevel, caps, nodes, regions, inner: n - leaves }, req.predict && head.blockSize[0] <= 255 ? head.blockSize[0] : 0, req.ranges);
 }
