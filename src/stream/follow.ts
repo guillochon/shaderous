@@ -329,7 +329,10 @@ export class Follower {
     try {
       while (this.inbox.length && !this.stopped) {
         // Not before its turn: a frame's gap after the last shown, unless frames are piling up.
-        const wait = this.pace.shown + 0.9 * this.pace.gap - performance.now();
+        // Never longer than the gap asked for: arrivals follow this page's own asks, so a gap
+        // measured long (a mesh being built) would otherwise hold every frame after it back.
+        const gap = Math.min(this.pace.gap, this.opts.everyMs ?? DEFAULT_EVERY_MS);
+        const wait = this.pace.shown + 0.9 * gap - performance.now();
         if (this.inbox.length < AHEAD && wait > 0) await new Promise((ok) => setTimeout(ok, Math.min(wait, MAX_PACE_MS)));
         if (this.stopped) break;
         const { bytes, a } = this.inbox.shift()!;

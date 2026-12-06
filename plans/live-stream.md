@@ -176,10 +176,17 @@ At 30 fps the measured limit was the job's upload instead: 2048^2 with four leve
 - **Back-pressure:** the page posts frames in order. The runner answers each post once its queue to the relay has room, and the page packs no more while two frames are on their way. The runner asks for the tap again each time it asks the relay what viewers want (once a second), and stops it when no one is watching, at the run's end and before sending a header again.
 - **Viewer:** on the socket, the page asks for the next frame as soon as one arrives, before decoding it. It holds at most two frames and shows them spaced by the mean time between arrivals.
 
-Checked (`tapcheck` in the session's scratchpad: 2D Kelvin-Helmholtz, frames at 12 bits decoded one after another as a viewer does): frames came in order with times rising. What a viewer held at the end matched a float32 snapshot of the state to within 0.6 of a quantization step, on a uniform grid (with blocks sent as unchanged) and on three levels. Asked for 10 fps:
-- 256^2 with three levels: 8 frames a second, the run 12% slower.
-- 512^2 uniform: 3.6 frames a second of 2 MB each, the run 15% slower.
-- Locally with a relay (512^2 uniform): the job sent 7.7 frames a second, and each page showed 1 to 2. Every 546 kB frame changes all 1024 blocks, and the viewers shared the GPU with the job and with other runs. The viewer's own cost per frame is the next limit to measure, on a GPU with nothing else on it.
+Checked (`tapcheck` in the session's scratchpad: 2D Kelvin-Helmholtz, frames at 12 bits decoded one after another as a viewer does): frames came in order with times rising. What a viewer held at the end matched a float32 snapshot of the state to within 0.6 of a quantization step, on a uniform grid (with blocks sent as unchanged) and on three levels.
+
+Measured on an idle GPU, the job alone, 6000 steps per run:
+- 256^2 with three levels (160 blocks, 337 kB a frame): a frame costs the run 0.6 ms. The tap gave 28.6 frames a second when asked for 30, and 93 when asked for 100.
+- 512^2 uniform (1024 blocks, every one changed each frame, 2 MB for four variables): about 7 to 14 frames a second whatever is asked for. The page's post of each frame takes about 17 ms of its main thread, and at most two frames are on their way. In some runs a frame cost the run about 100 ms rather than 11, unexplained so far.
+
+With a relay on the same machine, two viewers at 30 fps (one with the viewer code before this change, for comparison):
+- 512^2 uniform: the job sent 14.2 frames a second, and each page showed 13.1 to 13.2.
+- 256^2 with three levels: the job sent 28.0, and each page showed 26.0 to 26.1.
+
+Locally the new viewer only matches the old one: with next to no delay on the link, asking ahead gains nothing. A first version spaced frames by their mean arrival gap with no cap. Arrivals follow the page's own asks, so a slow first frame (the mesh being built) held every later frame back by about half a second. The gap is now capped at the interval the viewer asked for.
 
 Next: a job on a pod streaming to it.
 
