@@ -10,9 +10,10 @@
 //     value is not finite (or bits say float32), else QUANT; and what the viewer holds after
 //
 // QIN: [0] blocks, [1] variables, [2] cells per block, [3] bits (0: float32), [4] words per
-// record slot, then per variable (from 8) 1 if it may go out in log2, and (from 8 + nv) whether
-// it went out in log2 last frame (2: none held), then (from 8 + 2 nv) per block and variable
-// the index of what the viewer holds in HELD_PREV (NONE: nothing).
+// record slot, then per variable (from 8) 1 if it may go out in log2, and (from 8 + nv) its place
+// in the last frame's FRAME_PREV (NONE: not in it), then (from 8 + 2 nv) per block and variable
+// the index of what the viewer holds in HELD_PREV (NONE: nothing). HELD_PREV and FRAME_PREV are
+// the HELD_NEW and FRAME of the frame encoded before, read back or not.
 // OUT: per block and variable a slot of QIN[4] words: the record's head (codec.ts head(): kind,
 // planes, bits; lo; hi) and its byte planes; a RAW record that does not fit (a value not
 // finite in a quantized frame) has its head alone, its values in HELD_NEW. Then per variable
@@ -24,6 +25,7 @@
 @group(0) @binding(4) var<storage, read_write> BLK: array<f32>;
 @group(0) @binding(5) var<storage, read_write> FRAME: array<f32>;
 @group(0) @binding(6) var<storage, read_write> OUT: array<u32>;
+@group(0) @binding(7) var<storage, read> FRAME_PREV: array<f32>;
 
 const NONE = 0xffffffffu;
 const SAME = 0u;
@@ -136,8 +138,10 @@ fn qcode(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) 
   let eps = FRAME[4u * v + 3u];
   let raw = bits == 0u;
   let prev = QIN[8u + 2u * nv + rec];
-  let was = QIN[8u + nv + v];
-  let held = prev != NONE && was == select(0u, 1u, log);
+  // Held in the same transform as this frame's (log2 or not), to compare with.
+  let wk = QIN[8u + nv + v];
+  var held = false;
+  if (prev != NONE && wk != NONE) { held = (FRAME_PREV[4u * wk] != 0.0) == log; }
   let ok = BLK[3u * rec + 2u] != 0.0;
   let base = rec * cells;
   // The block in the transform: its range, and how far it is from what the viewer holds.

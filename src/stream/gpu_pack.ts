@@ -6,6 +6,7 @@
 // and assembles the frame.
 import { countAtCap } from '../io/view';
 import { GpuQuantizer, streamVars, type QuantResult, type StreamPackPlan, type StreamPacked, type StreamPackPlanner } from './gpu_encode';
+import type { PackWant, StreamTap } from './tap';
 import type { StreamRequest } from './job';
 import { regionCaps } from './regions.js';
 import { joinFrame, type FrameJson } from './wire.js';
@@ -27,6 +28,8 @@ export interface StreamSource {
   /** its mesh's grid as frames cut it (a uniform grid in blocks of 16), its finest level, and the variables it packs by code */
   streamGrid(): { rootSize: number[]; blockSize: number[]; fileLevel: number; vars: Record<string, number> };
   streamPack(plan: StreamPackPlanner): Promise<StreamPacked>;
+  /** frames taken from its steps as they are encoded (stream/tap.ts); null stops them */
+  setStreamTap(tap: StreamTap | null): Promise<void>;
 }
 
 export const isStreamSource = (s: unknown): s is StreamSource => !!s && typeof (s as StreamSource).streamPack === 'function';
@@ -107,7 +110,9 @@ export function uniformMesh(cells: number[]) {
 /**
  * The job's encoder of frames made on the GPU: as stream/codec.ts FrameEncoder (whose
  * sequence `counter` it shares, so the stream's frames count on whichever made them), what the
- * viewers hold kept on the GPU.
+ * viewers hold kept on the GPU. Frames come one at a time (frame) or tapped from the steps as
+ * they are encoded (tap), and each builds on the one packed before it: they must all reach the
+ * viewers, in order, or the stream starts again (reset).
  */
 export class GpuFrameEncoder {
   private quant: GpuQuantizer;
@@ -116,6 +121,8 @@ export class GpuFrameEncoder {
   last = { same: 0, uniform: 0, quant: 0, raw: 0, bytes: 0 };
   /** the last frame's step and blocks: a frame of the same, every block the same, is not sent */
   private lastKey = '';
+  /** counts resets: a frame packed before the last one built on what the viewers no longer hold */
+  private gen = 0;
 
   constructor(
     device: GPUDevice,
@@ -128,22 +135,43 @@ export class GpuFrameEncoder {
   reset() {
     this.quant.reset();
     this.lastKey = '';
+    this.gen++;
+  }
+
+  async ready() {
+    await this.quant.ready();
   }
 
   /**
-   * A frame of `src` for `req`; null when it would say nothing new: packed before the run took
-   * another step (frames asked for faster than it steps), with the same blocks, all the same.
+   * A pack of `src` for `req`, its frame (or null, as assemble) to `take` once read back. A
+   * pack that fails resets the stream, so those packed after it are dropped.
    */
-  async frame(src: StreamSource, req: StreamRequest): Promise<Uint8Array | null> {
-    await this.quant.ready();
+  private want(src: StreamSource, req: StreamRequest, take: (bytes: Uint8Array | null) => void, fail: (e: Error) => void): PackWant {
     const g = src.streamGrid();
+    const cells = g.blockSize[0] * g.blockSize[1] * g.blockSize[2];
     let fp: FramePlan | undefined;
-    const packed = await src.streamPack((mesh) => {
-      const p = framePlan(mesh, g, g.fileLevel, req, g.vars);
-      fp = p;
-      return { ...p, finish: (enc, values, cells) => this.quant.encode(enc, values, cells, { levels: p.levels, locations: p.locations, vars: p.vars, bits: req.bits }) };
-    });
-    const p = fp!;
+    let gen = this.gen;
+    return {
+      plan: (mesh) => {
+        const p = framePlan(mesh, g, g.fileLevel, req, g.vars);
+        fp = p;
+        gen = this.gen;
+        return { ...p, finish: (enc, values, n) => this.quant.encode(enc, values, n, { levels: p.levels, locations: p.locations, vars: p.vars, bits: req.bits }) };
+      },
+      done: (packed) => take(this.assemble(packed, fp!, gen, cells, req.bits)),
+      fail: (e) => {
+        this.reset();
+        fail(e);
+      },
+    };
+  }
+
+  /**
+   * The frame of a pack read back; null when it would say nothing new (packed before the run
+   * took another step, with the same blocks, all the same), or when packed before a reset.
+   */
+  private assemble(packed: StreamPacked, p: FramePlan, gen: number, cells: number, bits: number): Uint8Array | null {
+    if (gen !== this.gen) return null;
     const q = packed.result as QuantResult;
     const n = p.levels.length;
     const key = `${packed.steps}|${p.vars.join()}|${p.levels.join()}|${p.locations.join()}`;
@@ -160,15 +188,41 @@ export class GpuFrameEncoder {
       regions: p.regions,
       inner: n - p.leaves,
       seq: ++this.counter.seq,
-      cells: g.blockSize[0] * g.blockSize[1] * g.blockSize[2],
+      cells,
       vars: p.vars,
       log: q.log,
-      bits: req.bits,
+      bits,
       levels: Array.from(p.levels),
       locations: Array.from(p.locations),
     };
     const out = joinFrame(json, q.records);
     this.last = { ...q.counts, bytes: out.length };
     return out;
+  }
+
+  /** A frame of `src` for `req`, packed at once (or at the end of the cycle being encoded); null as assemble. */
+  async frame(src: StreamSource, req: StreamRequest): Promise<Uint8Array | null> {
+    await this.quant.ready();
+    let out: Uint8Array | null = null;
+    const w = this.want(src, req, (b) => (out = b), () => {});
+    let packed: StreamPacked;
+    try {
+      packed = await src.streamPack(w.plan);
+    } catch (e) {
+      w.fail(e instanceof Error ? e : new Error(String(e)));
+      throw e;
+    }
+    w.done(packed);
+    return out;
+  }
+
+  /**
+   * Frames of `src` tapped from its steps as they are encoded (StreamSource.setStreamTap): for
+   * `req()` as it stands when each is packed, every `every()` steps while `ready()`. Each goes to
+   * `take`, in order (null: nothing new, or dropped); a frame that fails resets the stream, and
+   * `fail` is told. Returns what to give setStreamTap.
+   */
+  tap(src: StreamSource, o: { req: () => StreamRequest; every: () => number; ready: () => boolean; take: (bytes: Uint8Array | null) => void; fail: (e: Error) => void }): StreamTap {
+    return { every: o.every, ready: o.ready, pack: () => this.want(src, o.req(), o.take, o.fail) };
   }
 }

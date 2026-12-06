@@ -868,10 +868,41 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   const streamCount = { seq: 0 };
   const streamEncoder = new FrameEncoder(streamCount);
   let gpuEncoder: GpuFrameEncoder | null = null;
+  /** counts resets: a frame waiting to be posted from before the last builds on what the relay no longer holds */
+  let streamGen = 0;
   const resetStream = () => {
     streamEncoder.reset();
     gpuEncoder?.reset();
+    streamGen++;
   };
+  /**
+   * Frames made on the GPU go to the server that serves the page one after another, in the order
+   * packed, each once the one before is taken (it answers once its queue to the relay has room).
+   * A frame not taken resets the stream: those after it are dropped.
+   */
+  let postTail: Promise<void> = Promise.resolve();
+  const postFrame = (bytes: Uint8Array): Promise<void> => {
+    const gen = streamGen;
+    const go = postTail.then(async () => {
+      if (gen !== streamGen) return;
+      const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
+      if (!res.ok) {
+        // The relay did not take it: what it holds is not what this side thinks it sent.
+        resetStream();
+        throw new Error(`the frame was not taken: ${await res.text()}`);
+      }
+    });
+    postTail = go.catch(() => {});
+    return go;
+  };
+  /**
+   * The frames tapped from the steps (streamTap): those packed and not yet taken by the server
+   * (at most TAP_AHEAD), and what went out since the runner last asked.
+   */
+  const TAP_AHEAD = 2;
+  let tapping: { sim: StreamSource; request: StreamRequest; everyMs: number; ahead: number } | null = null;
+  const tapNews = () => ({ frames: 0, bytes: 0, dropped: 0, last: null as null | Record<string, number>, error: null as string | null });
+  let tapSince = tapNews();
   /** The snapshot snapshotIn() set out, which snapshotPut() fills for loadSnapshot(). */
   let incomingSnapshot: { snap: Snapshot; arrays: Map<string, Int32Array | Float32Array> } | null = null;
   /** The .athdf file athdfPut is putting together for loadAthdf(), and how many bytes have come. */
@@ -1487,17 +1518,87 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         const ms = Math.round(performance.now() - t0);
         // Nothing new since the last frame (the run has not stepped): none sent.
         if (!bytes) return { skipped: true, ms, gpu };
-        const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
-        if (!res.ok) {
-          // The relay did not take it: what it holds is not what this side thinks it sent.
-          resetStream();
-          throw new Error(`the frame was not taken: ${await res.text()}`);
+        if (gpu) await postFrame(bytes);
+        else {
+          const res = await fetch('/__shaderous-stream/frame', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer>, headers: { 'content-type': 'application/octet-stream' } });
+          if (!res.ok) {
+            // The relay did not take it: what it holds is not what this side thinks it sent.
+            resetStream();
+            throw new Error(`the frame was not taken: ${await res.text()}`);
+          }
         }
         const head = splitFrame(bytes).json;
         const last = gpu ? gpuEncoder!.last : streamEncoder.last;
         return { seq: head.seq, time: head.time, level: head.level, fileLevel: head.fileLevel, blocks: head.levels.length, ms, gpu, ...last };
       };
       return gpu ? send() : serial(send);
+    },
+    /**
+     * The live stream: frames packed on the GPU every `everyMs` of stepping, from inside the
+     * batches of steps as they are encoded (stream/tap.ts), and posted as streamFrame posts
+     * them, while runs go on; null stops them. Returns what went out since the last call.
+     */
+    streamTap: async (opts: { request: StreamRequest; everyMs: number } | null) => {
+      const sim = app.sim();
+      const news = tapSince;
+      tapSince = tapNews();
+      if (!opts) {
+        if (tapping) await tapping.sim.setStreamTap(null);
+        tapping = null;
+        return news;
+      }
+      if (!isStreamSource(sim) || !sim.canStreamPack) throw new Error('this run does not pack its frames on the GPU: streamFrame packs them one at a time');
+      const everyMs = Math.max(1, opts.everyMs);
+      if (tapping?.sim === sim) {
+        // Asked again (what the viewers want may have changed): the next frames are packed for it.
+        tapping.request = opts.request;
+        tapping.everyMs = everyMs;
+        return news;
+      }
+      if (tapping) await tapping.sim.setStreamTap(null);
+      const s = sim as unknown as StreamSource & { device: GPUDevice };
+      if (gpuEncoder?.device !== s.device) gpuEncoder = new GpuFrameEncoder(s.device, streamCount);
+      const enc = gpuEncoder;
+      await enc.ready();
+      const t = (tapping = { sim, request: opts.request, everyMs, ahead: 0 });
+      const done = () => (t.ahead = Math.max(0, t.ahead - 1));
+      const tap = enc.tap(s, {
+        req: () => {
+          t.ahead++;
+          return t.request;
+        },
+        // As many steps as take `everyMs`, by the run's pace (run()), at least one.
+        every: () => {
+          const ms = paces.get(sim as unknown as Simulation)?.msPerStep;
+          return ms ? Math.max(1, Math.round(t.everyMs / ms)) : 1;
+        },
+        ready: () => t.ahead < TAP_AHEAD,
+        take: (bytes) => {
+          if (!bytes) {
+            done();
+            tapSince.dropped++;
+            return;
+          }
+          streamEncoder.reset();
+          const head = splitFrame(bytes).json;
+          const last = { seq: head.seq, time: head.time, level: head.level, fileLevel: head.fileLevel, blocks: head.levels.length, ...enc.last };
+          postFrame(bytes).then(
+            () => {
+              tapSince.frames++;
+              tapSince.bytes += bytes.length;
+              tapSince.last = last;
+            },
+            (e) => (tapSince.error = String(e?.message ?? e)),
+          ).finally(done);
+        },
+        fail: (e) => {
+          done();
+          streamEncoder.reset();
+          tapSince.error = e.message;
+        },
+      });
+      await s.setStreamTap(tap);
+      return news;
     },
     /** The live stream: send the next frame whole. */
     streamReset: () =>

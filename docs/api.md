@@ -402,6 +402,13 @@ sent as unchanged, and posts it to the server that serves the page; it returns t
 `seq`, `time`, `level`, `blocks`, `bytes`, how many records were `same`, `uniform`, `quant` and
 `raw`, and `ms`. `streamReset()` makes the next frame whole.
 
+`streamTap({ request, everyMs })` packs frames on the GPU from inside the batches of steps as
+they are encoded, one every `everyMs` of stepping (by the run's pace), each built on the one
+before, and posts them in order while runs go on; at most two are on their way, and the next
+waits for room. Called again, the frames after it follow the new request; `streamTap(null)`
+stops them. It returns what went out since the last call: `frames`, `bytes`, `dropped`
+(nothing new since the frame before), `last` (as `streamFrame` returns) and `error`.
+
 ### `state() → object`
 
 Returns `problem`, `label`, `ndim`, `n`, `amr`, `t`, `dt`, `steps`, `tEnd` (null if none),

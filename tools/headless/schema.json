@@ -1612,6 +1612,35 @@
    "changesRun": false
   },
   {
+   "name": "streamTap",
+   "summary": "The live stream: frames packed on the GPU every `everyMs` of stepping, from inside the batches of steps as they are encoded, and posted as streamFrame posts them while runs go on (at most two on their way: the rest wait for room); null stops them. Asked again, the next frames are packed for the new request. Returns what went out since the last call: frames, bytes, dropped (nothing new), the last frame (as streamFrame returns) and an error, if any.",
+   "args": [
+    {
+     "name": "opts",
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "request": {
+       "type": "object",
+       "description": "As streamFrame’s request (vars, level, bits, regions)"
+      },
+      "everyMs": {
+       "type": "number",
+       "minimum": 1,
+       "description": "Milliseconds of stepping between frames"
+      }
+     },
+     "required": [
+      "request",
+      "everyMs"
+     ]
+    }
+   ],
+   "changesRun": false
+  },
+  {
    "name": "streamReset",
    "summary": "The live stream: forget what frames were sent, so the next is sent whole (a relay started afresh).",
    "args": [],

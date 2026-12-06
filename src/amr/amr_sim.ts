@@ -23,7 +23,8 @@ import { bindGroup, bindGroupUsed, computePipeline, readTexture, rendersTo3d, te
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from '../gpu/progress';
 import { MAX, Reducer, SUM } from '../gpu/reduce';
 import { beginPass } from '../gpu/timing';
-import { encodeStreamPack, packPipeline, readStreamPack, streamVars, type StreamPackPlan, type StreamPackPlanner, type StreamPacked } from '../stream/gpu_encode';
+import { encodeStreamPack, packPipeline, streamVars, type StreamPackPlanner, type StreamPacked } from '../stream/gpu_encode';
+import { PackQueue, type StreamTap } from '../stream/tap';
 import { memoryBudget, noteAllocation } from '../gpu/memory';
 import { AmrGravity, FIELD_SLOTS, FIELD_SLOTS_BINS } from './gravity';
 import { AmrPressure } from './pressure';
@@ -1786,11 +1787,11 @@ export class AmrSim implements Simulation {
     }
     this.openCycle = null;
     // (A frame waiting for the cycle: packed from the state as it stands, as the diagnostics.)
-    if (this.packWant && !this.packEncoded) {
+    if (this.packWant) {
       const enc = this.device.createCommandEncoder();
       this.encodePack(enc);
       this.device.queue.submit([enc.finish()]);
-      this.readPack();
+      this.packs.submitted();
     }
     const go = this.diagAtClose;
     this.diagAtClose = null;
@@ -1833,6 +1834,8 @@ export class AmrSim implements Simulation {
     // A live stream's frame waiting for the cycle's end: every block in step here.
     if (this.packWant) this.encodePack(enc);
     const cycle = 1 << this.binK;
+    // A frame tapped from the steps, if one is due: not from steps that may be taken back.
+    this.packs.stepped(enc, cycle, !behind && !mayHold);
     // What the cycle asked for (amr/bins_cap.wgsl), for the cycle BIN_ASK_LAG after it.
     const ask = { value: null, buf: this.device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), wait: null };
     enc.copyBufferToBuffer(this.binArgs, 4 * BIN_WANT, ask.buf, 0, 4);
@@ -3206,6 +3209,7 @@ export class AmrSim implements Simulation {
           this.cur = 1 - this.cur;
         }
         this.encodeBurn(enc);
+        this.packs.stepped(enc, 1, !behind && !mayHold);
         this.stepsSinceFlag++;
         if (this.flagAfterStep(enc, mayHold)) {
           done++;
@@ -3310,6 +3314,7 @@ export class AmrSim implements Simulation {
       }
       syncScale(enc, this.cfg, this.clock, this.params, this.bh);
       this.encodeBurn(enc);
+      this.packs.stepped(enc, 1, !behind && !mayHold);
       this.stepsSinceFlag++;
       if (this.flagAfterStep(enc, mayHold)) {
         done++;
@@ -3964,7 +3969,7 @@ export class AmrSim implements Simulation {
       this.diagAtClose = null;
       go?.();
     }
-    this.readPack();
+    this.packs.submitted();
     this.burn?.poll?.();
     this.pollBins();
     this.readAsks();
@@ -4410,8 +4415,8 @@ export class AmrSim implements Simulation {
   /** The live stream's pack (stream/pack.wgsl), and a request waiting for a cycle's end. */
   private pPack?: GPUComputePipeline;
   private packWant: { plan: StreamPackPlanner; done: (r: StreamPacked) => void; fail: (e: Error) => void } | null = null;
-  /** A pack encoded with the cycle just encoded, to read back once submitted. */
-  private packEncoded: { clock: GPUBuffer; scratch: GPUBuffer[]; read: () => Promise<unknown>; plan: StreamPackPlan; done: (r: StreamPacked) => void; fail: (e: Error) => void } | null = null;
+  /** Packs encoded with the steps, read back once submitted, and the frames tapped from them (setStreamTap). */
+  private packs = new PackQueue((enc, plan) => this.encodePackOf(enc, plan));
   /** The leaves the GPU's tree has (as of the last uploadTree): the CPU's tree runs ahead of it while a re-mesh waits (pending). */
   private gpuLeaves: { levels: Int32Array; locations: Int32Array } | null = null;
 
@@ -4449,55 +4454,64 @@ export class AmrSim implements Simulation {
    */
   async streamPack(plan: StreamPackPlanner): Promise<StreamPacked> {
     if (!this.canStreamPack) throw new Error('this view holds one field, not the state: it has no frames to stream');
-    if (this.packWant || this.packEncoded) throw new Error('a frame is being packed already');
+    if (this.packWant) throw new Error('a frame is being packed already');
+    await this.packReady();
     const d = this.device;
-    if (!this.pPack) {
-      const h = hydroSlots(this.cfg);
-      const code = assemble('amr/field.wgsl', { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
-      this.pPack = await packPipeline(d, code);
-    }
-    if (!this.gpuLeaves) {
-      // The first frame: the GPU's tree is the CPU's but while a re-mesh waits to be applied.
-      if (this.pending) throw new Error('the mesh is being changed: the next frame will be packed');
-      this.gpuLeaves = this.leafMesh();
-    }
     return new Promise<StreamPacked>((done, fail) => {
       this.packWant = { plan, done, fail };
       if (!this.openCycle) {
         const enc = d.createCommandEncoder();
         this.encodePack(enc);
         d.queue.submit([enc.finish()]);
-        this.readPack();
+        this.packs.submitted();
       }
     });
   }
 
+  /**
+   * Frames taken from the steps as they are encoded (stream/tap.ts): every `tap.every()` steps,
+   * at a step or a cycle's end where every block stands at the same time, without ending a
+   * batch. Null stops them.
+   */
+  async setStreamTap(tap: StreamTap | null) {
+    if (tap) {
+      if (!this.canStreamPack) throw new Error('this view holds one field, not the state: it has no frames to stream');
+      await this.packReady();
+    }
+    this.packs.tap = tap;
+  }
+
+  /** The pack's pipeline, and the mesh the GPU holds. */
+  private async packReady() {
+    if (!this.pPack) {
+      const h = hydroSlots(this.cfg);
+      const code = assemble('amr/field.wgsl', { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
+      this.pPack = await packPipeline(this.device, code);
+    }
+    if (!this.gpuLeaves) {
+      // The first frame: the GPU's tree is the CPU's but while a re-mesh waits to be applied.
+      if (this.pending) throw new Error('the mesh is being changed: the next frame will be packed');
+      this.gpuLeaves = this.leafMesh();
+    }
+  }
+
+  /** The frame asked for once (packWant), into `enc`. */
   private encodePack(enc: GPUCommandEncoder) {
     const w = this.packWant;
     if (!w) return;
     this.packWant = null;
-    const d = this.device;
-    let p: StreamPackPlan;
-    let packed: ReturnType<typeof encodeStreamPack>;
-    try {
-      p = w.plan(this.gpuLeaves!);
-      const res = { 9: this.noFaces().createView(), ...this.fieldResources(this.cur, this.speciesCur), 0: this.params };
-      packed = encodeStreamPack(d, enc, this.pPack!, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
-    } catch (e) {
-      w.fail(e instanceof Error ? e : new Error(String(e)));
-      return;
-    }
-    const clock = d.createBuffer({ label: 'stream pack: clock', size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.clock, 0, clock, 0, CLOCK_BYTES);
-    this.packEncoded = { clock, scratch: packed.scratch, read: packed.read, plan: p, done: w.done, fail: w.fail };
+    this.packs.encode(enc, w);
   }
 
-  /** Read back a pack once what encoded it is submitted. */
-  private readPack() {
-    const e = this.packEncoded;
-    if (!e) return;
-    this.packEncoded = null;
-    readStreamPack(e).then(e.done, (err) => e.fail(err instanceof Error ? err : new Error(String(err))));
+  /** A pack of the state as it stands in `enc`, and the clock there. */
+  private encodePackOf(enc: GPUCommandEncoder, plan: StreamPackPlanner) {
+    const d = this.device;
+    const p = plan(this.gpuLeaves!);
+    const res = { 9: this.noFaces().createView(), ...this.fieldResources(this.cur, this.speciesCur), 0: this.params };
+    const packed = encodeStreamPack(d, enc, this.pPack!, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
+    const clock = d.createBuffer({ label: 'stream pack: clock', size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    enc.copyBufferToBuffer(this.clock, 0, clock, 0, CLOCK_BYTES);
+    return { clock, scratch: packed.scratch, read: packed.read, plan: p };
   }
 
   /**

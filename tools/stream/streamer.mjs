@@ -1,7 +1,9 @@
 // The runner's side of the live stream (plans/live-stream.md, section 2.3): one run's link to a
 // relay (tools/stream/relay.mjs). It sends the run's header, asks the relay what the viewers
-// want, has the page pack a frame of that (window.shaderous.streamFrame, which posts the frame
-// back to this process: session.mjs call.onStreamFrame), and passes each frame on, deflated.
+// want, has the page pack frames of that (window.shaderous.streamFrame, one at a time; or
+// streamTap, frames taken from inside the batches of steps on the GPU as the run goes on), which
+// the page posts back to this process (session.mjs call.onStreamFrame), and passes each frame
+// on, deflated.
 // Nothing here may stop or slow the run: a relay that cannot be reached is tried again later,
 // and frames are skipped meanwhile.
 import { deflateSync } from 'node:zlib';
@@ -43,6 +45,10 @@ export class Streamer {
     this.wantAt = 0;
     this.lastLog = 0;
     this.unlogged = 0;
+    // Frames tapped from the steps (streamTap) going: the request they were asked for, as JSON.
+    this.tapping = null;
+    // While the header goes again, frames the page posts are of the stream before it: dropped.
+    this.paused = false;
     call.onStreamFrame((buf) => this.forward(buf));
   }
 
@@ -66,10 +72,13 @@ export class Streamer {
 
   /**
    * The page's frame, on to the relay: queued behind the ones before it, so they arrive in
-   * order, and the page goes on at once. A frame that fails stops the rest (each builds on the
-   * one before): the next tick starts afresh with a header.
+   * order. Resolves once there is room for the next (the page waits that long, and packs no more
+   * meanwhile). A frame that fails stops the rest (each builds on the one before): the next tick
+   * starts afresh with a header, and the page is told (it starts afresh too).
    */
-  forward(buf) {
+  async forward(buf) {
+    if (this.paused) return 0;
+    if (this.queueError) throw this.queueError;
     const body = deflateSync(buf, { level: 3 });
     this.queued++;
     this.queue = this.queue.then(async () => {
@@ -84,7 +93,16 @@ export class Streamer {
         this.queued--;
       }
     });
+    while (this.queued >= MAX_QUEUED && !this.queueError) await this.queue.then(() => {}, () => {});
+    if (this.queueError) throw this.queueError;
     return body.length;
+  }
+
+  /** Frames tapped from the steps stopped, if going; what went out since last asked. */
+  async untap() {
+    if (!this.tapping) return null;
+    this.tapping = null;
+    return this.call('streamTap', null);
   }
 
   /** Every frame queued sent (or given up on). */
@@ -99,10 +117,13 @@ export class Streamer {
    */
   async finish({ time, steps, stopped }) {
     while (this.ticking) await new Promise((ok) => setTimeout(ok, 50));
+    await this.untap().catch(() => {});
+    this.final = true;
     const frames = this.frames;
     this.due = 0;
     this.wantAt = 0;
     await this.tick();
+    this.final = false;
     await this.drain();
     try {
       await this.fetch('end', { method: 'POST', body: JSON.stringify({ time, steps, stopped }), headers: { 'content-type': 'application/json' } });
@@ -121,6 +142,7 @@ export class Streamer {
     try {
       // A frame that did not arrive: the ones after it are useless to the relay; start afresh.
       if (this.queueError) {
+        await this.untap().catch(() => {});
         await this.drain();
         const e = this.queueError;
         this.queueError = null;
@@ -133,10 +155,16 @@ export class Streamer {
         return;
       }
       if (!this.headerSent) {
-        await this.drain();
-        const header = await this.call('streamHeader');
-        await this.fetch('header', { method: 'PUT', body: JSON.stringify(header), headers: { 'content-type': 'application/json' } });
-        await this.call('streamReset');
+        this.paused = true;
+        try {
+          await this.untap();
+          await this.drain();
+          const header = await this.call('streamHeader');
+          await this.fetch('header', { method: 'PUT', body: JSON.stringify(header), headers: { 'content-type': 'application/json' } });
+          await this.call('streamReset');
+        } finally {
+          this.paused = false;
+        }
         this.headerSent = true;
         this.log(`  stream: header sent to ${this.url}`);
       }
@@ -147,11 +175,23 @@ export class Streamer {
       }
       const want = this.want;
       if (!want.viewers) {
+        this.report(await this.untap());
         this.due = Date.now() + IDLE_POLL_MS;
         return;
       }
+      const request = { vars: want.vars, level: want.level, bits: want.bits, regions: want.regions ?? [] };
+      // Packed on the GPU, the run going on: frames tapped from its steps, the request asked
+      // again each time the viewers are (a frame here and there at a run's end: finish).
+      if (this.gpu && !this.final) {
+        const key = JSON.stringify([request, want.everyMs]);
+        const r = await this.call('streamTap', { request, everyMs: want.everyMs });
+        this.tapping = key;
+        this.report(r);
+        this.due = Date.now() + INTEREST_MS;
+        return;
+      }
       const t0 = Date.now();
-      const r = await this.call('streamFrame', { vars: want.vars, level: want.level, bits: want.bits, regions: want.regions ?? [] });
+      const r = await this.call('streamFrame', request);
       // Nothing new (the run had not stepped since the last frame): asked again shortly.
       if (r.skipped) {
         this.gpu = !!r.gpu;
@@ -170,6 +210,26 @@ export class Streamer {
         this.unlogged = 0;
       } else this.unlogged++;
     } catch (e) {
+      this.fail(e);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  /** What the frames tapped from the steps did since last asked (streamTap's answer), logged. */
+  report(r) {
+    if (!r) return;
+    if (r.error) throw new Error(r.error);
+    if (!r.frames) return;
+    if (this.failures) this.log(`  stream: going again`);
+    this.failures = 0;
+    const l = r.last;
+    this.log(`  stream: ${r.frames} frames tapped from the steps (${(r.bytes / 1e3).toFixed(0)} kB packed${r.dropped ? `, ${r.dropped} with nothing new` : ''}); the last ${l.seq}, t = ${l.time.toPrecision(5)}, ${l.blocks} blocks to level ${l.level} (${l.same} same, ${l.uniform} uniform, ${l.quant} quantized)`);
+  }
+
+  /** A tick that failed: started afresh after a wait. */
+  fail(e) {
+    {
       // The relay restarted (no header), or lost a block the job thinks it holds: start afresh.
       if (e.status === 409 || e.status === 400) this.headerSent = false;
       this.want = null;
@@ -177,8 +237,6 @@ export class Streamer {
       if (this.failures < 3 || this.failures % 10 === 0) this.log(`  stream: ${e.message.split('\n')[0]}; trying again in ${wait / 1000} s`);
       this.failures++;
       this.due = Date.now() + wait;
-    } finally {
-      this.ticking = false;
     }
   }
 }

@@ -14,7 +14,8 @@ import { bodyForcesFrom, FORCE_CHANNELS, forcesOn, WallForces, wallSlots, type B
 import { cutGeometry, cutSlot, CutTextures, type CutGeometry } from './hydro/cut';
 import { MAX_MOVING, movingBodies, movingFlags } from './hydro/moving';
 import { beginPass } from './gpu/timing';
-import { encodeStreamPack, packPipeline, readStreamPack, streamVars, type StreamPackPlanner, type StreamPacked } from './stream/gpu_encode';
+import { encodeStreamPack, packPipeline, streamVars, type StreamPackPlanner, type StreamPacked } from './stream/gpu_encode';
+import { PackQueue, type StreamTap } from './stream/tap';
 import { uniformMesh } from './stream/gpu_pack';
 import { Multigrid } from './gravity/multigrid';
 import { LumpReader, lumpGrid } from './gravity/lumps';
@@ -3672,11 +3673,14 @@ export class Sim implements Simulation {
       this.encodeMoving(pass, !!this.moving?.gf);
       pass.end();
       syncScale(enc, this.cfg, this.clock, this.params, this.bh);
+      // A frame tapped from the steps, if one is due (setStreamTap).
+      this.packs.stepped(enc, 1);
     }
     return count;
   }
 
   submitted() {
+    this.packs.submitted();
     this.burn?.poll?.();
   }
 
@@ -3861,22 +3865,37 @@ export class Sim implements Simulation {
    * submission of its own, between the page's batches of steps, read back while they go on.
    */
   async streamPack(plan: StreamPackPlanner): Promise<StreamPacked> {
+    await this.packReady();
     const d = this.device;
-    if (!this.pPack) {
-      const h = hydroSlots(this.cfg);
-      const code = assemble(Sim.fieldShader, { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
-      this.pPack = await packPipeline(d, code);
-    }
+    return new Promise<StreamPacked>((done, fail) => {
+      const enc = d.createCommandEncoder();
+      this.packs.encode(enc, { plan, done, fail });
+      d.queue.submit([enc.finish()]);
+      this.packs.submitted();
+    });
+  }
+  /** Frames taken from the steps as they are encoded, every `tap.every()` steps (stream/tap.ts); null stops them. */
+  async setStreamTap(tap: StreamTap | null) {
+    if (tap) await this.packReady();
+    this.packs.tap = tap;
+  }
+  private async packReady() {
+    if (this.pPack) return;
+    const h = hydroSlots(this.cfg);
+    const code = assemble(Sim.fieldShader, { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
+    this.pPack = await packPipeline(this.device, code);
+  }
+  /** Packs encoded with the steps (or alone), read back in order once submitted. */
+  private packs = new PackQueue((enc, plan) => {
+    const d = this.device;
     const m = uniformMesh([this.nx, this.ny, this.nz]);
     const p = plan({ levels: m.levels, locations: m.locations });
-    const enc = d.createCommandEncoder();
     const res = { 9: this.noFaces().createView(), ...this.fieldResources(this.cur, this.speciesCur), 0: this.params };
-    const packed = encodeStreamPack(d, enc, this.pPack, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
+    const packed = encodeStreamPack(d, enc, this.pPack!, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
     const clock = d.createBuffer({ label: 'stream pack: clock', size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     enc.copyBufferToBuffer(this.clock, 0, clock, 0, CLOCK_BYTES);
-    d.queue.submit([enc.finish()]);
-    return readStreamPack({ clock, scratch: packed.scratch, read: packed.read, plan: p });
-  }
+    return { clock, scratch: packed.scratch, read: packed.read, plan: p };
+  });
   get radCur(): number {
     return this.rad?.cur ?? 0;
   }

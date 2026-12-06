@@ -170,6 +170,17 @@ The limit is now the run's own batches. A frame is packed between batches, and a
 
 At 30 fps the measured limit was the job's upload instead: 2048^2 with four levels gave 7.6 frames a second, about 545 kB each, roughly 4 MB/s.
 
+**As built, frames taken from inside a batch.** The page no longer waits for a batch to end to pack a frame.
+- **Tap:** `streamTap({ request, everyMs })` sets a standing request on the run (`src/stream/tap.ts`). As the batch is encoded, the run packs a frame every `everyMs` worth of steps (by the run's measured pace), after a step or at a cycle's end, where every block stands at the same time. Steps that may be taken back (behind an unanswered refinement check, or where the clock may hold) are skipped. Packing only reads the state: runs of 400 to 6000 steps took the same steps and ended with the same diagnostics with and without it.
+- **Chained encodes:** `GpuQuantizer` updates what the viewers hold when a frame is encoded, not when it is read back. Several frames in one submission each build on the one before; the last frame's transforms stay on the GPU (`quant.wgsl` `FRAME_PREV`). Packs are read back in the order encoded. A frame that fails resets the stream, and frames packed after it are dropped.
+- **Back-pressure:** the page posts frames in order. The runner answers each post once its queue to the relay has room, and the page packs no more while two frames are on their way. The runner asks for the tap again each time it asks the relay what viewers want (once a second), and stops it when no one is watching, at the run's end and before sending a header again.
+- **Viewer:** on the socket, the page asks for the next frame as soon as one arrives, before decoding it. It holds at most two frames and shows them spaced by the mean time between arrivals.
+
+Checked (`tapcheck` in the session's scratchpad: 2D Kelvin-Helmholtz, frames at 12 bits decoded one after another as a viewer does): frames came in order with times rising. What a viewer held at the end matched a float32 snapshot of the state to within 0.6 of a quantization step, on a uniform grid (with blocks sent as unchanged) and on three levels. Asked for 10 fps:
+- 256^2 with three levels: 8 frames a second, the run 12% slower.
+- 512^2 uniform: 3.6 frames a second of 2 MB each, the run 15% slower.
+- Locally with a relay (512^2 uniform): the job sent 7.7 frames a second, and each page showed 1 to 2. Every 546 kB frame changes all 1024 blocks, and the viewers shared the GPU with the job and with other runs. The viewer's own cost per frame is the next limit to measure, on a GPU with nothing else on it.
+
 Next: a job on a pod streaming to it.
 
 Per viewer, run locally (the same job, the page zoomed on one corner of the slice, a second

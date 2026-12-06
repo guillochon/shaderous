@@ -102,23 +102,29 @@ export interface QuantResult {
 /**
  * Encodes frames on the GPU as stream/codec.ts FrameEncoder does on the CPU, the same records
  * for the same values but for float rounding: what the viewers hold of each block (in the
- * transform) stays on the GPU from frame to frame, matched by block and variable.
+ * transform) stays on the GPU from frame to frame, matched by block and variable. Each frame
+ * builds on the one encoded before it, read back or not, so several may go in one submission
+ * (stream/tap.ts); they must be read back in the order encoded.
  */
 export class GpuQuantizer {
   private pipes?: Record<'qrange' | 'qframe' | 'qcode' | 'qlogs', GPUComputePipeline>;
-  /** what the viewers hold, per record of the last frame (null: nothing) */
+  /** what the viewers hold, per record of the last frame encoded (null: nothing) */
   private held: GPUBuffer | null = null;
   /** "block key|variable" to its record in `held` */
   private heldAt = new Map<string, number>();
-  private wasLog = new Map<string, boolean>();
+  /** the last frame's transforms (stream/quant.wgsl FRAME), and each variable's place in them */
+  private frameWas: GPUBuffer | null = null;
+  private varWas = new Map<string, number>();
   private dummy?: GPUBuffer;
 
   constructor(private device: GPUDevice) {}
 
   /** Forget what was sent: the next frame is all explicit. */
   reset() {
-    this.heldAt.clear();
-    this.wasLog.clear();
+    this.held = null;
+    this.heldAt = new Map();
+    this.frameWas = null;
+    this.varWas = new Map();
   }
 
   async ready() {
@@ -144,8 +150,7 @@ export class GpuQuantizer {
     qin.set([n, nv, cells, raw ? 0 : f.bits, slot]);
     f.vars.forEach((v, k) => {
       qin[8 + k] = LOG_VARS.has(v) ? 1 : 0;
-      const w = this.wasLog.get(v);
-      qin[8 + nv + k] = w === undefined ? 2 : w ? 1 : 0;
+      qin[8 + nv + k] = this.varWas.get(v) ?? NONE;
     });
     for (let t = 0; t < n; t++) f.vars.forEach((v, k) => (qin[8 + 2 * nv + t * nv + k] = this.heldAt.get(`${keys[t]}|${v}`) ?? NONE));
     const S = GPUBufferUsage.STORAGE;
@@ -159,7 +164,9 @@ export class GpuQuantizer {
     const out = buf('records', outBytes, S | GPUBufferUsage.COPY_SRC);
     const read = buf('read back', outBytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
     this.dummy ??= d.createBuffer({ label: 'stream quant: nothing held', size: 16, usage: S });
-    const res = { 0: qinBuf, 1: values, 2: this.held ?? this.dummy, 3: heldNew, 4: blk, 5: frame, 6: out };
+    const prevHeld = this.held;
+    const prevFrame = this.frameWas;
+    const res = { 0: qinBuf, 1: values, 2: prevHeld ?? this.dummy, 3: heldNew, 4: blk, 5: frame, 6: out, 7: prevFrame ?? this.dummy };
     const pass = beginPass(enc);
     const run = (pipe: GPUComputePipeline, x: number, y = 1) => {
       if (!x || !y) return;
@@ -173,7 +180,13 @@ export class GpuQuantizer {
     run(p.qlogs, 1);
     pass.end();
     enc.copyBufferToBuffer(out, 0, read, 0, outBytes);
-    const scratch = [qinBuf, blk, frame, out];
+    const scratch = [qinBuf, blk, out];
+    // What the viewers hold after this frame, for the next one encoded.
+    this.held = heldNew;
+    this.heldAt = new Map();
+    for (let t = 0; t < n; t++) f.vars.forEach((v, k) => this.heldAt.set(`${keys[t]}|${v}`, t * nv + k));
+    this.frameWas = frame;
+    this.varWas = new Map(f.vars.map((v, k) => [v, k]));
     return async () => {
       try {
         await read.mapAsync(GPUMapMode.READ);
@@ -212,20 +225,17 @@ export class GpuQuantizer {
             records[r] = rec;
           });
         }
-        // What the viewers hold now: this frame's records.
-        this.held?.destroy();
-        this.held = heldNew;
-        this.heldAt = new Map();
-        for (let t = 0; t < n; t++) f.vars.forEach((v, k) => this.heldAt.set(`${keys[t]}|${v}`, t * nv + k));
-        this.wasLog = new Map(f.vars.map((v, k) => [v, log[k]]));
         return { records, log, counts };
       } catch (e) {
-        heldNew.destroy();
+        // (The frames encoded after this one build on it: the caller drops them.)
         this.reset();
         throw e;
       } finally {
         read.destroy();
         scratch.forEach((b) => b.destroy());
+        // What this frame built on is read: freed, unless still what the next one builds on.
+        if (prevHeld && prevHeld !== this.held) prevHeld.destroy();
+        if (prevFrame && prevFrame !== this.frameWas) prevFrame.destroy();
       }
     };
   }

@@ -104,6 +104,27 @@ const BAKE_BATCH = 1024;
 const SOCKET_OPEN_MS = 5000;
 
 /** A gzipped message, unpacked. */
+/** Frames the socket brings ahead of the one shown, at most. */
+const AHEAD = 2;
+/** The longest a frame waits for its turn (frames that come seldom are shown as they come). */
+const MAX_PACE_MS = 1000;
+
+/** A 'next' asked on the socket. */
+interface Asked {
+  since: number;
+  vars: string[];
+  field: number;
+  species: string | null;
+}
+
+/** A frame's number and variables, from its JSON alone (stream/wire.js). */
+function frameHead(bytes: Uint8Array): { seq: number; vars: string[] } {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 8) throw new Error('not a stream frame');
+  const n = dv.getUint32(4, true);
+  return JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + n)));
+}
+
 async function gunzip(data: ArrayBuffer): Promise<Uint8Array> {
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
@@ -123,7 +144,17 @@ export class Follower {
    */
   private ws: WebSocket | null = null;
   /** a 'next' sent on the socket and not yet answered, and what it asked for */
-  private asked: { since: number; vars: string[]; field: number; species: string | null } | null = null;
+  private asked: Asked | null = null;
+  /**
+   * Frames the socket brought, waiting to be shown, oldest first (at most AHEAD): the next is
+   * asked for as each arrives, so the relay sends it while this one is shown, and they are shown
+   * evenly spaced, at the pace they come (pace).
+   */
+  private inbox: { bytes: Uint8Array; a: Asked }[] = [];
+  /** the newest frame the socket brought: what the next 'next' builds on */
+  private got: { seq: number; vars: string[]; headerSeq: number } | null = null;
+  /** frames' arrival: when the last came, and the mean time between them (ms) */
+  private pace = { at: 0, gap: 0, shown: 0 };
   /** the relay announced a header this page has not loaded */
   private headerStale = false;
   private dec = new FrameDecoder();
@@ -253,36 +284,74 @@ export class Follower {
     }
   }
 
-  /** Ask the relay, on the socket, for the first frame newer than the one shown. */
+  /** Ask the relay, on the socket, for the first frame newer than the newest it brought. */
   private next() {
-    if (!this.ws || this.asked || this.stopped || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.asked || this.stopped || this.ws.readyState !== WebSocket.OPEN || this.inbox.length >= AHEAD) return;
     const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
     const species = this.species();
     const vars = this.needs(field, species);
-    // As pump: what is held carries over when the header is the one built and every variable is held.
-    const since = this.dec.seq && !this.headerStale && this.header?.headerSeq === this.builtHeader && vars.every((v) => this.dec.vars.includes(v)) ? this.dec.seq : 0;
+    // As pump: what is held carries over when the header is the one built and every variable is
+    // held; held, that is, once the frames brought are shown (they are, in order).
+    const held = this.got ?? { seq: this.dec.seq, vars: this.dec.vars, headerSeq: this.builtHeader };
+    const since = held.seq && !this.headerStale && this.header?.headerSeq === held.headerSeq && vars.every((v) => held.vars.includes(v)) ? held.seq : 0;
     this.asked = { since, vars, field, species };
-    this.ws.send(JSON.stringify({ t: 'next', vars, since, after: this.status.seq }));
+    this.ws.send(JSON.stringify({ t: 'next', vars, since, after: Math.max(this.got?.seq ?? 0, this.status.seq) }));
   }
 
-  /** A frame the socket brought, for the 'next' asked. */
+  /** A frame the socket brought, for the 'next' asked: the next asked for at once, this one shown in turn. */
   private async onSocketFrame(data: ArrayBuffer) {
     const a = this.asked;
     if (!a || this.stopped) return;
+    let bytes: Uint8Array;
+    try {
+      bytes = await gunzip(data);
+      const head = frameHead(bytes);
+      // (A frame from before a header this page has not loaded builds on nothing after it.)
+      this.got = { seq: head.seq, vars: head.vars, headerSeq: this.headerStale ? -1 : (this.header?.headerSeq ?? 0) };
+    } catch (e) {
+      this.asked = null;
+      this.fail(e);
+      return;
+    }
+    const now = performance.now();
+    if (this.pace.at) this.pace.gap = this.pace.gap ? 0.8 * this.pace.gap + 0.2 * (now - this.pace.at) : now - this.pace.at;
+    this.pace.at = now;
+    this.inbox.push({ bytes, a });
+    this.asked = null;
+    this.next();
+    void this.showInbox();
+  }
+
+  /** Show the frames the socket brought, one at a time, evenly spaced at the pace they come. */
+  private async showInbox() {
+    if (this.busy) return;
     this.busy = true;
     try {
-      if (this.headerStale) {
-        this.headerStale = false;
-        await this.loadHeader();
+      while (this.inbox.length && !this.stopped) {
+        // Not before its turn: a frame's gap after the last shown, unless frames are piling up.
+        const wait = this.pace.shown + 0.9 * this.pace.gap - performance.now();
+        if (this.inbox.length < AHEAD && wait > 0) await new Promise((ok) => setTimeout(ok, Math.min(wait, MAX_PACE_MS)));
+        if (this.stopped) break;
+        const { bytes, a } = this.inbox.shift()!;
+        this.next();
+        try {
+          if (this.headerStale) {
+            this.headerStale = false;
+            await this.loadHeader();
+          }
+          if (!a.since) this.dec.reset();
+          await this.take(bytes, a.vars, a.field, a.species);
+        } catch (e) {
+          // What follows built on it: dropped, and the next asked for whole.
+          this.inbox = [];
+          this.got = null;
+          this.dec.reset();
+          this.fail(e);
+        }
+        this.pace.shown = performance.now();
       }
-      const bytes = await gunzip(data);
-      if (!a.since) this.dec.reset();
-      await this.take(bytes, a.vars, a.field, a.species);
-    } catch (e) {
-      this.fail(e);
     } finally {
       this.busy = false;
-      this.asked = null;
     }
     this.next();
   }
@@ -430,6 +499,8 @@ export class Follower {
       } finally {
         this.busy = false;
       }
+      // (Frames the socket brought meanwhile.)
+      if (this.inbox.length) void this.showInbox();
     }
   }
 
