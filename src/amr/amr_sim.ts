@@ -1050,7 +1050,7 @@ export class AmrSim implements Simulation {
     if (followsBinary(cfg)) {
       sim.redFrame = await Reducer.create(
         d, [sim.cap * BS, BS, depth], new Array(FRAME_SUMS).fill(SUM), 'amr/frame_moment.wgsl', {},
-        [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 30: sim.bt })), 'amr binary frame',
+        [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: v(sim.gfield), 30: sim.bt })), 'amr binary frame',
       );
     } else sim.frameZeros = frameZeros(d);
     const kick = { 0: sim.params, 1: sim.clock, 2: sim.redBh.result, 3: sim.bh, 4: sim.redFrame?.result ?? sim.frameZeros!, ...light.bindings };

@@ -330,7 +330,7 @@ export const ANEOS_TESTS: TestDef[] = [
     id: 'aneos-moving-rock',
     name: 'A Pluto of cold rock carried across the grid (ANEOS, 3D)',
     criterion:
-      'The icy world made of rock alone (150 K surface, Pluto’s mass, 128^3 in a box of 8 units, no start-up damping), moving at (0.9, 0.45, 0) code units (800 m/s, about its escape speed): by t = 1.5 its internal energy has grown by under 1% of the bulk motion’s kinetic energy, as a body that only translates should. (Failing: it gains 19% by t = 1.5 (f741219), in a shell of hot and floored cells at its surface; water alone keeps its energy, and the same rock at rest does. plans/aneos-mixed-cells.md, "Carried across the grid")',
+      'The icy world made of rock alone (150 K surface, Pluto’s mass, 128^3 in a box of 8 units, no start-up damping), moving at (0.9, 0.45, 0) code units (800 m/s, about its escape speed): by t = 1.5 its internal energy has grown by under 1% of the bulk motion’s kinetic energy, as a body that only translates should. (It gained 19% while the tenuous-gas limits rebuilt the total energy from the stored internal energy, which ANEOS holds at rock’s cold curve below its zero-pressure density, above the planets’ cap: hydro/fluff.wgsl tamed_total. plans/aneos-mixed-cells.md, "Carried across the grid")',
     async run(gpu) {
       const spec = JSON.parse(JSON.stringify(preset('icy-world').spec));
       spec.domain.box = 8;

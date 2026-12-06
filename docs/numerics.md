@@ -1731,6 +1731,30 @@ physics is the same in either frame, so the difference is numerical: most likely
 angular momentum a binary moving across the grid loses to the advection's error, which one
 held still does not.
 
+*While the start-up damping holds the stars* (`physics.startDamping`, `gravity/bh_kick.wgsl`
+`balance_omega2`). The damping takes away the motion the axis law measures, so on its own the
+frame stays at $`\Omega_0`$ while the stars' pull on each other grows as they settle on the grid.
+Held at too slow a rate, they crept inward, and when the damping ended they were let go too slow
+for their orbit, onto an eccentric one. So for as long as the damping lasts, the frame is steered
+toward the rate at which self-gravity holds each star in orbit, as the settling's `OrbitFinder`
+finds it: with $`M`$, $`\mathbf R`$ and $`\mathbf F`$ each side's mass, center of mass (from the
+gas's) and self-gravity's force on it, the sides cut by the line through the origin across the
+binary's axis (`gravity/frame_cell.wgsl`, channels 13 to 22),
+
+```math
+\Omega_\mathrm{b}^2 = -\frac{\sum \mathbf F \cdot \mathbf R}{\sum M |\mathbf R|^2},
+\qquad \dot\Omega \mathrel{+}= (\Omega_\mathrm{b} - \Omega) / 0.4 .
+```
+
+The forces within a side cancel. The stars, damped toward rest in the frame, turn with it.
+$`\Omega_\mathrm{b}`$ is reported with the diagnostics (`frame.balance`). The 0.6 and
+0.9 $`M_\odot`$ white dwarfs at fill 0.95, damped over 20 time units, on a $`256^3`$ grid with two
+levels: without the steering, the frame's rate rose to 5.9% above $`\Omega_0`$ at $`t = 28`$ and
+then swung by $`\pm1.6\%`$, once an orbit; with it, $`\Omega_\mathrm{b}`$ rose 0.43% while the
+damping lasted (the frame within 0.04% of it), and the rate afterwards swung by $`\pm0.2\%`$ about
+0.6% above $`\Omega_0`$. (Steered at a rate that faded with the damping, the frame fell 0.5% behind
+as the pull grew, the stars crept inward and pulled harder still, and the swing was $`\pm0.9\%`$.)
+
 *Releasing it after a merger* (`OrbitPart.release`). Once one star is torn apart over the
 other, $`A^2 + B^2`$ falls toward 0 and $`w`$ divides by it: the frame turns at random. In the
 magnetized double white dwarf at $`1024^3`$ its rate rose from 0.32 to 0.36 as the orbit

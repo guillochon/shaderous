@@ -5,8 +5,9 @@ by three changes: the composition guard fires between ANEOS materials at any dif
 at a material interface are first order; the update reads the new state with the composition the
 step leaves the cell with; and first-order faces keep the cell's hydrostatic pressure change.
 `aneos-sliding-interface` passes (pressure within 5e-5 of its own, at rest and carried across), and
-the icy world holds to t = 10, uniform and adaptive. Carried across the grid, though, cold rock
-gains energy at its surface faces, mixture or not ("Carried across the grid" below). The five-equation model stays the plan if a
+the icy world holds to t = 10, uniform and adaptive. Carried across the grid, cold rock gained
+energy; the cause was the tenuous-gas limits rebuilding the total energy from ANEOS's floored
+internal energy, fixed 2026-12-05 ("Carried across the grid", "Found" below). The five-equation model stays the plan if a
 first-order mixed layer spreads too far in a long collision, or if shocks through mixed cells show
 the same trouble.
 
@@ -82,8 +83,12 @@ Left open:
   composition.
 - **A mixed layer at first order spreads.** Measured below (carried across the grid): the whole
   mantle is mixed after the body has moved one radius.
-- **Moving bodies.** Carried across the grid, a body with cold rock gains energy (below; cause
-  not yet found). Not yet checked: moon-forming-impact's energy drift.
+- **Moving bodies.** Carried across the grid, a body with cold rock gained energy (below; found
+  and fixed 2026-12-05). moon-forming-impact (256^3, two levels, to t = 20) with the fix keeps its
+  total energy to 2e-5 (-0.496900 to -0.496921); before it, the total jumped by 9.3e-4 during the
+  impact (t = 2 to 4; 1.3% of the peak kinetic energy, 0.070), and ten times as much mass left
+  the box by t = 20 (1.1e-3 against 3.5e-5). (The two start from slightly different planets,
+  mass 1.020855 against 1.020754: the settle runs the solver, limits included.)
 
 ## Carried across the grid (2026-12-04, after f741219)
 
@@ -99,6 +104,8 @@ the finest of two refinement levels (the preset's 1/32 cell), start-up damping o
 | all water, moving | 0.21116 | 0.21110 | 0.21087 |
 | all rock, moving | -0.3670 | -0.1655 | +0.2135 |
 | icy world moving, before f741219 | -0.2381 | +0.5774 | (+1.01 at t = 3) |
+| icy world moving, limits fixed (caffbad) | -0.2381 | -0.23793 | -0.23797 |
+| all rock moving, limits fixed (caffbad) | -0.3670 | -0.36678 | -0.36717 |
 
 (The bulk motion's kinetic energy is 0.557; mass is kept exactly in all.) The moving icy world
 gains 26% of it as heat by t = 4: internal energy 0.122 to 0.214, and the body swells (eGrav
@@ -168,14 +175,55 @@ Worse for rock alone, better for the icy world: not the main cause, and not kept
   EOS_KEEP_TOTAL; the Jeans floor is off; fluff only takes energy away), so the sum of E changes
   only through the fluxes, which conserve it, and the gravitational work. Yet total energy (with
   the potential energy, which moves by 0.007) grows by 0.17 while the kinetic grows by 0.016 (the
-  body speeds up by 1.4%, a self-force of the grid). Next: a per-step budget, the sum of E against
-  the sum of the flux-form work (dw) and the change of the potential energy, to see which of the
-  two is wrong; then the same budget for the all-water body, which conserves.
+  body speeds up by 1.4%, a self-force of the grid). (Wrong: the tenuous-gas limits do rebuild
+  it, and add energy doing so: "Found" below.)
 - **The heat is at the surface**: the outer three cells, hot cells (over 500 K) beside cells at
   the 50 K floor, at densities below rock's zero-pressure density.
 
-The reproducer is the GPU test `aneos-moving-rock` (128^3 uniform, to t = 1.5, 90 s), in
-KNOWN_FAILING: it gains 19% of the bulk kinetic energy, against under 1% to pass.
+The reproducer is the GPU test `aneos-moving-rock` (128^3 uniform, to t = 1.5, 90 s): it gained
+19% of the bulk kinetic energy, against under 1% to pass.
+
+### Found: the tenuous-gas limits added energy (2026-12-05, fixed)
+
+A per-step budget of the all-rock body (128^3 uniform, to t = 1.5, 779 steps; a debug pass
+writing every cell's six energy fluxes and its flux-form work, every fourth step):
+
+- **The energy fluxes conserve**: both cells of every face computed the same bits (no face
+  differs), and the flux through the box's faces is 2e-11.
+- **The gravitational work is right**: the summed flux-form work follows the change of the
+  potential energy step by step, for rock as for water.
+- **Yet the sum of E grows** from t = 0.75 on: +0.018, +0.049, +0.061 in the last three quarters
+  of a time unit, while the work and the potential energy move by under 3e-4. So something
+  outside the fluxes and the work sets E.
+
+That is the tenuous-gas limits (hydro/fluff.wgsl; the planet preset's are rho < 1e-6 code,
+specific energy under 1, speed under 3). Where they cap a cell they rebuilt its total as
+KE + the capped internal energy. ANEOS keeps E apart from the stored e_int (EOS_KEEP_TOTAL), and
+the stored e_int never goes under the table's least, eos_eint_floor; for rock below its
+zero-pressure density that least is its cold curve, the energy to pull it apart, which is over
+the cap. Tenuous rock with E - KE far below the floor sat at the floor, was capped, and was
+given KE + cap: energy from nowhere, every step it was tamed. Water's least energy is under the
+cap, so water never was. (At the end the stored e_int of the rock run exceeds E - KE by 0.53
+summed over the grid, in 2.0 million of its 2.1 million cells: the stored e_int of tenuous rock
+is the floor, not heat.)
+
+Moving rock to t = 1.5 at 128^3:
+
+| run | total energy gained (of 0.557) | internal | kinetic |
+| --- | --- | --- | --- |
+| limits as the preset has them | +0.131 | +0.108 | +0.016 |
+| no limits | +2e-6 | -0.023 | +0.016 |
+| limits without the energy cap | +2e-6 | -0.023 | +0.016 |
+
+The fix (hydro/fluff.wgsl `tamed_total`, at all five places the limits apply: the hydro and
+MHD updates, uniform and block grids, and the gravity corrections) gives a tamed cell
+KE_new + min(E - KE_old, capped e_int): the limits only take energy away. For a gas, where E - KE
+is the stored e_int, it is what it was. With it `aneos-moving-rock` passes: total energy kept to
+1e-5 of the bulk kinetic energy (-4% internal, +2.8% kinetic, +1.3% potential; the body still
+speeds up by 1.4%, the grid's self-force, now paid from its heat).
+
+At 256^3 with two refinement levels, to t = 4, the icy world moving keeps its total energy to
+2e-4 of the bulk kinetic energy and rock alone to 3e-4 (table above; they gained 26% and 104%).
 
 ### Other fixes
 

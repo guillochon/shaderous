@@ -28,7 +28,9 @@ struct Mass {
   cl: vec4<f32>,      // xyz: for accl
 }
 struct Masses {
-  frame: vec4<f32>,   // acceleration of the frame (gravity/bh_kick.wgsl), or zero
+  // xyz: acceleration of the frame (gravity/bh_kick.wgsl), or zero; w: while the start-up
+  // damping holds a followed binary, the Omega that balances its stars' pull (balance_omega2), or 0
+  frame: vec4<f32>,
   // A rotating frame that follows a binary (Problem.rotation track; gravity/bh_kick.wgsl): its
   // angular velocity about z now (copied into P.rot.z after every step, src/sim.ts syncScale),
   // the rate it changes at (the Euler force's), the angular velocity it started at, and its

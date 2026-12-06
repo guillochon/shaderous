@@ -109,7 +109,7 @@ fn advance(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kick: v
   let tame = tame_fluff(rho, mom, en.y);
   if (tame.changed) {
     mout = tame.mom;
-    en = vec2<f32>(0.5 * dot3(mout, mout) / rho + tame.eint, tame.eint);
+    en = vec2<f32>(tamed_total(0.5 * dot3(mout, mout) / rho, en.x - 0.5 * dot3(mom, mom) / rho, tame.eint), tame.eint);
   }
   return NewState(vec4<f32>(rho, mout), vec4<f32>(en.x, en.y, sc, 0.0));
 }
