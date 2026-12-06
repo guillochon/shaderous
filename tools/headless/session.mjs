@@ -2,13 +2,14 @@
 // when installed from npm, or from a URL given), opened in Chrome with WebGPU, and its scripting
 // API (window.shaderous, docs/api.md) callable from Node. Shared by the command-line runner
 // (cli.mjs) and the MCP server (mcp.mjs).
-import { closeSync, createReadStream, existsSync, openSync, readSync, statSync, writeSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, fstatSync, openSync, readSync, statSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeAthdfInWorker } from './athdf_writer.mjs';
 import { closeBrowser } from './close.mjs';
 import { acceptSocket } from '../stream/ws.mjs';
 
@@ -269,7 +270,7 @@ export async function openSession(opts = {}) {
   if (!opts.interactive) q.set('headless', '1');
   u.search = q.toString();
   log(`shaderous: opening ${u.origin}${u.pathname}`);
-  await page.goto(u.toString());
+  await page.goto(u.toString(), { timeout: 300_000 });
   // A Vite of its own, with no HTTP server, for loading the page's modules here when the page
   // is not served by one (--url, or the built page): see call.loadModule below.
   let moduleServer = null;
@@ -327,6 +328,52 @@ export async function openSession(opts = {}) {
       return (await moduleServer).ssrLoadModule(id);
     };
   }
+  // The held snapshot's arrays (snapshotOut), end to end, filled from files the browser saves
+  // (snapshotDownload): a part of at most SNAPSHOT_PART bytes at a time, so the browser holds one
+  // part's copy at most. Many times faster than base64 through page.evaluate. Resolves to the
+  // bytes; rejects if a part does not come (a page of an older build).
+  call.downloadSnapshot = async (arrays) => {
+    const views = arrays.map((a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+    const total = views.reduce((s, v) => s + v.length, 0);
+    for (let offset = 0; offset < total; ) {
+      const length = Math.min(SNAPSHOT_PART, total - offset);
+      // The download the call starts (a listener of our own, let go whether or not one comes).
+      let take;
+      const came = new Promise((ok) => (take = ok));
+      page.on('download', take);
+      let download;
+      let part;
+      try {
+        part = await call('snapshotDownload', offset, length, `snapshot-${offset}.bin`);
+        download = await came;
+      } finally {
+        page.off('download', take);
+      }
+      const file = await download.path();
+      if (!file) throw new Error(`the snapshot's part at byte ${offset} was not saved: ${await download.failure()}`);
+      const fd = openSync(file, 'r');
+      try {
+        if (fstatSync(fd).size !== part.end - offset) throw new Error(`the snapshot's part at byte ${offset} came with ${fstatSync(fd).size} bytes, not ${part.end - offset}`);
+        // Read straight into the arrays it covers.
+        let at = 0;
+        for (const v of views) {
+          const lo = Math.max(offset, at);
+          const hi = Math.min(part.end, at + v.length);
+          for (let o = lo; o < hi; ) {
+            const n = readSync(fd, v, o - at, hi - o, o - offset);
+            if (n <= 0) throw new Error(`the snapshot's part at byte ${offset}: short read`);
+            o += n;
+          }
+          at += v.length;
+        }
+      } finally {
+        closeSync(fd);
+        await download.delete().catch(() => {});
+      }
+      offset = part.end;
+    }
+    return total;
+  };
   // The page's live-stream frames come here (call('streamFrame')): `fn(buffer)` takes each.
   call.onStreamFrame = (fn) => {
     if (!server) throw new Error('streaming needs the page served by this runner (no --url)');
@@ -375,7 +422,44 @@ export async function fetchSlice(call, opts) {
  * problem and time); `pick(name)` may choose the path from it. Returns { file, name, time, bytes }.
  */
 export async function saveAthdf(call, pick) {
-  if (call.loadModule) return saveAthdfHere(call, pick);
+  return (await startAthdf(call, pick)).written;
+}
+
+/** The write in flight (startAthdf): one at a time, so one checkpoint's arrays are held at most. */
+let inFlight = null;
+
+/** Resolves when no .athdf file is being written (startAthdf), whether the last write failed or not. */
+export async function athdfWritten() {
+  while (inFlight) await inFlight.catch(() => {});
+}
+
+/**
+ * saveAthdf in two parts: the state is taken out of the page now, and the file written while
+ * the caller carries on (stepping the run). Resolves, once the state is out, to { file, name,
+ * time, written }, `written` a promise of what saveAthdf returns (it rejects if the write
+ * fails). A write still in flight from before is waited for first, whether it failed or not:
+ * its own `written` says how it went. With no source here to write from (call.loadModule) the
+ * page writes the file, and it is written before this resolves.
+ */
+export async function startAthdf(call, pick) {
+  if (!call.loadModule) {
+    const r = await saveAthdfInPage(call, pick);
+    return { file: r.file, name: r.name, time: r.time, written: Promise.resolve(r) };
+  }
+  await athdfWritten();
+  const { file, name, snap } = await snapshotHere(call, pick);
+  const time = snap.time;
+  // gzip level 1, as the page writes its files.
+  const written = writeAthdfInWorker(file, snap, 1).then((bytes) => ({ file, name, time, bytes }));
+  const mine = (inFlight = written.finally(() => {
+    if (inFlight === mine) inFlight = null;
+  }));
+  mine.catch(() => {});
+  return { file, name, time, written };
+}
+
+/** saveAthdf with the page writing the file, brought here in pieces. */
+async function saveAthdfInPage(call, pick) {
   const f = await call('athdf', { chunked: true });
   const file = typeof pick === 'function' ? pick(f.name) : pick;
   const CHUNK = 64 * 1024 * 1024;
@@ -431,10 +515,12 @@ async function athdfHere(call) {
 }
 
 const SNAPSHOT_CHUNK = 64 * 1024 * 1024;
+/** The most of a snapshot one download (snapshotDownload) carries: the browser holds a copy of it meanwhile. */
+const SNAPSHOT_PART = 256 * 1024 * 1024;
 
-/** Put a snapshot's array in its place: "levels", "locations", "faces" or "data.<variable>". */
+/** Put a snapshot's array in its place: "levels", "locations", "faces", "eint" or "data.<variable>". */
 function placeArray(snap, key, a) {
-  if (key === 'levels' || key === 'locations' || key === 'faces') snap[key] = a;
+  if (key === 'levels' || key === 'locations' || key === 'faces' || key === 'eint') snap[key] = a;
   else if (key.startsWith('data.')) snap.data[key.slice(5)] = a;
   else throw new Error(`a snapshot has no array "${key}"`);
 }
@@ -447,29 +533,41 @@ function arraysOf(snap) {
   return out;
 }
 
-/** saveAthdf with the file written here: the page hands over the snapshot's arrays in pieces. */
-async function saveAthdfHere(call, pick) {
-  const { writeAthdfFile, h5 } = await athdfHere(call);
-  const out = await call('snapshotOut');
+/** The page's snapshot brought here in pieces (snapshotOut, snapshotChunk), and where it goes. */
+async function snapshotHere(call, pick) {
+  // The pressure of an equation of state solved for the temperature is worked out by the
+  // writer's thread (fillPressure), not on the page's, which drives the run.
+  const out = await call('snapshotOut', { deferPressure: true });
   const file = typeof pick === 'function' ? pick(out.name) : pick;
   const snap = { ...out.header, data: {} };
+  const arrays = out.arrays.map(({ type, length }) => (type === 'int32' ? new Int32Array(length) : new Float32Array(length)));
   try {
-    for (const { key, type, length } of out.arrays) {
-      const a = type === 'int32' ? new Int32Array(length) : new Float32Array(length);
-      const bytes = new Uint8Array(a.buffer);
-      for (let offset = 0; offset < bytes.length; ) {
-        const c = await call('snapshotChunk', key, offset, SNAPSHOT_CHUNK);
-        bytes.set(Buffer.from(c.base64, 'base64'), offset);
-        offset = c.end;
+    // As files the browser saves (snapshotDownload); where that fails (a page of an older
+    // build), base64 through page.evaluate, 64 MB at a time.
+    let sent = false;
+    if (call.downloadSnapshot) {
+      try {
+        await call.downloadSnapshot(arrays);
+        sent = true;
+      } catch {
+        // (The chunks below fill the arrays from the start.)
       }
-      placeArray(snap, key, a);
     }
+    if (!sent) {
+      for (const [i, { key }] of out.arrays.entries()) {
+        const bytes = new Uint8Array(arrays[i].buffer);
+        for (let offset = 0; offset < bytes.length; ) {
+          const c = await call('snapshotChunk', key, offset, SNAPSHOT_CHUNK);
+          bytes.set(Buffer.from(c.base64, 'base64'), offset);
+          offset = c.end;
+        }
+      }
+    }
+    out.arrays.forEach(({ key }, i) => placeArray(snap, key, arrays[i]));
   } finally {
     await call('snapshotDone');
   }
-  // gzip level 1, as the page writes its files.
-  await writeAthdfFile(file, snap, h5, 1);
-  return { file, name: out.name, time: snap.time, bytes: statSync(file).size };
+  return { file, name: out.name, snap };
 }
 
 /** uploadAthdf with the file read here: the page is handed the snapshot's arrays in pieces. */

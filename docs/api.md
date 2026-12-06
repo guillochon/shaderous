@@ -971,10 +971,18 @@ A file of several gigabytes cannot be made in the page at all: a Chromium page h
 of arrays in all, and the state, the file and the copy made while the file grows are each a few
 gigabytes on a large adaptive mesh. So the runner and the MCP server, when they serve the page
 from the source, take the state instead and write the file themselves:
-`snapshotOut() → { name, header, arrays }` holds the state in the page and gives its fields but
+`snapshotOut(opts?) → { name, header, arrays }` holds the state in the page and gives its fields but
 the arrays, and each array's `key` (`levels`, `locations`, `faces`, `data.<variable>`), `type`
 (`int32` or `float32`) and `length`; `snapshotChunk(key, offset, length) → { offset, end, base64 }`
-reads an array's bytes out; `snapshotDone()` lets the state go. Loading goes the other way:
+reads an array's bytes out; `snapshotDone()` lets the state go. `snapshotDownload(offset, length,
+name) → { offset, end }` gives bytes of all the arrays end to end, in that order, as a download the
+browser saves to a file instead: a caller that drives the browser (Playwright) takes the file, many
+times faster than base64. With `opts.deferPressure`, an equation of state solved for the
+temperature (Helmholtz, hydrogen-helium, ANEOS, gas and radiation, ionizing) leaves the pressure
+out: there is an array `eint` (each cell's internal energy density) in place of `data.press`, and
+the header's `pressureSource` says what to work it out from (`fillPressure` in io/snapshot.ts gives
+the same numbers). That solve takes microseconds a cell, half a minute for a few million cells,
+on the page's one thread. Loading goes the other way:
 `snapshotIn(header, arrays)` sets out the arrays, `snapshotPut(key, offset, base64)` fills them,
 and `loadSnapshot(opts?)` starts the run from them, as `loadAthdf()` does from a file (`opts` as there).
 

@@ -20,6 +20,24 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Changed
 
+- **A checkpoint leaves the page ten times sooner.** On a 1,408-block 3D white dwarf (138 MB of
+  arrays) the run was held some 45 s for each checkpoint, now 3 to 5 s. Two parts: the pressure of
+  an equation of state solved for the temperature (Helmholtz, hydrogen-helium, ANEOS and the
+  others solved cell by cell) is no longer worked out on the page's one thread (30 s there) but
+  by the writer's thread while the run steps on, to the same numbers (`snapshotOut({ deferPressure
+  })`, `fillPressure`); and the arrays come out as files the browser saves, 256 MB at a time
+  (`snapshotDownload`), at 30 to 60 MB/s instead of 10 as base64 through the debugging protocol,
+  which a page of an older build still uses. The files are the same as before but for HDF5's
+  object times.
+- **The runner steps on while a checkpoint is written.** The `.athdf` file is assembled and
+  compressed by a worker thread once the state is out of the page, so the GPU, the steps and the
+  live stream no longer wait for HDF5: on a 1,408-block 3D white dwarf (a 345 MB file) the main
+  thread's longest stall while writing went from the whole write (16 to 115 s) to 0.1 s, and a
+  5-minute run with a checkpoint every other output took 2,399 steps instead of 1,426. One file is
+  written at a time (the next checkpoint, the last output and the runner's exit wait for it), as
+  `NAME.athdf.part` renamed when whole; a failed write is logged at once and stops the run at its
+  next output. The writer's thread ends with each file, so its memory (some 100 MB more than
+  before while it writes) is given back, and no more GPU memory is used.
 - **A binary is let go on a circular orbit after start-up damping.** While `physics.startDamping`
   holds the stars, a frame that follows the binary is now steered toward the rate at which
   self-gravity holds each star in orbit (`frame.balance` in the diagnostics). Before, the frame

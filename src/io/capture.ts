@@ -5,15 +5,37 @@ import { BS } from '../amr/tree';
 import type { Problem } from '../problems';
 import { Sim, type SimConfig, type Simulation } from '../sim';
 import { spherical, sphGrid } from '../spherical';
-import { pressureOf, primitivesFrom, SNAPSHOT_FORMAT, SnapshotSampler, type Restart, type Snapshot, type SnapshotMeta } from './snapshot';
+import { eosSolves } from '../eos/eos';
+import { pressureOf, primitivesFrom, SNAPSHOT_FORMAT, SnapshotSampler, type PressureSource, type Restart, type Snapshot, type SnapshotMeta } from './snapshot';
 
 /**
  * Read the state back from the GPU as blocks of primitive variables. With `lazyPressure`, for
  * a snapshot that is only to be sampled at points (the scripting API's slice and probe), the
  * pressure is worked out cell by cell as it is sampled (Snapshot.pressureAt) instead of
  * everywhere at once, which with a tabulated equation of state takes seconds on a large mesh.
+ * With `deferPressure`, an equation of state that is solved for the temperature (eosSolves)
+ * leaves the pressure out, for whoever takes the snapshot to work out (fillPressure): the
+ * headless runner, off the page's thread, while the run steps on.
  */
-export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses' | 'perturber'>, opts: { lazyPressure?: boolean } = {}): Promise<Snapshot> {
+export interface CaptureOptions {
+  lazyPressure?: boolean;
+  deferPressure?: boolean;
+}
+
+/** The internal energy density of each cell, from interleaved conserved state (u2's second). */
+function eintOf(u2: Float32Array): Float32Array {
+  const out = new Float32Array(u2.length / 4);
+  for (let i = 0; i < out.length; i++) out[i] = u2[4 * i + 1];
+  return out;
+}
+
+/** What fillPressure needs of the run, as plain data. */
+function pressureSourceOf(cfg: SimConfig): PressureSource {
+  const { species, composition, speciesGamma } = cfg.problem;
+  return { eos: cfg.eos, eosParams: cfg.eosParams, problem: { species, composition, speciesGamma } };
+}
+
+export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses' | 'perturber'>, opts: CaptureOptions = {}): Promise<Snapshot> {
   refuseBaked(sim);
   const cfg = sim.cfg;
   const flat = cfg.ndim < 3;
@@ -110,12 +132,19 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
       flags: Uint32Array.from(live.map((i) => p.flags[i])),
     };
   }
+  // The pressure left to the snapshot's taker (Snapshot.pressureSource): an equation of state
+  // solved for the temperature cell by cell takes microseconds a cell, half a minute on a mesh of
+  // 6 million cells, all that time on the page's one thread, which drives the run too.
+  const defer = !!opts.deferPressure && cfg.relativity !== 'special' && eosSolves(cfg.eos);
+  const prim = primitivesFrom(cfg, u1, u2, X, opts.lazyPressure || defer);
+  if (defer) delete (prim as Partial<typeof prim>).press;
   return {
     ...head,
-    data: { ...primitivesFrom(cfg, u1, u2, X, opts.lazyPressure), ...Object.fromEntries((cfg.problem.species ?? []).map((k, i) => [k, X[i]])), ...mag, ...rad },
+    data: { ...prim, ...Object.fromEntries((cfg.problem.species ?? []).map((k, i) => [k, X[i]])), ...mag, ...rad },
     ...(faces ? { faces } : {}),
     ...(particles ? { particles } : {}),
     ...(opts.lazyPressure ? { pressureAt: pressureOf(cfg, u1, u2, X) } : {}),
+    ...(defer ? { eint: eintOf(u2), pressureSource: pressureSourceOf(cfg) } : {}),
   };
 }
 

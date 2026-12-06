@@ -190,13 +190,24 @@ export const API_METHODS: ApiMethod[] = [
   {
     name: 'snapshotOut',
     summary: 'The state of the gas as a snapshot held in the page, for a caller that writes the .athdf file itself: its fields but the arrays, and each array’s key, type and length. Read the arrays with snapshotChunk, then call snapshotDone.',
-    args: [],
+    args: [{
+      name: 'options', optional: true, type: 'object',
+      properties: {
+        deferPressure: { type: 'boolean', description: 'An equation of state solved for the temperature leaves the pressure to the caller: an array "eint" (each cell’s internal energy density) in its place, and the header’s pressureSource (io/snapshot.ts fillPressure)' },
+      },
+    }],
     changesRun: false,
   },
   {
     name: 'snapshotChunk',
     summary: 'Bytes of an array of the snapshot snapshotOut() holds, base64.',
     args: [{ name: 'key', type: 'string' }, { name: 'offset', type: 'integer', minimum: 0 }, { name: 'length', type: 'integer', minimum: 1 }],
+    changesRun: false,
+  },
+  {
+    name: 'snapshotDownload',
+    summary: 'Bytes of the arrays of the snapshot snapshotOut() holds, end to end in snapshotOut’s order, as a download the browser saves (for a caller driving the browser, which takes the file): many times faster than snapshotChunk.',
+    args: [{ name: 'offset', type: 'integer', minimum: 0 }, { name: 'length', type: 'integer', minimum: 1 }, { name: 'name', type: 'string' }],
     changesRun: false,
   },
   { name: 'snapshotDone', summary: 'Let the snapshot snapshotOut() holds go.', args: [], changesRun: false },
