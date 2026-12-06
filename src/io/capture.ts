@@ -14,43 +14,22 @@ import { pressureOf, primitivesFrom, SNAPSHOT_FORMAT, SnapshotSampler, type Rest
  * everywhere at once, which with a tabulated equation of state takes seconds on a large mesh.
  */
 export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses' | 'perturber'>, opts: { lazyPressure?: boolean } = {}): Promise<Snapshot> {
-  if (sim.cfg.viewBaked) throw new Error('this checkpoint is open for viewing with one field held, not its state: probe() reads the file; slices, statistics and saved states need it opened with its state (viewAthdf with oneField: false, if it fits)');
+  refuseBaked(sim);
   const cfg = sim.cfg;
-  const lo = domainLo(cfg);
-  const hi = domainHi(cfg);
   const flat = cfg.ndim < 3;
-  const line = cfg.ndim === 1;
-  let rootSize: number[];
-  let blockSize: number[];
-  let levels: Int32Array;
-  let locations: Int32Array;
   let u1: Float32Array;
   let u2: Float32Array;
-  let restart: Awaited<ReturnType<Sim['readRestart']>>;
   let X: Float32Array[];
 
   if (sim instanceof AmrSim) {
-    // Leaves come back block by block, each as [z][y][x]: the layout a snapshot uses.
-    const cells = await sim.readLeaves();
-    const leaves = sim.tree.leaves();
-    const n0 = sim.n >> cfg.amrLevels;
-    rootSize = [n0, line ? 1 : n0, flat ? 1 : n0];
-    blockSize = [BS, line ? 1 : BS, flat ? 1 : BS];
-    levels = Int32Array.from(leaves.map((b) => b.level));
-    locations = Int32Array.from(leaves.flatMap((b) => [b.c[0], b.c[1], flat ? 0 : b.c[2]]));
-    ({ u1, u2 } = cells);
+    // Leaves come back block by block, each as [z][y][x]: the layout a snapshot uses (in the
+    // order of tree.leaves(), as the head lists them).
+    ({ u1, u2 } = await sim.readLeaves());
     X = await sim.readLeafSpecies();
-    restart = await sim.readRestart();
   } else if (sim instanceof Sim) {
     // A uniform grid is a single block.
-    // (Rectangular along a halved mirrored axis: gridDims.)
-    rootSize = [sim.nx, sim.ny, sim.nz];
-    blockSize = rootSize.slice();
-    levels = new Int32Array(1);
-    locations = new Int32Array(3);
     ({ u1, u2 } = await sim.readState());
     X = await sim.readSpecies();
-    restart = await sim.readRestart();
   } else {
     throw new Error('this kind of simulation cannot be exported');
   }
@@ -102,18 +81,7 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
             mag[`Bcc${a + 1}`][o] = 0.5 * (lo + f[hi[a] + a]);
           }
         }
-    const upper = [0, 1, 2].map((a) => {
-      if (cfg.bcLo[a] === 0 || (a === 2 && nz === 1)) return [];
-      const plane: number[] = [];
-      const [l1, l2] = a === 2 ? [n, ny] : a === 0 ? [ny, nz] : [n, nz];
-      for (let q = 0; q < l2; q++)
-        for (let p = 0; p < l1; p++) {
-          const t = a === 0 ? texel(n, p, q) : a === 1 ? texel(p, ny, q) : texel(p, q, nz);
-          plane.push(f[t + a]);
-        }
-      return plane;
-    });
-    mhdMeta = { n, nz, upper };
+    mhdMeta = uniformMhdMeta(sim, f);
   }
   // Radiation (radiation/passes.ts): its energy and flux, in the gas's frame, as Er and Fr1-3.
   const rad: Record<string, Float32Array> = {};
@@ -129,7 +97,7 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
       rad.Fr3[i] = R[4 * i + 3];
     }
   }
-  const debris = await sim.debrisLedger();
+  const head = await headOf(sim, meta, mhdMeta);
   // Light particles: the live ones (the dead have left the run and are counted, not kept).
   let particles: Snapshot['particles'];
   if (sim.particles) {
@@ -143,19 +111,91 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
     };
   }
   return {
-    ndim: cfg.ndim,
-    rootSize,
-    blockSize,
-    lo,
-    hi,
-    time: restart.time,
-    steps: Math.round(restart.steps),
-    levels,
-    locations,
+    ...head,
     data: { ...primitivesFrom(cfg, u1, u2, X, opts.lazyPressure), ...Object.fromEntries((cfg.problem.species ?? []).map((k, i) => [k, X[i]])), ...mag, ...rad },
     ...(faces ? { faces } : {}),
     ...(particles ? { particles } : {}),
     ...(opts.lazyPressure ? { pressureAt: pressureOf(cfg, u1, u2, X) } : {}),
+  };
+}
+
+/**
+ * A snapshot without its cells (`data` empty, no faces or particles): the grid, the blocks (an
+ * adaptive mesh's leaves), the time and the run's metadata, as capture() gives them. What the
+ * live stream's header needs (stream/job.ts streamHeader): milliseconds, where capture() reads
+ * back and converts every cell (minutes on a mesh of 10^8 cells with a tabulated equation of
+ * state, the run stopped meanwhile). A magnetized uniform grid still has its faces read, for
+ * the upper boundary planes its metadata holds.
+ */
+export async function captureHead(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses' | 'perturber'>): Promise<Snapshot> {
+  refuseBaked(sim);
+  if (!(sim instanceof AmrSim) && !(sim instanceof Sim)) throw new Error('this kind of simulation cannot be exported');
+  const mhdMeta = sim instanceof Sim && sim.mhd ? uniformMhdMeta(sim, await sim.mhd.readFaces(sim.cur)) : undefined;
+  return headOf(sim, meta, mhdMeta);
+}
+
+function refuseBaked(sim: Simulation) {
+  if (sim.cfg.viewBaked) throw new Error('this checkpoint is open for viewing with one field held, not its state: probe() reads the file; slices, statistics and saved states need it opened with its state (viewAthdf with oneField: false, if it fits)');
+}
+
+/** A magnetized uniform grid's metadata: its upper boundary faces along each axis that is not periodic, from its faces `f` (MHD readFaces). */
+function uniformMhdMeta(sim: Sim, f: Float32Array): NonNullable<SnapshotMeta['mhd']> {
+  const cfg = sim.cfg;
+  const n = sim.n;
+  const ny = sim.ny;
+  const nz = sim.nz;
+  const fx = n + 1;
+  const texel = (i: number, j: number, k: number) => 4 * ((k * (ny + 1) + j) * fx + i);
+  const upper = [0, 1, 2].map((a) => {
+    if (cfg.bcLo[a] === 0 || (a === 2 && nz === 1)) return [];
+    const plane: number[] = [];
+    const [l1, l2] = a === 2 ? [n, ny] : a === 0 ? [ny, nz] : [n, nz];
+    for (let q = 0; q < l2; q++)
+      for (let p = 0; p < l1; p++) {
+        const t = a === 0 ? texel(n, p, q) : a === 1 ? texel(p, ny, q) : texel(p, q, nz);
+        plane.push(f[t + a]);
+      }
+    return plane;
+  });
+  return { n, nz, upper };
+}
+
+/** What capture() and captureHead() share: all but the cells. */
+async function headOf(sim: AmrSim | Sim, meta: Omit<SnapshotMeta, 'masses' | 'perturber'> | undefined, mhdMeta: SnapshotMeta['mhd']): Promise<Snapshot> {
+  const cfg = sim.cfg;
+  const flat = cfg.ndim < 3;
+  const line = cfg.ndim === 1;
+  let rootSize: number[];
+  let blockSize: number[];
+  let levels: Int32Array;
+  let locations: Int32Array;
+  if (sim instanceof AmrSim) {
+    const leaves = sim.tree.leaves();
+    const n0 = sim.n >> cfg.amrLevels;
+    rootSize = [n0, line ? 1 : n0, flat ? 1 : n0];
+    blockSize = [BS, line ? 1 : BS, flat ? 1 : BS];
+    levels = Int32Array.from(leaves.map((b) => b.level));
+    locations = Int32Array.from(leaves.flatMap((b) => [b.c[0], b.c[1], flat ? 0 : b.c[2]]));
+  } else {
+    // A uniform grid is a single block (rectangular along a halved mirrored axis: gridDims).
+    rootSize = [sim.nx, sim.ny, sim.nz];
+    blockSize = rootSize.slice();
+    levels = new Int32Array(1);
+    locations = new Int32Array(3);
+  }
+  const restart = await sim.readRestart();
+  const debris = await sim.debrisLedger();
+  return {
+    ndim: cfg.ndim,
+    rootSize,
+    blockSize,
+    lo: domainLo(cfg),
+    hi: domainHi(cfg),
+    time: restart.time,
+    steps: Math.round(restart.steps),
+    levels,
+    locations,
+    data: {},
     meta: meta ? { format: SNAPSHOT_FORMAT, ...meta, masses: restart.masses, ...(restart.frame ? { frame: restart.frame } : {}), ...(restart.orbitOmega !== undefined ? { orbitOmega: restart.orbitOmega } : {}), ...(debris ? { debris } : {}), ...(mhdMeta ? { mhd: mhdMeta } : {}) } : undefined,
     ...(cfg.problem.geometry === 'cylindrical' && cfg.ndim < 3 ? { geometry: 'cylindrical' as const } : {}),
     ...(spherical(cfg) ? sphericalAxes(cfg) : {}),
