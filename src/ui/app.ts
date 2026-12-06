@@ -288,12 +288,18 @@ $('colorbar').innerHTML = `
   </div>
 `;
 
-/** The user's own setups in the problem menu: the custom one the page holds, and the library's. */
-function showOwnSetups() {
+/** The problem menu's entry for a run followed live (showProblem): it is no preset. */
+const FOLLOW_ID = 'follow:';
+
+/**
+ * The user's own setups in the problem menu: the custom one the page holds, and the library's;
+ * and the run followed live, if one is (`following`, its name).
+ */
+function showOwnSetups(following?: string) {
   const own = $('own-setups');
   const custom = customSetup();
   const names = listSetups();
-  const key = `${customVersion()}|${names.join('|')}`;
+  const key = `${customVersion()}|${names.join('|')}|${following ?? ''}`;
   if (own.dataset.key !== key) {
     own.dataset.key = key;
     own.replaceChildren();
@@ -303,15 +309,24 @@ function showOwnSetups() {
       o.textContent = label; // a name from a file: text, never markup
       own.append(o);
     };
+    if (following !== undefined) add(FOLLOW_ID, `Following ${following}`);
     if (custom) add(CUSTOM_ID, custom.problem.label);
     for (const n of names) add(`lib:${n}`, n);
   }
-  own.hidden = !custom && names.length === 0;
+  own.hidden = !custom && names.length === 0 && following === undefined;
 }
 
-/** Show a preset (or the custom setup) in the problem and variant menus. */
-function showProblem(id: string) {
-  showOwnSetups();
+/**
+ * Show a preset (or the custom setup) in the problem and variant menus; or, while a run is
+ * followed live (`following`, its name), that run.
+ */
+function showProblem(id: string, following?: string) {
+  showOwnSetups(following);
+  if (following !== undefined) {
+    $<HTMLSelectElement>('problem').value = FOLLOW_ID;
+    $('row-variant').hidden = true;
+    return;
+  }
   const fam = familyFor(id);
   $<HTMLSelectElement>('problem').value = fam.id;
   const variant = $<HTMLSelectElement>('variant');
@@ -329,11 +344,11 @@ installSetupSearch(
   $<HTMLSelectElement>('problem'),
   $<HTMLButtonElement>('problem-search'),
   () => {
-    showOwnSetups();
+    showOwnSetups(liveHost.following() ?? undefined);
     return [...$<HTMLSelectElement>('problem').querySelectorAll('optgroup')]
       .filter((g) => !g.hidden)
       .flatMap((g) => [...g.querySelectorAll('option')].map((o) => {
-        const preset = o.value !== CUSTOM_ID && !o.value.startsWith('lib:');
+        const preset = o.value !== CUSTOM_ID && o.value !== FOLLOW_ID && !o.value.startsWith('lib:');
         const variants = preset ? familyById(o.value).variants : [];
         return {
           value: o.value,
@@ -1458,7 +1473,7 @@ function syncControls() {
   // The preset menus show a choice that waits for Run (Autoload off), else the run's own.
   const g = pending?.pick ?? { id: cfg.problem.id, n: cfg.n, ndim: cfg.ndim, levels: cfg.amrLevels };
   const gProblem = problemOf(g.id);
-  showProblem(g.id);
+  showProblem(g.id, follower?.run);
   syncProblemParams();
   $<HTMLInputElement>('blocks').checked = view.showBlocks;
   // Contours: lines in the slice and projection views, isosurfaces in the volume view.
@@ -1531,7 +1546,9 @@ function syncControls() {
   $('sum-view').textContent = unitLabel ? `${fieldName}, ${unitLabel}` : fieldName;
   showRange();
   $<HTMLInputElement>('tend').value = Number.isFinite(cfg.tEnd) ? String(cfg.tEnd) : '';
-  $('blurb').textContent = pending
+  $('blurb').textContent = follower
+    ? `A run going on elsewhere, streamed live through a relay: each frame is shown as it comes. Picking a preset stops following it.`
+    : pending
     ? pending.pick
       ? `Not loaded yet: press Run to load ${gProblem.label}.`
       : 'Changed, not loaded yet: press Run to start again with the new parameters.'
@@ -2389,6 +2406,25 @@ const liveHost: LiveHost = {
   report: (e) => reportError(e),
 };
 
+/**
+ * The chip under the status line while a run is followed live and the view waits: for the first
+ * frame, or for the field the menu shows (its variables asked of the run, not yet come); written
+ * only when it changes.
+ */
+let waitShown = '';
+function syncWaitChip() {
+  const w = follower?.waiting() ?? null;
+  const paused = !!follower?.paused;
+  const text = !follower || !w ? '' : w === 'first' ? `Waiting for the first frame from ${follower.run}\u2026` : paused ? `Paused: ${viewFieldName().toLowerCase()} comes when following goes on` : `Waiting for ${viewFieldName().toLowerCase()} from ${follower.run}\u2026`;
+  if (text === waitShown) return;
+  waitShown = text;
+  const el = $('wait-chip');
+  el.hidden = !text;
+  el.textContent = text;
+  el.classList.toggle('paused', paused);
+}
+setInterval(syncWaitChip, 100);
+
 /** Stop following a streamed run (picking a preset does): the mesh stays as the last frame left it. */
 function stopFollowing() {
   if (!follower) return null;
@@ -3174,6 +3210,8 @@ function bind() {
     return { ...p, ndim: g?.ndim ?? 3, n: g?.n ?? 0, levels: g?.amr ?? 0 };
   };
   on('problem', (el) => {
+    // The run followed live, picked again: it goes on.
+    if (el.value === FOLLOW_ID) return;
     stopFollowing();
     // One of the user's own setups, from the library: opened as the custom setup.
     if (el.value.startsWith('lib:')) {

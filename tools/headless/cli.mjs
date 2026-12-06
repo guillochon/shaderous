@@ -163,22 +163,6 @@ let streamer = null;
  * returns as one call with the same arguments would have.
  */
 async function runStreaming(call, args) {
-  // Frames packed on the GPU (the last said so): asked for while the run goes on, uncut.
-  if (streamer.gpu) {
-    let going = true;
-    const beside = (async () => {
-      while (going) {
-        await streamer.tick();
-        await new Promise((ok) => setTimeout(ok, Math.max(5, Math.min(500, streamer.msUntilDue()))));
-      }
-    })();
-    try {
-      return await call('run', args);
-    } finally {
-      going = false;
-      await beside;
-    }
-  }
   const t0 = Date.now();
   let taken = 0;
   let r = null;
@@ -187,6 +171,15 @@ async function runStreaming(call, args) {
     const due = streamer.msUntilDue();
     const left = args.timeoutMs === undefined ? undefined : args.timeoutMs - (Date.now() - t0);
     if (r && left !== undefined && left <= 0) return { ...r, taken, stopped: 'timeout' };
+    // Frames packed on the GPU (the first frame says so): the rest of the run uncut, frames
+    // asked for beside it (a viewer's new field then reaches the run within a frame, not at the
+    // end of a piece cut a second long).
+    if (streamer.gpu) {
+      const rest = { ...args, timeoutMs: left };
+      if (args.steps !== undefined) rest.steps = args.steps - taken;
+      const q = await runBeside(call, rest);
+      return { ...q, taken: taken + q.taken };
+    }
     // Cut for the stream: its own time-out, not the caller's.
     const cut = left === undefined || due < left;
     const a = { ...args, timeoutMs: cut ? Math.max(1, due) : left };
@@ -195,6 +188,27 @@ async function runStreaming(call, args) {
     taken += r.taken;
     if (!(cut && r.stopped === 'timeout')) return { ...r, taken };
     if (args.steps !== undefined && taken >= args.steps) return { ...r, taken, stopped: 'steps' };
+  }
+}
+
+/** A run call with the live stream ticking beside it (frames packed on the GPU, tapped from its steps). */
+async function runBeside(call, args) {
+  let going = true;
+  const beside = (async () => {
+    while (going) {
+      await streamer.tick();
+      await streamer.sleep(Math.max(5, Math.min(500, streamer.msUntilDue())));
+    }
+  })();
+  try {
+    return await call('run', args);
+  } finally {
+    going = false;
+    // (The loop beside out of its sleep at once.)
+    const w = streamer.waker;
+    streamer.waker = null;
+    w?.();
+    await beside;
   }
 }
 

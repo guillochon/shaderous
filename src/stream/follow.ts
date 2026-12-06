@@ -237,7 +237,7 @@ export class Follower {
       }
     }
     // The field menu: a field whose variables are held is baked at once, another asked for.
-    this.timers.push(setInterval(() => void this.watchField(), 250));
+    this.timers.push(setInterval(() => void this.watchField(), 100));
     await this.connect();
     return this.firstShown;
   }
@@ -266,6 +266,16 @@ export class Follower {
     this.got = null;
     this.latest = null;
     this.wanted = '';
+  }
+
+  /**
+   * What the view waits for: the first frame, or the field the menu shows (the frames so far
+   * lack a variable it reads, or it is being baked); null when what is drawn is what is asked.
+   */
+  waiting(): 'first' | 'field' | null {
+    if (!this.status.frames) return 'first';
+    const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
+    return field !== this.baked.field || this.species() !== this.baked.species ? 'field' : null;
   }
 
   /** Whether following is paused (pause()). */
@@ -568,17 +578,20 @@ export class Follower {
   }
 
   private async watchField() {
-    if (this.stopped || this.busy || !this.dec.seq) return;
+    if (this.stopped || !this.dec.seq) return;
     const field = this.hooks.bakeable(this.hooks.view.field) ? this.hooks.view.field : 0;
     const species = this.species();
     if (field === this.baked.field && species === this.baked.species) {
+      if (this.busy) return;
       // The view moved: ask for its region once it has held still for two ticks.
       const text = JSON.stringify(this.want());
       if (text !== this.wanted && text === this.moving) await this.ask();
       this.moving = text;
       return;
     }
+    // Another field: its variables asked for at once, even while a frame is being shown.
     await this.ask();
+    if (this.busy) return;
     // The variables the field needs are held: bake it now from what is held.
     if (this.needs(field, species).every((v) => this.dec.vars.includes(v))) {
       this.busy = true;

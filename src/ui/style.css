@@ -88,6 +88,7 @@ input[type='checkbox'] { margin: 0 6px 0 0; }
 .g2 { grid-template-columns: 1fr 1fr; }
 .g3 { grid-template-columns: 0.8fr 1fr 1fr; }
 .f { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.f[hidden] { display: none; }
 .f > span { color: var(--dim); font-size: 10.5px; line-height: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 .buttons button[hidden] { display: none; }
@@ -340,6 +341,21 @@ details[open] > summary .sum { display: none; }
 #oned-chip b { color: #fff; margin-right: 2px; }
 #oned-chip[hidden] { display: none; }
 #oned-chip:not([hidden]) ~ #mem-warn { top: 58px; }
+/* Under the status line: a run followed live waits for its first frame, or for the field the menu shows (syncWaitChip in app.ts). */
+#wait-chip {
+  position: absolute; left: 12px; top: 32px; z-index: 2; pointer-events: none;
+  padding: 2px 8px 2px 22px; border: 1px solid #c9a24a; border-radius: 10px; background: rgba(48, 36, 10, 0.85);
+  color: #f3e2b8; font-size: 12px; line-height: 16px; white-space: nowrap;
+}
+#wait-chip::before {
+  content: ''; position: absolute; left: 7px; top: 50%; width: 9px; height: 9px; margin-top: -5.5px;
+  border: 1px solid #f3e2b8; border-right-color: transparent; border-radius: 50%;
+  animation: wait-spin 0.9s linear infinite;
+}
+#wait-chip.paused::before { animation: none; border-right-color: #f3e2b8; }
+@keyframes wait-spin { to { transform: rotate(360deg); } }
+#wait-chip[hidden] { display: none; }
+#oned-chip:not([hidden]) ~ #wait-chip { top: 58px; }
 /* Under the status line: the GPU memory budget lowered after a crash (showMemory in app.ts). */
 #mem-warn {
   position: absolute; left: 12px; top: 32px; max-width: min(960px, calc(100% - 110px)); z-index: 2;
@@ -612,6 +628,8 @@ body.validate .buttons-cell button + button { margin-left: 4px; }
   #mem-warn { left: 10px; top: 46px; max-width: calc(100% - 84px); }
   #oned-chip { left: 10px; top: 46px; }
   #oned-chip:not([hidden]) ~ #mem-warn { top: 72px; }
+  #wait-chip { left: 10px; top: 46px; }
+  #oned-chip:not([hidden]) ~ #wait-chip { top: 72px; }
   /* The rail scrolls when it is taller than the stage, and can be put away. */
   #rail {
     right: 8px; top: 8px; max-height: calc(100% - 16px); gap: 10px;

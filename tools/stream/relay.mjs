@@ -16,7 +16,9 @@
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
 //   POST frame           (job) a frame (stream/wire.js), deflated
 //   POST end             (job) the run ended, its last frame sent: JSON { time, steps, stopped }
-//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred }
+//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred, wants }
+//                        (wants: a hash of the rest, which each frame's reply carries too, so the
+//                        job asks again as soon as it changes)
 //   GET  header          (viewer) the header
 //   GET  events          (viewer) server-sent events: "header", "frame" (seq, time, mesh, ...) and "end"
 //   POST viewers/<id>    (viewer) what it wants, JSON { vars, level, bits, everyMs, regions?, pred? }; renewed while it watches
@@ -203,7 +205,13 @@ function takeRegions(list) {
 }
 
 /** What the viewers want, summed up for the job. */
+/** What the viewers want, and a hash of it (`wants`). */
 function interest(r) {
+  const i = interestOf(r);
+  return { ...i, wants: shortHash(JSON.stringify(i)) };
+}
+
+function interestOf(r) {
   const now = Date.now();
   // (One on a WebSocket stays while the socket is open.)
   for (const [id, v] of r.viewers) if (!v.socket?.open && now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
@@ -334,7 +342,7 @@ const server = createServer(async (req, res) => {
       } else r.unlogged++;
       send(r, 'frame', frameEvent(r));
       serveSockets(r);
-      return reply(200, { seq: r.json.seq });
+      return reply(200, { seq: r.json.seq, wants: interest(r).wants });
     }
     // The run ended, its last frame sent: viewers are told where and why it stopped.
     if (job && what === 'end') {

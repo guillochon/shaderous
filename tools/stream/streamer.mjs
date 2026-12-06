@@ -54,12 +54,41 @@ export class Streamer {
     this.paused = false;
     // How frames are compressed: what the relay said it takes, in its reply to the header.
     this.encoding = 'deflate';
+    // Waking the loop that ticks (sleep()) when the viewers' wants changed (wake()); and that
+    // they did, until the next tick asks the relay again (a tick under way when it came would
+    // otherwise put the next a second off).
+    this.waker = null;
+    this.stale = false;
     call.onStreamFrame((buf) => this.forward(buf));
+  }
+
+  /**
+   * Wait `ms`, or less if the viewers' wants change meanwhile (a frame's reply says so): the
+   * loop that ticks sleeps here, so a viewer's new field reaches the job within a frame, not
+   * at the next check a second on.
+   */
+  sleep(ms) {
+    return new Promise((ok) => {
+      const t = setTimeout(done, ms);
+      function done() {
+        clearTimeout(t);
+        ok();
+      }
+      this.waker = done;
+    });
+  }
+
+  /** The viewers' wants changed: ask the relay again at once. */
+  wake() {
+    this.stale = true;
+    const w = this.waker;
+    this.waker = null;
+    w?.();
   }
 
   /** Milliseconds until the next frame (or check for viewers) is due. */
   msUntilDue() {
-    return Math.max(0, this.due - Date.now());
+    return this.stale ? 0 : Math.max(0, this.due - Date.now());
   }
 
   async fetch(path, init = {}) {
@@ -91,7 +120,10 @@ export class Streamer {
     this.queue = this.queue.then(async () => {
       try {
         if (this.queueError) return;
-        await this.fetch('frame', { method: 'POST', body, headers: { 'content-type': 'application/octet-stream', 'content-encoding': zstd ? 'zstd' : 'deflate' } });
+        const res = await this.fetch('frame', { method: 'POST', body, headers: { 'content-type': 'application/octet-stream', 'content-encoding': zstd ? 'zstd' : 'deflate' } });
+        // (An older relay says no `wants`: the job asks once a second, as before.)
+        const { wants } = await res.json().catch(() => ({}));
+        if (wants && this.want && wants !== this.want.wants) this.wake();
         this.frames++;
         this.bytes += body.length;
       } catch (e) {
@@ -144,7 +176,7 @@ export class Streamer {
 
   /** Send a frame if one is due and anyone is watching; never throws. */
   async tick() {
-    if (Date.now() < this.due || this.ticking) return;
+    if ((Date.now() < this.due && !this.stale) || this.ticking) return;
     this.ticking = true;
     try {
       // A frame that did not arrive: the ones after it are useless to the relay; start afresh.
@@ -157,7 +189,9 @@ export class Streamer {
         throw e;
       }
       // The relay still taking frames sent before: this one waits (a slow link sets the pace).
-      if (this.queued >= MAX_QUEUED) {
+      // (Frames tapped from the steps wait in forward(): a tick then only asks what the viewers
+      // want, which must not wait behind them, or a viewer's new field waits a second.)
+      if (this.queued >= MAX_QUEUED && !(this.gpu && this.tapping && this.headerSent && !this.final)) {
         this.due = Date.now() + 5;
         return;
       }
@@ -178,7 +212,8 @@ export class Streamer {
         this.log(`  stream: header sent to ${this.url} (frames ${this.encoding === 'zstd' ? 'zstd' : 'deflated'})`);
       }
       // What the viewers want: asked each frame at a frame a second or slower, else once a second.
-      if (!this.want || Date.now() - this.wantAt >= Math.min(INTEREST_MS, this.want.everyMs || INTEREST_MS) || !this.want.viewers) {
+      if (this.stale || !this.want || Date.now() - this.wantAt >= Math.min(INTEREST_MS, this.want.everyMs || INTEREST_MS) || !this.want.viewers) {
+        this.stale = false;
         this.want = await (await this.fetch('interest')).json();
         this.wantAt = Date.now();
       }
