@@ -248,7 +248,8 @@ export function installSetupSearch(
   document.body.append(pop);
   const head = top?.(() => close(false));
   if (head) pop.prepend(head.el);
-  const input = pop.querySelector('input')!;
+  // By its id: the entry above holds an address box of its own, and that one comes first.
+  const input = pop.querySelector<HTMLInputElement>('#setup-search')!;
   const list = pop.querySelector<HTMLDivElement>('.list')!;
   let all: SetupEntry[] = [];
   let rows: Row[] = [];
@@ -343,6 +344,14 @@ export function installSetupSearch(
   pop.addEventListener('keydown', (e) => {
     // Keys here are the list's, not the page's (space runs, Esc puts a tool away, ↑ ↓ move it).
     e.stopPropagation();
+    // The entry above keeps its own keys (typing an address, Enter to follow), all but Esc.
+    if (head?.el.contains(e.target as Node)) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      }
+      return;
+    }
     const step = (d: number) => {
       if (!rows.length) return;
       let i = active;
