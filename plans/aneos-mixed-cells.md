@@ -84,7 +84,11 @@ Left open:
 - **A mixed layer at first order spreads.** Measured below (carried across the grid): the whole
   mantle is mixed after the body has moved one radius.
 - **Moving bodies.** Carried across the grid, a body with cold rock gained energy (below; found
-  and fixed 2026-12-05). Not yet checked: moon-forming-impact's energy drift.
+  and fixed 2026-12-05). moon-forming-impact (256^3, two levels, to t = 20) with the fix keeps its
+  total energy to 2e-5 (-0.496900 to -0.496921); before it, the total jumped by 9.3e-4 during the
+  impact (t = 2 to 4; 1.3% of the peak kinetic energy, 0.070), and ten times as much mass left
+  the box by t = 20 (1.1e-3 against 3.5e-5). (The two start from slightly different planets,
+  mass 1.020855 against 1.020754: the settle runs the solver, limits included.)
 
 ## Carried across the grid (2026-12-04, after f741219)
 
