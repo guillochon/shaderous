@@ -3,8 +3,11 @@
 // (render/field.wgsl) alike. Each target block of the frame, at its own level, is the cells
 // under it merged as io/view.ts merges a file: density, pressure and the magnetic field by
 // volume, velocity, the passive scalar and the mass fractions by mass. Each target cell samples
-// the cells under it at the finest level beneath the block (2^depth samples an axis), a sample
-// the cell there, so a coarser leaf counts by its volume.
+// the cells under it at the finest level beneath the block, a sample the cell there, so a
+// coarser leaf counts by its volume: all 2^depth of them an axis up to PACK_MAX_K, evenly
+// spaced PACK_MAX_K of them beyond. (All of them, a 4096^3 white dwarf run's frame of its root
+// blocks, depth 7, was 2 million samples a cell: the pass ran on until the GPU was reset, and
+// the run was lost.)
 //
 // The including shader declares U1, U2 (and S with species) and gives:
 //   pack_texel(cell, level, k): the texel of the state holding cell `cell` of the grid `k` times
@@ -18,6 +21,8 @@
 // PACK_OUT: per target, per variable, the block's cells as [z][y][x].
 // (Blocks of 16 cells a side, as amr/tree.ts BS: a uniform grid's shader has no BS of its own.)
 const PBS = 16;
+/** The most samples a target cell takes along an axis: merges of up to two levels are exact. */
+const PACK_MAX_K = 4;
 @group(0) @binding(63) var<storage, read> PACK_IN: array<u32>;
 @group(0) @binding(64) var<storage, read_write> PACK_OUT: array<f32>;
 
@@ -77,17 +82,22 @@ fn pack(@builtin(global_invocation_id) gid: vec3<u32>) {
   let level = PACK_IN[h];
   let at = vec3<i32>(i32(PACK_IN[h + 1u]), i32(PACK_IN[h + 2u]), i32(PACK_IN[h + 3u]));
   let k = 1 << PACK_IN[h + 4u];
-  let ky = select(k, 1, pack_line());
-  let kz = select(k, 1, pack_flat());
+  // Samples an axis (n), each the cell at the middle of its `stride` of them.
+  let ns = min(k, PACK_MAX_K);
+  let stride = k / ns;
+  let half = stride / 2;
+  let ny = select(ns, 1, pack_line());
+  let nz = select(ns, 1, pack_flat());
   let cells = u32(PBS) * rows * depthZ;
   let i = (gid.z * rows + gid.y) * u32(PBS) + gid.x % u32(PBS);
   for (var v = 0u; v < nv; v++) {
     let code = PACK_IN[4u + v];
     var sum = vec2<f32>(0.0);
-    for (var z = 0; z < kz; z++) {
-      for (var y = 0; y < ky; y++) {
-        for (var x = 0; x < k; x++) {
-          sum += pack_value(code, pack_texel((at * PBS + l) * k + vec3<i32>(x, y, z), level, k));
+    for (var z = 0; z < nz; z++) {
+      for (var y = 0; y < ny; y++) {
+        for (var x = 0; x < ns; x++) {
+          let o = vec3<i32>(x * stride + half, select(y * stride + half, 0, pack_line()), select(z * stride + half, 0, pack_flat()));
+          sum += pack_value(code, pack_texel((at * PBS + l) * k + o, level, k));
         }
       }
     }
