@@ -292,6 +292,11 @@ export interface CellProbe {
   block?: { level: number; coords: number[]; slot: number; indicator: number | null };
   /** With probe(f, { stencil: true }): the cell's neighbors, for the readout's equation terms. */
   stencil?: CellStencil;
+  /**
+   * A view that holds one field (SimConfig.viewBaked): it has no state, only the field shown and
+   * the density at each cell (u1 holds the density, the rest zero).
+   */
+  held?: { value: number; rho: number };
 }
 
 /**

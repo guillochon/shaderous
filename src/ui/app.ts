@@ -4860,8 +4860,12 @@ const cellPop = $('cell-pop');
 let queryPoint: { x: number; y: number } | null = null;
 let queryBusy = false;
 
-/** What a query can be about besides the gas: one of the run's point masses, a source that stays put, a tool's tracer (a light particle, by its slot), or a star (a sink particle made from the gas, by its slot). */
-type Thing = { mass: number } | { source: SourceSpec } | { tracer: number } | { star: number };
+/**
+ * What a query can be about besides the gas: one of the run's point masses, a source that stays
+ * put, a tool's tracer (a light particle, by its slot), a star (a sink particle made from the gas,
+ * by its slot), or a fixed point of the box (a pin in a view, which places nothing: nothing moves).
+ */
+type Thing = { mass: number } | { source: SourceSpec } | { tracer: number } | { star: number } | { spot: number[] };
 /** A pinned query: what it follows, and whether that is a tracer the pin itself let go. */
 let pin: (Thing & { own?: boolean }) | null = null;
 /** The gas where the pinned thing is, as last read, when that was asked for, and whether a read is in flight. */
@@ -4970,6 +4974,7 @@ function removePinned() {
 
 /** Where a thing is now, in fractions of the box; null for a mass not read back yet. */
 function thingPos(t: Thing): number[] | null {
+  if ('spot' in t) return t.spot;
   if ('source' in t) return t.source.pos;
   if ('tracer' in t) return pinTracer && pin && 'tracer' in pin && pin.tracer === t.tracer ? pinTracer.pos.map((v, a) => boxFrac(cfg, v, a)) : null;
   if ('star' in t) {
@@ -5062,7 +5067,10 @@ async function pinAt(clientX: number, clientY: number) {
   if (!to) {
     const f = await boxPointAt(px, py);
     if (!f || s !== sim) return;
-    if (s.toolTracers && s.particles) {
+    if (cfg.viewOnly) {
+      // A view (a checkpoint, a run followed) never steps: the pin holds the point, and places nothing.
+      to = { spot: f };
+    } else if (s.toolTracers && s.particles) {
       // A tracer, held where it is (the readout's Fixed lets it go): a light particle.
       const pos = f.map((v, a) => (a === 2 && cfg.ndim < 3 ? 0 : fracPos(cfg, v, a)));
       const slot = await s.particles.addTool(pos);
@@ -5166,7 +5174,9 @@ function updatePin(now: number) {
 }
 
 /** The readout: what is known of a source, sink or point mass, then the cell of the gas there. */
-function showQuery(thing: Thing | null, c: CellProbe | null, x: number, y: number) {
+function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: number) {
+  // A fixed point is shown as the gas there alone.
+  const thing = about && 'spot' in about ? null : about;
   const dims = cfg.ndim;
   const u = units();
   const vec = (v: number[], m: Measure) => {
@@ -5256,7 +5266,23 @@ function showQuery(thing: Thing | null, c: CellProbe | null, x: number, y: numbe
       owner = '';
     }
   }
-  if (c) {
+  if (c?.held) {
+    // A view that holds one field (a run followed, a large checkpoint): the field shown and the
+    // density are all the cell has.
+    if (!thing) num('pos', 'Position', c.pos, 'length');
+    num('dx', 'Cell size', c.dx, 'length');
+    if (c.block) {
+      const b = c.block;
+      num('level', 'Level', b.level, null, `${b.level} of ${cfg.amrLevels}`);
+      txt('block', 'Block', `(${b.coords.join(', ')}), slot ${b.slot}`);
+    }
+    num('rho', 'Density', c.held.rho, 'density');
+    if (view.field !== 0) {
+      const name = view.field === MASS_FRACTION_FIELD ? `X(${speciesLabel(cfg.problem.species![view.species])})` : FIELDS[view.field];
+      num('held', name, c.held.value, fieldMeasure(view.field, cfg.eosParams.gamma));
+    }
+    txt('held-note', 'Held', 'only the field shown and density');
+  } else if (c) {
     const eos = cellEos(c).eos;
     const rho = c.u1[0];
     const vel = [c.u1[1] / rho, c.u1[2] / rho, c.u1[3] / rho];
@@ -5292,7 +5318,7 @@ function showQuery(thing: Thing | null, c: CellProbe | null, x: number, y: numbe
   queryView.setRows(rows, pinned);
   if (pinned && c?.stencil) setEquations(c);
   else queryView.setEquations(null);
-  showNetGraph(c);
+  showNetGraph(c?.held ? null : c);
   // A new reading of the pinned cell: add it to the series.
   if (pinned && c && c !== recorded) {
     recorded = c;
@@ -5381,7 +5407,7 @@ $('cell-export').addEventListener('click', () => {
 $('cell-remove').addEventListener('click', removePinned);
 const cellFixed = $('cell-fixed') as HTMLInputElement;
 cellFixed.addEventListener('change', () => {
-  if (!sim || !pin || 'source' in pin || 'star' in pin) return;
+  if (!sim || !pin || 'source' in pin || 'star' in pin || 'spot' in pin) return;
   pinFixed = cellFixed.checked;
   if ('tracer' in pin) {
     sim.particles?.setToolFixed(pin.tracer, pinFixed);

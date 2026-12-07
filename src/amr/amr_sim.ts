@@ -3926,6 +3926,20 @@ export class AmrSim implements Simulation {
       const o = this.origin(b.slot);
       const at = [o[0] + index[0] - b.c[0] * BS, o[1] + index[1] - b.c[1] * BS, three ? o[2] + index[2] - b.c[2] * BS : o[2]] as [number, number, number];
       const tree = this.tree;
+      const dx = this.dx0 / (1 << b.level);
+      const lo = domainLo(this.cfg);
+      const pos = [0, 1, 2].map((a) => (a < axes ? (index[a] + 0.5) * dx + lo[a] : 0)) as [number, number, number];
+      const block = () => (tree === this.tree ? { level: b.level, coords: b.c.slice(0, axes), slot: b.slot, indicator: this.indicatorOf.get(b) ?? null } : undefined);
+      if (this.cfg.viewBaked && this.bakedTex) {
+        // One field held: no state, only the field shown and the density, in slots of BS cells
+        // without ghosts (amr/grid.wgsl bk_texel).
+        const a = this.slotsPerSide;
+        const s = [b.slot % a, Math.floor(b.slot / a) % a, Math.floor(b.slot / (a * a))];
+        const l = index.map((i, k) => i - b.c[k] * BS);
+        const bk = (three ? [s[0] * BS + l[0], s[1] * BS + l[1], s[2] * BS + l[2]] : [s[0] * BS + l[0], s[1] * BS + l[1], s[2]]) as [number, number, number];
+        const [v] = await readTexels(this.device, [this.bakedTex], bk);
+        return { pos, index, dx, u1: [v[1], 0, 0, 0], u2: [0, 0, 0, 0], held: { value: v[0], rho: v[1] }, block: block() };
+      }
       const [u1, u2] = await readTexels(this.device, this.state[this.cur], at);
       // The neighbors within the block: its ghosts may be from before the last step.
       const stencil = opts?.stencil
@@ -3935,9 +3949,6 @@ export class AmrSim implements Simulation {
             bh: this.bh,
           })
         : undefined;
-      const dx = this.dx0 / (1 << b.level);
-      const lo = domainLo(this.cfg);
-      const pos = [0, 1, 2].map((a) => (a < axes ? (index[a] + 0.5) * dx + lo[a] : 0)) as [number, number, number];
       if (stencil && this.cfg.problem.damping) {
         this.dampProbe ??= DampProbe.create(this.device, hydroSlots(this.cfg), this.params, this.clock);
         stencil.damp = await (await this.dampProbe).at(pos, dx);
@@ -3945,7 +3956,7 @@ export class AmrSim implements Simulation {
       return {
         pos, index, dx, u1: [...u1], u2: [...u2], stencil,
         // A block that has been split or merged since the read would show another's state.
-        block: tree === this.tree ? { level: b.level, coords: b.c.slice(0, axes), slot: b.slot, indicator: this.indicatorOf.get(b) ?? null } : undefined,
+        block: block(),
       };
     }
     return null;
