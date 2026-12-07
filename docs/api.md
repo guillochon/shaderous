@@ -735,7 +735,10 @@ less.
 
 Records the run from where it is as an MP4 movie (H.264, encoded by the browser's WebCodecs as
 each frame is drawn; only the encoded stream is held in memory). The run is stepped as it goes,
-and paused when the recording ends. Options:
+and paused when the recording ends. A run followed live (`follow()`) is not stepped here: the
+movie takes a frame each time a frame of it is shown, `dt` and `every` not applying, until it is
+stopped (or `frames`, `until`, `timeoutMs`). A checkpoint open for viewing only never changes,
+and is refused. Options:
 
 | Option | Default | Meaning |
 | --- | --- | --- |

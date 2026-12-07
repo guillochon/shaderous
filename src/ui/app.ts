@@ -1604,6 +1604,12 @@ function syncControls() {
         ? 'A script is running the simulation (window.shaderous.run): it stops when the script\u2019s run ends'
         : b.dataset.title;
   }
+  // A movie of a checkpoint open for viewing would be one picture over and over; a run followed
+  // records a frame each time one comes.
+  const rec = $<HTMLButtonElement>('record');
+  rec.dataset.title ??= rec.title;
+  rec.disabled = looking && !follower && !recordingSize;
+  rec.title = rec.disabled ? 'This checkpoint is open for viewing only and does not change: Screenshot saves the view' : follower ? 'Record a movie of the run followed: a frame each time one comes from the relay' : rec.dataset.title;
   showLoad();
   syncTools();
 }
@@ -7944,6 +7950,7 @@ const api = installApi(
     writeCheckpoint: () => (sim ? saveCheckpoint(sim) : Promise.resolve()),
     follow: followRun,
     unfollow: stopFollowing,
+    followedFrame: () => follower?.nextShown() ?? null,
   },
   ready,
 );

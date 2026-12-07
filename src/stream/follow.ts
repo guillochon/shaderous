@@ -190,6 +190,8 @@ export class Follower {
   private latest: FrameEvent | null = null;
   private busy = false;
   private stopped = false;
+  /** waiting for the next frame shown (nextShown): told true when it is, false when following stops */
+  private shownWaiters: ((shown: boolean) => void)[] = [];
   /** paused (pause()): nothing asked of the relay until resume() */
   private pausedNow = false;
   private timers: ReturnType<typeof setInterval>[] = [];
@@ -519,8 +521,21 @@ export class Follower {
     void this.ask();
   }
 
+  /** Resolves once the next frame is shown (true), or following stops first (false): a movie of the run takes a frame each time. */
+  nextShown(): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(false);
+    return new Promise((ok) => this.shownWaiters.push(ok));
+  }
+
+  private tellShown(shown: boolean) {
+    const w = this.shownWaiters;
+    this.shownWaiters = [];
+    for (const ok of w) ok(shown);
+  }
+
   stop() {
     this.stopped = true;
+    this.tellShown(false);
     this.disconnect();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
@@ -779,6 +794,7 @@ export class Follower {
     else await this.bake(changed, field, species);
     if (sim) this.hooks.device().queue.writeBuffer(sim.clockBuffer, 0, clockState(this.hooks.cfg(), json.time, json.steps));
     this.hooks.invalidate();
+    this.tellShown(true);
   }
 
   private async bake(blocks: FrameBlocks, field: number, species: string | null) {

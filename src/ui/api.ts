@@ -70,6 +70,8 @@ export interface AppHooks {
   follow(url: string, opts?: FollowOptions): Promise<Follower['status']>;
   /** stop following; the status of the run that was followed, or null */
   unfollow(): Follower['status'] | null;
+  /** following a run: resolves once its next frame is shown (true) or following stops (false); null when not following */
+  followedFrame(): Promise<boolean> | null;
   /** a view that holds one field: the file's cells under these points (io/view.ts probeFile); null for any other run */
   viewProbe(points: number[][]): Promise<{ at: number[]; level: number; values: Record<string, number> }[] | null>;
   /**
@@ -850,7 +852,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   }
 
   // The recording under way, if any.
-  let recording: { status: RecordingStatus; stop: boolean } | null = null;
+  /** `wake`: ends a wait for a followed run's next frame (record()), so Stop takes at once. */
+  let recording: { status: RecordingStatus; stop: boolean; wake?: () => void } | null = null;
   /** The file athdf({ chunked: true }) made, until athdfChunk has read it out. */
   let heldAthdf: Uint8Array | null = null;
   /** The Blob URL of snapshotDownload's last part, let go at the next part or snapshotDone(). */
@@ -967,9 +970,12 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
   let incoming: { bytes: Uint8Array; got: number } | null = null;
 
   async function record(opts: RecordOptions = {}): Promise<RecordResult> {
-    const s = current();
+    let s = current();
     const cfg = app.cfg();
-    if (cfg.viewOnly) throw new Error(VIEW_ONLY_REFUSAL); // a movie's frames are steps apart
+    // A run followed live (stream/follow.ts): a movie frame each time a frame of it is shown, as
+    // it does not step here. Any other view-only checkpoint never changes: no movie of it.
+    const following = app.followedFrame() !== null;
+    if (cfg.viewOnly && !following) throw new Error(VIEW_ONLY_REFUSAL); // a movie's frames are steps apart
     if (opts.every !== undefined && opts.dt !== undefined) throw new Error('record() takes `every` or `dt`, not both');
     if (opts.every !== undefined && !(opts.every >= 1)) throw new Error('`every` is a number of steps, 1 or more');
     if (opts.dt !== undefined && !(opts.dt > 0)) throw new Error('`dt` is a time interval, more than 0');
@@ -1011,9 +1017,9 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     const maxFrames = Math.min(opts.frames ?? Infinity, fps * 600);
     const writer = await MovieWriter.open({ width, height, fps, bitrate: opts.bitrate });
     const t0 = performance.now();
-    const state = { status: { frames: 0, seconds: 0, t: 0 }, stop: false };
+    const state: { status: RecordingStatus; stop: boolean; wake?: () => void } = { status: { frames: 0, seconds: 0, t: 0 }, stop: false };
     recording = state;
-    app.setRunning(false);
+    if (!following) app.setRunning(false);
     app.setRecording(size);
     let stopped: RecordResult['stopped'] = 'stopped';
     let d: Diagnostics;
@@ -1030,6 +1036,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     const startSteps = d.steps;
     let frameSteps = -1;
     const frame = async () => {
+      // (A run followed may be built anew for another mesh: the one on show.)
+      if (following) s = current();
       d = await s.diagnostics();
       await drawFresh(s, (capture) => app.draw(size, asPage, capture), (canvas) => {
         const g = writer.ctx;
@@ -1048,6 +1056,27 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     };
     try {
       await frame();
+      if (following) {
+        // A frame each time the run followed shows one, until stopped: Stop resolves the wait.
+        const stopWait = new Promise<false>((ok) => (state.wake = () => ok(false)));
+        for (;;) {
+          if (writer.frames >= maxFrames) { stopped = 'frames'; break; }
+          if (state.stop) { stopped = 'stopped'; break; }
+          const left = opts.timeoutMs === undefined ? undefined : opts.timeoutMs - (performance.now() - t0);
+          if (left !== undefined && left <= 0) { stopped = 'timeout'; break; }
+          const next = app.followedFrame();
+          if (!next) { stopped = 'replaced'; break; }
+          const timer = left === undefined ? null : new Promise<false>((ok) => setTimeout(() => ok(false), left));
+          const shown = await Promise.race([next, stopWait, ...(timer ? [timer] : [])]);
+          if (state.stop) { stopped = 'stopped'; break; }
+          if (!shown) {
+            if (app.followedFrame() === null) { stopped = 'replaced'; break; }
+            continue;
+          }
+          await frame();
+          if (opts.until !== undefined && d.t >= opts.until * (1 - 1e-6)) { stopped = 'time'; break; }
+        }
+      } else {
       // The time cadence's next frame time: the first multiple of dt past the clock.
       let k = frameDt !== undefined ? Math.floor(d.t / frameDt + 1e-6) + 1 : 0;
       for (;;) {
@@ -1077,6 +1106,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
           const dt = frameDt;
           k = Math.max(k + 1, Math.floor((r.t + 0.5 * r.lastDt) / dt + 1e-6) + 1);
         }
+      }
       }
     } catch (e) {
       await writer.cancel();
@@ -1940,7 +1970,10 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     record: (opts?: RecordOptions) => serial(() => record(opts)),
     /** End the recording under way: the file is finished with the frames recorded so far. */
     stopRecording: async () => {
-      if (recording) recording.stop = true;
+      if (recording) {
+        recording.stop = true;
+        recording.wake?.();
+      }
       return !!recording;
     },
     /** The recording under way, or null. */
