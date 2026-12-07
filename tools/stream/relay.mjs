@@ -11,10 +11,11 @@
 // SHADEROUS_RELAY_JOB_TOKEN: what a job must send (Authorization: Bearer ...); made up and
 // printed when unset. SHADEROUS_RELAY_VIEW_TOKEN: what a viewer must send (?key= or Bearer);
 // with none, anyone who can reach the relay can watch. SHADEROUS_RELAY_FRAME_MB: the most a
-// frame may take unpacked (default 200): the job is asked for no finer a level than fits, and a
-// frame past half as much again is refused (the relay holds some three to four times a frame while it
-// takes one and builds replies from it: a frame of five variables to level 7 of a 4096^3 run took
-// it past its 1 GB, and it was killed).
+// frame may take unpacked (default 100): the job is asked for no finer a level than fits, and a
+// frame past half as much again is refused. The relay holds up to some seven times a frame (the
+// frame packed and unpacked, the store, a viewer's reply, and the frames before not yet collected:
+// 590 MB for frames of 80 MB to one viewer); a frame of five variables to level 7 of a 4096^3 run
+// took it past its 1 GB, and it was killed.
 //
 // Routes, all under /runs/<run>:
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
@@ -80,7 +81,7 @@ const MAX_REGIONS = 16;
 /** Colour ranges kept per variable (of every viewer's). */
 const MAX_RANGES = 16;
 /** The most a frame may take unpacked (SHADEROUS_RELAY_FRAME_MB); one past half as much again is refused. */
-const FRAME_BUDGET = Math.max(1, Number(process.env.SHADEROUS_RELAY_FRAME_MB) || 200) * 1e6;
+const FRAME_BUDGET = Math.max(1, Number(process.env.SHADEROUS_RELAY_FRAME_MB) || 100) * 1e6;
 const FRAME_REFUSED = 1.5 * FRAME_BUDGET;
 const MAX_BODY = FRAME_REFUSED;
 /** A level refused (a frame at it too large) is not asked for again for this long. */
