@@ -21,6 +21,8 @@ export class RecordStore {
     /** Buffers records point into, with how many of their bytes are still the newest. */
     this.chunks = new Set();
     this.records = 0;
+    /** The last frame taken: its records not SAME, and their bytes (the relay sizes frames by them). */
+    this.lastNew = { records: 0, bytes: 0 };
   }
 
   clear() {
@@ -65,6 +67,7 @@ export class RecordStore {
           throw new Error(`frame ${seq}: block ${keyAt(json, i)}|${json.vars[j]} is SAME, but the relay holds none (the job must start afresh)`);
     const next = new Map();
     let count = 0;
+    let fresh = 0;
     for (let i = 0; i < json.levels.length; i++) {
       const k = keyAt(json, i);
       const old = this.blocks.get(k);
@@ -76,6 +79,7 @@ export class RecordStore {
         else {
           b[v] = { bytes: rec.bytes, changed: seq, chunk };
           chunk.live += rec.bytes.length;
+          fresh++;
           if (old?.[v]) old[v].chunk.live -= old[v].bytes.length;
         }
         count++;
@@ -89,6 +93,7 @@ export class RecordStore {
     for (const old of this.blocks.values()) for (const v in old) old[v].chunk.live -= old[v].bytes.length;
     this.blocks = next;
     this.records = count;
+    this.lastNew = { records: fresh, bytes: chunk.live };
     if (chunk.live > 0) this.chunks.add(chunk);
     this.compact();
     return json;

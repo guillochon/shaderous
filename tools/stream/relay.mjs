@@ -10,7 +10,11 @@
 //
 // SHADEROUS_RELAY_JOB_TOKEN: what a job must send (Authorization: Bearer ...); made up and
 // printed when unset. SHADEROUS_RELAY_VIEW_TOKEN: what a viewer must send (?key= or Bearer);
-// with none, anyone who can reach the relay can watch.
+// with none, anyone who can reach the relay can watch. SHADEROUS_RELAY_FRAME_MB: the most a
+// frame may take unpacked (default 200): the job is asked for no finer a level than fits, and a
+// frame past half as much again is refused (the relay holds some three to four times a frame while it
+// takes one and builds replies from it: a frame of five variables to level 7 of a 4096^3 run took
+// it past its 1 GB, and it was killed).
 //
 // Routes, all under /runs/<run>:
 //   PUT  header          (job) the run's header, JSON: starts the run's frames afresh
@@ -20,6 +24,8 @@
 //                        or { busy: null } once over (a header ends it too, and a frame of a
 //                        time past t: one sent before, arriving late, does not)
 //   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred, ranges, wants }
+//                        (level: the finest all the viewers can hold, made coarser until the frame
+//                        fits SHADEROUS_RELAY_FRAME_MB; capped: the level they asked, when it was)
 //                        (ranges: per variable, the colour ranges viewers show it in, [lo, hi, log]
 //                        each, or null where one shows a field computed from it, or a viewer
 //                        sent none: src/stream/codec.ts ShowRanges)
@@ -73,7 +79,12 @@ const MAX_VIEWER_REGIONS = 4;
 const MAX_REGIONS = 16;
 /** Colour ranges kept per variable (of every viewer's). */
 const MAX_RANGES = 16;
-const MAX_BODY = 2 ** 30;
+/** The most a frame may take unpacked (SHADEROUS_RELAY_FRAME_MB); one past half as much again is refused. */
+const FRAME_BUDGET = Math.max(1, Number(process.env.SHADEROUS_RELAY_FRAME_MB) || 200) * 1e6;
+const FRAME_REFUSED = 1.5 * FRAME_BUDGET;
+const MAX_BODY = FRAME_REFUSED;
+/** A level refused (a frame at it too large) is not asked for again for this long. */
+const REFUSED_MS = 10 * 60_000;
 
 /** Each run by name: its header, newest frame, the newest records by block and variable, its viewers and listeners. */
 const runs = new Map();
@@ -87,6 +98,10 @@ function runOf(name) {
       replies: new Map(), meshes: new Map(), sockets: new Set(),
       // replies built and served again, frames taken but not logged
       built: 0, shared: 0, unlogged: 0, lastLog: 0,
+      // What sizes the frames the job is asked for (frameLevel): the blocks at each level of the
+      // last frame and the bytes of a record, kept across headers (a job starting afresh); and a
+      // level a frame at which was refused, until when.
+      sizing: null, refused: null,
     };
     runs.set(name, r);
   }
@@ -124,6 +139,10 @@ function takeFrame(r, bytes) {
   for (const v of json.vars) if (!r.varSince.has(v)) r.varSince.set(v, json.seq);
   for (const v of [...r.varSince.keys()]) if (!json.vars.includes(v)) r.varSince.delete(v);
   r.json = json;
+  // A record's bytes, from this frame's new ones (one of mostly SAME tells little); falling slowly.
+  const n = r.store.lastNew;
+  const per = n.records >= 64 ? n.bytes / n.records : 0;
+  r.sizing = { caps: json.caps ?? r.sizing?.caps ?? null, perRecord: Math.max(per, 0.9 * (r.sizing?.perRecord ?? 0)) };
   r.lastFrameAt = Date.now();
   r.replies.clear();
   r.meshes.clear();
@@ -227,7 +246,11 @@ function interestOf(r) {
   for (const [id, v] of r.viewers) if (!v.socket?.open && now - v.seen > VIEWER_TTL_MS) r.viewers.delete(id);
   const vs = [...r.viewers.values()];
   if (!vs.length) return { viewers: 0, vars: [], level: 0, bits: 0, everyMs: 0, regions: [], pred: false, ranges: {} };
-  const level = Math.min(...vs.map((v) => v.level));
+  const asked = Math.min(...vs.map((v) => v.level));
+  const vars = [...new Set(vs.flatMap((v) => v.vars))];
+  const level = frameLevel(r, asked, vars, Math.max(...vs.map((v) => v.bits)));
+  // (The level the job was last told: a frame refused was at it.)
+  r.asked = level;
   // Every viewer's regions finer than the level all are sent at, the same box once (finest
   // level), the finest first when there are too many.
   const boxes = new Map();
@@ -239,8 +262,9 @@ function interestOf(r) {
   const regions = [...boxes.values()].sort((a, b) => b.level - a.level).slice(0, MAX_REGIONS);
   return {
     viewers: vs.length,
-    vars: [...new Set(vs.flatMap((v) => v.vars))],
+    vars,
     level,
+    ...(level < asked ? { capped: asked } : {}),
     bits: Math.max(...vs.map((v) => v.bits)),
     everyMs: Math.max(MIN_EVERY_MS, Math.min(...vs.map((v) => v.everyMs))),
     regions,
@@ -248,6 +272,24 @@ function interestOf(r) {
     pred: vs.every((v) => v.pred),
     ranges: rangesOf(vs),
   };
+}
+
+/**
+ * The finest level up to `asked` whose frame of `vars` (and the density, always sent) fits
+ * FRAME_BUDGET, by the last frame's blocks at each level and bytes of a record (or, before one
+ * says, a block's cells at `bits` each); and coarser than a level a frame at which was refused
+ * lately. The coarsest before any frame has said how many blocks each level has.
+ */
+function frameLevel(r, asked, vars, bits) {
+  const s = r.sizing;
+  if (!s?.caps || !r.header) return 0;
+  let level = Math.min(asked, s.caps.length - 1);
+  if (r.refused && Date.now() < r.refused.until) level = Math.min(level, r.refused.level - 1);
+  const cells = (r.header.blockSize ?? [16, 16, 16]).reduce((a, b) => a * b, 1);
+  const per = s.perRecord > 0 ? s.perRecord : (cells * bits) / 8;
+  const nv = new Set([...vars, 'rho']).size;
+  while (level > 0 && s.caps[level].nodes * nv * per > FRAME_BUDGET) level--;
+  return Math.max(0, level);
 }
 
 /**
@@ -368,10 +410,28 @@ const server = createServer(async (req, res) => {
     }
     if (job && what === 'frame') {
       if (!r.header) return reply(409, { error: 'no header: PUT the header first' });
-      const body = await readBody(req);
+      // A frame past FRAME_REFUSED, packed or unpacked, is refused before it is all in memory:
+      // the job starts afresh (a header, then what the viewers want, a level coarser now).
+      const refuse = () => {
+        const at = Math.max(1, r.asked ?? 1);
+        r.refused = { level: at, until: Date.now() + REFUSED_MS };
+        log(`${name}: frame refused: past ${FRAME_REFUSED / 1e6} MB unpacked at level ${at}; the job is asked for level ${at - 1} at most for ${REFUSED_MS / 60_000} min`);
+        return reply(413, { error: `a frame past ${FRAME_REFUSED / 1e6} MB unpacked: the relay asks for a coarser level` });
+      };
+      const body = await readBody(req).catch((e) => {
+        if (e.status === 413) return null;
+        throw e;
+      });
+      if (!body) return refuse();
       const coding = req.headers['content-encoding'] ?? 'identity';
       if (!ENCODINGS.includes(coding) && coding !== 'identity') return reply(415, { error: `frames come ${ENCODINGS.join(' or ')}, not ${coding}` });
-      const bytes = coding === 'zstd' ? zstdDecompressSync(body) : coding === 'deflate' ? inflateSync(body) : body;
+      let bytes;
+      try {
+        bytes = coding === 'zstd' ? zstdDecompressSync(body, { maxOutputLength: FRAME_REFUSED }) : coding === 'deflate' ? inflateSync(body, { maxOutputLength: FRAME_REFUSED }) : body;
+      } catch (e) {
+        if (e instanceof RangeError || e.code === 'ERR_BUFFER_TOO_LARGE') return refuse();
+        throw e;
+      }
       takeFrame(r, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
       r.bytesIn += body.length;
       // A line a second at most (frames may come 30 a second), with the replies since.
@@ -483,4 +543,5 @@ server.on('upgrade', (req, socket) => {
 server.keepAliveTimeout = 120_000;
 server.headersTimeout = 125_000;
 const port = Number(o.port ?? 8722);
-server.listen(port, o.host ?? '127.0.0.1', () => log(`listening on http://${o.host ?? '127.0.0.1'}:${port}`));
+// (Port 0: one the system picks, said here.)
+server.listen(port, o.host ?? '127.0.0.1', () => log(`listening on http://${o.host ?? '127.0.0.1'}:${server.address().port}`));

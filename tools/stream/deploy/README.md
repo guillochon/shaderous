@@ -3,15 +3,16 @@
 The relay (`tools/stream/relay.mjs`) runs behind nginx, which holds the TLS certificate.
 
 - **Files:** `/opt/shaderous-relay`, with `package.json` set to `{"type": "module"}`. It holds the relay and the modules it imports, at their paths in the repository:
-  - `tools/stream/relay.mjs` and `tools/stream/ws.mjs`
+  - `tools/stream/relay.mjs`, `tools/stream/store.mjs` and `tools/stream/ws.mjs`
   - `src/stream/wire.js`
   - `src/stream/regions.js`
 - **Tokens:** `/etc/shaderous-relay.env`, mode 600, owned by root. It sets:
   - `SHADEROUS_RELAY_JOB_TOKEN`, which a job sends.
   - `SHADEROUS_RELAY_VIEW_TOKEN`, which a viewer sends as `?key=`. If it is empty, anyone may watch.
+  - Optionally `SHADEROUS_RELAY_FRAME_MB`, the most a frame may take unpacked (200 if unset). The relay asks the job for no finer a level than fits, and refuses a frame past 1.5 times it. It holds three to four times a frame at its peak, so keep this under a quarter of the memory cap.
 - **Service:** `shaderous-relay.service`, installed in `/etc/systemd/system/`.
   - The relay listens on 127.0.0.1:8722, as a dynamic user that can write nothing.
-  - Memory is capped at 400 MB.
+  - Memory is capped at 1 GB.
 - **nginx:** `nginx-stream.astrocrash.net.conf`, installed as `/etc/nginx/sites-enabled/18-shaderous-relay`.
   - TLS comes from Let's Encrypt (`certbot certonly --webroot -w /var/www/html`, with `renew_hook = systemctl reload nginx`).
   - The proxy does not buffer, so the server-sent events (`/events`) go through, and `/runs/NAME/socket` is upgraded to a WebSocket.
