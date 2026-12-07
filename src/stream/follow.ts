@@ -126,6 +126,8 @@ const SOCKET_OPEN_MS = 5000;
 
 /** Frames the socket brings ahead of the one shown, at most. */
 const AHEAD = 2;
+/** The page is hidden (another tab in front, the window minimized): its timers are held back. */
+const pageHidden = () => typeof document !== 'undefined' && document.hidden;
 /** The longest a frame waits for its turn (frames that come seldom are shown as they come). */
 const MAX_PACE_MS = 1000;
 /** Frames and bytes per second are over the arrivals of the last this many ms (Follower.link). */
@@ -192,6 +194,11 @@ export class Follower {
   private stopped = false;
   /** waiting for the next frame shown (nextShown): told true when it is, false when following stops */
   private shownWaiters: ((shown: boolean) => void)[] = [];
+  /**
+   * Waited for after each frame is shown, before the next (setHold): a movie of the run takes
+   * its frame there, so none is shown and gone before it is drawn.
+   */
+  private hold: (() => Promise<void>) | null = null;
   /** paused (pause()): nothing asked of the relay until resume() */
   private pausedNow = false;
   private timers: ReturnType<typeof setInterval>[] = [];
@@ -462,9 +469,12 @@ export class Follower {
         // Not before its turn: a frame's gap after the last shown, unless frames are piling up.
         // Never longer than the gap asked for: arrivals follow this page's own asks, so a gap
         // measured long (a mesh being built) would otherwise hold every frame after it back.
+        // Not while the page is hidden: the browser holds its timers back there (a second at
+        // least, a minute after a while), so frames piled up and were shown in a burst when the
+        // page came back. Shown as they come instead, no one seeing them evenly spaced.
         const gap = Math.min(this.pace.gap, this.opts.everyMs ?? DEFAULT_EVERY_MS);
         const wait = this.pace.shown + 0.9 * gap - performance.now();
-        if (this.inbox.length < AHEAD && wait > 0) await new Promise((ok) => setTimeout(ok, Math.min(wait, MAX_PACE_MS)));
+        if (this.inbox.length < AHEAD && wait > 0 && !pageHidden()) await new Promise((ok) => setTimeout(ok, Math.min(wait, MAX_PACE_MS)));
         if (this.stopped) break;
         const { bytes, a } = this.inbox.shift()!;
         this.next();
@@ -525,6 +535,11 @@ export class Follower {
   nextShown(): Promise<boolean> {
     if (this.stopped) return Promise.resolve(false);
     return new Promise((ok) => this.shownWaiters.push(ok));
+  }
+
+  /** Wait for `fn` after each frame shown, before the next is (null: no longer). */
+  setHold(fn: (() => Promise<void>) | null) {
+    this.hold = fn;
   }
 
   private tellShown(shown: boolean) {
@@ -795,6 +810,8 @@ export class Follower {
     if (sim) this.hooks.device().queue.writeBuffer(sim.clockBuffer, 0, clockState(this.hooks.cfg(), json.time, json.steps));
     this.hooks.invalidate();
     this.tellShown(true);
+    // (Its errors are the movie's, which ends with them: not this run's.)
+    if (this.hold) await this.hold().catch(() => {});
   }
 
   private async bake(blocks: FrameBlocks, field: number, species: string | null) {

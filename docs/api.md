@@ -390,7 +390,8 @@ is the precision asked for, `everyMs` (default 200, 5 a second; down to 33) how 
 (default: the finest this device holds). Resolves with `state()` and `follow`, the status (frames
 shown, the last one's number, time, level and blocks), once the first frame is shown. A link
 does the same: `?follow=URL`. `unfollow()` stops, leaving the last frame shown, and returns the
-status.
+status. `followStatus()` returns the status now (null when nothing is followed), at once even
+while a movie records.
 
 ### `streamHeader()`, `streamFrame({ vars, level, bits })`, `streamReset()`
 

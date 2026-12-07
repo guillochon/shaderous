@@ -7951,6 +7951,11 @@ const api = installApi(
     follow: followRun,
     unfollow: stopFollowing,
     followedFrame: () => follower?.nextShown() ?? null,
+    followStatus: () => follower?.status ?? null,
+    followedHold: (fn) => {
+      follower?.setHold(fn);
+      return !!follower;
+    },
   },
   ready,
 );

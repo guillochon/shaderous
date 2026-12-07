@@ -304,6 +304,7 @@ export const API_METHODS: ApiMethod[] = [
     changesRun: true,
   },
   { name: 'unfollow', summary: 'Stop following a streamed run: the mesh stays as the last frame left it.', args: [], changesRun: false },
+  { name: 'followStatus', summary: 'The status of the run followed (frames shown, the last one’s number, time, level and blocks), or null when none is: answered at once, even while a movie records.', args: [], changesRun: false },
   { name: 'controls', summary: 'The control panel as it stands: every control’s id, kind, label, tooltip, value and options. Use with `control` to change settings mid-run.', args: [], changesRun: false },
   {
     name: 'control',

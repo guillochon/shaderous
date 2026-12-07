@@ -72,6 +72,10 @@ export interface AppHooks {
   unfollow(): Follower['status'] | null;
   /** following a run: resolves once its next frame is shown (true) or following stops (false); null when not following */
   followedFrame(): Promise<boolean> | null;
+  /** the run followed's status (frames shown, the last one's number and time...), or null when not following */
+  followStatus(): Follower['status'] | null;
+  /** following a run: wait for `fn` after each frame shown, before the next is (null: no longer); false when not following */
+  followedHold(fn: (() => Promise<void>) | null): boolean;
   /** a view that holds one field: the file's cells under these points (io/view.ts probeFile); null for any other run */
   viewProbe(points: number[][]): Promise<{ at: number[]; level: number; values: Record<string, number> }[] | null>;
   /**
@@ -1057,25 +1061,43 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     try {
       await frame();
       if (following) {
-        // A frame each time the run followed shows one, until stopped: Stop resolves the wait.
-        const stopWait = new Promise<false>((ok) => (state.wake = () => ok(false)));
-        for (;;) {
-          if (writer.frames >= maxFrames) { stopped = 'frames'; break; }
-          if (state.stop) { stopped = 'stopped'; break; }
-          const left = opts.timeoutMs === undefined ? undefined : opts.timeoutMs - (performance.now() - t0);
-          if (left !== undefined && left <= 0) { stopped = 'timeout'; break; }
-          const next = app.followedFrame();
-          if (!next) { stopped = 'replaced'; break; }
-          const timer = left === undefined ? null : new Promise<false>((ok) => setTimeout(() => ok(false), left));
-          const shown = await Promise.race([next, stopWait, ...(timer ? [timer] : [])]);
-          if (state.stop) { stopped = 'stopped'; break; }
-          if (!shown) {
-            if (app.followedFrame() === null) { stopped = 'replaced'; break; }
-            continue;
+        // A frame each time the run followed shows one, drawn before the follower shows the next
+        // (its hold: a frame drawn only after the last was encoded missed those shown meanwhile),
+        // until stopped: Stop ends the wait at once.
+        let failed: unknown = null;
+        let done!: (why: RecordResult['stopped']) => void;
+        const finish = new Promise<RecordResult['stopped']>((ok) => (done = ok));
+        state.wake = () => done('stopped');
+        app.followedHold(async () => {
+          if (state.stop) return;
+          try {
+            await frame();
+          } catch (e) {
+            failed = e;
+            done('stopped');
+            return;
           }
-          await frame();
-          if (opts.until !== undefined && d.t >= opts.until * (1 - 1e-6)) { stopped = 'time'; break; }
+          if (writer.frames >= maxFrames) done('frames');
+          else if (opts.until !== undefined && d.t >= opts.until * (1 - 1e-6)) done('time');
+        });
+        // (Following stopped, or another run followed: the movie ends with it.)
+        const watch = async () => {
+          for (;;) {
+            const next = app.followedFrame();
+            if (!next || !(await next)) return done('replaced');
+            if (state.stop) return;
+          }
+        };
+        void watch();
+        const timer = opts.timeoutMs === undefined ? null : setTimeout(() => done('timeout'), Math.max(0, opts.timeoutMs - (performance.now() - t0)));
+        try {
+          stopped = writer.frames >= maxFrames ? 'frames' : await finish;
+        } finally {
+          if (timer) clearTimeout(timer);
+          app.followedHold(null);
+          state.stop = true;
         }
+        if (failed) throw failed;
       } else {
       // The time cadence's next frame time: the first multiple of dt past the clock.
       let k = frameDt !== undefined ? Math.floor(d.t / frameDt + 1e-6) + 1 : 0;
@@ -1736,6 +1758,11 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       }),
     /** Stop following a streamed run. */
     unfollow: () => serial(async () => app.unfollow()),
+    /** The run followed's status, or null: at once, not in turn with other calls (a movie of it under way, say). */
+    followStatus: async () => {
+      const s = app.followStatus();
+      return s ? { ...s } : null;
+    },
     /** Start a run from the snapshot snapshotIn() and snapshotPut() put together, as loadAthdf() does from a file. */
     loadSnapshot: (opts: { switchBurn?: boolean } = {}) =>
       serial(async () => {
