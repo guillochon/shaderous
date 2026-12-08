@@ -33,7 +33,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     var cs = w.w2.y;
     if (RAD_RATE) { cs = sqrt(cs * cs + rad_cs2(c, w.w1.x, u2.y)); }
     let cf = fast_max(w.w1.x, cs, bcell(c));
-    let rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w);
+    var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w);
+    // Diffusion near the axis of an axisymmetric run (hydro/rates.wgsl).
+    if (cylindrical()) { rate += diff_speed(w.w1.x, w.w2.w) * 0.5 / (f32(c.x) + 0.5); }
     atomicMax(&wg_max[blk], bitcast<u32>(rate));
     atomicMax(&wg_max[blk + 1u], bitcast<u32>(length(g_load(c))));
   }

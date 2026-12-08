@@ -271,6 +271,7 @@ fn match_faces(own: array<Faces, 3>, slot: i32, l: vec3<i32>) -> array<Faces, 3>
         a[t2] += j;
         g_fb_slot = src;
         g_fb_l = a;
+        g_cyl_x0 = blk_coord(src).x * BS - o.x;
         var fl = flux_between(atl(o, a), e, axis);
         // An axisymmetric run: a refined neighbor's faces across z lie at their own radii, and
         // their areas go as those (the coarse face's flux is their area-weighted mean).
@@ -285,6 +286,7 @@ fn match_faces(own: array<Faces, 3>, slot: i32, l: vec3<i32>) -> array<Faces, 3>
       }
     }
     g_dx = dx_own;
+    g_cyl_x0 = blk_coord(slot).x * BS - blk_origin(slot).x;
     if (hi) { out[axis].hi = flux_scale(sum, w); } else { out[axis].lo = flux_scale(sum, w); }
   }
   return out;
@@ -341,6 +343,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   g_deposit = BINS_ON && !blk_active(slot);
   g_slot = slot;
   g_cell = l;
+  g_cyl_x0 = blk_coord(slot).x * BS - blk_origin(slot).x;
   let c = atl(blk_origin(slot), l);
   if (has_solids()) {
     // Solid and fixed cells keep their state.
@@ -407,6 +410,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   // the pressures of the cell's own faces, as a spherical run's does below; a deposit adds no
   // source, but its faster neighbors' radial fluxes are weighed by their areas all the same.
   var src_r = 0.0;
+  var cyl_heat = 0.0;
   if (cylindrical() && !DEBUG_FLUX) {
     let w = cyl_weights(gl.x);
     if (!g_deposit) {
@@ -415,6 +419,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
       let ps = 0.5 * (face_pressure(sx.lo, 0) + face_pressure(sx.hi, 0));
       src_r = (ps + p0.a.x * p0.a.w * p0.a.w) / (f32(gl.x) + 0.5);
       if (SR) { src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(gl.x) + 0.5); }
+      // Viscosity: the faces' pressures carry their -tau_R_R (the flux's d.x), and the source
+      // wants -tau_phi_phi in its place (hydro/diffusion_core.wgsl cyl_tau_phiphi); the heat of
+      // the internal energy that is advected on its own gains tau_phi_phi v_R / R.
+      if (VISCOSITY) {
+        let ri = f32(gl.x) + 0.5;
+        let tpp = cyl_tau_phiphi(c, w0.a.x, ri);
+        src_r += (-0.5 * (sx.lo.d.x + sx.hi.d.x) - tpp) / ri;
+        cyl_heat = w0.a.y * tpp / ri;
+      }
     }
     fx.lo = cyl_face(fx.lo, w.x);
     fx.hi = cyl_face(fx.hi, w.y);
@@ -543,6 +556,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
 
   var net = net_inflow_heated(fx, fy, fz, w0.a.yzw);
   net.mom.x += src_r;
+  net.ei += cyl_heat;
   if (spherical()) { net.mom.y += src_t; }
   // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
   if (SR) {

@@ -794,6 +794,104 @@ export const CYL_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'cyl-viscous',
+    name: 'Axisymmetric: viscosity in (R, z)',
+    criterion: 'A decaying vortex, v_phi = A R / s^2 exp(-R^2 / s) with s = s0 + 4 nu t (an exact solution of the azimuthal viscous equation, its stress R d(v_phi / R) / dR), 128^2, nu = 2e-3, s from 0.02 to 0.04: v_phi within 2% (L1, R < 0.5) of the solution and its angular momentum kept to 1e-5, on the uniform grid, with a weak axial field and on two levels of blocks; and a source flow, v_R = a / R (a = 0.01, nu = 0.01), on which the viscous force vanishes (the hoop stress -tau_phi_phi / R cancels the radial faces’ difference): over t = 0.05, its change against the same flow without viscosity, for R from 0.4 to 0.7, below 5% of the force it would feel without the hoop stress, 4 rho nu a / R^3',
+    async run(gpu) {
+      const n = 128;
+      const nu = 2e-3;
+      const s0 = 0.02;
+      const A = 1e-4;
+      const t1 = s0 / (4 * nu);
+      const vphi = (R: number, s: number) => (A * R / (s * s)) * Math.exp(-R * R / s);
+      // The pressure that holds the swirl: dp/dR = rho v_phi^2 / R, p = 1 at R = 1.
+      const pres = (R: number) => 1 - (A * A / Math.pow(s0, 4)) * (s0 / 4) * (Math.exp(-2 * R * R / s0) - Math.exp(-2 / s0));
+      const m: Record<string, number> = {};
+      const vortex = (mhd: boolean) => ring((R) => ({ rho: 1, vx: 0, vy: 0, vz: vphi(R, s0), p: pres(R), s: 0 }), {
+        eosParams: { gamma: 5 / 3 }, bcHi: [REFLECT, PERIODIC, PERIODIC], tEnd: t1, viscosity: nu,
+        ...(mhd ? { mhd: { face: () => (axis: number) => (axis === 1 ? 1e-3 : 0) } } : {}),
+      });
+      const judge = (tag: string, cells: { R: number; dv: number; rho: number; mphi: number }[], l0: number) => {
+        let err = 0;
+        let norm = 0;
+        let l = 0;
+        for (const c of cells) {
+          l += c.R * c.mphi * c.dv;
+          if (c.R > 0.5) continue;
+          const want = vphi(c.R, 2 * s0);
+          err += Math.abs(c.mphi / c.rho - want) * c.dv;
+          norm += Math.abs(want) * c.dv;
+        }
+        m[`${tag}_error`] = err / norm;
+        m[`${tag}_angular_momentum`] = Math.abs(l / l0 - 1);
+        return m[`${tag}_error`] < 0.02 && m[`${tag}_angular_momentum`] < 1e-5;
+      };
+      const gridCells = async (sim: Sim) => {
+        const { u1 } = await sim.readState();
+        const dx = 1 / n;
+        const out = [];
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n; i++) {
+            const o = 4 * (j * n + i);
+            const R = (i + 0.5) * dx;
+            out.push({ R, dv: 2 * Math.PI * R * dx * dx, rho: u1[o], mphi: u1[o + 3] });
+          }
+        return out;
+      };
+      let pass = true;
+      for (const mhd of [false, true]) {
+        pass = (await withSim(gpu, vortex(mhd), n, { ndim: 2 }, async (sim) => {
+          const a = await gridCells(sim);
+          const l0 = a.reduce((t, c) => t + c.R * c.mphi * c.dv, 0);
+          await sim.runToEnd();
+          return judge(mhd ? 'mhd' : 'grid', await gridCells(sim), l0);
+        })) && pass;
+      }
+      const leafCells = async (sim: AmrSim) => {
+        const c = await sim.readLeaves();
+        const out = [];
+        for (let q = 0; q < c.count; q++) out.push({ R: c.x[q], dv: 2 * Math.PI * c.x[q] * c.dx[q] * c.dx[q], rho: c.u1[4 * q], mphi: c.u1[4 * q + 3] });
+        return out;
+      };
+      pass = (await withAmr(gpu, vortex(false), n, { ndim: 2, amrLevels: 2 }, async (sim) => {
+        const a = await leafCells(sim);
+        const l0 = a.reduce((t, c) => t + c.R * c.mphi * c.dv, 0);
+        await sim.runToEnd();
+        return judge('blocks', await leafCells(sim), l0);
+      })) && pass;
+      // A source flow, v_R = a / R beyond R = 0.2: irrotational and without divergence, so the
+      // viscous force on it vanishes, -tau_phi_phi / R cancelling the radial faces' difference
+      // of R tau_R_R (tau_phi_phi = -tau_R_R = 2 rho nu a / R^2). Without the hoop stress it is
+      // 4 rho nu a / R^3. Its change against the same flow without viscosity, in R from 0.4 to
+      // 0.7, over that force's: what the regular core sends out (sound from the kink at R = 0.2,
+      // carried by the viscous stress's jump) stays inside in t = 0.05.
+      const a = 0.01;
+      const th = 0.05;
+      const nuS = 0.01;
+      const source = (nuv: number) => ring((R) => ({ rho: 1, vx: R > 0.2 ? a / R : (a * R) / 0.04, vy: 0, vz: 0, p: 1, s: 0 }), {
+        eosParams: { gamma: 5 / 3 }, bcHi: [OUTFLOW, PERIODIC, PERIODIC], tEnd: th, viscosity: nuv,
+      });
+      const radial = async (nuv: number) => withSim(gpu, source(nuv), n, { ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        const { u1 } = await sim.readState();
+        // Along the middle row (the flow is uniform along z).
+        const j0 = n / 2;
+        return Array.from({ length: n }, (_, i) => u1[4 * (j0 * n + i) + 1] / u1[4 * (j0 * n + i)]);
+      });
+      const vv = await radial(nuS);
+      const v0 = await radial(0);
+      let worst = 0;
+      for (let i = 0; i < n; i++) {
+        const R = (i + 0.5) / n;
+        if (R < 0.4 || R > 0.7) continue;
+        worst = Math.max(worst, Math.abs(vv[i] - v0[i]) / ((4 * nuS * a) / (R * R * R) * th));
+      }
+      m.source_flow_force = worst;
+      pass = pass && m.source_flow_force < 0.05;
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'cyl-column',
     name: 'Axisymmetric: a stratified column at rest under gravity along the axis',
     criterion: 'An isothermal column in discrete balance under a uniform field along z (32^2 in (R, z), 4 cells per scale height, walls all round): after a sound crossing the largest Mach number stays below 1e-4, as the Cartesian column does',

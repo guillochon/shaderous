@@ -194,6 +194,9 @@ fn cyl_child_weight(parent_i: i32, child_i: i32) -> f32 {
   if (!cylindrical()) { return 1.0; }
   return (f32(child_i) + 0.5) / (2.0 * f32(parent_i) + 1.0);
 }
+// The global radial index of atlas texel x = 0, for what reads a cell's radius from its texel
+// (hydro/diffusion_core.wgsl): 0 on the uniform grid, set per block on an adaptive mesh.
+var<private> g_cyl_x0: i32 = 0;
 // For the predictor (hydro/predictor.wgsl): the cell's radius in cells (i + 1/2) in an
 // axisymmetric run, 0 otherwise.
 var<private> g_cyl_r: f32 = 0.0;

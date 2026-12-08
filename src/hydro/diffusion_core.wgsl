@@ -89,9 +89,43 @@ fn visc_flux(a: vec3<i32>, e: vec3<i32>, axis: i32, l: DSide, r: DSide) -> vec4<
   tau[axis] += dn[axis];
   tau[t1] += d1[axis];
   tau[t2] += d2[axis];
-  tau[axis] -= (2.0 / 3.0) * (dn[axis] + d1[t1] + d2[t2]);
+  var div = dn[axis] + d1[t1] + d2[t2];
+  // An axisymmetric (R, z) run (docs/numerics.md section 22): the divergence gains v_R / R, and
+  // on a radial face tau_R_phi = R d(v_phi / R) / dR, that is d v_phi / dR - v_phi / R (zero in
+  // rigid rotation). R in cells, from the face's global radial index; the axis face (R = 0)
+  // weighs nothing, and its v_phi / R is left out rather than 0 / 0.
+  if (cylindrical()) {
+    if (axis == 0) {
+      let rf = f32(a.x + g_cyl_x0 + 1);
+      if (rf > 0.0) {
+        tau[2] -= vf.z / rf;
+        div += vf.x / rf;
+      }
+    } else if (axis == 1) {
+      div += vf.x / (f32(a.x + g_cyl_x0) + 0.5);
+    }
+  }
+  tau[axis] -= (2.0 / 3.0) * div;
   tau *= P.diff.x * rho * (1.0 / g_dx);
   return vec4<f32>(-tau, -dot(tau, vf));
+}
+
+// An axisymmetric (R, z) run: tau_phi_phi of cell c, scaled as visc_flux's stress, from its
+// density, the velocities of it and its neighbors (load_vel), and ri, its radius in cells
+// (global radial index + 1/2). tau_phi_phi = rho nu (2 v_R / R - 2/3 div v), the divergence
+// from the radial faces' mean velocities weighed by their areas (cyl_weights) and the centered
+// difference along z. With these a homologous flow, v_R = a R, has tau_phi_phi equal to the
+// faces' tau_R_R exactly, and the viscous force on it, the faces' difference less this over R,
+// vanishes as it does in the continuum.
+fn cyl_tau_phiphi(c: vec3<i32>, rho: f32, ri: f32) -> f32 {
+  let ex = vec3<i32>(1, 0, 0);
+  let ey = vec3<i32>(0, 1, 0);
+  let v = load_vel(c);
+  let vlo = 0.5 * (load_vel(c - ex).x + v.x);
+  let vhi = 0.5 * (v.x + load_vel(c + ex).x);
+  var div = ((ri + 0.5) * vhi - (ri - 0.5) * vlo) / ri;
+  if (P.dims.y != 1u) { div += 0.5 * (load_vel(c + ey).y - load_vel(c - ey).y); }
+  return P.diff.x * rho * (1.0 / g_dx) * (2.0 * v.x / ri - (2.0 / 3.0) * div);
 }
 
 // The conductive heat flux through the same face; none through a wall.

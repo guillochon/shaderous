@@ -132,6 +132,8 @@ fn main(
           if (SR) { t = sr_cyl_dt_terms(abs(w.w1.x), w.w1.yzw, w.w2.x, blk_pos(inv.slot, inv.l).x / g_dx, g_dx); }
           rate += t.x;
           geo = t.y;
+          // Diffusion near the axis (hydro/rates.wgsl).
+          rate += diff_speed(abs(w.w1.x), w.w2.w) / select(1.0, P.cosmo.w, cosmo_on()) * 0.5 * g_dx / blk_pos(inv.slot, inv.l).x;
         }
         if (spherical()) {
           let sg = blk_sph(inv.slot, inv.l);

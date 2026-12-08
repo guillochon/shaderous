@@ -283,12 +283,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   // Cartesian one does. (The velocities are the half step's.) Before anything reads the fluxes:
   // the flux-form gravitational work takes the weighted mass fluxes.
   var src_r = 0.0;
+  var cyl_heat = 0.0;
   if (cylindrical() && !DEBUG_FLUX) {
     let w = cyl_weights(c.x);
     let ps = 0.5 * (face_pressure(fx.lo, 0) + face_pressure(fx.hi, 0));
     src_r = (ps + p0.a.x * p0.a.w * p0.a.w) / (f32(c.x) + 0.5);
     // (Special relativity: (p + S_phi v_phi) / R from the half step, hydro/sr.wgsl sr_cyl_src.)
     if (SR) { src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(c.x) + 0.5); }
+    // Viscosity: the faces' pressures carry their -tau_R_R (the flux's d.x), and the source
+    // wants -tau_phi_phi in its place (hydro/diffusion_core.wgsl cyl_tau_phiphi); the heat of the
+    // internal energy that is advected on its own gains tau_phi_phi v_R / R.
+    if (VISCOSITY) {
+      let ri = f32(c.x) + 0.5;
+      let tpp = cyl_tau_phiphi(c, w0.a.x, ri);
+      src_r += (-0.5 * (fx.lo.d.x + fx.hi.d.x) - tpp) / ri;
+      cyl_heat = w0.a.y * tpp / ri;
+    }
     fx.lo = cyl_face(fx.lo, w.x);
     fx.hi = cyl_face(fx.hi, w.y);
   }
@@ -402,6 +412,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     net = Net(net.m * g, net.mom * g, net.e * g, net.ei * g, net.s * g, net.vn * g);
   }
   net.mom.x += src_r;
+  net.ei += cyl_heat;
   if (spherical()) { net.mom.y += src_t; }
   // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
   if (SR) {

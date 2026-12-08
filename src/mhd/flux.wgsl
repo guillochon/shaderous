@@ -150,7 +150,8 @@ fn face_second_order(t: vec3<i32>, axis: i32) -> FaceOut {
 }
 
 // The third entry's last channel, free otherwise, carries what an axisymmetric run's radial
-// source needs of the stage's field (mhd/update.wgsl): on an x face its normal field B_R, on a
+// source needs (mhd/update.wgsl): on an x face what its total pressure has beyond its normal
+// momentum flux less what the mass carries, B_R^2 less the viscous -tau_R_R in that flux; on a
 // y entry the cell's own B_phi.
 fn put(axis: i32, i: u32, o: FaceOut, extra: f32) {
   let a = vec4<f32>(o.f.m, o.f.mom);
@@ -236,12 +237,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // On a grid periodic along z, the last slab also holds z face n + 1, the twin of face 1: the
     // redo of mhd/fofc.wgsl updates cell 0 there again, as layer n (mhd/update.wgsl redo).
     if (t[a] >= 0 && (t[a] <= n[a] || (a == 2 && t[a] == n[a] + 1 && periodic_axis(2)))) {
+      g_visc_d = vec4<f32>(0.0);
+      let o = face(t, a);
       var extra = 0.0;
       if (cylindrical()) {
-        if (a == 0) { extra = bface(0, t); }
+        if (a == 0) {
+          let br = bface(0, t);
+          extra = br * br - g_visc_d.x;
+        }
         if (a == 1 && all(t >= vec3<i32>(0)) && all(t < n)) { extra = bcell(t).z; }
       }
-      put(a, i, face(t, a), extra);
+      put(a, i, o, extra);
     }
   }
 }

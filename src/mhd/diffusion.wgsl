@@ -15,10 +15,16 @@ fn dside_mq(q: MQ) -> DSide {
 
 // The flux F through the face between cell a (state l) and cell a + e (state r), along +axis,
 // with the diffusive fluxes added.
+// The viscous flux the last call below added (its momentum part is -tau . n), for an
+// axisymmetric run's radial source (mhd/flux.wgsl).
+var<private> g_visc_d: vec4<f32> = vec4<f32>(0.0);
+
 fn mhd_add_diffusion(Fin: MFlux, a: vec3<i32>, e: vec3<i32>, axis: i32, l: MQ, r: MQ) -> MFlux {
   var F = Fin;
+  g_visc_d = vec4<f32>(0.0);
   if (VISCOSITY) {
     let d = visc_flux(a, e, axis, dside_mq(l), dside_mq(r));
+    g_visc_d = d;
     F.mom += d.xyz;
     F.e += d.w;
   }

@@ -112,14 +112,24 @@ fn visc_side(c: vec3<i32>) -> DSide {
   return DSide(rho, bc_velocity(u.yzw / rho, m), 0.0, false);
 }
 // The heat of cell t, per unit dt/dx.
+// (An axisymmetric run: the radial faces weighed by their areas, the angular momentum's by the
+// square, as the update weighs them; g_cyl_heat the hoop stress's tau_phi_phi v_R / R.)
+var<private> g_cyl_heat: f32 = 0.0;
 fn visc_heating(t: vec3<i32>, axes: i32) -> f32 {
   let c = visc_side(t);
   var heat = 0.0;
+  let w = select(vec2<f32>(1.0), cyl_weights(t.x), cylindrical());
   for (var a = 0; a < axes; a++) {
     var e = vec3<i32>(0);
     e[a] = 1;
-    heat += visc_heat_d(visc_flux(t - e, e, a, visc_side(t - e), c), c.v);
-    heat -= visc_heat_d(visc_flux(t, e, a, c, visc_side(t + e)), c.v);
+    var dl = visc_flux(t - e, e, a, visc_side(t - e), c);
+    var dh = visc_flux(t, e, a, c, visc_side(t + e));
+    if (a == 0) {
+      dl = vec4<f32>(dl.xy * w.x, dl.z * w.x * w.x, dl.w * w.x);
+      dh = vec4<f32>(dh.xy * w.y, dh.z * w.y * w.y, dh.w * w.y);
+    }
+    heat += visc_heat_d(dl, c.v);
+    heat -= visc_heat_d(dh, c.v);
   }
   return heat;
 }
@@ -290,12 +300,20 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
       var lo = flux_at(a, tf);
       var hi = flux_at(a, tf + e);
       if (cyl && a == 0) {
-        let blo = FX[3u * flux_index(tf) + 2u].w;
-        let bhi = FX[3u * flux_index(tf + e) + 2u].w;
-        let pt = 0.5 * (lo.a.y - lo.a.x * lo.b.w + blo * blo + hi.a.y - hi.a.x * hi.b.w + bhi * bhi);
+        // (Each face's B_R^2, less the viscous -tau_R_R its momentum flux carries: mhd/flux.wgsl.)
+        let xlo = FX[3u * flux_index(tf) + 2u].w;
+        let xhi = FX[3u * flux_index(tf + e) + 2u].w;
+        let pt = 0.5 * (lo.a.y - lo.a.x * lo.b.w + xlo + hi.a.y - hi.a.x * hi.b.w + xhi);
         let hs = select(textureLoad(H1, t, 0), textureLoad(U1, t, 0), STAGE == 1u);
         let bphi = FY[3u * flux_index(tf) + 2u].w;
-        src_r = (pt + hs.w * hs.w / max(hs.x, P.rho_floor) - bphi * bphi) / (f32(t.x) + 0.5);
+        let ri = f32(t.x) + 0.5;
+        src_r = (pt + hs.w * hs.w / max(hs.x, P.rho_floor) - bphi * bphi) / ri;
+        // Viscosity: -tau_phi_phi in the source (hydro/diffusion_core.wgsl cyl_tau_phiphi).
+        if (VISCOSITY) {
+          let tpp = cyl_tau_phiphi(t, visc_side(t).rho, ri);
+          src_r -= tpp / ri;
+          g_cyl_heat = load_vel(t).x * tpp / ri;
+        }
         lo = Fl(vec4<f32>(lo.a.xyz * wc.x, lo.a.w * wc.x * wc.x), lo.b * wc.x);
         hi = Fl(vec4<f32>(hi.a.xyz * wc.y, hi.a.w * wc.y * wc.y), hi.b * wc.y);
       }
@@ -364,7 +382,7 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
   // Mass the Alfven ceiling adds comes at rest: the kinetic energy it takes stays out of the heat.
   let E = u2.x + ekick + dtdx * (net_b.x + dw) - 0.5 * dot(mom, mom) * (1.0 / rho_new - 1.0 / rho);
   var heat = 0.0;
-  if (VISCOSITY) { heat = visc_heating(t, axes); }
+  if (VISCOSITY) { heat = visc_heating(t, axes) + g_cyl_heat; }
   if (RESISTIVITY) { heat += ohm_heat(t); }
   let eint = u2.y + dtdx * (net_b.y + max(ph, P.p_floor) * net_b.w + heat);
   out.rho_raw = u1.x + dtdx * net_a.x;

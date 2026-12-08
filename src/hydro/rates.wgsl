@@ -74,6 +74,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
       if (SR) { t = sr_cyl_dt_terms(w.w1.x, w.w1.yzw, w.w2.x, f32(c.x) + 0.5, g_dx); }
       rate += t.x;
       acc += t.y;
+      // Diffusion near the axis: the hoop terms (v_phi / R^2 and the like) and the radial
+      // faces' weights make a cell there diffuse up to twice as fast as a Cartesian one.
+      rate += diff_speed(w.w1.x, w.w2.w) * 0.5 / (f32(c.x) + 0.5);
     }
     if (spherical()) {
       let sg = sph_cell(c.x, c.y);

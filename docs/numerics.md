@@ -3462,12 +3462,40 @@ $`(p + B^2/2 + \rho v_\phi^2 - B_\phi^2)/R`$, its total pressure the mean of the
 faces' (the flux pass leaves each face's $`B_R`$ beside its flux for this), so that a uniform
 field along the axis is in balance to rounding. On the axis $`E_\phi`$ and the flux of
 $`B_\phi`$ vanish, and beyond it $`B_\phi`$ changes sign, as $`v_\phi`$ does. A vector
-potential's $`b_z`$ is formed with the same radial weights. Resistivity, viscosity and blocks
-are refused with a field.
+potential's $`b_z`$ is formed with the same radial weights. Resistivity and blocks are refused
+with a field.
+
+**Viscosity.** The stress is the curvilinear one, with $`\partial_\phi = 0`$:
+$`\nabla\cdot\mathbf{v} = \partial_R v_R + v_R/R + \partial_z v_z`$ in every normal stress,
+$`\tau_{R\phi} = \rho\nu R\,\partial_R(v_\phi/R) = \rho\nu(\partial_R v_\phi - v_\phi/R)`$ on
+the radial faces (zero in rigid rotation), and the hoop stress
+$`\tau_{\phi\phi} = \rho\nu(2v_R/R - \tfrac23\nabla\cdot\mathbf{v})`$. On a face, $`v_R/R`$
+and $`v_\phi/R`$ take the face's mean velocity over its own radius (the axis face, which weighs
+nothing, leaves them out). The fluxes take the gas's weights, so the angular momentum's viscous
+flux, weighed by $`(R_\pm/R_c)^2`$, keeps $`R\rho v_\phi`$ conserved to rounding. The radial
+momentum's source becomes $`(p - \tau_{\phi\phi} + \rho v_\phi^2)/R`$: the face pressures the
+source takes carry the viscous $`-\tau_{RR}`$ in their momentum flux, so that is taken back out
+(the hydro flux keeps its viscous part beside it; the MHD flux pass leaves it with each face's
+$`B_R^2`$), and $`\tau_{\phi\phi}`$ is the cell's, its divergence from the radial faces' mean
+velocities weighed by their areas. The internal energy that is advected on its own gains the
+hoop stress's heat $`\tau_{\phi\phi}v_R/R`$. Next to the axis a cell diffuses up to twice as
+fast as a Cartesian one (the radial weights, and $`v_\phi/R^2`$), so the timestep's diffusive
+speed gains $`\tfrac12\Delta/R_c`$ of itself there. On blocks a cell's radius comes from its
+global radial index on its level, also for the fine faces a coarse face takes its flux from.
+
+`cyl-viscous`: a decaying vortex, $`v_\phi = AR\,s^{-2}e^{-R^2/s}`$ with $`s = s_0 + 4\nu t`$
+(an exact solution: the time derivative of the Lamb-Oseen vortex), at $`128^2`$ from
+$`s_0 = 0.02`$ to 0.04, matches it to $`2.8\times10^{-4}`$ (L1, $`R < 0.5`$) on the uniform grid,
+$`3.7\times10^{-4}`$ with a weak axial field and $`5\times10^{-3}`$ on two levels of blocks,
+keeping its angular momentum to $`6\times10^{-7}`$ (with the Cartesian $`\partial_R v_\phi`$ in
+place of $`\tau_{R\phi}`$: 28% off). And the source flow $`v_R = a/R`$, irrotational and without
+divergence, feels no viscous force: with $`\nu = 0.01`$ against the same flow without, between
+$`R = 0.4`$ and 0.7 over $`t = 0.05`$, its velocity differs by 1.1% of what the force
+$`4\rho\nu a/R^3`$ makes, the force it feels with $`-\tau_{RR}`$ in place of the hoop stress.
 
 The first version is hydrodynamics and ideal MHD (conduction works through the face weights);
-viscosity (which needs the curvilinear stress), point masses off the axis and species are
-refused. The `blast-axisymmetric` preset is a point explosion on the axis.
+point masses off the axis and species are refused. The `blast-axisymmetric` preset is a point
+explosion on the axis.
 Tests: uniform gas at rest stays below Mach $`10^{-6}`$; a swirling ring carried along $`z`$
 keeps mass, energy, $`z`$ momentum and angular momentum to $`10^{-7}`$; a point blast is
 spherical, its radius along $`R`$ and $`z`$ within 1.5% of the 3D similarity solution; a
