@@ -3383,8 +3383,24 @@ index on its level. Restriction and prolongation are volume weighted: a parent i
 its children weighted by $`(i + \tfrac12)/(2I + 1)`$, and the prolonged children are laid about
 the coarse ring's centroid rather than its middle, so that $`\sum R\,U`$ over them is the
 parent's. Where a coarse cell takes a refined neighbor's fluxes across $`z`$, each fine face
-weighs by its own radius. Per-block timesteps are refused for now. On two levels a swirling
-ring keeps mass, energy and angular momentum to $`5\times10^{-7}`$ through its re-meshing.
+weighs by its own radius. On two levels a swirling ring keeps mass, energy and angular
+momentum to $`3\times10^{-7}`$ through its re-meshing.
+
+**Per-block timesteps** take the geometry as a spherical run's do (below): a deposit (the
+second half of a faster neighbor's fluxes) weighs its radial fluxes by the cell's face areas,
+$`R_\pm/R_c`$, but adds no source, and the radial source takes the pressures of the cell's own
+faces, since with the bins a face shared with a faster neighbor carries only half of the step's
+flux at first. (Without the deposit's weights the swirling ring with two bins lost
+$`6\times10^{-6}`$ of its mass and $`10^{-5}`$ of its energy; with them $`8\times10^{-8}`$ and
+$`3\times10^{-8}`$.) Self-gravity needs nothing more: the 2D solve on the blocks is the 3D
+one's, carried between solves as there ([§18](#18-local-per-block-timesteps)). They are
+automatic, as in Cartesian runs, except with self-gravity, where they are asked for by name.
+`cyl-blocks`: with two bins the swirling ring keeps mass, energy and angular momentum to
+$`8\times10^{-8}`$, $`3\times10^{-8}`$ and $`4\times10^{-7}`$, and the point blast's radius
+along $`R`$ and $`z`$ is 1.5% from the similarity solution, as with one timestep.
+`cyl-sphere-blocks`: the uniform sphere let fall for 5% of its free-fall time keeps its mass to
+$`1.4\times10^{-7}`$ and its potential within $`4\times10^{-6}`$ of the run with one timestep,
+for 83% of its block updates.
 
 **Self-gravity** (isolated) is solved in $`(R, z)`$ on the uniform grid by the same
 multigrid, its levels one cell deep: the stencil drops $`z`$ and weighs the radial neighbors
@@ -3407,8 +3423,9 @@ bilinearly. The axis is a plane of mirror symmetry for the potential, as in a mi
 and the multipole boundary takes the rings' moments as on the uniform grid. On three levels
 ($`128^2`$ finest) the uniform sphere's potential is within $`1.2\times10^{-3}`$ of the analytic
 one in every leaf, and the Evrard collapse keeps its energy to 0.24% through bounce, its
-thermal energy peaking at $`t = 1.125`$ as on the uniform grid. Per-block timesteps stay
-refused.
+thermal energy peaking at $`t = 1.125`$ as on the uniform grid. With two time bins it keeps
+its energy to 0.10%, its thermal energy peaking at the same time, for 66% of a single
+timestep's block updates.
 
 **Stars** of a setup document may sit on the axis and move along it (an orbit, which puts its
 bodies off it, is refused). They are settled as in 3D (section on settling above), on the
@@ -3449,8 +3466,8 @@ potential's $`b_z`$ is formed with the same radial weights. Resistivity, viscosi
 are refused with a field.
 
 The first version is hydrodynamics and ideal MHD (conduction works through the face weights);
-viscosity (which needs the curvilinear stress), point masses off the axis, species and
-per-block timesteps are refused. The `blast-axisymmetric` preset is a point explosion on the axis.
+viscosity (which needs the curvilinear stress), point masses off the axis and species are
+refused. The `blast-axisymmetric` preset is a point explosion on the axis.
 Tests: uniform gas at rest stays below Mach $`10^{-6}`$; a swirling ring carried along $`z`$
 keeps mass, energy, $`z`$ momentum and angular momentum to $`10^{-7}`$; a point blast is
 spherical, its radius along $`R`$ and $`z`$ within 1.5% of the 3D similarity solution; a

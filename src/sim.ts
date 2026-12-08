@@ -872,7 +872,6 @@ export const cylindrical = (c: SimConfig): boolean => c.problem.geometry === 'cy
 export function cylindricalUnsupported(c: SimConfig): string | null {
   if (c.problem.geometry !== 'cylindrical') return null;
   if (c.ndim === 3) return 'an axisymmetric run is two-dimensional, in (R, z), or one-dimensional, in R';
-  if (c.amrLevels > 0 && c.timeBins > 0) return 'per-block timesteps are not available for axisymmetric runs yet';
   if (c.problem.mhd && onBlocks(c)) return `magnetic fields are not available for axisymmetric runs on blocks yet (so not past ${UNIFORM_TEXTURE} cells)`;
   if (c.problem.mhd && c.resistivity > 0) return 'resistivity is not available in axisymmetric runs yet';
   if (c.viscosity > 0) return 'viscosity is not available in axisymmetric runs yet (it needs the curvilinear stress)';

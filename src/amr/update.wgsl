@@ -403,13 +403,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   if (gl.z == 0 && sym_lo(2) && !is2d()) { fz.lo = mirror_flux(fz.lo, 2); }
   // An axisymmetric run: the radial faces weighed by their areas, and the radial momentum's
   // geometric source (hydro/update.wgsl), at the cell's global radial index on its level, before the
-  // flux-form gravitational work reads the mass fluxes.
+  // flux-form gravitational work reads the mass fluxes. With per-block timesteps the source takes
+  // the pressures of the cell's own faces, as a spherical run's does below; a deposit adds no
+  // source, but its faster neighbors' radial fluxes are weighed by their areas all the same.
   var src_r = 0.0;
-  if (cylindrical() && !g_deposit && !DEBUG_FLUX) {
+  if (cylindrical() && !DEBUG_FLUX) {
     let w = cyl_weights(gl.x);
-    let ps = 0.5 * (face_pressure(fx.lo, 0) + face_pressure(fx.hi, 0));
-    src_r = (ps + p0.a.x * p0.a.w * p0.a.w) / (f32(gl.x) + 0.5);
-    if (SR) { src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(gl.x) + 0.5); }
+    if (!g_deposit) {
+      var sx = fx;
+      if (BINS_ON) { sx = own[0]; }
+      let ps = 0.5 * (face_pressure(sx.lo, 0) + face_pressure(sx.hi, 0));
+      src_r = (ps + p0.a.x * p0.a.w * p0.a.w) / (f32(gl.x) + 0.5);
+      if (SR) { src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(gl.x) + 0.5); }
+    }
     fx.lo = cyl_face(fx.lo, w.x);
     fx.hi = cyl_face(fx.hi, w.y);
   }

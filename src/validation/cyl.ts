@@ -8,6 +8,9 @@ import type { AmrSim } from '../amr/amr_sim';
 import { compileSetup } from '../setup/compile';
 import type { SetupSpec } from '../setup/spec';
 
+/** Per-block timesteps, two bins, on whether or not they save work (as sph-blocks). */
+const BINS = { timeBins: 2, timeBinsAlways: true };
+
 /** An axisymmetric box of side `box` (R from 0 to box, z across it), ideal gas, from `init`. */
 function ring(init: (R: number, z: number) => Prim, over: Partial<Problem> = {}): Problem {
   return {
@@ -166,7 +169,7 @@ export const CYL_TESTS: TestDef[] = [
   {
     id: 'cyl-blocks',
     name: 'Axisymmetric: the swirling ring and the blast on blocks',
-    criterion: 'On an adaptive mesh of two levels (128^2 finest), the swirling ring carried along z keeps mass, energy and angular momentum to 1e-5 through its re-meshing, and the point blast’s radius along R and along z are within 2% of the similarity solution',
+    criterion: 'On an adaptive mesh of two levels (128^2 finest), the swirling ring carried along z keeps mass, energy and angular momentum to 1e-5 through its re-meshing, and the point blast’s radius along R and along z are within 2% of the similarity solution; both with a single timestep and with per-block timesteps (two bins)',
     async run(gpu) {
       const ringTotals = async (sim: AmrSim) => {
         const c = await sim.readLeaves();
@@ -186,12 +189,19 @@ export const CYL_TESTS: TestDef[] = [
         const inside = r < 0.2;
         return { rho: inside ? 3 : 1, vx: 0, vy: 1, vz: inside ? 0.5 * (1 - r / 0.2) : 0, p: 1, s: inside ? 1 : 0 };
       }, { bcHi: [REFLECT, PERIODIC, PERIODIC], tEnd: 0.5 });
-      const cons = await withAmr(gpu, swirl, 128, { ndim: 2, amrLevels: 2 }, async (sim) => {
-        const a = await ringTotals(sim);
-        await sim.runToEnd();
-        const b = await ringTotals(sim);
-        return { mass: Math.abs(b.m / a.m - 1), energy: Math.abs(b.e / a.e - 1), angular_momentum: Math.abs(b.l / a.l - 1) };
-      });
+      const conserve = (bins: boolean) =>
+        withAmr(gpu, swirl, 128, { ndim: 2, amrLevels: 2, ...(bins ? BINS : {}) }, async (sim) => {
+          const a = await ringTotals(sim);
+          await sim.runToEnd();
+          const b = await ringTotals(sim);
+          const work = bins ? await sim.binWork() : null;
+          return {
+            mass: Math.abs(b.m / a.m - 1), energy: Math.abs(b.e / a.e - 1), angular_momentum: Math.abs(b.l / a.l - 1), regrids: sim.regrids,
+            ...(work ? { work: work.updates / work.single } : {}),
+          };
+        });
+      const cons = await conserve(false);
+      const binned = await conserve(true);
       const n = 128;
       const dx = 1 / n;
       const r0 = 3 * dx;
@@ -205,7 +215,7 @@ export const CYL_TESTS: TestDef[] = [
       const blast = ring((R, z) => ({ rho: 1, vx: 0, vy: 0, vz: 0, p: Math.hypot(R, z) < r0 ? 0.4 / vol : 1e-5, s: 0 }), {
         bcLo: [REFLECT, OUTFLOW, PERIODIC], bcHi: [OUTFLOW, OUTFLOW, PERIODIC], tEnd: 0.05,
       });
-      const radii = await withAmr(gpu, blast, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
+      const blastRadii = (bins: boolean) => withAmr(gpu, blast, n, { ndim: 2, amrLevels: 2, ...(bins ? BINS : {}) }, async (sim) => {
         await sim.runToEnd();
         const c = await sim.readLeaves();
         let rR = 0;
@@ -217,9 +227,19 @@ export const CYL_TESTS: TestDef[] = [
         }
         return { rR, rz };
       });
+      const radii = await blastRadii(false);
+      const radiiBins = await blastRadii(true);
       const want = SEDOV_XI0['1.4'] * Math.pow(0.05 * 0.05, 0.2);
-      const m = { ...cons, radius_R: radii.rR, radius_z: radii.rz, similarity: want, error_R: Math.abs(radii.rR / want - 1), error_z: Math.abs(radii.rz / want - 1) };
-      return { pass: m.mass < 1e-5 && m.energy < 1e-5 && m.angular_momentum < 1e-5 && m.error_R < 0.02 && m.error_z < 0.02, metrics: m };
+      const err = (r: number) => Math.abs(r / want - 1);
+      const m = {
+        mass: cons.mass, energy: cons.energy, angular_momentum: cons.angular_momentum, regrids: cons.regrids,
+        radius_R: radii.rR, radius_z: radii.rz, similarity: want, error_R: err(radii.rR), error_z: err(radii.rz),
+        bins_mass: binned.mass, bins_energy: binned.energy, bins_angular_momentum: binned.angular_momentum, bins_regrids: binned.regrids, bins_work: binned.work ?? 1,
+        bins_error_R: err(radiiBins.rR), bins_error_z: err(radiiBins.rz),
+      };
+      const kept = (x: { mass: number; energy: number; angular_momentum: number }) => x.mass < 1e-5 && x.energy < 1e-5 && x.angular_momentum < 1e-5;
+      const radiiOk = Math.max(m.error_R, m.error_z, m.bins_error_R, m.bins_error_z) < 0.02;
+      return { pass: kept(cons) && kept(binned) && radiiOk && m.bins_work < 1, metrics: m };
     },
   },
   {
@@ -297,7 +317,7 @@ export const CYL_TESTS: TestDef[] = [
   {
     id: 'cyl-sphere-blocks',
     name: 'Axisymmetric: the potential of a uniform sphere on blocks',
-    criterion: 'The uniform sphere of cyl-sphere on an adaptive mesh of three levels (128^2 finest, its surface refined): the potential in every leaf cell is within 1% of the analytic one, as on the uniform grid',
+    criterion: 'The uniform sphere of cyl-sphere on an adaptive mesh of three levels (128^2 finest, its surface refined): the potential in every leaf cell is within 1% of the analytic one, as on the uniform grid; and left to fall in for 5% of its free-fall time, with a single timestep and with per-block timesteps (two bins), it keeps its mass to 1e-5, its potential still within 1% of the analytic one, the two runs’ potentials within 1e-3 of each other',
     async run(gpu) {
       const n = 128;
       const dx = 1 / n;
@@ -318,7 +338,7 @@ export const CYL_TESTS: TestDef[] = [
       const p = ring((R, z) => ({ rho: 1e-6 + SPHERE.rho * share(R, z), vx: 0, vy: 0, vz: 0, p: 1e-4, s: 0 }), {
         bcLo: [REFLECT, OUTFLOW, PERIODIC], bcHi: [OUTFLOW, OUTFLOW, PERIODIC], gravity: 'isolated', G: SPHERE.G, tEnd: Infinity,
       });
-      return withAmr(gpu, p, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
+      const still = await withAmr(gpu, p, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
         const c = await sim.readLeaves();
         const phi = await sim.readLeafPotential();
         let err = 0;
@@ -332,12 +352,54 @@ export const CYL_TESTS: TestDef[] = [
         const m = { max_relative_error: err, mass, mass_expected: (4 / 3) * Math.PI * SPHERE.R ** 3 * SPHERE.rho, leaf_blocks: st.leaves, deepest_level: st.deepest };
         return { pass: err < 0.01 && st.deepest === 2, metrics: m };
       });
+      // Falling in: a single timestep and per-block timesteps, to the same time.
+      const tff = Math.sqrt((3 * Math.PI) / (32 * SPHERE.G * SPHERE.rho));
+      const fall = (bins: boolean) =>
+        withAmr(gpu, { ...p, tEnd: 0.05 * tff }, n, { ndim: 2, amrLevels: 2, ...(bins ? BINS : {}) }, async (sim) => {
+          const leafMass = async () => {
+            const c = await sim.readLeaves();
+            let s = 0;
+            for (let q = 0; q < c.count; q++) s += c.u1[4 * q] * 2 * Math.PI * c.x[q] * c.dx[q] ** 2;
+            return s;
+          };
+          const m0 = await leafMass();
+          await sim.runToEnd();
+          const m1 = await leafMass();
+          const c = await sim.readLeaves();
+          const phi = await sim.readLeafPotential();
+          // Keyed by the leaf cell's place and size, to compare the two runs where their leaves agree.
+          const at = new Map<string, number>();
+          let e = 0;
+          for (let q = 0; q < c.count; q++) {
+            const want = spherePotential(Math.hypot(c.x[q], c.y[q]));
+            e = Math.max(e, Math.abs(phi[q] - want) / Math.abs(want));
+            at.set(`${c.x[q]},${c.y[q]},${c.dx[q]}`, phi[q]);
+          }
+          const work = bins ? await sim.binWork() : null;
+          return { mass: Math.abs(m1 / m0 - 1), err: e, at, work: work ? work.updates / work.single : 1 };
+        });
+      const one = await fall(false);
+      const binned = await fall(true);
+      let diff = 0;
+      let shared = 0;
+      for (const [k, v] of binned.at) {
+        const w = one.at.get(k);
+        if (w === undefined) continue;
+        shared++;
+        diff = Math.max(diff, Math.abs(v - w) / Math.abs(w));
+      }
+      const m = {
+        ...still.metrics, fall_time: 0.05 * tff, fall_mass: one.mass, fall_relative_error: one.err,
+        bins_mass: binned.mass, bins_relative_error: binned.err, bins_against_single: diff, bins_shared_cells: shared, bins_work: binned.work,
+      };
+      const pass = still.pass && Math.max(one.mass, binned.mass) < 1e-5 && Math.max(one.err, binned.err) < 0.01 && diff < 1e-3 && shared > 0;
+      return { pass, metrics: m };
     },
   },
   {
     id: 'cyl-evrard-blocks',
     name: 'Axisymmetric: the Evrard collapse on blocks',
-    criterion: 'The Evrard sphere of cyl-evrard on an adaptive mesh of three levels (128^2 finest, R to 4 and z across 4), self-gravity solved on the blocks: through collapse and bounce (t <= 1.5) the total energy keeps to 2% and the thermal energy peaks between t = 0.9 and 1.3',
+    criterion: 'The Evrard sphere of cyl-evrard on an adaptive mesh of three levels (128^2 finest, R to 4 and z across 4), self-gravity solved on the blocks: through collapse and bounce (t <= 1.5) the total energy keeps to 2% and the thermal energy peaks between t = 0.9 and 1.3; with a single timestep and with per-block timesteps (two bins)',
     async run(gpu) {
       const n = 128;
       const box = 4;
@@ -350,7 +412,7 @@ export const CYL_TESTS: TestDef[] = [
         box, eosParams: { gamma: 5 / 3 }, bcLo: [REFLECT, OUTFLOW, PERIODIC], bcHi: [OUTFLOW, OUTFLOW, PERIODIC],
         gravity: 'isolated', G: 1, tEnd: 0, rhoFloor: 1e-7, pFloor: 1e-12,
       });
-      return withAmr(gpu, p, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
+      const collapse = (bins: boolean) => withAmr(gpu, p, n, { ndim: 2, amrLevels: 2, ...(bins ? BINS : {}) }, async (sim) => {
         const d0 = await sim.diagnostics();
         let worst = 0;
         let peakT = 0;
@@ -365,9 +427,15 @@ export const CYL_TESTS: TestDef[] = [
           if (d.eInt > peakU) [peakU, peakT] = [d.eInt, d.t];
         }
         const st = sim.tree.stats();
-        const m = { energy_drift: worst, thermal_peak_time: peakT, e_total_initial: d0.eTot, mass: d0.mass, leaf_blocks: st.leaves, deepest_level: st.deepest, steps };
-        return { pass: worst < 0.02 && peakT >= 0.9 && peakT <= 1.3, metrics: m };
+        const work = bins ? await sim.binWork() : null;
+        const d1 = await sim.diagnostics();
+        return { energy_drift: worst, thermal_peak_time: peakT, e_total_initial: d0.eTot, mass: d0.mass, mass_change: Math.abs(d1.mass / d0.mass - 1), leaf_blocks: st.leaves, deepest_level: st.deepest, steps, work: work ? work.updates / work.single : 1 };
       });
+      const one = await collapse(false);
+      const binned = await collapse(true);
+      const ok = (x: { energy_drift: number; thermal_peak_time: number }) => x.energy_drift < 0.02 && x.thermal_peak_time >= 0.9 && x.thermal_peak_time <= 1.3;
+      const m = { ...one, bins_energy_drift: binned.energy_drift, bins_thermal_peak_time: binned.thermal_peak_time, bins_mass_change: binned.mass_change, bins_steps: binned.steps, bins_work: binned.work };
+      return { pass: ok(one) && ok(binned), metrics: m };
     },
   },
   {

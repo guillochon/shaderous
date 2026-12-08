@@ -26,8 +26,8 @@ import { OUTFLOW, type Bc3, type MhdSpec, type PointMass, type Prim, type Proble
 import type { SimConfig } from '../sim';
 
 /**
- * SimConfig.timeBins: per-block timesteps on wherever the run can take them (not axisymmetric,
- * with implicit pressure, in comoving coordinates, with self-gravity or obstacles, or without levels),
+ * SimConfig.timeBins: per-block timesteps on wherever the run can take them (not with implicit
+ * pressure, in comoving coordinates, with self-gravity or obstacles, or without levels),
  * cycles of up to 16 substeps (AmrSim
  * timeBins), with the polls of their saving pausing them while they save too little. What a setup
  * document asks for when it says nothing, a preset from its document included (configFor).
