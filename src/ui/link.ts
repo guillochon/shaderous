@@ -88,7 +88,8 @@ export function viewDefaults(problem: Problem, ndim: 1 | 2 | 3): ViewState {
   const v = defaultView();
   v.field = problem.view?.field ?? 0;
   v.log = problem.view?.log ?? true;
-  v.mode = ndim < 3 ? 'slice' : (problem.view?.mode ?? 'volume');
+  // (A 2D run shows its plane; an (R, z) run may open revolved about its axis, as a volume.)
+  v.mode = ndim < 3 && !(ndim === 2 && problem.geometry === 'cylindrical') ? 'slice' : (problem.view?.mode ?? (ndim < 3 ? 'slice' : 'volume'));
   v.sliceAxis = ndim < 3 ? 2 : (problem.view?.axis ?? 2);
   v.pitch = problem.view?.pitch ?? 0.45;
   // A magnetized run shows its field lines.
@@ -396,7 +397,8 @@ function decodeRenamed(q: URLSearchParams, report?: LinkReport): LinkOverrides {
   // The profile lines, and the fields plotted along them: read whether or not there are lines
   // to plot them along, so that what comes without them is reported, not passed over.
   const prof = q.get('prof');
-  const lines = prof ? decodeProfileLines(prof, out.ndim) : null;
+  // (An (R, z) run's lines may cross the axis: R signed, from -1.)
+  const lines = prof ? decodeProfileLines(prof, out.ndim, out.ndim === 2 && problemOf(problem).geometry === 'cylindrical' ? -1 : 0) : null;
   if (prof && !lines) rejected('prof', prof, `not ${out.ndim === 1 ? 'x0,x1' : out.ndim === 2 ? 'x0,y0,x1,y1' : 'x0,y0,z0,x1,y1,z1'} lines in fractions of the box, at most ${MAX_PROFILES}`);
   /** A list of the profile keys, each entry a whole number from 0 to `hi` or empty; null if malformed. */
   const list = (key: string, hi: number): (number | null)[] | undefined => {

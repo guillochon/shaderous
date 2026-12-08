@@ -311,6 +311,60 @@ export function mapWindow(cfg: SimConfig, v: Pick<ViewState, 'zoom' | 'cx' | 'cy
 export const mirrorComputed = (d: number, shown: boolean): number => (shown ? Math.abs(2 * d - 1) : d);
 
 /**
+ * An axisymmetric (R, z) run (2D, code x is R from the axis, y is z): its half-plane is a
+ * meridian of a body of revolution, which the view can show whole (plans/coordinate-systems-plan.md E7).
+ */
+export const revolvable = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string } }): boolean => cfg.ndim === 2 && cfg.problem.geometry === 'cylindrical';
+/**
+ * The view ray-marches a volume: a 3D run's volume view, or an (R, z) run's, which revolves the
+ * half-plane about the axis (render/volume_uniform.wgsl): the view's box is then the cylinder's
+ * bounding cube, 2 R_max across, the run's z the middle half of its height.
+ */
+export const marchedView = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string } }, v: { mode: ViewMode }): boolean =>
+  v.mode === 'volume' && (cfg.ndim === 3 || revolvable(cfg));
+/**
+ * A slice of an (R, z) run shown across the axis (mirrorImages): the whole meridional plane, R
+ * from -R_max to R_max, in a square as wide, the run's z the middle half of its height. The
+ * side at negative R is the plane's other half (azimuth pi): the components that turn with the
+ * azimuth (v_R, v_phi, B_R, B_phi, the vorticity's phi component) are drawn with their sign
+ * flipped there, as the Cartesian components in the plane (AXIS_ODD_FIELDS).
+ */
+export const axisMirrored = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string } }, v: { mode: ViewMode; mirrorImages: boolean }): boolean =>
+  revolvable(cfg) && v.mirrorImages && !marchedView(cfg, v);
+/** The fields that change sign across the axis of an (R, z) run: v_R, v_phi, the vorticity (its phi component), B_R, B_phi. */
+export const AXIS_ODD_FIELDS: ReadonlySet<number> = new Set([5, 7, 11, MAGNETIC_FIELDS[0], MAGNETIC_FIELDS[2]]);
+/**
+ * A point (a, b) of the mirrored slice's square (axisMirrored), in fractions of it, as fractions
+ * of the computed half-plane (R, z), and the side of the axis it lies on (-1 at negative R).
+ * Null off the grid (above or below the run's z, or outside the square). As render/slice.wgsl
+ * cyl_fold() maps a pixel.
+ */
+export function axisFold(a: number, b: number): { r: number; z: number; side: 1 | -1 } | null {
+  const z = 2 * b - 0.5;
+  if (!(a >= 0 && a < 1 && z >= 0 && z < 1)) return null;
+  return { r: Math.abs(2 * a - 1), z, side: a < 0.5 ? -1 : 1 };
+}
+/** The inverse: the point of the computed half-plane (r, z), on the side `side` of the axis, as fractions of the mirrored square. */
+export const axisUnfold = (r: number, z: number, side: 1 | -1 = 1): [number, number] => [0.5 + (side * r) / 2, (z + 0.5) / 2];
+/**
+ * A point of the revolved volume's box (marchedView of an (R, z) run), in fractions of it, as
+ * fractions of the computed half-plane: R = sqrt(x^2 + y^2) from the box's vertical axis, z the
+ * middle half of its height; null outside the cylinder. As render/volume_uniform.wgsl samples.
+ */
+export function revolvedPoint(p: readonly number[]): { r: number; z: number; phi: number } | null {
+  const x = p[0] - 0.5, y = p[1] - 0.5;
+  const r = 2 * Math.hypot(x, y);
+  const z = 2 * p[2] - 0.5;
+  if (!(r < 1 && z >= 0 && z < 1)) return null;
+  return { r, z, phi: Math.atan2(y, x) };
+}
+/** Cam.cy (render/camera.wgsl): the (R, z) view, 1 mirrored slice and 2 revolved volume (0 neither), and 1 for a field odd across the axis. */
+function cylCam(cfg: SimConfig, v: ViewState): [number, number, number, number] {
+  const kind = revolvable(cfg) ? (marchedView(cfg, v) ? 2 : axisMirrored(cfg, v) ? 1 : 0) : 0;
+  return [kind, kind && AXIS_ODD_FIELDS.has(v.field) ? 1 : 0, 0, 0];
+}
+
+/**
  * The color scale as the shaders take it: logarithmic or not (a field of either sign is always
  * shown on a linear scale), and its ends, in log10 when logarithmic.
  */
@@ -485,7 +539,7 @@ export class Renderer {
     this.ctx = canvas.getContext('webgpu')!;
     this.format = navigator.gpu.getPreferredCanvasFormat();
     this.ctx.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
-    this.cam = this.device.createBuffer({ size: 208, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.cam = this.device.createBuffer({ size: 224, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.viewBuf = this.device.createBuffer({ size: VIEW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.tf = this.device.createTexture({
       size: [256, 1],
@@ -545,7 +599,7 @@ export class Renderer {
   prefetch(fieldShader: string, cfg: SimConfig) {
     const atlas = cfg.amrLevels > 0 && cfg.ndim === 3;
     this.fieldPipelines(fieldShader, cfg, atlas).catch(() => {});
-    if (cfg.ndim === 3) this.volumePipeline(atlas).catch(() => {});
+    if (cfg.ndim === 3 || revolvable(cfg)) this.volumePipeline(atlas).catch(() => {});
   }
 
   async init() {
@@ -702,8 +756,8 @@ export class Renderer {
       });
     }
     this.dims = dims.slice();
-    // A 2D run has nothing to ray-march (encode): it has no volume view to bind.
-    const marched = dims[2] > 1;
+    // A 2D run has nothing to ray-march (encode) but an (R, z) run, revolved: no volume view to bind.
+    const marched = dims[2] > 1 || revolvable(sim.cfg);
     const volumePipe = marched ? this.volumePipeline(!!info) : null;
     let volumeRes: Record<number, GPUBuffer | GPUTextureView | GPUSampler> = {};
     if (info) {
@@ -1142,7 +1196,7 @@ export class Renderer {
     new Uint32Array(vb, 48, 4).set([v.species, sim.speciesStride, Math.ceil((sim.cfg.problem.species?.length ?? 0) / 4), axis]);
     new Uint32Array(vb, 16, 4).set([nx, ny, nz, side]);
     // Volume view: gas thinner than densityCut is not drawn, whatever the field (0: all of it).
-    const marched = v.mode === 'volume' && nz > 1;
+    const marched = marchedView(sim.cfg, v) && !!this.volumePipe;
     // With isosurfaces on, the block grid's pass smooths log10 |field| across coarse cells.
     // With mirror images shown, the slice's position along a mirrored axis is a fraction of the
     // whole configuration: the plane of the computed part it shows is its fold.
@@ -1155,7 +1209,9 @@ export class Renderer {
 
     const aspect = this.aspect;
     const { eye, fwd, right, up, tan } = cameraFrame(v, aspect);
-    const samples = Math.min(1.5 * nx, 384);
+    // (An (R, z) run revolved: its cells are half as wide in the view's box, which is 2 R_max across.)
+    const revolved = marched && nz === 1;
+    const samples = revolved ? Math.min(3 * nx, 576) : Math.min(1.5 * nx, 384);
     const cw = Math.max(1, this.fixedSize ? this.fixedSize[0] : this.canvas.clientWidth);
     const ch = Math.max(1, this.fixedSize ? this.fixedSize[1] : this.canvas.clientHeight);
     const slice = this.slice ?? { span: 0.94 * Math.min(cw, ch), shift: 0 };
@@ -1183,6 +1239,8 @@ export class Renderer {
         v.exact ? 1 : 0, (2 * tan) / Math.max(1, this.canvas.height), win ? win[0] : 0, win ? win[1] : 0,
         // The tool's ball, the contour levels drawn on its surface.
         ...(this.ball && v.contours ? [...this.ball.pos.map((c) => c - 0.5), this.ball.radius] : [0, 0, 0, 0]),
+        // An (R, z) run: mirrored across the axis, or revolved about it.
+        ...cylCam(sim.cfg, v),
     ]);
     const parity = 4 * (sim.radCur ?? 0) + 2 * sim.cur + sim.speciesCur;
 
@@ -1205,7 +1263,7 @@ export class Renderer {
     // The plane (a slice, or a 2D run) is drawn by the plane pass alone. The pass over the whole
     // box then only finds the range, so it runs on the frames that read the range back: at most
     // RANGE_HZ a second, as on a 3D adaptive mesh it costs some ten times the plane's own pass.
-    const plane = v.mode !== 'volume' || nz === 1;
+    const plane = !marched;
     const now = performance.now();
     // Whether this frame's range can be read back: not while the last one is still on its way.
     // Between substeps of a cycle the play loop split (Simulation.midCycle) the blocks stand at
@@ -1256,15 +1314,17 @@ export class Renderer {
       this.rangeOwed = this.wantRange;
     }
 
-    // A 2D run has nothing to ray-march: always show the plane.
-    const volume = v.mode === 'volume' && nz > 1;
+    // A 2D run has nothing to ray-march but an (R, z) run revolved: otherwise it shows the plane.
+    const volume = marched;
     // Field lines: traced, and in the volume view drawn as tubes the ray-marcher composites.
     const dpr = this.fixedSize ? 1 : this.canvas.width / Math.max(1, this.canvas.clientWidth);
     this.fieldLines.encode(enc, sim, v, this.canvas.width, this.canvas.height, dpr, volume);
     // The path of a mass being placed: into the same targets, among the field lines' tubes.
     const tubes = (volume && !!this.orbit && this.pathTube.encode(enc, this.orbit, this.fieldLines.tubeTargets(this.canvas.width, this.canvas.height), !this.fieldLines.tubesDrawn)) || this.fieldLines.tubesDrawn;
     const target = this.capture ? this.captureTarget() : this.ctx.getCurrentTexture();
-    const starlight = v.showParticles && !!sim.particles && this.starlightPass(enc, sim, volume, target.width, target.height);
+    // (The particles of an (R, z) run are not revolved with it.)
+    const particles = v.showParticles && !!sim.particles && !revolved;
+    const starlight = particles && this.starlightPass(enc, sim, volume, target.width, target.height);
     const rp = enc.beginRenderPass({
       colorAttachments: [
         { view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] },
@@ -1282,9 +1342,10 @@ export class Renderer {
     rp.setPipeline(volume ? this.volumePipe! : this.pSlice);
     rp.setBindGroup(0, volume ? (tubes ? this.volumeWithTubes() : this.gVolume!) : this.gSlice!);
     rp.draw(3);
-    if (volume) this.drawLines(rp, sim, v.showBlocks);
+    // (The blocks of an (R, z) run's half-plane are not outlined in its revolved volume.)
+    if (volume) this.drawLines(rp, sim, v.showBlocks && !revolved);
     else if (v.mode !== 'projection' || nz === 1) this.fieldLines.drawFlat(rp);
-    if (v.showParticles && sim.particles) this.drawParticles(rp, sim, volume, starlight);
+    if (particles) this.drawParticles(rp, sim, volume, starlight);
     rp.end();
     return true;
   }

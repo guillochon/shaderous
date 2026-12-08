@@ -15,6 +15,16 @@ struct Cam {
   mir: vec4<f32>, // 1 along the axes drawn with their mirror images (renderer.ts mirrorShown)
   o: vec4<f32>,   // x: volume view, 1 for isosurfaces of the trilinear log field (exact), 0 of the value smoothed by a cubic B-spline; y: a pixel's height over its distance
   tb: vec4<f32>,  // volume view: the ball of the tool in hand (center in the view's box, [-0.5, 0.5]^3; radius, 0 for none): the contour levels are drawn on its surface
+  cy: vec4<f32>,  // an (R, z) run (renderer.ts cylCam): x 1 for the slice mirrored across the axis, 2 for the volume revolved about it; y 1 for a field odd across the axis
+}
+
+// The mirrored slice of an (R, z) run (C.cy.x == 1): the point sd of the view's square (R from
+// -R_max to R_max, z the middle half of its height) as fractions of the computed half-plane, and
+// z: 1 on the grid at R >= 0, -1 on it at R < 0, 0 off it. renderer.ts axisFold() on the CPU.
+fn cyl_fold(sd: vec2<f32>) -> vec3<f32> {
+  let st = vec2<f32>(abs(2.0 * sd.x - 1.0), 2.0 * sd.y - 0.5);
+  let on = sd.x >= 0.0 && sd.x < 1.0 && st.y >= 0.0 && st.y < 1.0;
+  return vec3<f32>(clamp(st, vec2<f32>(0.0), vec2<f32>(0.9999999)), select(0.0, select(1.0, -1.0, sd.x < 0.5), on));
 }
 
 // A point of the view's box [-0.5, 0.5]^3 as a point of the computed box: folded back across the

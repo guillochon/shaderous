@@ -521,6 +521,87 @@ test('a native screenshot of an adaptive mesh shows a coarse cell as a square of
   expect([sw, sh]).toEqual([32, 32]);
 });
 
+test('an (R, z) run is shown across its axis with the right signs, and revolved about it', async ({ page }) => {
+  await page.goto('/?headless=1');
+  await page.evaluate(() => (window as any).shaderous.ready);
+  for (const amr of [0, 1]) {
+    const n = 128;
+    await call(page, 'load', { problem: 'blast-axisymmetric', dim: 2, n, amr });
+    await call(page, 'run', { until: 0.03 });
+    // The slice across the axis (on by default): a picture two maps wide, R from -R_max to R_max.
+    // v_R on a linear gray scale whose range is not symmetric about zero, so that the far side's
+    // flipped values fall both inside the range and past either end.
+    const sl = await call(page, 'slice', { variable: 'vel1', res: n });
+    const top = Math.max(Math.abs(sl.min), Math.abs(sl.max));
+    const [lo, hi] = [-0.3 * top, 0.8 * top];
+    await call(page, 'view', { mode: 'slice', field: 5, colormap: 'gray', autoRange: false, lo, hi, log: false, contours: false, showBlocks: false });
+    const gray = (v: number) => (255 * Math.min(1, Math.max(0, (v - lo) / (hi - lo))));
+    const [[w, h, px]] = await reds(page, [await call(page, 'screenshot', { native: true })]);
+    expect([w, h]).toEqual([2 * n, n]);
+    // Row 0 of the picture is the top of the box; slice() counts rows from the bottom. Column
+    // n + k is cell k from the axis, column n - 1 - k its mirror image, where v_R is -v_R.
+    let near = 0, far = 0, moving = 0;
+    for (let j = 0; j < n; j++) {
+      for (let k = 0; k < n; k++) {
+        const v = sl.values[(n - 1 - j) * n + k];
+        if (Math.abs(v) > 0.05 * top) moving++;
+        near = Math.max(near, Math.abs(px[j * w + n + k] - gray(v)));
+        far = Math.max(far, Math.abs(px[j * w + n - 1 - k] - gray(-v)));
+      }
+    }
+    expect(moving).toBeGreaterThan(200); // the blast is under way
+    expect(near).toBeLessThan(1.5);
+    expect(far).toBeLessThan(2.5);
+    // The density is the same either side.
+    await call(page, 'view', { field: 0, autoRange: true });
+    const [[, , rho]] = await reds(page, [await call(page, 'screenshot', { native: true })]);
+    let even = 0;
+    for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) even = Math.max(even, Math.abs(rho[j * w + n + k] - rho[j * w + n - 1 - k]));
+    expect(even).toBe(0);
+    // Off, the half-plane alone, as computed.
+    await call(page, 'view', { mirrorImages: false });
+    const [[w1, h1]] = await reds(page, [await call(page, 'screenshot', { native: true })]);
+    expect([w1, h1]).toEqual([n, n]);
+    await call(page, 'view', { mirrorImages: true });
+
+    // A profile across the axis (R signed): v_R odd about it, the density even. One sample at
+    // each cell's center, 80 either side, through the middle of a row.
+    const [x0, y0, m] = [79.5 / n, 64.5 / n, 160];
+    const line = { from: [-x0, y0], to: [x0, y0], n: m };
+    const pv = await call(page, 'profile', { ...line, field: 5 });
+    const pr = await call(page, 'profile', { ...line, field: 0 });
+    let odd = 0, sym = 0;
+    for (let i = 0; i < m; i++) {
+      odd = Math.max(odd, Math.abs(pv.values[i] + pv.values[m - 1 - i]));
+      sym = Math.max(sym, Math.abs(pr.values[i] - pr.values[m - 1 - i]));
+    }
+    expect(pv.max).toBeGreaterThan(0.1 * top);
+    expect(odd).toBe(0);
+    expect(sym).toBe(0);
+    // The gas moves away from the axis on both sides: v_x < 0 across it.
+    expect(Math.min(...pv.values.slice(0, m / 2))).toBeLessThan(-0.1 * top);
+    expect(Math.max(...pv.values.slice(0, m / 2))).toBeLessThanOrEqual(1e-6 * top);
+
+    // Revolved about the axis: a body of revolution, seen from the side its picture is the same
+    // either side of the middle (but for the ray-marcher's jitter), and the blast is in it.
+    await call(page, 'view', { mode: 'volume', field: 0, log: true, autoRange: true, pitch: 0, yaw: 0.7, dist: 2.2, contours: true, fog: false, nContours: 4, colormap: 'inferno' });
+    const shot = await call(page, 'screenshot', { width: 256, height: 256 });
+    await savePng(page, shot, `cyl-revolved-${amr ? 'blocks' : 'uniform'}`);
+    const [[vw, vh, vol]] = await reds(page, [shot]);
+    let lit = 0, mirror = 0;
+    for (let j = 0; j < vh; j++) {
+      for (let i = 0; i < vw / 2; i++) {
+        const [a, b] = [vol[j * vw + i], vol[j * vw + vw - 1 - i]];
+        mirror += Math.abs(a - b);
+        if (a > 60) lit++;
+      }
+    }
+    expect(lit).toBeGreaterThan(500); // the blast's isosurfaces
+    expect(mirror / ((vw * vh) / 2)).toBeLessThan(3);
+    expect(await call(page, 'errors')).toEqual([]);
+  }
+});
+
 test('records a movie: an MP4 with the frames and size asked for, and overlays', async ({ page }) => {
   await page.goto('/?headless=1');
   await page.evaluate(() => (window as any).shaderous.ready);

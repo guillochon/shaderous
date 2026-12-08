@@ -3510,6 +3510,19 @@ around a point mass on the axis keeps its mass and the radius of its center of m
 its peak density to 0.3% for five orbits. Its faces are open for outflow only: open both ways, they let the mass pull gas in
 from outside the box, which then piled up at the mass without bound.
 
+The view shows the whole body, not only the half-plane computed. The slice (with Mirror on,
+the default; the view key `mirrorImages`) is the meridional plane across the axis, $`R`$ from
+$`-R_\text{max}`$ to $`R_\text{max}`$: the far side is azimuth $`\pi`$, where the components
+that turn with the azimuth ($`v_R`$, $`v_\phi`$, $`B_R`$, $`B_\phi`$, and the vorticity, which
+in 2D is its $`\phi`$ component) are drawn with their sign flipped, as the Cartesian components
+in the plane; the query tool reports the cell there at $`-R`$ with those components reversed,
+and a profile line may cross the axis, its $`x`$ then $`R`$ signed (from $`-1`$), sampled at
+the mirror image with the same signs. The volume view revolves the half-plane about the axis:
+the ray-marcher reads the display volume's one layer at $`R = \sqrt{x^2 + y^2}`$ in a cube
+$`2R_\text{max}`$ across, the axis vertical, isosurfaces included; there each field is the
+half-plane's, the same at every azimuth (the cylindrical components). Display only: the run is
+the same either way.
+
 
 ### Spherical (r, θ) runs
 

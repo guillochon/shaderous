@@ -41,7 +41,7 @@ fn bspline(t: f32) -> vec4<f32> {
   return vec4<f32>(s * s * s, 3.0 * t * t * t - 6.0 * t * t + 4.0, -3.0 * t * t * t + 3.0 * t * t + 3.0 * t + 1.0, t * t * t) / 6.0;
 }
 
-fn contour(st: vec2<f32>) -> Line {
+fn contour(st: vec2<f32>, flip: bool) -> Line {
   // (Texels along each of the map's axes: a rectangular grid's map is not square, gridDims.)
   let side = vec2<i32>(textureDimensions(MAP));
   let top = side - 1;
@@ -75,7 +75,8 @@ fn contour(st: vec2<f32>) -> Line {
   let on = gas && C.k.x > 0.0 && k >= 1.0 && k <= C.k.x;
   // Which side of zero (on a linear scale, where the field may take either sign).
   let zero = -C.sc.y / max(C.sc.z - C.sc.y, 1.0e-20);
-  let neg = C.sc.x == 0.0 && t < zero;
+  // (flip: across the axis of an (R, z) run, where the field shown changes sign.)
+  let neg = C.sc.x == 0.0 && ((t < zero) != flip);
   let hot = k == C.k.w;
   let width = select(vec2<f32>(0.5, 1.25), vec2<f32>(1.0, 2.0), hot);
   let crowd = select(1.0 - smoothstep(0.2, 0.4, fw), 1.0, hot);
@@ -108,6 +109,17 @@ fn sph_code(sd: vec2<f32>) -> vec3<f32> {
   return vec3<f32>(clamp(vec2<f32>(fx, fy), vec2<f32>(0.0), vec2<f32>(0.9999999)), select(0.0, 1.0, on));
 }
 
+// The value -x on the color scale, for a texel holding x as display_t() put it (t, clamped to
+// [0, 1]) with log10 |x| (b). A field of either sign is on a linear scale. Between the ends t
+// itself gives x; at an end |x| says which side of zero x lies on.
+fn flipped_t(t: f32, b: f32) -> f32 {
+  let w = max(C.sc.z - C.sc.y, 1.0e-20);
+  if (t > 0.0 && t < 1.0) { return clamp(-2.0 * C.sc.y / w - t, 0.0, 1.0); }
+  let a = pow(10.0, b);
+  // x at or below the low end: -x is |x| (or, both small, below the low end too); at or above the top, -|x|.
+  return clamp((select(-a, a, t <= 0.0) - C.sc.y) / w, 0.0, 1.0);
+}
+
 @fragment
 fn fs(in: VOut) -> @location(0) vec4<f32> {
   // The square laid out by the app (sliceLayout), in units of its width from its middle.
@@ -125,12 +137,22 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     st = s.xy;
     off = s.z == 0.0;
   }
+  // An (R, z) run mirrored across the axis: the square is the whole meridional plane.
+  var flip = false;
+  if (C.cy.x == 1.0) {
+    let f = cyl_fold(sd);
+    st = f.xy;
+    off = f.z == 0.0;
+    flip = f.z < 0.0 && C.cy.y != 0.0;
+  }
   // A 1D run's map over a window of its grid along x (renderer.ts mapWindow): st in that window.
   if (C.o.w > C.o.z) { st.x = (st.x - C.o.z) / (C.o.w - C.o.z); }
-  let line = contour(st);
+  let line = contour(st, flip);
   if (off) { return vec4<f32>(C.bg.rgb, 1.0); }
   let m = textureLoad(MAP, vec2<i32>(floor(st * vec2<f32>(textureDimensions(MAP)))), 0);
-  var col = textureSampleLevel(TF, S, vec2<f32>(m.r, 0.5), 0.0).rgb;
+  var t = m.r;
+  if (flip && t >= 0.0) { t = flipped_t(t, m.b); }
+  var col = textureSampleLevel(TF, S, vec2<f32>(t, 0.5), 0.0).rgb;
   if (m.r < -0.5) { col = SOLID; }
   // Block outlines of an adaptive mesh.
   col = mix(col, vec3<f32>(0.75, 0.8, 0.9), 0.3 * m.g * C.r.x);

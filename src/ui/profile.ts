@@ -15,9 +15,11 @@ export const PROFILE_MAX_SAMPLES = 16384;
 
 /**
  * The part of the segment from `a` to `b` inside the box [0, 1]^dims (Liang-Barsky), or null if
- * it misses the box or is a point. In 2D the third coordinate is taken as 0.
+ * it misses the box or is a point. In 2D the third coordinate is taken as 0. `xLo`: where the box
+ * starts along x, -1 for an (R, z) run, whose lines may cross the axis (R signed, negative on
+ * its far side: profileAxisFold).
  */
-export function clipSegment(a0: readonly number[], b0: readonly number[], dims: 1 | 2 | 3): [Vec3, Vec3] | null {
+export function clipSegment(a0: readonly number[], b0: readonly number[], dims: 1 | 2 | 3, xLo = 0): [Vec3, Vec3] | null {
   // (A 1D run's y is where the line is drawn across the repeated axis: the middle if not given.)
   const a: Vec3 = [a0[0], a0[1] ?? 0.5, dims === 3 ? (a0[2] ?? 0) : 0];
   const b: Vec3 = [b0[0], b0[1] ?? 0.5, dims === 3 ? (b0[2] ?? 0) : 0];
@@ -26,7 +28,8 @@ export function clipSegment(a0: readonly number[], b0: readonly number[], dims: 
   let t1 = 1;
   for (let k = 0; k < dims; k++) {
     const d = b[k] - a[k];
-    for (const [p, q] of [[-d, a[k]], [d, 1 - a[k]]]) {
+    const lo = k === 0 ? xLo : 0;
+    for (const [p, q] of [[-d, a[k] - lo], [d, 1 - a[k]]]) {
       if (p === 0) {
         if (q < 0) return null;
       } else {
@@ -37,7 +40,7 @@ export function clipSegment(a0: readonly number[], b0: readonly number[], dims: 
     }
   }
   if (!(t1 > t0)) return null;
-  const at = (t: number): Vec3 => a.map((v, k) => Math.min(1, Math.max(0, v + t * (b[k] - v)))) as Vec3;
+  const at = (t: number): Vec3 => a.map((v, k) => Math.min(1, Math.max(k === 0 ? xLo : 0, v + t * (b[k] - v)))) as Vec3;
   const [p, q] = [at(t0), at(t1)];
   return p.every((v, k) => v === q[k]) ? null : [p, q];
 }
@@ -67,6 +70,27 @@ export function sampleCount(cells: number, n?: number): number {
     return Math.max(2, Math.min(PROFILE_MAX_SAMPLES, Math.round(n)));
   }
   return Math.max(PROFILE_MIN_SAMPLES, Math.min(PROFILE_DEFAULT_MAX, Math.ceil(2 * cells)));
+}
+
+/**
+ * An (R, z) run's line, whose x is R signed (negative across the axis: clipSegment's xLo): the
+ * points folded onto the half-plane the run computes, and which of them were folded.
+ */
+export function profileAxisFold(points: Float32Array): Uint8Array {
+  const n = points.length / 4;
+  const neg = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (points[4 * i] < 0) {
+      points[4 * i] = -points[4 * i];
+      neg[i] = 1;
+    }
+  }
+  return neg;
+}
+/** Values sampled at points profileAxisFold folded: those of a field odd across the axis (v_R, v_phi, B_R, B_phi) with their sign flipped there, as the components in the plane. */
+export function profileAxisSigned(values: Float32Array, neg: Uint8Array | undefined, odd: boolean): Float32Array {
+  if (!neg || !odd || !neg.some(Boolean)) return values;
+  return Float32Array.from(values, (v, i) => (neg[i] ? -v : v));
 }
 
 /** `n` points evenly along the segment from `a` to `b`, both ends included. */
@@ -423,7 +447,7 @@ export function encodeProfileLines(lines: { a: readonly number[]; b: readonly nu
 }
 
 /** The lines of a link's `prof` (encodeProfileLines), clipped to the box; null if any is not one. */
-export function decodeProfileLines(raw: string, dims: 1 | 2 | 3): [Vec3, Vec3][] | null {
+export function decodeProfileLines(raw: string, dims: 1 | 2 | 3, xLo = 0): [Vec3, Vec3][] | null {
   const parts = raw.split(';').filter(Boolean);
   if (!parts.length || parts.length > MAX_PROFILES) return null;
   const out: [Vec3, Vec3][] = [];
@@ -431,8 +455,8 @@ export function decodeProfileLines(raw: string, dims: 1 | 2 | 3): [Vec3, Vec3][]
     const v = part.split(',').map((x) => (x.trim() === '' ? NaN : Number(x)));
     // (A 1D link may also carry 2D ends: their y is kept, where the line is drawn.)
     const k = dims === 1 && v.length === 4 ? 2 : dims;
-    if (v.length !== 2 * k || !v.every((x) => Number.isFinite(x) && x >= 0 && x <= 1)) return null;
-    const c = clipSegment(v.slice(0, k), v.slice(k), dims);
+    if (v.length !== 2 * k || !v.every((x, i) => Number.isFinite(x) && x >= (i % k === 0 ? xLo : 0) && x <= 1)) return null;
+    const c = clipSegment(v.slice(0, k), v.slice(k), dims, xLo);
     if (!c) return null;
     out.push(c);
   }

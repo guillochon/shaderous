@@ -176,7 +176,7 @@ export interface AppHooks {
 
 /** Options of profile(). */
 export interface ProfileOptions {
-  /** the line's ends, [x, y] or [x, y, z] in fractions of the box; both left out: the line on show in the page */
+  /** the line's ends, [x, y] or [x, y, z] in fractions of the box (an (R, z) run's x from -1: R signed, negative across the axis, where v_R, v_phi, B_R and B_phi change sign); both left out: the line on show in the page */
   from?: number[];
   to?: number[];
   /** an index into describe().fields, a field's name, a variable of slice() or a species; default the field shown (or the profile's on show) */

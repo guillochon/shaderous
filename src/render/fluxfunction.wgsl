@@ -44,8 +44,14 @@ fn a_at(st: vec2<f32>) -> f32 {
 fn fs(in: VOut) -> @location(0) vec4<f32> {
   // As the slice view maps the canvas (render/slice.wgsl).
   let st0 = vec2<f32>(in.uv.x * C.right.w + C.eye.w, in.uv.y * C.up.w);
-  let st = st0 / C.r.y + C.r.zw;
-  let inside = all(st >= vec2<f32>(0.0)) && all(st <= vec2<f32>(1.0));
+  var st = st0 / C.r.y + C.r.zw;
+  var inside = all(st >= vec2<f32>(0.0)) && all(st <= vec2<f32>(1.0));
+  // An (R, z) run mirrored across the axis (camera.wgsl cyl_fold): the lines' mirror images too.
+  if (C.cy.x == 1.0) {
+    let f = cyl_fold(st);
+    st = f.xy;
+    inside = f.z != 0.0;
+  }
   let lo = unkey(AR[0]);
   let hi = unkey(AR[1]);
   let n = max(D.n.x, 1.0);

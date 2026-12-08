@@ -40,7 +40,7 @@ export interface ViewOption {
  * ViewState must then hold it too, or the build stops (render/renderer.ts).
  */
 export const VIEW_OPTIONS = [
-  { key: 'mode', link: 'mode', type: 'mode', doc: '`volume`, `slice` or `projection`' },
+  { key: 'mode', link: 'mode', type: 'mode', doc: '`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across)' },
   { key: 'field', link: 'field', type: 'int', min: 0, doc: 'Which field is drawn: an index into `describe().fields`' },
   { key: 'species', link: 'species', type: 'int', min: 0, doc: 'Which species, for the mass-fraction field' },
   { key: 'log', link: 'log', type: 'boolean', doc: 'Logarithmic color scale' },
@@ -71,7 +71,7 @@ export const VIEW_OPTIONS = [
   { key: 'fieldLines', link: 'flines', type: 'boolean', doc: 'A run with a magnetic field: draw field lines (on by default with a field). In 2D they are contours of the flux function' },
   { key: 'fieldLineCount', link: 'nflines', type: 'int', min: 1, max: MAX_FIELD_LINES, doc: 'How many field lines' },
   { key: 'fieldLineFloor', link: 'flfloor', type: 'number', min: 0.00001, max: 0.5, doc: 'Field lines end where |B| falls below this fraction of the largest |B|, and start only where it is above twice that (default 0.01): lower it to follow a weak field farther out, such as to the surface of a star' },
-  { key: 'mirrorImages', link: 'mirror', type: 'boolean', doc: 'An octant (or 2D quadrant) of a mirror-symmetric run: show the whole configuration, the computed part with its mirror images (on by default)' },
+  { key: 'mirrorImages', link: 'mirror', type: 'boolean', doc: 'Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane)' },
   { key: 'turnWithFrame', link: 'turn', type: 'boolean', doc: 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind)' },
 ] as const satisfies readonly ViewOption[];
 

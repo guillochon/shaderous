@@ -463,7 +463,7 @@
   {
    "key": "mode",
    "group": "view",
-   "about": "`volume`, `slice` or `projection`"
+   "about": "`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across)"
   },
   {
    "key": "field",
@@ -618,7 +618,7 @@
   {
    "key": "mirror",
    "group": "view",
-   "about": "An octant (or 2D quadrant) of a mirror-symmetric run: show the whole configuration, the computed part with its mirror images (on by default)"
+   "about": "Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane)"
   },
   {
    "key": "turn",
@@ -666,7 +666,7 @@
    "key": "mode",
    "link": "mode",
    "type": "mode",
-   "about": "`volume`, `slice` or `projection`"
+   "about": "`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across)"
   },
   {
    "key": "field",
@@ -886,7 +886,7 @@
    "key": "mirrorImages",
    "link": "mirror",
    "type": "boolean",
-   "about": "An octant (or 2D quadrant) of a mirror-symmetric run: show the whole configuration, the computed part with its mirror images (on by default)"
+   "about": "Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane)"
   },
   {
    "key": "turnWithFrame",
@@ -1194,7 +1194,7 @@
        },
        "minItems": 2,
        "maxItems": 3,
-       "description": "Start of the line, [x, y] or [x, y, z] in fractions of the box; clipped to the box"
+       "description": "Start of the line, [x, y] or [x, y, z] in fractions of the box; clipped to the box. An axisymmetric (R, z) run takes x from -1: R signed, the far side of the axis, where v_R, v_phi, B_R and B_phi change sign"
       },
       "to": {
        "type": "array",
@@ -2222,7 +2222,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "Start of the line, [x, y] or [x, y, z] in fractions of the box; clipped to the box"
+      "description": "Start of the line, [x, y] or [x, y, z] in fractions of the box; clipped to the box. An axisymmetric (R, z) run takes x from -1: R signed, the far side of the axis, where v_R, v_phi, B_R and B_phi change sign"
      },
      "to": {
       "type": "array",

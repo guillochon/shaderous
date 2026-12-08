@@ -117,7 +117,7 @@ export const API_METHODS: ApiMethod[] = [
     args: [{
       name: 'options', optional: true, type: 'object',
       properties: {
-        from: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 3, description: 'Start of the line, [x, y] or [x, y, z] in fractions of the box; clipped to the box' },
+        from: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 3, description: 'Start of the line, [x, y] or [x, y, z] in fractions of the box; clipped to the box. An axisymmetric (R, z) run takes x from -1: R signed, the far side of the axis, where v_R, v_phi, B_R and B_phi change sign' },
         to: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 3, description: 'End of the line, as `from`' },
         field: { type: ['string', 'integer'], description: 'An index into describe().fields, a field’s name (e.g. "Mach number"), one of rho, press, vel1, vel2, vel3, r0, temp, level, or a species (its mass fraction). Default: the field shown' },
         n: { type: 'integer', minimum: 2, maximum: 16384, description: 'Samples along the line, both ends included. Default two per cell of the finest level, 64 to 4096' },

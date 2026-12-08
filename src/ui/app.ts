@@ -21,7 +21,7 @@ import { initialFaces } from '../mhd/mhd';
 import { blockFaces } from '../mhd/amr_mhd';
 import type { Block } from '../amr/tree';
 import { boxFrac, fracPos, gridDims } from '../domain';
-import { clipSegment, lockLine, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
+import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, type TermCylinder, type TermSphere } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
@@ -41,7 +41,7 @@ import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eo
 import { prepareEosTable } from '../eos/tables';
 import { ANEOS_FIELDS, familyById, FIELD_MENU, LORENTZ_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
-import { backgroundCss, cameraFrame, defaultView, mirrorComputed, mirrorShown, Renderer, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
+import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
 import type { MhdSpec, PointMass } from '../problems/types';
@@ -194,7 +194,7 @@ side.innerHTML = `
   <details open>
     <summary title="How the gas is drawn">View<span class="sum" id="sum-view"></span></summary>
     <div class="g2">
-      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + opt('projection', 'Projection')), '', 'Volume renders the gas as a glowing fog seen through the box; Slice shows one plane of cells; Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass')}
+      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + '<option value="projection" id="mode-projection">Projection</option>'), '', 'Volume renders the gas as a glowing fog seen through the box (an axisymmetric (R, z) run revolved about its axis); Slice shows one plane of cells (an (R, z) run’s across its axis too, with Show mirror images); Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass')}
       ${field('Field', select('field', FIELD_MENU.map((g) => `<optgroup label="${g.group}">${g.fields.map((i) => `<option value="${i}" title="${FIELD_TIPS[i]}">${FIELDS[i]}</option>`).join('')}</optgroup>`).join('')), '', 'The quantity the colors show. Fields of either sign (velocity components, heating, vorticity, divergence) are shown on a linear scale centered on zero')}
       ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), '', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
@@ -284,6 +284,7 @@ $('colorbar').innerHTML = `
     <label class="check sub" id="fog-check" title="Volume view: draw the gas as a glowing fog. Off, the isosurfaces show alone"><input id="fog" type="checkbox" checked />Fog</label>
     <label class="check sub" id="exact-check" title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>
     <label class="check" title="Volume view: outline the box"><input id="box" type="checkbox" checked />Box</label>
+    <label class="check" id="mirror-check" title="Show the whole configuration: an axisymmetric (R, z) run’s slice across its axis, R from −R_max to R_max (v_R, v_φ, B_R and B_φ change sign there, as the components in the plane); a mirror-symmetric run’s computed part with its mirror images"><input id="mirror" type="checkbox" checked />Mirror</label>
     <label class="check" id="flines-check" title="Magnetic field lines: tubes in the volume view, lines in the plane in the slice view and in 2D (how many: View, Field lines)"><input id="flines" type="checkbox" />Field lines</label>
   </div>
 `;
@@ -1071,7 +1072,7 @@ function showDensityCut() {
   if (!cfg) return;
   const label = $('row-slicepos').querySelector('span')!;
   let text = 'Slice position';
-  if (cfg.ndim === 3 && view.mode === 'volume') {
+  if (marchedView(cfg, view)) {
     const r = lastDiag?.ranges[0];
     const rho = view.minRho > 0 ? densityCut() : r?.[0];
     const u = units();
@@ -1479,8 +1480,10 @@ function syncControls() {
   showProblem(g.id, follower?.run);
   syncProblemParams();
   $<HTMLInputElement>('blocks').checked = view.showBlocks;
-  // Contours: lines in the slice and projection views, isosurfaces in the volume view.
-  const marching = !two && view.mode === 'volume';
+  // Contours: lines in the slice and projection views, isosurfaces in the volume view (a 3D
+  // run's, or an (R, z) run's revolved about its axis).
+  const marching = marchedView(cfg, view);
+  const turns = revolvable(cfg);
   $<HTMLInputElement>('contours').checked = view.contours;
   $<HTMLInputElement>('ncont').value = String(view.nContours);
   $<HTMLInputElement>('ncont').disabled = !view.contours;
@@ -1492,6 +1495,10 @@ function syncControls() {
   $('fog-check').hidden = $('exact-check').hidden = !view.contours;
   $<HTMLInputElement>('box').checked = view.box;
   $('box').closest('label')!.hidden = !marching;
+  // Mirror images: an (R, z) run's slice across its axis; an octant's (or 2D quadrant's) images.
+  $<HTMLInputElement>('mirror').checked = view.mirrorImages;
+  const octant = (cfg.symmetry ?? []).slice(0, cfg.ndim).every(Boolean) && (cfg.symmetry ?? []).some(Boolean);
+  $('mirror-check').hidden = !((turns && !marching) || octant);
   // Turning with the frame: a 3D run in a rotating frame (not a shearing box), in the volume view.
   $('row-turnframe').hidden = !frameOmega();
   $<HTMLInputElement>('turnframe').checked = view.turnWithFrame;
@@ -1507,15 +1514,17 @@ function syncControls() {
   $<HTMLInputElement>('nflines').value = String(view.fieldLineCount);
   $<HTMLInputElement>('nflines').disabled = !view.fieldLines;
   $<HTMLInputElement>('blocks').disabled = cfg.amrLevels === 0;
-  // A 2D run is always shown as its plane, and has no self-gravity.
-  $<HTMLSelectElement>('mode').disabled = two;
+  // A 2D run is always shown as its plane, and has no self-gravity; but an (R, z) run, which
+  // may also be revolved about its axis (volume) and has no projection.
+  $<HTMLSelectElement>('mode').disabled = two && !turns;
+  $<HTMLOptionElement>('mode-projection').disabled = two;
   $<HTMLSelectElement>('axis').disabled = two;
   // A projection looks through the whole box: there is no plane to place.
   $<HTMLInputElement>('slicepos').disabled = two || view.mode === 'projection';
   const axisLabel = view.mode === 'projection' && !two ? 'Line of sight' : 'Slice normal';
   const axisRow = $('row-axis');
   // The volume view has no plane and no line of sight to pick.
-  axisRow.hidden = !two && view.mode === 'volume';
+  axisRow.hidden = marching;
   if (axisRow.querySelector('span')!.textContent !== axisLabel) axisRow.querySelector('span')!.textContent = axisLabel;
   axisRow.title = view.mode === 'projection' && !two ? 'The axis the projection sums along' : 'The axis the slice is perpendicular to';
   const self = isSelfGravity(cfg.gravity);
@@ -1558,11 +1567,11 @@ function syncControls() {
       ? `Not loaded yet: press Run to load ${gProblem.label}.`
       : 'Changed, not loaded yet: press Run to start again with the new parameters.'
     : cfg.restart ? `${cfg.restart.tool ? 'A star’s magnetic field was added' : 'Loaded from a file'}, at t = ${num(cfg.restart.time)}. Reset returns to that state.` : cfg.problem.blurb;
-  $<HTMLSelectElement>('mode').value = two ? 'slice' : view.mode;
+  $<HTMLSelectElement>('mode').value = two ? (marching ? 'volume' : 'slice') : view.mode;
   $<HTMLSelectElement>('field').value = view.field === MASS_FRACTION_FIELD ? `${MASS_FRACTION_FIELD}:${view.species}` : String(view.field);
   $<HTMLSelectElement>('axis').value = String(two ? 2 : view.sliceAxis);
   // The slider places the slice, or in the volume view sets the least density drawn.
-  const cutting = !two && view.mode === 'volume';
+  const cutting = marching;
   const slider = $<HTMLInputElement>('slicepos');
   slider.max = cutting ? '1' : '0.999';
   slider.value = String(cutting ? view.minRho : view.slicePos);
@@ -1573,7 +1582,7 @@ function syncControls() {
   $<HTMLInputElement>('log').checked = view.log;
   $<HTMLInputElement>('opacity').value = String(logPos(view.opacity, OPACITY_RANGE));
   // Opacity belongs to the volume view: a slice is drawn solid.
-  const solid = two || view.mode !== 'volume';
+  const solid = !marching;
   $<HTMLInputElement>('opacity').disabled = solid;
   syncOpacity();
   editor.setEditable(!solid);
@@ -1903,7 +1912,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       const dv = viewDefaults(problem, ndim);
       // A setup that names a color ramp opens with it (the user's choice stands where it does not).
       if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
-      Object.assign(view, { field: dv.field, log: dv.log, mode: problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: 0, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
+      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: 0, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
     }
     if (params && !(keepPhysics && cfg && cfg.problem.id === problem.id)) {
       // Parameters set while the preset waited for Run (Autoload off).
@@ -3259,6 +3268,7 @@ function bind() {
   on('fog', (el) => (view.fog = el.checked));
   on('exact', (el) => (view.exact = el.checked));
   on('box', (el) => (view.box = el.checked));
+  on('mirror', (el) => (view.mirrorImages = el.checked));
   on('turnframe', (el) => (view.turnWithFrame = el.checked));
   on('isoa', (el) => (view.surfaceOpacity = logAt(+el.value, SURFACE_RANGE)), 'input');
   // The lines follow the count as it is typed or stepped; leaving the field tidies what it shows.
@@ -3445,7 +3455,7 @@ function bind() {
   });
   on('axis', (el) => (view.sliceAxis = +el.value));
   on('slicepos', (el) => {
-    if (view.mode === 'volume' && cfg.ndim === 3) {
+    if (marchedView(cfg, view)) {
       view.minRho = +el.value;
       showDensityCut();
     } else view.slicePos = +el.value;
@@ -3511,7 +3521,7 @@ function bind() {
     return Math.hypot(a.x - b.x, a.y - b.y);
   };
   // A slice or a projection (always, in a 2D run) is panned and zoomed in its plane instead of orbited.
-  const flat = () => view.mode !== 'volume' || (cfg?.ndim ?? 3) < 3;
+  const flat = () => !cfg || !marchedView(cfg, view);
   const clampPan = () => {
     const h = 0.5 / view.zoom;
     view.cx = Math.min(1 - h, Math.max(h, view.cx));
@@ -3722,7 +3732,7 @@ function bind() {
 // --- editing strokes ----------------------------------------------------------------------
 type Vec3 = [number, number, number];
 /** A slice or a projection (always, in a 2D run) rather than the volume view. */
-const flatView = () => view.mode !== 'volume' || (cfg?.ndim ?? 3) < 3;
+const flatView = () => !cfg || !marchedView(cfg, view);
 const phone = window.matchMedia('(max-width: 700px)');
 /**
  * Where the slice sits at zoom 1: the screen pixels across it, and how far its middle sits left
@@ -3817,12 +3827,38 @@ function locate(px: number, py: number, depth: number): { pos: Vec3; right: Vec3
     const d = (q: number[]): Vec3 => (q[0] < 0 || p[0] < 0 ? [0, 0, 0] : [(q[0] - p[0]) * l.scale, (q[1] - p[1]) * l.scale, 0]);
     return { pos: [p[0], p[1], l.pos[2]], right: d(dr), up: d(du), scale: l.scale };
   }
+  // An (R, z) run across its axis, or revolved about it: the point of the half-plane under the
+  // pointer (folded across the axis; in the volume, at its distance from the axis), off the grid
+  // outside it. Lengths double (the view's box is 2 R_max across).
+  const turned = axisView();
+  if (turned) {
+    const q = turned === 'mirror' ? axisFold(l.pos[0], l.pos[1]) : revolvedPoint(l.pos);
+    const k = (v: Vec3) => v.map((c) => 2 * c) as Vec3;
+    return { pos: q ? [q.r, q.z, l.pos[2]] : [-1, -1, l.pos[2]], right: k(l.right), up: k(l.up), scale: l.scale / 2 };
+  }
   // With mirror images shown the view's box is the whole configuration: the point is folded
   // back into the computed part, whose fractions everything else takes, and lengths double.
   const mir = mirrorShown(cfg, view);
   if (!mir.some(Boolean)) return l;
   const k = (v: Vec3) => v.map((c, a) => (mir[a] ? 2 * c : c)) as Vec3;
   return { pos: l.pos.map((d, a) => mirrorComputed(d, mir[a])) as Vec3, right: k(l.right), up: k(l.up), scale: l.scale / 2 };
+}
+
+/** An (R, z) run's view across its axis ('mirror') or revolved about it ('revolved'); null for any other. */
+function axisView(): 'mirror' | 'revolved' | null {
+  if (!cfg || !revolvable(cfg)) return null;
+  return marchedView(cfg, view) ? 'revolved' : axisMirrored(cfg, view) ? 'mirror' : null;
+}
+
+/**
+ * The view's revolved volume (axisView 'revolved'): the unit vector in the horizontal plane
+ * toward screen-right. The meridional half-planes it spans with the axis, either side of it,
+ * are where profile lines (signed R, profilePoint) are placed and drawn.
+ */
+function facingMeridian(): [number, number] {
+  const f = cameraFrame(view, canvas.clientWidth / Math.max(1, canvas.clientHeight));
+  const l = Math.hypot(f.right[0], f.right[1]) || 1;
+  return [f.right[0] / l, f.right[1] / l];
 }
 
 /** locate() in the view's own box (the whole configuration, when mirror images are shown). */
@@ -3904,7 +3940,7 @@ let profileShown = 0;
  * The points along the lines on show, one after another, as last laid out (profileLine()), what
  * they were laid out for, and where each line's lie among them.
  */
-let profileLineCache: { key: string; points: Float32Array<ArrayBuffer>; lines: { a: Vec3; b: Vec3; s: Float64Array; off?: Uint8Array; at: number; n: number }[] } | null = null;
+let profileLineCache: { key: string; points: Float32Array<ArrayBuffer>; lines: { a: Vec3; b: Vec3; s: Float64Array; off?: Uint8Array; neg?: Uint8Array; at: number; n: number }[] } | null = null;
 /** When the lines were last sampled (performance.now()). */
 let profileAt = 0;
 /** The distance hovered (code length), in the plot or on a line (`line`, -1 from the plot); null: none. */
@@ -3947,6 +3983,16 @@ function profilePoint(px: number, py: number, depth: number): Vec3 {
   if (flatSphere() && flatView()) {
     const v = locateInView(px, py, depth).pos;
     return [...sphFromViewClamped(cfg, v[0], v[1], view.sliceAxis), 0];
+  }
+  // An (R, z) run across its axis or revolved about it: R signed, negative on the far side of
+  // the axis (in the volume, on the meridian facing the camera through the point; clipSegment
+  // takes x from -1).
+  const turned = axisView();
+  if (turned) {
+    const v = locateInView(px, py, depth).pos;
+    if (turned === 'mirror') return [2 * v[0] - 1, 2 * v[1] - 0.5, 0];
+    const e = facingMeridian();
+    return [2 * ((v[0] - 0.5) * e[0] + (v[1] - 0.5) * e[1]), 2 * v[2] - 0.5, 0];
   }
   const p = locate(px, py, depth).pos;
   if (cfg.ndim < 3) p[2] = 0;
@@ -4055,7 +4101,7 @@ function profileMove(e: PointerEvent, pressed: number): boolean {
   if (g && l && g.id === e.pointerId) {
     const [x, y] = e.shiftKey && cfg.ndim > 1 ? snapFrom(l, g.end, px, py) : [px, py];
     const p = profilePoint(x, y, g.depth);
-    const c = clipSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), cfg.ndim);
+    const c = clipSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), cfg.ndim, profileXLo());
     if (c) {
       l.a = c[0];
       l.b = c[1];
@@ -4101,7 +4147,7 @@ function finishDraft() {
   }
   profileDraft = null;
   const b = d.alt ?? profilePoint(d.x, d.y, d.depth);
-  const c = clipSegment(...lockedLine(d.a, b), cfg.ndim);
+  const c = clipSegment(...lockedLine(d.a, b), cfg.ndim, profileXLo());
   if (!c) {
     notice('That line does not cross the box');
     drawProfileLine();
@@ -4300,7 +4346,13 @@ function requestProfile() {
 }
 
 /** The points along a line, and their distances from its start in code length: `n`, or two a finest cell. */
-function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<ArrayBuffer>; s: Float64Array; off?: Uint8Array } {
+/** Where a profile line may start along x: -1 in an (R, z) run, whose lines may cross the axis (R signed), else 0. */
+const profileXLo = () => (cfg && revolvable(cfg) ? -1 : 0);
+
+/** A profile's values as sampled at a line's points (profileLine): an (R, z) run's odd fields with their sign flipped across the axis. */
+const axisSigned = (values: Float32Array, line: { neg?: Uint8Array }, field: number) => profileAxisSigned(values, line.neg, AXIS_ODD_FIELDS.has(field));
+
+function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<ArrayBuffer>; s: Float64Array; off?: Uint8Array; neg?: Uint8Array } {
   if (flatSphere()) {
     // A 2D spherical run: straight in the (R, z) half-plane the slice draws, its distance in
     // code length there; samples in the hole inside r_min or beyond r_max are marked (off).
@@ -4324,7 +4376,9 @@ function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<Array
   pts.forEach((q, i) => points.set([q[0], q[1], q[2], 0], 4 * i));
   const axes = cfg.ndim === 3 ? [0, 1, 2] : [0, 1];
   const [pa, pb] = [a, b].map((f) => axes.map((k) => fracPos(cfg, f[k], k)));
-  return { points, s: distances(pa, pb, count) };
+  // An (R, z) run: the points across the axis sampled at their mirror images.
+  const neg = revolvable(cfg) ? profileAxisFold(points) : undefined;
+  return { points, s: distances(pa, pb, count), neg };
 }
 
 /**
@@ -4360,7 +4414,7 @@ function encodeFrameProfile(now: number, enc: GPUCommandEncoder, s: Simulation):
     const lines = laid.map((l) => {
       points.set(l.points, 4 * at);
       const n = l.s.length;
-      const out = { a: l.a, b: l.b, s: l.s, off: l.off, at, n };
+      const out = { a: l.a, b: l.b, s: l.s, off: l.off, neg: l.neg, at, n };
       at += n;
       return out;
     });
@@ -4401,7 +4455,7 @@ function encodeFrameProfile(now: number, enc: GPUCommandEncoder, s: Simulation):
           // A field not read this time keeps what it had.
           const fresh: ProfileSamples[] = [];
           got.forEach((q, k) => {
-            if (q) fresh.push({ a: l.a, b: l.b, ...opts[k], s: l.s, length: l.s[l.n - 1], values: cut(q.values), levels: cut(q.levels), solid: offGrid(cut(q.solid), l.off) });
+            if (q) fresh.push({ a: l.a, b: l.b, ...opts[k], s: l.s, length: l.s[l.n - 1], values: profileAxisSigned(cut(q.values), l.neg && cut(l.neg), AXIS_ODD_FIELDS.has(opts[k].field)), levels: cut(q.levels), solid: offGrid(cut(q.solid), l.off) });
           });
           p.data = [...fresh, ...p.data.filter((d) => !fresh.some((f) => f.field === d.field && f.species === d.species))];
         });
@@ -4420,7 +4474,7 @@ async function profileOf(s: Simulation, a: Vec3, b: Vec3, o: { field: number; sp
   const count = line.s.length;
   const pts = Array.from({ length: count }, (_, i) => line.points.subarray(4 * i, 4 * i + 3));
   const r = await renderer.profile(s, pts, o);
-  return { a: [...a] as Vec3, b: [...b] as Vec3, ...o, s: line.s, length: line.s[count - 1], ...r, solid: offGrid(r.solid, line.off) };
+  return { a: [...a] as Vec3, b: [...b] as Vec3, ...o, s: line.s, length: line.s[count - 1], ...r, values: axisSigned(r.values, line, o.field), solid: offGrid(r.solid, line.off) };
 }
 
 /** The name of a field (a mass fraction by its species), as projected when it is. */
@@ -4798,7 +4852,7 @@ async function apiProfile(o: { from?: number[]; to?: number[]; field?: string | 
       return v;
     };
     // A 1D run's line made horizontal, or radial from the center (lockedLine).
-    const c = clipSegment(...lockedLine(point(o.from, 'from') as Vec3, point(o.to, 'to') as Vec3), cfg.ndim);
+    const c = clipSegment(...lockedLine(point(o.from, 'from') as Vec3, point(o.to, 'to') as Vec3), cfg.ndim, profileXLo());
     if (!c) throw new Error('profile: that line does not cross the box');
     [a, b] = c;
   }
@@ -5021,6 +5075,12 @@ async function boxPointAt(px: number, py: number): Promise<Vec3 | null> {
   return f.some((v) => v < 0 || v >= 1) ? null : f;
 }
 
+/** A cell of an (R, z) run as its mirror image across the axis shows it: at -R, the components that turn with the azimuth (v_R, v_phi) reversed. */
+function axisImage(c: CellProbe): CellProbe {
+  const u1 = [c.u1[0], -c.u1[1], c.u1[2], -c.u1[3]];
+  return { ...c, pos: [-c.pos[0], c.pos[1], c.pos[2]], u1 };
+}
+
 /** The cell of the gas at a point of the box (in fractions of it), or null outside the box. */
 async function probeAt(s: Simulation, f: number[], stencil = false): Promise<CellProbe | null> {
   const g = [f[0], f[1], cfg.ndim < 3 ? 0 : f[2]] as [number, number, number];
@@ -5040,8 +5100,11 @@ async function runQuery() {
     const thing = thingAt(px, py);
     const f = thing ? thingPos(thing) : await boxPointAt(px, py);
     // The network's graph needs the cell's species, which come with its stencil.
-    const c = f ? await probeAt(s, f, netGraphShown()) : null;
+    let c = f ? await probeAt(s, f, netGraphShown()) : null;
     if (s !== sim || !queryPoint || tool !== 'query' || pin) return;
+    // An (R, z) run across its axis: the cell's mirror image there, at -R with v_R and v_phi
+    // (B_R and B_phi) the other way, as the components in the plane.
+    if (c && !thing && axisView() === 'mirror' && locateInView(px, py, view.dist).pos[0] < 0.5) c = axisImage(c);
     if (!c && !thing) cellPop.hidden = true;
     else showQuery(thing, c, queryPoint.x, queryPoint.y);
   } catch {
@@ -5675,6 +5738,26 @@ function outlineMatrix(): number[] {
     const ky = h / 2 / f.tan;
     rx = rw.map((d, i) => (w / 2) * d + kx * right[i]);
     ry = rw.map((d, i) => (h / 2) * d - ky * up[i]);
+  }
+  // An (R, z) run across its axis: (R, z) at (0.5 + R / 2, 0.25 + z / 2) of the view's square,
+  // R signed (profilePoint); revolved, on the meridian facing the camera (facingMeridian).
+  const turned = axisView();
+  if (turned) {
+    const e = turned === 'mirror' ? null : facingMeridian();
+    for (const row of [rx, ry, rw]) {
+      const r = [...row];
+      if (!e) {
+        row[0] = 0.5 * r[0];
+        row[1] = 0.5 * r[1];
+        row[3] = r[3] + 0.5 * r[0] + 0.25 * r[1];
+      } else {
+        row[0] = 0.5 * (e[0] * r[0] + e[1] * r[1]);
+        row[1] = 0.5 * r[2];
+        row[3] = r[3] + 0.5 * r[0] + 0.5 * r[1] + 0.25 * r[2];
+      }
+      row[2] = 0;
+    }
+    return [0, 1, 2, 3].flatMap((c) => [rx[c], ry[c], 0, rw[c]]);
   }
   // With mirror images shown, a fraction f of the computed box is at 0.5 + f / 2 of the view's.
   const mir = mirrorShown(cfg, view);
@@ -7265,7 +7348,7 @@ const BUDGET_HZ = 30;
 const BUDGET_SHARE = 1 / 3;
 let drawMs = 0;
 let budgetDrawAt = -Infinity;
-const budgeted = () => running && cfg?.ndim === 3 && view.mode === 'volume' && view.contours;
+const budgeted = () => running && !!cfg && marchedView(cfg, view) && view.contours;
 let queued = 0; // batches submitted and not yet reported done
 let queuedSteps = 0; // the steps in them
 let resuming = false; // stepping is held, waiting on a refinement check
@@ -7873,8 +7956,12 @@ const api = installApi(
       if (!flatView()) throw new Error('the volume view has no pixel per cell: use slice or projection');
       // A 1D run's picture: its rings drawn on a square of at most NATIVE_RINGS a side in a curved
       // run (which has no pixel a cell anyway); in a Cartesian one, a strip (nativeStrip).
-      const side = cfg.ndim === 1 && curvedView(cfg) ? Math.min(renderer.mapSide, NATIVE_RINGS) : renderer.mapSide;
-      const r = cfg.ndim === 1 && !curvedView(cfg) ? nativeStrip(nativeRegion(region, side)) : nativeRegion(region, side);
+      // An (R, z) run across its axis: its square is two maps wide (R from -R_max to R_max), the
+      // map's rows its middle half (render/slice.wgsl cyl_fold), a pixel a texel either side.
+      const mirrored = axisView() === 'mirror';
+      const side = cfg.ndim === 1 && curvedView(cfg) ? Math.min(renderer.mapSide, NATIVE_RINGS) : mirrored ? 2 * renderer.mapSide : renderer.mapSide;
+      let r = cfg.ndim === 1 && !curvedView(cfg) ? nativeStrip(nativeRegion(region, side)) : nativeRegion(region, side);
+      if (mirrored) r = { ...r, j0: Math.max(r.j0, side / 4), j1: Math.min(r.j1, (3 * side) / 4) };
       const w = r.i1 - r.i0;
       const h = r.j1 - r.j0;
       if (!(w >= 1 && h >= 1)) throw new Error('the box is not in view');
@@ -7904,7 +7991,7 @@ const api = installApi(
       gpu.device.queue.submit([enc.finish()]);
       sim.submitted();
       renderer.submitted();
-      return { width: w, height: h, side, n: sim.n };
+      return { width: w, height: h, side: mirrored ? renderer.mapSide : side, n: sim.n };
     },
     flatView: () => flatView(),
     captured: () => renderer.captured(),
@@ -7958,7 +8045,7 @@ const api = installApi(
         hi: view.hi * k,
         log: view.log && !LINEAR_FIELDS.has(view.field),
         title: unit ? `${name} (${unit})` : name,
-        mode: cfg.ndim === 3 && view.mode === 'volume' ? 'volume' : 'plane',
+        mode: marchedView(cfg, view) ? 'volume' : 'plane',
         sliceAxis: cfg.ndim < 3 ? 2 : view.sliceAxis,
         right,
         up,
