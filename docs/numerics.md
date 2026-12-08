@@ -3061,6 +3061,48 @@ per unit proper volume, multiplied by $`a^3`$; the temperature comes through the
 gas cooling by $`\Lambda\propto T^{1/2}`$ while it expands from $`a = 0.1`$ to 0.3 ends within
 $`10^{-5}`$ of a float64 integration.
 
+**The Layzer-Irvine check.** An expanding box has no conserved energy, but it has an energy
+equation (Irvine 1961; [Layzer 1963](https://ui.adsabs.harvard.edu/abs/1963ApJ...138..174L)),
+which the diagnostics follow as a check (`gravity/layzer_irvine.ts`). With the sums over the
+comoving volume of the state as it is held (comoving densities, proper velocities and specific
+energies, so that each is a proper energy)
+
+```math
+K = \sum\tfrac12\rho v^2\,dV,\qquad U = \sum(E - \tfrac12\rho v^2)\,dV,\qquad
+W = \sum\tfrac12(\rho - \bar\rho)\,\Phi\,dV,\qquad P = \sum p\,dV,
+```
+
+the equations above give, the momentum equation dotted with $`\mathbf v`$, the energy equation
+summed, and the potential's $`1/a`$ at fixed comoving density giving $`\partial_t W = -HW`$,
+
+```math
+\frac{d}{dt}(K + U + W) = -H\,(2K + W + 3P),
+```
+
+the pressure's work $`p\nabla\cdot\mathbf v/a`$ cancelling between $`K`$ and $`U`$. For cold gas,
+$`P = 0`$, this is the classical $`d[a(K + W)]/dt = -\dot aK`$. $`\Phi`$ is the code's potential, the
+proper peculiar one (its gradient over $`a`$ is the field), and the weighting by
+$`\rho - \bar\rho`$ is that of the periodic diagnostics anyway. $`3P`$ is the drag on the internal
+energy for any equation of state (an ideal gas's $`3(\gamma - 1)U`$), as the drag above applies it.
+So $`K + U + W + I`$, with $`I = \int H(2K + W + 3P)\,dt`$, keeps its starting value. After every
+step (`gravity/layzer_irvine.wgsl`) the diagnostics' reduction is taken of the state where the
+step ended, now with $`P`$ as a channel of its own, and one thread adds the trapezoid
+$`\tfrac12\Delta t\,(H_0S_0 + H_1S_1)`$, $`S = 2K + W + 3P`$ and $`H`$ at the step's two ends, to
+$`I`$ in compensated float32. The readout (`layzerIrvine` in the diagnostics, *LI resid* in the
+panel) is the residual $`K + U + W + I - (K + U + W)_\text{start}`$ over $`K + U + |W|`$ now. It
+starts again at a load, a reset or a restart. It is not taken with a magnetic field (whose energy
+$`U`$ would hold and the integral does not take) and does not count radiation transport's energy,
+which an exchange with the gas moves out of $`U`$. The reduction costs about one pass over the
+grid a step, in comoving runs only.
+
+Measured on the pancake of the tests below (caustic at $`a = 0.1`$, from $`a = 0.01`$), where
+$`K + U + W`$ goes from $`-0.0032`$ to $`-0.031`$ and $`I`$ to $`0.028`$: the residual is at most
+0.25% of $`K + U + |W|`$ on $`64^3`$ cells (0.10% at the caustic) and 0.32% on blocks refined as it
+runs. At $`32^3`$, $`64^3`$ and $`128^3`$ the largest is 1.1%, 0.25% and 0.077%, second order in the
+cell, all three in the same 235 steps (the 1% cap on the change of $`a`$ sets them): what it
+measures is the scheme's spatial error in the kick-form energy and the potential, not the
+integration in time.
+
 **Units.** A run is scale free unless `physics.cosmology.boxMpc` gives the box's comoving side
 in Mpc/h (with `h`, default 0.7): then lengths are in that side over the box, times in
 $`1/H_0`$, and a density of 1 is the mean matter density $`\Omega_m\rho_\text{crit}`$, which is
@@ -3082,7 +3124,8 @@ grows as $`a`$ (0.8%); a traveling sound wave whose phase, over 25 radians from 
 0.3, follows $`\int k c_s/a\,dt`$ with the proper sound speed falling as $`1/a`$ (0.07%, its
 comoving wavelength fixed); gas and radiation expanding (above); and the pancake against its
 exact solution at half its caustic time (density 0.6%, velocity 0.25%; on blocks 0.7% and 0.2%
-on a mesh refined as it runs, and 0.7% and 0.3% on one fixed with the caustic in its fine half).
+on a mesh refined as it runs, and 0.7% and 0.3% on one fixed with the caustic in its fine half). The Layzer-Irvine residual through the pancake to its caustic stays within 0.5% of
+$`K + U + |W|`$ on the grid and on blocks (above).
 The blocks were off by 6.5% in density at the caustic until a re-mesh built each new cell's
 total energy from its own kinetic energy ([§17](#17-adaptive-mesh-refinement)): the cold gas
 there was split into finer blocks after the first steps, the interpolated $`E - KE`$ was

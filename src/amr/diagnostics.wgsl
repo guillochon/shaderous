@@ -39,6 +39,7 @@ fn red_cell(c: vec3<i32>) -> Red {
     r0[21] = 0.0;
     r0[22] = 0.0;
     r0[23] = 0.0;
+    r0[24] = 0.0;
     return r0;
   }
   let l = vec3<i32>(c.x % BS, c.y, c.z);
@@ -122,6 +123,9 @@ fn red_cell(c: vec3<i32>) -> Red {
   r1[21] = rho * dv * x.y;
   r1[22] = rho * dv * x.z;
   r1[23] = textureLoad(HEAT, a, 0).x * dv;
+  // The pressure summed over the volume: the expansion's drag on the internal energy, for the
+  // Layzer-Irvine integral of a comoving run (gravity/layzer_irvine.wgsl).
+  r1[24] = p * dv;
   // Special relativity: as hydro/diagnostics.wgsl has it.
   if (SR) {
     let w = sr_prim(u1, u2);

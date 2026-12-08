@@ -6782,7 +6782,7 @@ function liveText(parent: HTMLElement): (v: string) => void {
 
 // [label, tooltip, CSV column, a count]; DIAG_SIDE puts each in the left (0) or right column.
 // BURN_COL is burning's, shown only for a run that burns; LIQUID_COL a liquid's, shown only for
-// one (eos/liquid.wgsl); RAD_ROWS from RAD_COL are radiation transport's, shown only with it
+// one (eos/liquid.wgsl); LI_COL the Layzer-Irvine check of a comoving run, shown only for one; RAD_ROWS from RAD_COL are radiation transport's, shown only with it
 // (the first is the light curve); STAR_ROWS from STAR_COL the stars' (sink particles made from the
 // gas), shown with sinks; the last MAG_ROWS are a magnetic field's, shown only with one.
 const DIAG_ROWS: [string, string, string, boolean?][] = [
@@ -6793,6 +6793,7 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['E kin', 'Kinetic energy', 'e_kin'], ['E int', 'Internal energy', 'e_int'], ['E grav', 'Gravitational energy', 'e_grav'], ['E tot', 'Total energy (with a magnetic field, its energy included)', 'e_tot'],
   ['L nuc', 'Nuclear heating: the energy burning released per unit time over the last step, summed over the gas', 'l_nuc'],
   ['δρ max', 'A liquid: the largest departure of its density from the reference, |ρ / ρ₀ − 1|. It is about the Mach number squared, and is the error of treating the flow as incompressible: raise the sound speed to lower it', 'rho_deviation'],
+  ['LI resid', 'Comoving coordinates: the Layzer-Irvine check. The equations keep K + U + W plus the time integral of H (2K + W + 3P) at its starting value; this is how far it has moved, over K + U + |W| now. It measures the scheme’s energy error, falling with resolution (docs/numerics.md section 22)', 'layzer_irvine'],
   ['L rad', 'Luminosity: the radiation energy leaving through the open faces of the box per unit time, averaged over the time since the readout before (summed step by step, so nothing between readouts is missed). Its history is the bolometric light curve, as seen at the box’s edge: light takes the box’s size over the reduced speed of light to get there', 'l_rad'],
   ['E rad', 'Radiation energy in the box', 'e_rad'],
   ['E esc', 'Radiation energy that has left through the open faces of the box since the run started', 'e_escaped'],
@@ -6820,8 +6821,10 @@ const MAG_ROWS = 4 + DISK_ROWS;
 const BURN_COL = 14;
 /** A liquid's row (its largest density departure). */
 const LIQUID_COL = 15;
+/** A comoving run's row (the Layzer-Irvine residual, relative). */
+const LI_COL = 16;
 /** Radiation transport's rows: luminosity, energy, energy escaped, largest temperature, cells too fast for chat. */
-const RAD_COL = 16;
+const RAD_COL = 17;
 const RAD_ROWS = 5;
 const radCol = (c: number) => c >= RAD_COL && c < RAD_COL + RAD_ROWS;
 /** The stars' rows: count, mass, efficiency, accretion rate, luminosity, the most massive's mass. */
@@ -6834,9 +6837,9 @@ const STAR_LUM_COL = STAR_COL + 4;
 // E mag, div B right), and a disk's likewise (the alphas left, the Qs right).
 // Radiation's five: luminosity, temperature and the warning left; the two energies right. The
 // stars' six: count, efficiency and luminosity left; mass, accretion rate and the largest right.
-const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1];
+const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1];
 /** What each diagnostic measures, in DIAG_ROWS order (the field's in code units). */
-const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null];
+const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null];
 /** A liquid's largest |rho / rho0 - 1|, from the density's range (NaN for any other gas). */
 const liquidDeviation = (d: Diagnostics): number => {
   if (cfg?.eos !== 'liquid') return NaN;
@@ -6889,7 +6892,7 @@ const diagValues = (d: Diagnostics): number[] => {
   const m = d.magnetic;
   const k = m?.disk;
   return [
-    d.t, d.dt, d.steps, d.mass, d.maxMach, d.floored, d.jeansUnresolved, ...d.momentum, d.eKin, d.eInt, d.eGrav, d.eTot, d.nuclearHeating, liquidDeviation(d),
+    d.t, d.dt, d.steps, d.mass, d.maxMach, d.floored, d.jeansUnresolved, ...d.momentum, d.eKin, d.eInt, d.eGrav, d.eTot, d.nuclearHeating, liquidDeviation(d), d.layzerIrvine?.relative ?? NaN,
     ...radValues(d),
     ...starValues(d),
     ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(MAG_ROWS - DISK_ROWS).fill(NaN)),
@@ -7062,6 +7065,7 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     let show: boolean;
     if (c.col === BURN_COL) show = burn;
     else if (c.col === LIQUID_COL) show = cfg?.eos === 'liquid';
+    else if (c.col === LI_COL) show = !!cfg && cosmologyOf(cfg) !== null && !cfg.problem.mhd;
     else if (radCol(c.col)) show = rad;
     else if (starCol(c.col)) show = hasStars() && (c.col !== STAR_LUM_COL || starLight() > 0);
     else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
@@ -7218,7 +7222,7 @@ function exportDiagnostics() {
   const burns = !!burnSpec(cfg);
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');

@@ -103,6 +103,9 @@ fn red_cell(c: vec3<i32>) -> Red {
   r0[21] = rho * dv * x.y;
   r0[22] = rho * dv * x.z;
   r0[23] = textureLoad(HEAT, c, 0).x * dv;
+  // The pressure summed over the volume: the expansion's drag on the internal energy, for the
+  // Layzer-Irvine integral of a comoving run (gravity/layzer_irvine.wgsl).
+  r0[24] = p * dv;
   // Special relativity (hydro/sr.wgsl): the mass is the conserved D, the momentum S, the energy
   // tau, split as tau - e (kinetic, with the rest mass left out) and e; the density, speed and
   // pressure are the proper ones, and the Mach number's place holds the Lorentz factor.

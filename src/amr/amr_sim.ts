@@ -22,6 +22,8 @@ import { assemble } from '../gpu/shaders';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, rendersTo3d, tex3d, type Bindable, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from '../gpu/progress';
 import { MAX, Reducer, SUM } from '../gpu/reduce';
+import { LayzerIrvine, LI_FLOATS, withLayzerIrvine } from '../gravity/layzer_irvine';
+import { mhdOn } from '../mhd/mhd';
 import { beginPass } from '../gpu/timing';
 import { encodeStreamPack, packPipeline, streamVars, type StreamPackPlanner, type StreamPacked } from '../stream/gpu_encode';
 import { PackQueue, type StreamTap } from '../stream/tap';
@@ -43,7 +45,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -520,6 +522,8 @@ export class AmrSim implements Simulation {
   /** the block list changed since the timestep records were last cleared */
   private dtStale = true;
   private redDiag!: Reducer;
+  /** Comoving coordinates: the Layzer-Irvine integral, taken after every step (gravity/layzer_irvine.ts). */
+  private li?: LayzerIrvine;
   /** Forces on bodies (hydro/forces.ts), where the run has any. */
   walls?: WallForces;
 
@@ -1380,6 +1384,15 @@ export class AmrSim implements Simulation {
     if (pUpdate) bindUpdate(pUpdate, pPlain ?? null);
     if (this.speciesGroups > 0) await this.buildSpecies();
     this.redDiag = await diag;
+    // Comoving coordinates: the Layzer-Irvine integral, from the diagnostics' reduction after every
+    // step, as on the uniform grid (not with a magnetic field).
+    if (cosmologyOf(this.cfg) && !mhdOn(this.cfg)) {
+      this.li ??= await LayzerIrvine.create(d);
+      this.li.bind(this.params, this.clock, this.redDiag.result);
+    } else {
+      this.li?.destroy();
+      this.li = undefined;
+    }
     if (!deferUpdate || !updateP) {
       this.compiled = Promise.resolve();
       this.compiling = false;
@@ -2380,6 +2393,7 @@ export class AmrSim implements Simulation {
     this.rhoMean = mass / c.problem.box ** c.ndim;
     // The clock (clockState), at the snapshot's time for a restart.
     d.queue.writeBuffer(this.clock, 0, clockState(c, c.restart?.time ?? 0, c.restart?.steps ?? 0));
+    if (this.li) this.li.fresh = true;
     // A spherical run's point masses sit at the origin: their pull joins the monopole field
     // (amr/sph_monopole.wgsl), and they are not kept as particles.
     const sph = spherical(c);
@@ -3114,6 +3128,8 @@ export class AmrSim implements Simulation {
     }
     this.primeBins(enc);
     syncScale(enc, this.cfg, this.clock, this.params, this.bh);
+    // The Layzer-Irvine integral started from the state as it stands, before its first step.
+    if (this.li?.fresh) this.encodeLayzerIrvine(enc);
     let cycle = 0;
     let done = 0;
     for (; done < count; done += cycle || 1) {
@@ -3323,6 +3339,7 @@ export class AmrSim implements Simulation {
         this.cur = 1 - this.cur;
       }
       syncScale(enc, this.cfg, this.clock, this.params, this.bh);
+      if (this.li) this.encodeLayzerIrvine(enc);
       this.encodeBurn(enc);
       this.packs.stepped(enc, 1, !behind && !mayHold);
       this.stepsSinceFlag++;
@@ -4204,6 +4221,17 @@ export class AmrSim implements Simulation {
     return this.finishDiagRead();
   }
 
+  /** The diagnostics' reduction of the state as it stands, and the Layzer-Irvine integral's step or start from it. */
+  private encodeLayzerIrvine(enc: GPUCommandEncoder) {
+    const pass = beginPass(enc);
+    this.redDiag.encode(pass, this.cur);
+    this.li!.encode(pass);
+    pass.end();
+  }
+
+  /** Whether the last diagnostics read copied the Layzer-Irvine integral (encodeDiagRead). */
+  private liRead = false;
+
   /** The diagnostics' reductions and the clock, copied into the staging buffer. */
   private encodeDiagRead(enc: GPUCommandEncoder) {
     const pass = beginPass(enc);
@@ -4212,6 +4240,8 @@ export class AmrSim implements Simulation {
     enc.copyBufferToBuffer(this.clock, 0, this.staging, 0, CLOCK_BYTES);
     enc.copyBufferToBuffer(this.redDiag.result, 0, this.staging, CLOCK_BYTES, DIAG_OPS.length * 4);
     enc.copyBufferToBuffer(this.bh, 0, this.staging, CLOCK_BYTES + DIAG_OPS.length * 4, MASS_FLOATS * 4);
+    this.liRead = !!this.li && !this.li.fresh;
+    if (this.liRead) enc.copyBufferToBuffer(this.li!.buf, 0, this.staging, LI_FLOAT * 4, LI_FLOATS * 4);
     if (this.walls) {
       const fp = beginPass(enc);
       this.walls.encode(fp);
@@ -4228,6 +4258,7 @@ export class AmrSim implements Simulation {
       this.staging.unmap();
       const diag = withForces(diagnosticsFrom(a, this.hasMasses ? this.nMasses : 0), a, this.cfg);
       if (cosmologyOf(this.cfg)) this.lastScale = withScale(diag, a).scale;
+      if (this.liRead) withLayzerIrvine(diag, a.subarray(LI_FLOAT));
       if (diag.steps === 0 && diag.dt === 0) diag.dt = await this.previewDt();
       // A magnetic field: its diagnostics, and its energy taken out of the reduction's internal
       // energy (E - KE there includes B^2 / 2).
@@ -4745,6 +4776,7 @@ export class AmrSim implements Simulation {
       this.device.queue.writeTexture({ texture: this.state[this.cur][1], origin }, u2.subarray(i * per, (i + 1) * per) as Float32Array<ArrayBuffer>, layout, [BS, this.blockRows, depth]);
     });
     this.device.queue.writeBuffer(this.clock, 0, clockState(this.cfg));
+    if (this.li) this.li.fresh = true;
     this.refreshPotential();
   }
 
@@ -5056,6 +5088,7 @@ export class AmrSim implements Simulation {
 
   destroy() {
     this.walls?.destroy();
+    this.li?.destroy();
     this.particles?.destroy();
     this.mhd?.destroy();
     this.rad?.destroy();

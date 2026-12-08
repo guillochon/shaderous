@@ -504,6 +504,12 @@ The run's diagnostics, read back now:
 - `symmetry`, for a mirror-symmetric run: the mirrored axes. The totals are then those of the
   whole configuration;
 - `scale` and `redshift`, in comoving coordinates: the scale factor and 1 / a − 1;
+- `layzerIrvine`, in comoving coordinates (without a magnetic field): the Layzer-Irvine check
+  ([numerics.md](numerics.md#comoving-coordinates)). `energy` is K + U + W now (`eKin + eInt +
+  eGrav`), `start` what it was where the integral was started (at the scale factor `aStart`: the
+  run's start, or its restart), `integral` the time integral since of H (2K + W + 3P), summed after
+  every step, and `residual` = `energy + integral − start`, which the equations keep at zero;
+  `relative` is the residual over K + U + |W| now (the panel's LI resid);
 - `radiation`, for a run with radiation transport: `eRad` (the radiation energy in the box,
   which `eTot` does not include), `eRadReduced` (the sum of E / r, r being each cell's reduced
   speed of light over the true one: `eTot + eRadReduced` is what the scheme conserves),

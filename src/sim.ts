@@ -18,6 +18,7 @@ import { encodeStreamPack, packPipeline, streamVars, type StreamPackPlanner, typ
 import { PackQueue, type StreamTap } from './stream/tap';
 import { uniformMesh } from './stream/gpu_pack';
 import { Multigrid } from './gravity/multigrid';
+import { LayzerIrvine, LI_FLOATS, withLayzerIrvine } from './gravity/layzer_irvine';
 import { LumpReader, lumpGrid } from './gravity/lumps';
 import { MassSums } from './gravity/mass_sums';
 import type { Lump } from './gravity/preview';
@@ -1793,7 +1794,7 @@ export function packBrush(b: BrushOp): ArrayBuffer {
 }
 
 /** Channels of the diagnostics reduction (DIAG_OPS). */
-const DIAG_CHANNELS = 24;
+const DIAG_CHANNELS = 25;
 /** Number of floats the diagnostics readback holds: clock (4), reduction, the Masses block. */
 /** Floats and bytes of the clock (hydro/common.wgsl Clock). */
 export const CLOCK_FLOATS = 11;
@@ -1814,10 +1815,12 @@ export function clockState(c: SimConfig, time = 0, steps = 0): Float32Array<Arra
   return new Float32Array([0, time, 0, steps, a, a, a, k ? hubble(k, a) : 0, shear, 0, 0]);
 }
 
-/** Then the forces on bodies (hydro/forces.ts), where a run has any. */
-export const DIAG_FLOATS = CLOCK_FLOATS + DIAG_CHANNELS + MASS_FLOATS + FORCE_CHANNELS;
+/** Then the forces on bodies (hydro/forces.ts), where a run has any, then the Layzer-Irvine integral's buffer (comoving runs). */
+export const DIAG_FLOATS = CLOCK_FLOATS + DIAG_CHANNELS + MASS_FLOATS + FORCE_CHANNELS + LI_FLOATS;
 /** Where the forces on bodies start in a diagnostics readback, in floats. */
 export const FORCE_FLOAT = CLOCK_FLOATS + DIAG_CHANNELS + MASS_FLOATS;
+/** Where the Layzer-Irvine integral's buffer starts in a diagnostics readback, in floats (gravity/layzer_irvine.ts). */
+export const LI_FLOAT = FORCE_FLOAT + FORCE_CHANNELS;
 
 const forceRefs = new WeakMap<object, { key: string; ref: ForceRef | undefined }>();
 /** The run's force reference (Problem.forceRef), for its grid and parameters: worked out once per problem, grid and parameters. */
@@ -2037,7 +2040,7 @@ export function packParams(
 }
 
 // Channel layout of the diagnostics reduction (hydro/diagnostics.wgsl).
-export const DIAG_OPS = [SUM, SUM, SUM, SUM, SUM, SUM, SUM, MAX, SUM, SUM, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, SUM, SUM, SUM, SUM];
+export const DIAG_OPS = [SUM, SUM, SUM, SUM, SUM, SUM, SUM, MAX, SUM, SUM, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, SUM, SUM, SUM, SUM, SUM];
 
 export interface Diagnostics {
   t: number;
@@ -2083,6 +2086,13 @@ export interface Diagnostics {
   /** Comoving coordinates: the scale factor of the state, and its redshift 1 / a - 1. */
   scale?: number;
   redshift?: number;
+  /**
+   * Comoving coordinates: the Layzer-Irvine check (gravity/layzer_irvine.ts). energy is K + U + W
+   * now (eKin + eInt + eGrav), start what it was where the integral was started (at aStart),
+   * integral the time integral since of H (2K + W + 3P), and residual energy + integral - start,
+   * which the equations keep at zero; relative is the residual over K + U + |W| now.
+   */
+  layzerIrvine?: { energy: number; start: number; integral: number; residual: number; relative: number; aStart: number };
   /** [min, max] per renderable field, in FIELDS order */
   ranges: [number, number][];
   /**
@@ -2305,6 +2315,8 @@ export class Sim implements Simulation {
   private gClock!: GPUBindGroup;
   private redDt!: Reducer;
   private redDiag!: Reducer;
+  /** Comoving coordinates: the Layzer-Irvine integral, taken after every step (gravity/layzer_irvine.ts). */
+  private li?: LayzerIrvine;
   /** Forces on bodies (hydro/forces.ts), where the run has any. */
   walls?: WallForces;
   /** Moving bodies (hydro/moving.ts): the poses' buffer, the new marks, the passes and their bind groups (by parity). */
@@ -2942,6 +2954,16 @@ export class Sim implements Simulation {
       });
     }
     this.redDiag = await diag;
+    // Comoving coordinates: the Layzer-Irvine integral, from the diagnostics' reduction after every
+    // step. (Not with a magnetic field, whose energy the reduction's E - KE holds and the integral
+    // does not take.)
+    if (cosmologyOf(c) && !mhdOn(c)) {
+      this.li ??= await LayzerIrvine.create(d);
+      this.li.bind(this.params, this.clock, this.redDiag.result);
+    } else {
+      this.li?.destroy();
+      this.li = undefined;
+    }
     if (mhdOn(c)) {
       if (this.mhd) {
         await this.mhd.rebuild(this.redDt.first, slots, k);
@@ -3163,6 +3185,7 @@ export class Sim implements Simulation {
     }
     // The clock (clockState), at the snapshot's time for a restart.
     this.device.queue.writeBuffer(this.clock, 0, clockState(c, c.restart?.time ?? 0, c.restart?.steps ?? 0));
+    if (this.li) this.li.fresh = true;
     this.startSettling(u1, u2, emag);
   }
 
@@ -3385,6 +3408,7 @@ export class Sim implements Simulation {
     writeTexture(d, this.state[0][1], nx, 4, u2, nz, ny);
     if (this.selfGravity) writeTexture(d, this.mg.phi, nx, 1, new Float32Array(nx * ny * nz), nz, ny);
     d.queue.writeBuffer(this.clock, 0, clockState(this.cfg));
+    if (this.li) this.li.fresh = true;
     writeDrive(d, this.cfg.driving, this.cfg.ndim, this.cfg.problem.box);
     this.writeParams();
     this.refreshPotential();
@@ -3532,6 +3556,8 @@ export class Sim implements Simulation {
     // comoving coordinates for the second half of the expansion drag.)
     const anyGravity = this.fieldOn || uniformField(this.cfg).some((g) => g !== 0) || rotating(this.cfg) || !!cosmologyOf(this.cfg) || !!this.cfg.problem.galaxy;
     syncScale(enc, this.cfg, this.clock, this.params, this.bh);
+    // The Layzer-Irvine integral started from the state as it stands, before its first step.
+    if (this.li?.fresh) this.encodeLayzerIrvine(enc);
     for (let i = 0; i < count; i++) {
       const p = this.cur;
       let pass = beginPass(enc);
@@ -3680,10 +3706,19 @@ export class Sim implements Simulation {
       this.encodeMoving(pass, !!this.moving?.gf);
       pass.end();
       syncScale(enc, this.cfg, this.clock, this.params, this.bh);
+      if (this.li) this.encodeLayzerIrvine(enc);
       // A frame tapped from the steps, if one is due (setStreamTap).
       this.packs.stepped(enc, 1);
     }
     return count;
+  }
+
+  /** The diagnostics' reduction of the state as it stands, and the Layzer-Irvine integral's step or start from it. */
+  private encodeLayzerIrvine(enc: GPUCommandEncoder) {
+    const pass = beginPass(enc);
+    this.redDiag.encode(pass, this.cur);
+    this.li!.encode(pass);
+    pass.end();
   }
 
   submitted() {
@@ -4000,6 +4035,8 @@ export class Sim implements Simulation {
     enc.copyBufferToBuffer(this.clock, 0, this.staging, 0, CLOCK_BYTES);
     enc.copyBufferToBuffer(this.redDiag.result, 0, this.staging, CLOCK_BYTES, DIAG_OPS.length * 4);
     enc.copyBufferToBuffer(this.bh, 0, this.staging, CLOCK_BYTES + DIAG_OPS.length * 4, MASS_FLOATS * 4);
+    const li = this.li && !this.li.fresh;
+    if (li) enc.copyBufferToBuffer(this.li!.buf, 0, this.staging, LI_FLOAT * 4, LI_FLOATS * 4);
     if (this.walls) {
       const fp = beginPass(enc);
       this.walls.encode(fp);
@@ -4013,6 +4050,7 @@ export class Sim implements Simulation {
       this.staging.unmap();
       const diag = withForces(diagnosticsFrom(a, this.nMasses), a, this.cfg);
       if (cosmologyOf(this.cfg)) this.lastScale = withScale(diag, a).scale;
+      if (li) withLayzerIrvine(diag, a.subarray(LI_FLOAT));
       if (diag.steps === 0 && diag.dt === 0) diag.dt = await this.previewDt();
       // A magnetic field: its diagnostics, and its energy taken out of the reduction's internal
       // energy (E - KE there includes B^2 / 2).
@@ -4260,6 +4298,7 @@ export class Sim implements Simulation {
     for (const s of this.state) for (const t of s) t.destroy();
     this.particles?.destroy();
     this.burn?.destroy();
+    this.li?.destroy();
     for (const t of [...this.pred, ...this.prim, this.gfield, ...this.species]) t.destroy();
     this.heat?.destroy();
     this.walls?.destroy();

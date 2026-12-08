@@ -352,6 +352,51 @@ export const COSMO_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'cosmo-layzer-irvine',
+    name: 'Comoving coordinates: the Layzer-Irvine integral through the Zel’dovich pancake',
+    criterion:
+      'In comoving coordinates K + U + W plus the time integral of H (2K + W + 3P) keeps its starting value (Layzer-Irvine, docs/numerics.md section 22). The Zel’dovich pancake of cosmo-pancake (64^3, Einstein-de Sitter, caustic at a = 0.1), followed from a = 0.01 to the caustic with ten stops: the residual stays within 0.5% of K + U + |W| at every stop, on the uniform grid and on blocks refined as it runs (64^3 finest, one level), and at 32^3 it is more than three times that at 64^3. (Measured: 0.25% and 0.32% at most, K + U + W going from -0.0032 to -0.031 and K + U + |W| to 0.157; at 32^3, 64^3 and 128^3 1.1%, 0.25% and 0.077%, second order in the cell, with the same 235 steps, which the 1% cap on the scale factor sets: the residual is the scheme’s spatial error in the kick-form energy and the potential, not the integral’s. The integral itself is 0.028 at the caustic, 18% of K + U + |W| and 70 times the residual.)',
+    async run(gpu) {
+      const aC = 0.1;
+      const pc = pancake(aC);
+      const wrap = (x: number) => ((((x + 0.5) % 1) + 1) % 1) - 0.5;
+      const setup = universe(EDS, aC, () => (x) => {
+        const e = pc.exact(wrap(x), EDS.aStart);
+        return { rho: e.rho, vx: e.v, vy: 0, vz: 0, p: 1e-12, s: 0 };
+      }, { gravity: 'periodic', supports2d: false });
+      const stops = [0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1];
+      const m: Record<string, number> = {};
+      const follow = async (sim: Sim | AmrSim, tag: string) => {
+        let worst = 0;
+        await through(sim, EDS, stops, async (a) => {
+          const d = await sim.diagnostics();
+          const li = d.layzerIrvine;
+          if (!li) throw new Error(`${tag}: no Layzer-Irvine diagnostic at a = ${a}`);
+          worst = Math.max(worst, Math.abs(li.relative));
+          const key = `${tag}_a${String(a).replace('0.', '')}`;
+          m[`${key}_relative`] = li.relative;
+          if (a === aC) {
+            m[`${tag}_eKin`] = d.eKin;
+            m[`${tag}_eInt`] = d.eInt;
+            m[`${tag}_eGrav`] = d.eGrav;
+            m[`${tag}_integral`] = li.integral;
+            m[`${tag}_start`] = li.start;
+            m[`${tag}_residual`] = li.residual;
+            m[`${tag}_steps`] = d.steps;
+          }
+        });
+        m[`${tag}_worst`] = worst;
+      };
+      await withSim(gpu, setup, 64, {}, (sim) => follow(sim, 'uniform'));
+      await withSim(gpu, setup, 32, {}, (sim) => follow(sim, 'coarse'));
+      await withAmr(gpu, setup, 64, { amrLevels: 1, jeansRefine: 0 } as Partial<SimConfig>, (sim) => follow(sim, 'blocks'));
+      // (Measured: 0.25% on the grid, 0.32% on blocks, 1.1% at 32^3 and 0.077% at 128^3.)
+      m.coarse_over_uniform = m.coarse_worst / m.uniform_worst;
+      const pass = m.uniform_worst < 0.005 && m.blocks_worst < 0.005 && m.coarse_over_uniform > 3;
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'cosmo-jeans',
     name: 'Comoving coordinates: the Jeans floor, Jeans refinement and the Jeans diagnostic, in proper lengths',
     criterion:
