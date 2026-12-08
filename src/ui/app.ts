@@ -2027,6 +2027,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     boundaryOwed = false;
     msPerStep = busyMs = busySteps = 0;
     resuming = false; // a hold on the last run's mesh does not carry over
+    timeMark = null;
   });
 }
 
@@ -7442,13 +7443,61 @@ const batchMs = () => refreshMs / 2;
 const reportDelay = () => Math.min(reportMs || pollMs, pollMs);
 const queueFull = () => queued >= 64 || (queued >= 2 && (msPerStep ? queuedSteps * msPerStep >= reportDelay() + QUEUE_MS : queued >= 3));
 
+/**
+ * An adaptive run's batch that the clock may hold steps of, read back: until it is, no other
+ * batch is encoded (see heldNear).
+ */
+let holdRead: { of: Simulation; done: Promise<void> } | null = null;
+
+/**
+ * Whether the clock of an adaptive run may hold within the next batch: a checkpoint (or the end
+ * time, with checkpoints on) is near, as the last readout tells. The page then steps as run()
+ * does through the API (ui/api.ts): checks wait at the end of a batch, the batch's clock is read
+ * before and after it, and the steps it held are taken back (AmrSim.held) before the next batch
+ * is encoded. Held steps then count toward neither the refinement checks nor the start of the
+ * cycles of per-block timesteps, and the run re-meshes at the steps the API's does (issue 27).
+ * Elsewhere batches go on unread, so the margin is wide: the steps queued since the readout and
+ * this batch's, twice over (the step may grow meanwhile), and a few checks' worth.
+ */
+function heldNear(s: Simulation): boolean {
+  if (!s.held || !cfg || cfg.tStop === undefined) return false;
+  const stop = Math.min(cfg.tStop, Number.isFinite(cfg.tEnd) ? cfg.tEnd : Infinity);
+  const m = timeMark;
+  // Not yet read, or held (a checkpoint being written, or a re-mesh): may hold.
+  if (!m || !(m.dt > 0)) return true;
+  return 2 * (stepsSubmitted - m.submitted + batch) + 32 >= (stop - m.t) / m.dt;
+}
+
+/** Copy the clock of `s` before a batch's steps; close() copies it after them, and read() says how many of `taken` it held. */
+function clockAround(enc: GPUCommandEncoder, s: Simulation) {
+  const buf = gpu.device.createBuffer({ size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  enc.copyBufferToBuffer(s.clockBuffer, 0, buf, 0, 16);
+  // (dt, t, Kahan term, banked steps): the step about to be taken counts once its dt is set, as run() reads it.
+  const steps = (c: Float32Array, o: number) => c[o + 3] + (c[o] > 0 ? 1 : 0);
+  return {
+    close: (e: GPUCommandEncoder) => e.copyBufferToBuffer(s.clockBuffer, 0, buf, 16, 16),
+    read: async (taken: number) => {
+      try {
+        await buf.mapAsync(GPUMapMode.READ);
+        const c = new Float32Array(buf.getMappedRange().slice(0));
+        return taken - (steps(c, 4) - steps(c, 0));
+      } finally {
+        buf.destroy();
+      }
+    },
+    drop: () => buf.destroy(),
+  };
+}
+
 /** Submit batches of steps until enough are queued. Runs from each completion and each refresh. */
 function pump() {
   const s = sim;
-  while (s && s === sim && !building && !resuming && running && !driving && !finished && !boundaryOwed && !queueFull()) {
+  while (s && s === sim && !building && !resuming && running && !driving && !finished && !boundaryOwed && holdRead?.of !== s && !queueFull()) {
     const enc = gpu.device.createCommandEncoder();
     const timed = frameTiming.open();
     const slot = batchClock.begin(enc);
+    const hold = heldNear(s);
+    const around = hold ? clockAround(enc, s) : null;
     // An adaptive run may take fewer steps than asked: it ends a batch at each refinement check,
     // and holds back while the flow is too far ahead of the mesh. Submit whatever it encoded
     // even so: that can include a re-mesh.
@@ -7457,13 +7506,30 @@ function pump() {
     // A long cycle of per-block timesteps goes in batches of its substeps (split), so frames
     // are drawn between them; once it ends, the next waits for a frame drawn from where it ended.
     const wasMid = !!s.midCycle;
-    const taken = s.encodeSteps(enc, batch, false, msPerStep > 0 ? Math.ceil((pollMs + SPEC_MS) / msPerStep) : 2, true);
+    const taken = s.encodeSteps(enc, batch, hold, msPerStep > 0 ? Math.ceil((pollMs + SPEC_MS) / msPerStep) : 2, true);
+    const call = s.lastCall;
+    around?.close(enc);
     if (wasMid && !s.midCycle) boundaryOwed = true;
     if (slot >= 0) batchClock.end(enc, slot);
     if (timed) frameTiming.close(enc, taken);
     gpu.device.queue.submit([enc.finish()]);
     s.submitted();
     if (timed) frameTiming.submitted();
+    if (around && taken) {
+      const h = holdRead = {
+        of: s,
+        done: around
+          .read(taken)
+          .then((n) => {
+            if (n > 0 && s === sim) s.held!(n, call);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (holdRead === h) holdRead = null;
+            pump();
+          }),
+      };
+    } else around?.drop();
     if (slot >= 0) {
       batchClock.read(slot).then((ms) => {
         if (ms === null || !taken || s !== sim) return;

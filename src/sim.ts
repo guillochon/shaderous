@@ -523,8 +523,11 @@ export interface Simulation {
   /**
    * The last `units` steps of the last encodeSteps() call were held by the clock (taken at dt = 0,
    * they did nothing): the adaptive mesh does not count them toward its refinement checks.
+   * `call`: an earlier call's lastCall, where calls have been made since.
    */
-  held?(units: number): void;
+  held?(units: number, call?: object): void;
+  /** The last encodeSteps() call, for held() (an adaptive mesh's). */
+  readonly lastCall?: object;
   /** Call after submitting an encoder that encodeSteps() wrote to. */
   submitted(): void;
   /**

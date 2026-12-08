@@ -417,7 +417,10 @@ readback and takes their bookkeeping back. It does so only where a held step is 
 (no gravity, point masses, magnetic field, radiation, implicit pressure, species or burning) and
 `adapt` reads indicators only through its thresholds (no obstacles, no refinement zones);
 elsewhere the page waits too. Steps a movie's frame time holds are taken back the same way
-(`AmrSim.held`). The poll of how much work per-block timesteps save comes with a check, every
+(`AmrSim.held`), and so are those the page's own loop queues while the clock waits at a
+checkpoint for the page to write it (issue 27): near a checkpoint, as the last readout tells
+(`heldNear` in `ui/app.ts`), the loop steps as the API does, reading each batch's clock before
+the next and leaving a check due at a batch's end for the next. The poll of how much work per-block timesteps save comes with a check, every
 four cycles, and its answer is taken up at the next poll. When a
 preset needs every block above a density at the finest level (the white dwarfs), that is
 applied during the first construction too.

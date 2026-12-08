@@ -751,6 +751,86 @@ test("the page's own loop takes an adaptive run's steps on the meshes the API do
   expect(errors.filter((e) => e.includes('amr:'))).toEqual([]);
 });
 
+test("with checkpoints on, the page's own loop takes an adaptive run's steps on the meshes the API does", async ({ page }) => {
+  // The clock holds at each checkpoint until the page writes it, and the page's loop queues steps
+  // meanwhile, all held: they must count toward neither the refinement checks nor the start of
+  // the cycles of per-block timesteps, as through the API (issue 27).
+  const errors: string[] = [];
+  page.on('console', (m) => void (m.type() === 'error' && errors.push(m.text())));
+  await page.goto('/?problem=sedov&dim=2&n=256&amr=3&tbins=2&tend=inf');
+  await page.evaluate(() => (window as any).shaderous.ready);
+  // A folder held in memory, in place of the one the user would pick; slow to write, as a disk
+  // can be, so that the page queues many held steps at each checkpoint.
+  await page.evaluate(() => {
+    const files: string[] = [];
+    (window as any).__ckptFiles = files;
+    (window as any).showDirectoryPicker = async () => ({
+      name: 'test',
+      getFileHandle: async (name: string) => ({
+        createWritable: async () => ({ write: async () => void files.push(name), close: () => new Promise((r) => setTimeout(r, 150)) }),
+      }),
+    });
+  });
+  const files = () => page.evaluate(() => [...(window as any).__ckptFiles] as string[]);
+  const setup = { problem: 'sedov', dim: 2, n: 256, amr: 3, tbins: 2, tend: 'inf' };
+  const watch = () =>
+    page.evaluate(() => {
+      const s = (window as any).shaderousApp.sim;
+      const log: number[] = ((window as any).__checks = []);
+      let v = s.lastIndicators;
+      Object.defineProperty(s, 'lastIndicators', {
+        configurable: true,
+        get: () => v,
+        set: (x: Float32Array) => {
+          v = x;
+          let h = 0;
+          for (let i = 0; i < x.length; i++) h = (h * 31 + Math.round(x[i] * 1e6)) % 1e9;
+          log.push(h);
+        },
+      });
+    });
+  const checks = () =>
+    page.evaluate(async () => {
+      await (window as any).shaderousApp.sim.stepsResume();
+      return [...(window as any).__checks] as number[];
+    });
+  const regrids = () => page.evaluate(() => (window as any).shaderousApp.sim.regrids as number);
+  const work = () => page.evaluate(() => (window as any).shaderousApp.sim.binWork?.() ?? null);
+  await call(page, 'load', setup);
+  // A checkpoint every 60 steps or so, at first: the page steps as the API does only near one.
+  const dt0 = (await call(page, 'run', { steps: 1 })).lastDt as number;
+  await call(page, 'load', setup);
+  await call(page, 'control', 'ckdt', +(60 * dt0).toPrecision(2));
+  await call(page, 'control', 'ckpt', true);
+  await page.waitForFunction(() => (window as any).shaderousApp.cfg.tStop !== undefined, null, { timeout: 30_000 });
+  await watch();
+  await call(page, 'play');
+  await expect.poll(async () => (await call(page, 'state')).steps, { timeout: 180_000 }).toBeGreaterThan(1200);
+  await call(page, 'pause');
+  await call(page, 'step', 1);
+  const playedChecks = await checks();
+  const played = await call(page, 'state');
+  const playedRegrids = await regrids();
+  const playedWork = await work();
+  const playedSlice = await call(page, 'slice', { variable: 'rho', res: 128 });
+  const playedFiles = (await files()).length;
+  expect(playedFiles).toBeGreaterThan(5);
+
+  // The same run through the API, writing the same checkpoints.
+  await call(page, 'load', setup);
+  await page.waitForFunction(() => (window as any).shaderousApp.cfg.tStop !== undefined, null, { timeout: 30_000 });
+  await watch();
+  await call(page, 'step', played.steps);
+  expect((await files()).length - playedFiles).toBeGreaterThan(5);
+  expect((await call(page, 'state')).t).toBe(played.t);
+  expect(playedRegrids).toBeGreaterThan(5);
+  expect(await regrids()).toBe(playedRegrids);
+  expect(playedChecks).toEqual(await checks());
+  expect(playedWork).toEqual(await work());
+  expect(playedSlice.values).toEqual((await call(page, 'slice', { variable: 'rho', res: 128 })).values);
+  expect(errors.filter((e) => e.includes('amr:'))).toEqual([]);
+});
+
 test('checkpoints are written while a movie records, and while the API steps', async ({ page }) => {
   await page.goto('/?headless=1');
   await page.evaluate(() => (window as any).shaderous.ready);

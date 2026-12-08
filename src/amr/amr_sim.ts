@@ -84,6 +84,8 @@ interface PassRecord {
   /** A cycle's work, first substep and as single steps (binWork). */
   first: number;
   full: number;
+  /** Taken back already (a step behind a check that held the clock, read as held from the clock too). */
+  back?: boolean;
 }
 
 /** The largest float32 at or below x: for a float32 value v, v > x exactly when v > f32Below(x). */
@@ -3369,13 +3371,21 @@ export class AmrSim implements Simulation {
    * stop: hydro/clock.wgsl) and did nothing: they count for nothing, so a recorded run checks its
    * refinement and starts its cycles at the steps the unrecorded one does. Held steps are only ever
    * the last of a call (once held, the clock stays held), and are read from its clock afterwards.
+   * `call`: the call they are of (lastCall, as it returned), where later calls have been made
+   * since (the page's own loop keeps batches in flight); by default the last.
    */
-  held(units: number) {
-    for (let i = this.lastPasses.length - 1; i >= 0 && units > 0; i--) {
-      units -= this.lastPasses[i].units;
-      this.takeBack(this.lastPasses[i]);
+  held(units: number, call: object = this.lastPasses) {
+    const passes = call as PassRecord[];
+    for (let i = passes.length - 1; i >= 0 && units > 0; i--) {
+      units -= passes[i].units;
+      this.takeBack(passes[i]);
     }
-    this.lastPasses = [];
+    if (passes === this.lastPasses) this.lastPasses = [];
+  }
+
+  /** The steps the last encodeSteps() call took, for held() to name it by. */
+  get lastCall(): object {
+    return this.lastPasses;
   }
 
   /**
@@ -3627,6 +3637,8 @@ export class AmrSim implements Simulation {
 
   /** Take back the bookkeeping of a step the clock held (held(), and steps behind a check that held it). */
   private takeBack(p: PassRecord) {
+    if (p.back) return;
+    p.back = true;
     this.stepsSinceFlag = Math.max(0, this.stepsSinceFlag - p.units);
     if (p.paused) this.binPause++;
     if (p.full) {
