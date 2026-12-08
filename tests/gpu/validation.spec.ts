@@ -39,12 +39,8 @@ test('the page lists the same tests as this file', async ({ page }) => {
  * Tests that take longer than the suite's five minutes a test, and how long they may take (minutes).
  * (mhd-near-vacuum, its time bins and rad-blocks-star take about a minute on a desktop but are bound
  * by the CPU, not the GPU: on a cluster node's slower cores, 3 to 5 minutes, at 10% GPU use.)
- * stored-primitives takes 6 to 6.5 minutes on a quiet desktop (Chrome, Direct3D), nearly all of it
- * compiling its ANEOS planet with primitives converted at every load: some 300 s, the ANEOS
- * pair tables' common-pressure solve inlined at each of the step's loads (34 s with them stored,
- * as the app runs ANEOS by default). It took 78 s before the pair tables (3d8e708).
  */
-const SLOW: Record<string, number> = { 'stored-primitives': 15, 'mhd-near-vacuum': 15, 'mhd-near-vacuum-bins': 15, 'rad-blocks-star': 15, 'cylinder-forces': 20, 'sphere-drag': 30, 'cut-airfoil': 30, 'cut-cylinder-re40': 30, 'cut-sphere-re100': 60, 'cut-turbine-span': 60, 'cut-turbine': 300, 'cut-turbine-sense': 30, 'cut-sections-check': 30, 'cut-sections': 360, 'cut-sections-box': 60, 'cut-sections-dt': 120 };
+const SLOW: Record<string, number> = { 'mhd-near-vacuum': 15, 'mhd-near-vacuum-bins': 15, 'rad-blocks-star': 15, 'cylinder-forces': 20, 'sphere-drag': 30, 'cut-airfoil': 30, 'cut-cylinder-re40': 30, 'cut-sphere-re100': 60, 'cut-turbine-span': 60, 'cut-turbine': 300, 'cut-turbine-sense': 30, 'cut-sections-check': 30, 'cut-sections': 360, 'cut-sections-box': 60, 'cut-sections-dt': 120 };
 
 /**
  * Tests that fail until the fix they were written for lands (each with its plan), run as expected

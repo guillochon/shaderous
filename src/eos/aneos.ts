@@ -348,7 +348,7 @@ function fullAt(v: View, a: AtX, y: number, rho: number): Full {
   const pR = a.thin < 1 ? p : PS * ch * q.psiR;
   const eT = eth * q.lamT;
   const eR = a.thin < 1 ? 0 : q.ecR + eth * q.lamR;
-  // c^2 = (dp/drho)_T + (dp/dT)^2 T / (rho^2 c_v), every term positive (an_state in
+  // c^2 = (dp/drho)_T + (dp/dT)^2 T / (rho^2 c_v), every term positive (an_full in
   // eos/aneos.wgsl says why not the form with the energy's slope along the density).
   let c2 = Math.max(pR, 0) / rho;
   if (eT > 0 && pT > 0) c2 += (Math.min(Math.max(pT / (eT * rho), 0), ANEOS_GRUN_MAX) * pT) / rho;

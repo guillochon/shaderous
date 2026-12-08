@@ -118,17 +118,32 @@ fn an_column(col: i32, a: AnX) -> vec2<f32> {
 // The place along y (grid steps) at which the block of columns from `off` (0: psi, AN_NT: lam)
 // has the value `goal`.
 fn an_solve(off: i32, a: AnX, goal: f32) -> f32 {
+  // The two ends, then bisection, reading the table at one place in the code (an_eval says why).
   var lo = 0;
   var hi = AN_NT - 1;
-  var glo = an_column(off, a);
-  if (!(goal > glo.x)) { return 0.0; }
-  var ghi = an_column(off + AN_NT - 1, a);
-  if (!(goal < ghi.x)) { return f32(AN_NT - 1); }
-  for (var k = 0; k < 8; k++) {
+  var glo = vec2<f32>(0.0);
+  var ghi = vec2<f32>(0.0);
+  var j = 0;
+  for (var k = 0; k < 2 + 8; k++) {
+    let g = an_column(off + j, a);
+    if (k == 0) {
+      if (!(goal > g.x)) { return 0.0; }
+      glo = g;
+      j = hi;
+      continue;
+    }
+    if (k == 1) {
+      if (!(goal < g.x)) { return f32(AN_NT - 1); }
+      ghi = g;
+    } else if (g.x <= goal) {
+      lo = j;
+      glo = g;
+    } else {
+      hi = j;
+      ghi = g;
+    }
     if (hi - lo <= 1) { break; }
-    let mid = (lo + hi) / 2;
-    let g = an_column(off + mid, a);
-    if (g.x <= goal) { lo = mid; glo = g; } else { hi = mid; ghi = g; }
+    j = (lo + hi) / 2;
   }
   // Newton's method on the cubic through the two rows, kept in its bracket by false position
   // (the Illinois rule), as solveY in eos/aneos.ts.
@@ -215,7 +230,6 @@ fn an_full(a: AnX, y: f32, rho: f32) -> AnFull {
   c2 = clamp(c2, AN_C2_MIN, AN_C2_MAX);
   return AnFull(vec4<f32>(p, ec.x + eth, exp((AN_Y0 + AN_D * y) * AN_LN10), c2), pR);
 }
-fn an_state(a: AnX, y: f32, rho: f32) -> vec4<f32> { return an_full(a, y, rho).s; }
 
 // ---- A cell between two levels of a pair (eos/aneos.ts, "A cell between two levels", says why
 // and how) ----
@@ -224,10 +238,9 @@ fn an_state(a: AnX, y: f32, rho: f32) -> vec4<f32> { return an_full(a, y, rho).s
 // until the two pressures agree; the pressure is Reuss's mean, the sound speed Wood's and the
 // energy the two's by mass.
 
-// A level's state at ln rho `lnr` (g/cm^3) and temperature place y.
-fn an_level(row: i32, lnr: f32, y: f32) -> AnFull {
+// A level's state at density r (g/cm^3) and temperature place y.
+fn an_level(row: i32, r: f32, y: f32) -> AnFull {
   g_an_row = row;
-  let r = exp(lnr);
   return an_full(an_x(r), y, r);
 }
 // ln(1 + e^x), without overflow.
@@ -249,28 +262,46 @@ fn an_mix_span(rho: f32, m: f32) -> f32 {
 // The state of a mixed cell (s) at temperature place y, and its levels' ln rho, as mixState in
 // eos/aneos.ts, which says why: u, the logit of the first level's share of the volume, is moved
 // inside its bracket by Newton's step on the pressures, else false position on their asinh (the
-// Illinois rule), else bisection, until the two pressures agree.
-struct AnMix { s: vec4<f32>, lnr: vec2<f32> }
-fn an_mix_state(rho: f32, y: f32) -> AnMix {
-  g_an_row = g_an_lo;
-  let r0 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
-  g_an_row = g_an_hi;
-  let r1 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
-  let rm = 1.0 / ((1.0 - g_an_w) / r0 + g_an_w / r1);
-  var ul = max(-an_mix_span(rho, 1.0 - g_an_w), -AN_MIX_U_MAX);
-  var uh = max(min(an_mix_span(rho, g_an_w), AN_MIX_U_MAX), ul);
-  // Start where the two share the volume as they would at P_REF.
-  let share = clamp((1.0 - g_an_w) * rm / r0, 1e-12, 1.0 - 1e-7);
-  var u = clamp(log(share / (1.0 - share)), ul, uh);
+// Illinois rule), else bisection, until the two pressures agree. `one`: the cell is one level
+// (g_an_row), read at its own density: its state, without a balance.
+struct AnMix { s: vec4<f32>, lnr: vec2<f32>, y: f32 }
+fn an_mix_state(rho: f32, y: f32, one: bool) -> AnMix {
+  let row1 = g_an_row;
+  var ul = 0.0;
+  var uh = 0.0;
+  var u = 0.0;
+  if (!one) {
+    g_an_row = g_an_lo;
+    let r0 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
+    g_an_row = g_an_hi;
+    let r1 = an_tex(2 * AN_NT, 0)[AN_REF_LANE];
+    let rm = 1.0 / ((1.0 - g_an_w) / r0 + g_an_w / r1);
+    ul = max(-an_mix_span(rho, 1.0 - g_an_w), -AN_MIX_U_MAX);
+    uh = max(min(an_mix_span(rho, g_an_w), AN_MIX_U_MAX), ul);
+    // Start where the two share the volume as they would at P_REF.
+    let share = clamp((1.0 - g_an_w) * rm / r0, 1e-12, 1.0 - 1e-7);
+    u = clamp(log(share / (1.0 - share)), ul, uh);
+  }
   var lnr = an_mix_lnr(rho, u);
-  var f0 = an_level(g_an_lo, lnr.x, y);
-  var f1 = an_level(g_an_hi, lnr.y, y);
+  var f0: AnFull;
+  var f1: AnFull;
   var gl = 0.0;
   var gh = 0.0;
   var have_l = false;
   var have_h = false;
   var side = 0;
-  for (var it = 0; it < AN_MIX_STEPS; it++) {
+  for (var it = 0; it <= AN_MIX_STEPS; it++) {
+    for (var l = 0; l < select(2, 1, one); l++) {
+      var r = exp(select(lnr.x, lnr.y, l == 1));
+      var row = select(g_an_lo, g_an_hi, l == 1);
+      if (one) {
+        r = rho;
+        row = row1;
+      }
+      let f = an_level(row, r, y);
+      if (l == 0) { f0 = f; } else { f1 = f; }
+    }
+    if (one || it == AN_MIX_STEPS) { break; }
     if (abs(f0.s.x - f1.s.x) < AN_MIX_TOL * (abs(f0.s.x) + abs(f1.s.x)) + AN_MIX_P_ABS) { break; }
     let phi0 = (1.0 - g_an_w) * rho * exp(-lnr.x);
     let phi1 = g_an_w * rho * exp(-lnr.y);
@@ -298,9 +329,8 @@ fn an_mix_state(rho: f32, y: f32) -> AnMix {
     }
     u = next;
     lnr = an_mix_lnr(rho, u);
-    f0 = an_level(g_an_lo, lnr.x, y);
-    f1 = an_level(g_an_hi, lnr.y, y);
   }
+  if (one) { return AnMix(f0.s, vec2<f32>(0.0), y); }
   let phi0 = (1.0 - g_an_w) * rho * exp(-lnr.x);
   let phi1 = g_an_w * rho * exp(-lnr.y);
   let k0 = max(f0.pR, AN_MIX_K_MIN);
@@ -309,71 +339,114 @@ fn an_mix_state(rho: f32, y: f32) -> AnMix {
   let wood = phi0 / (exp(lnr.x) * f0.s.w) + phi1 / (exp(lnr.y) * f1.s.w);
   let e = (1.0 - g_an_w) * f0.s.y + g_an_w * f1.s.y;
   let c2 = clamp(1.0 / (rho * wood), AN_C2_MIN, AN_C2_MAX);
-  return AnMix(vec4<f32>(p, e, f0.s.z, c2), lnr);
+  return AnMix(vec4<f32>(p, e, f0.s.z, c2), lnr, y);
 }
-// The mixed cell of density rho (g/cm^3) whose energy per gram (by_e) or pressure is `goal`, each
-// with its levels balanced at that temperature: bisection on the nodes, then false position inside
-// the cell (the Illinois rule), as mixSolve in eos/aneos.ts.
-fn an_mix_gap(rho: f32, y: f32, by_e: bool, goal: f32) -> f32 {
-  let s = an_mix_state(rho, y).s;
-  return select(s.x, s.y, by_e) - goal;
-}
-fn an_mix_solve(rho: f32, by_e: bool, goal: f32) -> AnMix {
+
+// The state of a cell of density rho (g/cm^3): of energy per gram `goal` (mode 0), of pressure
+// `goal` (mode 1), or at temperature place y0 (mode 2).
+//
+// Every way into the module comes through here, and the table's state is read at one place in it
+// (an_full, in an_mix_state's loop), as are its columns in the search along y (an_solve): the
+// compiler inlines every call, and a shader calls the equation of state from many places. Written
+// out at each, the four reads of the levels in the balance, the five mixed states of the solve and
+// the separate path of a cell of one level made shaders that took 30 to 70 s to compile each (a
+// planet with stored primitives off: 300 s to load), for the same arithmetic as now.
+//
+// A cell of one level: y from the table's columns (an_solve), then its state there. A mixed cell
+// (eos/aneos.ts mixSolve): its levels balanced at each temperature tried, bisection on the nodes,
+// then false position inside the cell (the Illinois rule). One loop through the phases: the two
+// ends of the table, up to 8 steps of bisection, AN_MIX_Y of false position, the answer.
+fn an_eval(rho: f32, mode: i32, goal: f32, y0: f32) -> AnMix {
+  let mixed = an_view();
+  var y = y0;
+  if (!mixed && mode != 2) {
+    let a = an_x(rho);
+    var off = 0;
+    var want = asinh(goal / (AN_PS * a.thin));
+    var known = true;
+    if (mode == 0) {
+      off = AN_NT;
+      let eth = goal - an_cold(a).x;
+      want = log(eth);
+      known = eth > 0.0;
+    }
+    y = 0.0;
+    if (known) { y = an_solve(off, a, want); }
+  }
   var lo = 0;
   var hi = AN_NT - 1;
-  var glo = an_mix_gap(rho, 0.0, by_e, goal);
-  if (!(glo < 0.0)) { return an_mix_state(rho, 0.0); }
-  var ghi = an_mix_gap(rho, f32(hi), by_e, goal);
-  if (!(ghi > 0.0)) { return an_mix_state(rho, f32(hi)); }
-  for (var k = 0; k < 8; k++) {
-    if (hi - lo <= 1) { break; }
-    let mid = (lo + hi) / 2;
-    let g = an_mix_gap(rho, f32(mid), by_e, goal);
-    if (g <= 0.0) { lo = mid; glo = g; } else { hi = mid; ghi = g; }
-  }
-  var a0 = f32(lo);
-  var a1 = f32(hi);
+  var mid = 0;
+  var glo = 0.0;
+  var ghi = 0.0;
+  var a0 = 0.0;
+  var a1 = 0.0;
   var side = 0;
-  var y = 0.5 * (a0 + a1);
-  if (ghi > glo) { y = a0 - glo / (ghi - glo); }
-  for (var k = 0; k < AN_MIX_Y; k++) {
-    let f = an_mix_gap(rho, y, by_e, goal);
-    if (f > 0.0) {
-      a1 = y;
-      ghi = f;
-      if (side == 1) { glo *= 0.5; }
-      side = 1;
-    } else {
-      a0 = y;
-      glo = f;
-      if (side == -1) { ghi *= 0.5; }
-      side = -1;
+  // 0: the low end, 1: the high end, 2: bisection, 3: false position, 4: the answer.
+  var phase = 0;
+  if (!mixed || mode == 2) { phase = 4; }
+  var k = 0;
+  var m: AnMix;
+  for (var it = 0; it < 2 + 8 + AN_MIX_Y + 1; it++) {
+    m = an_mix_state(rho, y, !mixed);
+    if (phase == 4) { break; }
+    let g = select(m.s.x, m.s.y, mode == 0) - goal;
+    if (phase == 0) {
+      if (!(g < 0.0)) { break; }
+      glo = g;
+      phase = 1;
+      y = f32(hi);
+      continue;
     }
+    if (phase == 3) {
+      if (g > 0.0) {
+        a1 = y;
+        ghi = g;
+        if (side == 1) { glo *= 0.5; }
+        side = 1;
+      } else {
+        a0 = y;
+        glo = g;
+        if (side == -1) { ghi *= 0.5; }
+        side = -1;
+      }
+      y = 0.5 * (a0 + a1);
+      if (ghi > glo) { y = a0 - glo * (a1 - a0) / (ghi - glo); }
+      k++;
+      if (k >= AN_MIX_Y) {
+        phase = 4;
+        y = clamp(y, 0.0, f32(AN_NT - 1));
+      }
+      continue;
+    }
+    if (phase == 1) {
+      if (!(g > 0.0)) { break; }
+      ghi = g;
+      phase = 2;
+    } else {
+      if (g <= 0.0) { lo = mid; glo = g; } else { hi = mid; ghi = g; }
+      k++;
+    }
+    // The next step of bisection, or false position once the bracket is one cell.
+    if (k < 8 && hi - lo > 1) {
+      mid = (lo + hi) / 2;
+      y = f32(mid);
+      continue;
+    }
+    phase = 3;
+    k = 0;
+    a0 = f32(lo);
+    a1 = f32(hi);
+    side = 0;
     y = 0.5 * (a0 + a1);
-    if (ghi > glo) { y = a0 - glo * (a1 - a0) / (ghi - glo); }
+    if (ghi > glo) { y = a0 - glo / (ghi - glo); }
   }
-  return an_mix_state(rho, clamp(y, 0.0, f32(AN_NT - 1)));
+  return m;
 }
 
 // By the energy: rho and eint in code units.
-fn an_from_e(rho: f32, eint: f32) -> vec4<f32> {
-  let rc = rho * P.eos.x;
-  if (an_view()) { return an_mix_solve(rc, true, eint / rho * P.eos.y).s; }
-  let a = an_x(rc);
-  let eth = eint / rho * P.eos.y - an_cold(a).x;
-  var y = 0.0;
-  if (eth > 0.0) { y = an_solve(AN_NT, a, log(eth)); }
-  return an_state(a, y, rc);
-}
+fn an_from_e(rho: f32, eint: f32) -> vec4<f32> { return an_eval(rho * P.eos.x, 0, eint / rho * P.eos.y, 0.0).s; }
 // By the pressure.
-fn an_from_p(rho: f32, p: f32) -> vec4<f32> {
-  let rc = rho * P.eos.x;
-  let pc = p * P.eos.x * P.eos.y;
-  if (an_view()) { return an_mix_solve(rc, false, pc).s; }
-  let a = an_x(rc);
-  let y = an_solve(0, a, asinh(pc / (AN_PS * a.thin)));
-  return an_state(a, y, rc);
-}
+fn an_from_p(rho: f32, p: f32) -> vec4<f32> { return an_eval(rho * P.eos.x, 1, p * P.eos.x * P.eos.y, 0.0).s; }
 fn an_p(s: vec4<f32>) -> f32 { return s.x / (P.eos.x * P.eos.y); }
 fn an_eint(s: vec4<f32>, rho: f32) -> f32 { return rho * s.y / P.eos.y; }
 fn an_cs(s: vec4<f32>) -> f32 { return sqrt(s.w / P.eos.y); }
@@ -393,10 +466,8 @@ fn eos_prim(rho: f32, eint: f32) -> vec2<f32> {
   return vec2<f32>(an_p(s), an_cs(s));
 }
 fn eos_eint_from_T(rho: f32, T: f32) -> f32 {
-  let rc = rho * P.eos.x;
   let y = clamp((log(max(T * P.eos.z, 1e-30)) / AN_LN10 - AN_Y0) / AN_D, 0.0, f32(AN_NT - 1));
-  if (an_view()) { return an_eint(an_mix_state(rc, y).s, rho); }
-  return an_eint(an_state(an_x(rc), y, rc), rho);
+  return an_eint(an_eval(rho * P.eos.x, 2, 0.0, y).s, rho);
 }
 // What the view shows besides the state (eos/aneos_diag.ts): at a place of the table, the
 // specific entropy (erg/g/K) and the vapor fraction, read between the four nodes about it.
@@ -410,10 +481,9 @@ fn an_diag(a: AnX, y: f32) -> vec2<f32> {
 }
 fn an_diag_e(rho: f32, eint: f32) -> vec2<f32> {
   let rc = rho * P.eos.x;
-  let e = eint / rho * P.eos.y;
-  if (an_view()) {
+  let q = an_eval(rc, 0, eint / rho * P.eos.y, 0.0);
+  if (g_an_w > 1e-6 && g_an_w < 1.0 - 1e-6) {
     // A mixed cell: its two levels at the densities its balance gives them, by mass.
-    let q = an_mix_solve(rc, true, e);
     let y = clamp((log(q.s.z) / AN_LN10 - AN_Y0) / AN_D, 0.0, f32(AN_NT - 1));
     g_an_row = g_an_lo;
     let d0 = an_diag(an_x(exp(q.lnr.x)), y);
@@ -421,11 +491,7 @@ fn an_diag_e(rho: f32, eint: f32) -> vec2<f32> {
     let d1 = an_diag(an_x(exp(q.lnr.y)), y);
     return (1.0 - g_an_w) * d0 + g_an_w * d1;
   }
-  let a = an_x(rc);
-  let eth = e - an_cold(a).x;
-  var y = 0.0;
-  if (eth > 0.0) { y = an_solve(AN_NT, a, log(eth)); }
-  return an_diag(a, y);
+  return an_diag(an_x(rc), q.y);
 }
 // Specific entropy in J/(kg K), and the mass fraction in vapor (view field values).
 fn eos_entropy_si(rho: f32, eint: f32) -> f32 { return an_diag_e(rho, eint).x * 1.0e-4; }
@@ -436,7 +502,7 @@ fn eos_vapor_fraction(rho: f32, eint: f32) -> f32 { return an_diag_e(rho, eint).
 // expanding into near-vacuum lands on the isotherm, lost all it had in half a dynamical time).
 fn eos_eint_floor(rho: f32) -> f32 {
   let rc = rho * P.eos.x;
-  if (an_view()) { return rho * an_mix_state(rc, 0.0).s.y / P.eos.y; }
+  if (an_view()) { return rho * an_eval(rc, 2, 0.0, 0.0).s.y / P.eos.y; }
   let a = an_x(rc);
   return rho * (an_cold(a).x + exp(an_column(AN_NT, a).x)) / P.eos.y;
 }
