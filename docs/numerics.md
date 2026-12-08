@@ -3743,10 +3743,41 @@ $`t = 40`$ to 80 (instantaneously within 3%: the flow inside the reservoir still
 the outer face merely open, the infall from the uniform start drew gas in through it without
 bound, and the rate grew with it.
 
+**Reconstruction: the Cartesian slope weights.** The limited increments take each neighbor's
+difference as on a uniform Cartesian grid, in index space, and carry the cell's value from its
+middle to its faces. A cell's average is really its value at its centroid
+($`\int r^3dr/\int r^2dr`$ along $`r`$, $`\int\theta\sin\theta\,d\theta/\int\sin\theta\,d\theta`$
+along $`\theta`$), and [Mignone (2014)][Mignone2014]'s weights reconstruct about the centroids,
+each difference over the distance between them. They were built (2026-12, issue #8) and measured,
+and are not used: the scheme is second order without them, and they made its errors no smaller.
+Away from the poles a centroid lies $`O(h^2/r)`$ from the middle (on a logarithmic grid
+$`\Delta/6`$ of the cell, $`\Delta`$ the step in $`\ln r`$), an error of the same order as the
+scheme's own; at a pole it is $`\tfrac16`$ of the cell, but in cells of $`O(h^2)`$ of the
+volume. Measured on logarithmic grids, without the weights and with them (orders between
+successive doublings):
+
+| Case | Without | With |
+|---|---|---|
+| `sph-polytrope`'s star from its analytic state, shells inside $`r = 0.5`$ at $`t = 1`$, L1 at 32², 64², 128² | 0.0084, 0.0022, 0.00055 (order 1.95, 1.97) | 0.0097, 0.0023, 0.00058 (2.08, 1.98) |
+| A 5% sound pulse through the pole ($`r`$ from 0.1 to 1), against the next finer run, 32² to 256², Koren | order 2.51, 2.19 | 2.33, 2.15, errors 10–25% larger |
+| The same, MC limiter | order 1.54, 2.28 | 1.56, 2.24, errors 4–7% larger |
+| Stretched: the pulse at $`r_\text{max}/r_\text{min} = 1000`$ (cells 24% longer than the last at 32²), Koren, L1 at 32², 64² | $`6.8\times10^{-6}`$, $`3.5\times10^{-6}`$ | $`8.1\times10^{-6}`$, $`4.0\times10^{-6}`$ |
+| Stretched: the star with $`r_\text{min} = 10^{-3}`$, inside $`r = 0.5`$, 32², 64² | 0.0027, 0.0054 | 0.0102, 0.0054 |
+| `sph-sedov`'s blast on a logarithmic grid, shock radius against the similarity solution, 64², 128², 256² | 5.8%, 3.4%, 1.8% | 5.8%, 3.4%, 1.8% |
+
+(With the third-order limiter, weighing the differences alone also loses the parabola's own
+accuracy, which Mignone's parabolic weights would keep; with MC that does not arise, and the
+weights still did not help.) A blast cannot show second order in any measure of its shock: its
+radius converges at first order (0.78, 0.95) with or without them, as a shock-capturing scheme's
+shock does. The weights' implementation (the update's and predictor's increments, the blocks'
+ghosts and prolongation, each child at its own centroid) bit for bit left every other run
+unchanged, and is kept with the issue. `sph-order` holds the star and the pulse at order 1.8 or
+more.
+
 
 ## 23. Validation
 
-The validation suite (`src/validation/tests.ts`) has 294 tests. It runs on your own GPU at
+The validation suite (`src/validation/tests.ts`) has 295 tests. It runs on your own GPU at
 [validate.html](https://guillochon.github.io/shaderous/validate.html) or with
 `npm run test:gpu`. Reference solutions come from a float64 CPU implementation of the same
 scheme (`src/reference/hydro.ts`) and an exact Riemann solver ([Toro 2009][Toro2009],
@@ -5214,6 +5245,7 @@ bit, where it kept them to about $`10^{-5}`$. The magnetic field's sums are not 
 [MPB2005]: https://doi.org/10.1086/430905
 [ZM2006]: https://doi.org/10.1086/500792
 [MB2005]: https://doi.org/10.1111/j.1365-2966.2005.09546.x
+[Mignone2014]: https://doi.org/10.1016/j.jcp.2014.04.001
 [Schneider1993]: https://doi.org/10.1006/jcph.1993.1056
 [MM1994]: https://doi.org/10.1017/S0022112094003344
 [Pons2000]: https://doi.org/10.1017/S0022112000001439

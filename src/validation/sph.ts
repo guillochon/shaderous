@@ -205,6 +205,45 @@ async function polytropeOnBlocks(gpu: Gpu, n: number, over: Partial<SimConfig>) 
   });
 }
 
+/** The order of convergence between errors e1 and e2, the second on a grid twice as fine. */
+const order = (e1: number, e2: number) => Math.log2(e1 / e2);
+
+/** The volume-weighted L1 norm of the difference of two shell profiles on grid g, over the shells inside rOut. */
+function shellL1(g: ReturnType<typeof sphGrid>, a: number[], b: number[], rOut: number): number {
+  let s = 0;
+  let v = 0;
+  for (let i = 0; i < g.n && g.rFace(i + 1) <= rOut; i++) {
+    s += Math.abs(a[i] - b[i]) * g.shell(i);
+    v += g.shell(i);
+  }
+  return s / v;
+}
+
+/**
+ * The volume-weighted L1 norm of the difference between a run's density (grid g, field u) and a
+ * run's at twice the resolution (gf, uf), each cell against the volume-weighted mean of its four
+ * children.
+ */
+function selfL1(g: ReturnType<typeof sphGrid>, u: Float32Array, gf: ReturnType<typeof sphGrid>, uf: Float32Array): number {
+  let s = 0;
+  let v = 0;
+  for (let j = 0; j < g.n; j++)
+    for (let i = 0; i < g.n; i++) {
+      let fm = 0;
+      let fv = 0;
+      for (let b = 0; b < 2; b++)
+        for (let a = 0; a < 2; a++) {
+          const dv = gf.volume(2 * i + a, 2 * j + b);
+          fm += uf[4 * ((2 * j + b) * gf.n + 2 * i + a)] * dv;
+          fv += dv;
+        }
+      const dv = g.volume(i, j);
+      s += Math.abs(u[4 * (j * g.n + i)] - fm / fv) * dv;
+      v += dv;
+    }
+  return s / v;
+}
+
 export const SPH_TESTS: TestDef[] = [
   {
     id: 'sph-rest',
@@ -348,6 +387,46 @@ export const SPH_TESTS: TestDef[] = [
         const m = { central_density_analytic: LANE(sphGrid(sim.cfg).r(0)), central_density_settled: a[0], worst_change: worst, at_time: tWorst, mass: d.mass, mass_expected: polyMass(1) - polyMass(0.05), steps: d.steps };
         return { pass: m.worst_change < 0.01, metrics: m };
       });
+    },
+  },
+  {
+    id: 'sph-order',
+    name: 'Spherical: second order on the logarithmic grid',
+    criterion:
+      'Logarithmic grids in r, with the Cartesian slope weights (docs/numerics.md section 22 has why not Mignone’s): sph-polytrope’s star from its analytic state at 32^2, 64^2 and 128^2, how far the density of its shells inside r = 0.5 has moved by t = 1 (L1), falls at order 1.8 or more between each pair; and a smooth sound pulse (5% in density, width 0.1) crossing the pole at r = 0.45 between spheres at r = 0.1 and 1, at 32^2 to 256^2, its density at t = 0.25 against the next finer run’s cell by cell (L1), the same',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const poly: number[] = [];
+      for (const n of [32, 64, 128]) {
+        await withSim(gpu, polytrope(), n, { ndim: 2 }, async (sim) => {
+          const a = profile(sim, (await sim.readState()).u1);
+          sim.cfg.tEnd = 1;
+          sim.writeParams();
+          await sim.runToEnd();
+          poly.push(shellL1(sphGrid(sim.cfg), a, profile(sim, (await sim.readState()).u1), 0.5));
+          m[`polytrope_${n}_l1`] = poly[poly.length - 1];
+        });
+      }
+      const pulse = shell(0.1, 1, true, (r, th) => {
+        const d2 = (r * Math.sin(th)) ** 2 + (r * Math.cos(th) - 0.45) ** 2;
+        const q = 1 + 0.05 * Math.exp(-d2 / 0.01);
+        return { rho: q, vx: 0, vy: 0, vz: 0, p: q ** 1.4 / 1.4, s: 0 };
+      }, { tEnd: 0.25 });
+      const runs: { g: ReturnType<typeof sphGrid>; u: Float32Array }[] = [];
+      for (const n of [32, 64, 128, 256]) {
+        await withSim(gpu, pulse, n, { ndim: 2 }, async (sim) => {
+          await sim.runToEnd();
+          runs.push({ g: sphGrid(sim.cfg), u: (await sim.readState()).u1 });
+        });
+      }
+      const wave: number[] = [];
+      for (let k = 0; k + 1 < runs.length; k++) {
+        wave.push(selfL1(runs[k].g, runs[k].u, runs[k + 1].g, runs[k + 1].u));
+        m[`pulse_${runs[k].g.n}_l1`] = wave[k];
+      }
+      const orders = [order(poly[0], poly[1]), order(poly[1], poly[2]), order(wave[0], wave[1]), order(wave[1], wave[2])];
+      [m.polytrope_order_32_64, m.polytrope_order_64_128, m.pulse_order_32_64, m.pulse_order_64_128] = orders;
+      return { pass: orders.every((o) => o >= 1.8), metrics: m };
     },
   },
   {
