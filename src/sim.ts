@@ -4116,7 +4116,8 @@ export class Sim implements Simulation {
 
   /**
    * Flux determinism check: evaluates one step's face mass fluxes and counts the
-   * faces where the two cells sharing the face disagree in any bit. The state is not advanced.
+   * faces where the two cells sharing the face disagree in any bit (a shearing box's x faces,
+   * averaged across the boundary, left out). The state is not advanced.
    */
   async fluxMismatch(): Promise<{ faces: number; mismatched: number; maxDiff: number; mirror: number }> {
     const d = this.device;
@@ -4170,6 +4171,9 @@ export class Sim implements Simulation {
             q[a]++;
             if (q[a] >= dims[a]) {
               if (c.bcLo[a] !== 0) continue; // only periodic faces have a partner cell
+              // A shearing box's x faces: each side takes the mean of its own flux and the other
+              // side's remapped one (hydro/update.wgsl shear_face), which agree in total, not face by face.
+              if (a === 0 && c.problem.shear) continue;
               q[a] = 0;
             }
             const mine = flux(i, j, k, 2 * a + 1); // my upper face

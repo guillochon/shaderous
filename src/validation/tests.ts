@@ -1033,13 +1033,14 @@ export const TESTS: TestDef[] = [
   {
     id: 'flux-determinism',
     name: 'Flux determinism',
-    criterion: 'Both cells sharing a face compute bit-identical mass fluxes, on every face, for three flows',
+    criterion: 'Both cells sharing a face compute bit-identical mass fluxes, on every face, for four flows: advection, a Sedov blast, Kelvin-Helmholtz, and a Keplerian shearing sheet of density and pressure 1.4 (2D) after 200 steps, once the rounding of its background flow has stirred it (its faces across the shearing boundary, averaged by design, left out). In the sheet a face carries rho v_y of order 1 every step, the same in a steady state, so a disagreement of one float32 spacing between the two cells would add up as a steady change of mass (shear-steady)',
     async run(gpu) {
       const metrics: Record<string, number> = {};
       let bad = 0;
-      for (const prob of [advection, sedov, kelvinHelmholtz]) {
-        await withSim(gpu, prob, 32, { tEnd: Infinity }, async (sim) => {
-          sim.step(30);
+      const shear = shearingSheet(Infinity, () => ({ rho: 1.4, p: 1.4 }));
+      for (const [prob, steps, over] of [[advection, 30, {}], [sedov, 30, {}], [kelvinHelmholtz, 30, {}], [shear, 200, { ndim: 2 }]] as const) {
+        await withSim(gpu, prob, 32, { tEnd: Infinity, ...over }, async (sim) => {
+          sim.step(steps);
           const r = await sim.fluxMismatch();
           metrics[`${prob.id}_faces`] = r.faces;
           metrics[`${prob.id}_mismatched`] = r.mismatched;

@@ -3261,7 +3261,8 @@ blocks (whose neighbors across the boundary change with time), self-gravity and 
 refused. The `shearing-wave` preset swings a leading density wave round to trailing; `mri-box`
 grows the magnetorotational instability from noise in a vertical field. Tests: the background
 over ten orbits at density 1.4 (`shear-steady`: velocity within $`8.8\times10^{-4}`$ of the
-shear speed, density within $`2.4\times10^{-4}`$, mass kept to $`8.5\times10^{-8}`$; the test
+shear speed, density within $`2.4\times10^{-4}`$, mass kept to $`3.3\times10^{-7}`$, summed in
+float64 on Direct3D, all of it gained in the first 200 steps; the test
 asks for $`2\times10^{-3}`$, $`10^{-3}`$ and $`10^{-6}`$), the blob, epicycles at
 $`\kappa = \sqrt{2(2 - q)}\,\Omega`$ (back to $`5\times10^{-5}`$ after one, epicyclic energy to
 $`5\times10^{-5}`$); the compressive shearing wave of
