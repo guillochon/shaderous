@@ -806,6 +806,7 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('gravEnergyFlux', ph.gravEnergyFlux);
   over('refineHi', mesh.refineHi);
   over('refineLo', mesh.refineLo);
+  over('refineRad', mesh.refineRad);
   over('timeBins', mesh.timeBins);
   over('jeansRefine', mesh.jeansRefine);
   over('radLocalC', ph.radLocalC);

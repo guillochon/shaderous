@@ -361,6 +361,11 @@
    "about": "Refine above density"
   },
   {
+   "key": "refrad",
+   "group": "settings",
+   "about": "Refine on the radiation above"
+  },
+  {
    "key": "tbins",
    "group": "settings",
    "about": "Local timesteps: -1, 0, 1, 2, 3, 4, 5"

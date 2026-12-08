@@ -114,7 +114,7 @@ cell setting the mix; a planet with a core makes them so.
 
 ### `mesh`, `run`, `view`
 
-`mesh`: `refineHi`, `refineLo`, `refineRho`, `refineDense`, `refineMasses`, `timeBins`,
+`mesh`: `refineHi`, `refineLo`, `refineRho`, `refineRad`, `refineDense`, `refineMasses`, `timeBins`,
 `jeansRefine`, `zones` (below). `run`: `tEnd` (`null` runs forever), `checkpointDt`, `tDyn`, `startPaused`.
 `view`: the view the setup opens with (`field`, `log`, `mode`, `axis`, `pitch`).
 
@@ -627,6 +627,7 @@ default, and what it does. A number out of its range is held to it when the file
 | `mesh.refineHi` | Refine above | a number, 0.05 to 1. Default `0.8` | Adaptive mesh: a block is split where the normalized second derivative of density or pressure exceeds this anywhere in it. The indicator is near 1 at a shock or contact and small where the gas varies smoothly. Lower refines more |
 | `mesh.refineLo` | Merge below | a number, 0 to 1. Default `0.2` | Adaptive mesh: four sibling blocks are merged where the indicator is below this in all of them. Kept below the refinement threshold |
 | `mesh.refineRho` | Refine above density | a number, at least 0 | Adaptive mesh: gas thinner than this does not ask for refinement, so ripples in the ambient gas far from a star leave its blocks coarse. 0 is off |
+| `mesh.refineRad` | Refine on the radiation above | a number, at least 0. Default `0` | Adaptive mesh with radiation transport: a block is also split where the normalized second derivative of the radiation energy exceeds the refinement threshold, in cells whose radiation energy density is above this, so a radiation front is followed through transparent gas that asks for nothing itself. Smooth or uniform radiation does not ask for it. 0 is off |
 | `mesh.refineDense` | Always refine above density | a number, at least 0. Default `0` | Adaptive mesh: gas denser than this is always at the finest level, as the smooth interior of a star must be. 0 is off |
 | `mesh.refineMasses` | Refine around point masses | `true` or `false`. Default `false` | Adaptive mesh: keep the gas around every point mass at the finest level, so that softening and sinks can be as small as the finest cells allow |
 | `mesh.timeBins` | Local timesteps | `-1`, `0`, `1`, `2`, `3`, `4`, `5`. Default `-1` | Adaptive mesh: blocks of slow gas take longer steps than the fastest block, where that saves work. Automatic: up to 16× longer wherever the run can take them, except with self-gravity or obstacles (choose a limit there), and one timestep for all while they save too little |

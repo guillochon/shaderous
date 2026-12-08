@@ -16,6 +16,7 @@ import { packSpecies, SPECIES_JUMP_SCALE } from '../species/species';
 import { hydrogenParticles, mixMoments, type Moments } from '../species/mixture';
 import { blockFaces } from '../mhd/amr_mhd';
 import { diffusionFlux, splitPressure } from '../radiation/init';
+import { radiationOn } from '../radiation/radiation';
 
 /** Samples of the setup the indicator may take per pass over all leaves, in 2D and 3D. */
 export const INDICATOR_SAMPLES_2D = 1 << 25;
@@ -28,7 +29,7 @@ export interface BlockAt {
 }
 
 /** One sample of the setup, as the indicator reads it. */
-export type Sample = { rho: number; p: number; vx: number; vy: number; vz: number; X?: readonly number[] };
+export type Sample = { rho: number; p: number; vx: number; vy: number; vz: number; X?: readonly number[]; erad?: number };
 export type Setup = (x: number, y: number, z: number) => Prim;
 
 /**
@@ -43,7 +44,7 @@ export const pressureOf = (eos: Eos, w: { rho: number; p: number }): number => (
  * for them all: the mesh takes tens of millions of samples for a large 3D start.
  */
 export function surfaceOf(fn: Setup, eos: Eos): (x: number, y: number, z: number) => Sample {
-  const sample = { rho: 0, p: 0, vx: 0, vy: 0, vz: 0, X: undefined as readonly number[] | undefined };
+  const sample = { rho: 0, p: 0, vx: 0, vy: 0, vz: 0, X: undefined as readonly number[] | undefined, erad: undefined as number | undefined };
   return (x, y, z) => {
     const w = fn(x, y, z);
     sample.rho = w.solid ? 4 * w.rho : w.rho;
@@ -52,6 +53,7 @@ export function surfaceOf(fn: Setup, eos: Eos): (x: number, y: number, z: number
     sample.vy = w.solid ? 0 : w.vy;
     sample.vz = w.solid ? 0 : w.vz;
     sample.X = w.solid ? undefined : w.X;
+    sample.erad = w.erad;
     return sample;
   };
 }
@@ -118,6 +120,10 @@ export function indicator(cfg: SimConfig, dx0: number, b: BlockAt, fn: (x: numbe
   // The species' mass fractions, normalized as packSpecies stores them.
   const ns = cfg.problem.species?.length ?? 0;
   const xs = Array.from({ length: ns }, () => new Float64Array(m * m * mz));
+  // With refinement on the radiation, the radiation energy a setup gives (amr/rad_flag.wgsl).
+  // (Where it gives none, the radiation starts in equilibrium with the gas, and its jumps are the gas's.)
+  const radFloor = radiationOn(cfg) && cfg.refineRad > 0 ? cfg.refineRad : 0;
+  const erad = radFloor > 0 ? new Float64Array(m * m * mz) : null;
   for (let k = 0; k < mz; k++)
     for (let j = 0; j < m; j++)
       for (let i = 0; i < m; i++) {
@@ -131,6 +137,7 @@ export function indicator(cfg: SimConfig, dx0: number, b: BlockAt, fn: (x: numbe
           vel[2][(k * m + j) * m + i] = w.vz;
           vmax = Math.max(vmax, Math.hypot(w.vx, w.vy, w.vz));
         }
+        if (erad) erad[(k * m + j) * m + i] = w.erad ?? 0;
         if (ns) {
           let sum = 0;
           for (let s = 0; s < ns; s++) sum += Math.max(w.X?.[s] ?? 0, 0);
@@ -188,6 +195,8 @@ export function indicator(cfg: SimConfig, dx0: number, b: BlockAt, fn: (x: numbe
         ind = Math.max(ind, lohner(rho, a), lohner(pr, a, pScale * rho[a]));
         if (vel && vmax > 0) ind = Math.max(ind, shear(a));
         for (const x of xs) ind = Math.max(ind, jump(x, a));
+        // (Twice Lohner's, at most 1, as the GPU pass: there across two cells, here across one of the finer samples.)
+        if (erad && erad[a] > radFloor) ind = Math.max(ind, Math.min(2 * lohner(erad, a), 1));
         if (fuel) ind = Math.max(ind, burnIndicator(burn!, eos!, rho[a], pr[a], fuel[a], dx));
       }
   return ind;

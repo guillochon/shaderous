@@ -3912,6 +3912,19 @@ $`\Delta x`$; the limit is folded into each cell's rate, so the finest leaves se
 mean of its children, and a new child its parent's cell with minmod slopes from the parent's
 neighbors (assembled on the old mesh just before). $`E`$ and $`\mathbf F`$ are conserved.
 
+**Refinement on the radiation** (`mesh.refineRad`, `amr/rad_flag.wgsl`; off by default). A front
+in transparent gas leaves the gas smooth, so the gas's indicator (§17) never follows it. With the
+option on, each re-mesh check also measures Löhner's indicator on $`E`$ in cells whose $`E`$
+is above the option's value (below it, as in thin gas, the relative ripples of empty space ask
+for nothing), and a leaf takes the larger of the two. The sweeps spread a streaming front over
+several cells (a standard deviation of some four coarse cells after crossing a quarter of a
+128-cell box), which a one-cell stencil reads as resolved: 0.45 to 0.53, under the 0.8 that
+splits a block. So $`E`$'s indicator is twice Löhner's taken across two cells (the assembly's
+two layers of ghosts), at most 1. An error-function front reads above 0.8 up to a standard
+deviation of about 10 cells and a Gaussian pulse up to a width of about 12; radiation smooth
+over 30 cells or more reads under the 0.2 that merges, as does the uniform beam behind a front.
+The starting mesh takes the same from a setup's radiation energy, on its finer sampling.
+
 **Initial states and settling.** Each block's $`\mathbf F`$ is the diffusion flux from
 differences within the block (one-sided at its faces). A star is settled on the CPU with
 radiation on, its pressure split between gas and radiation as on the uniform grid.
@@ -3943,6 +3956,8 @@ fluxes where no species already record them.
 | `rad-blocks-cooling-sphere` | Only the blocks holding the shell refined: the luminosity through the box faces, on coarse blocks, is the fine uniform grid's to $`10^{-5}`$, and as steady |
 | `rad-blocks-star` | The star of `rad-star` on three levels (128 cells across at the finest), settled on the mesh: over a dynamical time its central density rises 2% (the baseline's 1%), the rms speed inside is 1.1% of the central sound speed and the largest 2.9%, energy kept to 0.6%. Crossing the box at Mach 10 through four re-meshes: central density within 0.1% of the baseline's, the same rms speed about its motion, energy to 0.1% |
 | `rad-blocks-restart` | From a snapshot: the same mesh and the same radiation in every cell, bit for bit |
+| `rad-flux-match` | A plane pulse with $`F = cE`$ in transparent gas streams from coarse blocks into fine ones and out again, along $`+x`$ and $`-x`$: its energy is kept to $`1.6\times10^{-7}`$ at every stage (the uniform fine grid's $`1.0\times10^{-7}`$, rounding), and it moves at $`\hat c`$ to $`6\times10^{-4}`$ |
+| `rad-blocks-refine` | A beam streams into uniform, transparent gas: with `refineRad` the front is in fine blocks from the start and at every time looked at (five re-meshes as it crosses 0.4 of the box), the uniform beam behind it and the empty gas ahead coarse, a quarter of the box fine; without it nothing refines |
 | `rad-linear-wave` | A sound wave in gas whose radiation holds a fifth of its energy ($`a = 0.3`$, $`c = 30`$ at $`r = 1`$, $`\kappa_P = 10`$, $`\kappa_R = 30`$), against the matrix exponential of the linearized M1 equations in the diffusion limit (`src/reference/linear.ts`): by $`t = 1/c_s`$ exchange and diffusion have damped it to 0.57 and turned its phase by 0.44. At 128 cells, in 1D and along the diagonal in 2D, the errors of $`\rho`$, $`u`$, $`T`$, $`E`$ and $`F/c`$ are at most $`5.5\times10^{-4}`$ of the amplitude. Orders fitted over 32 to 128: 2.0 to 2.6 for $`\rho`$ and $`u`$, 1.5 to 1.9 for $`T`$, $`E`$ and $`F`$, the sweep being first order in time. (At 256 the 1D density reaches float32's rounding.) |
 | `rad-shock-profile` | A Mach 3 shock into a wall ($`a = 0.01`$, $`c = 300`$ at $`r = 1`$, $`\kappa_P = 0.3`$, $`\kappa_R = 400`$): precursor, embedded shock and a 9% Zel'dovich spike, against the steady non-equilibrium diffusion solution integrated in float64 as [Lowrie & Edwards (2008)][LE08] do (below). From 0.25 ahead of the shock to 0.1 behind it, the mean errors of the gas and radiation temperatures are 0.35% and 0.44% at 512 cells and 0.16% and 0.07% at 2048. The spike's peak is 0.987 of the solution's at 512 and 1.001 at 2048, and the shock is at 0.997 of where its speed puts it |
 
@@ -3959,10 +3974,9 @@ On an RTX 3080 a sweep costs about a quarter of a hydro step (3D $`128^3`$: 2.1 
 without radiation, 6.6 ms with 8 sweeps); at $`\hat c`$ about 15 times the gas's signal speed a
 unit of simulated time costs 4.2 times what the gas alone does.
 
-**Not yet.** Per-block timesteps with radiation (switched off); refinement on the radiation
-energy itself; settling a star with radiation on the GPU; curvilinear coordinates, comoving
-coordinates and the shearing box; magnetic fields; implicit pressure; more than one frequency
-group; sources that shine. A run that asks for one of the coordinates, the field or implicit
+**Not yet.** Per-block timesteps with radiation (switched off); settling a star with radiation
+on the GPU; curvilinear coordinates, comoving coordinates and the shearing box; magnetic fields;
+implicit pressure; more than one frequency group; sources that shine. A run that asks for one of the coordinates, the field or implicit
 pressure is refused with the reason (`radiationUnsupported`, `src/radiation/radiation.ts`).
 The equation of state must have an energy and no radiation table
 of its own: the ideal gas, gas and radiation, degenerate electrons or ionizing hydrogen, not white

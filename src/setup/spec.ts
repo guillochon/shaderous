@@ -258,6 +258,7 @@ export interface MeshSpec {
   refineMasses?: boolean;
   refineDense?: number;
   refineRho?: number;
+  refineRad?: number;
   timeBins?: number;
   jeansRefine?: number;
 }

@@ -192,6 +192,11 @@ export interface SimConfig {
   /** adaptive mesh: density above which gas is always refined to the finest level (0: none) */
   refineDense: number;
   /**
+   * adaptive mesh, with radiation: refine on the radiation energy too, where it is above this
+   * (amr/rad_flag.wgsl), so a front refines in gas that asks for nothing; 0 is off
+   */
+  refineRad: number;
+  /**
    * Limits on tenuous gas (hydro/fluff.wgsl): below density `rho`, the specific internal
    * energy is capped at `u` and the speed at `v`. A zero density switches them off. With a
    * magnetic field, `va` caps the Alfven speed everywhere by adding mass (0 or absent: none).
@@ -751,6 +756,7 @@ export function configFor(problem: Problem, n: number, over: Partial<SimConfig> 
     refineLo: 0.2,
     refineRho: problem.refineRho ?? problem.fluff?.rho ?? (problem.star ? 10 * problem.star.rhoAmb : 0),
     refineDense: problem.refineDense ?? 0,
+    refineRad: 0,
     fluff: { ...(problem.fluff ?? { rho: 0, u: 0, v: 0 }) },
     startDamping: { ...(problem.startDamping ?? { rate: 0, time: 0 }) },
     jeansRefine: 16,

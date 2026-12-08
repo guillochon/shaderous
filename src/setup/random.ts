@@ -591,6 +591,7 @@ const HINTS: Record<string, (g: Rng, doc: SetupSpec, part?: Part) => unknown> = 
   'physics.cosmology.boxMpc': (g) => g.pick([10, 50, 100]),
   'mesh.refineRho': (g) => r3(g.L(1e-3, 0.1)),
   'mesh.refineDense': (g) => r3(g.L(1, 10)),
+  'mesh.refineRad': (g) => r3(g.L(1e-4, 0.1)),
   'background.rho': (g) => r3(g.L(0.1, 10)),
   'background.p': (g) => r3(g.L(1e-3, 1)),
   'background.v': (g, d) => vec(g, 0.3, d),

@@ -1259,7 +1259,7 @@ export class AmrSim implements Simulation {
             massFlux: this.massFluxWindows!,
             flat: (pass, count, reach) => this.flat(pass, count, reach),
             interior: (pass, count) => this.interior(pass, count),
-            ra: this.radRA, faces: this.mhd?.faces,
+            ra: this.radRA, faces: this.mhd?.faces, flags: this.flags,
           },
           slots, this.compIn,
         );
@@ -3466,6 +3466,8 @@ export class AmrSim implements Simulation {
     fp.setPipeline(this.pFlag);
     fp.setBindGroup(0, this.gFlag);
     this.interior(fp, this.nLeaf);
+    // (And, where a setup asks for it, the radiation's: amr/rad_flag.wgsl.)
+    if (this.rad && this.cfg.refineRad > 0) this.rad.encodeFlags(fp, this.cur, this.nLeaf, this.cfg.refineRad);
     // (Sinks keep their neighborhood at the finest level.)
     this.particles?.encodeSinkFlags(fp, this.flags);
     fp.end();
@@ -3765,6 +3767,7 @@ export class AmrSim implements Simulation {
     pass.setPipeline(this.pFlag);
     pass.setBindGroup(0, this.gFlag);
     this.interior(pass, this.nLeaf);
+    if (this.rad && this.cfg.refineRad > 0) this.rad.encodeFlags(pass, this.cur, this.nLeaf, this.cfg.refineRad);
     this.particles?.encodeSinkFlags(pass, this.flags);
     pass.end();
     enc.copyBufferToBuffer(this.flags, 0, this.flagStaging, 0, this.cap * 4);

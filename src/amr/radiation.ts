@@ -40,6 +40,8 @@ export interface AmrRadInit {
   ra?: GPUTexture;
   /** with a field: its faces [parity], whose energy the commit takes off (mhd/amr_rad_field_on.wgsl) */
   faces?: GPUTexture[];
+  /** the refinement indicator of each slot, which refinement on the radiation adds to (amr/rad_flag.wgsl) */
+  flags: GPUBuffer;
 }
 
 export class AmrRad {
@@ -58,6 +60,10 @@ export class AmrRad {
   private pCommit!: GPUComputePipeline;
   private pRegrid!: GPUComputePipeline;
   private pEscape!: GPUComputePipeline;
+  private pFlag!: GPUComputePipeline;
+  private gFlag!: GPUBindGroup;
+  /** the floor of refinement on the radiation (amr/rad_flag.wgsl) */
+  private flagInfo: GPUBuffer;
   /** gEscape[state parity][R parity] */
   private gEscape: GPUBindGroup[][] = [];
   /** the energy that has left the box (amr/rad_escape.wgsl) */
@@ -88,6 +94,7 @@ export class AmrRad {
       return b;
     });
     this.staging = d.createBuffer({ size: (RAD_DIAG_OPS.length + ESCAPE_FLOATS) * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.flagInfo = d.createBuffer({ label: 'radiation refinement', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.escaped = d.createBuffer({ label: 'radiation escaped', size: ESCAPE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
   }
 
@@ -108,13 +115,14 @@ export class AmrRad {
     );
     red.catch(() => {});
     const pipe = (file: string, label: string) => computePipeline(d, assemble(file, slots), label);
-    [this.pAssemble, this.pAdvect, this.pSweep, this.pCommit, this.pRegrid, this.pEscape] = await Promise.all([
+    [this.pAssemble, this.pAdvect, this.pSweep, this.pCommit, this.pRegrid, this.pEscape, this.pFlag] = await Promise.all([
       pipe('amr/rad_assemble.wgsl', 'amr radiation assembly'),
       pipe('amr/rad_advect.wgsl', 'amr radiation advection'),
       pipe('amr/rad_sweep.wgsl', 'amr radiation sweep'),
       pipe('amr/rad_commit.wgsl', 'amr radiation commit'),
       pipe('amr/rad_regrid.wgsl', 'amr radiation regrid'),
       pipe('amr/rad_escape.wgsl', 'amr radiation escaped'),
+      computePipeline(d, assemble('amr/rad_flag.wgsl'), 'amr radiation refinement'),
     ]);
     this.red = await red;
     const tree = { 30: bt, 31: listLeaf };
@@ -144,6 +152,7 @@ export class AmrRad {
       }),
     );
     this.gEscape = both((p, q) => bindGroupUsed(d, this.pEscape, { 0: params, 1: clock, 2: v(state[p][1]), 3: v(this.R[q]), 4: this.escaped, ...tree }));
+    this.gFlag = bindGroupUsed(d, this.pFlag, { 0: params, 1: ra, 2: this.flagInfo, 3: this.o.flags, ...tree });
     this.gRegrid = [0, 1].map((q) => bindGroupUsed(d, this.pRegrid, { 0: params, 2: v(this.R[q]), 3: ra, 6: v(this.R[1 - q]), 7: this.o.rg, ...tree }));
   }
 
@@ -203,6 +212,19 @@ export class AmrRad {
     this.cur = 1 - this.cur;
   }
 
+  /**
+   * Refinement on the radiation energy, for a check of the state at parity p: its indicator,
+   * where E is above `floor`, joins what the gas's pass (amr/flag.wgsl) left in the flags.
+   * Assembles RA afresh first; the next step assembles it again as it starts.
+   */
+  encodeFlags(pass: GPUComputePassEncoder, p: number, leaves: number, floor: number) {
+    this.o.device.queue.writeBuffer(this.flagInfo, 0, new Float32Array([floor, 0, 0, 0]));
+    this.encodeAssemble(pass, p, leaves);
+    pass.setPipeline(this.pFlag);
+    pass.setBindGroup(0, this.gFlag);
+    this.o.interior(pass, leaves);
+  }
+
   /** The texture holding the current radiation of the leaves' cells. */
   get current(): GPUTexture {
     return this.R[this.cur];
@@ -246,6 +268,7 @@ export class AmrRad {
     this.destroyed = true;
     for (const t of [...this.R, ...this.G, this.RA, this.RK]) t.destroy();
     for (const b of this.info) b.destroy();
+    this.flagInfo.destroy();
     this.staging.destroy();
     this.escaped.destroy();
   }

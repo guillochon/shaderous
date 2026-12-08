@@ -1411,6 +1411,12 @@
      "description": "Adaptive mesh: gas thinner than this does not ask for refinement, so ripples in the ambient gas far from a star leave its blocks coarse. 0 is off",
      "minimum": 0
     },
+    "refineRad": {
+     "type": "number",
+     "title": "Refine on the radiation above",
+     "description": "Adaptive mesh with radiation transport: a block is also split where the normalized second derivative of the radiation energy exceeds the refinement threshold, in cells whose radiation energy density is above this, so a radiation front is followed through transparent gas that asks for nothing itself. Smooth or uniform radiation does not ask for it. 0 is off",
+     "minimum": 0
+    },
     "timeBins": {
      "enum": [
       -1,

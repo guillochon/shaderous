@@ -5,6 +5,7 @@ import { all, OUTFLOW, PERIODIC, REFLECT, type Prim, type Problem } from '../pro
 import type { Sim, SimConfig } from '../sim';
 import { runTo, withAmr, withSim, type TestDef } from './tests';
 import { AmrSim } from '../amr/amr_sim';
+import { BS } from '../amr/tree';
 import { capture, restartFrom } from '../io/capture';
 import { configFor, Sim as SimClass } from '../sim';
 import { marshakDiffusion, RefRad1D } from '../reference/radiation';
@@ -367,6 +368,120 @@ const RAD_BLOCK_TESTS: TestDef[] = [
         Math.abs(m.transport_rhoc_t1 - 1) < 0.05 && m.transport_vrms < 0.03 * cs && m.transport_vmax < 0.1 * cs && Math.abs(m.transport_drift_t1) < 0.02 &&
         Math.abs(m['moving_transport_rhoc_t0.05'] - m['moving_eos_rhoc_t0.05']) < 0.02 && m.moving_transport_vrms < 1.5 * m.moving_eos_vrms &&
         Math.abs(m['moving_transport_drift_t0.05']) < 0.01 && m.moving_transport_regrids >= 2;
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'rad-flux-match',
+    name: 'Radiation on blocks: a pulse streams from coarse blocks into fine ones and out again, and its energy is kept (2D, 128 cells, one level)',
+    criterion: 'A plane pulse with F = c E in transparent gas streams at chat = c / 10 from coarse blocks into the refined middle of the box and out again, once along +x and once along -x, on a mesh that does not change: at every time it is measured (going in, inside, coming out, out) its energy is that of the start to 1e-6 (measured: 1.6e-7 at worst, where the uniform fine grid keeps it to 1.0e-7, the rounding of 50 steps of sweeps in 32-bit floats), and it travels at chat to 2% (measured: 0.06%), as rad-streaming does on the uniform grid',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const n = 128;
+      const floor = 1e-8;
+      const chat = 10;
+      // A plane pulse with F = c E in transparent gas, moving along +x (or -x) at chat, across
+      // a band of fine blocks |x| < 0.2 (gas twice as dense there, at the same pressure, which
+      // the mesh refines and the radiation does not see).
+      const pulse = (dir: 1 | -1) =>
+        radGas({
+          radChat: chat, opacityParams: { absorption: 0, scattering: 0 }, tEnd: 1,
+          init: () => (x): Prim => {
+            const e = Math.exp(-(((x + 0.35 * dir) / 0.05) ** 2));
+            return { rho: Math.abs(x) < 0.2 ? 2 : 1, vx: 0, vy: 0, vz: 0, p: 1e-4, s: 0, erad: floor + e, frad: [100 * dir * e, 0, 0] };
+          },
+        });
+      // Its energy as it enters (t = 0.015), lies in the fine band, leaves (0.055) and is out.
+      const times = [0.01, 0.015, 0.02, 0.035, 0.05, 0.055, 0.06, 0.07];
+      const run = async (tag: string, sim: Sim | AmrSim, dir: 1 | -1) => {
+        const r0 = await radMoments(sim, floor);
+        let worst = 0;
+        for (const t of times) {
+          await runTo(sim, t);
+          const r = await radMoments(sim, floor);
+          worst = Math.max(worst, Math.abs(r.total / r0.total - 1));
+          if (t === 0.035) m[`${tag}_mid_change`] = r.total / r0.total - 1;
+        }
+        const r1 = await radMoments(sim, floor);
+        m[`${tag}_energy_change`] = worst;
+        m[`${tag}_distance`] = (dir * (r1.mean[0] - r0.mean[0])) / (chat * times[times.length - 1]);
+        m[`${tag}_width`] = Math.sqrt(r1.variance[0]);
+        m[`${tag}_steps`] = (await sim.diagnostics()).steps;
+      };
+      await withSim(gpu, pulse(1), n, D2, (sim) => run('uniform', sim, 1));
+      for (const [tag, dir] of [['right', 1], ['left', -1]] as const)
+        await withAmr(gpu, pulse(dir), n, { ...D2, amrLevels: 1, refineHi: 2, refineDense: 1.5 }, async (sim) => {
+          const by = leavesByLevel(sim);
+          m[`${tag}_coarse_leaves`] = by[0];
+          m[`${tag}_fine_leaves`] = by[1];
+          await run(tag, sim, dir);
+          m[`${tag}_regrids`] = sim.regrids;
+        });
+      const pass = (['right', 'left'] as const).every(
+        (t) => m[`${t}_coarse_leaves`] > 0 && m[`${t}_fine_leaves`] > 0 && m[`${t}_regrids`] === 0 && m[`${t}_energy_change`] < 1e-6 && Math.abs(m[`${t}_distance`] - 1) < 0.02,
+      );
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'rad-blocks-refine',
+    name: 'Radiation on blocks: a radiation front in transparent, uniform gas is refined where it is, with refinement on the radiation (2D, 256 cells, one level)',
+    criterion: 'A beam fills the left of a box of uniform, transparent gas and streams into the rest at chat = 2, its front spreading over several cells. With refinement on the radiation (refineRad 1e-3): the block holding the front is fine at the start; at four times as it crosses 0.4 of the box, the front lies inside fine blocks or no further from them than it travels between two checks of the mesh (measured: inside, every time), and a quarter of the box away behind it (uniform beam) or ahead (nothing) the blocks are coarse; at least three re-meshes (measured: 5); under half the box fine at any time (measured: a quarter); the front where chat puts it to 0.02 of the box. Without it the gas asks for nothing and no block is refined',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const n = 256;
+      const chat = 2;
+      // A beam fills x < -0.1 (F = c E; it keeps coming in through the open face at -0.5) and
+      // streams along +x into uniform, transparent gas, which asks for no refinement itself.
+      const p = radGas({
+        bcLo: all(OUTFLOW), bcHi: all(OUTFLOW), radChat: chat, opacityParams: { absorption: 0, scattering: 0 }, tEnd: 1,
+        init: () => (x): Prim => {
+          const e = 0.5 * (1 - Math.tanh((x + 0.1) / 0.01));
+          return { rho: 1, vx: 0, vy: 0, vz: 0, p: 1, s: 0, erad: 1e-6 + e, frad: [100 * e, 0, 0] };
+        },
+      });
+      const times = [0.05, 0.1, 0.15, 0.2];
+      for (const [tag, refineRad] of [['on', 1e-3], ['off', 0]] as const)
+        await withAmr(gpu, p, n, { ...D2, amrLevels: 1, refineRad }, async (sim) => {
+          const n0 = n >> 1;
+          // Each leaf's extent along x, and whether it is fine.
+          const blocks = () =>
+            [...sim.tree.leaves()].map((b) => {
+              const w = BS / n0 / (1 << b.level);
+              return { lo: -0.5 + b.c[0] * w, hi: -0.5 + (b.c[0] + 1) * w, area: w * w, fine: b.level > 0 };
+            });
+          // How far x is from the nearest fine block (0 inside one), and whether x lies in fine blocks only.
+          const gap = (bs: ReturnType<typeof blocks>, x: number) => Math.min(1, ...bs.filter((b) => b.fine).map((b) => Math.max(0, b.lo - x, x - b.hi)));
+          const fineAt = (bs: ReturnType<typeof blocks>, x: number) => (bs.some((b) => b.lo <= x && x < b.hi && !b.fine) ? 0 : 1);
+          m[`${tag}_fine_at_start`] = fineAt(blocks(), -0.1);
+          let worst = 0;
+          let most = 0;
+          for (const t of times) {
+            await runTo(sim, t);
+            // Where the front is: E at half the beam's, along the row y = 0.
+            const c = await sim.readLeaves();
+            const R = await sim.readLeafRadiation();
+            let front = -0.5;
+            for (let q = 0; q < c.count; q++) if (Math.abs(c.y[q]) < c.dx[q] && R[4 * q] > 0.5 && c.x[q] > front) front = c.x[q];
+            const bs = blocks();
+            worst = Math.max(worst, gap(bs, front));
+            most = Math.max(most, bs.reduce((a, b) => a + (b.fine ? b.area : 0), 0));
+            m[`${tag}_front_t${t}`] = front;
+            // Behind the front the beam is uniform and ahead of it there is nothing: neither asks for refinement.
+            m[`${tag}_fine_behind_t${t}`] = fineAt(bs, front - 0.25);
+            m[`${tag}_fine_ahead_t${t}`] = front + 0.25 < 0.5 ? fineAt(bs, front + 0.25) : 0;
+          }
+          const d = await sim.diagnostics();
+          m[`${tag}_front_gap`] = worst;
+          m[`${tag}_fine_share`] = most;
+          m[`${tag}_regrids`] = sim.regrids;
+          m[`${tag}_steps`] = d.steps;
+          // How far the front goes between two checks of the mesh (amr_sim.ts REGRID_EVERY = 8).
+          m[`${tag}_travel_per_check`] = (8 * chat * d.t) / d.steps;
+        });
+      const pass =
+        m.on_fine_at_start === 1 && m.on_front_gap <= m.on_travel_per_check && m.on_regrids >= 3 && m.on_fine_share < 0.5 &&
+        times.every((t) => m[`on_fine_behind_t${t}`] === 0 && m[`on_fine_ahead_t${t}`] === 0) && m.off_fine_share === 0 && Math.abs(m['on_front_t0.2'] - (-0.1 + 0.2 * chat)) < 0.02;
       return { pass, metrics: m };
     },
   },
