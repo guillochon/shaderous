@@ -87,8 +87,7 @@ fn deg_pe(rho: f32) -> vec2<f32> {
 fn eos_pressure(rho: f32, eint: f32) -> f32 {
   let d = deg_pe(rho);
   let T = eos_quartic(P.eos.w, eos_R() * rho / eos_gm1(), max(eint - d.y, 0.0));
-  let T2 = T * T;
-  return d.x + eos_R() * rho * T + P.eos.w * T2 * T2 / 3.0;
+  return d.x + eos_R() * rho * T + eos_rad4(P.eos.w, T) / 3.0;
 }
 fn eos_sound_speed(rho: f32, p: f32) -> f32 {
   let x = deg_x(rho);
@@ -108,15 +107,13 @@ fn eos_sound_speed(rho: f32, p: f32) -> f32 {
 fn eos_eint_from_p(rho: f32, p: f32) -> f32 {
   let d = deg_pe(rho);
   let T = eos_quartic(P.eos.w / 3.0, eos_R() * rho, max(p - d.x, 0.0));
-  let T2 = T * T;
-  return d.y + eos_R() * rho * T / eos_gm1() + P.eos.w * T2 * T2;
+  return d.y + eos_R() * rho * T / eos_gm1() + eos_rad4(P.eos.w, T);
 }
 fn eos_temperature(rho: f32, eint: f32) -> f32 {
   return eos_quartic(P.eos.w, eos_R() * rho / eos_gm1(), max(eint - deg_pe(rho).y, 0.0));
 }
 fn eos_eint_from_T(rho: f32, T: f32) -> f32 {
-  let T2 = T * T;
-  return deg_pe(rho).y + eos_R() * rho * T / eos_gm1() + P.eos.w * T2 * T2;
+  return deg_pe(rho).y + eos_R() * rho * T / eos_gm1() + eos_rad4(P.eos.w, T);
 }
 
 // Least e_int the dual-energy switch accepts (hydro/dual_energy.wgsl). Not the zero-temperature

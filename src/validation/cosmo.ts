@@ -3,7 +3,10 @@
 import { all, PERIODIC, type Problem } from '../problems/types';
 import { cosmoG, edsScaleFactor, hubble, rk4, scaleFactor, timeOf, type Cosmology } from '../cosmo';
 import { coolRate, defaultCoolingParams } from '../cooling/cooling';
-import { defaultEosParams, makeEos } from '../eos/eos';
+import { defaultEosParams, EOS_MODULES, eosConstants1, eosConstants2, makeEos } from '../eos/eos';
+import { bindGroup, computePipeline } from '../gpu/device';
+import { assemble } from '../gpu/shaders';
+import { PARAM_BYTES } from '../sim';
 import type { Sim, SimConfig } from '../sim';
 import { cellField } from '../mhd/mhd';
 import type { AmrSim } from '../amr/amr_sim';
@@ -24,11 +27,11 @@ function universe(k: Cosmology, aEnd: number, init: Problem['init'], over: Parti
 }
 
 /** Steps to the scale factors in `as`, one stop each, calling `at` at each. */
-async function through(sim: Sim | AmrSim, k: Cosmology, as: number[], at: (a: number) => Promise<void>) {
+async function through(sim: Sim | AmrSim, k: Cosmology, as: number[], at: (a: number) => Promise<void>, maxSteps?: number) {
   for (const a of as) {
     sim.cfg.tEnd = timeOf(k, a);
     sim.writeParams();
-    await sim.runToEnd();
+    await sim.runToEnd(16, maxSteps);
     await at(a);
   }
 }
@@ -56,7 +59,63 @@ const pancake = (aCaustic: number) => {
   return { exact };
 };
 
+
+/**
+ * The gas + radiation equation of state as the shaders evaluate it (eos/eos_test.wgsl), at
+ * (rho, p) pairs: for each, [eint, p back, sound speed, temperature].
+ */
+async function gpuGasRad(gpu: Gpu, ep: ReturnType<typeof defaultEosParams>, pairs: [number, number][]): Promise<Float32Array> {
+  const d = gpu.device;
+  const inData = new Float32Array(pairs.length * 4);
+  pairs.forEach(([rho, p], i) => inData.set([rho, p, 0, 0], i * 4));
+  const inBuf = d.createBuffer({ size: inData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const outBuf = d.createBuffer({ size: inData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const readBuf = d.createBuffer({ size: inData.byteLength, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const params = d.createBuffer({ size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  d.queue.writeBuffer(inBuf, 0, inData);
+  const pb = new Float32Array(PARAM_BYTES / 4);
+  pb.set(eosConstants1('gas_radiation', ep), 8);
+  pb.set(eosConstants2('gas_radiation', ep), 64);
+  d.queue.writeBuffer(params, 0, pb);
+  const pipe = await computePipeline(d, assemble('eos/eos_test.wgsl', { eos: EOS_MODULES.gas_radiation }), 'eos test gas_radiation range');
+  const enc = d.createCommandEncoder();
+  const pass = enc.beginComputePass();
+  pass.setPipeline(pipe);
+  pass.setBindGroup(0, bindGroup(d, pipe, { 0: params, 1: inBuf, 2: outBuf }));
+  pass.dispatchWorkgroups(Math.ceil(pairs.length / 64));
+  pass.end();
+  enc.copyBufferToBuffer(outBuf, 0, readBuf, 0, inData.byteLength);
+  d.queue.submit([enc.finish()]);
+  await readBuf.mapAsync(GPUMapMode.READ);
+  const out = new Float32Array(readBuf.getMappedRange().slice(0));
+  readBuf.unmap();
+  for (const b of [inBuf, outBuf, readBuf, params]) b.destroy();
+  return out;
+}
+
 export const COSMO_TESTS: TestDef[] = [
+  {
+    id: 'cosmo-gasrad-range',
+    name: 'Gas + radiation in a cosmological box’s code units: the equation of state where a T^4 is far from 1 in each factor',
+    criterion:
+      'In the Zel’dovich pancake preset’s units (box 64 Mpc/h) the radiation constant is 1.5e35 and the gas is at code temperatures around 1e-10, where radiation already holds most of the energy (equal to the gas at about 2e-11). At proper density 300 and temperatures from 1e-14 to 1e-7 (29 values), the shaders’ internal energy, pressure (back from it) and temperature are within 1e-5 of float64. (They were up to 2000 times off in temperature and 1e13 in pressure between 3e-11 and 4e-10, where T^4 and C / a fall below float32’s normal range, until the quartic was solved for a^(1/4) T: #24)',
+    async run(gpu) {
+      const ep = { ...defaultEosParams(), gamma: 5 / 3, R: 1, arad: 1.5e35 };
+      const eos = makeEos('gas_radiation', ep);
+      const rho = 300;
+      const Ts = Array.from({ length: 29 }, (_, k) => 10 ** (-14 + k * 0.25));
+      const pairs = Ts.map((T): [number, number] => [rho, rho * T + (ep.arad * T ** 4) / 3]);
+      const out = await gpuGasRad(gpu, ep, pairs);
+      let worst = 0;
+      let at = 0;
+      pairs.forEach(([r, p], i) => {
+        const [eint, pBack, , Tg] = out.subarray(i * 4, i * 4 + 4);
+        const err = Math.max(Math.abs(eint / eos.eintFromP(r, p) - 1), Math.abs(pBack / p - 1), Math.abs(Tg / Ts[i] - 1));
+        if (!(err <= worst)) [worst, at] = [err, Ts[i]];
+      });
+      return { pass: worst < 1e-5, metrics: { worst_relative: worst, at_temperature: at } };
+    },
+  },
   {
     id: 'cosmo-a',
     name: 'Comoving coordinates: the scale factor on the GPU',
@@ -393,6 +452,61 @@ export const COSMO_TESTS: TestDef[] = [
       // (Measured: 0.25% on the grid, 0.32% on blocks, 1.1% at 32^3 and 0.077% at 128^3.)
       m.coarse_over_uniform = m.coarse_worst / m.uniform_worst;
       const pass = m.uniform_worst < 0.005 && m.blocks_worst < 0.005 && m.coarse_over_uniform > 3;
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'cosmo-pancake-radiation',
+    name: 'Comoving coordinates: the Zel’dovich pancake of gas and radiation, through its caustic',
+    criterion:
+      'The pancake preset’s case with gas plus radiation in its units (box 64 Mpc/h: radiation constant 1.5e35, cold gas at a code temperature of 1e-10, where radiation already holds most of the energy), 1D, 2048 cells, Einstein-de Sitter from a = 0.01 to the caustic at a = 0.5: the Layzer-Irvine residual stays within 1e-3 of K + U + |W| at each of 7 stops, the run takes no more than 5% more steps than the same pancake of ideal gas, the hottest cell stays below a code temperature of 1e-9 until a = 0.45, and at a = 0.25 the density is within 1% of the exact solution. (Measured: residual 3.8e-5 at most, the same 564 steps as the ideal gas, hottest 2.0e-10 (the center’s wall heating: 1.6e-6 in the ideal gas, which radiation holds down), density 0.21% off. Before the quartic was solved for a^(1/4) T the step collapsed at a = 0.1 here and the run stopped at the step cap, three times the ideal gas’s steps; at 4096 cells one center cell of 8e-11 jumped to 2.9e-9 at a = 0.171, its pressure 1.7e6-fold, the residual to 8.5e-4 and then 1, and the step to 1e-16: #24)',
+    async run(gpu) {
+      const aC = 0.5;
+      const pc = pancake(aC);
+      const arad = 1.5e35;
+      const T0 = 1e-10;
+      const a0 = EDS.aStart;
+      const wrap = (x: number) => ((((x + 0.5) % 1) + 1) % 1) - 0.5;
+      const setup = (radiation: boolean) =>
+        universe(EDS, aC, () => (x) => {
+          const e = pc.exact(wrap(x), a0);
+          // Comoving pressure: a^3 times the proper one, at proper density rho / a^3.
+          return { rho: e.rho, vx: e.v, vy: 0, vz: 0, p: e.rho * T0 + (radiation ? (a0 ** 3 * arad * T0 ** 4) / 3 : 0), s: 0 };
+        }, { gravity: 'periodic', supports1d: true, ...(radiation ? { eos: 'gas_radiation', eosParams: { gamma: 5 / 3, R: 1, arad } } : {}) });
+      const stops = [0.05, 0.1, 0.171, 0.25, 0.35, 0.45, 0.5];
+      const m: Record<string, number> = {};
+      const n = 2048;
+      const follow = (radiation: boolean, maxSteps?: number) =>
+        withSim(gpu, setup(radiation), n, { ndim: 1 } as Partial<SimConfig>, async (sim) => {
+          const tag = radiation ? 'rad' : 'ideal';
+          let worst = 0;
+          let hottest = 0;
+          await through(sim, EDS, stops, async (a) => {
+            const d = await sim.diagnostics();
+            worst = Math.max(worst, Math.abs(d.layzerIrvine?.relative ?? Infinity));
+            if (a <= 0.45) hottest = Math.max(hottest, d.ranges[1][1]);
+            m[`${tag}_steps`] = d.steps;
+            if (a === 0.25) {
+              const { u1 } = await sim.readState();
+              let er = 0;
+              for (let i = 0; i < n; i++) er = Math.max(er, Math.abs(u1[4 * i] / pc.exact((i + 0.5) / n - 0.5, d.scale!).rho - 1));
+              m[`${tag}_density_error_a025`] = er;
+            }
+            if (a === aC) m[`${tag}_temperature_max_caustic`] = d.ranges[1][1];
+          }, maxSteps);
+          m[`${tag}_residual_worst`] = worst;
+          m[`${tag}_temperature_max_before`] = hottest;
+        });
+      // The ideal gas first: its steps cap the run with radiation at three times as many, so that
+      // a run whose step collapses (as #24's did, to 1e-16) fails at once rather than at the
+      // suite's timeout.
+      await follow(false);
+      try {
+        await follow(true, 3 * m.ideal_steps);
+      } catch (e) {
+        return { pass: false, metrics: { ...m, error: String(e) } };
+      }
+      const pass = m.rad_residual_worst < 1e-3 && m.rad_steps <= 1.05 * m.ideal_steps && m.rad_temperature_max_before < 1e-9 && m.rad_density_error_a025 < 0.01;
       return { pass, metrics: m };
     },
   },

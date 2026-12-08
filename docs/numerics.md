@@ -584,7 +584,7 @@ float64 TypeScript mirror for testing (`tests/unit/eos*.test.ts`).
 | **Ideal gas** (`ideal.wgsl`) | $`p = (\gamma - 1)\rho e`$ | $`c_s^2 = \gamma p/\rho`$ |
 | **Barotropic** (`barotropic.wgsl`) | $`p = K\rho^{\Gamma}`$ (isothermal for $`\Gamma = 1`$) | The energy equation is not used; $`\rho e`$ follows the density; HLL fluxes |
 | **Liquid** (`liquid.wgsl`) | $`p = c_0^2(\rho - \rho_0)`$ | Weakly compressible: a constant, chosen sound speed; the pressure takes both signs; no energy equation; HLLC fluxes (below) |
-| **Gas + radiation** (`gas_radiation.wgsl`) | $`p = \dfrac{\rho k T}{\mu m_u} + \tfrac13 a T^4`$ | $`T`$ is the root of $`\rho e = \dfrac{\rho kT}{(\gamma - 1)\mu m_u} + aT^4`$, from 8 Newton steps started above the root (`quartic.wgsl`) |
+| **Gas + radiation** (`gas_radiation.wgsl`) | $`p = \dfrac{\rho k T}{\mu m_u} + \tfrac13 a T^4`$ | $`T`$ is the root of $`\rho e = \dfrac{\rho kT}{(\gamma - 1)\mu m_u} + aT^4`$, from 8 Newton steps started above the root (`quartic.wgsl`), taken for $`a^{1/4}T`$ so that no term leaves float32's range ([§22](#comoving-coordinates)) |
 | **Degenerate** (`degenerate.wgsl`) | $`p = p_\text{deg}(\rho) + p_\text{ion} + p_\text{rad}`$ | Zero-temperature electrons at any degree of relativity ([Chandrasekhar 1935][Chandrasekhar1935]), plus ideal ions and radiation |
 | **White dwarf matter** (`helmholtz.wgsl`) | $`p = p_\text{deg}(\rho) + p_{e,\text{th}} + p_\text{ion} + p_\text{rad} + p_\text{C}`$ | The electron-positron gas at any degeneracy and temperature from a table of its free energy, in the manner of Helmholtz ([Timmes & Swesty 2000][TimmesSwesty2000]); ideal ions, radiation, and the ions' Coulomb energy |
 | **Ionizing hydrogen** (`ionizing.wgsl`) | $`p = \dfrac{\rho k T}{m_u}\left[h(1 + x) + o\right]`$ | Ionized fraction $`x`$ of the hydrogen from Saha equilibrium ([Saha 1920][Saha1920]); $`h`$ and $`o`$ are the particles per $`m_u`$ from hydrogen nuclei and from the other species |
@@ -3055,6 +3055,32 @@ $`2\times10^{-7}`$ in temperature of a float64 integration of $`de = -p\,d(1/\rh
 ideal gas would be off by a factor 2.6. The tabulated equations of state (white dwarf matter,
 hydrogen and helium, ANEOS) are refused.
 
+**Gas and radiation in a cosmological box's units.** With `boxMpc` units the radiation constant
+is enormous and the gas's temperatures tiny: in the pancake preset's 64 Mpc/h box a code
+temperature of 1 is $`3\times10^9`$ K and $`a = 1.5\times10^{35}`$, so cold gas at a code
+temperature of $`10^{-10}`$ (0.3 K) already holds most of its energy in radiation (the two are
+equal at about $`2\times10^{-11}`$, at the densities of the pancake at $`a \approx 0.1`$). There
+$`T^4`$ and $`C/a`$ in the quartic, $`aT^4 + BT = C`$, are around $`10^{-41}`$, below float32's
+normal range ($`1.2\times10^{-38}`$), and the GPU lost them to subnormals: between code
+temperatures of $`3\times10^{-11}`$ and $`4\times10^{-10}`$ the temperature came back up to 2000
+times too high and the pressure up to $`10^{13}`$ times (at proper density 300). The quartic is
+therefore solved for $`u = a^{1/4}T`$, the root of $`u^4 + (B/a^{1/4})\,u = C`$: the same Newton
+steps in exact arithmetic, with every term in range, and $`aT^4`$ is formed as $`(a^{1/4}T)^4`$
+(`eos/quartic.wgsl`; the degenerate gas's radiation shares it). The shaders now agree with
+float64 to $`1.1\times10^{-6}`$ from $`10^{-14}`$ to $`10^{-7}`$ (`cosmo-gasrad-range`).
+
+The pancake of gas and radiation showed it ([#24](https://github.com/guillochon/shaderous/issues/24)).
+Its center, where the cold flow converges, heats by the scheme's wall heating, with both
+equations of state and without breaking the Layzer-Irvine check (below): to $`10^{-6}`$ in code
+temperature by $`a = 0.45`$ with an ideal gas, and in the window above with radiation. There, at
+$`a = 0.171`$ on 4096 cells, one center cell went in one step from $`8\times10^{-11}`$ to
+$`2.9\times10^{-9}`$ with its pressure 1.7 million times higher, the Layzer-Irvine residual
+jumped from $`10^{-5}`$ to $`8.5\times10^{-4}`$ and then to 1, and the step fell to $`10^{-16}`$.
+Now the run reaches the caustic in the ideal gas's steps, the residual within $`4\times10^{-5}`$
+and the center at $`2\times10^{-10}`$, the radiation holding down the heating the ideal gas
+takes to $`10^{-6}`$ (`cosmo-pancake-radiation`, 2048 cells, whose step collapsed at $`a = 0.1`$
+before).
+
 **Cooling** works on proper quantities: the state's densities are comoving, so the cooling
 function is called at the proper density $`\rho/a^3`$ (at the middle of the step) and its rate,
 per unit proper volume, multiplied by $`a^3`$; the temperature comes through the wrappers. Uniform
@@ -3122,7 +3148,8 @@ $`\Lambda`$CDM, $`3\times10^{-7}`$); uniform gas whose velocity falls as $`1/a`$
 pressure as $`a^{3 - 3\gamma}`$ ($`5\times10^{-7}`$, uniform grid and blocks); a 0.2% wave that
 grows as $`a`$ (0.8%); a traveling sound wave whose phase, over 25 radians from $`a = 0.1`$ to
 0.3, follows $`\int k c_s/a\,dt`$ with the proper sound speed falling as $`1/a`$ (0.07%, its
-comoving wavelength fixed); gas and radiation expanding (above); and the pancake against its
+comoving wavelength fixed); gas and radiation expanding (above), and their equation of state in a
+cosmological box's units and their pancake through its caustic (above); and the pancake against its
 exact solution at half its caustic time (density 0.6%, velocity 0.25%; on blocks 0.7% and 0.2%
 on a mesh refined as it runs, and 0.7% and 0.3% on one fixed with the caustic in its fine half). The Layzer-Irvine residual through the pancake to its caustic stays within 0.5% of
 $`K + U + |W|`$ on the grid and on blocks (above).
