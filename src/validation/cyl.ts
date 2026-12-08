@@ -892,6 +892,60 @@ export const CYL_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'cyl-resistive',
+    name: 'Axisymmetric: resistivity in (R, z)',
+    criterion: 'Two exact solutions of the resistive induction equation at once, in weak fields (beta about 1e6), 128^2, eta = 2e-3, s from 0.02 to 0.04 (s = s0 + 4 eta t): an axial field B_z = B0 (s0 / s) exp(-R^2 / s), which diffuses as heat does in the plane, and an azimuthal one B_phi = A R / s^2 exp(-R^2 / s), whose current J_z = (1/R) d(R B_phi) / dR takes the radius. Each within 2% (L1, R < 0.5) of the solution, the axial flux kept to 1e-5, the divergence at round-off (below 1e-5) and the total energy to 1e-6',
+    async run(gpu) {
+      const n = 128;
+      const eta = 2e-3;
+      const s0 = 0.02;
+      const t1 = s0 / (4 * eta);
+      const B0 = 1e-3;
+      const A = 1e-5;
+      const bz = (R: number, s: number) => B0 * (s0 / s) * Math.exp(-R * R / s);
+      const bphi = (R: number, s: number) => (A * R / (s * s)) * Math.exp(-R * R / s);
+      const p = ring(() => ({ rho: 1, vx: 0, vy: 0, vz: 0, p: 1, s: 0 }), {
+        eosParams: { gamma: 5 / 3 }, bcHi: [REFLECT, PERIODIC, PERIODIC], tEnd: t1, resistivity: eta,
+        mhd: { face: () => (axis: number, x: number) => (axis === 1 ? bz(x, s0) : axis === 2 ? bphi(x, s0) : 0) },
+      });
+      const m: Record<string, number> = {};
+      await withSim(gpu, p, n, { ndim: 2 }, async (sim) => {
+        const fx = n + 1;
+        const flux = (f: Float32Array) => {
+          let t = 0;
+          for (let i = 0; i < n; i++) t += f[4 * ((n / 2) * fx + i) + 1] * 2 * Math.PI * (i + 0.5) / (n * n);
+          return t;
+        };
+        const d0 = await sim.diagnostics();
+        const f0 = flux(await sim.mhd!.readFaces(sim.cur));
+        await sim.runToEnd();
+        const d1 = await sim.diagnostics();
+        const f = await sim.mhd!.readFaces(sim.cur);
+        let ez = 0;
+        let nz = 0;
+        let ep = 0;
+        let np = 0;
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n / 2; i++) {
+            const R = (i + 0.5) / n;
+            const o = 4 * (j * fx + i);
+            ez += Math.abs(f[o + 1] - bz(R, 2 * s0)) * R;
+            nz += bz(R, 2 * s0) * R;
+            ep += Math.abs(f[o + 2] - bphi(R, 2 * s0)) * R;
+            np += bphi(R, 2 * s0) * R;
+          }
+        m.axial_error = ez / nz;
+        m.azimuthal_error = ep / np;
+        m.axial_flux_change = Math.abs(flux(f) / f0 - 1);
+        m.div_b = Math.max(d0.magnetic!.divB, d1.magnetic!.divB);
+        m.energy_change = Math.abs(d1.eTot / d0.eTot - 1);
+        m.magnetic_energy_kept = d1.magnetic!.eMag / d0.magnetic!.eMag;
+      });
+      const pass = m.axial_error < 0.02 && m.azimuthal_error < 0.02 && m.axial_flux_change < 1e-5 && m.div_b < 1e-5 && m.energy_change < 1e-6;
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'cyl-column',
     name: 'Axisymmetric: a stratified column at rest under gravity along the axis',
     criterion: 'An isothermal column in discrete balance under a uniform field along z (32^2 in (R, z), 4 cells per scale height, walls all round): after a sound crossing the largest Mach number stays below 1e-4, as the Cartesian column does',

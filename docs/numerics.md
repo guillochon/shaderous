@@ -3462,8 +3462,26 @@ $`(p + B^2/2 + \rho v_\phi^2 - B_\phi^2)/R`$, its total pressure the mean of the
 faces' (the flux pass leaves each face's $`B_R`$ beside its flux for this), so that a uniform
 field along the axis is in balance to rounding. On the axis $`E_\phi`$ and the flux of
 $`B_\phi`$ vanish, and beyond it $`B_\phi`$ changes sign, as $`v_\phi`$ does. A vector
-potential's $`b_z`$ is formed with the same radial weights. Resistivity and blocks are refused
-with a field.
+potential's $`b_z`$ is formed with the same radial weights. Blocks are refused with a field.
+
+**Resistivity.** In the code's axes $`(R, z, \phi)`$ only one component of the current takes the
+radius: $`J_z = (1/R)\,\partial_R(R B_\phi)`$, on the radial faces (where $`E_z`$ lives) the
+two cells' $`B_\phi`$ weighed by their radii over the face's; $`J_R = -\partial_z B_\phi`$ and
+$`J_\phi = \partial_z B_R - \partial_R B_z`$ are the Cartesian differences. Constrained transport
+then gives $`\partial_t B_\phi = \eta\,\partial_R[(1/R)\partial_R(RB_\phi)] + \eta\,\partial_z^2B_\phi`$
+and $`\partial_t B_z = \eta\,(1/R)\partial_R(R\,\partial_R B_z)`$ (its edge weights), the
+curvilinear Laplacians. On the axis the current is finite, $`J_z = 2\,\partial_R B_\phi`$, taken
+as $`4B_\phi/\Delta`$ of the first cell (the face formula's value for $`B_\phi \propto R`$): the
+axis edge keeps $`\eta J_z`$ where ideal MHD's $`E_z`$ vanishes. Zero there, $`B_\phi`$ piled up
+beside the axis, twelve times the solution two cells out. The Poynting flux
+$`\eta\,\mathbf{J}\times\mathbf{B}`$ through a radial face takes the same $`J_z`$, so the total
+energy is conserved to rounding, and the Ohmic heat of the advected internal energy the
+cell's $`J_z`$, which gains $`B_\phi/R`$. `cyl-resistive`: at $`128^2`$ with $`\eta = 2\times10^{-3}`$,
+an axial field $`B_z \propto (s_0/s)e^{-R^2/s}`$ and an azimuthal one
+$`B_\phi \propto R\,s^{-2}e^{-R^2/s}`$ ($`s = s_0 + 4\eta t`$, both exact, from $`s_0 = 0.02`$ to
+0.04) end within $`3.1\times10^{-4}`$ and $`5.8\times10^{-4}`$ of the solutions (L1, $`R < 0.5`$;
+the Cartesian $`J_z`$: 41% off), the axial flux kept to $`10^{-7}`$, the divergence at zero and
+the total energy to $`3\times10^{-7}`$.
 
 **Viscosity.** The stress is the curvilinear one, with $`\partial_\phi = 0`$:
 $`\nabla\cdot\mathbf{v} = \partial_R v_R + v_R/R + \partial_z v_z`$ in every normal stress,

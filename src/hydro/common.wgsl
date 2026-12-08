@@ -194,6 +194,20 @@ fn cyl_child_weight(parent_i: i32, child_i: i32) -> f32 {
   if (!cylindrical()) { return 1.0; }
   return (f32(child_i) + 0.5) / (2.0 * f32(parent_i) + 1.0);
 }
+// Resistivity in an axisymmetric run (mhd/ohm.wgsl, mhd/emf.wgsl), the code axes (R, z, phi): of
+// the current only its z component, on the radial faces, takes the radius,
+// J_z = -(1/R) d(R B_phi) / dR, here dx times it at the face of global radial index i (R = i dx)
+// between the cells with B_phi bl (inside) and br (outside). On the axis (i = 0) the axial
+// current is finite, 2 d B_phi / dR: -4 br (br the first cell's B_phi, at R = dx / 2), which is
+// also the formula's value for B_phi linear in R. (Zero there, the axis held no current and B_phi
+// piled up beside it, twelve times the solution two cells out.)
+fn cyl_ohm_jz(i: i32, bl: f32, br: f32) -> f32 {
+  if (i == 0) { return -4.0 * br; }
+  if (i < 0) { return 0.0; }
+  let r = f32(i);
+  return ((r - 0.5) * bl - (r + 0.5) * br) / r;
+}
+
 // The global radial index of atlas texel x = 0, for what reads a cell's radius from its texel
 // (hydro/diffusion_core.wgsl): 0 on the uniform grid, set per block on an adaptive mesh.
 var<private> g_cyl_x0: i32 = 0;

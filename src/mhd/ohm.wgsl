@@ -35,7 +35,10 @@ fn ohm_eflux(a: vec3<i32>, e: vec3<i32>, axis: i32, bl: vec3<f32>, br: vec3<f32>
   var d2 = vec3<f32>(0.0);
   if (!(flat && t1 == 2)) { d1 = ohm_across(a, e, t1); }
   if (!(flat && t2 == 2)) { d2 = ohm_across(a, e, t2); }
-  let jb = bf[t1] * (d1[axis] - dn[t1]) + bf[t2] * (d2[axis] - dn[t2]);
+  var jb = bf[t1] * (d1[axis] - dn[t1]) + bf[t2] * (d2[axis] - dn[t2]);
+  // An axisymmetric run: on a radial face, (J x B)_R = J_z B_phi - J_phi B_z with the radial
+  // J_z (cyl_ohm_jz): B_phi's part is -B_phi (1/R) d(R B_phi) / dR.
+  if (cylindrical() && axis == 0) { jb = bf.y * (d1.x - dn.y) + bf.z * cyl_ohm_jz(a.x + g_cyl_x0 + 1, bl.z, br.z); }
   return P.ohm.x * jb / g_dx;
 }
 
@@ -52,6 +55,8 @@ fn ohm_heat(x: vec3<i32>) -> f32 {
     dZ = 0.5 * (load_b(x + ez) - load_b(x - ez));
   }
   // dx J = (d_y B_z - d_z B_y, d_z B_x - d_x B_z, d_x B_y - d_y B_x), each d times dx.
-  let j = vec3<f32>(dY.z - dZ.y, dZ.x - dX.z, dX.y - dY.x);
+  var j = vec3<f32>(dY.z - dZ.y, dZ.x - dX.z, dX.y - dY.x);
+  // An axisymmetric run: J_z gains -B_phi / R (cyl_ohm_jz).
+  if (cylindrical()) { j.y -= load_b(x).z / (f32(x.x + g_cyl_x0) + 0.5); }
   return P.ohm.x * dot(j, j) / g_dx;
 }

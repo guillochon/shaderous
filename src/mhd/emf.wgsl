@@ -88,7 +88,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (P.dims.z == 1u) {
     // 2D: E_x on the y faces (-F_y(B_z)), E_y on the x faces (F_x(B_z)).
     E = vec3<f32>(-fc(1, t).x, fc(0, t).y, Ez);
-    if (RESISTIVITY) { J = vec3<f32>(r111.b.z - r100.b.z, r010.b.z - r111.b.z, edge_current(2, r000, r100, r010, r111)); }
+    if (RESISTIVITY) {
+      J = vec3<f32>(r111.b.z - r100.b.z, r010.b.z - r111.b.z, edge_current(2, r000, r100, r010, r111));
+      // An axisymmetric run: on a radial face J_z = -(1/R) d(R B_phi) / dR, each cell's B_phi
+      // weighed by its radius over the face's (mhd/ohm.wgsl); none on the axis.
+      if (cylindrical()) { J.y = cyl_ohm_jz(t.x, r010.b.z, r111.b.z); }
+    }
   } else {
     let rz0 = eref(t - ez);
     let ryz = eref(t - ey - ez);
@@ -119,9 +124,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   E = E * bc_tied_keep(on) + moving_wall_e(t, on, kinds, upper);
-  // The axis of an axisymmetric run: E_phi (code z) vanishes on it, and no B_phi crosses it
-  // (2D: E_z, code y, on the x faces is the flux of B_phi through them).
-  if (cylindrical() && t.x == 0) { E = vec3<f32>(E.x, 0.0, 0.0); }
+  // The axis of an axisymmetric run: E_phi (code z) vanishes on it, and no B_phi crosses it in
+  // ideal MHD (2D: E_z, code y, on the x faces is the flux of B_phi through them). Resistivity
+  // keeps its eta J_z there: the axial current (hydro/common.wgsl cyl_ohm_jz).
+  if (cylindrical() && t.x == 0) { E = vec3<f32>(E.x, select(0.0, (P.ohm.x / P.dx) * J.y, RESISTIVITY), 0.0); }
   let dt = select(clock.dt, 0.5 * clock.dt, STAGE == 1u);
   EMF[emf_index(t)] = vec4<f32>((dt / g_dx) * E, 0.0);
 }
