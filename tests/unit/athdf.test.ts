@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import h5wasm from 'h5wasm/node';
-import { readAthdf, writeAthdf, type H5 } from '../../src/io/athdf';
+import { readAthdf, sphericalGrid, writeAthdf, type H5 } from '../../src/io/athdf';
 import { SnapshotSampler, VARIABLES, type Snapshot } from '../../src/io/snapshot';
+import { restartFrom } from '../../src/io/capture';
+import type { Problem } from '../../src/problems';
 
 const h5 = h5wasm as unknown as H5;
 
@@ -114,6 +116,85 @@ describe('Athena++ HDF5 snapshots', () => {
     (await h5.ready).FS.unlink('sph.athdf');
   });
 
+  /** A spherical (r, theta) mesh: four root blocks, the last refined once (2D, 4-cell blocks). */
+  function spherical2d(x1rat: number): Snapshot {
+    const blocks = [
+      [0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0],
+      [1, 2, 2, 0], [1, 3, 2, 0], [1, 2, 3, 0], [1, 3, 3, 0],
+    ];
+    const cells = 16;
+    const data = Object.fromEntries(VARIABLES.map((v, q) => [v, Float32Array.from({ length: blocks.length * cells }, (_, i) => q * 1000 + i + 0.5)]));
+    return {
+      ndim: 2, rootSize: [8, 8, 1], blockSize: [4, 4, 1], lo: [0.1, 0, 0], hi: [x1rat === 1 ? 1.1 : 0.1 * x1rat ** 8, Math.PI, 2 * Math.PI], time: 0.25, steps: 7,
+      levels: Int32Array.from(blocks.map((b) => b[0])), locations: Int32Array.from(blocks.flatMap((b) => b.slice(1))), data, geometry: 'spherical', x1rat,
+    };
+  }
+
+  for (const [name, rat] of [['uniform', 1], ['logarithmic', Math.exp(Math.log(10) / 8)]] as const) {
+    it(`round-trips a spherical run on blocks, r ${name}`, async () => {
+      const s = spherical2d(rat);
+      const back = await readAthdf(await writeAthdf(s, h5), h5);
+      expect(back.geometry).toBe('spherical');
+      expect([back.ndim, back.rootSize, back.blockSize]).toEqual([2, [8, 8, 1], [4, 4, 1]]);
+      expect(back.lo[0]).toBeCloseTo(s.lo[0], 6);
+      expect(back.hi[0]).toBeCloseTo(s.hi[0], 5);
+      expect([back.lo[1], back.lo[2], back.hi[1], back.hi[2]]).toEqual([0, 0, Math.PI, 2 * Math.PI]);
+      expect(back.x1rat).toBeCloseTo(rat, 6);
+      expect(Array.from(back.levels)).toEqual(Array.from(s.levels));
+      expect(Array.from(back.locations)).toEqual(Array.from(s.locations));
+      for (const v of VARIABLES) expect(Array.from(back.data[v]!)).toEqual(Array.from(s.data[v]!));
+    });
+  }
+
+  it('writes a refined block’s radial faces as Athena++ does, on a logarithmic grid', async () => {
+    const rat = Math.exp(Math.log(10) / 8);
+    (await h5.ready).FS.writeFile('sphamr.athdf', await writeAthdf(spherical2d(rat), h5));
+    const f = new h5wasm.File('sphamr.athdf', 'r');
+    const x1f = (f.get('x1f') as { value: Float32Array }).value;
+    // Block 3 is (2, 2) at level 1: its r runs over root cells 4 to 6, each split in two with ratio rat^(1/2).
+    for (let i = 0; i <= 4; i++) expect(x1f[3 * 5 + i]).toBeCloseTo(0.1 * rat ** (4 + i / 2), 6);
+    f.close();
+    (await h5.ready).FS.unlink('sphamr.athdf');
+  });
+
+  it('round-trips a 3D spherical run, its poles cut out, on the uniform grid', async () => {
+    const n = 4;
+    const cut = (10 * Math.PI) / 180;
+    const data = Object.fromEntries(VARIABLES.map((v, q) => [v, Float32Array.from({ length: n ** 3 }, (_, i) => q + i / 7)]));
+    const s: Snapshot = {
+      ndim: 3, rootSize: [n, n, n], blockSize: [n, n, n], lo: [0.2, cut, -Math.PI / 2], hi: [1.2, Math.PI - cut, Math.PI / 2], time: 0, steps: 0,
+      levels: new Int32Array(1), locations: new Int32Array(3), data, geometry: 'spherical', x1rat: 1,
+    };
+    const back = await readAthdf(await writeAthdf(s, h5), h5);
+    expect([back.geometry, back.ndim, back.x1rat]).toEqual(['spherical', 3, 1]);
+    for (let a = 0; a < 3; a++) {
+      expect(back.lo[a]).toBeCloseTo(s.lo[a], 6);
+      expect(back.hi[a]).toBeCloseTo(s.hi[a], 6);
+    }
+    for (const v of VARIABLES) expect(Array.from(back.data[v]!)).toEqual(Array.from(s.data[v]!));
+  });
+
+  it('reads an Athena++ spherical_polar file: phi from 0, single-precision ratio', () => {
+    const rat = Math.fround(Math.exp(Math.log(100) / 64));
+    const g = sphericalGrid([64, 32, 1], [[1, 100, rat], [0, Math.fround(Math.PI), 1], [0, Math.fround(2 * Math.PI), 1]]);
+    expect(g.lo).toEqual([1, 0, 0]);
+    expect(g.hi).toEqual([100, Math.PI, 2 * Math.PI]);
+    expect(g.x1rat).toBeCloseTo(Math.exp(Math.log(100) / 64), 12);
+    // 3D over phi 0 to pi: taken as -pi/2 to pi/2.
+    const g3 = sphericalGrid([16, 16, 16], [[1, 2, 1], [0.2, Math.PI - 0.2, 1], [0, Math.PI, 1]]);
+    expect([g3.lo[1], g3.lo[2], g3.hi[2]]).toEqual([0.2, -Math.PI / 2, Math.PI / 2]);
+  });
+
+  it('refuses spherical grids a run cannot have', () => {
+    const pole = [0, Math.PI, 1];
+    const phi = [0, 2 * Math.PI, 1];
+    expect(() => sphericalGrid([8, 8, 1], [[0, 1, 1], pole, phi])).toThrow(/above zero/);
+    expect(() => sphericalGrid([8, 8, 1], [[1, 10, 1.5], pole, phi])).toThrow(/grow by/);
+    expect(() => sphericalGrid([8, 8, 1], [[1, 2, 1], [0, Math.PI / 2, 1], phi])).toThrow(/pole to pole/);
+    expect(() => sphericalGrid([8, 8, 8], [[1, 2, 1], [0.2, Math.PI - 0.3, 1], [0, Math.PI, 1]])).toThrow(/equal cones/);
+    expect(() => sphericalGrid([8, 8, 8], [[1, 2, 1], [0.2, Math.PI - 0.2, 1], [0, 2 * Math.PI, 1]])).toThrow(/half a turn/);
+  });
+
   it('samples the finest block that covers a point', async () => {
     const s = new SnapshotSampler(sample());
     expect(s.level(0.1, 0.5, 0.5)).toBe(0);
@@ -153,5 +234,46 @@ describe('Athena++ HDF5 snapshots', () => {
 
   it('rejects files that are not snapshots', async () => {
     await expect(readAthdf(new Uint8Array([1, 2, 3, 4]), h5)).rejects.toThrow(/not an HDF5 file/);
+  });
+});
+
+describe('restarting a spherical run from a file', () => {
+  const snap = (): Snapshot => {
+    const n = 8;
+    const rho = Float32Array.from({ length: n * n }, (_, c) => (c % n) + 100 * Math.floor(c / n));
+    const data = Object.fromEntries(VARIABLES.map((v) => [v, v === 'rho' ? rho : new Float32Array(n * n).fill(1)]));
+    return { ndim: 2, rootSize: [n, n, 1], blockSize: [n, n, 1], lo: [0.1, 0, 0], hi: [1.1, Math.PI, 2 * Math.PI], time: 0.5, steps: 3, levels: new Int32Array(1), locations: new Int32Array(3), data, geometry: 'spherical', x1rat: 1 };
+  };
+  const problem = (over: Partial<Problem> = {}) => ({ box: 1, geometry: 'spherical', sphere: { rMin: 0.1 }, init: () => () => ({ rho: 1, p: 1, vx: 0, vy: 0, vz: 0 }), ...over }) as unknown as Problem;
+
+  it('gives each cell the file’s at its (r, theta), and the mesh the file’s levels at code positions', async () => {
+    const s = snap();
+    // Blocks: the upper half in theta refined once (4-cell blocks at level 1).
+    s.blockSize = [4, 4, 1];
+    s.levels = Int32Array.from([0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
+    s.locations = Int32Array.from([0, 0, 0, 1, 0, 0, ...[0, 1, 2, 3].flatMap((i) => [i, 2, 0, i, 3, 0])]);
+    for (const v of VARIABLES) s.data[v] = new Float32Array(10 * 16).fill(1);
+    // Block 0's cell (1, 2) and block 2's (level 1, at (0, 2)) cell (3, 1).
+    s.data.rho![2 * 4 + 1] = 7;
+    s.data.rho![2 * 16 + 1 * 4 + 3] = 9;
+    for (const log of [false, true]) {
+      s.x1rat = log ? Math.exp(Math.log(11) / 8) : 1;
+      const back = await readAthdf(await writeAthdf(s, h5), h5);
+      const r = (f: number) => (log ? 0.1 * 11 ** f : 0.1 + f);
+      const cfg = restartFrom(back, problem({ sphere: { rMin: 0.1, log } } as Partial<Problem>), true, 8);
+      const init = cfg.problem.init(8, {} as never, 2, {} as never);
+      expect(init(r(1.5 / 8), (2.5 / 8) * Math.PI, 0).rho).toBe(7);
+      expect(init(r(3.5 / 16), (9.5 / 16) * Math.PI, 0).rho).toBe(9);
+      // The mesh: code x from r_min over the box, code y from 0 over it.
+      expect(cfg.restart!.levelAt!(0.1 + 0.3, 0.2, 0)).toBe(0);
+      expect(cfg.restart!.levelAt!(0.1 + 0.3, 0.7, 0)).toBe(1);
+    }
+  });
+
+  it('refuses a run whose grid is not the file’s', async () => {
+    const back = await readAthdf(await writeAthdf(snap(), h5), h5);
+    expect(() => restartFrom(back, problem({ sphere: { rMin: 0.2 } } as Partial<Problem>), false, 8)).toThrow(/r runs from/);
+    expect(() => restartFrom(back, problem({ sphere: { rMin: 0.1, log: true } } as Partial<Problem>), false, 8)).toThrow(/uniformly/);
+    expect(() => restartFrom(back, problem({ geometry: undefined }), false, 8)).toThrow(/spherical setup/);
   });
 });

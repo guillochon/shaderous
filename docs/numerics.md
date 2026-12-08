@@ -3501,7 +3501,11 @@ The diagnostics' masses and energies are true ones (each cell's volume in its cl
 their momentum and center of mass are in $`(R, z)`$, along $`z`$ alone. Snapshots are written
 with `Coordinates = spherical_polar`, which is already the grid's order $`(r, \theta, \phi)`$,
 the radial faces from `RootGridX1`'s ratio and the centers volume weighted as Athena++ writes
-them (a unit test checks the layout); such files are not read back. The slice view (and a 2D run's projection, the
+them (a unit test checks the layout; a block at level $`\ell`$ has the ratio's $`2^\ell`$-th root, as
+Athena++'s). Such files are read back, ours and Athena++'s: the ratio is taken from the ends of
+$`r`$, $`\theta`$ must run from pole to pole (in 3D from a cut to its mirror, $`\phi`$ over half a
+turn), and a run starts from one only when its own $`r_\text{min}`$, $`r_\text{max}`$, spacing and
+cut are the file's (the `sph-restart` test). The slice view (and a 2D run's projection, the
 same plane) draws the meridional half-plane, $`(R, z) = (r\sin\theta, r\cos\theta)`$: a
 square of $`R`$ from 0 to $`2r_\text{max}`$ and $`z`$ from $`-r_\text{max}`$ to $`r_\text{max}`$,
 the axis its left edge as in an $`(R, z)`$ run, so the grid's half-disk fills its left half. The

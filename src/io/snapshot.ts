@@ -62,8 +62,8 @@ export interface Snapshot {
   /**
    * A spherical run (geometry 'spherical'): x is r, y is theta, the third velocity v_phi, which
    * is Athena++'s spherical_polar order already. `lo` and `hi` are then (r_min, 0, 0) and
-   * (r_max, pi, 2 pi), and x1rat the ratio of neighboring radial cells (1 for uniform spacing).
-   * Written only: such a file is not read back.
+   * (r_max, pi, 2 pi) (in 3D (r_max, pi - theta_c, pi / 2) from (r_min, theta_c, -pi / 2)), and
+   * x1rat the ratio of neighboring radial cells at the root level (1 for uniform spacing).
    */
   x1rat?: number;
   /**

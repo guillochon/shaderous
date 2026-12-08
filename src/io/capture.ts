@@ -227,16 +227,54 @@ async function headOf(sim: AmrSim | Sim, meta: Omit<SnapshotMeta, 'masses' | 'pe
     data: {},
     meta: meta ? { format: SNAPSHOT_FORMAT, ...meta, masses: restart.masses, ...(restart.frame ? { frame: restart.frame } : {}), ...(restart.orbitOmega !== undefined ? { orbitOmega: restart.orbitOmega } : {}), ...(debris ? { debris } : {}), ...(mhdMeta ? { mhd: mhdMeta } : {}) } : undefined,
     ...(cfg.problem.geometry === 'cylindrical' && cfg.ndim < 3 ? { geometry: 'cylindrical' as const } : {}),
-    ...(spherical(cfg) ? sphericalAxes(cfg) : {}),
+    ...(spherical(cfg) ? sphericalAxes(cfg, rootSize[0]) : {}),
   };
 }
 
-/** A spherical run's axes as the file has them: (r, theta, phi) (Snapshot.x1rat). */
-function sphericalAxes(cfg: SimConfig): Pick<Snapshot, 'geometry' | 'lo' | 'hi' | 'x1rat'> {
+/**
+ * A spherical run's axes as the file has them: (r, theta, phi) (Snapshot.x1rat). x1rat is the
+ * ratio of the `root` cells of the root grid, as Athena++'s: on blocks, not the finest level's.
+ */
+function sphericalAxes(cfg: SimConfig, root: number): Pick<Snapshot, 'geometry' | 'lo' | 'hi' | 'x1rat'> {
   const g = sphGrid(cfg);
+  const x1rat = g.dlog > 0 ? Math.exp((g.dlog * g.n) / root) : 1;
   // (3D, docs/numerics.md: theta from the cut, phi from -pi/2 to pi/2.)
-  if (cfg.ndim === 3) return { geometry: 'spherical', lo: [g.rMin, g.thetaCut, -Math.PI / 2], hi: [g.rMax, Math.PI - g.thetaCut, Math.PI / 2], x1rat: g.dlog > 0 ? Math.exp(g.dlog) : 1 };
-  return { geometry: 'spherical', lo: [g.rMin, 0, 0], hi: [g.rMax, Math.PI, 2 * Math.PI], x1rat: g.dlog > 0 ? Math.exp(g.dlog) : 1 };
+  if (cfg.ndim === 3) return { geometry: 'spherical', lo: [g.rMin, g.thetaCut, -Math.PI / 2], hi: [g.rMax, Math.PI - g.thetaCut, Math.PI / 2], x1rat };
+  return { geometry: 'spherical', lo: [g.rMin, 0, 0], hi: [g.rMax, Math.PI, 2 * Math.PI], x1rat };
+}
+
+/**
+ * A spherical file and run, once the file is found to hold the run's grid (its r from the same
+ * r_min to the same r_max, spaced the same way, and in 3D the same cones about the poles left
+ * out): the fraction of the grid's cells along each axis at a code position (`code`, which the
+ * mesh asks at: its cells' fractions times the box, src/spherical.ts sphSetup) and at a point
+ * (r, theta, phi) (`coords`, which the setup is asked at). null for neither spherical; any
+ * other pairing is refused, as its cells' places would mean something else.
+ */
+type Frac = (x: number, axis: number) => number;
+function sphericalMatch(snap: Snapshot, problem: Problem): { code: Frac; coords: Frac } | null {
+  const run = problem.geometry === 'spherical';
+  const file = snap.geometry === 'spherical';
+  if (!run && !file) return null;
+  if (!run) throw new Error('this file holds a spherical (r, theta) run: load it with a spherical setup');
+  if (!file) throw new Error('a spherical run starts only from a spherical file');
+  const s = problem.sphere!;
+  const rMin = s.rMin;
+  const rMax = rMin + problem.box;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1e-5 * Math.max(Math.abs(a), Math.abs(b), 1e-30);
+  if (!near(snap.lo[0], rMin) || !near(snap.hi[0], rMax)) throw new Error(`the file's r runs from ${snap.lo[0]} to ${snap.hi[0]}, the run's from ${rMin} to ${rMax}`);
+  const fileLog = (snap.x1rat ?? 1) !== 1;
+  if (fileLog !== !!s.log) throw new Error(`the file's radial cells are spaced ${fileLog ? 'logarithmically' : 'uniformly'}, the run's ${s.log ? 'logarithmically' : 'uniformly'}`);
+  if (snap.ndim === 3 && Math.abs(snap.lo[1] - (s.thetaCut ?? 0)) > 1e-5) {
+    throw new Error(`the file leaves out cones of ${((snap.lo[1] * 180) / Math.PI).toFixed(3)} degrees about the poles, the run ${(((s.thetaCut ?? 0) * 180) / Math.PI).toFixed(3)}`);
+  }
+  const lo = domainLo({ problem });
+  const t0 = snap.ndim === 3 ? (s.thetaCut ?? 0) : 0;
+  const span = Math.log(rMax / rMin);
+  return {
+    code: (x, a) => (x - lo[a]) / problem.box,
+    coords: (x, a) => (a === 0 ? (s.log ? Math.log(x / rMin) / span : (x - rMin) / problem.box) : a === 1 ? (x - t0) / (Math.PI - 2 * t0) : x / Math.PI + 0.5),
+  };
 }
 
 /** What to change in a configuration so the run starts from a snapshot. */
@@ -248,7 +286,10 @@ export function restartFrom(snap: Snapshot, problem: Problem, adaptive: boolean,
   // A rectangular grid's file (a half or quadrant run, gridDims) is half the box along its
   // halved axes: fractions are of its own extent there.
   const side = [0, 1, 2].map((a) => (snap.hi ? snap.hi[a] - flo[a] : box));
-  const frac = (x: number, a: number) => (Math.abs(side[a] - box) < 1e-9 * box ? x / box - flo[a] / box : (x - flo[a]) / side[a]);
+  const sph = sphericalMatch(snap, problem);
+  // (A spherical run's setup takes (r, theta, phi), its mesh code positions: sphericalMatch.)
+  const frac = sph ? sph.code : (x: number, a: number) => (Math.abs(side[a] - box) < 1e-9 * box ? x / box - flo[a] / box : (x - flo[a]) / side[a]);
+  const cellFrac = sph ? sph.coords : frac;
   const restart: Restart = { time: snap.time, steps: snap.steps, masses: snap.meta?.masses ?? (snap.meta?.perturber ? [snap.meta.perturber] : undefined), debris: snap.meta?.debris, ...(snap.meta?.frame ? { frame: snap.meta.frame } : {}), ...(snap.meta?.orbitOmega !== undefined ? { orbitOmega: snap.meta.orbitOmega } : {}), ...(snap.particles ? { particles: snap.particles } : {}) };
   if (adaptive) {
     // Levels count from the root grid, and the file's root may not be the run's.
@@ -324,7 +365,7 @@ export function restartFrom(snap: Snapshot, problem: Problem, adaptive: boolean,
         return (x, y, z) => {
           const { solid, fixed, X } = preset(x, y, z);
           // Species the file lacks start as the preset has them.
-          const w = sampler.prim(frac(x, 0), frac(y, 1), frac(z, 2), problem.species);
+          const w = sampler.prim(cellFrac(x, 0), cellFrac(y, 1), cellFrac(z, 2), problem.species);
           return { ...w, X: w.X ?? X, solid, fixed };
         };
       },

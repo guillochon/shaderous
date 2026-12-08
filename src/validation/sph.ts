@@ -2,12 +2,14 @@
 // Registered through validation/frames.ts.
 import { OUTFLOW, OUTFLOW_ONLY, PERIODIC, REFLECT, type Prim, type Problem } from '../problems/types';
 import { SEDOV_XI0 } from '../presets/names';
-import type { Sim, SimConfig } from '../sim';
+import { configFor, Sim, type SimConfig, type Simulation } from '../sim';
 import type { Gpu } from '../gpu/device';
 import { sphGrid } from '../spherical';
-import { withAmr, withSim, type TestDef } from './tests';
+import { runTo, withAmr, withRun, withSim, type TestDef } from './tests';
+import { AmrSim } from '../amr/amr_sim';
+import { capture, restartFrom } from '../io/capture';
+import { readAthdf, writeAthdf } from '../io/athdf';
 import { judgeSpecies } from './cyl';
-import type { AmrSim } from '../amr/amr_sim';
 import { compileSetup } from '../setup/compile';
 import type { SetupSpec } from '../setup/spec';
 import { makeEos } from '../eos/eos';
@@ -472,6 +474,63 @@ export const SPH_TESTS: TestDef[] = [
       const bins = await polytropeOnBlocks(gpu, 128, { amrLevels: 2, timeBins: 2, timeBinsAlways: true });
       const m = { ...one, bins_worst_change: bins.worst_change, bins_at_time: bins.at_time, bins_block_updates_over_single: bins.block_updates_over_single };
       return { pass: one.worst_change < 0.01 && bins.worst_change < 0.01 && one.levels > 1, metrics: m };
+    },
+  },
+  {
+    id: 'sph-restart',
+    name: 'Spherical: saved to an .athdf file and started again from it',
+    criterion:
+      'sph-conserve’s swirling blob (logarithmic in r) run to t = 0.3, written to an .athdf file (spherical_polar), read back and started again from it: on the uniform grid (64^2), on blocks of two levels (128^2 finest) and in 3D (32^3, uniform in r, the poles cut at 10 degrees). The restarted run has the time, mass and total energy of the saved one to 1e-6 and, on blocks, its leaves; continued to t = 0.6 beside the run that was not stopped, the two keep mass and energy to 1e-5 of each other and, on the uniform grids, every cell’s density to 1e-3',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const cases = [
+        { tag: 'uniform', n: 64, over: { ndim: 2 as const }, p: shell(0.1, 1, true, blob, { tEnd: 0.6 }) },
+        { tag: 'blocks', n: 128, over: { ndim: 2 as const, amrLevels: 2 }, p: shell(0.1, 1, true, blob, { tEnd: 0.6 }) },
+        {
+          tag: '3d', n: 32, over: { ndim: 3 as const },
+          p: shell(0.1, 1, false, blob, { tEnd: 0.6, sphere: { rMin: 0.1, log: false, thetaCut: (10 * Math.PI) / 180 }, bcLo: [REFLECT, REFLECT, REFLECT], bcHi: [REFLECT, REFLECT, REFLECT] }),
+        },
+      ];
+      for (const { tag, n, over, p } of cases) {
+        const amr = (over as { amrLevels?: number }).amrLevels ?? 0;
+        await withRun(gpu, p, n, { ...over, tEnd: 0.3 }, async (a) => {
+          await runTo(a, 0.3);
+          if (a instanceof AmrSim) a.flush();
+          const snap = await readAthdf(await writeAthdf(await capture(a, { program: 'shaderous', build: 'test', query: '' })));
+          const cfg = { ...configFor(p, n, { ...over, tEnd: 0.3 }), ...restartFrom(snap, p, amr > 0, n >> amr) };
+          const b: Simulation = amr ? await AmrSim.create(gpu, cfg) : await Sim.create(gpu, cfg);
+          try {
+            const [da, db] = [await a.diagnostics(), await b.diagnostics()];
+            m[`${tag}_time`] = db.t;
+            m[`${tag}_restart_mass`] = Math.abs(db.mass / da.mass - 1);
+            m[`${tag}_restart_energy`] = Math.abs(db.eTot / da.eTot - 1);
+            pass &&= Math.abs(db.t - da.t) < 1e-9 && m[`${tag}_restart_mass`] < 1e-6 && m[`${tag}_restart_energy`] < 1e-6;
+            if (a instanceof AmrSim && b instanceof AmrSim) {
+              m[`${tag}_leaves`] = a.tree.leaves().length;
+              m[`${tag}_leaves_restarted`] = b.tree.leaves().length;
+              m[`${tag}_levels`] = new Set(a.tree.leaves().map((x) => x.level)).size;
+              pass &&= m[`${tag}_leaves`] === m[`${tag}_leaves_restarted`] && m[`${tag}_levels`] > 1;
+            }
+            await runTo(a, 0.6);
+            await runTo(b, 0.6);
+            const [ea, eb] = [await a.diagnostics(), await b.diagnostics()];
+            m[`${tag}_continued_mass`] = Math.abs(eb.mass / ea.mass - 1);
+            m[`${tag}_continued_energy`] = Math.abs(eb.eTot / ea.eTot - 1);
+            pass &&= Math.abs(eb.t - 0.6) < 1e-6 && m[`${tag}_continued_mass`] < 1e-5 && m[`${tag}_continued_energy`] < 1e-5;
+            if (a instanceof Sim && b instanceof Sim) {
+              const [ua, ub] = [(await a.readState()).u1, (await b.readState()).u1];
+              let worst = 0;
+              for (let q = 0; q < ua.length; q += 4) worst = Math.max(worst, Math.abs(ub[q] / ua[q] - 1));
+              m[`${tag}_continued_density`] = worst;
+              pass &&= worst < 1e-3;
+            }
+          } finally {
+            b.destroy();
+          }
+        });
+      }
+      return { pass, metrics: m };
     },
   },
   {

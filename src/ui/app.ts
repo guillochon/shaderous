@@ -2552,8 +2552,9 @@ async function viewProbe(points: number[][]) {
 async function importSnapshot(snap: Snapshot, opts: ImportOptions = {}): Promise<string[]> {
   {
     const cubic = snap.rootSize[0] === snap.rootSize[1] && (snap.ndim < 3 || snap.rootSize[2] === snap.rootSize[0]);
-    const width = snap.hi.map((h, a) => h - snap.lo[a]);
-    if (!cubic || Math.abs(width[0] - width[1]) > 1e-4 * width[0] || (snap.ndim === 3 && Math.abs(width[0] - width[2]) > 1e-4 * width[0])) {
+    // (A spherical file's axes are r and angles: its cells, not its widths, make the run's square.)
+    const width = snap.geometry === 'spherical' ? [1, 1, 1] : snap.hi.map((h, a) => h - snap.lo[a]);
+    if (!cubic ||Math.abs(width[0] - width[1]) > 1e-4 * width[0] || (snap.ndim === 3 && Math.abs(width[0] - width[2]) > 1e-4 * width[0])) {
       throw new Error('only square or cubic domains can be loaded');
     }
     // Our own file carries its settings. Anyone else's keeps the current ones and takes the

@@ -172,10 +172,11 @@ function writeInto(lib: Library, name: string, s0: Snapshot, gzip: number): void
       for (let i = 0; i <= n; i++) faces[b * (n + 1) + i] = x0 + i * dx;
       for (let i = 0; i < n; i++) centers[b * n + i] = x0 + (i + 0.5) * dx;
       if (sph && a < 2) {
-        // Spherical: r's faces from x1rat (a uniform grid: every block at level 0), and the volume-weighted
+        // Spherical: r's faces from x1rat, and the volume-weighted
         // centers Athena++ writes for r and theta.
+        // (A block at level l has 2^l cells to each root cell: its ratio is x1rat^(1 / 2^l), as Athena++'s.)
         const rat = s.x1rat ?? 1;
-        const ff = (i: number) => (a === 1 || rat === 1 ? x0 + i * dx : s.lo[0] * rat ** (s.locations[3 * b] * n + i));
+        const ff = (i: number) => (a === 1 || rat === 1 ? x0 + i * dx : s.lo[0] * Math.exp((Math.log(rat) * (s.locations[3 * b] * n + i)) / (1 << s.levels[b])));
         for (let i = 0; i <= n; i++) faces[b * (n + 1) + i] = ff(i);
         for (let i = 0; i < n; i++) {
           const [l, h] = [ff(i), ff(i + 1)];
@@ -307,6 +308,36 @@ export interface AthdfReader {
   close(): void;
 }
 
+/**
+ * A spherical_polar file's grid as a spherical run has it (Snapshot.x1rat), or an error saying
+ * why it has no such run: r from r_min > 0, uniform or logarithmic (Athena++'s x1rat, the ratio
+ * of neighboring radial cells, which must then take the grid from r_min to r_max in its cells);
+ * in 1D and 2D theta from pole to pole, phi one cell; in 3D theta from a cut theta_c to
+ * pi - theta_c and phi over half a turn, which is taken as the run's -pi/2 to pi/2 (with
+ * reflecting phi faces the half-turns are the same grid turned about the axis, and the vector
+ * components are local to each cell).
+ */
+export function sphericalGrid(rootSize: number[], grid: number[][]): { lo: number[]; hi: number[]; x1rat: number } {
+  const [[rMin, rMax, rat], [t0, t1], [p0, p1]] = grid;
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-5;
+  if (!(rMin > 0) || !(rMax > rMin)) throw new Error(`a spherical file is read when its r starts above zero (this one spans ${rMin} to ${rMax})`);
+  let x1rat = 1;
+  if (Math.abs(rat - 1) > 1e-6) {
+    // (The file's ratio is single precision: the ends give it exactly.)
+    const exact = Math.exp(Math.log(rMax / rMin) / rootSize[0]);
+    if (!(rat > 0) || Math.abs(Math.log(rat) / Math.log(exact) - 1) > 1e-3) throw new Error(`this spherical file's radial cells grow by ${rat} each, which does not take ${rootSize[0]} of them from r = ${rMin} to ${rMax}`);
+    x1rat = exact;
+  }
+  if (rootSize[2] === 1) {
+    if (!near(t0, 0) || !near(t1, Math.PI)) throw new Error(`a 1D or 2D spherical file is read when its theta runs from pole to pole (this one, ${t0} to ${t1})`);
+    return { lo: [rMin, 0, 0], hi: [rMax, Math.PI, 2 * Math.PI], x1rat };
+  }
+  if (!(t0 > 0) || !near(t0 + t1, Math.PI)) throw new Error(`a 3D spherical file is read when its theta leaves out equal cones about both poles (this one runs from ${t0} to ${t1})`);
+  if (!near(p1 - p0, Math.PI)) throw new Error(`a 3D spherical file is read when its phi spans half a turn (this one, ${p0} to ${p1})`);
+  if (rootSize[1] !== rootSize[0] || rootSize[2] !== rootSize[0]) throw new Error('a 3D spherical file is read when its root grid has as many cells along r, theta and phi');
+  return { lo: [rMin, t0, -Math.PI / 2], hi: [rMax, Math.PI - t0, Math.PI / 2], x1rat };
+}
+
 /** Open an .athdf file in the library's file system for reading in parts (readFrom reads it whole). */
 export function openAthdf(lib: Library, name: string): AthdfReader {
   let f: H5File;
@@ -338,19 +369,23 @@ export function openAthdf(lib: Library, name: string): AthdfReader {
     const coords = strings('Coordinates')[0].toLowerCase();
     // Cylindrical files are read when they are axisymmetric: one cell in phi.
     const cyl = coords === 'cylindrical' && numbers('RootGridSize')[1] === 1;
-    if (coords !== 'cartesian' && !cyl) throw new Error(`only Cartesian grids, and axisymmetric cylindrical ones, can be read (this file is ${strings('Coordinates')[0]})`);
+    const sph = coords === 'spherical_polar';
+    if (coords !== 'cartesian' && !cyl && !sph) throw new Error(`only Cartesian grids, axisymmetric cylindrical ones and spherical_polar ones can be read (this file is ${strings('Coordinates')[0]})`);
     const rootSize = numbers('RootGridSize');
     const blockSize = numbers('MeshBlockSize');
     const nb = numbers('NumMeshBlocks')[0];
     const grid = [1, 2, 3].map((a) => numbers(`RootGridX${a}`));
-    if (grid.some((g) => Math.abs(g[2] - 1) > 1e-6)) throw new Error('only uniformly spaced grids can be read');
+    // (A spherical grid's r may be spaced logarithmically: sphericalGrid checks it.)
+    if (grid.some((g, a) => !(sph && a === 0) && Math.abs(g[2] - 1) > 1e-6)) throw new Error('only uniformly spaced grids can be read');
+    const sphere = sph ? sphericalGrid(rootSize, grid) : null;
 
     const head: Snapshot = {
       ndim: rootSize[2] !== 1 ? 3 : rootSize[1] !== 1 ? 2 : 1,
       rootSize,
       blockSize,
-      lo: grid.map((g) => g[0]),
-      hi: grid.map((g) => g[1]),
+      lo: sphere ? sphere.lo : grid.map((g) => g[0]),
+      hi: sphere ? sphere.hi : grid.map((g) => g[1]),
+      ...(sphere ? { geometry: 'spherical' as const, x1rat: sphere.x1rat } : {}),
       time: numbers('Time')[0],
       steps: f.attrs.NumCycles ? numbers('NumCycles')[0] : 0,
       levels: Int32Array.from(dataset('Levels').value as ArrayLike<number>),
