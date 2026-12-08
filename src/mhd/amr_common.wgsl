@@ -68,8 +68,10 @@ fn u_at_m(slot: i32, l: vec3<i32>) -> Cons {
     for (var j = 0; j < 2; j++) {
       for (var i = 0; i < 2; i++) {
         let u = u_leaf_m(ch, f + vec3<i32>(i, j, k));
-        a += u.a;
-        b += u.b;
+        // (Volume weighted in an axisymmetric run: amr/grid.wgsl child_weight.)
+        let wr = child_weight(slot, l, i, j);
+        a += wr * u.a;
+        b += wr * u.b;
       }
     }
   }
@@ -123,7 +125,11 @@ fn prolong_at(gf: vec3<i32>, cs: i32) -> Cons {
     if (k > 0) { at[(k - 1) / 2] += select(-1, 1, (k & 1) == 0); }
     v[k] = u_near_m(cs, at);
   }
-  return prolong(v[0].u, v[1], v[2], v[3], v[4], v[5], v[6], gf & vec3<i32>(1));
+  // An axisymmetric run: the children about the coarse ring's centroid (amr/cons.wgsl).
+  if (cylindrical()) { g_cyl_ic = f32(gc.x) + 0.5; }
+  let u = prolong(v[0].u, v[1], v[2], v[3], v[4], v[5], v[6], gf & vec3<i32>(1));
+  g_cyl_ic = 0.0;
+  return u;
 }
 
 // The face texel of block `slot` holding face a of local cell l at the block's own level (l in
@@ -195,7 +201,11 @@ fn face_lvl(level: u32, a: i32, g0: vec3<i32>) -> vec2<f32> {
         var cf = gf;
         cf[a] = min(gf[a], 2 * n[a] - 1);
         let f = holder(level + 1u, cf);
-        sum += face_own(f.slot, a, local_of(f.slot, gf));
+        // An axisymmetric run's z faces (a = 1) lie at their own radii: the mean weighed by them,
+        // so that the flux R b_z dR is kept (their weights sum to the count).
+        var wf = 1.0;
+        if (cylindrical() && a == 1) { wf = cyl_child_weight(g.x, gf.x); }
+        sum += wf * face_own(f.slot, a, local_of(f.slot, gf));
         count += 1.0;
       }
     }
@@ -234,7 +244,12 @@ fn coarse_face_sloped(level: u32, a: i32, gc: vec3<i32>, par: vec3<i32>) -> f32 
     let p = f[2 * k];
     if (m.y > 0.0 && p.y > 0.0) {
       let s = limit4(vec4<f32>(v0 - m.x, 0.0, 0.0, 0.0), vec4<f32>(p.x - v0, 0.0, 0.0, 0.0)).x;
-      v += s * (f32(par[t]) - 0.5) * 0.5;
+      var off = (f32(par[t]) - 0.5) * 0.5;
+      // An axisymmetric run: a z face's two fine faces along R weigh their radii, so they are laid
+      // about the coarse face's centroid, 1 / (8 (2I + 1)) of it inward (I its radial index), and
+      // their radius-weighted mean is the coarse face (as the cells': amr/cons.wgsl prolong).
+      if (cylindrical() && a == 1 && t == 0) { off -= 1.0 / (8.0 * (2.0 * f32(gc.x) + 1.0)); }
+      v += s * off;
     }
   }
   return v;
@@ -259,10 +274,15 @@ fn face_at(level: u32, a: i32, g0: vec3<i32>) -> f32 {
   // On a coarse face, that face; between two, the mean of both (in one loop: see loop_count).
   let between = (g[a] & 1) != 0;
   var sum = 0.0;
+  // An axisymmetric run's radial faces between two coarse ones: the mean of R b_R, over the fine
+  // face's radius (fine radial index g.x = 2I + 1 between coarse faces 2I and 2I + 2).
+  let cyl_r = cylindrical() && a == 0 && between;
   for (var j = 0; j < loop_count(select(1, 2, between)); j++) {
     var c = gc;
     c[a] += j;
-    sum += coarse_face_sloped(level, a, c, par);
+    var wj = 1.0;
+    if (cyl_r) { wj = f32(2 * c.x) / f32(g.x); }
+    sum += wj * coarse_face_sloped(level, a, c, par);
   }
   return sgn * select(sum, 0.5 * sum, between);
 }
@@ -279,5 +299,8 @@ fn faces_at(level: u32, g: vec3<i32>) -> CellFaces {
     f[i] = face_at(level, a, g + e);
   }
   let lo = vec3<f32>(f[0], f[1], f[2]);
-  return CellFaces(lo, 0.5 * (lo + vec3<f32>(f[3], f[4], f[5])));
+  var B = 0.5 * (lo + vec3<f32>(f[3], f[4], f[5]));
+  // An axisymmetric run: B_R the faces' mean weighed by their areas (mhd/bcell.wgsl).
+  if (cylindrical()) { B.x = cyl_bcell_r(g.x, f[0], f[3]); }
+  return CellFaces(lo, B);
 }

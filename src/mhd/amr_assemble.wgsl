@@ -117,13 +117,22 @@ fn main(
         if (RAD_RATE) { cs2 += rad_cs2(c, w.w1.x, u.b.y); }
         let cf = sqrt(cs2 + dot(B, B) / w.w1.x);
         var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w) / select(1.0, P.cosmo.w, cosmo_on());
+        // An axisymmetric run: the radial faces' weights, the centrifugal acceleration and
+        // diffusion near the axis (amr/assemble.wgsl), with the fast speed for the sound speed.
+        var geo = 0.0;
+        if (cylindrical()) {
+          let rc = blk_pos(slot, l).x / g_dx;
+          let ct = cyl_dt_terms(w.w1.yzw, cf, rc, g_dx);
+          rate += ct.x + diff_speed(w.w1.x, w.w2.w) / select(1.0, P.cosmo.w, cosmo_on()) * 0.5 / rc;
+          geo = ct.y;
+        }
         // Radiation: at most P.rad2.x sweeps of P.rad2.y dx / (d chat) a step (amr/assemble.wgsl).
         if (RAD_RATE) { rate = max(rate, P.cfl * P.geom.y * P.rad.y / (P.rad2.x * P.rad2.y)); }
         atomicMax(&wg_max[0], bitcast<u32>(rate / g_dx));
         // The acceleration limits the step too (hydro/clock.wgsl), per cell size.
         var g = P.gext.xyz + ext_accel_wb(blk_pos(slot, l), blk_dx(slot));
         if (P.grav_on != 0u) { g += textureLoad(G, c, 0).xyz; }
-        atomicMax(&wg_max[1], bitcast<u32>(length(g) / g_dx));
+        atomicMax(&wg_max[1], bitcast<u32>((length(g) + geo) / g_dx));
       }
     }
   }

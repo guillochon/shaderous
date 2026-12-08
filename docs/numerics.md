@@ -3489,7 +3489,31 @@ $`(p + B^2/2 + \rho v_\phi^2 - B_\phi^2)/R`$, its total pressure the mean of the
 faces' (the flux pass leaves each face's $`B_R`$ beside its flux for this), so that a uniform
 field along the axis is in balance to rounding. On the axis $`E_\phi`$ and the flux of
 $`B_\phi`$ vanish, and beyond it $`B_\phi`$ changes sign, as $`v_\phi`$ does. A vector
-potential's $`b_z`$ is formed with the same radial weights. Blocks are refused with a field.
+potential's $`b_z`$ is formed with the same radial weights.
+
+**Magnetic fields on blocks.** A cell's radius is its global radial index on its level, as for
+the gas. What the Cartesian block field does with face areas and edge lengths takes the rings':
+a coarse radial face restricts its two fine faces weighed by their radii (the fine faces' $`R`$
+over the coarse face's, which sum to 2, so the flux $`2\pi R\,b_R`$ is kept), and a coarse
+$`z`$ face its four by their ring areas, $`(2i+1)`$ of the fine column against $`2(2I+1)`$ of the
+coarse; a fine radial face between two coarse ones takes their fluxes' mean, $`R\,b_R`$, over
+its own radius. Prolongation puts a coarse $`z`$ face's slope at its ring's centroid,
+$`1/(8(2I+1))`$ of a coarse cell out from its center, and the re-mesh's divergence-free
+projection runs on the fluxes, area times field, so that the cylindrical divergence of each
+new fine cell is zero as the Cartesian one was. On the edges that carry $`E_\phi`$ the coarse
+face's update from its fine edges weighs them as the uniform grid's $`\partial_t b_z`$ does, and the fluxes
+a coarse face takes from its fine faces (the register) weigh them by their radii, angular
+momentum by the square. A merged block restricts its faces by the same weights. The
+diagnostics take the cylindrical divergence and ring volumes. Per-block timesteps are refused
+with a field for now (and not chosen automatically): the extrapolated coarse faces and edges of
+§18 would need the same weights.
+
+`cyl-mhd-blocks`: the field loop of `cyl-mhd` in a dense core, $`128^2`$ finest over two levels,
+carried once along the axis, keeps $`\int B^2`$ within 1% of the uniform grid's (96% of the
+start on both), its cylindrical divergence below $`10^{-6}`$ (relative), mass and energy to $`6\times10^{-7}`$;
+a uniform axial field at rest with a dense refined ring stays at rest (Mach $`7\times10^{-7}`$);
+and the two resistive solutions of `cyl-resistive` on blocks end within $`6.5\times10^{-4}`$
+and $`1.2\times10^{-3}`$, the divergence at $`10^{-7}`$.
 
 **Resistivity.** In the code's axes $`(R, z, \phi)`$ only one component of the current takes the
 radius: $`J_z = (1/R)\,\partial_R(R B_\phi)`$, on the radial faces (where $`E_z`$ lives) the

@@ -398,7 +398,7 @@ export class AmrMhd {
       );
       this.gEnergy.push(
         bindGroup(d, enp, {
-          0: params, 31: listLeaf, 7: this.dep.rg, 1: v(state[o][0]), 2: v(state[o][1]), 3: v(this.faces[o]), 4: v(this.comps[o]),
+          0: params, 30: bt, 31: listLeaf, 7: this.dep.rg, 1: v(state[o][0]), 2: v(state[o][1]), 3: v(this.faces[o]), 4: v(this.comps[o]),
           5: v(state[p][0]), 6: v(state[p][1]), 8: v(this.faces[p]), 10: v(this.comps[p]),
         }),
       );
@@ -784,6 +784,10 @@ export function blockFaces(cfg: SimConfig, b: Block, dx0: number, maxLevel: numb
   const spec = cfg.problem.mhd!;
   if (spec.block) return spec.block(b.level, b.c);
   const flat = cfg.ndim === 2;
+  // An axisymmetric (R, z) run: b_z = (1/R) d(R A_phi) / dR, and a z face's mean over its sub-faces
+  // weighed by their radii, so that a coarse face's R b_z is the sum of its fine faces' (as the
+  // uniform grid's initial faces, mhd/mhd.ts, and the block grid's restriction).
+  const cyl = cfg.problem.geometry === 'cylindrical';
   const W = BS + 1;
   const D = flat ? 1 : W;
   const out = new Float32Array(W * W * D * 4);
@@ -842,7 +846,11 @@ export function blockFaces(cfg: SimConfig, b: Block, dx0: number, maxLevel: numb
           const dzAy = flat ? 0 : Ey[pk] - Ey[p];
           const dzAx = flat ? 0 : Ex[pk] - Ex[p];
           out[o] = (Ez[pj] - Ez[p] - dzAy) / (h * hz);
-          out[o + 1] = (dzAx - (Ez[pi] - Ez[p])) / (h * hz);
+          if (cyl) {
+            const r0 = at(i, 0);
+            const r1 = at(i + 1, 0);
+            out[o + 1] = (dzAx - (r1 * Ez[pi] - r0 * Ez[p]) / (0.5 * (r0 + r1))) / (h * hz);
+          } else out[o + 1] = (dzAx - (Ez[pi] - Ez[p])) / (h * hz);
           out[o + 2] = (Ey[pi] - Ey[p] - (Ex[pj] - Ex[p])) / (h * h);
         }
   }
@@ -858,14 +866,17 @@ export function blockFaces(cfg: SimConfig, b: Block, dx0: number, maxLevel: numb
       const n1 = flat && t1 === 2 ? 1 : sub;
       const n2 = flat && t2 === 2 ? 1 : sub;
       let s = 0;
+      let wsum = 0;
       for (let v = 0; v < n2; v++)
         for (let u = 0; u < n1; u++) {
           const q = [...p];
           if (n1 > 1 || !(flat && t1 === 2)) q[t1] += (u + 0.5) * hs;
           if (n2 > 1 || !(flat && t2 === 2)) q[t2] += (v + 0.5) * hs;
-          s += F(a, q[0], q[1], flat ? 0 : q[2]);
+          const wq = cyl && a === 1 ? q[0] : 1;
+          s += wq * F(a, q[0], q[1], flat ? 0 : q[2]);
+          wsum += wq;
         }
-      return s / (n1 * n2);
+      return s / wsum;
     };
     for (let k = 0; k < D; k++)
       for (let j = 0; j < W; j++)

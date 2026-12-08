@@ -29,16 +29,25 @@ fn red_cell(c: vec3<i32>) -> Red {
   let lo = textureLoad(BF, atl(o, l), 0).xyz;
   var hi = lo;
   var div = 0.0;
+  // An axisymmetric run (mhd/diagnostics.wgsl): the radial faces weighed by their areas over the
+  // cell's, B_R likewise, and the cells rings of volume 2 pi R dx^2 (per unit length: dx^2 in 2D
+  // Cartesian).
+  let cyl = cylindrical();
+  let gr = blk_coord(slot).x * BS + l.x;
+  let w = select(vec2<f32>(1.0), cyl_weights(gr), cyl);
   for (var a = 0; a < 3; a++) {
     if (a == 2 && is2d()) { break; }
     var e = vec3<i32>(0);
     e[a] = 1;
     hi[a] = textureLoad(BF, atl(o, l + e), 0)[a];
-    div += hi[a] - lo[a];
+    if (a == 0) { div += w.y * hi[a] - w.x * lo[a]; } else { div += hi[a] - lo[a]; }
   }
-  let B = 0.5 * (lo + hi);
+  var B = 0.5 * (lo + hi);
+  if (cyl) { B.x = cyl_bcell_r(gr, lo.x, hi.x); }
   let dx = blk_dx(slot);
-  r[0] = 0.5 * dot(B, B) * select(dx * dx * dx, dx * dx, is2d());
+  var dv = select(dx * dx * dx, dx * dx, is2d());
+  if (cyl) { dv = 6.2831853 * (f32(gr) + 0.5) * dx * dx * dx; }
+  r[0] = 0.5 * dot(B, B) * dv;
   r[1] = abs(div);
   r[2] = length(B);
   let c0 = atl(o, l);
@@ -47,7 +56,7 @@ fn red_cell(c: vec3<i32>) -> Red {
   comp_use(comp_tex(c0));
   let p = eos_pressure(max(u1.x, P.rho_floor), textureLoad(U2, c0, 0).y);
   r[3] = 0.5 * dot(B, B) / max(p, 1.0e-30);
-  let dk = disk_channels(B, u1.x, u1.yzw, p, blk_pos(slot, l), dx, select(dx * dx * dx, dx * dx, is2d()));
+  let dk = disk_channels(B, u1.x, u1.yzw, p, blk_pos(slot, l), dx, dv);
   for (var i = 0; i < DISK_CHANNELS; i++) { r[4 + i] = dk[i]; }
   return r;
 }

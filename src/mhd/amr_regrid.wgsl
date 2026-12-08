@@ -61,6 +61,15 @@ fn outer_face(lf: u32, a: i32, gf: vec3<i32>) -> f32 {
   return v;
 }
 
+// An axisymmetric run: the area, per unit angle and fine cell size, of face `ax` at fine global
+// index g (a radial face at radius g.x, a z face at its cell's g.x + 1/2, a phi face 1). The
+// projection works on the fluxes, area times field: the cylindrical divergence times a cell's
+// volume is their differences' sum, as the Cartesian one is of the fields.
+fn cyl_area(ax: i32, g: vec3<i32>) -> f32 {
+  if (!cylindrical() || ax == 2) { return 1.0; }
+  return select(f32(g.x), f32(g.x) + 0.5, ax == 1);
+}
+
 // The face along a below fine cell gf (level lf, inside the old parent leaf), when gf's parity
 // along a is 1: the face inside the coarse cell, from the projection described above.
 fn inner_face(lf: u32, a: i32, gf: vec3<i32>) -> f32 {
@@ -86,7 +95,7 @@ fn inner_face(lf: u32, a: i32, gf: vec3<i32>) -> f32 {
     g[t2] += s2;
     g[ax] += 2 * side;
     if (is2d()) { g.z = 0; }
-    outer[((ax * 2 + side) * 2 + s1) * 2 + s2] = outer_face(lf, ax, g);
+    outer[((ax * 2 + side) * 2 + s1) * 2 + s2] = cyl_area(ax, g) * outer_face(lf, ax, g);
   }
   for (var ax = 0; ax < d; ax++) {
     for (var s = 0; s < 4; s++) {
@@ -137,7 +146,7 @@ fn inner_face(lf: u32, a: i32, gf: vec3<i32>) -> f32 {
   if (t1 < d) { lo_c |= s1 << u32(t1); }
   if (t2 < d) { lo_c |= s2 << u32(t2); }
   let hi_c = lo_c | (1 << u32(a));
-  return inner[(a * 2 + s1) * 2 + s2] + y[hi_c] - y[lo_c];
+  return (inner[(a * 2 + s1) * 2 + s2] + y[hi_c] - y[lo_c]) / cyl_area(a, gf);
 }
 
 @compute @workgroup_size(FLAT_WG)
@@ -192,7 +201,10 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
           var x = f;
           x[t1] += p;
           x[t2] += q;
-          sum += textureLoad(BF, atl(o, x), 0)[a];
+          // An axisymmetric run's z faces: weighed by their radii (mhd/amr_common.wgsl face_lvl).
+          var wf = 1.0;
+          if (cylindrical() && a == 1) { wf = cyl_child_weight(blk_coord(slot).x * BS + l.x, blk_coord(ch).x * BS + x.x); }
+          sum += wf * textureLoad(BF, atl(o, x), 0)[a];
         }
       }
       b[a] = sum / f32(m1 * m2);

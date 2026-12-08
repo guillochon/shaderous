@@ -45,6 +45,8 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
       e[a] = 1;
       B[a] = 0.5 * (lo[a] + textureLoad(BF, atl(o, l + e), 0)[a]);
     }
+    // (An axisymmetric run: B_R weighed by the faces' areas, mhd/bcell.wgsl.)
+    if (cylindrical()) { B.x = cyl_bcell_r(blk_coord(slot).x * BS + l.x, lo.x, textureLoad(BF, atl(o, l + vec3<i32>(1, 0, 0)), 0).x); }
     let rho = max(u1.x, P.rho_floor);
     u2.x = 0.5 * dot(u1.yzw, u1.yzw) / rho + u2.y + 0.5 * dot(B, B);
   }

@@ -92,6 +92,8 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   let t = inv.l;
   set_proper_dx(blk_dx(slot), clock.ah);
   let o = blk_origin(slot);
+  // (An axisymmetric run's diffusive fluxes read a cell's radius from its atlas texel.)
+  g_cyl_x0 = blk_coord(slot).x * BS - o.x;
   let dt = stage_dt(slot, STAGE);
   let outside = vec3<i32>(t < vec3<i32>(0)) + vec3<i32>(t >= vec3<i32>(BS));
   for (var a = 0; a < naxes(); a++) {
@@ -162,13 +164,21 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     let blo = bt(slot, 6u + u32(2 * a));
     let bhi = bt(slot, 7u + u32(2 * a));
     g_tied_face = (t[a] == 0 && blo <= -2 && bc_tied(u32(-1 - blo))) || (t[a] == BS && bhi <= -2 && bc_tied(u32(-1 - bhi)));
+    g_visc_d = vec4<f32>(0.0);
     if (across.x + across.y + across.z == 0) { F.f = mhd_add_diffusion(F.f, atl(o, t - e), e, a, ql, qr); }
     let fa = vec4<f32>(F.f.m, F.f.mom);
     let fb = vec4<f32>(F.f.e, F.f.ei, F.f.s, F.f.vn);
     let i = flux_entry(inv.row, a, t);
     FL[i] = fa;
     FL[i + 1u] = fb;
-    FL[i + 2u] = vec4<f32>(F.f.bt, F.w, 0.0);
+    // An axisymmetric run's radial face: what its total pressure has beyond its normal momentum
+    // flux less what the mass carries, B_R^2 less the viscous -tau_R_R (mhd/flux.wgsl).
+    var extra = 0.0;
+    if (cylindrical() && a == 0) {
+      let br = textureLoad(FA, cr, 0).x;
+      extra = br * br - g_visc_d.x;
+    }
+    FL[i + 2u] = vec4<f32>(F.f.bt, F.w, extra);
     // A face on the block's own lower or upper face: into the register.
     if (on_surface && across.x + across.y + across.z == 0) {
       REG[r] = fa;

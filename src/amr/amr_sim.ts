@@ -1112,7 +1112,8 @@ export class AmrSim implements Simulation {
       // step as the uniform grid does, nor with obstacles, whose forces are summed over steps all
       // blocks take together (validation force-balance: the force on a cylinder in a channel no
       // longer matched the momentum it took up).
-      const refused = this.levels === 0 || !!this.cfg.problem.surfaces || implicitPressure(this.cfg) || cosmologyOf(this.cfg) !== null || isSelfGravity(this.cfg.gravity);
+      // Nor, so far, with a magnetic field in an axisymmetric run (the extrapolated coarse faces and edges have no radial weights).
+      const refused = this.levels === 0 || !!this.cfg.problem.surfaces || implicitPressure(this.cfg) || cosmologyOf(this.cfg) !== null || isSelfGravity(this.cfg.gravity) || (cylindrical(this.cfg) && !!this.cfg.problem.mhd);
       return refused ? 0 : Math.min(most, TIME_BINS_AUTO_MOST);
     }
     return Math.max(0, Math.min(most, Math.floor(this.cfg.timeBins || 0)));

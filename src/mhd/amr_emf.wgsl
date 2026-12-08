@@ -68,7 +68,11 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     E.z = corner(2, t, r000, r100, r010, r111);
     if (t.x < BS) { E.x = -fc(1, t).x; }
     if (t.y < BS) { E.y = fc(0, t).y; }
-    if (RESISTIVITY) { J = vec3<f32>(r111.b.z - r100.b.z, r010.b.z - r111.b.z, edge_current(2, r000, r100, r010, r111)); }
+    if (RESISTIVITY) {
+      J = vec3<f32>(r111.b.z - r100.b.z, r010.b.z - r111.b.z, edge_current(2, r000, r100, r010, r111));
+      // An axisymmetric run: J_z on the radial faces takes the radius (hydro/common.wgsl cyl_ohm_jz).
+      if (cylindrical()) { J.y = cyl_ohm_jz(blk_coord(inv.slot).x * BS + t.x, r010.b.z, r111.b.z); }
+    }
   } else {
     let rz0 = eref(t - ez);
     let ryz = eref(t - ey - ez);
@@ -100,6 +104,9 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     }
   }
   E = E * bc_tied_keep(on) + moving_wall_e(t, on, kinds, upper);
+  // The axis of an axisymmetric run (mhd/emf.wgsl): E_phi vanishes on it, and only resistivity's
+  // axial current carries B_phi across it.
+  if (cylindrical() && blk_coord(inv.slot).x * BS + t.x == 0) { E = vec3<f32>(E.x, select(0.0, (P.ohm.x / g_dx) * J.y, RESISTIVITY), 0.0); }
   let dt = stage_dt(inv.slot, STAGE);
   textureStore(EO, atl(g_o, t), vec4<f32>((dt / g_dx) * E, 0.0));
 }

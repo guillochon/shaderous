@@ -946,6 +946,87 @@ export const CYL_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'cyl-mhd-blocks',
+    name: 'Axisymmetric: a magnetic field on blocks',
+    criterion: 'On two levels of blocks (128^2 finest): the poloidal field loop of cyl-mhd, in a denser core (rho 2 within 0.2 of its center) whose edge the mesh refines and follows, carried once along z: the divergence (weighed by the faces’ radii) below 1e-5 through every re-mesh, mass and total energy kept to 1e-5, and the magnetic energy it keeps within 2% of what the same run keeps on the uniform grid; a uniform axial field at rest beside a dense ring stays at rest (Mach below 1e-5); and the two resistive solutions of cyl-resistive, beside a dense core at rest that the mesh refines, within 2% of the solution',
+    async run(gpu) {
+      const n = 128;
+      const m: Record<string, number> = {};
+      const loop = (d: number) => (d < 0.3 ? 1e-3 * (0.3 - d) : 0);
+      const loopP = ring((R, z) => ({ rho: Math.hypot(R - 0.5, z) < 0.2 ? 2 : 1, vx: 0, vy: 1, vz: 0, p: 1, s: 0 }), {
+        eosParams: { gamma: 5 / 3 }, bcHi: [REFLECT, PERIODIC, PERIODIC], tEnd: 1,
+        mhd: { potential: () => (R, z) => [0, 0, loop(Math.hypot(R - 0.5, z))] },
+      });
+      await withSim(gpu, loopP, n, { ndim: 2 }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        await sim.runToEnd();
+        m.kept_uniform = (await sim.diagnostics()).magnetic!.eMag / d0.magnetic!.eMag;
+      });
+      await withAmr(gpu, loopP, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        let div = d0.magnetic!.divB;
+        let leaves = 0;
+        for (let k = 1; k <= 8; k++) {
+          sim.cfg.tEnd = (k / 8) * loopP.tEnd;
+          await sim.runToEnd();
+          const d = await sim.diagnostics();
+          div = Math.max(div, d.magnetic!.divB);
+          leaves = Math.max(leaves, (await sim.readLeaves()).dx.filter((h) => h < 1.5 / n).length);
+        }
+        const d1 = await sim.diagnostics();
+        m.div_b = div;
+        m.fine_cells = leaves;
+        m.mass_change = Math.abs(d1.mass / d0.mass - 1);
+        m.energy_change = Math.abs(d1.eTot / d0.eTot - 1);
+        m.kept_blocks = d1.magnetic!.eMag / d0.magnetic!.eMag;
+      });
+      m.kept_difference = Math.abs(m.kept_blocks / m.kept_uniform - 1);
+      const rest = ring((R) => ({ rho: Math.abs(R - 0.5) < 0.1 ? 3 : 1, vx: 0, vy: 0, vz: 0, p: 1, s: 0 }), {
+        eosParams: { gamma: 5 / 3 }, bcHi: [REFLECT, PERIODIC, PERIODIC], tEnd: 1,
+        mhd: { face: () => (axis: number) => (axis === 1 ? 0.5 : 0) },
+      });
+      await withAmr(gpu, rest, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
+        await sim.runToEnd();
+        m.rest_mach = (await sim.diagnostics()).maxMach;
+      });
+      // The resistive solutions (cyl-resistive), beside a dense core at rest the mesh refines.
+      const eta = 2e-3;
+      const s0 = 0.02;
+      const bz = (R: number, s: number) => 1e-3 * (s0 / s) * Math.exp(-R * R / s);
+      const bphi = (R: number, s: number) => (1e-5 * R / (s * s)) * Math.exp(-R * R / s);
+      const res = ring((R, z) => ({ rho: Math.hypot(R - 0.3, z) < 0.1 ? 2 : 1, vx: 0, vy: 0, vz: 0, p: 1, s: 0 }), {
+        eosParams: { gamma: 5 / 3 }, bcHi: [REFLECT, PERIODIC, PERIODIC], tEnd: s0 / (4 * eta), resistivity: eta,
+        mhd: { face: () => (axis: number, x: number) => (axis === 1 ? bz(x, s0) : axis === 2 ? bphi(x, s0) : 0) },
+      });
+      await withAmr(gpu, res, n, { ndim: 2, amrLevels: 2 }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        await sim.runToEnd();
+        const d1 = await sim.diagnostics();
+        const c = await sim.readLeaves();
+        const B = await sim.leafField();
+        let ez = 0;
+        let nz = 0;
+        let ep = 0;
+        let np = 0;
+        for (let q = 0; q < c.count; q++) {
+          const R = c.x[q];
+          if (R > 0.5) continue;
+          const dv = R * c.dx[q] * c.dx[q];
+          ez += Math.abs(B[3 * q + 1] - bz(R, 2 * s0)) * dv;
+          nz += bz(R, 2 * s0) * dv;
+          ep += Math.abs(B[3 * q + 2] - bphi(R, 2 * s0)) * dv;
+          np += bphi(R, 2 * s0) * dv;
+        }
+        m.resistive_axial_error = ez / nz;
+        m.resistive_azimuthal_error = ep / np;
+        m.resistive_div_b = Math.max(d0.magnetic!.divB, d1.magnetic!.divB);
+      });
+      const pass = m.div_b < 1e-5 && m.fine_cells > 0 && m.mass_change < 1e-5 && m.energy_change < 1e-5 && m.kept_difference < 0.02 && m.rest_mach < 1e-5 &&
+        m.resistive_axial_error < 0.02 && m.resistive_azimuthal_error < 0.02 && m.resistive_div_b < 1e-5;
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'cyl-column',
     name: 'Axisymmetric: a stratified column at rest under gravity along the axis',
     criterion: 'An isothermal column in discrete balance under a uniform field along z (32^2 in (R, z), 4 cells per scale height, walls all round): after a sound crossing the largest Mach number stays below 1e-4, as the Cartesian column does',

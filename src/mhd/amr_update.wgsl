@@ -91,16 +91,26 @@ fn visc_side(c: vec3<i32>) -> DSide {
   let w = textureLoad(W1, c, 0);
   return DSide(w.x, w.yzw, 0.0, false);
 }
-// The heat of the cell at atlas texel x, per unit dt/dx.
+// The heat of the cell at atlas texel x, per unit dt/dx. (An axisymmetric run: the radial faces
+// weighed as the update weighs them, and the hoop stress's heat, as mhd/update.wgsl has it.)
 fn visc_heating(x: vec3<i32>) -> f32 {
   let c = visc_side(x);
   var heat = 0.0;
+  let ri = f32(x.x + g_cyl_x0) + 0.5;
+  let w = select(vec2<f32>(1.0), cyl_weights(x.x + g_cyl_x0), cylindrical());
   for (var a = 0; a < naxes(); a++) {
     var e = vec3<i32>(0);
     e[a] = 1;
-    heat += visc_heat_d(visc_flux(x - e, e, a, visc_side(x - e), c), c.v);
-    heat -= visc_heat_d(visc_flux(x, e, a, c, visc_side(x + e)), c.v);
+    var dl = visc_flux(x - e, e, a, visc_side(x - e), c);
+    var dh = visc_flux(x, e, a, c, visc_side(x + e));
+    if (a == 0) {
+      dl = vec4<f32>(dl.xy * w.x, dl.z * w.x * w.x, dl.w * w.x);
+      dh = vec4<f32>(dh.xy * w.y, dh.z * w.y * w.y, dh.w * w.y);
+    }
+    heat += visc_heat_d(dl, c.v);
+    heat -= visc_heat_d(dh, c.v);
   }
+  if (cylindrical()) { heat += c.v.x * cyl_tau_phiphi(x, c.rho, ri) / ri; }
   return heat;
 }
 
@@ -284,7 +294,13 @@ fn new_face(a: i32, t: vec3<i32>) -> vec2<f32> {
     var off = vec3<i32>(0);
     if (k == 0) { off = eb; }
     if (k == 2) { off = ec; }
-    let sgn = select(1.0, -1.0, k == 0 || k == 3);
+    var sgn = select(1.0, -1.0, k == 0 || k == 3);
+    // An axisymmetric run's b_z faces (a = 1): d b_z / dt = (1/R) d(R E_phi) / dR, each E_phi
+    // edge weighed by its radius over the face's (mhd/update.wgsl), at the global radial index.
+    if (cylindrical() && a == 1 && !along_c) {
+      let w = cyl_weights(blk_coord(g_slot).x * BS + t.x);
+      sgn *= select(w.x, w.y, k == 2);
+    }
     let r = two_sum(s, sgn * impulse(select(b, c, along_c), t + off));
     s = r.x;
     comp += r.y;
@@ -336,8 +352,11 @@ fn flux_at(row: u32, axis: i32, t: vec3<i32>) -> Fl {
             let f1 = select(2 * (l[t1] - (BS / 2) * h[t1]) + i, 0, m1 == 1);
             let f2 = select(2 * (l[t2] - (BS / 2) * h[t2]) + j, 0, m2 == 1);
             let r = reg_entry(ch, axis, !hi, f1, f2);
-            fa += REG[r];
-            fb += REG[r + 1u];
+            // An axisymmetric run: fine faces across z at their own radii (amr/update.wgsl).
+            var cw = 1.0;
+            if (cylindrical() && axis == 1) { cw = cyl_child_weight(blk_coord(g_slot).x * BS + l.x, blk_coord(ch).x * BS + f2); }
+            fa += cw * REG[r];
+            fb += cw * REG[r + 1u];
           }
         }
         let w = select(1.0, 0.5, faster) / f32(m1 * m2);
@@ -383,6 +402,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   let t = inv.l;
   g_slot = inv.slot;
   g_o = blk_origin(inv.slot);
+  g_cyl_x0 = blk_coord(inv.slot).x * BS - g_o.x;
   g_level = u32(bt(inv.slot, 0u));
   g_bin = blk_bin(inv.slot);
   // Time bins: a block dispatched while not starting a step takes its deposit.
@@ -449,11 +469,20 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   // Each axis's lower and upper fluxes, in one loop (flux_at compiled into it once); the pair's
   // difference is taken before it is added, as it always was.
   var lo = Fl(vec4<f32>(0.0), vec4<f32>(0.0));
+  // An axisymmetric run (mhd/update.wgsl): the radial faces weighed by their areas (the angular
+  // momentum by the square), at the cell's global radial index.
+  let cyl = cylindrical();
+  let gr = blk_coord(g_slot).x * BS + t.x;
+  let wc = select(vec2<f32>(1.0), cyl_weights(gr), cyl);
   for (var j = 0; j < loop_count(2 * naxes()); j++) {
     let a = j / 2;
     var e = vec3<i32>(0);
     if ((j & 1) == 1) { e[a] = 1; }
-    let f = flux_at(inv.row, a, t + e);
+    var f = flux_at(inv.row, a, t + e);
+    if (cyl && a == 0) {
+      let w = select(wc.x, wc.y, (j & 1) == 1);
+      f = Fl(vec4<f32>(f.a.xyz * w, f.a.w * w * w), f.b * w);
+    }
     if ((j & 1) == 0) {
       lo = f;
     } else {
@@ -464,6 +493,23 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   for (var a = 0; a < 3; a++) {
     // (2D: B_z's face is the cell's only one along z.)
     if (a < naxes()) { bc[a] = 0.5 * (bout[a] + bup[a]); } else { bc[a] = bout[a]; }
+  }
+  if (cyl) { bc.x = cyl_bcell_r(gr, bout.x, bup.x); }
+  // The radial momentum's geometric source, (p + B^2 / 2 + rho v_phi^2 - B_phi^2) / R, the total
+  // pressure the mean of the block's own two radial faces' (their normal momentum flux less what
+  // the mass carries, plus what the flux pass left beside each: B_R^2 less the viscous -tau_R_R),
+  // and with viscosity -tau_phi_phi / R; from the stage's assembled state. A deposit adds none.
+  if (cyl && !g_deposit) {
+    let il = flux_entry(inv.row, 0, t);
+    let ih = flux_entry(inv.row, 0, t + vec3<i32>(1, 0, 0));
+    let fl = FL[il];
+    let fh = FL[ih];
+    let pt = 0.5 * (fl.y - fl.x * FL[il + 1u].w + FL[il + 2u].w + fh.y - fh.x * FL[ih + 1u].w + FL[ih + 2u].w);
+    let ws = textureLoad(W1, x, 0);
+    let bphi = textureLoad(W3, x, 0).z;
+    let ri = f32(gr) + 0.5;
+    net_a.y += (pt + ws.x * ws.w * ws.w - bphi * bphi) / ri;
+    if (VISCOSITY) { net_a.y -= cyl_tau_phiphi(x, ws.x, ri) / ri; }
   }
   // The faces left the stage at the scale factor of the step's end (new_face); the cell works at its middle's.
   bc = bc / select(1.0, cosmo_b_close(), STAGE == 2u);
