@@ -7,6 +7,10 @@
 // uses (the <pgather> slot: particles/gather_uniform.wgsl or gather_blocks.wgsl), plus the
 // uniform field, the point masses and the frame (gravity/ext.wgsl), as the gas sees them.
 //
+// A tool's tracer that moves with the gas (PF_WITH_GAS) is a tracer of the gas: its velocity is
+// the gas's where it is (gas_velocity, of the <pgather> slot), set here, and it has no
+// acceleration of its own. So it feels every force a parcel of the gas feels there.
+//
 // Built with LIVE = false it only sets the accelerations and rates: after a reset or a change to
 // the run, before any step.
 #include "hydro/common.wgsl"
@@ -42,7 +46,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (PU.info.z != 0u) { a += self_accel(x); }
   if (part_dims() < 3u) { a.z = 0.0; }
   var v = VEL[i].xyz;
-  if (LIVE) {
+  if ((f & PF_WITH_GAS) != 0u && (f & PF_FIXED) == 0u) {
+    let g = gas_velocity(x);
+    if (g.w > 0.0) { v = g.xyz; }
+    a = vec3<f32>(0.0);
+    if (part_dims() < 3u) { v.z = 0.0; }
+    VEL[i] = vec4<f32>(v, VEL[i].w);
+  } else if (LIVE) {
     if (rot_on()) { v = rot_turn(v, 0.5 * clock.dt); }
     v += 0.5 * clock.dt * a;
     if ((f & PF_FIXED) != 0u) { v = vec3<f32>(0.0); }

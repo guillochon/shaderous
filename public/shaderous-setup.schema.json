@@ -2054,6 +2054,11 @@
         "type": "boolean",
         "title": "Hold on its orbit",
         "description": "The other point masses move it; the gas does not: neither the gas’s pull nor what its sink takes changes its motion, and it does not grow. A binary with both masses held keeps the orbit it was given, as in most studies of circumbinary disks. What the sink takes is still counted. Changes take effect without a restart"
+       },
+       "withGas": {
+        "type": "boolean",
+        "title": "Move with the gas",
+        "description": "It feels every force a parcel of the gas feels where it is (pressure, magnetic, viscous, gravity, the frame’s), so it is carried as the gas is, keeping any velocity of its own relative to the gas: there is no drag. Not with Held in place or Hold on its orbit. Changes take effect without a restart"
        }
       },
       "required": [

@@ -497,7 +497,7 @@ function problemParam(spec: SetupSpec, f: Featured): ProblemParam {
   if (f.step !== undefined) p.step = f.step;
   if (f.factor !== undefined) p.factor = f.factor;
   // A point mass's softening and sink are taken up by the run where the masses are now.
-  if (/^parts\.\d+\.(soft|sink|sinkRate|onOrbit)$/.test(path) && (getPath(spec, path.replace(/\.\w+$/, '.kind')) === 'mass')) p.live = true;
+  if (/^parts\.\d+\.(soft|sink|sinkRate|onOrbit|withGas)$/.test(path) && (getPath(spec, path.replace(/\.\w+$/, '.kind')) === 'mass')) p.live = true;
   // A value of the units only sets the physical scale.
   if (path.startsWith('domain.units.') && leaf === 'value') p.scale = true;
   if (f.unit) {

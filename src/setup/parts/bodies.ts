@@ -436,6 +436,7 @@ function massOf(p: MassPart, dx: number): PointMass {
   if (p.massless) m.massless = true;
   if (p.fixed) m.fixed = true;
   if (p.onOrbit) m.onOrbit = true;
+  if (p.withGas) m.withGas = true;
   return m;
 }
 

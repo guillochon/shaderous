@@ -1660,6 +1660,41 @@ velocity. A mass flagged **fixed** (`PointMass.fixed`) is never moved: it still 
 gas and grows. The sink tool places massless particles when its Mass is 0, and fixed ones when
 Fixed is on.
 
+**Groups.** The sink and source tools place a group in one click when their Count is above 1
+(`ui/group_layout.ts`): Count members within a circle of radius Spread around the point clicked
+(a ball in 3D, a span in 1D), each with the tool's full rate and mass. Off Random, they sit on a
+square or cubic lattice aligned with the box, its spacing found by bisection so that the circle
+holds Count points (or, where no spacing gives exactly Count, the nearest count above it, less
+the points farthest out); on Random, they are drawn uniformly from a seeded generator, and the
+session log records each member's position, so a replay does not depend on it. A group that
+would not fit in the run (32 point masses, 8 sources) places nothing; the source tool no longer
+drops its oldest source to make room.
+
+**Moving with the gas.** A mass flagged **with gas** (`PointMass.withGas`, the tools' Move w/
+gas; never with fixed or on-orbit) feels every force a parcel of the gas around it feels:
+pressure, the magnetic field, viscosity, gravity and whatever else the update applies. Rather
+than add those terms one by one, the kick reads the gas's velocity where the mass is,
+$`\mathbf{u}_g = \sum w\rho\mathbf{v} / \sum w\rho`$ with the cloud-in-cell weights $`w`$ of its
+cells (`gravity/mass_gas.wgsl` on the grid, `amr/mass_gas.wgsl` on blocks, one thread per mass
+after the gas's reductions), and changes the mass's velocity by how much that reading changed
+since the last kick:
+$`\mathbf{v} \leftarrow \mathbf{v} + \mathbf{u}_g(\mathbf{x}^{n+1}, t^{n+1}) - \mathbf{u}_g(\mathbf{x}^n, t^n)`$,
+the previous reading kept in the mass's record. Gravity is not kicked in again: the gas's
+velocity has it. A mass placed with velocity $`\boldsymbol\delta`$ relative to the gas (a drag
+of the tool) is given the gas's velocity plus $`\boldsymbol\delta`$ at its first kick, and keeps
+that difference: there is no drag. Following the gas along the mass's own path rather than the
+parcel's, it feels $`(\boldsymbol\delta\cdot\nabla)\mathbf{v}`$ more than the parcel would,
+nothing when it moves with the gas. Light particles with the flag (`PF_WITH_GAS`, the query
+pin's tracer) take the gas's velocity at each kick. A with-gas mass that has mass still pulls
+on the gas, and takes gas into its sink; the gas does not feel the force that carries it. The
+validation tests (`with-gas-*`, on the grid and on blocks): in a polytrope, tracers stay within
+0.16 cells of where they were placed (0.32 on blocks) where unflagged ones fall 19 (38); on the
+contact of a 2D Sod tube they stay within 0.7 cells of it (1.3 on blocks) where unflagged ones
+end 24 cells away; in a layer held up by its magnetic field they move 0.02 cells where unflagged
+ones fall 4; and round a Gresho vortex, over half a turn, they stay on their circle and lag the
+gas by at most 0.08 radians, where an unflagged mass launched at the gas's speed leaves the
+circle.
+
 A source of gas (`hydro/sources.wgsl`) may ride a massless particle (`SourceSpec.carrier`): it
 is then wherever the particle is, and the gas it adds arrives with the particle's velocity.
 The source tool places its sources so unless Fixed is on.
@@ -4779,7 +4814,8 @@ kick, as a point mass's sink takes it; not confirmed).
 **The tools' tracers.** Every Cartesian run in 2D or 3D carries a particle set: its setup's, or
 else one of 4096 slots for the tools, with no deposit and no sinks. The query tool's pin lets go a
 light tracer there (white, larger than the rest), held where it was placed until its Fixed box is
-cleared, and taken out of the run when the pin is; it no longer uses one of the 32 point-mass
+cleared (then moved by gravity, or, with Move w/ gas, carried by the gas as §15 describes), and
+taken out of the run when the pin is; it no longer uses one of the 32 point-mass
 slots. Where a run cannot carry particles (1D, axisymmetric or spherical, mirrored, comoving, a
 shearing box), and on blocks stepped with local timesteps (whose cycles do not step particles
 yet), the tracer is a point mass with a token mass, as before. The session log records the tracer

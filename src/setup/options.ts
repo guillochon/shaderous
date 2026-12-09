@@ -684,6 +684,7 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
       P({ path: 'onOrbit', label: 'Hold on its orbit', tip: 'The other point masses move it; the gas does not: neither the gas\u2019s pull nor what its sink takes changes its motion, and it does not grow. A binary with both masses held keeps the orbit it was given, as in most studies of circumbinary disks. What the sink takes is still counted. Changes take effect without a restart', control: check, default: false, apply: 'live' }),
       P({ path: 'massless', label: 'Massless', tip: 'A particle without a mass of its own: it pulls on nothing and moves as the gas and the masses pull it', control: check, default: false }),
       P({ path: 'fixed', label: 'Held in place', tip: 'Nothing moves it, whatever pulls on it or it takes in', control: check, default: false }),
+      P({ path: 'withGas', label: 'Move with the gas', tip: 'It feels every force a parcel of the gas feels where it is (pressure, magnetic, viscous, gravity, the frame’s), so it is carried as the gas is, keeping any velocity of its own relative to the gas: there is no drag. Not with Held in place or Hold on its orbit. Changes take effect without a restart', control: check, default: false, apply: 'live' }),
     ],
   },
   orbit: {

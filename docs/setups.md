@@ -697,6 +697,7 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `onOrbit` | Hold on its orbit | `true` or `false`. Default `false` | The other point masses move it; the gas does not: neither the gas’s pull nor what its sink takes changes its motion, and it does not grow. A binary with both masses held keeps the orbit it was given, as in most studies of circumbinary disks. What the sink takes is still counted. Changes take effect without a restart |
 | `massless` | Massless | `true` or `false`. Default `false` | A particle without a mass of its own: it pulls on nothing and moves as the gas and the masses pull it |
 | `fixed` | Held in place | `true` or `false`. Default `false` | Nothing moves it, whatever pulls on it or it takes in |
+| `withGas` | Move with the gas | `true` or `false`. Default `false` | It feels every force a parcel of the gas feels where it is (pressure, magnetic, viscous, gravity, the frame’s), so it is carried as the gas is, keeping any velocity of its own relative to the gas: there is no drag. Not with Held in place or Hold on its orbit. Changes take effect without a restart |
 
 **`orbit`** (Orbit). Not an object: puts two bodies on a Kepler orbit
 

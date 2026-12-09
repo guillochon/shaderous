@@ -21,6 +21,8 @@ export const PF_TOOL = 8;
 export const PF_GONE = 16;
 /** a star made from the gas by the Schmidt law (Problem.stars): it takes no gas */
 export const PF_STAR = 32;
+/** A tool's tracer that moves with the gas, at its velocity (particles/kick.wgsl). */
+export const PF_WITH_GAS = 64;
 /** HEAD words (particles/common.wgsl). */
 const PH_COUNT = 3;
 const PH_NEXT_ID = 7;
@@ -129,6 +131,8 @@ export interface ParticleHost {
   /** the <pgather> and <ppotential> slots, and the bindings they declare */
   slots: Slots;
   fieldBindings: () => Record<number, Bindable>;
+  /** The gas's (rho, rho v) of each state parity, for the kick's tracers that move with the gas (binding 89 of the <pgather> slot). */
+  gasBindings: (parity: number) => Record<number, Bindable>;
   /** The uniform grid's cells: the particles' mass is deposited into a sum per cell for the Poisson source. */
   depositCells?: number;
   /** Or the block grid's slots: a sum per leaf cell, BS^3 a slot (particles/deposit_blocks.wgsl). */
@@ -197,8 +201,8 @@ export class ParticleSet {
   /** The density the deposit's fixed point is scaled to (setDepositScale). */
   private rhoRef = 1;
   private gDrift!: GPUBindGroup;
-  private gKick!: GPUBindGroup;
-  private gEval!: GPUBindGroup;
+  private gKick: GPUBindGroup[] = [];
+  private gEval: GPUBindGroup[] = [];
   private gPartial!: GPUBindGroup;
   private gTotal!: GPUBindGroup;
   /** Slots the CPU last wrote; the GPU may have added more since (count()). */
@@ -431,8 +435,8 @@ export class ParticleSet {
     const field = h.fieldBindings();
     this.gDrift = bindGroup(d, this.pDrift, base);
     if (this.pAppend) this.gAppend = bindGroup(d, this.pAppend, { ...base, 86: this.args, 87: this.appendIn!, 88: this.appendOut! });
-    this.gKick = bindGroup(d, this.pKick, { ...base, 20: h.bh, ...field });
-    this.gEval = bindGroup(d, this.pEval, { ...base, 20: h.bh, ...field });
+    this.gKick = [0, 1].map((p) => bindGroup(d, this.pKick, { ...base, 20: h.bh, ...field, ...h.gasBindings(p) }));
+    this.gEval = [0, 1].map((p) => bindGroup(d, this.pEval, { ...base, 20: h.bh, ...field, ...h.gasBindings(p) }));
     const red = { 0: h.params, 70: this.pos, 71: this.vel, 72: this.acc, 73: this.head, 74: this.pu, 76: this.parts, 77: this.out, ...field };
     this.gHeavy = bindGroup(d, this.pHeavy, { 0: h.params, 20: h.bh, 70: this.pos, 72: this.acc, 73: this.head, 74: this.pu, 81: this.lp });
     this.gPartial = bindGroup(d, this.pPartial, red);
@@ -472,10 +476,13 @@ export class ParticleSet {
     pass.dispatchWorkgroupsIndirect(this.args, 0);
   }
 
-  /** Accelerations from the field just written, and the closing half kick (`live`), or the accelerations alone. */
-  encodeKick(pass: GPUComputePassEncoder, live: boolean) {
+  /**
+   * Accelerations from the field just written, and the closing half kick (`live`), or the
+   * accelerations alone; the gas as it is in state `parity` (for the tracers that move with it).
+   */
+  encodeKick(pass: GPUComputePassEncoder, live: boolean, parity: number) {
     pass.setPipeline(live ? this.pKick : this.pEval);
-    pass.setBindGroup(0, live ? this.gKick : this.gEval);
+    pass.setBindGroup(0, (live ? this.gKick : this.gEval)[parity]);
     pass.dispatchWorkgroupsIndirect(this.args, 0);
   }
 
@@ -631,9 +638,9 @@ export class ParticleSet {
     }
   }
 
-  /** A tool's tracer held where it is or let go. */
-  setToolFixed(slot: number, fixed: boolean) {
-    this.setFlags(slot, PF_TOOL | (fixed ? PF_FIXED : 0));
+  /** A tool's tracer held where it is or let go: as gravity takes it, or (`withGas`) at the gas's velocity. */
+  setToolFixed(slot: number, fixed: boolean, withGas = false) {
+    this.setFlags(slot, PF_TOOL | (fixed ? PF_FIXED : 0) | (withGas && !fixed ? PF_WITH_GAS : 0));
   }
 
   /** A tool's tracer taken out of the run (its slot is not used again). */

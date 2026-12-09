@@ -314,6 +314,11 @@ details[open] > summary .sum { display: none; }
 /* A one-dimensional run: the brush reaches across the whole height, so it is a span with end caps. */
 #brush path.span { display: none; fill: none; stroke: var(--tint); stroke-opacity: 0.75; stroke-width: 1.5; stroke-linecap: round; }
 #brush.one path.span { display: block; }
+/* A group (the sink and source tools' Count): the circle it spreads over, and each member's own. */
+#brush.group circle, #brush.group ellipse, #brush.group path.span { display: none !important; }
+#brush path.spread { fill: none; stroke: var(--tint); stroke-opacity: 0.55; stroke-width: 1; stroke-dasharray: 6 4; }
+#brush path.members { fill: color-mix(in srgb, var(--tint) 10%, transparent); stroke: var(--tint); stroke-opacity: 0.8; stroke-width: 1; }
+#brush.active path.members { stroke-width: 1.5; fill: color-mix(in srgb, var(--tint) 22%, transparent); }
 #brush.one circle, #brush.one ellipse { display: none !important; }
 #brush.one.active path.span { stroke-opacity: 1; stroke-width: 2.5; animation: span-pulse 0.7s ease-in-out infinite alternate; }
 @keyframes span-pulse { from { stroke-opacity: 1; } to { stroke-opacity: 0.6; } }

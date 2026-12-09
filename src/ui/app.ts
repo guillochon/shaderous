@@ -25,7 +25,7 @@ import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, distanceAt, 
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, type TermCylinder, type TermSphere } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
-import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR } from '../particles/particles';
+import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR, PF_WITH_GAS } from '../particles/particles';
 import { type CellProbe, configFor, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
@@ -56,6 +56,7 @@ import { decodeSetupParam, encodeSetupParam, formatSetup, MAX_LINK, readSetup } 
 import { compiledFrom, isParamPath, paramFeatures } from '../setup/compile';
 import { optionAt, valueAt } from '../setup/options';
 import { changeBetween, runningSpec, sameSetup, setSetting, type Setting } from '../setup/running';
+import { groupLayout, groupSpacing } from './group_layout';
 import { SessionRecorder, base64ToF32, planeOutline, pullOps, pullStep, queryDiff, type Action, type MassRole, type PlaneShape, type StarAction } from './session';
 import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type SetupSpec } from '../setup/spec';
 import { openSetupDialog } from './setup/dialog';
@@ -544,24 +545,44 @@ let shapeMode: ShapeMode = 'rect';
 let obstacleErase = false;
 /**
  * `mass` and `soften` are the sink tool's: the mass of the sink, as a multiple of the gas in the
- * box, and the softening length of its gravity, as a share of the box.
+ * box, and the softening length of its gravity, as a share of the box. `count` and `spread` are
+ * the sink and source tools': how many one click places, and the radius of the circle (a ball
+ * in 3D) they are placed in, as a share of the box.
  */
-const toolParams: Record<ToolKind, { size: number; softness: number; amount: number; mass: number; soften: number }> = {
-  mass: { size: 0.06, softness: 0.5, amount: 0.25, mass: 0, soften: 0.04 },
-  velocity: { size: 0.08, softness: 0.5, amount: 0, mass: 0, soften: 0.04 },
-  temperature: { size: 0.06, softness: 0.5, amount: 0, mass: 0, soften: 0.04 },
-  obstacle: { size: 0, softness: 0, amount: 0, mass: 0, soften: 0.04 },
-  field: { size: 0.08, softness: 0.5, amount: 0, mass: 0, soften: 0.04 },
-  pull: { size: 0.1, softness: 0.7, amount: 0.5, mass: 0, soften: 0.04 },
-  source: { size: 0.04, softness: 0.5, amount: 0.25, mass: 0, soften: 0.04 },
-  sink: { size: 0.04, softness: 0.5, amount: 0.25, mass: 0, soften: 0.04 },
-  star: { size: 0.1, softness: 0, amount: 0, mass: 0, soften: 0.04 },
-  query: { size: 0, softness: 0, amount: 0, mass: 0, soften: 0.04 },
-  profile: { size: 0, softness: 0, amount: 0, mass: 0, soften: 0.04 },
+type ToolSettings = { size: number; softness: number; amount: number; mass: number; soften: number; count: number; spread: number };
+const toolDefaults = (size: number, softness: number, amount: number): ToolSettings => ({ size, softness, amount, mass: 0, soften: 0.04, count: 1, spread: 0.1 });
+const toolParams: Record<ToolKind, ToolSettings> = {
+  mass: toolDefaults(0.06, 0.5, 0.25),
+  velocity: toolDefaults(0.08, 0.5, 0),
+  temperature: toolDefaults(0.06, 0.5, 0),
+  obstacle: toolDefaults(0, 0, 0),
+  field: toolDefaults(0.08, 0.5, 0),
+  pull: toolDefaults(0.1, 0.7, 0.5),
+  source: toolDefaults(0.04, 0.5, 0.25),
+  sink: toolDefaults(0.04, 0.5, 0.25),
+  star: toolDefaults(0.1, 0, 0),
+  query: toolDefaults(0, 0, 0),
+  profile: toolDefaults(0, 0, 0),
 };
 /** The sink tool, and the source tool, place ones that stay where they are put. */
 let sinkFixed = false;
 let sourceFixed = false;
+/** Not fixed, they move with the gas (Move w/ gas): carried as a parcel of it would be. */
+let sinkWithGas = false;
+let sourceWithGas = false;
+/** A group (Count > 1) is drawn at random within its spread, rather than on a lattice. */
+let sinkRandom = false;
+let sourceRandom = false;
+/** The seed of the random layout on show: the click places that one, then draws a new seed. */
+let groupSeed = 1;
+const newGroupSeed = () => (groupSeed = (Math.random() * 2 ** 32) >>> 0 || 1);
+/** The sink or source tool's group settings. */
+const groupOf = (kind: 'sink' | 'source') => ({
+  count: toolParams[kind].count,
+  spread: toolParams[kind].spread,
+  random: kind === 'sink' ? sinkRandom : sourceRandom,
+  seed: groupSeed,
+});
 /** The tool in hand places something that moves: a sink or a source that is not fixed. */
 const toolMoves = () => (tool === 'sink' && !sinkFixed) || (tool === 'source' && !sourceFixed);
 /** The sink tool places a point mass rather than a massless sink. */
@@ -623,7 +644,11 @@ $('tools').innerHTML =
     <label class="scrub" id="tp-beta-row" title="Plasma beta at the star's center: the gas pressure over the magnetic pressure B² / 2 there (a random field's on average). The larger, the weaker the field"><input id="tp-beta" type="range" min="1" max="7" step="0.05" aria-label="Plasma beta at the star's center" /><span>β<output id="tp-beta-out"></output></span></label>
     ${slider('mass', 'Mass', 'Mass of the sink, as a multiple of the gas in the box. At 0 it is a particle without mass: it takes gas away at the Flux rate and moves as gravity takes it, but pulls on nothing and never grows. With a mass it is a point mass with softened gravity: it pulls on the gas and grows by what it takes in', 0, 2)}
     ${slider('soften', 'Soft', 'Softening length of the point mass\u2019s gravity, as a share of the box: within it the pull falls away instead of growing without limit, so gas and other masses can pass close by. Size is the radius of its sink', 0.002, 0.3)}
-    <button id="tool-fixed" aria-pressed="false" title="Fixed: it stays where it is placed, whatever pulls on it (and a drag aims a source\u2019s gas). Off: it moves as gravity takes it, and a drag sets it going">Fixed</button>
+    ${slider('count', 'Count', 'How many one click places', 1, 32)}
+    ${slider('spread', 'Spread', 'Radius of the circle the group is placed in', 0, 1)}
+    <button id="tool-random" aria-pressed="false" title="Random: the group\u2019s members are drawn at random within the spread (the layout shown is the one a click places). Off: they sit on a regular grid clipped to the circle">Random</button>
+    <button id="tool-fixed" aria-pressed="false" title="Fixed: it stays where it is placed, whatever pulls on it (and a drag aims a source\u2019s gas). Off: it moves as gravity takes it (or, with Move w/ gas, as the gas carries it), and a drag sets it going">Fixed</button>
+    <button id="tool-with-gas" aria-pressed="false" title="Move w/ gas: it feels every force a parcel of the gas feels where it is (pressure, magnetic, viscous, gravity), so it is carried as the gas is. A drag gives it a velocity of its own relative to the gas, which it keeps: there is no drag. Off: gravity alone moves it">Move w/ gas</button>
     <button id="tool-rest" aria-pressed="true" title="p = 0 for new mass: added gas arrives at rest and shares the momentum already there, slowing the flow. Off: it arrives with the local velocity">p = 0</button>
     <div id="tool-shapes">${SHAPES.map((q) => `<button id="shape-${q.mode}" aria-pressed="false" aria-label="${q.mode}" title="${q.title}">${q.icon}</button>`).join('')}</div>
     <button id="tool-erase" aria-pressed="false" title="Erase: the shape drawn turns obstacle back into gas, at rest">Erase</button>
@@ -728,8 +753,22 @@ function syncTools() {
   $('tool-clear').title = tool === 'sink' ? 'Remove every sink placed with this tool, with or without a mass' : 'Remove every source';
   $('tool-clear').textContent = mine ? `Clear ${mine}` : 'Clear';
   $<HTMLButtonElement>('tool-clear').disabled = mine === 0;
-  $('tool-fixed').hidden = tool !== 'sink' && tool !== 'source';
+  $('tool-fixed').hidden = !flux;
   $('tool-fixed').setAttribute('aria-pressed', String(tool === 'source' ? sourceFixed : sinkFixed));
+  $('tool-with-gas').hidden = !flux || (tool === 'source' ? sourceFixed : sinkFixed);
+  $('tool-with-gas').setAttribute('aria-pressed', String(tool === 'source' ? sourceWithGas : sinkWithGas));
+  // A group: how many, how far they spread, and whether they are scattered at random.
+  const free = flux ? groupRoom(tool as 'sink' | 'source') : 1;
+  if (flux) q.count = Math.max(1, Math.min(q.count, Math.max(1, free)));
+  const group = flux && q.count > 1;
+  $('tp-count-row').hidden = !flux;
+  $('tp-spread-row').hidden = $('tool-random').hidden = !group;
+  $('tool-random').setAttribute('aria-pressed', String(tool === 'source' ? sourceRandom : sinkRandom));
+  if (flux && cfg) {
+    const n = cfg.ndim;
+    $('tp-spread-row').title = `Spread: the radius of the circle${n === 3 ? ' (here a ball)' : n === 1 ? ' (here a span)' : ''} the group is placed in, as a share of the box, from one cell to half the box. Its ${q.count} members are then about ${fmtLength(groupSpacing(q.count, q.spread, n))} apart`;
+    $('tp-count-row').title = `Count: how many one click places, each with the full Flux${tool === 'sink' ? ' (and Mass)' : ''} set here. At 1 the tool places one, where it is clicked. The run can take ${Math.max(0, free)} more now`;
+  }
   $('tool-rest').hidden = tool !== 'mass';
   $('tool-rest').setAttribute('aria-pressed', String(massAtRest));
   // An obstacle is drawn as a shape, not painted with a brush.
@@ -745,14 +784,16 @@ function syncTools() {
   else if (!stroke) $('brush').style.display = 'none'; // until the pointer next moves
   const mr = massRange();
   if (mr && tool === 'sink' && q.mass > 0) q.mass = Math.min(mr.hi, Math.max(mr.lo, q.mass));
-  for (const k of ['size', 'softness', 'amount', 'mass', 'soften'] as const) {
+  for (const k of ['size', 'softness', 'amount', 'mass', 'soften', 'count', 'spread'] as const) {
     const el = $<HTMLInputElement>(`tp-${k}`);
     if (k === 'soften') el.step = '0.002';
+    if (k === 'count') [el.min, el.max, el.step] = ['1', String(Math.max(2, Math.min(MAX_MASSES, free))), '1'];
+    if (k === 'spread') [el.min, el.max, el.step] = ['0', '1', '0.001'];
     const log = k === 'mass' && mr;
     if (k === 'mass') [el.min, el.max, el.step] = log ? ['0', '1', '0.001'] : ['0', '2', '0.01'];
     // A sink's flux goes all the way down to none: a point mass that only orbits.
     if (k === 'amount') [el.min, el.max] = [tool === 'sink' ? '0' : '0.01', tool === 'pull' ? '0.9' : '1'];
-    const pos = log ? massPos(q.mass, mr) : q[k];
+    const pos = log ? massPos(q.mass, mr) : k === 'spread' ? massPos(q.spread, spreadRange()) : q[k];
     el.value = String(pos);
     el.style.setProperty('--p', `${(100 * (pos - +el.min)) / (+el.max - +el.min)}%`);
   }
@@ -781,8 +822,27 @@ const massPos = (x: number, r: { lo: number; hi: number }) =>
   x <= 0 ? 0 : Math.min(1, Math.max(0.001, Math.log(x / r.lo) / Math.log(r.hi / r.lo)));
 const massAt = (p: number, r: { lo: number; hi: number }) => (p <= 0 ? 0 : r.lo * (r.hi / r.lo) ** p);
 
-type ToolSlider = 'size' | 'softness' | 'amount' | 'mass' | 'soften' | 'rhoc' | 'beta';
-const TOOL_SLIDERS: ToolSlider[] = ['size', 'softness', 'amount', 'mass', 'soften', 'rhoc', 'beta'];
+/** The Spread slider's range, logarithmic: from one cell to half the box (as shares of the box). */
+const spreadRange = () => ({ lo: Math.min(0.5, 1 / Math.max(1, cfg?.n ?? 256)), hi: 0.5 });
+/**
+ * How many more the sink or source tool may place now: what is free of the run's point masses
+ * (a sink, or a moving source's particle, takes one) and of its sources.
+ */
+function groupRoom(kind: 'sink' | 'source', fixed = sourceFixed): number {
+  const masses = MAX_MASSES - (sim?.massCount ?? 0);
+  if (kind === 'sink') return masses;
+  const left = MAX_SOURCES - sources.length;
+  return fixed ? left : Math.min(left, masses);
+}
+/** A length given as a share of the box, as the Size slider shows one. */
+function fmtLength(share: number): string {
+  const u = units();
+  if (u.physical && unitSys !== 'code') return `${fmt3(share * cfg.problem.box * u.scale('length'))} ${u.label('length')}`;
+  return `${+(100 * share).toPrecision(2)}%`;
+}
+
+type ToolSlider = 'size' | 'softness' | 'amount' | 'mass' | 'soften' | 'count' | 'spread' | 'rhoc' | 'beta';
+const TOOL_SLIDERS: ToolSlider[] = ['size', 'softness', 'amount', 'mass', 'soften', 'count', 'spread', 'rhoc', 'beta'];
 /** The star tool's sliders that hold the log10 of what they set. */
 const logSlider = (k: ToolSlider): k is 'rhoc' | 'beta' => k === 'rhoc' || k === 'beta';
 
@@ -812,7 +872,9 @@ function toolReadout(k: ToolSlider): { factor: number; unit: string } {
     case 'size':
       if (pu) return { factor: (box * unitOf(pu, 'length')) / ASTRO.Rsun, unit: ' R☉' };
       return shown ? phys(box, 'length') : { factor: 100, unit: '%' };
-    case 'soften': return shown ? phys(box, 'length') : { factor: 100, unit: '%' };
+    case 'soften':
+    case 'spread': return shown ? phys(box, 'length') : { factor: 100, unit: '%' };
+    case 'count': return { factor: 1, unit: '' };
     case 'beta': return { factor: 1, unit: '' };
     case 'softness': return { factor: 1, unit: '' };
     case 'mass': return shown ? phys(lastDiag?.mass ?? box ** cfg.ndim, 'mass') : { factor: 1, unit: '\u00d7' };
@@ -836,7 +898,8 @@ function showToolValues() {
   for (const k of TOOL_SLIDERS) {
     const { unit } = toolReadout(k);
     const v = toolShown(k);
-    $(`tp-${k}-out`).textContent = unit === '%' ? `${Math.round(v)}%` : k === 'softness' ? v.toFixed(2) : `${fmt3(v)}${unit}`;
+    $(`tp-${k}-out`).textContent =
+      k === 'count' ? String(Math.round(v)) : unit === '%' ? (k === 'spread' && v < 10 ? `${+v.toPrecision(2)}%` : `${Math.round(v)}%`) : k === 'softness' ? v.toFixed(2) : `${fmt3(v)}${unit}`;
   }
 }
 
@@ -869,10 +932,10 @@ function editToolValue(k: ToolSlider) {
     if (!apply || !Number.isFinite(v) || tool === null || readsOnly(tool)) return;
     const x = v / toolReadout(k).factor;
     if (logSlider(k) && !(x > 0)) return;
-    const mr = k === 'mass' ? massRange() : null;
+    const mr = k === 'mass' ? massRange() : k === 'spread' ? spreadRange() : null;
     const setting = mr
-      ? (x <= 0 ? 0 : Math.min(mr.hi, Math.max(mr.lo, x)))
-      : Math.min(+range.max, Math.max(+range.min, logSlider(k) ? Math.log10(x) : x));
+      ? (x <= 0 ? (k === 'spread' ? mr.lo : 0) : Math.min(mr.hi, Math.max(mr.lo, x)))
+      : Math.min(+range.max, Math.max(+range.min, logSlider(k) ? Math.log10(x) : k === 'count' ? Math.round(x) : x));
     // A star's mass is whatever is typed, within the slider's range or not.
     if (tool === 'star' && (k === 'rhoc' || k === 'size')) starSet = true;
     if (k === 'rhoc') starLogRho = Math.log10(x);
@@ -969,16 +1032,17 @@ $('tool-erase').addEventListener('click', () => {
   obstacleErase = !obstacleErase;
   syncTools();
 });
-for (const k of ['size', 'softness', 'amount', 'mass', 'soften'] as const) {
+for (const k of ['size', 'softness', 'amount', 'mass', 'soften', 'count', 'spread'] as const) {
   $(`tp-${k}`).addEventListener('input', () => {
     if (!tool) return;
-    const v = +$<HTMLInputElement>(`tp-${k}`).value;
-    const mr = k === 'mass' ? massRange() : null;
+    const raw = +$<HTMLInputElement>(`tp-${k}`).value;
+    const v = k === 'count' ? Math.round(raw) : raw;
+    const mr = k === 'mass' ? massRange() : k === 'spread' ? spreadRange() : null;
     // A star keeps its mass as its size changes: the two are set apart.
     if (tool === 'star' && k === 'size') {
       starSet = true;
       keepStarMass(() => (toolParams.star.size = v));
-    } else toolParams[tool][k] = mr ? massAt(v, mr) : v;
+    } else toolParams[tool][k] = mr ? (k === 'spread' ? Math.max(mr.lo, massAt(v, mr)) : massAt(v, mr)) : v;
     syncTools();
   });
 }
@@ -1006,6 +1070,16 @@ for (const n of STAR_INDICES) {
 $('tool-fixed').addEventListener('click', () => {
   if (tool === 'source') sourceFixed = !sourceFixed;
   else sinkFixed = !sinkFixed;
+  syncTools();
+});
+$('tool-with-gas').addEventListener('click', () => {
+  if (tool === 'source') sourceWithGas = !sourceWithGas;
+  else sinkWithGas = !sinkWithGas;
+  syncTools();
+});
+$('tool-random').addEventListener('click', () => {
+  if (tool === 'source') sourceRandom = !sourceRandom;
+  else sinkRandom = !sinkRandom;
   syncTools();
 });
 $('tool-rest').addEventListener('click', () => {
@@ -4928,10 +5002,12 @@ let pin: (Thing & { own?: boolean }) | null = null;
 let pinCell: CellProbe | null = null;
 /** The pinned tracer's Fixed as last set here, until the masses read back show it (undefined: as read). */
 let pinFixed: boolean | undefined;
+/** And its Move w/ gas, likewise. */
+let pinWithGas: boolean | undefined;
 let pinAsked = 0;
 let pinBusy = false;
 /** A pinned light tracer as last read back: where it is, how it moves, whether it is held, whether it has left the box. */
-let pinTracer: { pos: number[]; vel: number[]; fixed: boolean; gone: boolean } | null = null;
+let pinTracer: { pos: number[]; vel: number[]; fixed: boolean; withGas?: boolean; gone: boolean } | null = null;
 /** A pinned star as last read back (its accretion rate from the readings in pinStarHist), and those readings: the run's time and the star's mass. */
 let pinStar: { pos: number[]; vel: number[]; mass: number; gone: boolean; mdot: number } | null = null;
 let pinStarHist: { t: number; m: number }[] = [];
@@ -4989,6 +5065,7 @@ function dropPin() {
   pin = null;
   pinCell = null;
   pinFixed = undefined;
+  pinWithGas = undefined;
   pinTracer = null;
   pinStar = null;
   pinStarHist = [];
@@ -5161,6 +5238,7 @@ async function pinAt(clientX: number, clientY: number) {
   pin = to;
   pinCell = null;
   pinFixed = undefined;
+  pinWithGas = undefined;
   pinTracer = 'tracer' in to ? tracer : null;
   recorded = null;
   queryView.reset();
@@ -5214,7 +5292,7 @@ function updatePin(now: number) {
     s.particles.readSlot(slot).then(
       async (t) => {
         if (s === sim && t && pin && 'tracer' in pin && pin.tracer === slot) {
-          pinTracer = { pos: t.pos, vel: t.vel, fixed: (t.flags & PF_FIXED) !== 0, gone: (t.flags & PF_DEAD) !== 0 };
+          pinTracer = { pos: t.pos, vel: t.vel, fixed: (t.flags & PF_FIXED) !== 0, withGas: (t.flags & PF_WITH_GAS) !== 0, gone: (t.flags & PF_DEAD) !== 0 };
           const c = pinTracer.gone ? null : await probeAt(s, pinTracer.pos.map((v, a) => boxFrac(cfg, v, a)), true).catch(() => null);
           if (s === sim) pinCell = c;
         }
@@ -5397,6 +5475,9 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
   const canFix = lightPinned || (!!tracer && tracer.massless && !(tracer.sinkRate > 0 && tracer.sinkRadius > 0) && !sources.some((q) => pin && 'mass' in pin && q.carrier === pin.mass));
   ($('cell-fixed-row') as HTMLElement).hidden = !canFix;
   if (canFix && document.activeElement !== cellFixed) cellFixed.checked = pinFixed ?? (lightPinned ? pinTracer!.fixed : tracer!.fixed);
+  // Let go, it may move with the gas instead of as gravity takes it.
+  ($('cell-with-gas-row') as HTMLElement).hidden = !canFix || cellFixed.checked;
+  if (canFix && document.activeElement !== cellWithGas) cellWithGas.checked = pinWithGas ?? (lightPinned ? !!pinTracer!.withGas : tracer!.withGas);
   cellPop.hidden = false;
   // Beside the pointer (or what it is pinned to), kept on screen.
   const pw = cellPop.offsetWidth;
@@ -5471,19 +5552,24 @@ $('cell-export').addEventListener('click', () => {
 });
 $('cell-remove').addEventListener('click', removePinned);
 const cellFixed = $('cell-fixed') as HTMLInputElement;
-cellFixed.addEventListener('change', () => {
+const cellWithGas = $('cell-with-gas') as HTMLInputElement;
+/** The pinned tracer held, or let go as gravity takes it or (Move w/ gas) as the gas carries it: to the run and to the log. */
+function setPinMotion(el: HTMLInputElement) {
   if (!sim || !pin || 'source' in pin || 'star' in pin || 'spot' in pin) return;
   pinFixed = cellFixed.checked;
+  pinWithGas = cellWithGas.checked;
+  const withGas = !pinFixed && pinWithGas;
   if ('tracer' in pin) {
-    sim.particles?.setToolFixed(pin.tracer, pinFixed);
-    logAction({ kind: 'tracerFix', slot: pin.tracer, fixed: pinFixed });
-    cellFixed.blur();
-    return;
+    sim.particles?.setToolFixed(pin.tracer, pinFixed, withGas);
+    logAction({ kind: 'tracerFix', slot: pin.tracer, fixed: pinFixed, ...(withGas ? { withGas } : {}) });
+  } else {
+    sim.setTracerFixed(pin.mass, pinFixed, withGas);
+    logAction({ kind: 'fix', index: pin.mass, fixed: pinFixed, ...(withGas ? { withGas } : {}) });
   }
-  sim.setTracerFixed(pin.mass, pinFixed);
-  logAction({ kind: 'fix', index: pin.mass, fixed: pinFixed });
-  cellFixed.blur();
-});
+  el.blur();
+}
+cellFixed.addEventListener('change', () => setPinMotion(cellFixed));
+cellWithGas.addEventListener('change', () => setPinMotion(cellWithGas));
 
 // --- the equations at a pinned cell ---------------------------------------------------------
 // The pinned readout shows the equations the run solves, each term colored by its size in that
@@ -5978,7 +6064,9 @@ function updateGuides() {
   renderer.guides = on ? guideAt : null;
   // Its ball, with the contour levels drawn on its surface (render/raymarch.wgsl).
   const kind = stroke?.kind ?? tool;
-  renderer.ball = on && guideAt && kind ? { pos: [guideAt[0], guideAt[1], guideAt[2]], radius: toolParams[kind].size } : null;
+  // (A group's: the ball it spreads over.)
+  const ballR = kind && (kind === 'sink' || kind === 'source') && toolParams[kind].count > 1 ? toolParams[kind].spread : kind ? toolParams[kind].size : 0;
+  renderer.ball = on && guideAt && kind ? { pos: [guideAt[0], guideAt[1], guideAt[2]], radius: ballR } : null;
 }
 
 /** Outline of the brush under the pointer, and the arrow of a velocity stroke. */
@@ -6009,6 +6097,7 @@ function drawBrush(px?: number, py?: number) {
   svg.classList.toggle('minus', active && stroke!.shift && kind !== 'velocity');
   svg.classList.toggle('ball', cfg.ndim === 3);
   const radius = toolParams[kind].size * scale;
+  drawGroup(kind, pos, scale);
   const circle = svg.querySelector('circle')!;
   circle.setAttribute('cx', String(x));
   circle.setAttribute('cy', String(y));
@@ -6033,6 +6122,38 @@ function drawBrush(px?: number, py?: number) {
     const k = Math.min(1, fullDrag() / Math.max(Math.hypot(dx, dy), 1e-6));
     for (const [name, v] of [['x1', x], ['y1', y], ['x2', x + dx * k], ['y2', y + dy * k]] as const) line.setAttribute(name, String(v));
   }
+}
+
+/**
+ * The brush of a group (the sink or source tool with Count > 1): the circle it spreads over,
+ * dashed, and each member's own circle of the tool's Size where a click would put it, projected
+ * onto the screen (in 3D members before and behind one another overlap). Cleared otherwise.
+ */
+function drawGroup(kind: ToolKind, centre: Vec3, scale: number) {
+  const radius = toolParams[kind].size * scale;
+  const svg = $('brush');
+  const g = kind === 'sink' || kind === 'source' ? groupOf(kind) : null;
+  const on = !!g && g.count > 1 && !!cfg;
+  svg.classList.toggle('group', on);
+  let members = '';
+  let spread = '';
+  if (on) {
+    const at = projector();
+    const c = at(centre);
+    const f = (v: number) => v.toFixed(1);
+    const ring = (x: number, y: number, r: number) => `M${f(x - r)} ${f(y)}a${f(r)} ${f(r)} 0 1 0 ${f(2 * r)} 0a${f(r)} ${f(r)} 0 1 0 ${f(-2 * r)} 0`;
+    // (The spread is drawn at the scale the brush's Size is.)
+    const rs = g.spread * scale;
+    if (cfg.ndim === 1) spread = `M${f(c.x - rs)} ${f(c.y)}H${f(c.x + rs)}`;
+    else spread = ring(c.x, c.y, rs);
+    for (const p of groupPositions(centre, g)) {
+      if (!p) continue;
+      const m = at(p);
+      members += cfg.ndim === 1 ? `M${f(m.x - radius)} ${f(m.y - 4)}V${f(m.y + 4)}M${f(m.x - radius)} ${f(m.y)}H${f(m.x + radius)}M${f(m.x + radius)} ${f(m.y - 4)}V${f(m.y + 4)}` : ring(m.x, m.y, radius);
+    }
+  }
+  svg.querySelector('path.members')!.setAttribute('d', members);
+  svg.querySelector('path.spread')!.setAttribute('d', spread);
 }
 
 /** The scales the tools measure against now: the densest gas and a reference speed. */
@@ -6092,7 +6213,7 @@ function endStroke(apply: boolean) {
  * The point mass the sink tool places at `pos` (in fractions of the box), moving at `vel`: what
  * placeMass() adds to the run and what the preview of its orbit is drawn for.
  */
-function massSpec(pos: Vec3, vel: Vec3, q: { size: number; amount: number; mass: number; soften: number }, fixed = sinkFixed): PointMass {
+function massSpec(pos: Vec3, vel: Vec3, q: { size: number; amount: number; mass: number; soften: number }, fixed = sinkFixed, withGas = sinkWithGas): PointMass {
   const box = cfg.problem.box;
   // The gas in the box sets the scale; with no readback yet, a box of unit density does.
   const gas = lastDiag?.mass ?? box ** cfg.ndim;
@@ -6104,6 +6225,8 @@ function massSpec(pos: Vec3, vel: Vec3, q: { size: number; amount: number; mass:
     vel: fixed ? [0, 0, 0] : two ? [vel[0], vel[1], 0] : vel,
     sinkRadius: q.size * box,
     fixed,
+    // Moving with the gas: the drag's velocity is its own, relative to the gas's.
+    ...(withGas && !fixed ? { withGas: true, relGas: true } : {}),
   };
   if (!(q.mass > 0)) {
     // Without a mass: a token one, a billionth of the gas, so that it has an orbit to follow
@@ -6128,7 +6251,7 @@ function starSpec(pos: Vec3, vel: Vec3): PointMass {
   };
 }
 
-function carrierSpec(pos: Vec3, vel: Vec3, size: number): PointMass {
+function carrierSpec(pos: Vec3, vel: Vec3, size: number, withGas = false): PointMass {
   const box = cfg.problem.box;
   const gas = lastDiag?.mass ?? box ** cfg.ndim;
   const two = cfg.ndim < 3;
@@ -6141,6 +6264,7 @@ function carrierSpec(pos: Vec3, vel: Vec3, size: number): PointMass {
     sinkRadius: 0,
     sinkRate: 0,
     massless: true,
+    ...(withGas ? { withGas: true, relGas: true } : {}),
   };
 }
 
@@ -6165,9 +6289,9 @@ function strokeAim(s: Stroke, still = false): { at: ReturnType<typeof locate>; v
  * softening the tool's, and its sink's rate the tool's flux (25% is the orbital rate at the
  * edge). Without one it is a massless particle (massSpec).
  */
-function placeMass(pos: Vec3, vel: Vec3, q: { size: number; amount: number; mass: number; soften: number }, fixed = sinkFixed): boolean {
+function placeMass(pos: Vec3, vel: Vec3, q: { size: number; amount: number; mass: number; soften: number }, fixed = sinkFixed, withGas = sinkWithGas): boolean {
   if (!sim) return false;
-  const spec = massSpec(pos, vel, q, fixed);
+  const spec = massSpec(pos, vel, q, fixed, withGas);
   // Gravity needs a constant: a preset without one gets G = 1, shown in the Gravity section.
   // (A massless particle leaves it without: the gas then does not pull on it.)
   if (!(cfg.G > 0) && !spec.massless) cfg.G = 1;
@@ -6184,17 +6308,24 @@ function placeMass(pos: Vec3, vel: Vec3, q: { size: number; amount: number; mass
 
 /**
  * Place a source with the source tool: at `pos` (in fractions of the box), its gas leaving at
- * `vel`, or, not fixed, riding a massless particle set moving at `vel`. Its flux is the tool's,
- * measured against the densest gas and the time a signal takes to cross it (`refs`).
+ * `vel`, or, not fixed, riding a massless particle set moving at `vel` (with `withGas`, moving
+ * with the gas, at `vel` relative to it). Its flux is the tool's, measured against the densest
+ * gas and the time a signal takes to cross it (`refs`). A run that holds MAX_SOURCES already
+ * takes no more: nothing placed earlier makes room. `push` false leaves the sources to be sent
+ * to the run by the caller (placeGroup, once for the group).
  */
-function placeSource(pos: Vec3, vel: Vec3, q: { size: number; softness: number; amount: number }, fixed: boolean, refs: { rhoMax: number; vRef: number }): boolean {
+function placeSource(pos: Vec3, vel: Vec3, q: { size: number; softness: number; amount: number }, fixed: boolean, refs: { rhoMax: number; vRef: number }, withGas = false, push = true): boolean {
   if (!sim) return false;
+  if (sources.length >= MAX_SOURCES) {
+    notice(`A run holds at most ${MAX_SOURCES} sources`);
+    return false;
+  }
   const perTime = (q.amount * (refs.vRef || 1)) / (q.size * cfg.problem.box);
   const source: SourceSpec = { pos, radius: q.size, softness: q.softness, vel, rate: perTime * refs.rhoMax, decay: 0 };
   if (!fixed) {
     // A source that moves rides a massless particle, which the drag set going: the gas it
     // adds leaves with the particle's velocity, not along the drag.
-    const ok = addPlaced(sim, carrierSpec(pos, vel, q.size), 'source');
+    const ok = addPlaced(sim, carrierSpec(pos, vel, q.size, withGas), 'source');
     notice(ok ? '' : `A run holds at most ${MAX_MASSES} sinks, moving sources and point masses`);
     if (!ok) return false;
     source.vel = [0, 0, 0];
@@ -6203,14 +6334,72 @@ function placeSource(pos: Vec3, vel: Vec3, q: { size: number; softness: number; 
     syncControls();
   }
   sources.push(source);
-  // The oldest makes room, with the particle it rode.
-  if (sources.length > MAX_SOURCES) {
-    const oldest = sources.shift()!;
-    if (oldest.carrier !== undefined) removePlaced((_, index) => index === oldest.carrier);
+  if (push) {
+    pushSources(sources);
+    syncTools();
   }
-  pushSources(sources);
-  syncTools();
   return true;
+}
+
+/**
+ * Where the members of a group go (ui/group_layout.ts): `count` of them within `spread` (a
+ * share of the box) of `centre` (in fractions of the box), along the box's axes, on the lattice
+ * or at random from `seed`. Along a periodic axis one that falls outside wraps around; along any
+ * other it is left out (null).
+ */
+function groupPositions(centre: Vec3, g: { count: number; spread: number; random: boolean; seed: number }): (Vec3 | null)[] {
+  const box = cfg.problem.box;
+  return groupLayout(g.count, cfg.ndim, g.random, g.seed).map((o) => {
+    const p = [0, 1, 2].map((a) => (a >= cfg.ndim || !o[a] ? centre[a] : boxFrac(cfg, fracPos(cfg, centre[a], a) + o[a] * g.spread * box, a)));
+    for (let a = 0; a < cfg.ndim; a++) {
+      if (p[a] >= 0 && p[a] < 1) continue;
+      if (cfg.bcLo[a] !== PERIODIC) return null;
+      p[a] -= Math.floor(p[a]);
+    }
+    return p as Vec3;
+  });
+}
+
+/**
+ * Place a group of sinks or sources with one click: the tool's Count of them (`g`) around
+ * `centre`, each as placeMass or placeSource would place one there, all at the drag's velocity
+ * `vel` and each with the tool's full Flux and Mass (`q`). A group the run cannot take whole
+ * places nothing: what was placed before is never taken out to make room. Each member goes into
+ * the session log as one placed alone would (its point mass; the sources, once for the group).
+ */
+function placeGroup(
+  kind: 'sink' | 'source',
+  centre: Vec3,
+  vel: Vec3,
+  q: ToolSettings,
+  g: { count: number; spread: number; random: boolean; seed: number },
+  opts: { fixed: boolean; withGas: boolean; refs?: { rhoMax: number; vRef: number } },
+): boolean {
+  if (!sim) return false;
+  const count = Math.max(1, Math.floor(g.count));
+  const room = groupRoom(kind, opts.fixed);
+  if (count > room) {
+    notice(room <= 0
+      ? kind === 'sink' ? `A run holds at most ${MAX_MASSES} sinks and point masses` : `The run holds no more sources (at most ${MAX_SOURCES}, and ${MAX_MASSES} point masses with the particles moving ones ride)`
+      : `The run can take ${room} more ${kind}s, not ${count}`);
+    return false;
+  }
+  const at = count === 1 ? [centre] : groupPositions(centre, { ...g, count });
+  const placed = at.filter((p): p is Vec3 => !!p);
+  let ok = 0;
+  for (const p of placed) {
+    const done = kind === 'sink'
+      ? placeMass(p, vel, q, opts.fixed, opts.withGas)
+      : placeSource(p, vel, q, opts.fixed, opts.refs ?? toolRefs(), opts.withGas, false);
+    if (!done) break;
+    ok++;
+  }
+  if (kind === 'source' && ok) {
+    pushSources(sources);
+    syncTools();
+  }
+  if (ok && ok === placed.length && placed.length < count) notice(`${count - placed.length} of the ${count} fell outside the box and were left out`);
+  return ok > 0;
 }
 
 /**
@@ -6440,17 +6629,23 @@ async function toolApi(name: string, o: Record<string, unknown> = {}): Promise<R
       out.frames = ops.length;
       break;
     }
-    case 'sink': {
-      known(['pos', 'vel', 'radius', 'rate', 'mass', 'soften', 'fixed']);
-      const ok = placeMass(point('pos'), vec('vel', 0, [0, 0, 0]), { size: scalar('radius', 0.04, 0.001, 1), amount: scalar('rate', 0.25, 0, 1), mass: scalar('mass', 0, 0), soften: scalar('soften', 0.04, 0.001, 1) }, flag('fixed', false));
-      if (!ok) throw new Error(`sink: ${toolNotice || 'it could not be placed'}`);
-      out.index = s.massCount - 1;
-      break;
-    }
+    case 'sink':
     case 'source': {
-      known(['pos', 'vel', 'radius', 'softness', 'rate', 'fixed']);
-      const ok = placeSource(point('pos'), vec('vel', 0, [0, 0, 0]), { size: scalar('radius', 0.04, 0.001, 1), softness: scalar('softness', 0.5, 0, 1), amount: scalar('rate', 0.25, 0, 1) }, flag('fixed', false), toolRefs());
-      if (!ok) throw new Error(`source: ${toolNotice || 'it could not be placed'}`);
+      const sink = name === 'sink';
+      known(sink ? ['pos', 'vel', 'radius', 'rate', 'mass', 'soften', 'fixed', 'withGas', 'count', 'spread', 'random', 'seed'] : ['pos', 'vel', 'radius', 'softness', 'rate', 'fixed', 'withGas', 'count', 'spread', 'random', 'seed']);
+      const fixed = flag('fixed', false);
+      const withGas = flag('withGas', false);
+      if (fixed && withGas) throw new Error(`${name}: a fixed ${name} does not move, with the gas or otherwise ("fixed" and "withGas" exclude one another)`);
+      const count = scalar('count', 1, 1, MAX_MASSES);
+      if (!Number.isInteger(count)) throw new Error(`${name}: "count" takes a whole number`);
+      const g = { count, spread: scalar('spread', 0.1, 1e-6, 0.5), random: flag('random', false), seed: scalar('seed', 1, 0, 2 ** 32 - 1) >>> 0 };
+      const q = { ...toolParams[name], size: scalar('radius', 0.04, 0.001, 1), amount: scalar('rate', 0.25, 0, 1), softness: scalar('softness', 0.5, 0, 1), mass: scalar('mass', 0, 0), soften: scalar('soften', 0.04, 0.001, 1) };
+      const before = s.massCount;
+      const ok = placeGroup(name, point('pos'), vec('vel', 0, [0, 0, 0]), q, g, { fixed, withGas, refs: toolRefs() });
+      if (!ok) throw new Error(`${name}: ${toolNotice || 'it could not be placed'}`);
+      if (sink) out.index = s.massCount - 1;
+      if (count > 1 && s.massCount > before) out.indices = Array.from({ length: s.massCount - before }, (_, i) => before + i);
+      if (toolNotice) out.notice = toolNotice;
       break;
     }
     case 'star': {
@@ -6494,7 +6689,7 @@ async function replayAction(a: Action) {
       removePlaced((_, index) => a.indices.includes(index));
       break;
     case 'fix':
-      s.setTracerFixed(a.index, a.fixed);
+      s.setTracerFixed(a.index, a.fixed, !!a.withGas);
       logAction(a);
       break;
     case 'tracer':
@@ -6503,7 +6698,7 @@ async function replayAction(a: Action) {
       logAction(a);
       break;
     case 'tracerFix':
-      s.particles?.setToolFixed(a.slot, a.fixed);
+      s.particles?.setToolFixed(a.slot, a.fixed, !!a.withGas);
       logAction(a);
       break;
     case 'tracerRemove':
@@ -6673,13 +6868,17 @@ function advanceStroke(now: number) {
     // A drag aims a source, or sets a sink moving; a click (or a drag of a few pixels) leaves
     // either at rest, as a fixed sink always is.
     const { at, vel } = strokeAim(s, sink && sinkFixed);
+    // (A random group is the one shown under the pointer; the next is drawn afresh.)
+    const g = groupOf(s.kind as 'sink' | 'source');
     if (sink) {
-      placeMass(at.pos, vel, q);
+      placeGroup('sink', at.pos, vel, q, g, { fixed: sinkFixed, withGas: sinkWithGas });
+      if (g.random) newGroupSeed();
       syncTools();
       return;
     }
     // The flux is measured against the densest gas and the time a signal takes to cross the source.
-    placeSource(at.pos, vel, q, sourceFixed, { rhoMax: s.rhoMax || toolRefs().rhoMax, vRef: s.vRef || toolRefs().vRef });
+    placeGroup('source', at.pos, vel, q, g, { fixed: sourceFixed, withGas: sourceWithGas, refs: { rhoMax: s.rhoMax || toolRefs().rhoMax, vRef: s.vRef || toolRefs().vRef } });
+    if (g.random) newGroupSeed();
     return;
   }
   if (s.kind === 'star') {

@@ -52,6 +52,7 @@ import { cavityError, GHIA_RE100, LIQUID_TESTS } from './liquid';
 import { ANEOS_TESTS } from './aneos';
 import { PSPLIT_TESTS } from './psplit';
 import { PARTICLE_TESTS } from './particles';
+import { WITH_GAS_TESTS } from './with_gas';
 import { WALL_TESTS } from './walls';
 import { CUT_TESTS } from './cut';
 import { RAD_TESTS } from './radiation';
@@ -4756,6 +4757,8 @@ export const TESTS: TestDef[] = [
   // Light particles (validation/particles.ts).
   ...PARTICLE_TESTS,
   ...GALAXY_TESTS,
+  // Sinks, sources and tracers that move with the gas (validation/with_gas.ts).
+  ...WITH_GAS_TESTS,
 ];
 
 export async function runTest(gpu: Gpu, id: string): Promise<TestResult> {

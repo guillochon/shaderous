@@ -17,6 +17,16 @@ What changed in each release of Shaderous. A release's section here is the body 
   at the bottom of the page that shows while the run loads and can be dragged by its title, says what is loading (the problem, the grid, the memory, the
   physics that is on); Esc or its close button dismisses it. The seed is in the setup's name, so
   Share keeps the draw. The generator is the random tests' (`src/setup/random.ts`).
+- **Groups of sinks and sources.** The sink and source tools gain Count, Spread and Random: one
+  click places Count of them within a circle of radius Spread (a ball in 3D), on a regular grid
+  or at random, each with the full Flux and Mass. The brush previews the members. A group the
+  run has no room for places nothing, and the source tool no longer drops its oldest source.
+  The API's `tool('sink' | 'source')` takes `count`, `spread`, `random` and `seed`.
+- **Move w/ gas.** A sink or source that is not Fixed, and the query tool's pinned tracer, can
+  move with the gas: it feels every force a parcel of the gas feels there (pressure, magnetic,
+  viscous, gravity), keeping any velocity of its own relative to the gas. Setup documents' mass
+  parts take `withGas`, and the API's sink and source tools `withGas`. Four new validation tests
+  (`with-gas-*`). See [docs/numerics.md §15](docs/numerics.md#15-point-masses-and-sinks).
 
 ### Changed
 

@@ -315,6 +315,8 @@ export interface MassPart {
   fixed?: boolean;
   /** held on its orbit: moved by the other point masses, not by the gas */
   onOrbit?: boolean;
+  /** moves with the gas: feels every force a parcel of the gas feels where it is (PointMass.withGas) */
+  withGas?: boolean;
 }
 
 export interface OrbitPart {

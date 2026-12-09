@@ -586,8 +586,8 @@ export interface Simulation {
   readonly toolTracers?: boolean;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
-  /** Hold the tracer at this place among the run's masses where it is, or let it move (writeTracerFixed). */
-  setTracerFixed(index: number, fixed: boolean): void;
+  /** Hold the tracer at this place among the run's masses where it is, or let it move, as gravity or (`withGas`) the gas takes it (writeTracerFixed). */
+  setTracerFixed(index: number, fixed: boolean, withGas?: boolean): void;
   /** How many point masses the run holds: one added with addMass() is the last of them. */
   readonly massCount: number;
   /**
@@ -1541,6 +1541,8 @@ export function completeMass(q: PointMass, dx: number): Required<PointMass> {
     gm: q.gm, pos: q.pos, vel: q.vel, soft, sinkRadius: q.sinkRadius ?? soft, sinkRate: q.sinkRate ?? 1,
     accreted: q.accreted ?? 0, accretedMomentum: q.accretedMomentum ?? [0, 0, 0], accretedSpin: q.accretedSpin ?? [0, 0, 0],
     massless: q.massless ?? false, fixed: q.fixed ?? false, onOrbit: q.onOrbit ?? false,
+    // (Held, or on an orbit, nothing moves it: the gas no more than anything else.)
+    withGas: !!q.withGas && !q.fixed && !q.onOrbit, relGas: !!q.withGas && !!q.relGas && !q.fixed && !q.onOrbit,
   };
 }
 
@@ -1588,20 +1590,24 @@ export function dropMasses(d: GPUDevice, bh: GPUBuffer, mask: number, pipe?: GPU
 
 /**
  * Hold a tracer (a massless point mass, not on an orbit) where it is, or let it go to move as
- * the forces on it take it. Held, it is also brought to rest: let go again, it starts from rest.
+ * the forces on it take it, or (`withGas`) as the gas carries it. Held, it is also brought to
+ * rest: let go again, it starts from rest. Let go with the gas, it starts at the gas's velocity.
  */
-export function writeTracerFixed(d: GPUDevice, bh: GPUBuffer, index: number, fixed: boolean) {
+export function writeTracerFixed(d: GPUDevice, bh: GPUBuffer, index: number, fixed: boolean, withGas = false) {
   const at = 4 * MASS_HEADER + 4 * MASS_STRIDE * index;
-  d.queue.writeBuffer(bh, at + 60, new Float32Array([massFlags({ massless: true, fixed, onOrbit: false } as Required<PointMass>)]));
-  if (fixed) {
-    // The velocity and its Kahan compensation (packMasses).
+  const m = { massless: true, fixed, onOrbit: false, withGas: withGas && !fixed, relGas: true } as Required<PointMass>;
+  d.queue.writeBuffer(bh, at + 60, new Float32Array([massFlags(m)]));
+  if (fixed || m.withGas) {
+    // The velocity and its Kahan compensation (packMasses). With the gas: its velocity relative
+    // to the gas, which the next kick adds (gravity/bh_kick.wgsl).
     d.queue.writeBuffer(bh, at + 16, new Float32Array([0, 0, 0]));
     d.queue.writeBuffer(bh, at + 112, new Float32Array([0, 0, 0]));
   }
 }
 
 /** A mass's flags as the Masses block holds them (gravity/bh.wgsl). */
-const massFlags = (m: Required<PointMass>): number => (m.massless ? 1 : 0) + (m.fixed ? 2 : 0) + (m.onOrbit ? 4 : 0);
+const massFlags = (m: Required<PointMass>): number =>
+  (m.massless ? 1 : 0) + (m.fixed ? 2 : 0) + (m.onOrbit ? 4 : 0) + (m.withGas ? 8 : 0) + (m.withGas && m.relGas ? 32 : 0);
 
 /** Pack the Masses block, with a followed frame's state (frameTrack). The layout must match the struct in gravity/bh.wgsl. */
 export function packMasses(list: Required<PointMass>[], track?: readonly number[]): Float32Array<ArrayBuffer> {
@@ -1633,6 +1639,7 @@ export function unpackMasses(f: Float32Array, count: number): Required<PointMass
       gm: f[o + 3] - f[o + 24], pos: [f[o], f[o + 1], f[o + 2]], vel: v3(o + 4, o + 28), soft: f[o + 7], sinkRadius: f[o + 11], sinkRate: f[o + 12],
       accreted: f[o + 13] - f[o + 25], accretedMomentum: v3(o + 16, o + 32), accretedSpin: v3(o + 20, o + 36),
       massless: (f[o + 15] & 1) !== 0, fixed: (f[o + 15] & 2) !== 0, onOrbit: (f[o + 15] & 4) !== 0,
+      withGas: (f[o + 15] & 8) !== 0, relGas: (f[o + 15] & 32) !== 0,
     });
   }
   return out;
@@ -2637,6 +2644,7 @@ export class Sim implements Simulation {
         {},
         [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: sim.clock })),
         'point masses',
+        { source: 'gravity/mass_gas.wgsl' },
       ),
       computePipeline(d, assemble('gravity/bh_drift.wgsl'), 'point mass drift'),
       computePipeline(d, assemble('gravity/bh_kick.wgsl', light.slots), 'point mass kick'),
@@ -2692,6 +2700,7 @@ export class Sim implements Simulation {
       selfGravity: this.selfGravity,
       slots: { pgather: 'particles/gather_uniform.wgsl', ppotential: 'particles/potential_uniform.wgsl' },
       fieldBindings: () => ({ 75: v(this.gfield), 78: v(this.mg.phi) }),
+      gasBindings: (p) => ({ 89: v(this.state[p][0]) }),
       // (The tools' tracers alone have no mass: no deposit then.)
       depositCells: particlesOn(c) && this.selfGravity && c.ndim === 3 ? this.nx * this.ny * this.nz : undefined,
       sinks: sinkHost(c, this.dx, this.nx * this.ny * this.nz, false),
@@ -3449,7 +3458,7 @@ export class Sim implements Simulation {
       if (this.particles) {
         const enc = this.device.createCommandEncoder();
         const pass = beginPass(enc);
-        this.particles.encodeKick(pass, false);
+        this.particles.encodeKick(pass, false, this.cur);
         pass.end();
         this.device.queue.submit([enc.finish()]);
       }
@@ -3463,7 +3472,7 @@ export class Sim implements Simulation {
     if (this.massPasses) this.encodeMassKick(pass, this.cur, false);
     // (A spherical run's monopole has written the field already.)
     if (!this.sphMono) this.encodeField(pass);
-    this.particles?.encodeKick(pass, false);
+    this.particles?.encodeKick(pass, false, this.cur);
     pass.end();
     this.device.queue.submit([enc.finish()]);
   }
@@ -3666,7 +3675,7 @@ export class Sim implements Simulation {
       }
       if (this.fieldOn && !this.sphMono) this.encodeField(pass);
       // Light particles: their accelerations in the new field, and the closing half kick.
-      this.particles?.encodeKick(pass, true);
+      this.particles?.encodeKick(pass, true, 1 - p);
       if (this.prs) {
         // (The state is back in parity p: the pressure passes ran before the potential's solve, above.)
       } else if (anyGravity) {
@@ -3799,8 +3808,8 @@ export class Sim implements Simulation {
   }
   private lumpGrid?: GPUBuffer;
 
-  setTracerFixed(index: number, fixed: boolean) {
-    if (index >= 0 && index < this.nMasses) writeTracerFixed(this.device, this.bh, index, fixed);
+  setTracerFixed(index: number, fixed: boolean, withGas = false) {
+    if (index >= 0 && index < this.nMasses) writeTracerFixed(this.device, this.bh, index, fixed, withGas);
   }
 
   addMass(m: PointMass): boolean {

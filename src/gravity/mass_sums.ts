@@ -7,7 +7,7 @@
 // reduction over the grid per group in use, each with the same pipelines, told which group it
 // is by a uniform and gathered into one buffer with every mass's sums. A run with no more than
 // MASS_GROUP masses does one reduction, as it did when that was all a run could hold.
-import { bindGroup, computePipeline, type Bindable } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, type Bindable } from '../gpu/device';
 import { Reducer, SUM } from '../gpu/reduce';
 import { assemble } from '../gpu/shaders';
 import type { Slots } from '../gpu/preprocess';
@@ -18,10 +18,21 @@ export const MASS_GROUP = 4;
 export const MASS_RED = 1 + 10 * MASS_GROUP;
 /** The binding of the uniform that tells a reduction which group it is. */
 const GROUP_BINDING = 6;
+/**
+ * Where in `result` the gas's velocity at each mass starts (gravity/mass_gas.wgsl): after every
+ * mass's sums, four floats a mass. Must match MASS_GAS_AT in gravity/bh_kick.wgsl for MAX_MASSES.
+ */
+export const massGasAt = (maxMasses: number) => 1 + 10 * maxMasses;
 
 export class MassSums {
-  /** Every mass's sums: the gas's mass, then ten floats per mass (gravity/bh_kick.wgsl's RED). */
+  /**
+   * Every mass's sums: the gas's mass, then ten floats per mass (gravity/bh_kick.wgsl's RED);
+   * then, from massGasAt, the gas's momentum and density where each mass is, weighted as its
+   * velocity is read there (gravity/mass_gas.wgsl), for the masses that move with the gas.
+   */
   readonly result: GPUBuffer;
+  private pGas?: GPUComputePipeline;
+  private gGas: GPUBindGroup[] = [];
   private reducer!: Reducer;
   private pGather!: GPUComputePipeline;
   private gGather: GPUBindGroup[] = [];
@@ -29,13 +40,15 @@ export class MassSums {
   private variants = 1;
 
   private constructor(device: GPUDevice, private maxMasses: number) {
-    this.result = device.createBuffer({ label: 'point mass sums', size: (1 + 10 * maxMasses) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.result = device.createBuffer({ label: 'point mass sums', size: (massGasAt(maxMasses) + 4 * maxMasses) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   }
 
   /**
    * @param dims     the grid the first stage reduces over (as Reducer.create)
    * @param source   registry path of the red_cell() module, which includes gravity/bh_cell.wgsl
    * @param variants input bindings of the first stage, one map per state parity
+   * @param gas      the pass that reads the gas's velocity at the masses (gravity/mass_gas.wgsl
+   *                 or amr/mass_gas.wgsl), with any bindings it needs beyond the variants'
    */
   static async create(
     device: GPUDevice,
@@ -45,6 +58,7 @@ export class MassSums {
     slots: Slots,
     variants: Record<number, Bindable>[],
     label: string,
+    gas?: { source: string; bindings?: Record<number, Bindable> },
   ): Promise<MassSums> {
     const sums = new MassSums(device, maxMasses);
     const groups = Math.ceil(maxMasses / MASS_GROUP);
@@ -61,6 +75,10 @@ export class MassSums {
       computePipeline(device, assemble('gravity/bh_gather.wgsl'), 'point mass sums'),
     ]);
     sums.gGather = sums.bases.map((b) => bindGroup(device, sums.pGather, { 0: sums.reducer.result, 1: sums.result, 2: b }));
+    if (gas) {
+      sums.pGas = await computePipeline(device, assemble(gas.source), `${label}: the gas at the masses`, { MASS_GAS_AT: massGasAt(maxMasses) });
+      sums.gGas = variants.map((v) => bindGroupUsed(device, sums.pGas!, { ...v, ...gas.bindings, 5: sums.result }));
+    }
     return sums;
   }
 
@@ -71,6 +89,11 @@ export class MassSums {
       this.reducer.encode(pass, g * this.variants + Math.min(variant, this.variants - 1));
       pass.setPipeline(this.pGather);
       pass.setBindGroup(0, this.gGather[g]);
+      pass.dispatchWorkgroups(1);
+    }
+    if (this.pGas && masses > 0) {
+      pass.setPipeline(this.pGas);
+      pass.setBindGroup(0, this.gGas[Math.min(variant, this.gGas.length - 1)]);
       pass.dispatchWorkgroups(1);
     }
   }

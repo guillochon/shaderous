@@ -109,6 +109,44 @@ fn implicit_step() -> bool {
   return P.ohm.y > 0.0;
 }
 
+// A mass that moves with the gas (flag 8, PointMass.withGas): it feels every force a parcel of
+// the gas feels where it is, pressure, magnetic and viscous forces, gravity and the frame's
+// alike, by taking the gas's own response to them. Its velocity changes each step by what the
+// gas's velocity where it is changed by since the last step, read where it was then and where
+// it is now (gravity/mass_gas.wgsl, MASS_GAS_AT on in RED), so whatever velocity of its own it
+// has relative to the gas it keeps: there is no drag. Placed at rest in gas at rest, it stays;
+// placed moving with the gas, it is a tracer of it. (Moving relative to the gas, it reads the
+// gas's change along its own path, not the parcel's: the two differ by (dv . grad) v.)
+// The gas's velocity at the last kick is kept in accp.w, accl.w and cmass.w (flag 16). A mass
+// placed with flag 32 has a velocity relative to the gas: its first kick adds the gas's.
+// Where there is no gas (the density read is zero) it keeps its velocity.
+const MASS_GAS_AT = 321u;  // gravity/mass_sums.ts massGasAt(MAX_MASSES)
+fn gas_kick(i: u32) {
+  let b = BH.list[i];
+  let o = MASS_GAS_AT + 4u * i;
+  let rho = RED[o + 3u];
+  if (!(rho > 0.0)) { return; }
+  var g = vec3<f32>(RED[o], RED[o + 1u], RED[o + 2u]) / rho;
+  // (A plane, or a line, has no motion across it.)
+  if (P.dims.z == 1u) { g.z = 0.0; }
+  if (P.dims.y == 1u) { g.y = 0.0; }
+  var flags = u32(b.sink.w);
+  var v = b.vel.xyz;
+  if ((flags & 32u) != 0u) {
+    v += g;
+  } else if (LIVE && (flags & 16u) != 0u) {
+    v += g - vec3<f32>(b.accp.w, b.accl.w, b.cmass.w);
+  }
+  flags = (flags | 16u) & ~32u;
+  BH.list[i].vel = vec4<f32>(v, b.vel.w);
+  // (Changed plainly: no rounding carried.)
+  BH.list[i].cvel = vec4<f32>(0.0, 0.0, 0.0, b.cvel.w);
+  BH.list[i].accp = vec4<f32>(b.accp.xyz, g.x);
+  BH.list[i].accl = vec4<f32>(b.accl.xyz, g.y);
+  BH.list[i].cmass = vec4<f32>(b.cmass.xyz, g.z);
+  BH.list[i].sink = vec4<f32>(b.sink.xyz, f32(flags));
+}
+
 // Cleared for a pipeline that only evaluates the accelerations (a fresh start, or a potential
 // solved again in mid-run): no step has been taken, so nothing is accreted and nothing kicked.
 override LIVE: bool = true;
@@ -144,9 +182,10 @@ fn main() {
         BH.list[i].pos = vec4<f32>(b.pos.xyz, gm.x);
         BH.list[i].vel = vec4<f32>(v.s, b.vel.w);
         BH.list[i].sink = vec4<f32>(b.sink.x, acc.x, b.sink.zw);
-        BH.list[i].accp = vec4<f32>(p.s, 0.0);
-        BH.list[i].accl = vec4<f32>(l.s, 0.0);
-        BH.list[i].cmass = vec4<f32>(gm.y, acc.y, 0.0, 0.0);
+        // (The w's are the gas's velocity at a mass that moves with it: gas_kick.)
+        BH.list[i].accp = vec4<f32>(p.s, b.accp.w);
+        BH.list[i].accl = vec4<f32>(l.s, b.accl.w);
+        BH.list[i].cmass = vec4<f32>(gm.y, acc.y, 0.0, b.cmass.w);
         BH.list[i].cvel = vec4<f32>(v.c, 0.0);
         BH.list[i].cp = vec4<f32>(p.c, 0.0);
         BH.list[i].cl = vec4<f32>(l.c, 0.0);
@@ -196,7 +235,10 @@ fn main() {
       acc -= other.pos.w * d / (r2 * sqrt(r2));
     }
     BH.list[i].acc = vec4<f32>(acc, b.acc.w);
-    if (LIVE && implicit_step()) {
+    if (mass_with_gas(b) && !mass_fixed(b)) {
+      // Carried by the gas instead: what gravity and the rest give it is what the gas got.
+      gas_kick(i);
+    } else if (LIVE && implicit_step()) {
       if (!mass_fixed(b)) { BH.list[i].vel = vec4<f32>(b.vel.xyz + clock.dt * acc, b.vel.w); }
     } else if (LIVE && !mass_fixed(b)) {
       // The second half of the step's Coriolis turn (gravity/bh_drift.wgsl has the first), then
@@ -216,13 +258,15 @@ fn main() {
   if (LIVE && P.bh.y == 2.0) {
     var p = vec3<f32>(0.0);
     var gm = 0.0;
+    // (A mass that moves with the gas is the gas's to move: it is neither counted nor moved.)
     for (var i = 0u; i < n; i++) {
+      if (mass_with_gas(BH.list[i])) { continue; }
       p += BH.list[i].pos.w * BH.list[i].vel.xyz;
       gm += BH.list[i].pos.w;
     }
     let vc = p / max(gm, 1e-30);
     for (var i = 0u; i < n; i++) {
-      if (mass_fixed(BH.list[i])) { continue; }
+      if (mass_fixed(BH.list[i]) || mass_with_gas(BH.list[i])) { continue; }
       BH.list[i].vel = vec4<f32>(BH.list[i].vel.xyz - vc, BH.list[i].vel.w);
     }
   }
@@ -414,7 +458,8 @@ fn follow_binary() {
   }
   for (var i = 0u; i < n; i++) {
     let b = BH.list[i];
-    if (mass_fixed(b)) { continue; }
+    // (The gas feels the Euler force in the next step, and a mass that moves with it then.)
+    if (mass_fixed(b) || mass_with_gas(b)) { continue; }
     BH.list[i].vel = vec4<f32>(b.vel.xyz + dw * vec3<f32>(b.pos.y, -b.pos.x, 0.0), b.vel.w);
   }
   BH.track = vec4<f32>(t.x + dw, wdot, t.z, phase);

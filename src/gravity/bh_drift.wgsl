@@ -15,6 +15,8 @@ fn main() {
     // In a rotating frame the Coriolis force turns the velocity, by half a step's share here
     // and the other half before the closing kick (gravity/bh_kick.wgsl).
     if (rot_on()) { v = rot_turn(v, 0.5 * clock.dt); }
+    // A mass that moves with the gas has the gas's kicks instead (gravity/bh_kick.wgsl gas_kick).
+    if (mass_with_gas(m)) { v = m.vel.xyz; }
     // A fixed mass stays where it is.
     if (mass_fixed(m)) { v = vec3<f32>(0.0); }
     BH.list[i].vel = vec4<f32>(v, m.vel.w);

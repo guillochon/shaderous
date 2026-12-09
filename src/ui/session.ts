@@ -40,12 +40,12 @@ export type Action =
   | { kind: 'mass'; spec: PointMass; role: MassRole }
   /** point masses taken out of the run, by their places among its masses */
   | { kind: 'remove'; indices: number[] }
-  /** a tracer held where it is, or let go to follow the forces on it, by its place among the run's masses */
-  | { kind: 'fix'; index: number; fixed: boolean }
+  /** a tracer held where it is, or let go to follow the forces on it (or, `withGas`, the gas), by its place among the run's masses */
+  | { kind: 'fix'; index: number; fixed: boolean; withGas?: boolean }
   /** a tracer let go as a light particle (the query tool's pin), at a position relative to the box center, held there */
   | { kind: 'tracer'; pos: number[] }
-  /** a light tracer held where it is or let go, by its slot among the run's particles */
-  | { kind: 'tracerFix'; slot: number; fixed: boolean }
+  /** a light tracer held where it is or let go (`withGas`: at the gas's velocity), by its slot among the run's particles */
+  | { kind: 'tracerFix'; slot: number; fixed: boolean; withGas?: boolean }
   /** a light tracer taken out of the run, by its slot */
   | { kind: 'tracerRemove'; slot: number }
   /** the sources and sinks, all of them as set */

@@ -17,6 +17,10 @@ struct Mass {
                       //    mass nor in motion. 2: fixed, held where it is. 3: both.
                       //    4: on its orbit: the other point masses move it, the gas does
                       //    not (neither its pull nor what the sink takes), and it does not grow
+                      //    8: moves with the gas (gravity/bh_kick.wgsl gas_kick). 16: (with 8)
+                      //    the gas's velocity where it was at the last kick is in accp.w,
+                      //    accl.w and cmass.w. 32: (with 8) its velocity is still relative to
+                      //    the gas: the first kick adds the gas's
   accp: vec4<f32>,    // momentum of the gas accreted so far (xyz)
   accl: vec4<f32>,    // angular momentum of that gas about the mass, in its rest frame (xyz)
   // Kahan compensations (gravity/bh_kick.wgsl): what each step's accretion adds is far below
@@ -56,6 +60,9 @@ fn mass_fixed(m: Mass) -> bool {
 }
 fn mass_on_orbit(m: Mass) -> bool {
   return (u32(m.sink.w) & 4u) != 0u;
+}
+fn mass_with_gas(m: Mass) -> bool {
+  return (u32(m.sink.w) & 8u) != 0u;
 }
 
 // Center of a uniform-grid cell. A 2D run lies in the plane z = 0, where the masses are.

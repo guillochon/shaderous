@@ -554,6 +554,18 @@ export interface PointMass {
    * orbit it was given. What the sink takes is still counted.
    */
   onOrbit?: boolean;
+  /**
+   * Moves with the gas (the sink and source tools' Move w/ gas; docs/numerics.md section 27):
+   * instead of the kick of gravity, each step changes its velocity by exactly what the gas's
+   * velocity changed by along its path, so it feels every force a parcel of the gas feels there
+   * (pressure, magnetic, viscous, gravity, the frame's). Not with `fixed` or `onOrbit`.
+   */
+  withGas?: boolean;
+  /**
+   * (withGas) Its velocity is still the one it has relative to the gas: at its first step the
+   * gas's velocity where it is is added, and this is cleared. A tool sets it when it places one.
+   */
+  relGas?: boolean;
   /** gas mass accreted so far */
   accreted?: number;
   /** momentum that gas brought in */

@@ -1002,6 +1002,7 @@ export class AmrSim implements Simulation {
         ? MassSums.create(
             d, MAX_MASSES, [sim.cap * BS, BS, depth], 'amr/bh_moment.wgsl', { bins: 'amr/bins_off.wgsl' },
             [0, 1].map((p) => ({ 0: sim.params, 1: v(sim.state[p][0]), 2: sim.bh, 3: v(sim.state[p][1]), 4: sim.clock, 30: sim.bt })), 'amr point masses',
+            { source: 'amr/mass_gas.wgsl', bindings: { 79: v(sim.idx) } },
           )
         : undefined,
       massPasses ? computePipeline(d, assemble('gravity/bh_drift.wgsl'), 'point mass drift') : undefined,
@@ -1589,6 +1590,7 @@ export class AmrSim implements Simulation {
     this.redBhB ??= await MassSums.create(
       d, MAX_MASSES, [this.cap * BS, this.cfg.ndim === 1 ? 1 : BS, this.cfg.ndim < 3 ? 1 : BS], 'amr/bh_moment.wgsl', { bins: 'amr/bins_on.wgsl' },
       [0, 1].map((p) => ({ 0: this.params, 1: v(this.state[p][0]), 2: this.bh, 3: v(this.state[p][1]), 4: this.clock, 29: A, 30: this.bt })), 'amr point masses (bins)',
+      { source: 'amr/mass_gas.wgsl', bindings: { 79: v(this.idx) } },
     );
     this.gBhKickB = bindGroup(d, this.pBhKick!, { 0: this.params, 1: this.clock, 2: this.redBhB.result, 3: this.bh, 4: this.redFrame?.result ?? this.frameZeros! });
     if (!this.grav && !this.pMassFieldB) {
@@ -2045,6 +2047,7 @@ export class AmrSim implements Simulation {
       selfGravity: isSelfGravity(c.gravity) && (c.ndim === 3 || cylindrical(c)),
       slots: { pgather: 'particles/gather_blocks.wgsl', ppotential: 'particles/potential_blocks.wgsl' },
       fieldBindings: () => ({ 30: this.bt, 75: v(this.gfield), 78: v(this.grav?.phi ?? this.dummyPhi), 79: v(this.idx) }),
+      gasBindings: (p) => ({ 89: v(this.state[p][0]) }),
       // With self-gravity in 3D their mass is deposited into a sum per leaf cell for the source.
       depositSlots: particlesOn(c) && isSelfGravity(c.gravity) && c.ndim === 3 ? this.cap : undefined,
       sinks: sinkHost(c, this.dx0 / (1 << this.levels), this.cap * BS * BS * BS, true),
@@ -2072,7 +2075,7 @@ export class AmrSim implements Simulation {
   private encodeParticleKick(enc: GPUCommandEncoder, live: boolean) {
     if (!this.particles) return;
     const pass = beginPass(enc);
-    this.particles.encodeKick(pass, live);
+    this.particles.encodeKick(pass, live, this.cur);
     pass.end();
   }
 
@@ -2143,7 +2146,7 @@ export class AmrSim implements Simulation {
     if (this.selfGravity) this.grav!.encodeForget(pass, this.nAll);
     this.encodeField(pass);
     // (The clock's dt is zero or the step's: the particles' accelerations are only evaluated.)
-    this.particles?.encodeKick(pass, false);
+    this.particles?.encodeKick(pass, false, this.cur);
     pass.end();
   }
 
@@ -3996,9 +3999,9 @@ export class AmrSim implements Simulation {
     return null;
   }
 
-  setTracerFixed(index: number, fixed: boolean) {
+  setTracerFixed(index: number, fixed: boolean, withGas = false) {
     this.flush();
-    if (index >= 0 && index < this.nMasses) writeTracerFixed(this.device, this.bh, index, fixed);
+    if (index >= 0 && index < this.nMasses) writeTracerFixed(this.device, this.bh, index, fixed, withGas);
   }
 
   retuneMasses() {

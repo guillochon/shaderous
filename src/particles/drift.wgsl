@@ -31,6 +31,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // A rotating frame: the Coriolis force turns the velocity, half a step's share here and the
   // other half before the closing kick (particles/kick.wgsl).
   if (rot_on()) { v = rot_turn(v, 0.5 * dt); }
+  // One that moves with the gas goes at the gas's velocity, as the last kick read it.
+  if ((f & PF_WITH_GAS) != 0u) { v = VEL[i].xyz; }
   if ((f & PF_FIXED) != 0u) { v = vec3<f32>(0.0); }
   var x = POS[i].xyz + dt * v;
   var dead = false;

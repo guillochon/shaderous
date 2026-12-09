@@ -894,11 +894,17 @@ default to the tool's defaults. An option the tool does not take is an error.
 | `obstacle` | `shape`, then `center` and `half` (rect, ellipse) or `points` (polygon); `axis` (2); `erase` | A solid body. The shape is drawn in the plane normal to `axis` and cut through the box along it, as the pointer's outline is cut along the line of sight. The plane's coordinates are x and y for axis 2, y and z for axis 0, x and z for axis 1. |
 | `field` | `pos`, `radius` (0.08), `softness` (0.5), `factor` (1.5) | Makes the magnetic field `factor` times stronger in the brush's hard core (below 1, weaker). |
 | `pull` | `from`, `to`, `radius` (0.1), `softness` (0.7), `grip` (0.5) | Drags the field lines from `from` toward `to`, in the steps the tool would take frame by frame. Returns `frames`, how many. |
-| `source` | `pos`, `vel`, `radius` (0.04), `softness` (0.5), `rate` (0.25), `fixed` (false) | Feeds gas in at the tool's Flux `rate`. Not fixed, it rides a massless particle set moving at `vel`. |
-| `sink` | `pos`, `vel`, `radius` (0.04), `rate` (0.25), `mass` (0), `soften` (0.04), `fixed` (false) | Takes gas away. With a `mass` (a multiple of the gas in the box) it is a point mass. Returns `index`, its place among the run's masses. |
+| `source` | `pos`, `vel`, `radius` (0.04), `softness` (0.5), `rate` (0.25), `fixed` (false), `withGas` (false), `count` (1), `spread` (0.1), `random` (false), `seed` (1) | Feeds gas in at the tool's Flux `rate`. Not fixed, it rides a massless particle set moving at `vel`; with `withGas`, the gas carries that particle, and `vel` is its velocity relative to the gas. See groups below. |
+| `sink` | `pos`, `vel`, `radius` (0.04), `rate` (0.25), `mass` (0), `soften` (0.04), `fixed` (false), `withGas` (false), `count` (1), `spread` (0.1), `random` (false), `seed` (1) | Takes gas away. With a `mass` (a multiple of the gas in the box) it is a point mass. With `withGas` it moves with the gas, feeling every force a parcel of the gas feels there (not with `fixed`). Returns `index`, its place among the run's masses (the last one's, for a group). |
 | `star` | `pos`, `vel`, `n`, `rhoc`, `radius`, `field` (none, dipole, random), `beta` | A polytropic star, settled into balance on the grid (3D only), with the tool's defaults for what is not given. Resolves once it has settled. |
 | `clear` | `what` (sources, sinks) | Removes every source, or every sink, placed with the tools. |
 | `query` | `pos` | The gas at a point, as `probe()` gives it. Changes nothing. |
+
+With `count` above 1, `source` and `sink` place a group, as the tools’ Count does: `count` members
+within `spread` (a fraction of the box) of `pos`, on a regular grid, or at random from `seed` with
+`random`, each with the full `rate` and `mass`. The result then carries `indices`, the members’
+places among the run’s masses. A group the run has no room for (32 point masses, 8 sources) is an
+error, and nothing is placed. See [numerics §15](numerics.md#15-point-masses-and-sinks).
 
 The result may carry a `notice`, the same message the page shows for the tool. Examples are
 "self-gravity switched on" for a star, and a full set of point masses for a sink.
