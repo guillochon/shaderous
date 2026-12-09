@@ -4562,6 +4562,18 @@ uses the same two blocks, written per mixture level next to the pressure and ene
 (the row is $`3N_T + 1`$ texels, not $`2N_T + 1`$), so a cell reads them as it reads its
 pressure. The GPU's values are tested against the float64 mirror in `aneos-eos`.
 
+Real water is the IAPWS-95 formulation ([Wagner & Pruß 2002][WagnerPruss2002]), through the
+auxiliary equations for its saturation pressure and densities that come with it (test
+`aneos_water_iapws.test.ts`). Against it, the water table's critical point is 708 K (ANEOS's 696 K,
+water's 647 K), 13.6 MPa (water's 22.1) and 0.150 g/cm³ (water's 0.322). From 280 to 630 K the
+model's vapor pressure is an eighth to a third of water's, and its vapor as much thinner. Its
+liquid on the curve has water's density at 280 K, and is up to 28% thin near 600 K. At 1 bar the
+liquid expands three times too fast: 12.6% from 280 to 370 K, against water's 3.9%. These are
+the model's errors, not the table's: the table holds ANEOS's dome (above). Its notebook takes the
+AQUA water tables as the guide for its parameters, sets the triple point at 273 K, and gives no
+figure for its error on this curve. The test's bounds are its present errors, a little widened, so a change of model or
+table shows.
+
 **An icy world** (`icy-world`) is the planet part with water over rock: a Pluto-like body,
 0.002 M⊕ (0.2 R⊕ in the units), 70% rock core by mass under a 150 K water mantle. Its
 water is the ANEOS table's, a denser solid than ice Ih (the table has no ice phases at all),
@@ -5607,6 +5619,7 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 [Roe1986]: https://doi.org/10.1146/annurev.fl.18.010186.002005
 [Root2018]: https://doi.org/10.1029/2017GL076931
 [Mosenfelder2007]: https://doi.org/10.1029/2006JB004364
+[WagnerPruss2002]: https://doi.org/10.1063/1.1461829
 [Ross2011]: https://arxiv.org/abs/1011.0686
 [Saha1920]: https://doi.org/10.1080/14786441008636148
 [Tomida2013]: https://doi.org/10.1088/0004-637X/763/1/6
@@ -5699,6 +5712,7 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 - Masunaga, H., & Inutsuka, S. (2000). A Radiation Hydrodynamic Model for Protostellar Collapse. II. The Second Collapse and the Birth of a Protostar. ApJ 531, 350. [doi:10.1086/308439](https://doi.org/10.1086/308439)
 - Melosh, H. J. (2007). A hydrocode equation of state for SiO2. Meteoritics & Planetary Science 42, 2079. [doi:10.1111/j.1945-5100.2007.tb01009.x](https://doi.org/10.1111/j.1945-5100.2007.tb01009.x)
 - Mosenfelder, J. L., Asimow, P. D., & Ahrens, T. J. (2007). Thermodynamic properties of Mg2SiO4 liquid at ultra-high pressures from shock measurements to 200 GPa on forsterite and wadsleyite. Journal of Geophysical Research 112, B06208. [doi:10.1029/2006JB004364](https://doi.org/10.1029/2006JB004364)
+- Wagner, W., & Pruß, A. (2002). The IAPWS formulation 1995 for the thermodynamic properties of ordinary water substance for general and scientific use. Journal of Physical and Chemical Reference Data, 31, 387. [doi:10.1063/1.1461829][WagnerPruss2002]
 - Plewa, T., & Müller, E. (1999). The consistent multi-fluid advection method. A&A 342, 179. [arXiv:astro-ph/9807241](https://arxiv.org/abs/astro-ph/9807241)
 - Plummer, H. C. (1911). On the problem of distribution in globular star clusters. MNRAS 71, 460. [doi:10.1093/mnras/71.5.460](https://doi.org/10.1093/mnras/71.5.460)
 - Quirk, J. J. (1994). A contribution to the great Riemann solver debate. International Journal for Numerical Methods in Fluids 18, 555. [doi:10.1002/fld.1650180603](https://doi.org/10.1002/fld.1650180603)

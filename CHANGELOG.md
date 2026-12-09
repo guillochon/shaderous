@@ -43,6 +43,11 @@ What changed in each release of Shaderous. A release's section here is the body 
   to 4%, 2.5% rms. A new GPU test, `aneos-hugoniot`, drives rock and water into a wall in 1D: the
   shocked state is the table's Hugoniot to 0.6%, and the shock runs at its speed to 5e-4.
   See [docs/numerics.md §25](docs/numerics.md#25-aneos-materials-and-planets).
+- **IAPWS-95 test of the ANEOS water table** (`aneos_water_iapws.test.ts`): its saturation
+  curve and critical point against real water's. The model's critical point is 9% too hot, its
+  vapor pressure an eighth to a third of water's and its liquid up to 28% thin on the curve;
+  the test holds these where they are, and the docs say so.
+  See [docs/numerics.md §25](docs/numerics.md#25-aneos-materials-and-planets).
 - **Planar impact (ANEOS)** presets: two slabs of rock (pyrolite), iron alloy or water meeting
   head on in 1D, with the impact speed (km/s) and starting temperature as sliders (the flow
   `aneos-shock`). The material between the shocks lands on its Hugoniot's state: at 4 km/s,
