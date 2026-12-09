@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { makeEos } from '../../src/eos/eos';
 import { loadHelmholtz } from '../../src/eos/helmholtz';
 import { loadHhe } from '../../src/eos/hhe';
+import { loadAneos } from '../../src/eos/aneos';
 import { PRESET_IDS, presetSpec } from '../../src/presets/index';
 import { readSetup } from '../../src/setup/codec';
 import { compileSetup } from '../../src/setup/compile';
@@ -63,7 +64,8 @@ describe('the built-in flows', () => {
   beforeAll(async () => {
     await loadHelmholtz();
     await loadHhe('solar');
-  });
+    await loadAneos('pyrolite'); // the planar impact's preset (aneos-shock-rock)
+  }, 60000);
 
   it('each have a preset that uses them', () => {
     expect([...home.keys()].sort()).toEqual(Object.keys(FLOWS).sort());

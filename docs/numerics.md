@@ -4434,6 +4434,15 @@ It is tested three ways, all from 298 K:
   to 0.6%, and speeds under 0.2% of $`u_p`$. The shock is where $`u_s - u_p`$ puts it to
   $`5\times10^{-4}`$. The scheme's jump conditions are the table's.
 
+The presets `aneos-shock-rock`, `aneos-shock-iron` and `aneos-shock-water` (Planar impact, the
+flow `aneos-shock`) run the same in a form to watch: two slabs of one material meeting head on,
+which is a wall at the middle, with the speed in km/s and the starting density and temperature
+as their parameters. At 4 km/s, pyrolite between the shocks is at 5.38 g/cm³ and 141 GPa, and
+the iron alloy at 12.0 g/cm³ and 322 GPa. At 2 km/s, water is at 1.83 g/cm³ and 8.9 GPa. Each
+is its Hugoniot's state to 0.5%. The preset `rock-in-water` is the GPU test
+`aneos-sliding-interface` in the same units (1000 km, km/s): its pressure, carried once across
+the box, stays within $`10^{-4}`$ of where it started.
+
 ### Two materials in a cell
 
 A run holds one material or two. With two, they are its species (the mantle's first), and a

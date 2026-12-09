@@ -1,0 +1,96 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "rock-in-water",
+  "name": "Rock in water (ANEOS)",
+  "group": "Tests and sandbox",
+  "blurb": "A disc of mantle rock (pyrolite) in water, both at 0.28 GPa and 156 K (the icy world’s core edge), carried once across a periodic box at 2.7 km/s. The interface moves at one pressure and speed, so nothing should change but its place. Rock barely compressed has a bulk modulus some 300 times this pressure, so a cell holding both materials whose density and composition move apart reads a pressure far off: the mixed cells are closed at one pressure and kept first order (docs/numerics.md section 12), and the pressure stays within 5% of where it started (the GPU test aneos-sliding-interface). Lengths in 1000 km, speeds in km/s, times in 1000 s.",
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "box": 1,
+    "supports2d": true,
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    },
+    "units": {
+      "name": "km/s",
+      "length": {
+        "unit": "km",
+        "value": 1000
+      },
+      "mass": {
+        "unit": "kg",
+        "value": 1.4982844642883904e+22
+      }
+    }
+  },
+  "physics": {
+    "eos": "aneos",
+    "eosParams": {
+      "gamma": 1.6666666666666667
+    },
+    "gravity": "off",
+    "G": 0,
+    "species": [
+      "water",
+      "pyrolite"
+    ]
+  },
+  "background": {
+    "rho": 0.09052216100100682,
+    "p": 0.01868804,
+    "v": [
+      2.4,
+      1.2,
+      0
+    ],
+    "X": {
+      "water": 1
+    }
+  },
+  "parts": [
+    {
+      "kind": "region",
+      "id": "rock",
+      "shape": {
+        "type": "sphere",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "radius": 0.25
+      },
+      "rho": 0.22455273360363623,
+      "p": 0.01868804,
+      "v": [
+        2.4,
+        1.2,
+        0
+      ],
+      "s": 1,
+      "X": {
+        "pyrolite": 1
+      }
+    }
+  ],
+  "run": {
+    "tEnd": 0.4167,
+    "checkpointDt": 0.04167
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "slice"
+  }
+}

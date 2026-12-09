@@ -1,0 +1,88 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "aneos-shock-rock",
+  "name": "Planar impact (ANEOS)",
+  "group": "Shocks and blasts",
+  "family": "aneos-shock",
+  "familyName": "Planar impact (ANEOS)",
+  "variant": "Rock (pyrolite)",
+  "blurb": "Two slabs of mantle rock (pyrolite, ANEOS) at 3.35 g/cm³ and 298 K meet head on at 4 km/s each, as a flyer plate strikes a sample of its own material. Two shocks run out from the middle at 6.6 km/s; the rock between them is at rest at 141 GPa, 5.4 g/cm³ and 2900 K, the state of its Hugoniot (the GPU test aneos-hugoniot checks it to 0.6%). Above about 5 km/s the shocked rock is molten. Lengths in 1000 km, speeds in km/s, times in 1000 s (16.7 minutes), densities in 15 g/cm³ and pressures in 15 GPa.",
+  "domain": {
+    "ndim": 1,
+    "n": 512,
+    "box": 1,
+    "supports2d": true,
+    "supports1d": true,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    },
+    "units": {
+      "name": "km/s",
+      "length": {
+        "unit": "km",
+        "value": 1000
+      },
+      "mass": {
+        "unit": "kg",
+        "value": 1.4982844642883904e+22
+      }
+    }
+  },
+  "physics": {
+    "eos": "aneos",
+    "eosParams": {
+      "gamma": 1.6666666666666667,
+      "aneosA": 0
+    },
+    "gravity": "off",
+    "G": 0
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "aneos-shock",
+      "speed": 4,
+      "rho0": 3.35,
+      "T0": 298
+    }
+  ],
+  "run": {
+    "tEnd": 0.06,
+    "checkpointDt": 0.006
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "slice"
+  },
+  "featured": [
+    {
+      "path": "parts.0.speed",
+      "id": "speed",
+      "label": "Impact speed (km/s)",
+      "tip": "Each slab’s speed toward the middle, in km/s: the particle speed behind the shocks. Changing it starts the run again",
+      "min": 0.5,
+      "max": 20,
+      "factor": 1.25
+    },
+    {
+      "path": "parts.0.T0",
+      "id": "T0",
+      "label": "Starting temperature (K)",
+      "tip": "The material’s temperature before the impact, in kelvin. Changing it starts the run again",
+      "min": 100,
+      "max": 3000,
+      "factor": 1.25
+    }
+  ]
+}

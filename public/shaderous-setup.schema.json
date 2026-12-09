@@ -3562,6 +3562,49 @@
      },
      {
       "type": "object",
+      "title": "Flow: Planar impact of a material on itself",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "aneos-shock"
+       },
+       "speed": {
+        "type": "number",
+        "title": "Impact speed (km/s)",
+        "default": 4,
+        "minimum": 0.1,
+        "maximum": 40
+       },
+       "rho0": {
+        "type": "number",
+        "title": "Density (g/cm³)",
+        "default": 3.35,
+        "minimum": 0.5,
+        "maximum": 20
+       },
+       "T0": {
+        "type": "number",
+        "title": "Temperature (K)",
+        "default": 298,
+        "minimum": 60,
+        "maximum": 5000
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "Two slabs of the run’s ANEOS material meeting head on at x = 0, each at the impact speed, from one density and temperature: two shocks run out from the middle, and the material between them is at rest at the pressure of its Hugoniot (a flyer-plate experiment on a sample of the flyer’s own material). Needs physical units and the ANEOS equation of state. A run of two materials is the first of them"
+     },
+     {
+      "type": "object",
       "title": "Flow: Isothermal atmosphere",
       "properties": {
        "kind": {

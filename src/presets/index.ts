@@ -29,6 +29,7 @@ export const PRESET_ORDER: readonly string[] = [
   'mader', 'ehep',
   'forward-step', 'shock-bubble',
   'detonation-stable', 'detonation-pulsating', 'detonation-cellular', 'detonation-co',
+  'aneos-shock-rock', 'aneos-shock-iron', 'aneos-shock-water',
   // Radiation
   'radiating-sphere', 'sedov-rad-transport', 'radiation-shadow', 'radiative-shock', 'radiative-shock-supercritical', 'radiation-star',
   // Stars and planets: single bodies in their own gravity
@@ -48,7 +49,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Special relativity
   'sr-blast-1', 'sr-blast-2', 'sr-blast-transverse', 'sr-blast-2d', 'sr-riemann-2d', 'sr-shock-cloud', 'sr-kelvin-helmholtz', 'sr-jet', 'sr-jet-cold', 'sr-jet-amr', 'sr-jet-axisymmetric', 'sr-jet-breakout', 'sr-jet-breakout-amr', 'sr-jet-breakout-cooling', 'sr-jet-breakout-3d', 'sr-jet-breakout-cooling-3d',
   // Tests and sandbox
-  'advection', 'atmosphere', 'empty', 'empty-mhd', 'shaderous-logo',
+  'advection', 'atmosphere', 'rock-in-water', 'empty', 'empty-mhd', 'shaderous-logo',
 ];
 
 const whole = new Map<string, SetupSpec>();
