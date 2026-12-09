@@ -1768,15 +1768,53 @@ export interface SourceSpec {
 }
 
 export const MAX_SOURCES = 256;
-export const SOURCE_BYTES = 16 + 48 * MAX_SOURCES;
+/** Bins of the box the sources are sorted into (hydro/sources.wgsl), and the 32-bit words of each bin's mask. */
+export const SOURCE_BINS = 512;
+export const SOURCE_BIN_WORDS = MAX_SOURCES / 32;
+export const SOURCE_BYTES = 16 + 48 * MAX_SOURCES + 4 * SOURCE_BINS * SOURCE_BIN_WORDS;
+
+/** Bins along x, y and z: 8^3 in 3D, 16^2 in 2D, 512 in 1D. */
+export function sourceBinDims(ndim: number): [number, number, number] {
+  return ndim === 3 ? [8, 8, 8] : ndim === 2 ? [16, 16, 1] : [SOURCE_BINS, 1, 1];
+}
+
+/**
+ * Which sources can reach the cells of each bin, as a mask of SOURCE_BIN_WORDS words per bin:
+ * a cell's update tests only those (hydro/sources.wgsl), in the same order as before, so the
+ * result is the same. The test is a box around each ball, padded for float32 rounding and
+ * wrapped across every face (a source is put in a bin it cannot reach, never left out of one it
+ * can). A source that rides a point mass may be anywhere when the update runs: it is in every bin.
+ */
+export function binSources(list: SourceSpec[], ndim: number): Uint32Array {
+  const nb = sourceBinDims(ndim);
+  const out = new Uint32Array(SOURCE_BINS * SOURCE_BIN_WORDS);
+  list.slice(0, MAX_SOURCES).forEach((q, i) => {
+    const word = i >> 5;
+    const bit = (1 << (i & 31)) >>> 0;
+    const r = q.radius * (1 + 1e-4) + 1e-4;
+    const span = nb.map((n, a) => {
+      if (q.carrier !== undefined || n === 1 || 2 * r * n + 2 >= n) return Array.from({ length: n }, (_, b) => b);
+      const lo = Math.floor((q.pos[a] - r) * n);
+      const hi = Math.floor((q.pos[a] + r) * n);
+      const bins = new Set<number>();
+      for (let b = lo; b <= hi; b++) bins.add(((b % n) + n) % n);
+      return [...bins];
+    });
+    for (const z of span[2]) for (const y of span[1]) for (const x of span[0]) out[((z * nb[1] + y) * nb[0] + x) * SOURCE_BIN_WORDS + word] |= bit;
+  });
+  return out;
+}
 
 /** Pack the Sources block. The layout must match the struct in hydro/sources.wgsl. */
-export function packSources(list: SourceSpec[]): ArrayBuffer {
+export function packSources(list: SourceSpec[], ndim = 3): ArrayBuffer {
   const buf = new ArrayBuffer(SOURCE_BYTES);
   const f = new Float32Array(buf);
+  const u = new Uint32Array(buf);
   const use = list.slice(0, MAX_SOURCES);
-  new Uint32Array(buf)[0] = use.length;
+  u[0] = use.length;
+  u.set(sourceBinDims(ndim), 1);
   use.forEach((q, i) => f.set([...q.pos, q.radius, ...q.vel, q.softness, q.rate, q.decay, (q.carrier ?? -1) + 1, 0], 4 + 12 * i));
+  u.set(binSources(use, ndim), 4 + 12 * MAX_SOURCES);
   return buf;
 }
 
@@ -3081,7 +3119,7 @@ export class Sim implements Simulation {
     const radGiven = radOn ? new Uint8Array(cells) : null;
     this.solids = false;
     this.nSources = 0;
-    this.device.queue.writeBuffer(this.sources, 0, packSources([]));
+    this.device.queue.writeBuffer(this.sources, 0, packSources([], this.cfg.ndim));
     // Partly filled cells: which cells are solid comes from the cut geometry (hydro/cut.ts).
     const cutMarks = cutOn(c) && !c.restart ? this.cutGeometry().solid : null;
     // A gas stored as its deviation from a reference (hydro/refstate.ts): each cell's density,
@@ -3786,7 +3824,7 @@ export class Sim implements Simulation {
 
   setSources(list: SourceSpec[]) {
     this.nSources = Math.min(list.length, MAX_SOURCES);
-    this.device.queue.writeBuffer(this.sources, 0, packSources(list));
+    this.device.queue.writeBuffer(this.sources, 0, packSources(list, this.cfg.ndim));
     this.writeParams();
   }
 

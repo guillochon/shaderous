@@ -2335,7 +2335,7 @@ export class AmrSim implements Simulation {
     this.vRef = 0;
     this.pStat = [0, 0, Infinity, 0];
     this.nSources = 0;
-    d.queue.writeBuffer(this.sources, 0, packSources([]));
+    d.queue.writeBuffer(this.sources, 0, packSources([], this.cfg.ndim));
     const write = (i: number, s: LeafState) => {
       const origin = this.origin(leaves[i].slot);
       if (s.faces) this.mhd!.writeFaces(origin, s.faces);
@@ -3886,7 +3886,7 @@ export class AmrSim implements Simulation {
 
   setSources(list: SourceSpec[]) {
     this.nSources = Math.min(list.length, MAX_SOURCES);
-    this.device.queue.writeBuffer(this.sources, 0, packSources(list));
+    this.device.queue.writeBuffer(this.sources, 0, packSources(list, this.cfg.ndim));
     this.writeParams();
   }
 

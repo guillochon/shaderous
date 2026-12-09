@@ -1671,21 +1671,29 @@ would not fit in the run (32 point masses, 256 sources) places nothing; the sour
 drops its oldest source to make room.
 
 A run holds up to 256 sources and sinks of gas (`MAX_SOURCES`). A moving one also rides one of
-the 32 point masses, so at most 32 move; the rest are fixed. Each source is a pass of a loop over
-the sources in every cell's update, so the cost goes with the number placed, not with the limit:
-a run without sources steps as fast with a limit of 256 as it did with 8. A step of the 3D
-Kelvin-Helmholtz problem on the Ampere GPU, with fixed sources of radius 0.04 spread over a ball
-of radius 0.4, took (ms per step, median of three runs of 40 steps):
+the 32 point masses, so at most 32 move; the rest are fixed. A cell's update does not test every
+source: the box is cut into bins (8³ in 3D, 16² in 2D, 512 in 1D), and the Sources block carries,
+for each bin, a 256-bit mask of the sources that can reach its cells (`binSources` in `sim.ts`,
+worked out when the sources change). A cell walks the set bits of its bin's mask, in the list's
+order, so it adds and removes gas exactly as testing every source would (checked bit for bit
+against masks with every bit set, 2D and 3D, grid and blocks). The mask is conservative: a box
+around each ball, padded for float32 rounding and wrapped across every face. A moving source may
+be anywhere when the update runs, so it is in every bin and tested in every cell.
 
-| Sources | 0 | 8 | 16 | 32 | 64 | 128 | 256 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| uniform grid, 256³ | 13.1 | 15.3 | 15.0 | 16.5 | 19.9 | 26.6 | 40.7 |
-| blocks, 256³ with two levels | 13.8 | 14.3 | 14.8 | 15.9 | 18.5 | 23.8 | 34.5 |
+A step of the 3D Kelvin-Helmholtz problem on the Ampere GPU, with fixed sources of radius 0.04
+spread over a ball of radius 0.4, took (ms per step, median of three runs of 40 steps):
 
-Past the first few, each source adds about 0.11 ms a step on the 256³ grid (6.5 ps a cell) and
-0.08 ms on these blocks: 256 sources make a step three times as long on the grid, 2.5 times on
-blocks. The first source costs more than the next ones on the uniform grid: it switches on the
-update's source code (`hydro/common.wgsl`, bit 2).
+| Sources | 0 | 8 | 32 | 64 | 128 | 256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| uniform grid, 256³, every source tested | 13.1 | 15.3 | 16.5 | 19.9 | 26.6 | 40.7 |
+| uniform grid, 256³, in bins | 13.1 | 13.3 | 13.4 | 13.3 | 13.5 | 14.0 |
+| blocks, 256³ with two levels, every source tested | 13.8 | 14.3 | 15.9 | 18.5 | 23.8 | 34.5 |
+| blocks, 256³ with two levels, in bins | 13.8 | 13.8 | 13.8 | 13.9 | 14.0 | 14.2 |
+
+Tested one by one, each source cost about 0.11 ms a step on the 256³ grid (6.5 ps a cell);
+in bins, 256 of them cost 7% of a step. The bins help as far as the sources are small and
+apart: big ones that overlap everywhere, and moving ones, are tested in every cell they share
+a bin with, as before.
 
 **Moving with the gas.** A mass flagged **with gas** (`PointMass.withGas`, the tools' Move w/
 gas; never with fixed or on-orbit) feels every force a parcel of the gas around it feels:

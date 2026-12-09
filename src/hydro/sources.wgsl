@@ -13,7 +13,10 @@ struct Source {
                      //    stays where it is: it is then where that mass is, and what it adds
                      //    moves as that mass does
 }
-struct Sources { count: u32, list: array<Source, 256> }
+// The box is cut into bins (8^3 in 3D, 16^2 in 2D, 512 in 1D: nb), and each bin has a mask of
+// the sources that can reach its cells, 256 bits as two vec4<u32> (binSources in src/sim.ts). A
+// cell tests only those, in the order of the list, so the result is what testing them all gives.
+struct Sources { count: u32, nbx: u32, nby: u32, nbz: u32, list: array<Source, 256>, bins: array<vec4<u32>, 1024> }
 @group(0) @binding(11) var<uniform> SRC: Sources;
 
 fn source_weight(x: vec3<f32>, s: Source) -> f32 {
@@ -34,34 +37,43 @@ fn apply_sources(st: NewState, x: vec3<f32>, dt: f32) -> NewState {
   var eint = st.u2.y;
   var sc = st.u2.z;
   var hit = false;
-  for (var i = 0u; i < SRC.count; i++) {
-    var s = SRC.list[i];
-    let ride = u32(s.rate.z);
-    if (ride > 0u && ride <= mass_count()) {
-      let m = BH.list[ride - 1u];
-      s.pos = vec4<f32>(box_frac(m.pos.xyz), s.pos.w);
-      s.vel = vec4<f32>(m.vel.xyz, s.vel.w);
-    }
-    let w = source_weight(x, s);
-    if (w <= 0.0) { continue; }
-    hit = true;
-    if (s.rate.y > 0.0) {
-      // Sink: the gas that goes takes its momentum and energy with it.
-      let rn = max(rho * exp(-s.rate.y * w * dt), P.rho_floor);
-      let f = rn / rho;
-      mom *= f;
-      eint *= f;
-      sc *= f;
-      rho = rn;
-    } else {
-      // Source: new gas with the specific internal energy and scalar of what is there, moving
-      // at the source's velocity.
-      let dr = s.rate.x * w * dt;
-      let f = (rho + dr) / rho;
-      eint *= f;
-      sc *= f;
-      mom += dr * s.vel.xyz;
-      rho += dr;
+  let nb = vec3<u32>(SRC.nbx, SRC.nby, SRC.nbz);
+  let bc = min(vec3<u32>(max(x, vec3<f32>(0.0)) * vec3<f32>(nb)), nb - 1u);
+  let bin = (bc.z * nb.y + bc.y) * nb.x + bc.x;
+  let words = (SRC.count + 31u) / 32u;
+  for (var k = 0u; k < words; k++) {
+    var bits = SRC.bins[2u * bin + (k >> 2u)][k & 3u];
+    while (bits != 0u) {
+      let i = 32u * k + firstTrailingBit(bits);
+      bits &= bits - 1u;
+      var s = SRC.list[i];
+      let ride = u32(s.rate.z);
+      if (ride > 0u && ride <= mass_count()) {
+        let m = BH.list[ride - 1u];
+        s.pos = vec4<f32>(box_frac(m.pos.xyz), s.pos.w);
+        s.vel = vec4<f32>(m.vel.xyz, s.vel.w);
+      }
+      let w = source_weight(x, s);
+      if (w <= 0.0) { continue; }
+      hit = true;
+      if (s.rate.y > 0.0) {
+        // Sink: the gas that goes takes its momentum and energy with it.
+        let rn = max(rho * exp(-s.rate.y * w * dt), P.rho_floor);
+        let f = rn / rho;
+        mom *= f;
+        eint *= f;
+        sc *= f;
+        rho = rn;
+      } else {
+        // Source: new gas with the specific internal energy and scalar of what is there, moving
+        // at the source's velocity.
+        let dr = s.rate.x * w * dt;
+        let f = (rho + dr) / rho;
+        eint *= f;
+        sc *= f;
+        mom += dr * s.vel.xyz;
+        rho += dr;
+      }
     }
   }
   if (!hit) { return st; }
