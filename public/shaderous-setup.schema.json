@@ -531,7 +531,7 @@
         3
        ],
        "title": "Material",
-       "description": "The material of the ANEOS equation of state: rock, iron alloy or water, each from its published tables. A run whose two species are materials (a planet with a core) takes them instead"
+       "description": "The material of the ANEOS equation of state: rock, iron alloy or water, each from its published tables. A run whose two species are materials (a planet with a core) takes them instead. Tables run through pyaneos (doi:10.5281/zenodo.20736271), the Python port of M-ANEOS (Thompson et al. 2019, doi:10.5281/zenodo.3525030; Thompson & Lauson 1972; Melosh 2007)"
       }
      },
      "additionalProperties": {
@@ -2262,7 +2262,7 @@
          "forsterite"
         ],
         "title": "Material",
-        "description": "What a planet is made of; with a core, its mantle. A run holds two materials at most, and they are its species: the mantle’s first"
+        "description": "What a planet is made of; with a core, its mantle. A run holds two materials at most, and they are its species: the mantle’s first. Tables run through pyaneos (doi:10.5281/zenodo.20736271), the Python port of M-ANEOS (Thompson et al. 2019, doi:10.5281/zenodo.3525030; Thompson & Lauson 1972; Melosh 2007)"
        },
        "coreMaterial": {
         "enum": [

@@ -399,6 +399,18 @@ they melt and vaporize where the shock heats them.
    grid puts too much in (Theia's core is only a few cells across).
 4. Change Theia's mass or the impact parameter with the sliders and repeat. Which change
    gives a bigger disk? Relate it to the angular momentum that the impact delivers.
+5. Before contact (t = 3), switch the view to a slice and the field to **Vapor fraction**: it
+   is zero everywhere, since both bodies start condensed. Run to t = 8 (under two hours after
+   contact) and look again. The vapor lies in the arm of rock that the impact throws out, where
+   up to half the mass has turned to gas; the planet's interior has none. Ask why the
+   vapor is in the arm and not at the point of impact, which is now deep inside the merged body.
+6. Switch the field to **Specific entropy**. The planet's interior keeps the 3 kJ/(kg K) it
+   started with. The shocked arm reaches 6 to 8 kJ/(kg K). A shock raises the entropy and
+   nothing in the run can lower it again, so this map records which gas has been through the
+   shock, long after the gas has moved. Impact papers plot the same quantity; the zero of the
+   entropy here is arbitrary, so compare differences, not values. Compare the two maps: the
+   gas with the most entropy is the gas that turns to vapor as it expands. Discuss why a moon
+   made from this disk would start out hot and partly vaporized.
 
 ### Activity 8: Radiation that diffuses and radiation that streams
 

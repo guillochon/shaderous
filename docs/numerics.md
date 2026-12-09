@@ -4290,7 +4290,9 @@ change, and not made.
 `src/eos/aneos.ts`, `eos/aneos.wgsl`, `src/problems/planet.ts`, `src/debris/impact.ts`;
 `tools/eos/aneos_table.py`. Rock, iron and water for planetary impacts, from ANEOS
 ([Thompson & Lauson 1972][ThompsonLauson1972]; [Melosh 2007][Melosh2007];
-[Stewart et al. 2020][Stewart2020]): the equation of state `aneos` (`physics.eos`).
+[Stewart et al. 2020][Stewart2020]; the M-ANEOS code, [Thompson et al. 2019][MANEOS]): the
+equation of state `aneos` (`physics.eos`). The page's material menus cite each material's
+record and the code beside its name.
 
 ### Materials and their tables
 
@@ -4576,8 +4578,9 @@ of the mass has left through the faces by t = 28.
   body is about a third too dense near its surface.
 - **No strength.** Bodies are fluids: right above a few hundred kilometers.
 - **Refused with it**: comoving coordinates, radiation transport (§24) and implicit pressure
-  (the liquid and the ideal gas only, §9). Magnetic fields are not refused; they and burning
-  have not been tried.
+  (the liquid and the ideal gas only, §9). Magnetic fields are not refused, and two materials
+  keep their pressure in a magnetized run (§12, test `aneos-sliding-interface-mhd`); burning has
+  not been tried.
 - A run's two materials must be its two species. A third species, a tracer, turns the
   composition off: the dye (the passive scalar) tells bodies apart instead.
 
@@ -5488,6 +5491,7 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 [StewartWater]: https://doi.org/10.5281/zenodo.14226693
 [StewartForsterite]: https://doi.org/10.5281/zenodo.3478631
 [pyaneos]: https://doi.org/10.5281/zenodo.20736271
+[MANEOS]: https://doi.org/10.5281/zenodo.3525030
 [FritschCarlson1980]: https://doi.org/10.1137/0717021
 [Canup2004]: https://doi.org/10.1016/j.icarus.2003.09.028
 [Ida1997]: https://doi.org/10.1038/38669
@@ -5664,6 +5668,7 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 - Stinson, G., et al. (2006). Star formation and feedback in smoothed particle hydrodynamic simulations. I. Isolated galaxies. MNRAS 373, 1074. [doi:10.1111/j.1365-2966.2006.11097.x](https://doi.org/10.1111/j.1365-2966.2006.11097.x)
 - Stone, J. M., et al. (2020). The Athena++ Adaptive Mesh Refinement Framework: Design and Magnetohydrodynamic Solvers. ApJS 249, 4. [doi:10.3847/1538-4365/ab929b](https://doi.org/10.3847/1538-4365/ab929b)
 - Taylor, G. (1950). The Formation of a Blast Wave by a Very Intense Explosion. I. Theoretical Discussion. Proceedings of the Royal Society of London Series A 201, 159. [doi:10.1098/rspa.1950.0049](https://doi.org/10.1098/rspa.1950.0049)
+- Thompson, S. L., Lauson, H. S., Melosh, H. J., Collins, G. S., & Stewart, S. T. (2019). M-ANEOS (v1.0). Zenodo. [doi:10.5281/zenodo.3525030](https://doi.org/10.5281/zenodo.3525030)
 - Thompson, S. L., & Lauson, H. S. (1972). Improvements in the Chart D radiation-hydrodynamic code III: Revised analytic equations of state. Sandia National Laboratories. [In the M-ANEOS repository](https://github.com/isale-code/M-ANEOS/tree/master/docs)
 - Thornber, B., et al. (2008). An improved reconstruction method for compressible flows with low Mach number features. Journal of Computational Physics 227, 4873. [doi:10.1016/j.jcp.2008.01.036](https://doi.org/10.1016/j.jcp.2008.01.036)
 - Timmes, F. X., & Swesty, F. D. (2000). The Accuracy, Consistency, and Speed of an Electron-Positron Equation of State Based on Table Interpolation of the Helmholtz Free Energy. ApJS 126, 501. [doi:10.1086/313304](https://doi.org/10.1086/313304)

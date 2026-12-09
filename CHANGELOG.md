@@ -30,6 +30,12 @@ What changed in each release of Shaderous. A release's section here is the body 
   viscous, gravity), keeping any velocity of its own relative to the gas. Setup documents' mass
   parts take `withGas`, and the API's sink and source tools `withGas`. Four new validation tests
   (`with-gas-*`). See [docs/numerics.md §15](docs/numerics.md#15-point-masses-and-sinks).
+- **ANEOS credits in the material menus.** Each material's choice names its model's Zenodo
+  record (pyrolite, Fe85Si15, water, forsterite) on hover, and the menus' tips cite pyaneos and
+  M-ANEOS, as M-ANEOS asks of those who use its tables.
+- **Vapor and entropy in the giant-impact activity.** Activity 7 of
+  [docs/teaching.md](docs/teaching.md) gains two steps: the vapor fraction and the specific
+  entropy after contact, and what the shocked arm of rock tells about the disk.
 
 ### Changed
 

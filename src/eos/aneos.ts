@@ -42,6 +42,16 @@ export const ANEOS_LABELS: Record<AneosMaterial, string> = {
   forsterite: 'Forsterite (rock)',
 };
 
+/** Whose model each table is, for the material menus (as M-ANEOS asks of those who use its tables). */
+export const ANEOS_CREDITS: Record<AneosMaterial, string> = {
+  pyrolite: 'Stewart 2022, ANEOS pyrolite SLVTv0.2G1, doi:10.5281/zenodo.6968539',
+  fe85si15: 'Stewart 2020, ANEOS Fe85Si15 SLVTv0.2G1, doi:10.5281/zenodo.3866550',
+  water: 'Stewart 2024, ANEOS water SLVTv0.3G1, doi:10.5281/zenodo.14226693',
+  forsterite: 'Stewart et al. 2019, ANEOS forsterite SLVTv1.0G1, doi:10.5281/zenodo.3478631',
+};
+/** The code the tables come from, cited with each material's own record. */
+export const ANEOS_CODE_CREDIT = 'Tables run through pyaneos (doi:10.5281/zenodo.20736271), the Python port of M-ANEOS (Thompson et al. 2019, doi:10.5281/zenodo.3525030; Thompson & Lauson 1972; Melosh 2007)';
+
 // Each a literal, so the bundler ships the file and gives its address; fetched only when a run
 // asks for the material.
 const URLS: Record<AneosMaterial, URL> = {
