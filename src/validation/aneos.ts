@@ -6,8 +6,8 @@ import { configFor, PARAM_BYTES, Sim } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
 import { preset, problemById } from '../presets/index';
 import { impactDebris } from '../debris/impact';
-import { ANEOS_MATERIALS, loadAneos, prepareAneos } from '../eos/aneos';
-import { all, PERIODIC, type Problem } from '../problems/types';
+import { ANEOS_MATERIALS, aneosFromT, aneosHugoniotAtUp, loadAneos, prepareAneos, type AneosMaterial } from '../eos/aneos';
+import { all, OUTFLOW, PERIODIC, REFLECT, type Problem } from '../problems/types';
 import { aneosKeyOf, defaultEosParams, EOS_MODULES, eosConstants1, eosConstants2, makeEos, physicalEosParams } from '../eos/eos';
 import { compSlot } from '../species/mixture';
 import { densityAt, PLANET_UNITS } from '../problems/planet';
@@ -309,6 +309,13 @@ export const ANEOS_TESTS: TestDef[] = [
       }
     },
   },
+  {
+    id: 'aneos-hugoniot',
+    name: 'Rock and water shocked against a wall (ANEOS, 1D)',
+    criterion:
+      'Pyrolite (3.35 g/cm^3) driven at 2 and 6 km/s, and liquid water (1 g/cm^3) at 2 km/s, all from 298 K, into a reflecting wall, 512 cells: the shocked gas at rest against the wall has the density of the table’s principal Hugoniot for that particle speed (aneosHugoniotAtUp, src/eos/aneos.ts) to 1%, its pressure to 2% and speeds under 2% of the particle speed, and the shock has run out from the wall at us - up to 2% (the cells by the wall, which the reflection heats, are left out). The table’s Hugoniot is tested against ANEOS’s own and against the laboratory in tests/unit/aneos_hugoniot.test.ts',
+    run: (gpu) => hugoniotPiston(gpu),
+  },
 ];
 
 /**
@@ -372,5 +379,76 @@ async function slidingDisc(gpu: Gpu, mhd: boolean, levels: number[]): Promise<{ 
         else pass &&= dp < 1e-3 && dv / cW < 1e-4;
       });
     }
+  return { pass, metrics };
+}
+
+/**
+ * A shock driven into a wall (aneos-hugoniot): a material at rest at rho0 and 298 K, moving at
+ * -up toward a reflecting wall at the box's low x, in 1D. The gas stopped against the wall is the
+ * principal Hugoniot's state for that particle speed, and the shock runs away from the wall at
+ * us - up. Against aneosHugoniotAtUp on the same table.
+ */
+async function hugoniotPiston(gpu: Gpu): Promise<{ pass: boolean; metrics: Record<string, number> }> {
+  const T0 = 298;
+  const n = 512;
+  const RU = unitOf(PLANET_UNITS, 'density') * 1e-3; // g/cm^3 per code unit
+  const PU = unitOf(PLANET_UNITS, 'pressure') * 10; // dyn/cm^2 per code unit
+  const VU = unitOf(PLANET_UNITS, 'velocity') * 100; // cm/s per code unit
+  const cases: { tag: string; mat: AneosMaterial; rho0: number; up: number }[] = [
+    { tag: 'pyrolite_2kms', mat: 'pyrolite', rho0: 3.35, up: 2e5 },
+    { tag: 'pyrolite_6kms', mat: 'pyrolite', rho0: 3.35, up: 6e5 },
+    { tag: 'water_2kms', mat: 'water', rho0: 1, up: 2e5 },
+  ];
+  const metrics: Record<string, number> = {};
+  let pass = true;
+  for (const c of cases) {
+    const tab = await loadAneos(c.mat);
+    const s0 = aneosFromT(tab, c.rho0, T0);
+    const h = aneosHugoniotAtUp(tab, c.rho0, T0, c.up);
+    if (!h) throw new Error(`${c.tag}: no Hugoniot state at ${c.up / 1e5} km/s`);
+    const run = (h.us - c.up) / VU; // the shock's speed away from the wall, code units
+    const tEnd = 0.6 / run; // it crosses 60% of the box
+    const aneosA = ANEOS_MATERIALS.indexOf(c.mat);
+    const problem: Problem = {
+      id: 'aneos-hugoniot', label: 'ANEOS shock against a wall', blurb: '', eos: 'aneos', eosParams: { gamma: 5 / 3, aneosA },
+      bcLo: [REFLECT, PERIODIC, PERIODIC], bcHi: [OUTFLOW, PERIODIC, PERIODIC], gravity: 'off', G: 1, box: 1, tEnd,
+      supports1d: true, supports2d: true, units: PLANET_UNITS,
+      init: () => () => ({ rho: c.rho0 / RU, vx: -c.up / VU, vy: 0, vz: 0, p: s0.p / PU, s: 0 }),
+    };
+    await withRun(gpu, problem, n, { ndim: 1 }, async (sim) => {
+      const steps = await sim.runToEnd();
+      const { u1, u2 } = await (sim as Sim).readState();
+      const eos = makeEos('aneos', { ...defaultEosParams(), ...physicalEosParams(PLANET_UNITS), aneosA });
+      const rho = (i: number) => u1[4 * i];
+      const v = (i: number) => u1[4 * i + 1] / u1[4 * i];
+      const p = (i: number) => eos.pressure(rho(i), u2[4 * i] - (0.5 * u1[4 * i + 1] ** 2) / rho(i));
+      // The shock: where the density last falls through halfway between the two states.
+      const mid = (h.rho + c.rho0) / 2 / RU;
+      let xs = NaN;
+      for (let i = n - 1; i > 0; i--)
+        if (rho(i - 1) >= mid && rho(i) < mid) {
+          xs = (i - 1 + 0.5 + (rho(i - 1) - mid) / (rho(i - 1) - rho(i))) / n;
+          break;
+        }
+      // The plateau: from 10% of the way to the shock (past the cells the reflection heats) to 10 cells short of it.
+      const i0 = Math.ceil(0.1 * xs * n);
+      const i1 = Math.floor(xs * n) - 10;
+      let dRho = 0;
+      let dP = 0;
+      let dV = 0;
+      for (let i = i0; i <= i1; i++) {
+        dRho = Math.max(dRho, Math.abs((rho(i) * RU) / h.rho - 1));
+        dP = Math.max(dP, Math.abs((p(i) * PU) / h.p - 1));
+        dV = Math.max(dV, Math.abs((v(i) * VU) / c.up));
+      }
+      const dX = Math.abs(xs / (run * tEnd) - 1);
+      Object.assign(metrics, {
+        [`${c.tag}_hugoniot_rho`]: h.rho, [`${c.tag}_hugoniot_p_GPa`]: h.p / 1e10, [`${c.tag}_hugoniot_T`]: h.T, [`${c.tag}_us_kms`]: h.us / 1e5,
+        [`${c.tag}_density_error`]: dRho, [`${c.tag}_pressure_error`]: dP, [`${c.tag}_speed_over_up`]: dV, [`${c.tag}_shock_position_error`]: dX,
+        [`${c.tag}_plateau_cells`]: i1 - i0 + 1, [`${c.tag}_steps`]: steps,
+      });
+      pass &&= dRho < 0.01 && dP < 0.02 && dV < 0.02 && dX < 0.02 && i1 - i0 > 50;
+    });
+  }
   return { pass, metrics };
 }

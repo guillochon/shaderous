@@ -36,6 +36,13 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **Vapor and entropy in the giant-impact activity.** Activity 7 of
   [docs/teaching.md](docs/teaching.md) gains two steps: the vapor fraction and the specific
   entropy after contact, and what the shocked arm of rock tells about the disk.
+- **Shock (Hugoniot) tests of the ANEOS materials.** `aneosHugoniot` and `aneosHugoniotAtUp`
+  (`src/eos/aneos.ts`) give the states a shock reaches from rest. The tables' Hugoniots match
+  ANEOS's own for all four materials (pressure to 1e-3 at the median, 2.5% at worst, to
+  1000 GPa and more). Forsterite's matches the Z-machine shots of Root et al. 2018 (260 to 960 GPa)
+  to 4%, 2.5% rms. A new GPU test, `aneos-hugoniot`, drives rock and water into a wall in 1D: the
+  shocked state is the table's Hugoniot to 0.6%, and the shock runs at its speed to 5e-4.
+  See [docs/numerics.md §25](docs/numerics.md#25-aneos-materials-and-planets).
 
 ### Changed
 

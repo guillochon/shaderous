@@ -605,6 +605,60 @@ export function aneosFromT(t: AneosTable, rho: number, T: number, xb = 0): Aneos
   return stateAt(only(v), atX(rho), y, rho);
 }
 
+/** A state on a principal Hugoniot: its temperature (K), pressure (dyn/cm^2), and particle and shock speeds (cm/s). */
+export interface HugoniotState {
+  rho: number;
+  T: number;
+  p: number;
+  up: number;
+  us: number;
+}
+
+/**
+ * The principal Hugoniot of a table's material from rest at density rho0 (g/cm^3) and
+ * temperature T0 (K), at density rho > rho0: the temperature at which the Rankine-Hugoniot
+ * energy condition e - e0 = (p + p0) (1 / rho0 - 1 / rho) / 2 holds (bisection in ln T, from
+ * the coldest temperature up), then up = sqrt((p - p0) (1 / rho0 - 1 / rho)) and
+ * us = up / (1 - rho0 / rho). Null where no temperature of the table meets it.
+ */
+export function aneosHugoniot(t: AneosTable, rho0: number, T0: number, rho: number): HugoniotState | null {
+  const s0 = aneosFromT(t, rho0, T0);
+  const dv = 1 / rho0 - 1 / rho;
+  const g = (lt: number) => {
+    const s = aneosFromT(t, rho, Math.exp(lt));
+    return s.e - s0.e - 0.5 * (s.p + s0.p) * dv;
+  };
+  let lo = Math.log(ANEOS_T_MIN);
+  let hi = Math.log(ANEOS_T_MAX);
+  if (g(lo) > 0 || g(hi) < 0) return null;
+  for (let k = 0; k < 60; k++) {
+    const mid = 0.5 * (lo + hi);
+    if (g(mid) > 0) hi = mid;
+    else lo = mid;
+  }
+  const T = Math.exp(0.5 * (lo + hi));
+  const p = aneosFromT(t, rho, T).p;
+  const up = Math.sqrt(Math.max(p - s0.p, 0) * dv);
+  return { rho, T, p, up, us: up / (1 - rho0 / rho) };
+}
+
+/** The state on the principal Hugoniot (aneosHugoniot) that a particle speed up (cm/s) drives: bisection in the density. */
+export function aneosHugoniotAtUp(t: AneosTable, rho0: number, T0: number, up: number): HugoniotState | null {
+  let lo = rho0 * (1 + 1e-6);
+  // The densest compression the table holds a Hugoniot state for (the hottest are past its 1e6 K).
+  let hi = Math.min(rho0 * 6, ANEOS_RHO_MAX);
+  let top = aneosHugoniot(t, rho0, T0, hi);
+  while (!top && hi > lo * 1.01) top = aneosHugoniot(t, rho0, T0, (hi = lo + 0.9 * (hi - lo)));
+  if (!top || top.up < up) return null;
+  for (let k = 0; k < 60; k++) {
+    const mid = 0.5 * (lo + hi);
+    const h = aneosHugoniot(t, rho0, T0, mid);
+    if (h && h.up < up) lo = mid;
+    else hi = mid;
+  }
+  return aneosHugoniot(t, rho0, T0, 0.5 * (lo + hi));
+}
+
 /**
  * What a view shows besides the state: the specific entropy, erg/g/K (ANEOS's zero), and the
  * fraction of the mass in vapor, 0 to 1 (eos/aneos_diag.ts says how both are found), at density

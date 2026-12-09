@@ -4404,6 +4404,36 @@ its energy: without the floor a cell that had landed there handed its faces more
 held, step after step. Thinner than the table's least density the gas is ideal: the pressure
 of the least density, in proportion.
 
+### Shocks: the Hugoniot
+
+`aneosHugoniot` (`src/eos/aneos.ts`) gives the states a shock reaches from rest at
+$`(\rho_0, T_0)`$: at each density the temperature at which the Rankine-Hugoniot energy
+condition $`e - e_0 = \tfrac12 (p + p_0)(1/\rho_0 - 1/\rho)`$ holds (bisection in
+$`\ln T`$), then $`u_p = \sqrt{(p - p_0)(1/\rho_0 - 1/\rho)}`$ and
+$`u_s = u_p / (1 - \rho_0/\rho)`$. `aneosHugoniotAtUp` finds the state for a particle speed.
+It is tested three ways, all from 298 K:
+
+- **Against ANEOS's own Hugoniot** (`tests/unit/aneos_hugoniot.test.ts`; the reference from
+  pyaneos, `tools/eos/aneos_hugoniot.py`, which matches pyrolite's published `NEW-SESAME-HUG.TXT`).
+  All four materials, from 5% compression to where the shock passes $`3\times10^4`$ to
+  $`10^5`$ K (pyrolite to 1600 GPa). The pressure is within $`10^{-3}`$ at the median and 2.5% at
+  worst, the shock speed within 1.5%, the temperature within 3%. The largest differences are where
+  the Hugoniot crosses melting (2% in Fe85Si15's temperature at 270 GPa) and liquid water's at
+  1.4 to 1.55 g/cm³ (2% in pressure), which the table's nodes round.
+- **Against the laboratory**, for forsterite, the one material whose data this checkout holds
+  (from the pyrolite model's archive). The Z-machine shots of [Root et al. 2018][Root2018], 260 to
+  960 GPa: the table's shock speed is within 4% of every shot, 2.5% rms, low by 2 to 3% below 700
+  GPa. The gas-gun shots of [Mosenfelder et al. 2007][Mosenfelder2007], above 100 GPa: the pressure at a density
+  within 15% at the median and 30% at worst. Below 100 GPa those shots cross into high-pressure
+  phases that ANEOS's single solid does not have, and are up to 50% stiffer than it at 20 GPa.
+  Pyrolite, Fe85Si15 and water have their own data in their models' archives, which are not at
+  hand here.
+- **In the code** (GPU test `aneos-hugoniot`, 1D, 512 cells). Pyrolite driven into a wall at 2
+  and 6 km/s (53 and 266 GPa, the second shock-melted at 5600 K), and liquid water at 2 km/s
+  (8.9 GPa). The gas stopped against the wall has the Hugoniot's density to 0.4%, its pressure
+  to 0.6%, and speeds under 0.2% of $`u_p`$. The shock is where $`u_s - u_p`$ puts it to
+  $`5\times10^{-4}`$. The scheme's jump conditions are the table's.
+
 ### Two materials in a cell
 
 A run holds one material or two. With two, they are its species (the mantle's first), and a
@@ -5566,6 +5596,8 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 [Colella1986]: https://doi.org/10.1137/0907073
 [Liska2003]: https://doi.org/10.1137/S1064827502402120
 [Roe1986]: https://doi.org/10.1146/annurev.fl.18.010186.002005
+[Root2018]: https://doi.org/10.1029/2017GL076931
+[Mosenfelder2007]: https://doi.org/10.1029/2006JB004364
 [Ross2011]: https://arxiv.org/abs/1011.0686
 [Saha1920]: https://doi.org/10.1080/14786441008636148
 [Tomida2013]: https://doi.org/10.1088/0004-637X/763/1/6
@@ -5657,6 +5689,7 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 - Löhner, R. (1987). An adaptive finite element scheme for transient problems in CFD. Computer Methods in Applied Mechanics and Engineering 61, 323. [doi:10.1016/0045-7825(87)90098-3](https://doi.org/10.1016/0045-7825(87)90098-3)
 - Masunaga, H., & Inutsuka, S. (2000). A Radiation Hydrodynamic Model for Protostellar Collapse. II. The Second Collapse and the Birth of a Protostar. ApJ 531, 350. [doi:10.1086/308439](https://doi.org/10.1086/308439)
 - Melosh, H. J. (2007). A hydrocode equation of state for SiO2. Meteoritics & Planetary Science 42, 2079. [doi:10.1111/j.1945-5100.2007.tb01009.x](https://doi.org/10.1111/j.1945-5100.2007.tb01009.x)
+- Mosenfelder, J. L., Asimow, P. D., & Ahrens, T. J. (2007). Thermodynamic properties of Mg2SiO4 liquid at ultra-high pressures from shock measurements to 200 GPa on forsterite and wadsleyite. Journal of Geophysical Research 112, B06208. [doi:10.1029/2006JB004364](https://doi.org/10.1029/2006JB004364)
 - Plewa, T., & Müller, E. (1999). The consistent multi-fluid advection method. A&A 342, 179. [arXiv:astro-ph/9807241](https://arxiv.org/abs/astro-ph/9807241)
 - Plummer, H. C. (1911). On the problem of distribution in globular star clusters. MNRAS 71, 460. [doi:10.1093/mnras/71.5.460](https://doi.org/10.1093/mnras/71.5.460)
 - Quirk, J. J. (1994). A contribution to the great Riemann solver debate. International Journal for Numerical Methods in Fluids 18, 555. [doi:10.1002/fld.1650180603](https://doi.org/10.1002/fld.1650180603)
@@ -5668,6 +5701,7 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 - Leitherer, C., et al. (1999). Starburst99: Synthesis Models for Galaxies with Active Star Formation. ApJS 123, 3. [doi:10.1086/313233](https://doi.org/10.1086/313233)
 - Liska, R., & Wendroff, B. (2003). Comparison of several difference schemes on 1D and 2D test problems for the Euler equations. SIAM Journal on Scientific Computing 25, 995. [doi:10.1137/S1064827502402120](https://doi.org/10.1137/S1064827502402120)
 - Roe, P. L. (1986). Characteristic-based schemes for the euler equations. Annual Review of Fluid Mechanics 18, 337. [doi:10.1146/annurev.fl.18.010186.002005](https://doi.org/10.1146/annurev.fl.18.010186.002005)
+- Root, S., et al. (2018). The principal Hugoniot of forsterite to 950 GPa. Geophysical Research Letters 45, 3865. [doi:10.1029/2017GL076931](https://doi.org/10.1029/2017GL076931)
 - Rosen, A., & Bregman, J. N. (1995). Global Models of the Interstellar Medium in Disk Galaxies. ApJ 440, 634. [1995ApJ...440..634R](https://ui.adsabs.harvard.edu/abs/1995ApJ...440..634R)
 - Ross, S., Gordon, G. J., & Bagnell, J. A. (2011). A reduction of imitation learning and structured prediction to no-regret online learning. AISTATS 2011. [arXiv:1011.0686](https://arxiv.org/abs/1011.0686)
 - Saha, M. N. (1920). Ionization in the Solar Chromosphere. Philosophical Magazine 40, 472. [doi:10.1080/14786441008636148](https://doi.org/10.1080/14786441008636148)

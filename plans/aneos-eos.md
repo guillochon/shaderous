@@ -1,6 +1,6 @@
 # Plan: ANEOS materials for planetary impacts
 
-Status (2026-12-03, first built 2026-11-18): built, for rock and iron: the tables, the equation of state on the GPU with
+Status (2026-12-09, first built 2026-11-18): built, for rock and iron: the tables, the equation of state on the GPU with
 its float64 mirror, two materials in a cell, planets, the `planet` and `moon-forming-impact`
 presets and the analysis of what an impact leaves. `docs/numerics.md` section 25 is the
 description as built. Departures from the text below:
@@ -36,12 +36,20 @@ description as built. Departures from the text below:
   preset starts quiet too.
 - **Entropy and vapor fraction view fields: built**, derived from the existing tables (section 25
   of `docs/numerics.md`): the dome is found from the pressure's flat runs, with no new data.
-  No teaching activity yet.
+  The teaching activity is built too (2026-12-09: Activity 7 of `docs/teaching.md` uses both
+  views), and the page's material menus credit each model's record and M-ANEOS (section 7).
 - **An icy preset: built** (`icy-world`, water over rock). **Left:** the IAPWS-95 test of the
   water table, and ice phases (the table is one dense solid), which Charon's collision needs.
 - Tests as built: `tests/unit/aneos.test.ts`, `planet.test.ts`, `impact.test.ts`; GPU
-  `aneos-eos`. The Hugoniot test against laboratory points (section 8) is not built: the table
-  is tested against ANEOS itself, which the decks' own notebooks compare with the laboratory.
+  `aneos-eos`. Built 2026-12-09:
+  - **Phase points** (section 8), against ANEOS's own dome (`aneos_dome.test.ts`): the critical
+    point and the 1 bar boiling point, but not the 1 bar melting point. The tables do not keep
+    ANEOS's phase flag, so there is no melting curve to read.
+  - **Hugoniot** (section 8): the tables against ANEOS's own Hugoniots, all four materials
+    (`aneos_hugoniot.test.ts`), and against laboratory points for forsterite only (Root et al.
+    2018; Mosenfelder et al. 2007 above 100 GPa). In 1D in the code: GPU test `aneos-hugoniot`.
+  - **Left:** laboratory Hugoniots for pyrolite, Fe85Si15 and water (their data is in their
+    models' archives, not downloaded), and the IAPWS-95 water test.
 
 Sources and table formats of section 3 were checked against the repositories and their Zenodo
 records on 2026-11-18, with a search for newer releases; section 10 marks the references that
