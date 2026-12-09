@@ -4502,7 +4502,23 @@ the longest run of at least three nodes in a row of constant temperature whose p
 differs by under 1%; the liquid edge $`\rho_l`$ and vapor edge $`\rho_v`$ are its ends, and
 inside it the lever rule gives $`(1/\rho - 1/\rho_l)/(1/\rho_v - 1/\rho_l)`$. Outside it
 the fraction is 0 for the denser phase and 1 for the lighter; above the critical temperature
-(the hottest row with a dome) it is 1 below the critical density and 0 above. A pair of materials
+(the hottest row with a dome) it is 1 below the critical density and 0 above. A run counts as
+the dome only below 10 GPa: compressed solids have flat runs too, and forsterite's at 7.8 g/cm³
+and 600 GPa had been taken for its dome at 6310 K, which put its critical density there and
+made all of its fluid above that temperature vapor.
+
+The dome found this way is tested against ANEOS's own, the Maxwell construction that
+`ANEOS.OUTPUT` prints as its two-phase boundaries (`tools/eos/aneos_dome.py` writes it from
+pyaneos; test `aneos_dome.test.ts`). For all four materials, the critical temperature is within
+one temperature node of ANEOS's (0.025 dex). The table's critical density lies inside ANEOS's dome
+when the hottest isotherm with a dome is just below ANEOS's critical point, and within 10% of
+it when that isotherm is just above. The boiling point at 1 bar is within 0.2% (3 K or less:
+pyrolite 3208 K, ANEOS 3209; Fe85Si15 2761 and 2764; water 418 and 418; forsterite 3376 and
+3377). The water model boils at 418 K, not 373 K, and its critical point is at 696 K, not 647 K:
+ANEOS cannot fit the triple point, the boiling point and the critical point at once. From a vapor pressure of 10 mbar up to the critical point, the dome's pressure is
+within 5% of ANEOS's, and its edges are within a density node. Below 10 mbar the vapor is within
+a decade or two of the table's least density. Water's sublimation pressure below its triple
+point (273 K, under 6 mbar) is up to 30% off. A pair of materials
 uses the same two blocks, written per mixture level next to the pressure and energy
 (the row is $`3N_T + 1`$ texels, not $`2N_T + 1`$), so a cell reads them as it reads its
 pressure. The GPU's values are tested against the float64 mirror in `aneos-eos`.

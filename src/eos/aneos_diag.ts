@@ -39,6 +39,71 @@ const FLAT = 0.01;
 const FLAT_STEP = 0.025;
 /** The shortest run that is a dome and not the noise at the critical point, in nodes. */
 const MIN_RUN = 3;
+/**
+ * A dome's pressure is below this (dyn/cm^2, 10 GPa): the critical points are at 0.1 to 0.6 GPa.
+ * Compressed solids have flat runs too: forsterite's at 7.8 g/cm^3 and 600 GPa, taken as its dome
+ * at 6310 K, put its critical density there and made all of its hot fluid below it vapor.
+ */
+const P_DOME_MAX = 1e11;
+
+/** Each isotherm's dome, as the nodes at its ends [vapor, liquid] (null where it has none), and each row's log10 rho. */
+function domeRuns(d: Float32Array, width: number): { lx: Float64Array; runs: ([number, number] | null)[] } {
+  const p = (i: number, j: number) => PS * Math.sinh(d[(i * width + j) * 4]);
+  const lx = new Float64Array(NR);
+  for (let i = 0; i < NR; i++) lx[i] = aneosXOfU(i).x;
+  const runs: ([number, number] | null)[] = [];
+  for (let j = 0; j < NT; j++) {
+    // The longest run of nodes on the plateau.
+    let best = 0;
+    let bestStart = 0;
+    let start = -1;
+    for (let i = 1; i <= NR; i++) {
+      let flat = false;
+      if (i < NR) {
+        const a = p(i - 1, j);
+        const b = p(i, j);
+        flat = (a <= 0 && b <= 0) || (b < P_DOME_MAX && Math.abs(Math.log(b / a)) < (FLAT * (lx[i] - lx[i - 1])) / FLAT_STEP);
+      }
+      if (flat && start < 0) start = i - 1;
+      if (!flat && start >= 0) {
+        if (i - start > best) [best, bestStart] = [i - start, start];
+        start = -1;
+      }
+    }
+    runs.push(best >= MIN_RUN ? [bestStart, bestStart + best - 1] : null);
+  }
+  return { lx, runs };
+}
+
+/** One isotherm of the dome a table holds: its temperature (K), its edges' densities (g/cm^3) and its pressure (dyn/cm^2). */
+export interface DomeRow {
+  T: number;
+  rhoV: number;
+  rhoL: number;
+  p: number;
+}
+
+/**
+ * The vapor dome as the vapor fraction finds it (aneosDiagnostics), for tests against ANEOS's
+ * own: each isotherm with a dome, coldest first, and the critical point, the hottest of them at
+ * its middle density. rhoV is 0 where the dome reaches the table's least density. The
+ * pressure is the plateau's at its middle node.
+ */
+export function aneosDome(d: Float32Array, width = ANEOS_FILE_WIDTH): { rows: DomeRow[]; critical: DomeRow & { rho: number } } {
+  const { lx, runs } = domeRuns(d, width);
+  const p = (i: number, j: number) => PS * Math.sinh(d[(i * width + j) * 4]);
+  const rows: DomeRow[] = [];
+  for (let j = 0; j < NT; j++) {
+    const run = runs[j];
+    if (!run) continue;
+    const [v, l] = run;
+    rows.push({ T: 10 ** (Y0 + D * j), rhoV: v === 0 ? 0 : 10 ** lx[v], rhoL: 10 ** lx[l], p: p((v + l) >> 1, j) });
+  }
+  const top = rows[rows.length - 1];
+  const jc = runs.length - 1 - [...runs].reverse().findIndex((r) => r);
+  const ic = Math.round(0.5 * (runs[jc]![0] + runs[jc]![1]));
+  return { rows, critical: { ...top, rho: 10 ** lx[ic] } };
+}
 
 /** Entropy (erg/g/K) and vapor fraction at every node of a material: arrays of NR * NT, row-major in rho. */
 export function aneosDiagnostics(d: Float32Array, width = ANEOS_FILE_WIDTH): { s: Float64Array; vapor: Float64Array } {
@@ -57,31 +122,8 @@ export function aneosDiagnostics(d: Float32Array, width = ANEOS_FILE_WIDTH): { s
       s[i * NT + j] = acc;
     }
   }
-  const p = (i: number, j: number) => PS * Math.sinh(d[(i * width + j) * 4]);
-  const lx = new Float64Array(NR);
-  for (let i = 0; i < NR; i++) lx[i] = aneosXOfU(i).x;
+  const { lx, runs } = domeRuns(d, width);
   const rho = (i: number) => 10 ** lx[i];
-  const runs: ([number, number] | null)[] = [];
-  for (let j = 0; j < NT; j++) {
-    // The longest run of nodes on the plateau.
-    let best = 0;
-    let bestStart = 0;
-    let start = -1;
-    for (let i = 1; i <= NR; i++) {
-      let flat = false;
-      if (i < NR) {
-        const a = p(i - 1, j);
-        const b = p(i, j);
-        flat = (a <= 0 && b <= 0) || Math.abs(Math.log(b / a)) < (FLAT * (lx[i] - lx[i - 1])) / FLAT_STEP;
-      }
-      if (flat && start < 0) start = i - 1;
-      if (!flat && start >= 0) {
-        if (i - start > best) [best, bestStart] = [i - start, start];
-        start = -1;
-      }
-    }
-    runs.push(best >= MIN_RUN ? [bestStart, bestStart + best - 1] : null);
-  }
   // The hottest isotherm with a dome is the critical point's: its middle is the critical density.
   let critical = -1;
   for (let j = NT - 1; j >= 0 && critical < 0; j--) if (runs[j]) critical = 0.5 * (runs[j]![0] + runs[j]![1]);

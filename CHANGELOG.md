@@ -71,6 +71,15 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **Radiation transport works with the hydrogen and helium equation of state** (bracketed temperature
   solve; validation test `rad-hhe-equilibrium`).
 
+### Fixed
+
+- **Forsterite's vapor fraction above 6300 K.** The view took a flat run of the compressed solid
+  (7.8 g/cm³, 600 GPa) for the vapor dome, which put the critical density there, so all of the
+  fluid hotter than 6300 K and below 7.8 g/cm³ counted as vapor. A dome is now looked for below
+  10 GPa only. A new test checks every material's dome against ANEOS's own, from the
+  critical point to 10 mbar (`aneos_dome.test.ts`, [docs/numerics.md §25](docs/numerics.md#25-aneos-materials-and-planets)):
+  critical temperatures within one table node, and boiling points at 1 bar within 3 K.
+
 ## 0.5.1 (2026-12-02)
 
 ### Added
