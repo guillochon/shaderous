@@ -1432,6 +1432,27 @@ percent. Before these the disc's pressure ranged over 0.21 to 11.9 times its own
   face state the equation of state gives before it: solved for the shifted state instead, a mixed
   cell's nested solve took so many more steps that the icy world's steps took 1.5 times as long
   (now 1.1).
+- **With a magnetic field.** The composition read covers magnetized runs too: both MHD update
+  passes (`mhd/update.wgsl`, `mhd/amr_update.wgsl`) call `comp_after` with each stage's face
+  mass fluxes (stage 1's for the half step), so the internal-energy floor, the tenuous-gas limits
+  and the cooling read the new state with the composition it ends the stage with. The MHD faces
+  needed the guard as well, which they lacked: in stage 2 a cell whose composition differs from
+  any face neighbor's (the same comp_jump) is first order, and its side of each face is the cell
+  as it started the step, not the half step (`mhd/face_flux.wgsl`, the cell guard in
+  `mhd/flux.wgsl` and `mhd/amr_flux.wgsl`, which on blocks reads the edge ghosts the MHD
+  assembly fills, so the two blocks beside a face decide it alike). The half step is no good
+  there: stage 1 has moved some of a neighbor's material into the cell, and its density read
+  with the composition of the start reads a pressure off. The species pass of a magnetized run
+  moves the mass fractions by the same rule (`SPECIES_MHD`, `hydro/species.wgsl`,
+  `amr/species.wgsl`; a block's ghost compares along its axis alone, the species assembly
+  filling no edge ghosts). This applies to two ANEOS materials only (`COMP_MATERIALS`): MHD with
+  gases is unchanged. Test `aneos-sliding-interface-mhd`, the disc in a uniform field of plasma
+  beta 2, oblique to the motion: carried across, its pressure ranged from $`5\times10^{-11}`$ to
+  4.4 times its own on the uniform grid (6.5 on blocks) with none of this, and from 0.99 to 1.006
+  with the guard but without `comp_after`; with all of it, within $`9.6\times10^{-5}`$
+  ($`1.7\times10^{-4}`$ on blocks). At rest it holds to $`1.2\times10^{-4}`$ with or without any
+  of it, and at any field strength: the rounding of the magnetized update's internal energy
+  (unmagnetized, $`2.3\times10^{-5}`$).
 
 ## 13. Self-gravity
 

@@ -75,14 +75,36 @@ fn fofc_suspect(start: f32, half: f32) -> bool {
 // The flux through the face between cells ql and qr along `axis` (qll and qrr: the next ones
 // out), whose normal field is bn; kl and kr are the two cells' composition moments, dt the
 // stage's step.
-fn face_of(qll: MQ, ql: MQ, qr: MQ, qrr: MQ, bn: f32, axis: i32, second: bool, w: f32, kl: vec4<f32>, kr: vec4<f32>, dt: f32) -> FaceOut {
+// Two ANEOS materials (COMP_MATERIALS): a cell whose composition differs from any of its face
+// neighbors' (comp_jump, species/mixture.ts; the cell guard of mhd/flux.wgsl and
+// mhd/amr_flux.wgsl) is first order in stage 2: each side of a face that is such a cell is the
+// cell as it started the step, with no slope (g, the two sides' guards; mq_blend), as the hydro
+// predictor takes it (toward_first_order). The species pass moves the mass fractions through its
+// faces by the same rule (hydro/species.wgsl, amr/species.wgsl), so that density and composition
+// agree on what crossed each face: reconstructed separately, a cell of 97% rock whose density and
+// composition disagree by 0.3% reads a pressure off by its whole size. And the start, not the
+// half step: stage 1 moved some of a neighbor's material into the cell, so its half-step density
+// read with the composition of the start reads a pressure off too (stage 1's update reads it with
+// the half step's, hydro/comp_after.wgsl, but no pass keeps that). aneos-sliding-interface-mhd;
+// docs/numerics.md section 12.
+fn mq_blend(a: MQ, b: MQ, g: f32) -> MQ {
+  return MQ(mix(a.a, b.a, g), mix(a.b, b.b, g), mix(a.B, b.B, g));
+}
+
+fn face_of(qll: MQ, ql: MQ, qr: MQ, qrr: MQ, bn: f32, axis: i32, second: bool, w: f32, kl: vec4<f32>, kr: vec4<f32>, g: vec2<f32>, dt: f32) -> FaceOut {
   var l = rq_of(ql, axis);
   var r = rq_of(qr, axis);
   if (second) {
     let ll = rq_of(qll, axis);
     let rr = rq_of(qrr, axis);
-    let sl = rq_edge(l.a - ll.a, r.a - l.a, l.b - ll.b, r.b - l.b, ql);
-    let sr = rq_edge(rr.a - r.a, r.a - l.a, rr.b - r.b, r.b - l.b, qr);
+    var sl = rq_edge(l.a - ll.a, r.a - l.a, l.b - ll.b, r.b - l.b, ql);
+    var sr = rq_edge(rr.a - r.a, r.a - l.a, rr.b - r.b, r.b - l.b, qr);
+    // Two ANEOS materials: a side of a cell at a jump in composition has no slope (mq_blend).
+    if (COMP_MATERIALS) {
+      let h = 1.0 - g;
+      sl = Rq(h.x * sl.a, h.x * sl.b);
+      sr = Rq(h.y * sr.a, h.y * sr.b);
+    }
     let fl = Rq(l.a + 0.5 * sl.a, l.b + 0.5 * sl.b);
     let fr = Rq(r.a - 0.5 * sr.a, r.b - 0.5 * sr.b);
     // A face state with no density or pressure left: that side is first order.

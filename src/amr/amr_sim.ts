@@ -1415,7 +1415,8 @@ export class AmrSim implements Simulation {
     const d = this.device;
     const v = (t: GPUTexture) => t.createView();
     // (And the geometry: a spherical run's species are weighed by its cells' faces, amr/species.wgsl.)
-    const ns = { species_n: `const NG: u32 = ${this.speciesGroups}u;\nconst SP_DEPTH: i32 = ${this.speciesDepth};\n`, comp: hydroSlots(this.cfg).comp, geometry: hydroSlots(this.cfg).geometry, relativity: hydroSlots(this.cfg).relativity, ...this.mfSlots };
+    // (SPECIES_MHD: the species passes follow the MHD faces' guard between two materials, amr/species.wgsl.)
+    const ns = { species_n: `const NG: u32 = ${this.speciesGroups}u;\nconst SP_DEPTH: i32 = ${this.speciesDepth};\nconst SPECIES_MHD = ${!!this.cfg.problem.mhd};\n`, comp: hydroSlots(this.cfg).comp, geometry: hydroSlots(this.cfg).geometry, relativity: hydroSlots(this.cfg).relativity, ...this.mfSlots };
     const kout = (this.comp ? { 26: v(this.comp) } : {}) as Record<number, GPUTextureView>;
     const kflag = (this.comp ? { 24: v(this.pred[1]) } : {}) as Record<number, GPUTextureView>;
     this.pSpecies = await Promise.all(

@@ -2923,7 +2923,8 @@ export class Sim implements Simulation {
     }
     if (this.speciesGroups > 0) {
       // (And the geometry: a spherical run's species are weighed by its cells' faces, hydro/species.wgsl.)
-      const ns = { species_n: speciesConst(this.speciesGroups), comp: slots.comp, geometry: slots.geometry, relativity: slots.relativity };
+      // (SPECIES_MHD: the species passes follow the MHD faces' guard between two materials, hydro/species.wgsl.)
+      const ns = { species_n: speciesConst(this.speciesGroups) + `const SPECIES_MHD = ${!!this.cfg.problem.mhd};\n`, comp: slots.comp, geometry: slots.geometry, relativity: slots.relativity };
       [this.pSpeciesPredict, this.pSpecies] = await Promise.all([
         computePipeline(d, assemble('hydro/species_predict.wgsl', ns), 'species half step'),
         computePipeline(d, assemble('hydro/species.wgsl', ns), 'species'),

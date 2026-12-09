@@ -78,6 +78,7 @@ fn load_comp(c: vec3<i32>) -> vec4<f32> {
   if (!COMP) { return vec4<f32>(0.0); }
   return comp_tex(c);
 }
+#include "hydro/comp_after.wgsl"
 fn face_rim(a: vec3<i32>, axis: i32, t: i32) -> i32 {
   return 0;
 }
@@ -469,6 +470,9 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   // Each axis's lower and upper fluxes, in one loop (flux_at compiled into it once); the pair's
   // difference is taken before it is added, as it always was.
   var lo = Fl(vec4<f32>(0.0), vec4<f32>(0.0));
+  // The mass fluxes through the lower and upper faces along each axis, for comp_after.
+  var mlo = vec3<f32>(0.0);
+  var mhi = vec3<f32>(0.0);
   // An axisymmetric run (mhd/update.wgsl): the radial faces weighed by their areas (the angular
   // momentum by the square), at the cell's global radial index.
   let cyl = cylindrical();
@@ -488,6 +492,8 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     } else {
       net_a += lo.a - f.a;
       net_b += lo.b - f.b;
+      mlo[a] = lo.a.x;
+      mhi[a] = f.a.x;
     }
   }
   for (var a = 0; a < 3; a++) {
@@ -590,6 +596,9 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     kick = kd.xyz;
     ekick = kd.w;
   }
+  // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl),
+  // from the stage's mass fluxes (stage 1: the half step's).
+  if (COMP) { comp_use(comp_after(x, mlo, mhi, u1.x, 1.0)); }
   let eb = 0.5 * dot(bc, bc);
   let rho_new = max(u1.x + dtdx * net_a.x, P.rho_floor);
   let rho = alfven_floor(rho_new, 2.0 * eb);

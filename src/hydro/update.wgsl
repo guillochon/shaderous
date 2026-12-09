@@ -420,7 +420,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     g_sr_shock = p0.b.z;
   }
   // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl).
-  if (COMP) { comp_use(comp_after(c, fx, fy, fz, u1.x + g_aref.x, select(1.0, 1.0 / cut_at(c).x, CUT))); }
+  if (COMP) { comp_use(comp_after(c, vec3<f32>(fx.lo.m, fy.lo.m, fz.lo.m), vec3<f32>(fx.hi.m, fy.hi.m, fz.hi.m), u1.x + g_aref.x, select(1.0, 1.0 / cut_at(c).x, CUT))); }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
   if (has_sources()) { nw = apply_sources(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt); }
   nw = apply_damping(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt, clock.t);

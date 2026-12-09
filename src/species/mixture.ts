@@ -142,6 +142,7 @@ export function compSlot(coeffs: readonly Moments[] | null, groups: number, zh1 
   if (!coeffs) {
     if (groups === 0) return 'eos/comp_off.wgsl';
     return `const COMP = false;
+const COMP_MATERIALS = false;
 const COMP_NG: u32 = ${groups}u;
 const COMP_ZH1: f32 = 2.0;
 var<private> g_comp: vec4<f32>;
@@ -169,6 +170,9 @@ fn comp_first_order(c: vec3<i32>) -> f32 { return 0.0; }
 // Particles per hydrogen nucleus, its electrons included (eos/ionizing.wgsl: o = x - COMP_ZH1 z).
 const COMP_ZH1: f32 = ${f(zh1)};
 ${COMP_ON_HEADER}
+// The species are two ANEOS materials: the MHD faces and their species passes take the guard
+// along each face's axis (mhd/face_flux.wgsl face_of).
+const COMP_MATERIALS = ${materials};
 ${materials ? COMP_JUMP_MATERIALS : COMP_JUMP_GASES}
 // Moments of a cell from its rho X (or X), groups of four, normalized by their sum as
 // fractions() normalizes them; a cell with none is all the first species.

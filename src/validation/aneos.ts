@@ -13,7 +13,8 @@ import { compSlot } from '../species/mixture';
 import { densityAt, PLANET_UNITS } from '../problems/planet';
 import { unitOf } from '../units/units';
 import { compileSetup } from '../setup/compile';
-import type { TestDef } from './tests';
+import { withRun, type TestDef } from './tests';
+import type { Gpu } from '../gpu/device';
 
 export const ANEOS_TESTS: TestDef[] = [
   {
@@ -268,63 +269,14 @@ export const ANEOS_TESTS: TestDef[] = [
     name: 'Rock in water carried across the grid at one pressure (ANEOS, 2D)',
     criterion:
       'A disc of pyrolite in water (radius a quarter of the box, 64^2), both at 0.28 GPa and 156 K (the icy world’s core edge), carried once across the periodic box at (0.3, 0.15) Earth radii per code time (2.6 km/s, a third of the sound speed of rock): the pressure stays within 5% of the range it started in and the speed off the carrying velocity under 1% of the sound speed of water, as an interface moving at uniform pressure and velocity should keep them uniform. At rest, the pressure stays within 1e-3 of its starting range and speeds under 1e-4 of the sound speed of water. (Barely compressed rock has a bulk modulus some 300 times this pressure, so a mixed cell whose density and composition disagree by 0.3% reads a pressure off by its whole size. Before the fix it was written for (plans/aneos-mixed-cells.md), carried across, the pressure ranged from 0.21 to 11.9 of its own, with speeds a quarter of water’s sound speed; with it, both cases hold the pressure to 5e-5)',
-    async run(gpu) {
-      const p0 = 2.8e9;
-      const T0 = 156;
-      const t = await loadAneos('water+pyrolite');
-      const rhoW = densityAt(t, 0, p0, T0);
-      const rhoR = densityAt(t, 1, p0, T0);
-      // Code units of density (g/cm^3) and pressure (dyn/cm^2), exactly: rounded, they make rock's
-      // starting state unreachable (a density 0.01% high reads a pressure 4% high, at any temperature).
-      const RU = unitOf(PLANET_UNITS, 'density') * 1e-3;
-      const PU = unitOf(PLANET_UNITS, 'pressure') * 10;
-      const cW = 0.5; // a lower bound on water's sound speed here, code units (about 4 km/s)
-      const disc = (moving: boolean, tEnd: number): Problem => ({
-        id: 'rock-in-water', label: 'Rock in water', blurb: '', eos: 'aneos', eosParams: { gamma: 5 / 3 },
-        bcLo: all(PERIODIC), bcHi: all(PERIODIC), gravity: 'off', G: 1, box: 1, tEnd, supports2d: true,
-        units: PLANET_UNITS, species: ['water', 'pyrolite'],
-        init: () => (x, y) => {
-          const rock = Math.hypot(x, y) < 0.25;
-          return { rho: (rock ? rhoR : rhoW) / RU, vx: moving ? 0.3 : 0, vy: moving ? 0.15 : 0, vz: 0, p: p0 / PU, s: rock ? 1 : 0, X: rock ? [0, 1] : [1, 0] };
-        },
-      });
-      const metrics: Record<string, number> = {};
-      let pass = true;
-      for (const moving of [false, true]) {
-        const tEnd = moving ? 1 / 0.3 : 0.5;
-        const sim = await Sim.create(gpu, configFor(disc(moving, tEnd), 64, { ndim: 2 }));
-        try {
-          const d0 = await sim.diagnostics();
-          const steps = await sim.runToEnd();
-          const d = await sim.diagnostics();
-          const { u1 } = await sim.readState();
-          const v0 = moving ? [0.3, 0.15] : [0, 0];
-          let dv = 0;
-          for (let o = 0; o < u1.length; o += 4) dv = Math.max(dv, Math.hypot(u1[o + 1] / u1[o] - v0[0], u1[o + 2] / u1[o] - v0[1]));
-          // How far the pressure left the range it started in, relative to p0.
-          const [pLo, pHi] = d.ranges[3];
-          const [qLo, qHi] = d0.ranges[3];
-          const dp = (Math.max(qLo - pLo, pHi - qHi, 0) * PU) / p0;
-          const tag = moving ? 'moving' : 'static';
-          metrics[`${tag}_pressure_error`] = dp;
-          metrics[`${tag}_pressure_lo_over_p0`] = (pLo * PU) / p0;
-          metrics[`${tag}_pressure_hi_over_p0`] = (pHi * PU) / p0;
-          metrics[`${tag}_speed_over_cw`] = dv / cW;
-          metrics[`${tag}_temperature_lo`] = d.ranges[1][0];
-          metrics[`${tag}_temperature_hi`] = d.ranges[1][1];
-          metrics[`${tag}_steps`] = steps;
-          metrics[`${tag}_initial_pressure_lo_over_p0`] = (qLo * PU) / p0;
-          metrics[`${tag}_initial_pressure_hi_over_p0`] = (qHi * PU) / p0;
-          metrics[`${tag}_initial_temperature_lo`] = d0.ranges[1][0];
-          if (!Number.isFinite(d.eTot)) pass = false;
-          if (moving) pass &&= dp < 0.05 && dv / cW < 0.01;
-          else pass &&= dp < 1e-3 && dv / cW < 1e-4;
-        } finally {
-          sim.destroy();
-        }
-      }
-      return { pass, metrics };
-    },
+    run: (gpu) => slidingDisc(gpu, false, [0]),
+  },
+  {
+    id: 'aneos-sliding-interface-mhd',
+    name: 'Rock in water carried across the grid at one pressure, magnetized (ANEOS, MHD, 2D)',
+    criterion:
+      'As aneos-sliding-interface, in a uniform magnetic field oblique to the motion and out of the plane (along (0.8, 0.5, 0.33), B^2 = p0: plasma beta 2), on the uniform grid and on blocks (one level above a 32^2 coarsest): carried across, the pressure stays within 5% of its starting range and the speed off the carrying velocity under 1% of the sound speed of water; at rest, the pressure within 1e-3 and speeds under 1e-4 of it. (Before the MHD passes had what the hydro has for two materials, docs/numerics.md section 12 (first order at a jump in composition, the species moved by the same rule, the new state read with the composition the step leaves), carried across, the pressure ranged from 5e-11 to 4.4 times its own on the uniform grid and to 6.5 on blocks, with speeds 7% and 9% of water’s sound speed; with them, 9.6e-5 and 1.7e-4. At rest it holds to 1.2e-4 with or without them, with any field strength: rounding of the internal energy)',
+    run: (gpu) => slidingDisc(gpu, true, [0, 1]),
   },
   {
     id: 'aneos-moving-rock',
@@ -358,3 +310,67 @@ export const ANEOS_TESTS: TestDef[] = [
     },
   },
 ];
+
+/**
+ * The sliding interface (aneos-sliding-interface): a disc of pyrolite in water at one pressure and
+ * temperature, at rest and carried once across a periodic 64^2 box, on the uniform grid
+ * (amrLevels 0) or on blocks (1); with `mhd`, in a uniform field of plasma beta 2.
+ */
+async function slidingDisc(gpu: Gpu, mhd: boolean, levels: number[]): Promise<{ pass: boolean; metrics: Record<string, number> }> {
+  const p0 = 2.8e9;
+  const T0 = 156;
+  const t = await loadAneos('water+pyrolite');
+  const rhoW = densityAt(t, 0, p0, T0);
+  const rhoR = densityAt(t, 1, p0, T0);
+  // Code units of density (g/cm^3) and pressure (dyn/cm^2), exactly: rounded, they make rock's
+  // starting state unreachable (a density 0.01% high reads a pressure 4% high, at any temperature).
+  const RU = unitOf(PLANET_UNITS, 'density') * 1e-3;
+  const PU = unitOf(PLANET_UNITS, 'pressure') * 10;
+  const cW = 0.5; // a lower bound on water's sound speed here, code units (about 4 km/s)
+  // A uniform field, B^2 = p0 (beta 2), oblique to the motion and out of the plane too.
+  const b = [0.8, 0.5, 0.33].map((x) => (x * Math.sqrt(p0 / PU)) / Math.hypot(0.8, 0.5, 0.33));
+  const disc = (moving: boolean, tEnd: number): Problem => ({
+    id: 'rock-in-water', label: 'Rock in water', blurb: '', eos: 'aneos', eosParams: { gamma: 5 / 3 },
+    bcLo: all(PERIODIC), bcHi: all(PERIODIC), gravity: 'off', G: 1, box: 1, tEnd, supports2d: true,
+    units: PLANET_UNITS, species: ['water', 'pyrolite'],
+    ...(mhd ? { mhd: { face: () => (axis: number) => b[axis] } } : {}),
+    init: () => (x, y) => {
+      const rock = Math.hypot(x, y) < 0.25;
+      return { rho: (rock ? rhoR : rhoW) / RU, vx: moving ? 0.3 : 0, vy: moving ? 0.15 : 0, vz: 0, p: p0 / PU, s: rock ? 1 : 0, X: rock ? [0, 1] : [1, 0] };
+    },
+  });
+  const metrics: Record<string, number> = {};
+  let pass = true;
+  for (const amrLevels of levels)
+    for (const moving of [false, true]) {
+      const tEnd = moving ? 1 / 0.3 : 0.5;
+      await withRun(gpu, disc(moving, tEnd), 64, { ndim: 2, amrLevels }, async (sim) => {
+        const d0 = await sim.diagnostics();
+        const steps = await sim.runToEnd();
+        const d = await sim.diagnostics();
+        const u1 = sim instanceof AmrSim ? (await sim.readLeaves()).u1 : (await (sim as Sim).readState()).u1;
+        const v0 = moving ? [0.3, 0.15] : [0, 0];
+        let dv = 0;
+        for (let o = 0; o < u1.length; o += 4) dv = Math.max(dv, Math.hypot(u1[o + 1] / u1[o] - v0[0], u1[o + 2] / u1[o] - v0[1]));
+        // How far the pressure left the range it started in, relative to p0.
+        const [pLo, pHi] = d.ranges[3];
+        const [qLo, qHi] = d0.ranges[3];
+        const dp = (Math.max(qLo - pLo, pHi - qHi, 0) * PU) / p0;
+        const tag = (amrLevels ? 'blocks_' : levels.length > 1 ? 'uniform_' : '') + (moving ? 'moving' : 'static');
+        metrics[`${tag}_pressure_error`] = dp;
+        metrics[`${tag}_pressure_lo_over_p0`] = (pLo * PU) / p0;
+        metrics[`${tag}_pressure_hi_over_p0`] = (pHi * PU) / p0;
+        metrics[`${tag}_speed_over_cw`] = dv / cW;
+        metrics[`${tag}_temperature_lo`] = d.ranges[1][0];
+        metrics[`${tag}_temperature_hi`] = d.ranges[1][1];
+        metrics[`${tag}_steps`] = steps;
+        metrics[`${tag}_initial_pressure_lo_over_p0`] = (qLo * PU) / p0;
+        metrics[`${tag}_initial_pressure_hi_over_p0`] = (qHi * PU) / p0;
+        metrics[`${tag}_initial_temperature_lo`] = d0.ranges[1][0];
+        if (!Number.isFinite(d.eTot)) pass = false;
+        if (moving) pass &&= dp < 0.05 && dv / cW < 0.01;
+        else pass &&= dp < 1e-3 && dv / cW < 1e-4;
+      });
+    }
+  return { pass, metrics };
+}

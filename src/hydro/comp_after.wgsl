@@ -12,22 +12,22 @@
 // dual_energy) is twice the mixture's whole energy. The energy was raised to it, and the cell's
 // pressure to 1.5 times its neighbors'.
 //
+// `lo` and `hi` are the mass fluxes through the cell's lower and upper faces along x, y and z
+// (hydro: the Faces' m; MHD: the flux buffers' first entry, as the cell's density is updated).
 // `g` scales the fluxes as net_inflow's are scaled (1 / the open share of a cut cell, else 1).
-// Requires load_comp, Faces, g_dt and g_dx.
+// Requires load_comp, g_dt and g_dx.
 fn comp_face_in(F: f32, below: vec4<f32>, above: vec4<f32>) -> vec4<f32> {
   return F * select(above, below, F >= 0.0);
 }
-fn comp_after(c: vec3<i32>, fx: Faces, fy: Faces, fz: Faces, rho0: f32, g: f32) -> vec4<f32> {
+fn comp_after(c: vec3<i32>, lo3: vec3<f32>, hi3: vec3<f32>, rho0: f32, g: f32) -> vec4<f32> {
   let k = load_comp(c);
   if (!COMP) { return k; }
   var inflow = vec4<f32>(0.0);
   var other = false;
   for (var a = 0; a < 3; a++) {
     let e = vec3<i32>(select(0, 1, a == 0), select(0, 1, a == 1), select(0, 1, a == 2));
-    var lo = fx.lo.m;
-    var hi = fx.hi.m;
-    if (a == 1) { lo = fy.lo.m; hi = fy.hi.m; }
-    if (a == 2) { lo = fz.lo.m; hi = fz.hi.m; }
+    let lo = lo3[a];
+    let hi = hi3[a];
     // (An axis with no flow through either face, as one a 1D or 2D run lacks, is not loaded.)
     if (lo == 0.0 && hi == 0.0) { continue; }
     let kl = select(k, load_comp(c - e), lo > 0.0);
@@ -37,7 +37,7 @@ fn comp_after(c: vec3<i32>, fx: Faces, fy: Faces, fz: Faces, rho0: f32, g: f32) 
   }
   if (!other) { return k; }
   let dtdx = g * g_dt / g_dx;
-  let rho1 = rho0 + dtdx * (fx.lo.m - fx.hi.m + fy.lo.m - fy.hi.m + fz.lo.m - fz.hi.m);
+  let rho1 = rho0 + dtdx * (lo3.x - hi3.x + lo3.y - hi3.y + lo3.z - hi3.z);
   let kn = (rho0 * k + dtdx * inflow) / rho1;
   if (!(rho1 > 0.0) || any(kn != kn)) { return k; }
   return kn;

@@ -76,11 +76,12 @@ and its total energy settles after the start-up damping (-0.79844 from t = 4 on)
 (5% to 95% rock) stay at 148 to 155 K, against 1000 to 2000 K by t = 5 before. All six ANEOS GPU
 tests pass. The cost: 16.5 ms a step on the icy world, against 14.8 (+11%).
 
+Magnetized runs have all of it since 2026-12-08 (the MHD faces lacked the guard too, and needed
+the start of the step, not the half step, at a guarded cell): `aneos-sliding-interface-mhd`,
+docs/numerics.md section 12.
+
 Left open:
 
-- **MHD.** The magnetized update passes (`mhd/update.wgsl`, `mhd/amr_update.wgsl`) do not call
-  comp_after; a magnetized run with two ANEOS materials still reads the new state with the old
-  composition.
 - **A mixed layer at first order spreads.** Measured below (carried across the grid): the whole
   mantle is mixed after the body has moved one radius.
 - **Moving bodies.** Carried across the grid, a body with cold rock gained energy (below; found

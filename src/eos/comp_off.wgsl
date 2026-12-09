@@ -3,6 +3,7 @@
 // before the composition could vary. (A run with tracer species gets this with COMP_NG set to
 // its number of groups: compSlot() in species/mixture.ts.)
 const COMP = false;
+const COMP_MATERIALS = false;
 const COMP_NG: u32 = 1u;
 const COMP_ZH1: f32 = 2.0;
 var<private> g_comp: vec4<f32>;

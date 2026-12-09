@@ -37,13 +37,32 @@ fn face_flux(slot: i32, a: vec3<i32>, axis: i32, F: f32) -> array<vec4<f32>, NG>
   e[axis] = 1;
   let u = atl(blk_origin(slot), select(a + e, a, F >= 0.0));
   let toward = select(-0.5, 0.5, F >= 0.0);
-  let s = slopes(load_sx(u - e), load_sx(u), load_sx(u + e));
+  let xm = load_sx(u - e);
+  let x0 = load_sx(u);
+  let xp = load_sx(u + e);
+  let s = slopes(xm, x0, xp);
   var xf: array<vec4<f32>, NG>;
   for (var g = 0u; g < NG; g++) { xf[g] = textureLoad(SH, sp(u, g), 0) + toward * s[g]; }
   // Toward first order as far as the hydro is (comp_first_order): the upwind cell as it is.
+  // With a magnetic field and two ANEOS materials, by the guard of the MHD faces
+  // (mhd/face_flux.wgsl mq_blend, mhd/amr_flux.wgsl cell_guard): the upwind cell's composition
+  // differs from a face neighbor's. (A ghost has its neighbors along the axis alone here: the
+  // species' assembly fills no edge ghosts.)
   if (COMP) {
-    let w = comp_first_order(u);
-    let x0 = load_sx(u);
+    var w = comp_first_order(u);
+    if (COMP_MATERIALS && SPECIES_MHD) {
+      let k = comp_moments(x0);
+      w = max(w, max(comp_jump(k, comp_moments(xm)), comp_jump(k, comp_moments(xp))));
+      let lu = select(a + e, a, F >= 0.0);
+      if (all(lu >= vec3<i32>(0)) && all(lu < vec3<i32>(BS))) {
+        for (var b = 0; b < blk_axes(); b++) {
+          if (b == axis) { continue; }
+          var f = vec3<i32>(0);
+          f[b] = 1;
+          w = max(w, max(comp_jump(k, comp_moments(load_sx(u - f))), comp_jump(k, comp_moments(load_sx(u + f)))));
+        }
+      }
+    }
     for (var g = 0u; g < NG; g++) { xf[g] = mix(xf[g], x0[g], w); }
   }
   xf = face_fractions(xf);

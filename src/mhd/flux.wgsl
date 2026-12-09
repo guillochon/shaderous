@@ -123,7 +123,20 @@ fn face_first_order(t: vec3<i32>, axis: i32, ml: vec3<i32>, mr: vec3<i32>) -> Fa
   let a = mq_start(t - e);
   let b = mq_start(t);
   let bn = textureLoad(SF, face_texel(axis, t), 0)[axis];
-  return face_of(a, a, b, b, bn, axis, false, 1.0, comp_tex(ml), comp_tex(mr), clock.dt);
+  return face_of(a, a, b, b, bn, axis, false, 1.0, comp_tex(ml), comp_tex(mr), vec2<f32>(0.0), clock.dt);
+}
+
+// Two ANEOS materials: how far cell c goes to first order in stage 2, by its composition against
+// its face neighbors' (mhd/face_flux.wgsl mq_blend).
+fn cell_guard(c: vec3<i32>) -> f32 {
+  let k = comp_tex(bc_map(c).c);
+  var w = 0.0;
+  for (var a = 0; a < select(3, 2, P.dims.z == 1u); a++) {
+    var e = vec3<i32>(0);
+    e[a] = 1;
+    w = max(w, max(comp_jump(k, comp_tex(bc_map(c - e).c)), comp_jump(k, comp_tex(bc_map(c + e).c))));
+  }
+  return w;
 }
 
 // The stage's own flux.
@@ -142,7 +155,17 @@ fn face_second_order(t: vec3<i32>, axis: i32) -> FaceOut {
     w = max(textureLoad(U2, bc_map(t - e).c, 0).w, textureLoad(U2, bc_map(t).c, 0).w);
   }
   let dt = select(clock.dt, 0.5 * clock.dt, STAGE == 1u);
-  var o = face_of(qll, ql, qr, qrr, bface(axis, t), axis, STAGE == 2u, w, comp_tex(bc_map(t - e).c), comp_tex(bc_map(t).c), dt);
+  // Two ANEOS materials: a side at a jump in composition is its cell as it started the step
+  // (mhd/face_flux.wgsl mq_blend).
+  var fl = ql;
+  var fr = qr;
+  var g = vec2<f32>(0.0);
+  if (COMP_MATERIALS && STAGE == 2u) {
+    g = vec2<f32>(cell_guard(t - e), cell_guard(t));
+    if (g.x > 0.0) { fl = mq_blend(ql, mq_start(t - e), g.x); }
+    if (g.y > 0.0) { fr = mq_blend(qr, mq_start(t), g.y); }
+  }
+  var o = face_of(qll, fl, fr, qrr, bface(axis, t), axis, STAGE == 2u, w, comp_tex(bc_map(t - e).c), comp_tex(bc_map(t).c), g, dt);
   let n = mhd_dims();
   g_tied_face = (t[axis] == 0 && bc_tied(P.bc_lo[axis])) || (t[axis] == n[axis] && bc_tied(P.bc_hi[axis]));
   o.f = mhd_add_diffusion(o.f, t - e, e, axis, ql, qr);

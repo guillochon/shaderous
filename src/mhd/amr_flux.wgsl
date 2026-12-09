@@ -65,6 +65,34 @@ fn mq_start(c: vec3<i32>) -> MQ {
   return MQ(textureLoad(K0, c, 0), vec4<f32>(k1.x, k1.y, 0.0, 0.0), textureLoad(K2, c, 0).yzw);
 }
 
+// Two ANEOS materials: how far local cell l (of the block at atlas origin o) goes to first order
+// in stage 2, by its composition against its face neighbors' (mhd/face_flux.wgsl mq_blend): all of
+// them that the assembly filled (mhd/amr_assemble.wgsl: face ghosts two deep, edge ghosts one
+// deep across). A cell of the block and its face ghosts have them all, so the two blocks beside a
+// face decide it alike; the edge ghosts' guard feeds only the ghost rows' fluxes (edge fields).
+fn assembled(l: vec3<i32>) -> bool {
+  var count = 0;
+  var deep = 0;
+  for (var a = 0; a < naxes(); a++) {
+    let d = max(-l[a], l[a] - (BS - 1));
+    if (d > 2) { return false; }
+    if (d > 0) { count++; }
+    if (d > 1) { deep++; }
+  }
+  return count <= 1 || (count == 2 && deep <= 1);
+}
+fn cell_guard(o: vec3<i32>, l: vec3<i32>) -> f32 {
+  let k = comp_tex(atl(o, l));
+  var w = 0.0;
+  for (var a = 0; a < naxes(); a++) {
+    var e = vec3<i32>(0);
+    e[a] = 1;
+    if (assembled(l - e)) { w = max(w, comp_jump(k, comp_tex(atl(o, l - e)))); }
+    if (assembled(l + e)) { w = max(w, comp_jump(k, comp_tex(atl(o, l + e)))); }
+  }
+  return w;
+}
+
 // For the diffusive fluxes, at atlas texel c: the assembled velocity. One composition (MHD on
 // blocks has no mixtures), and every face that takes them has its transverse neighbors.
 fn load_vel(c: vec3<i32>) -> vec3<f32> {
@@ -119,7 +147,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
         let cr = atl(o, t);
         let sl = mq_start(cl);
         let sr = mq_start(cr);
-        let F = face_of(sl, sl, sr, sr, kept_face(cr, a), a, false, 1.0, comp_tex(cl), comp_tex(cr), dt);
+        let F = face_of(sl, sl, sr, sr, kept_face(cr, a), a, false, 1.0, comp_tex(cl), comp_tex(cr), vec2<f32>(0.0), dt);
         let fa = vec4<f32>(F.f.m, F.f.mom);
         let fb = vec4<f32>(F.f.e, F.f.ei, F.f.s, F.f.vn);
         FL[i] = fa;
@@ -154,11 +182,21 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
       // First-order flux correction: the first-order HLLE flux of the state at the start.
       let sl = mq_start(cl);
       let sr = mq_start(cr);
-      F = face_of(sl, sl, sr, sr, kept_face(cr, a), a, false, 1.0, comp_tex(cl), comp_tex(cr), dt);
+      F = face_of(sl, sl, sr, sr, kept_face(cr, a), a, false, 1.0, comp_tex(cl), comp_tex(cr), vec2<f32>(0.0), dt);
     } else {
       // (Each side's own composition, where it varies: mhd/face_flux.wgsl selects it for the side's
       // sound speed. Zero moments made every pressure NaN: random test seed 10113.)
-      F = face_of(qll, ql, qr, qrr, textureLoad(FA, cr, 0)[a], a, STAGE == 2u, w, comp_tex(cl), comp_tex(cr), dt);
+      // Two ANEOS materials: a side at a jump in composition is its cell as it started the step
+      // (mhd/face_flux.wgsl mq_blend).
+      var fl = ql;
+      var fr = qr;
+      var g = vec2<f32>(0.0);
+      if (COMP_MATERIALS && STAGE == 2u) {
+        g = vec2<f32>(cell_guard(o, t - e), cell_guard(o, t));
+        if (g.x > 0.0) { fl = mq_blend(ql, mq_start(cl), g.x); }
+        if (g.y > 0.0) { fr = mq_blend(qr, mq_start(cr), g.y); }
+      }
+      F = face_of(qll, fl, fr, qrr, textureLoad(FA, cr, 0)[a], a, STAGE == 2u, w, comp_tex(cl), comp_tex(cr), g, dt);
     }
     // A face in a line-tied wall of the domain (the block table holds it as -1 - its kind).
     let blo = bt(slot, 6u + u32(2 * a));

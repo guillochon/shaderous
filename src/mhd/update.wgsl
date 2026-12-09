@@ -95,6 +95,7 @@ fn load_vel(c: vec3<i32>) -> vec3<f32> {
 fn load_comp(c: vec3<i32>) -> vec4<f32> {
   return comp_tex(bc_map(c).c);
 }
+#include "hydro/comp_after.wgsl"
 fn face_rim(a: vec3<i32>, axis: i32, t: i32) -> i32 {
   return 0;
 }
@@ -293,6 +294,9 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
   let cyl = cylindrical();
   let wc = select(vec2<f32>(1.0), cyl_weights(t.x), cyl);
   var src_r = 0.0;
+  // The mass fluxes through the lower and upper faces along each axis, for comp_after.
+  var mlo = vec3<f32>(0.0);
+  var mhi = vec3<f32>(0.0);
   for (var a = 0; a < 3; a++) {
     var e = vec3<i32>(0);
     e[a] = 1;
@@ -319,6 +323,8 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
       }
       net_a += lo.a - hi.a;
       net_b += lo.b - hi.b;
+      mlo[a] = lo.a.x;
+      mhi[a] = hi.a.x;
     }
   }
   net_a.y += src_r;
@@ -375,6 +381,9 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
     kick = kd.xyz;
     ekick = kd.w;
   }
+  // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl),
+  // from the stage's mass fluxes (stage 1: the half step's).
+  if (COMP) { comp_use(comp_after(t, mlo, mhi, u1.x, 1.0)); }
   let eb = 0.5 * dot(bc, bc);
   let rho_new = max(u1.x + dtdx * net_a.x, P.rho_floor);
   let rho = alfven_floor(rho_new, 2.0 * eb);

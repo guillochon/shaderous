@@ -22,12 +22,41 @@ fn mf_index(c: vec3<i32>, axis: i32) -> u32 {
   return ((u.z * n.y + u.y) * n.x + u.x) * 3u + u32(axis);
 }
 
+// With a magnetic field and two ANEOS materials: cell c (of moments k) against its face neighbors
+// across `axis` (mhd/face_flux.wgsl mq_blend).
+fn across_guard(c: vec3<i32>, axis: i32, k: vec4<f32>) -> f32 {
+  var w = 0.0;
+  for (var b = 0; b < select(3, 2, P.dims.z == 1u); b++) {
+    if (b == axis) { continue; }
+    let e = unit(b);
+    w = max(w, max(comp_jump(k, comp_moments(load_x(c - e))), comp_jump(k, comp_moments(load_x(c + e)))));
+  }
+  return w;
+}
+
 // Net inflow of every species through the two faces of cell c along one axis, given the
 // fractions of the five cells around it at the start of the step, k = -2 .. 2 (index k + 2).
 // (R, z) and (r, theta) runs weigh each face's flux by its area over the cell's volume / dx, as
 // the hydro does (hydro/flux.wgsl cyl_face, sph_face): the records hold the bare fluxes.
 fn axis_inflow(c: vec3<i32>, axis: i32, cells: array<array<vec4<f32>, NG>, 5>, acc: ptr<function, array<vec4<f32>, NG>>) {
   let e = unit(axis);
+  // With a magnetic field and two ANEOS materials, the guard of the MHD faces
+  // (mhd/face_flux.wgsl mq_blend): a cell whose composition differs from any face neighbor's
+  // sends its own fractions through its faces. (Cells 1 to 3 of the five are the upwind ones of
+  // the two faces.)
+  var guard = vec3<f32>(0.0);
+  if (COMP_MATERIALS && SPECIES_MHD) {
+    let k0 = comp_moments(cells[0]);
+    let k1 = comp_moments(cells[1]);
+    let k2 = comp_moments(cells[2]);
+    let k3 = comp_moments(cells[3]);
+    let k4 = comp_moments(cells[4]);
+    guard = vec3<f32>(
+      max(max(comp_jump(k1, k0), comp_jump(k1, k2)), across_guard(c - e, axis, k1)),
+      max(max(comp_jump(k2, k1), comp_jump(k2, k3)), across_guard(c, axis, k2)),
+      max(max(comp_jump(k3, k2), comp_jump(k3, k4)), across_guard(c + e, axis, k3)),
+    );
+  }
   var fw = vec2<f32>(1.0);
   if (cylindrical() && axis == 0) { fw = cyl_weights(c.x); }
   if (spherical()) {
@@ -46,7 +75,8 @@ fn axis_inflow(c: vec3<i32>, axis: i32, cells: array<array<vec4<f32>, NG>, 5>, a
     for (var g = 0u; g < NG; g++) { xf[g] = textureLoad(SH, group_at(m, g), 0) + toward * s[g]; }
     // Toward first order as far as the hydro is (comp_first_order): the upwind cell as it is.
     if (COMP) {
-      let w = comp_first_order(m);
+      var w = comp_first_order(m);
+      if (COMP_MATERIALS && SPECIES_MHD) { w = max(w, select(select(guard.z, guard.y, up == 2), guard.x, up == 1)); }
       for (var g = 0u; g < NG; g++) { xf[g] = mix(xf[g], cells[up][g], w); }
     }
     xf = face_fractions(xf);
