@@ -4,7 +4,10 @@ Status (2026-12-09): **what is left of the sink and source tools' plan.** Built 
 groups of sinks and sources (Count, Spread, Random; `src/ui/group_layout.ts`) and Move w/ gas for
 sinks, sources and the query tool's pinned tracer. They are described in `docs/numerics.md` §15
 (Groups, Moving with the gas), `docs/api.md` (`tool`) and the changelog, and tested by
-`tests/unit/group_layout.test.ts` and the `with-gas-*` validation tests. Two things remain.
+`tests/unit/group_layout.test.ts` and the `with-gas-*` validation tests. One thing remains.
+
+Decided (2026-12-09, the user): a tracer pinned by the query tool does not move with the gas by
+default; Move w/ gas stays off until turned on.
 
 ## 1. More sources (Stage C, not started)
 
@@ -19,8 +22,3 @@ longer drops its oldest source to make room.
   `groupRoom` and the API schema's `count` maximum follow `MAX_SOURCES` already.
 - Larger groups (hundreds of sinks) would need sinks as light particles (the `PF_SINK` stars of
   `plans/hybrid-particles.md` 3.8). Out of scope; Count does not rule it out.
-
-## 2. Open question
-
-Should a tracer pinned by the query tool move with the gas by default? That is what a tracer
-usually means. Off until the user decides.
