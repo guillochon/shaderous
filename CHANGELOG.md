@@ -5,7 +5,7 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
-## Unreleased
+## 0.5.2 (2026-12-09)
 
 ### Added
 
@@ -54,6 +54,47 @@ What changed in each release of Shaderous. A release's section here is the body 
   rock at 141 GPa and the iron alloy at 322 GPa. **Rock in water** (`rock-in-water`): a rock
   disc in water carried across a periodic box at one pressure, the two-material interface of
   the GPU test `aneos-sliding-interface`.
+- **Follow a live run.** A run on a cluster's GPU can be watched as it goes: the runner's
+  `--stream URL` sends frames to a relay (`tools/stream/relay.mjs`, deployed at
+  stream.astrocrash.net), and a page follows it from **Follow a live run** at the top of the
+  preset menu (or a `?follow=` link; the API's `follow()`). Each viewer gets only what its view
+  shows: the variables its field reads, finer blocks where it looks, at the level it can hold.
+  The job packs and quantizes frames on the GPU while it steps (some 5% of a 3D run's time),
+  sends only blocks that changed, and the relay shares replies between viewers. Run becomes
+  Follow/Pause, the status bar gives the frame rate and how long since a frame, and says when
+  the run is held writing a checkpoint. A menu beside the entry picks the rate, from 30 frames a
+  second to one a minute. Record takes a movie frame each time a frame is shown. See
+  [docs/headless.md](docs/headless.md#options) and [docs/api.md](docs/api.md).
+- **Magnetic fields, viscosity and resistivity in (R, z)**, and a magnetic field on blocks
+  there: constrained transport and the re-mesh take the rings' areas and edge lengths
+  (`cyl-mhd-blocks`, `cyl-viscous`, `cyl-resistive`, each against exact solutions). Per-block
+  timesteps now run in (R, z) on blocks without a field.
+- **(R, z) runs shown whole.** The slice view shows the meridional plane across the axis, R from
+  -R_max to R_max, with the components that change sign flipped on the far side (view key
+  `mirrorImages`, on by default), and the volume view revolves the half-plane about the axis.
+  The query tool and profiles cross the axis too. Display only: the run is unchanged.
+- **Comoving coordinates: magnetic fields and viscosity**, on the uniform grid and on blocks,
+  tested against exact linear waves (Alfven, magnetosonic, damped) from a float64 reference of
+  Berlok 2022's equations, which also checks sound and gravity waves at γ = 5/3 and 4/3.
+  Thermal conduction is still refused there.
+- **The Layzer-Irvine energy check** of comoving runs (`layzerIrvine` in the diagnostics, LI
+  resid in the panel): through the Zel'dovich pancake to its caustic the residual stays within
+  0.5% (`cosmo-layzer-irvine`). See [docs/numerics.md §22](docs/numerics.md#22-rotating-frames-symmetry-and-coordinates).
+- **Refinement on the radiation** (`mesh.refineRad`, link key `refrad`): with radiation on
+  blocks, a radiation front is refined through transparent gas that asks for nothing itself.
+  New tests `rad-flux-match` (a pulse in and out of fine blocks, energy kept to 1.6e-7) and
+  `rad-blocks-refine`.
+- **Spherical `.athdf` files are read.** A spherical run (uniform or logarithmic r, uniform grid
+  or blocks, 2D or 3D) restarts from Athena++'s `spherical_polar` files and its own.
+- **ANEOS entropy and vapor fraction** as view fields and probe, slice and stats variables; an
+  **Icy world** preset (water over rock); planets settle as stars do, layer by layer, with
+  start-up damping.
+- **Validation against float64 solutions**: Gardiner & Stone's linear MHD waves in 2D and 3D
+  (`mhd-linear-waves`, second order), a damped radiation-hydro sound wave (`rad-linear-wave`),
+  and a Mach 3 radiative shock's structure against Lowrie & Edwards 2008 (`rad-shock-profile`).
+  `sph-order` holds spherical runs at second order on logarithmic grids.
+- **`tools/vram.mjs`**: the GPU's used and free memory (and on Windows its shared memory in
+  system RAM), with `--need` to refuse a start without room.
 
 ### Changed
 
@@ -88,6 +129,33 @@ What changed in each release of Shaderous. A release's section here is the body 
   solar and hydrogen pair.
 - **Radiation transport works with the hydrogen and helium equation of state** (bracketed temperature
   solve; validation test `rad-hhe-equilibrium`).
+- **Rock and water share a cell at one pressure.** A cell between two ANEOS materials reads each
+  at its own density, moved to a common pressure (sound speed Wood's, energy the mass-weighted
+  sum), where both were read at the cell's density and the lighter crushed. Faces between cells of
+  different composition are first order, the update reads the composition the step leaves, and
+  this holds in magnetized runs too. A rock disc carried across water keeps its pressure to 5e-5
+  (`aneos-sliding-interface`, and `-mhd` to 1.7e-4) where it ranged from 0.2 to 12 times its own.
+  The tables have 1048 densities (were 401), fine where solids reach zero pressure: the iron
+  alloy's solid pressure error falls from 23% to 4e-4. See
+  [docs/numerics.md §25](docs/numerics.md#25-aneos-materials-and-planets).
+- **ANEOS shaders compile five times faster**, for the same arithmetic: the planet preset loads
+  and steps in 52 s, not 240.
+- **Per-block timesteps: a cycle is as long as its slowest block asks**, not always 2^K
+  substeps at the dt set at its start; the magnetic field's cap on the bins is lifted.
+- **Smoother play on large adaptive runs.** A long cycle of per-block timesteps is split across
+  submissions with frames drawn between (15-25 frames a second where it was 2-5, the same step
+  rate); isosurfaces are 2.5 times faster and drawn within a third of the GPU's time while the run
+  plays; the slice view reads its color range back at most 30 times a second; fps counts frames
+  shown.
+- **Faster loads.** The self-gravity solver is built only for a run that uses it (a point mass
+  alone loads in 6.3 s, was 9.2), a galaxy's potential is left out of runs without one, and a
+  view-only page builds 15 pipelines, not 44. A preset picked from the menus opens on its own grid.
+- **Closer views**: the volume view's camera comes 4 times closer, and the slice view zooms 4
+  times deeper.
+- **Radiation beside a beam** no longer ripples at the grid scale: the reduced flux's slope is
+  limited by minmod. See [docs/numerics.md §24](docs/numerics.md#24-radiation-transport).
+- The Refinement menu is greyed under a reference state, saying why; the X-point is refused
+  beside a star or point mass, and the helium shell flow on anything but a white dwarf.
 
 ### Fixed
 
@@ -97,6 +165,23 @@ What changed in each release of Shaderous. A release's section here is the body 
   10 GPa only. A new test checks every material's dome against ANEOS's own, from the
   critical point to 10 mbar (`aneos_dome.test.ts`, [docs/numerics.md §25](docs/numerics.md#25-aneos-materials-and-planets)):
   critical temperatures within one table node, and boiling points at 1 bar within 3 K.
+- **Gas and radiation in a cosmological box.** In the pancake preset's units the quartic for the
+  temperature fell below float32's range and the GPU lost it to subnormals (temperatures up to
+  2000 times too high, and the run blew up). It is now solved for a^(1/4) T
+  (`cosmo-gasrad-range`, `cosmo-pancake-radiation`).
+- **Cold ANEOS rock carried across the grid kept gaining energy** (19% of its kinetic energy by
+  t = 1.5): the tenuous-gas limits now only take energy away.
+- **The page re-meshed at other steps than the API near checkpoints** (#27): steps held at a
+  checkpoint are taken back.
+- **Comoving MHD on blocks** dropped half of the expansion drag's energy without self-gravity.
+- **`.athdf` files of refined spherical runs** recorded the finest level's radial ratio and
+  placed refined blocks' faces as at level 0.
+- **Checkpoints from a browser whose downloads fail** come out as base64 for the rest of the
+  run, where they failed the run.
+- **Play after an API `run(until)`** no longer ends the run at once.
+- **Special relativity**: stats, slice, probe and snapshots give proper primitives.
+- **A one-field view-only checkpoint** opens again, and the query tool reads it.
+- **Typing in the setup search** shows in the box again.
 
 ## 0.5.1 (2026-12-02)
 
