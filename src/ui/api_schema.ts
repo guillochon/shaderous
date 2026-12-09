@@ -341,7 +341,7 @@ export const API_METHODS: ApiMethod[] = [
           soften: { type: 'number', exclusiveMinimum: 0, description: 'sink: softening length of its gravity, as a fraction of the box' },
           fixed: { type: 'boolean', description: 'source, sink: held where it is placed (default false)' },
           withGas: { type: 'boolean', description: 'source, sink: moves with the gas, feeling every force a parcel of the gas feels where it is; `vel` is then its velocity relative to the gas (default false; not with fixed)' },
-          count: { type: 'integer', minimum: 1, maximum: 32, description: 'source, sink: how many to place in one group, each with the full rate (and mass); default 1. At most what the run can still take (32 point masses, 8 sources), else nothing is placed' },
+          count: { type: 'integer', minimum: 1, maximum: 256, description: 'source, sink: how many to place in one group, each with the full rate (and mass); default 1. At most what the run can still take (32 point masses, 256 sources, 32 of them moving), else nothing is placed' },
           spread: { type: 'number', exclusiveMinimum: 0, maximum: 0.5, description: 'source, sink: radius of the circle (a ball in 3D, a span in 1D) a group is placed in around pos, as a fraction of the box (default 0.1)' },
           random: { type: 'boolean', description: 'source, sink: a group drawn at random within the spread, not on a regular grid clipped to it (default false)' },
           seed: { type: 'integer', minimum: 0, description: 'source, sink: the random layout\u2019s seed, so a call is reproducible (default 1)' },

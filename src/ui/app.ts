@@ -787,7 +787,7 @@ function syncTools() {
   for (const k of ['size', 'softness', 'amount', 'mass', 'soften', 'count', 'spread'] as const) {
     const el = $<HTMLInputElement>(`tp-${k}`);
     if (k === 'soften') el.step = '0.002';
-    if (k === 'count') [el.min, el.max, el.step] = ['1', String(Math.max(2, Math.min(MAX_MASSES, free))), '1'];
+    if (k === 'count') [el.min, el.max, el.step] = ['1', String(Math.max(2, free)), '1'];
     if (k === 'spread') [el.min, el.max, el.step] = ['0', '1', '0.001'];
     const log = k === 'mass' && mr;
     if (k === 'mass') [el.min, el.max, el.step] = log ? ['0', '1', '0.001'] : ['0', '2', '0.01'];
@@ -6636,7 +6636,7 @@ async function toolApi(name: string, o: Record<string, unknown> = {}): Promise<R
       const fixed = flag('fixed', false);
       const withGas = flag('withGas', false);
       if (fixed && withGas) throw new Error(`${name}: a fixed ${name} does not move, with the gas or otherwise ("fixed" and "withGas" exclude one another)`);
-      const count = scalar('count', 1, 1, MAX_MASSES);
+      const count = scalar('count', 1, 1, sink ? MAX_MASSES : MAX_SOURCES);
       if (!Number.isInteger(count)) throw new Error(`${name}: "count" takes a whole number`);
       const g = { count, spread: scalar('spread', 0.1, 1e-6, 0.5), random: flag('random', false), seed: scalar('seed', 1, 0, 2 ** 32 - 1) >>> 0 };
       const q = { ...toolParams[name], size: scalar('radius', 0.04, 0.001, 1), amount: scalar('rate', 0.25, 0, 1), softness: scalar('softness', 0.5, 0, 1), mass: scalar('mass', 0, 0), soften: scalar('soften', 0.04, 0.001, 1) };

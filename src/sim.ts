@@ -1767,7 +1767,7 @@ export interface SourceSpec {
   carrier?: number;
 }
 
-export const MAX_SOURCES = 8;
+export const MAX_SOURCES = 256;
 export const SOURCE_BYTES = 16 + 48 * MAX_SOURCES;
 
 /** Pack the Sources block. The layout must match the struct in hydro/sources.wgsl. */

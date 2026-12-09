@@ -1667,8 +1667,25 @@ square or cubic lattice aligned with the box, its spacing found by bisection so 
 holds Count points (or, where no spacing gives exactly Count, the nearest count above it, less
 the points farthest out); on Random, they are drawn uniformly from a seeded generator, and the
 session log records each member's position, so a replay does not depend on it. A group that
-would not fit in the run (32 point masses, 8 sources) places nothing; the source tool no longer
+would not fit in the run (32 point masses, 256 sources) places nothing; the source tool no longer
 drops its oldest source to make room.
+
+A run holds up to 256 sources and sinks of gas (`MAX_SOURCES`). A moving one also rides one of
+the 32 point masses, so at most 32 move; the rest are fixed. Each source is a pass of a loop over
+the sources in every cell's update, so the cost goes with the number placed, not with the limit:
+a run without sources steps as fast with a limit of 256 as it did with 8. A step of the 3D
+Kelvin-Helmholtz problem on the Ampere GPU, with fixed sources of radius 0.04 spread over a ball
+of radius 0.4, took (ms per step, median of three runs of 40 steps):
+
+| Sources | 0 | 8 | 16 | 32 | 64 | 128 | 256 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| uniform grid, 256³ | 13.1 | 15.3 | 15.0 | 16.5 | 19.9 | 26.6 | 40.7 |
+| blocks, 256³ with two levels | 13.8 | 14.3 | 14.8 | 15.9 | 18.5 | 23.8 | 34.5 |
+
+Past the first few, each source adds about 0.11 ms a step on the 256³ grid (6.5 ps a cell) and
+0.08 ms on these blocks: 256 sources make a step three times as long on the grid, 2.5 times on
+blocks. The first source costs more than the next ones on the uniform grid: it switches on the
+update's source code (`hydro/common.wgsl`, bit 2).
 
 **Moving with the gas.** A mass flagged **with gas** (`PointMass.withGas`, the tools' Move w/
 gas; never with fixed or on-orbit) feels every force a parcel of the gas around it feels:

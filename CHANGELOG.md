@@ -21,6 +21,8 @@ What changed in each release of Shaderous. A release's section here is the body 
   click places Count of them within a circle of radius Spread (a ball in 3D), on a regular grid
   or at random, each with the full Flux and Mass. The brush previews the members. A group the
   run has no room for places nothing, and the source tool no longer drops its oldest source.
+  A run now holds 256 sources and sinks of gas, not 8 (at most 32 of them moving, one per point
+  mass). Each one placed costs about 0.1 ms a step on a 256³ grid; none placed, nothing.
   The API's `tool('sink' | 'source')` takes `count`, `spread`, `random` and `seed`.
 - **Move w/ gas.** A sink or source that is not Fixed, and the query tool's pinned tracer, can
   move with the gas: it feels every force a parcel of the gas feels there (pressure, magnetic,

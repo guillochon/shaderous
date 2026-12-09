@@ -1936,8 +1936,8 @@
       "count": {
        "type": "integer",
        "minimum": 1,
-       "maximum": 32,
-       "description": "source, sink: how many to place in one group, each with the full rate (and mass); default 1. At most what the run can still take (32 point masses, 8 sources), else nothing is placed"
+       "maximum": 256,
+       "description": "source, sink: how many to place in one group, each with the full rate (and mass); default 1. At most what the run can still take (32 point masses, 256 sources, 32 of them moving), else nothing is placed"
       },
       "spread": {
        "type": "number",
@@ -2751,8 +2751,8 @@
        "count": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 32,
-        "description": "source, sink: how many to place in one group, each with the full rate (and mass); default 1. At most what the run can still take (32 point masses, 8 sources), else nothing is placed"
+        "maximum": 256,
+        "description": "source, sink: how many to place in one group, each with the full rate (and mass); default 1. At most what the run can still take (32 point masses, 256 sources, 32 of them moving), else nothing is placed"
        },
        "spread": {
         "type": "number",

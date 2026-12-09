@@ -903,7 +903,7 @@ default to the tool's defaults. An option the tool does not take is an error.
 With `count` above 1, `source` and `sink` place a group, as the tools’ Count does: `count` members
 within `spread` (a fraction of the box) of `pos`, on a regular grid, or at random from `seed` with
 `random`, each with the full `rate` and `mass`. The result then carries `indices`, the members’
-places among the run’s masses. A group the run has no room for (32 point masses, 8 sources) is an
+places among the run’s masses. A group the run has no room for (32 point masses, 256 sources, 32 of them moving) is an
 error, and nothing is placed. See [numerics §15](numerics.md#15-point-masses-and-sinks).
 
 The result may carry a `notice`, the same message the page shows for the tool. Examples are

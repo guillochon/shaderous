@@ -13,7 +13,7 @@ struct Source {
                      //    stays where it is: it is then where that mass is, and what it adds
                      //    moves as that mass does
 }
-struct Sources { count: u32, list: array<Source, 8> }
+struct Sources { count: u32, list: array<Source, 256> }
 @group(0) @binding(11) var<uniform> SRC: Sources;
 
 fn source_weight(x: vec3<f32>, s: Source) -> f32 {
