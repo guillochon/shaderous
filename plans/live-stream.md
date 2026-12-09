@@ -304,7 +304,7 @@ first through their files, then in situ.
 Shaderous on both ends makes the first step simpler than a general tool would be: the viewer
 receives the run's setup document, so it knows the problem, the equation of state, the species,
 the point masses and the box exactly, and the field it is sent is what its own menus would show.
-The viewer's display is view-only mode (`plans/view-only.md`: `SimConfig.viewOnly` and
+The viewer's display is view-only mode (docs/architecture.md, "Viewing a checkpoint too large to run": `SimConfig.viewOnly` and
 `viewBaked`, one field baked per block, nothing stepped), fed from the network instead of a file.
 
 ### Non-goals

@@ -13,7 +13,7 @@
 // finest shells' masses (n), the mass inside each of 2n + 1 half indices h (2i a face, 2i + 1
 // a center) and the outer sum at each, the same two as they were, and the rows (BS per leaf).
 //
-// A 1D run's own gravity takes the same passes (plans/one-dimensional.md; LINE as in
+// A 1D run's own gravity takes the same passes (docs/numerics.md section 30; LINE as in
 // gravity/sph_monopole.wgsl: 1 Cartesian slabs, 2 the same periodic, 3 axisymmetric rings):
 // the finest cells' masses per area or per length, and at each half index the field (in the
 // array of the mass inside) and the potential (in that of the outer sum). Its blocks' rows are

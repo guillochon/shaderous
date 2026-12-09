@@ -59,7 +59,7 @@ export function surfaceOf(fn: Setup, eos: Eos): (x: number, y: number, z: number
 }
 
 /**
- * Where a 1D run's blocks take the setup (plans/one-dimensional.md): on the line y = 0, or at a
+ * Where a 1D run's blocks take the setup (docs/numerics.md section 30): on the line y = 0, or at a
  * spherical run's equator (code y half the box: theta = pi / 2, as the uniform grid's one theta
  * cell has it).
  */

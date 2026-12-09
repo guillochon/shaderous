@@ -618,9 +618,8 @@ held bit for bit to the object it replaced before those objects were retired.
   one continues the same run on the same mesh. Species are written as variables named after
   them (`he4`, `c12`). A file from another code is sampled onto the nearest available
   resolution.
-- **Viewing a checkpoint too large to run** (`io/view.ts`, `io/view_worker.ts`,
-  plans/view-only.md). The file is opened in a worker through Emscripten's WORKERFS, which
-  reads the `File` in place, and read 1024 blocks at a time (`openAthdf`'s ranged reads). Blocks
+- **Viewing a checkpoint too large to run** (`io/view.ts`, `io/view_worker.ts`).
+  The file is opened in a worker through Emscripten's WORKERFS, which reads the `File` in place, and read 1024 blocks at a time (`openAthdf`'s ranged reads). Blocks
   finer than the level that fits the budget are merged into their ancestors as they are read
   (`readForView`), and the merged snapshot is loaded like any restart by an `AmrSim` with
   `viewOnly`: every atlas only the step uses (the second parity, the predictor, gravity, a

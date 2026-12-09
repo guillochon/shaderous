@@ -612,7 +612,7 @@ async function uploadAthdfHere(call, file, opts = {}) {
 }
 
 /**
- * Open the .athdf file at `file` for viewing only (plans/view-only.md, the page's viewAthdf):
+ * Open the .athdf file at `file` for viewing only (docs/architecture.md, "Viewing a checkpoint too large to run", the page's viewAthdf):
  * the page fetches it from the server that serves it (streamed from where it is), reads it in
  * parts, and shows it with its state or holding one field, its finest levels merged until it
  * fits its GPU memory budget; it does not step. `opts.oneField` picks the mode instead of the

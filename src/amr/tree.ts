@@ -4,7 +4,7 @@
 // The domain is covered by nr^ndim root blocks. Every block holds BS^ndim cells and may be
 // split into 2^ndim children of half the cell size. (A 1D run's blocks are a row, each split in
 // two along x; the GPU lays each out as a 2D block of sixteen like rows, its own neighbor along
-// y: writeRow, plans/one-dimensional.md.) Leaves carry the solution; parents carry
+// y: writeRow, docs/numerics.md section 30.) Leaves carry the solution; parents carry
 // nothing (coarse data next to a fine region is restricted on the fly from the children).
 // Face neighbors never differ by more than one level (2:1 balance). With `edgeBalance`, the
 // same holds for blocks that share only an edge (3D) or a vertex (2D): constrained transport

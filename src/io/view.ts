@@ -1,4 +1,4 @@
-// View-only loading (plans/view-only.md): a checkpoint read in parts, with its blocks finer than a
+// View-only loading (docs/architecture.md, "Viewing a checkpoint too large to run"): a checkpoint read in parts, with its blocks finer than a
 // chosen level merged into their ancestors at that level, so a run too large to continue on this
 // device can still be looked at. The result is an ordinary snapshot of the coarser mesh, which
 // the adaptive mesh loads as it would any restart (AmrSim in view mode holds only what the

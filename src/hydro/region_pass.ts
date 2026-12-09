@@ -43,7 +43,7 @@ export interface Split {
 /** The interior box and the slabs that hold every cell outside it. */
 export function splitRegions(dims: number[], tile = false): Split {
   const flat = dims[2] === 1;
-  // A 1D run (plans/one-dimensional.md): one row, its workgroups along it.
+  // A 1D run (docs/numerics.md section 30): one row, its workgroups along it.
   const line = flat && dims[1] === 1;
   // 256 invocations per workgroup either way; a single layer gets them all in the plane. A 3D
   // face-flux tile for 8 x 8 x 4 would take 42 KB, more than devices offer: half as many.

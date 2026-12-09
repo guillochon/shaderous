@@ -4411,7 +4411,7 @@ export class AmrSim implements Simulation {
   private bakeBufs?: { ch: GPUBuffer; inp: GPUBuffer; view: GPUBuffer };
 
   /**
-   * View only, one field held (SimConfig.viewBaked, plans/view-only.md): work out field `field`
+   * View only, one field held (SimConfig.viewBaked, docs/architecture.md, "Viewing a checkpoint too large to run"): work out field `field`
    * at every cell of a batch of the mesh's leaves from a checkpoint's primitives (io/view.ts
    * streamForView, with bakeVariables' variables), on the GPU (amr/field.wgsl `bake`), and keep it
    * with the density in place of the state. The display reads it as it would the state. `species`

@@ -289,7 +289,7 @@ export interface Problem {
   jeansCells?: number;
   /** The setup also makes sense on a 2D (x, y) grid. */
   supports2d?: boolean;
-  /** The setup also makes sense on a 1D grid: along x, r or R (plans/one-dimensional.md). */
+  /** The setup also makes sense on a 1D grid: along x, r or R (docs/numerics.md section 30). */
   supports1d?: boolean;
   /** Boundaries to use in 2D, if they differ (z is always periodic there). */
   bc2d?: { lo: Bc3; hi: Bc3 };

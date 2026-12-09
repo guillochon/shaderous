@@ -66,7 +66,7 @@ export interface DomainSpec {
   /** side of the box: the domain is [-box/2, box/2]^3 */
   box?: number;
   supports2d?: boolean;
-  /** The setup also makes sense on a 1D grid (plans/one-dimensional.md). */
+  /** The setup also makes sense on a 1D grid (docs/numerics.md section 30). */
   supports1d?: boolean;
   bc?: { lo: Bc3; hi: Bc3 };
   /** boundaries in 2D, where they differ */

@@ -1,4 +1,4 @@
-// 1D runs (plans/one-dimensional.md): the grid's shape, the block tree, the profile lock, links,
+// 1D runs (docs/numerics.md section 30): the grid's shape, the block tree, the profile lock, links,
 // and what a 1D run refuses.
 import { describe, expect, it } from 'vitest';
 import { domainHi, domainLo, gridDims, rectangular } from '../../src/domain';

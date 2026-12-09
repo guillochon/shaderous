@@ -40,6 +40,7 @@ precision, are pointed out where they occur.
 27. [Light particles and sinks](#27-light-particles-and-sinks)
 28. [A galaxy's potential](#28-a-galaxys-potential)
 29. [Special relativity](#29-special-relativity)
+30. [One-dimensional runs](#30-one-dimensional-runs)
 28. [References](#references)
 
 ---
@@ -5278,6 +5279,83 @@ bit, where it kept them to about $`10^{-5}`$. The magnetic field's sums are not 
 ### The network graph in the query readout
 
 The readout's graph of the 13-isotope chain (`src/ui/burn_graph.ts`) draws the reference's rates (`netReactionRates`, aprox13 REACLIB with screening, float64) at the cell's state, one edge per forward/reverse pair, labelled with the net extent rate in mol g^-1 s^-1 (energy rate and timescale on hover). The reactions' products come from the generated table `src/burn/aprox13_reactions.ts`; the burning watch's reactions are picked from the same table (those whose reactants are he4, c12 and o16), and a test checks the two agree. Decisions: labels stay in mol/g/s (the energy rate is on hover); the graph stays in the readout, not a panel of its own. Open: after a retrain that adds the heavy-ion proton exits, C+C, C+O and O+O would each have two exits; the table would then list them as separate terms (two edges), which the view draws as is.
+
+## 30. One-dimensional runs
+
+A run with `ndim` 1 varies along one axis only: x in a Cartesian run, r in a spherical one
+(spherical symmetry), R in a cylindrical one (cylindrical symmetry, no z). The shock tubes,
+blasts and collapses that were run on $`n^2`$ grids cost $`n`$ times less, and compare directly
+with the exact solutions of `src/reference`.
+
+### The grid
+
+A 1D uniform grid is $`n \times 1 \times 1`$ (`gridDims`), y and z periodic (a spherical run's
+poles kept), each cell its own neighbor across them, so the y fluxes cancel and the shaders
+did not have to skip them: every cell goes through the boundary-mapped pass (`region_pass.ts`,
+workgroups of 64 along the row), and `grid_n()` has one cell along y. A spherical run is the
+$`(r, \theta)`$ grid with one $`\theta`$ cell spanning $`[0, \pi]`$: its volume is the whole
+shell, its $`\theta`$ faces lie on the poles, and the $`\theta`$ source terms cancel. A
+cylindrical run keeps R's geometric terms and the swirl. Uniform grids go to 2048 cells (a 3D
+texture's side); past that a run is on blocks, with no levels of refinement if it asked for
+none (`sim.ts onBlocks`), up to 262144 cells (the leaf index folded into rows of 2048,
+`amr/grid.wgsl idx_texel`).
+
+On blocks, a 1D block is one row of BS cells with NGH ghosts at each end (`amr/grid.wgsl
+blk_origin`, `AmrSim.atlasShape`). The invocation decoders give `l.y = 0` alone and take the
+rows of a 2D dispatch as more blocks, 16 to an interior pass's workgroups and 24 to a padded
+one's (`amr/list.wgsl`, `amr/bins_args.wgsl`). No stencil reaches along y (`blk_axes`),
+restriction and prolongation take two children (`kids_y`, `kids_w`), the face-flux tile is
+off, and the tree is binary. A first version laid each block out as sixteen like rows, each its
+own neighbor along y. Next to a coarser block the predictor takes the ghost without transverse
+slopes at the face's rim, so the first and last rows drifted from the others; their y fluxes no
+longer cancelled, and cylindrical Noh at 4096 cells with 3 levels grew an odd-even oscillation
+behind the shock that took a cell's pressure to the floor by $`t = 0.12`$. With one row it
+reaches $`t = 0.6`$ at 15.96 behind the shock (16 exact).
+
+### The physics in 1D
+
+- **Gravity**: constant gravity along $`-x`$; self-gravity by the monopole passes with a `LINE`
+  mode (`gravity/sph_monopole.wgsl`, `amr/sph_monopole.wgsl`, `sim.ts lineGravity`): the
+  spherical monopole, Cartesian slabs (the 1D Green's function, isolated or periodic with the
+  mean taken out) and axisymmetric rings. Comoving runs take $`G/a`$ in the source and the field
+  over $`a`$ once more, as in 3D. Point masses only at a spherical run's center; no stars.
+- **Species, burning, cooling**: the block species passes reach along x alone; the burn passes
+  are dispatched sixteen blocks a row (`dispatch.ts burnInterior`).
+- **Viscosity, conduction, driving**: the viscous stress leaves out its y and z cross terms
+  (`hydro/diffusion_core.wgsl`): $`\tfrac43\mu\,\partial_x v_x`$ for $`v_x`$, $`\mu\,\partial_x
+  v`$ for $`v_y`$ and $`v_z`$. Driving's modes lie along x, so a 1D run is driven compressively,
+  the only way there is.
+- **Magnetic fields**: on the uniform grid, up to 2048 cells. Constrained transport needs no
+  change; $`B_x`$ stays exactly constant. The Alfven wave sets its field on the faces
+  (`flows/mhd.ts`). Refused on blocks (`oneD.blocksOnly`).
+- **Radiation**: on both grids; a 1D cell is per unit area across x, its faces of unit area.
+- **Implicit pressure and the liquid**: on the uniform grid, whose multigrid already builds an
+  $`n \times 1 \times 1`$ finest level.
+- **Walls, obstacles, pistons, inflow**: an obstacle is a solid interval of the row, on both
+  grids (`amr/walls_on.wgsl`); moving obstacles are uniform-only; cut cells and meshes refused.
+- **Refused** (`sim.ts oneDimUnsupported`, the option table's `oneD.blocked`): rotating and
+  accelerating frames, debris tallies, the sink tool. Special relativity runs in 1D (§29).
+
+### The view
+
+The slice map is one texel tall and repeated by the slice shader: stripes in a Cartesian run,
+the half-disk of rings in a spherical or cylindrical one (`curvedView`). A chip over the view
+(`#oned-chip`, painted on screenshots and movies by `paintChip`) says the run is 1D, so the
+stripes are not taken for a uniform 2D flow. With more cells than the map has texels the map
+covers what is in view (`renderer.ts mapWindow`); a 1D view zooms to some 16 cells across. The
+profile tool is locked to the one line that is not redundant (`lockLine` in `ui/profile.ts`):
+along x, or radial.
+
+### Checked
+
+Sod at 1024 cells uniform and 4096 with 3 levels, and up to 262144 cells on 7 levels, on the
+exact plateau ($`p^* = 0.3031`$, $`u^* = 0.9274`$) with mass exact; Noh in all three geometries
+(post-shock densities 4, 15.9, 63 against 4, 16, 64); the Jeans wave's growth (1.17% against
+1.16% from linear theory); a uniform cylinder's gravitational energy, $`-\pi^2/4`$ to five
+figures; the stable detonation's front at 6.80 ($`D_{CJ}`$ 6.81); Brio-Wu at 1024 cells on its
+published plateau; the radiative shock's energy 4.2524 in 1D against 4.2540 in 2D; a wall
+reflecting Sod's shock to $`\rho`$ 2.079; a piston's shock at $`\rho`$ 2.07 (exact 2.0675); the
+Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/unit/one_d.test.ts`.
 
 ## References
 

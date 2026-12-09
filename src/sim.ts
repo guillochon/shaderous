@@ -55,7 +55,7 @@ export { LIMITER_KINDS, RIEMANN_KINDS, type LimiterKind, type RiemannKind } from
 export interface SimConfig {
   /**
    * Cells per side. The grid is n x n x n, or n x n x 1 (periodic in z) when ndim is 2, or
-   * n x 1 x 1 when ndim is 1 (plans/one-dimensional.md: y and z periodic, each cell its own
+   * n x 1 x 1 when ndim is 1 (docs/numerics.md section 30: y and z periodic, each cell its own
    * neighbor across them, so their fluxes cancel; a spherical run's one theta cell spans the sphere).
    */
   n: number;
@@ -100,12 +100,12 @@ export interface SimConfig {
   /** Atlas slots per side for the adaptive mesh (0 = choose from the root grid). */
   amrBudget: number;
   /**
-   * View only (plans/view-only.md): a checkpoint loaded to be looked at, never stepped. The
+   * View only (docs/architecture.md, "Viewing a checkpoint too large to run"): a checkpoint loaded to be looked at, never stepped. The
    * adaptive mesh then holds only what the display reads (AmrSim.viewBlockBytes).
    */
   viewOnly?: boolean;
   /**
-   * View only, holding one field (plans/view-only.md): the adaptive mesh keeps no state, only the
+   * View only, holding one field (docs/architecture.md, "Viewing a checkpoint too large to run"): the adaptive mesh keeps no state, only the
    * field shown and the density at each cell, baked from the checkpoint (AmrSim.bake) and baked
    * again when the field changes (io/view.ts viewBakedBlockBytes: some 0.1 MB a block in 3D).
    */
@@ -855,7 +855,7 @@ export function withSymmetry(cfg: SimConfig, want: readonly boolean[] | undefine
 }
 
 /**
- * A 1D run's self-gravity (plans/one-dimensional.md), the LINE constant of the monopole passes
+ * A 1D run's self-gravity (docs/numerics.md section 30), the LINE constant of the monopole passes
  * (gravity/sph_monopole.wgsl, amr/sph_monopole.wgsl): 0 a spherical run's monopole, 1 a
  * Cartesian run's slabs (isolated), 2 the same in a periodic box, 3 an axisymmetric run's rings.
  */
@@ -1029,7 +1029,7 @@ function uniformFieldTooBig(c: SimConfig): string | null {
 }
 
 /**
- * Why a 1D run (plans/one-dimensional.md) cannot go as configured, or null. Each module not
+ * Why a 1D run (docs/numerics.md section 30) cannot go as configured, or null. Each module not
  * built for 1D yet says which phase of the plan brings it; some never apply in 1D.
  */
 export function oneDimUnsupported(c: SimConfig): string | null {
@@ -1041,7 +1041,7 @@ export function oneDimUnsupported(c: SimConfig): string | null {
   if ((c.problem.setup?.parts ?? []).some((p) => (p.kind === 'obstacle' || p.kind === 'inflow' || p.kind === 'region') && p.shape.type === 'mesh')) return 'meshes do not apply in 1D';
   // Magnetic fields and implicit pressure: on the uniform grid (up to UNIFORM_TEXTURE cells),
   // not yet on one-row blocks, whose face and edge passes and sub-block multigrid they need
-  // (plans/one-dimensional.md).
+  // (docs/numerics.md section 30).
   const blocks = onBlocks(c);
   if (c.problem.mhd && blocks) return `magnetic fields in 1D are on the uniform grid only, so far (${UNIFORM_FIELD_MAX} cells at most, no refinement)`;
   // (Comoving coordinates go, with the periodic self-gravity of slabs: lineGravity. An

@@ -332,7 +332,7 @@ details[open] > summary .sum { display: none; }
   white-space: nowrap; overflow: hidden; contain: strict;
   color: var(--dim); text-shadow: 0 0 3px #000; pointer-events: none; font-variant-numeric: tabular-nums;
 }
-/* Under the status line: a 1D run says so (plans/one-dimensional.md), as screenshots and movies do (render/overlays.ts paintChip). */
+/* Under the status line: a 1D run says so (docs/numerics.md section 30), as screenshots and movies do (render/overlays.ts paintChip). */
 #oned-chip {
   position: absolute; left: 12px; top: 32px; z-index: 2; pointer-events: auto; cursor: help;
   padding: 2px 8px; border: 1px solid #5d8fd6; border-radius: 10px; background: rgba(12, 28, 52, 0.85);

@@ -39,7 +39,7 @@ export interface OverlayInfo {
   /** The status line's text. */
   status?: string;
   /**
-   * A 1D run (plans/one-dimensional.md): what the view repeats, after a bold "1D" ("repeated
+   * A 1D run (docs/numerics.md section 30): what the view repeats, after a bold "1D" ("repeated
    * along y", "spherically symmetric"). Painted on every frame, whatever overlays are asked for,
    * so a picture of a 1D run cannot pass for a 2D one.
    */

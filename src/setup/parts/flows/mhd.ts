@@ -142,7 +142,7 @@ const alfvenWave: FlowDef<{ amp: number; p: number }> = {
   // In the frame (x1 along the wave, x2 across it in the plane, z): A_z = x2 B_par + amp
   // lambda / (2 pi) cos(phase) and A_2 = amp lambda / (2 pi) sin(phase), so B_1 = B_par,
   // B_2 = amp sin(phase), B_3 = amp cos(phase).
-  // A 1D run (plans/one-dimensional.md): the wave along x, one wavelength across the box, its
+  // A 1D run (docs/numerics.md section 30): the wave along x, one wavelength across the box, its
   // field given on the faces (a vector potential makes no uniform B_x in 1D).
   face: (ctx, q) => (ctx.ndim === 1 ? (axis, x) => (axis === 0 ? 1 : axis === 1 ? q.amp * Math.sin(aw1Phase(ctx, x)) : q.amp * Math.cos(aw1Phase(ctx, x))) : () => 0),
   potential: (ctx, q) => (x, y) => {

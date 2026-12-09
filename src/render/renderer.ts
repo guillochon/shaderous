@@ -271,7 +271,7 @@ export function mirrorShown(cfg: { ndim: 1 | 2 | 3; symmetry?: readonly boolean[
 const VIEW_BYTES = 80;
 
 /**
- * A 1D run with more cells than its map has texels (plans/one-dimensional.md): the window of its
+ * A 1D run with more cells than its map has texels (docs/numerics.md section 30): the window of its
  * grid along x (fractions, as the map's texels take them: r's cell fraction in a curved run) in
  * view, a little wider, for the map to cover alone, so that zoomed in far enough every cell is a
  * texel. Null where the map covers the whole box: a run of other dimensions, one that fits, or
@@ -791,7 +791,7 @@ export class Renderer {
     // The slice's and the projection's map: one texel per cell of the finest level, on either
     // kind of grid, whatever the display volume is capped at.
     // A 1D run's map is one texel tall: the slice shader repeats it across the axis the run does
-    // not resolve (plans/one-dimensional.md).
+    // not resolve (docs/numerics.md section 30).
     const side = Math.min(sim.n, d.limits.maxTextureDimension2D);
     const tall = sim.cfg.ndim === 1 ? 1 : side;
     if (!this.map || this.map.width !== side || this.map.height !== tall) {

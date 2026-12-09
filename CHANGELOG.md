@@ -450,7 +450,7 @@ What changed in each release of Shaderous. A release's section here is the body 
   and centered, keeping 68% of the mass in the box, where the frame left following swung between
   -0.22 and 0.47 and 52% stayed. A checkpoint saved before the release is released when loaded
   with it set. The diagnostics' `frame.release` says how far it has got.
-- **Opening a checkpoint for viewing only** (plans/view-only.md), for runs too large to continue
+- **Opening a checkpoint for viewing only** (docs/architecture.md, "Viewing a checkpoint too large to run"), for runs too large to continue
   on this device: "Open for viewing" in the page, `viewAthdf()` in the API, `load_athdf` with
   `view: true` in the MCP server. The file is read in parts, never copied whole (files past
   WebAssembly's 4 GB open), its finest levels merged into coarser ones until it fits the GPU

@@ -64,7 +64,7 @@ export interface AppHooks {
   importAthdf(bytes: Uint8Array, opts?: { switchBurn?: boolean }): Promise<string[]>;
   /** the same from a snapshot (one read from an .athdf file); `switchBurn`: from a run that watched for burning, on with all the network's species (burn/watch.ts) */
   importSnapshot(snap: Snapshot, opts?: { switchBurn?: boolean }): Promise<string[]>;
-  /** open an .athdf file for viewing only (plans/view-only.md): the level it was merged to, of the file's finest, and its leaf blocks before and after */
+  /** open an .athdf file for viewing only (docs/architecture.md, "Viewing a checkpoint too large to run"): the level it was merged to, of the file's finest, and its leaf blocks before and after */
   viewFile(file: File | string, opts?: { oneField?: boolean; faces?: boolean }): Promise<{ level: number; fileLevel: number; blocks: number; fileBlocks: number; oneField: boolean; faces: boolean }>;
   /** follow a run streamed live through a relay (stream/follow.ts): resolves once its first frame is shown */
   follow(url: string, opts?: FollowOptions): Promise<Follower['status']>;
@@ -1599,7 +1599,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         return { end: offset + piece.length };
       }),
     /**
-     * Open an .athdf file for viewing only (plans/view-only.md): read without copying it whole,
+     * Open an .athdf file for viewing only (docs/architecture.md, "Viewing a checkpoint too large to run"): read without copying it whole,
      * its finest levels merged into coarser ones until it fits the GPU memory budget, shown by
      * a mesh that holds only what the display reads, never stepped. `url` is a file the page
      * can fetch (the dev server serves the project's own); with none, the file athdfPut has put

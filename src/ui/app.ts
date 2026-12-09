@@ -85,12 +85,12 @@ const number = (id: string, attrs = '', factor = 0) =>
 // leaf index (one entry per finest block, amr/amr_sim.ts) is 64 MB, counted by gridBytes.
 const RES_3D = [32, 64, 128, 256, 512, 1024, 2048, 4096];
 const RES_2D = [128, 256, 512, 1024, 2048, 4096, 8192, 16384];
-// 1D runs (plans/one-dimensional.md): a row of cells, uniform up to 2048 (UNIFORM_MAX, a 3D
+// 1D runs (docs/numerics.md section 30): a row of cells, uniform up to 2048 (UNIFORM_MAX, a 3D
 // texture's side), adaptive beyond.
 const RES_1D = [256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144];
 const resFor = (ndim: 1 | 2 | 3) => (ndim === 1 ? RES_1D : ndim === 2 ? RES_2D : RES_3D);
 /**
- * A 1D run's chip (plans/one-dimensional.md): what the view repeats, and why, or null for a run
+ * A 1D run's chip (docs/numerics.md section 30): what the view repeats, and why, or null for a run
  * that resolves its plane. The chip over the view and on screenshots and movies says this.
  */
 function oneDChip(c: SimConfig | undefined): { text: string; title: string } | null {
@@ -2205,7 +2205,7 @@ interface ImportOptions {
 let viewNote = '';
 
 /**
- * Open an .athdf file for viewing only (plans/view-only.md): read in a worker without copying
+ * Open an .athdf file for viewing only (docs/architecture.md, "Viewing a checkpoint too large to run"): read in a worker without copying
  * it, its finest levels merged into coarser ones until the blocks fit this device's GPU memory
  * budget, and shown by an adaptive mesh that holds only what the display reads.
  */
@@ -2319,7 +2319,7 @@ function settleView(): Promise<void> {
 }
 
 /**
- * Open an .athdf file for viewing only (plans/view-only.md): read in a worker without copying
+ * Open an .athdf file for viewing only (docs/architecture.md, "Viewing a checkpoint too large to run"): read in a worker without copying
  * it, and shown either with its state (every field) or holding the one field shown (baked from
  * the file again when the field changes), whichever keeps more of its levels in this device's
  * GPU memory budget; its finest levels merged into coarser ones until it fits. `oneField` picks
@@ -3784,7 +3784,7 @@ function nativeRegion(region: 'box' | 'view', side: number): { i0: number; i1: n
 }
 
 /**
- * A 1D run's native screenshot (plans/one-dimensional.md): its row of texels repeated along y
+ * A 1D run's native screenshot (docs/numerics.md section 30): its row of texels repeated along y
  * holds nothing a square picture's height would add, and at 8192 texels a square would be 8192
  * pixels tall. A strip an eighth as tall as it is wide (32 pixels at least), about the middle
  * of the region asked for.
@@ -4001,7 +4001,7 @@ function profilePoint(px: number, py: number, depth: number): Vec3 {
 }
 
 /**
- * A 1D run's profile lines go the one way that is not redundant (plans/one-dimensional.md): in a
+ * A 1D run's profile lines go the one way that is not redundant (docs/numerics.md section 30): in a
  * Cartesian run, horizontal (the end moved, `moving`, takes the other's y); in a spherical or
  * axisymmetric one, radial, from the center out to the outer end at its polar angle. Both are
  * a line of constant y in the grid's fractions (y is theta / pi, or the angle around the disk).
@@ -4834,7 +4834,7 @@ function drawProfilePop() {
 async function apiProfile(o: { from?: number[]; to?: number[]; field?: string | number; n?: number; projection?: number | null; show?: boolean | 'add'; line?: number }) {
   const s = sim;
   if (!s) throw new Error('no simulation is loaded');
-  // (A 1D spherical run's profiles are radial, sampled along r alone: plans/one-dimensional.md.)
+  // (A 1D spherical run's profiles are radial, sampled along r alone: docs/numerics.md section 30.)
   let a: Vec3;
   let b: Vec3;
   const onShow = o.from === undefined && o.to === undefined;

@@ -111,7 +111,7 @@ fn magnetic_of(f: u32, B: vec3<f32>, div: f32, p: f32, rho: f32, x: vec3<f32>) -
     default { return abs(div) / max(MAG[2], 1.0e-30); }
   }
 }
-// View only, one field held (AmrSim viewBaked, plans/view-only.md): the field and the density at
+// View only, one field held (AmrSim viewBaked, docs/architecture.md, "Viewing a checkpoint too large to run"): the field and the density at
 // each leaf cell, without ghost cells, in slots of BS cells laid out as the atlas's are. Written
 // by `bake` from a checkpoint's primitives, a batch of blocks at a time; read by leaf_value in
 // place of the state. A placeholder texel otherwise.

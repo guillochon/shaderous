@@ -8,7 +8,7 @@
 // SH holds, after a header of four (the point masses' G M, 1 if the gas's own gravity is on),
 // four arrays of n: the shells' masses, their field, the potential and the previous potential.
 //
-// A 1D run's own gravity takes the same three passes (plans/one-dimensional.md), LINE saying
+// A 1D run's own gravity takes the same three passes (docs/numerics.md section 30), LINE saying
 // its geometry: 0 the spherical monopole above; 1 a Cartesian run, each cell a slab of mass
 // per area m, its field -2 pi G (the mass below - the mass above) and its potential the 1D Green's
 // function's, 2 pi G sum m |x - x'|; 2 the same in a periodic box, of the mass less its mean,

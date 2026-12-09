@@ -47,7 +47,7 @@ export function sphGrid(c: SphereShape): SphGrid {
   const log = !!c.problem.sphere?.log;
   const dlog = log ? Math.log(rMax / rMin) / n : 0;
   const dr = c.problem.box / n;
-  // (A 1D run's one theta cell spans the sphere: plans/one-dimensional.md. A 3D one leaves out
+  // (A 1D run's one theta cell spans the sphere: docs/numerics.md section 30. A 3D one leaves out
   // cones of half-angle theta_c about the poles, and covers phi from -pi/2 to pi/2.)
   const thetaCut = c.ndim === 3 ? (c.problem.sphere?.thetaCut ?? 0) : 0;
   const dtheta = c.ndim === 1 ? Math.PI : (Math.PI - 2 * thetaCut) / n;
@@ -90,7 +90,7 @@ export function sphParams(c: SphereShape): number[] {
 
 /**
  * The view draws the grid as the half-disk (sphFromView): a spherical run, or a 1D axisymmetric
- * one, whose R the view repeats around the polar angle as rings (plans/one-dimensional.md). The
+ * one, whose R the view repeats around the polar angle as rings (docs/numerics.md section 30). The
  * latter is the same map with no inner radius (sphGrid's r_min 0, as it has no Problem.sphere).
  */
 export const curvedView = (c: SphereShape, axis = 2): boolean => (spherical(c) && !(c.ndim === 3 && axis === 0)) || (c.problem.geometry === 'cylindrical' && c.ndim === 1);

@@ -46,7 +46,7 @@ export function clipSegment(a0: readonly number[], b0: readonly number[], dims: 
 }
 
 /**
- * A 1D run's profile line, made to go the one way that is not redundant (plans/one-dimensional.md):
+ * A 1D run's profile line, made to go the one way that is not redundant (docs/numerics.md section 30):
  * horizontal in a Cartesian run (the end that moved, `moving`, takes the other's y), radial in a
  * spherical or axisymmetric one (`radial`: from the center out to the outer end, at its polar
  * angle). Both are lines of constant y in the grid's fractions. Any other run's line is as drawn.
@@ -439,7 +439,7 @@ export function sampleNear(s: ArrayLike<number>, target: number): number {
 /**
  * The lines of a link's `prof`: each `x0,y0,x1,y1` (2D) or `x0,y0,z0,x1,y1,z1` (3D) in fractions
  * of the box, `;` between lines; in 1D `x0,x1`, the ends along the one axis (or r, R), which is all
- * a 1D line says (plans/one-dimensional.md).
+ * a 1D line says (docs/numerics.md section 30).
  */
 export function encodeProfileLines(lines: { a: readonly number[]; b: readonly number[] }[], dims: 1 | 2 | 3): string {
   const f = (v: number) => String(+v.toFixed(4));

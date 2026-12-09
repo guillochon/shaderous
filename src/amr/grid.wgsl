@@ -25,7 +25,7 @@ fn bt(slot: i32, k: u32) -> i32 {
 fn is2d() -> bool {
   return P.dims.z == 1u;
 }
-// A 1D run (plans/one-dimensional.md): one cell along y as well (P.dims.y). Its blocks are one
+// A 1D run (docs/numerics.md section 30): one cell along y as well (P.dims.y). Its blocks are one
 // row of BS cells with NGH ghosts at each end, PADW texels of a row of the atlas (blk_origin),
 // and no pass reaches along y: the invocation decoders give l.y = 0 alone (amr/list.wgsl), the
 // stencils stop at x (n_axes), and atl() keeps any cell on its row. Positions lie on y = 0, and
