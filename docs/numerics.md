@@ -3971,12 +3971,13 @@ as the gas does.
 each, so both cells of a face get the same bits (the gathered fluxes of
 [architecture.md](architecture.md)). $`E`$ and the reduced flux $`\mathbf f = \mathbf F/(cE)`$
 are reconstructed linearly: the slope is the central difference, at most $`\theta`$ times
-either one-sided difference, with $`\theta = 2`$ (monotonized central) for $`\mathbf f`$ and
+either one-sided difference, with $`\theta = 1`$ (minmod) for $`\mathbf f`$ (see below) and
 $`\theta = 1.2`$ for $`E`$. With $`\theta = 2`$ on $`E`$ and the single forward Euler stage, the
 surface of an opaque body sent its light out in pulses: in the reference, 26% up and down with a
 period of some 40 sweeps at 5 optical depths a cell, and still 3% with four times the cells. With
-1.2 it is steady to 0.3% at 1 to 20 optical depths a cell, and the luminosity is 3% above the
-converged one where minmod ($`\theta = 1`$) is 8% above. A face whose reconstructed
+1.2 it is steady to 0.3% at 1 to 20 optical depths a cell. Its luminosity at 5 optical depths a
+cell is 1.8% above the converged one (the same slab in 4 and 16 times the cells: 0.913 of the
+incident, with either limiter on $`\mathbf f`$); minmod on $`E`$ too would make it 5.2%. A face whose reconstructed
 states have $`E \le 0`$ or $`|\mathbf f| > 1`$ takes its cells' own ([Wibking & Krumholz
 2022][Wibking2022]). The flux is Rusanov's with the largest M1 wave speed along the face,
 $`S = c\max(\sqrt{D_{nn}}, |f_n|)`$ of the two states (or $`c`$, global Lax-Friedrichs), and its
@@ -3986,6 +3987,37 @@ mean free path. The face flux uses the true $`c`$; each cell multiplies its dive
 $`r`$. One forward Euler stage is stable to a Courant number of 0.5 with this reconstruction (at
 0.8 a streaming pulse gained energy sevenfold in the reference), so the sweep's step is
 $`0.5\,\Delta x/(d\hat c)`$.
+
+**Why minmod on $`\mathbf f`$.** With monotonized central ($`\theta = 2`$) on $`\mathbf f`$, a
+beam meeting the light a body scatters back into it was covered in fine diagonal ripples a few
+cells apart, in the preset `radiation-shadow` (a beam onto a clump of optical depth about 20).
+They stood still and did not converge away: they grew with resolution. The measure is the rms of
+a high-pass (the image less its box filter of 1/40 of its width) of $`\log_{10}E`$ mapped to
+gray levels 0 to 255 over $`E`$ = 0.003 to 0.3, at $`t = 0.2`$, in the lit gas behind the clump
+($`x`$ from 0.7 to 0.95 of the box, 0.15 to 0.4 of it from the axis):
+
+| Slope of $`\mathbf f`$ | $`n = 256`$ | $`n = 512`$ |
+|---|---|---|
+| $`\theta = 2`$ (before) | 1.87 | 8.0 |
+| $`\theta = 1.5`$ | 2.02 | 4.74 |
+| $`\theta = 1.2`$ | 1.50 | 1.81 |
+| $`\theta = 1`$ (minmod) | 1.01 | 1.12 |
+| $`\theta = 2`$, global Lax-Friedrichs | 0.93 | |
+
+On blocks (two levels, refining on the radiation, the region on the finest) the same: 1.83 and
+7.61 before, 1.00 and 1.11 with minmod. In the shadow ($`|y| < 0.07`$ of the box) the high-pass
+falls from 5.8 and 4.1 to 3.6 and 2.6. Neither of the plausible suspects was the cause. A face
+whose reconstructed $`|\mathbf f|`$ exceeds 1 falls back to first order, but shrinking the slope
+instead changed nothing (1.86 and 7.75). A floor of $`0.3c`$ under the wave speed $`S`$, for
+dissipation across the beam where $`D_{nn}`$ and $`f_n`$ vanish, changed nothing either (1.84
+and 7.55). Minmod on only some components of $`\mathbf f`$ leaves part of the ripples (1.34 and
+1.68 with $`\theta = 2`$ on the component along the face's normal).
+
+The curved bright front ahead of the clump is a different thing, and stays. Light the clump
+scatters back meets the beam, and M1, with one flux direction in a cell, stops both in a standing
+"radiation shock" where real light would pass through itself; every M1 code has it. Minmod leaves
+it where it was: on the axis at $`x = 0.315`$ of the box at both resolutions, and within a cell or
+two on its flanks.
 
 **Exchange.** After the transport has made $`E^*`$ and $`\mathbf F^*`$, per cell, implicitly:
 

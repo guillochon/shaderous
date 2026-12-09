@@ -42,7 +42,7 @@ export interface RefRadOptions {
   holdFirst?: boolean;
 }
 
-/** Monotonized-central slope, as mc() in radiation/sweep.wgsl. */
+/** Monotonized-central slope, as rad_mc in radiation/common.wgsl (the advection's). */
 export function mcSlope(a: number, b: number): number {
   if (a * b <= 0) return 0;
   const c = 0.5 * (a + b);
@@ -62,6 +62,21 @@ export const RAD_THETA_E = 1.2;
 export function energySlope(a: number, b: number): number {
   if (a * b <= 0) return 0;
   return Math.sign(a) * Math.min(RAD_THETA_E * Math.abs(a), RAD_THETA_E * Math.abs(b), 0.5 * Math.abs(a + b));
+}
+
+/**
+ * The steepest slope the reduced flux's reconstruction takes, as RAD_THETA_E: 1, minmod. With
+ * monotonized central (2) and the single forward Euler stage, light a clump scatters back into a
+ * beam (the preset radiation-shadow) was covered in grid-scale ripples that grew with resolution;
+ * 1.2 and 1.5 still let them grow, 1 does not (docs/numerics.md section 24). As RAD_THETA's last
+ * three components in radiation/common.wgsl.
+ */
+export const RAD_THETA_F = 1;
+
+/** The reduced flux's slope: the central difference, at most RAD_THETA_F times either one-sided one. */
+export function fluxSlope(a: number, b: number): number {
+  if (a * b <= 0) return 0;
+  return Math.sign(a) * Math.min(RAD_THETA_F * Math.abs(a), RAD_THETA_F * Math.abs(b), 0.5 * Math.abs(a + b));
 }
 
 export class RefRad1D {
@@ -138,8 +153,8 @@ export class RefRad1D {
     if (this.o.order === 2) {
       const eL = q1.E + 0.5 * energySlope(q1.E - q0.E, q2.E - q1.E);
       const eR = q2.E - 0.5 * energySlope(q2.E - q1.E, q3.E - q2.E);
-      const gL = fL + 0.5 * mcSlope(fL - red(q0), fR - fL);
-      const gR = fR - 0.5 * mcSlope(fR - fL, red(q3) - fR);
+      const gL = fL + 0.5 * fluxSlope(fL - red(q0), fR - fL);
+      const gR = fR - 0.5 * fluxSlope(fR - fL, red(q3) - fR);
       // Positivity: a face whose reconstructed state is not physical takes the cells' own.
       if (eL > 0 && eR > 0 && Math.abs(gL) <= 1 && Math.abs(gR) <= 1) {
         EL = eL;

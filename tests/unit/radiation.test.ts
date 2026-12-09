@@ -308,7 +308,8 @@ describe('an opaque slab lit from behind', () => {
       hi = Math.max(hi, s.F[n - 1]);
     }
     expect((hi - lo) / (hi + lo)).toBeLessThan(2e-3);
-    // The converged luminosity (four times the cells) is 0.88.
-    expect(Math.abs(0.5 * (hi + lo) / 0.88 - 1)).toBeLessThan(0.05);
+    // The converged luminosity (the same slab in 4 and 16 times the cells, with either limiter on
+    // f) is 0.913; here it is 1.8% above (0.7% below with the monotonized-central slope on f).
+    expect(Math.abs(0.5 * (hi + lo) / 0.913 - 1)).toBeLessThan(0.03);
   });
 });

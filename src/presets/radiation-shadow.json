@@ -7,7 +7,7 @@
   "family": "radiation-shadow",
   "familyName": "Shadow of an opaque clump",
   "variant": "Standard",
-  "blurb": "A lamp at the left edge shines a beam across thin, transparent gas onto a dense clump that scatters light (optical depth about 20), in pressure balance with its surroundings: behind the clump is a shadow with a sharp edge, which radiation that only diffuses would fill in (gray M1 radiation transport, docs/numerics.md section 24).",
+  "blurb": "A lamp at the left edge shines a beam across thin, transparent gas onto a dense clump that scatters light (optical depth about 20), in pressure balance with its surroundings: behind the clump is a shadow with a sharp edge, which radiation that only diffuses would fill in. The curved bright front ahead of the clump is where the light it scatters back meets the beam: M1, with one direction of flux in a cell, stops both there, where real light would cross itself (gray M1 radiation transport, docs/numerics.md section 24).",
   "domain": {
     "ndim": 2,
     "n": 256,
