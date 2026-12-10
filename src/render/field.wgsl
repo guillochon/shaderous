@@ -77,7 +77,10 @@ fn radiation_value(f: u32, c: vec3<i32>, rho: f32, eint: f32) -> f32 {
 // x (relative to the box center).
 fn magnetic_value(f: u32, c: vec3<i32>, p: f32, rho: f32, x: vec3<f32>) -> f32 {
   let B = bcell(c);
-  let b2 = dot(B, B);
+  var b2 = dot(B, B);
+  // (Relativity: the strength and beta are of the field in the gas's frame, b^2 of mhd/rel.wgsl;
+  // the metric and g_rel_B are the cell's already.)
+  if (SR) { b2 = rel_kin(view_prim(textureLoad(U1, c, 0), textureLoad(U2, c, 0)).u, B).b2; }
   switch (f - F_MAGNETIC) {
     case 0u, 1u, 2u { return B[f - F_MAGNETIC]; }
     case 3u { return sqrt(b2); }

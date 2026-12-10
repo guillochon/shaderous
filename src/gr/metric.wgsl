@@ -138,6 +138,19 @@ fn gr_source_of(x: vec3<f32>, A: f32, V: vec3<f32>) -> vec3<f32> {
   return dH * A + g_gr_h2 * vdl;
 }
 
+// The gradient of the Kerr-Schild radius at x, d_i r: a flux through a sphere of constant r is
+// the integral of its contraction with a vector over a thin shell, over the shell's thickness
+// (the measure of the shell in these coordinates is the Cartesian volume).
+fn gr_dr(x: vec3<f32>) -> vec3<f32> {
+  let a = GR_A;
+  let r = max(gr_radius(x), gr_rmin());
+  let pp = dot3(x, x) - a * a;
+  let Q = max(sqrt(pp * pp + 4.0 * a * a * x.z * x.z), 1.0e-30);
+  return vec3<f32>(x.x * r, x.y * r, x.z * (r * r + a * a) / r) / Q;
+}
+// The horizon's radius, M + sqrt(M^2 - a^2).
+fn gr_horizon() -> f32 { return GR_M + sqrt(max(GR_M * GR_M - GR_A * GR_A, 0.0)); }
+
 // The size of the metric's acceleration at x, M / r^2, for the timestep.
 fn gr_accel(x: vec3<f32>) -> f32 {
   let r = max(gr_radius(x), gr_rmin());

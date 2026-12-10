@@ -317,8 +317,8 @@ Built (uniform Cartesian grid, 1D to 3D, ideal MHD, HLLE):
   the face velocity $`F_D / D_\text{HLL}`$), `mhd/common.wgsl` and `mhd/flux.wgsl` (a cell's
   primitives, `mhd_prim`), `mhd/emf.wgsl` (the reference field takes the coordinate velocity,
   which needs the energy texture: bound in that pass now), `mhd/update.wgsl` (the state from the
-  fluxes, then the recovery with the cell's new field; a floored recovery rebuilds the state and
-  lists the cell for the first-order flux correction), `mhd/rates.wgsl`.
+  fluxes, then the recovery with the cell's new field; a floored recovery rebuilds the state),
+  `mhd/rates.wgsl`.
 - The initial state with the cell's field (`sim.ts`), the refusals (`relativityUnsupported`:
   no blocks, curved coordinates, mirror symmetry, resistivity, cooling or species with a field
   yet) and the option rule (`relativity.field`). The view and the stream recover a cell's gas
@@ -391,15 +391,24 @@ Measured (`src/validation/gr.ts`):
 | test | result |
 |---|---|
 | Bondi-Michel flow along a monopole field, $`\beta = 1`$ at $`3M`$, to $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.31% at $`32^3`$, 0.072% at $`64^3`$ (ratio 4.3; without the field 0.18% and 0.039%); the radial field within 0.061% of its start; $`\nabla\cdot B`$ outside the excised cells $`3\times10^{-7}\,|B|/\Delta x`$ |
-| the magnetized torus ($`a = 0.9375M`$, $`\beta = 100`$), $`64^3`$, one orbit of the peak | magnetic energy grown 7.6 times (the orbits wind the loop up); mass $`-0.14\%`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$ of the largest field over a cell; every cell finite |
-| the preset `gr-torus-field`, $`128^3`$, to $`t = 900M`$ | magnetic energy grown 60 times by $`550M`$, then steady; gas accreting at 1.3 per $`100M`$ (of 1416); magnetization to the limit of 100 along the axis |
+| the magnetized torus ($`a = 0.9375M`$, $`\beta = 100`$), $`64^3`$, one orbit of the peak | magnetic energy grown 7.9 times (the orbits wind the loop up); mass conserved to $`7\times10^{-6}`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$ of the largest field over a cell; every cell finite |
+| the preset `gr-torus-field`, $`128^3`$, outflow-only faces, to $`t = 2000M`$ | finite throughout; the mass falls steadily, by 7% at $`1000M`$ and 25% at $`2000M`$ (into the hole and out of the 48 $`M`$ box) |
 
-The preset run to 2000 M stays finite, but after about 1000 M the turbulent disk has spread to
-the faces of its 48 M box and gas comes in through them (the mass, falling until then, is 14%
-above its start by 2000 M): the preset ends at 1200 M. A larger box needs the adaptive mesh.
+Three failures of the long torus run, and what cured each:
 
-Left: faces that let gas out only; the torus's growth rate against the linear MRI; the tally of flux through the horizon;
-floors that fall with radius; stage 5 ((R, z)). The plan below is as first written.
+- The field grew without bound at the faces of the box within 800 $`M`$: the gas at rest to the
+  normal observers flows in through an open face, carrying the field the ghost copies from
+  inside. Outflow-only faces now clamp the ghost's coordinate velocity (`mhd_bc_u`), and the
+  preset has such faces.
+- The run failed at a different place and time each time it was run (once not at all in 2000
+  $`M`$): the cells on the recovery's floors, thousands at every step, were listed for the
+  first-order flux correction, whose list is filled in the order the GPU reaches the cells.
+  Floors no longer list a cell.
+- Gas added by the magnetization limits moving with the flow fed a runaway along the axis; it
+  now comes without momentum.
+
+Left: the torus's growth rate against the linear MRI; floors that fall with radius; stage 5
+((R, z)). The plan below is as first written.
 
 **Stage 4, 3D Cartesian.** The MHD path takes `gr/metric.wgsl`: the conversions gain lapse,
 shift and $`\gamma`$; the flux pass evaluates the metric at each face; the update adds the
@@ -432,6 +441,15 @@ $`t = 2000M`$ (the channel flows and their breakup; no sustained turbulence is e
 axisymmetry); angular momentum and energy budgets closed against the horizon's tallies.
 
 ## 8. Stage 6: what a person sees
+
+Built so far, of the list below: the setup option, its rules and the three presets (stages 2 to
+4); the tally of rest mass, magnetic flux, energy and angular momentum through the horizon
+(`mhd/diagnostics.wgsl`, the `hole` rows of the diagnostics; within 0.4%, 0.5% and 0.1% of the
+Bondi-Michel flow's own at $`64^3`$; in the torus preset $`\dot M \approx 0.02`$ and $`\phi \approx 0.07`$ at
+$`1000M`$, far from arrested); the largest Lorentz factor and the count of floored cells from
+the gas recovered with its field; section 31 of docs/numerics.md. Left: the fields ($`b^2`$, $`\sigma`$, $`-u_t`$, $`u_\phi`$) and the outlines, the
+MCP tools' proper primitives with a field, the tally without a field (it is in the magnetic
+pass), the remaining presets.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

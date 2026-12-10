@@ -139,7 +139,15 @@ async function bondiFieldRun(gpu: Parameters<TestDef['run']>[0], n: number, t: n
           bworst = Math.max(bworst, eb);
           sigma = Math.max(sigma, kinematics({ rho: rec.rho, u: rec.u, p: rec.p, B }, m).b2 / rec.rho);
         }
-    return { l1: sum / cnt, worst, field: bsum / cnt, fieldWorst: bworst, sigma, steps, floored, t: d.t, divB: div };
+    // The tally through the horizon (mhd/diagnostics.wgsl) against the flow's own: the rest mass
+    // 4 pi r^2 rho (-u^r), the same at every radius, and half the monopole's flux, 2 pi C.
+    const xh: V3 = [2.25, 0, 0];
+    const qh = flow(xh);
+    const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).ui[0];
+    const hole = d.magnetic!.hole!;
+    // (The energy per unit rest mass going in: the flow's Bernoulli constant h (-u_t); the field along the flow carries none.)
+    const bern = (1 + (gamma / (gamma - 1)) * qh.p / qh.rho) * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).mut;
+    return { l1: sum / cnt, worst, field: bsum / cnt, fieldWorst: bworst, sigma, steps, floored, t: d.t, divB: div, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1, wMax: d.maxMach, edot: hole.edot / hole.mdot / bern - 1, ldot: hole.ldot / hole.mdot };
   });
 }
 
@@ -204,8 +212,8 @@ export const GR_TESTS: TestDef[] = [
       const hi = await bondiFieldRun(gpu, 64, 30, 1);
       const ratio = lo.l1 / hi.l1;
       return {
-        pass: hi.l1 < 0.002 && ratio > 3 && hi.field < 0.002 && hi.floored === 0 && lo.floored === 0 && hi.divB < 1e-5,
-        metrics: { l1_64: hi.l1, l1_32: lo.l1, ratio, worst_64: hi.worst, field_64: hi.field, field_32: lo.field, field_worst_64: hi.fieldWorst, sigma_max: hi.sigma, divB: hi.divB, steps_64: hi.steps, t: hi.t, floored: hi.floored },
+        pass: hi.l1 < 0.002 && ratio > 3 && hi.field < 0.002 && hi.floored === 0 && lo.floored === 0 && hi.divB < 1e-5 && Math.abs(hi.mdot) < 0.05 && Math.abs(hi.flux) < 0.05 && Math.abs(hi.edot) < 0.01 && Math.abs(hi.ldot) < 0.01,
+        metrics: { l1_64: hi.l1, l1_32: lo.l1, ratio, worst_64: hi.worst, field_64: hi.field, field_32: lo.field, field_worst_64: hi.fieldWorst, sigma_max: hi.sigma, divB: hi.divB, horizon_mdot_64: hi.mdot, horizon_mdot_32: lo.mdot, horizon_flux_64: hi.flux, horizon_flux_32: lo.flux, horizon_energy_per_mass_64: hi.edot, horizon_angular_momentum_per_mass_64: hi.ldot, lorentz_max: hi.wMax, steps_64: hi.steps, t: hi.t, floored: hi.floored },
       };
     },
   },

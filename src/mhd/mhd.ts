@@ -42,9 +42,11 @@ const DISK_BINS = 8;
  * Magnetic diagnostics channels: magnetic energy, max |div B| dx, max |B|, max 1 / beta; then,
  * with a point mass, a disk's sums (mhd/mri.wgsl disk_channels): Maxwell stress, pressure,
  * rho Q_z, rho Q_phi and rho where beta >= 1, and per annulus rho v_R v_phi, rho v_R, rho v_phi
- * and rho.
+ * and rho; then, around a black hole, the rest mass and half the absolute magnetic flux crossing
+ * the horizon, the largest Lorentz factor and the floored cells of relativity, and the energy and
+ * angular momentum crossing the horizon (mhd/diagnostics.wgsl).
  */
-export const MAG_OPS = [SUM, MAX, MAX, MAX, ...new Array<number>(5 + 4 * DISK_BINS).fill(SUM)];
+export const MAG_OPS = [SUM, MAX, MAX, MAX, ...new Array<number>(5 + 4 * DISK_BINS).fill(SUM), SUM, SUM, MAX, SUM, SUM, SUM];
 
 export interface MagDiagnostics {
   /** total magnetic energy, sum of B^2 / 2 over the cells */
@@ -63,10 +65,26 @@ export interface MagDiagnostics {
    * beta >= 1 (mhd/mri.wgsl).
    */
   disk?: { alphaMaxwell: number; alphaReynolds: number; qz: number; qphi: number };
+  /**
+   * Around a black hole (SimConfig.metric), through a shell two cells thick just outside the
+   * horizon: `mdot`, the rest mass falling in per unit time; `flux`, half the absolute magnetic
+   * flux through the horizon (that of one hemisphere of a field threading the hole); and `phi`,
+   * flux / sqrt(mdot), the dimensionless flux that saturates near 15 in these units (50 in
+   * Gaussian ones) in a magnetically arrested disk; `edot` and `ldot`, the energy (rest mass
+   * included) and the angular momentum about the spin axis going in per unit time, so that
+   * 1 - edot / mdot is the efficiency of the accretion (negative edot: the hole is being spun
+   * down faster than it is fed).
+   */
+  hole?: { mdot: number; flux: number; phi: number; edot: number; ldot: number };
+  /**
+   * With relativity: the largest Lorentz factor and the number of cells on a floor or limit of
+   * the recovery, of the gas recovered with its field (Diagnostics.maxMach and .floored take them).
+   */
+  rel?: { wMax: number; floored: number };
 }
 
 /** The magnetic diagnostics from their reduction (MAG_OPS order); a disk's with `disk`. */
-export function magneticFrom(r: Float32Array, disk = false): MagDiagnostics {
+export function magneticFrom(r: Float32Array, disk = false, hole = false, rel = false): MagDiagnostics {
   const m: MagDiagnostics = { eMag: r[0], divB: r[2] > 0 ? r[1] / r[2] : 0, bMax: r[2], betaMin: r[3] > 0 ? 1 / r[3] : Infinity };
   if (disk && r[5] > 0) {
     // Each annulus's Reynolds stress about its mean flow: sum rho v_R v_phi - (sum rho v_R)(sum rho v_phi) / sum rho.
@@ -76,6 +94,11 @@ export function magneticFrom(r: Float32Array, disk = false): MagDiagnostics {
       if (mass > 0) reynolds += s - (f * g) / mass;
     }
     m.disk = { alphaMaxwell: r[4] / r[5], alphaReynolds: reynolds / r[5], qz: r[8] > 0 ? r[6] / r[8] : 0, qphi: r[8] > 0 ? r[7] / r[8] : 0 };
+  }
+  if (rel) m.rel = { wMax: r[11 + 4 * DISK_BINS], floored: r[12 + 4 * DISK_BINS] };
+  if (hole) {
+    const o = 9 + 4 * DISK_BINS;
+    m.hole = { mdot: r[o], flux: r[o + 1], phi: r[o] > 0 ? r[o + 1] / Math.sqrt(r[o]) : 0, edot: r[o + 4], ldot: r[o + 5] };
   }
   return m;
 }
@@ -543,7 +566,7 @@ export class MhdPasses {
     buf.unmap();
     buf.destroy();
     // (A shearing box's in its local frame: mhd/mri.wgsl.)
-    return magneticFrom(r, !!this.dep.cfg.problem.disk || !!this.dep.cfg.problem.shear);
+    return magneticFrom(r, !!this.dep.cfg.problem.disk || !!this.dep.cfg.problem.shear, this.dep.cfg.relativity === 'general', this.dep.cfg.relativity !== 'off');
   }
 
   destroy() {

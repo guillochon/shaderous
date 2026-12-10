@@ -7092,6 +7092,11 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['|B| max', 'Largest field strength at a cell center (code units: B_Gauss = √(4π) B)', 'b_max'],
   ['β min', 'Least plasma beta, 2p / B², of any cell: below 1 the field’s pressure dominates the gas’s', 'beta_min'],
   ['∇·B', 'Largest |div B| dx of any cell, over the largest |B|: constrained transport keeps it at float32 round-off (about 1e-7)', 'div_b'],
+  ['Ṁ hole', 'Rest mass falling through the black hole’s horizon per unit time (summed over a shell two cells thick just outside it)', 'hole_mdot'],
+  ['Φ hole', 'Half the absolute magnetic flux through the horizon: the flux of one hemisphere of a field threading the hole', 'hole_flux'],
+  ['φ hole', 'Φ hole / √Ṁ hole, the dimensionless flux on the hole: a magnetically arrested disk saturates near 15 in these units (50 in Gaussian ones)', 'hole_phi'],
+  ['Ė hole', 'Energy (rest mass included) falling through the horizon per unit time: 1 − Ė / Ṁ is the efficiency of the accretion', 'hole_edot'],
+  ['L̇ hole', 'Angular momentum about the hole’s spin axis falling through the horizon per unit time', 'hole_ldot'],
   ['α M', 'Maxwell α: a disk’s Maxwell stress −B_R B_φ summed over the disk between the sink and the damping zone, over its summed pressure: the Shakura-Sunyaev α the field carries. MRI turbulence gives some 0.01 to 0.1', 'alpha_maxwell'],
   ['α R', 'Reynolds α: as the Maxwell α, for the Reynolds stress ρ v_R δv_φ, with δv_φ the orbital speed less the softened Keplerian one: typically a quarter to a half of the Maxwell stress in MRI turbulence', 'alpha_reynolds'],
   ['Q z', 'Mass-weighted mean over the disk of the MRI quality factor 2π |B_z| / (√ρ Ω dx): cells across the fastest-growing wavelength. Above about 8 the MRI grows at its proper rate (Hawley, Guan & Krolik 2011)', 'q_z'],
@@ -7099,7 +7104,9 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
 ];
 /** A disk's rows (Problem.disk), the last of the field's. */
 const DISK_ROWS = 4;
-const MAG_ROWS = 4 + DISK_ROWS;
+/** A black hole's rows (SimConfig.metric), before the disk's. */
+const HOLE_ROWS = 5;
+const MAG_ROWS = 4 + HOLE_ROWS + DISK_ROWS;
 /** Burning's row (nuclear heating). */
 const BURN_COL = 14;
 /** A liquid's row (its largest density departure). */
@@ -7120,9 +7127,9 @@ const STAR_LUM_COL = STAR_COL + 4;
 // E mag, div B right), and a disk's likewise (the alphas left, the Qs right).
 // Radiation's five: luminosity, temperature and the warning left; the two energies right. The
 // stars' six: count, efficiency and luminosity left; mass, accretion rate and the largest right.
-const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1];
+const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1];
 /** What each diagnostic measures, in DIAG_ROWS order (the field's in code units). */
-const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null];
+const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null, null, null, null, null, null];
 /** A liquid's largest |rho / rho0 - 1|, from the density's range (NaN for any other gas). */
 const liquidDeviation = (d: Diagnostics): number => {
   if (cfg?.eos !== 'liquid') return NaN;
@@ -7178,12 +7185,15 @@ const diagValues = (d: Diagnostics): number[] => {
     d.t, d.dt, d.steps, d.mass, d.maxMach, d.floored, d.jeansUnresolved, ...d.momentum, d.eKin, d.eInt, d.eGrav, d.eTot, d.nuclearHeating, liquidDeviation(d), d.layzerIrvine?.relative ?? NaN,
     ...radValues(d),
     ...starValues(d),
-    ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(MAG_ROWS - DISK_ROWS).fill(NaN)),
+    ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(MAG_ROWS - HOLE_ROWS - DISK_ROWS).fill(NaN)),
+    ...(m?.hole ? [m.hole.mdot, m.hole.flux, m.hole.phi, m.hole.edot, m.hole.ldot] : new Array<number>(HOLE_ROWS).fill(NaN)),
     ...(k ? [k.alphaMaxwell, k.alphaReynolds, k.qz, k.qphi] : new Array<number>(DISK_ROWS).fill(NaN)),
   ];
 };
 /** Whether column c is one of a magnetic field's. */
 const magneticCol = (c: number) => c >= DIAG_ROWS.length - MAG_ROWS && c < DIAG_ROWS.length;
+/** Whether column c is one of a black hole's. */
+const holeCol = (c: number) => c >= DIAG_ROWS.length - DISK_ROWS - HOLE_ROWS && c < DIAG_ROWS.length - DISK_ROWS;
 /** Whether column c is one of a disk's (the last of a field's). */
 const diskCol = (c: number) => c >= DIAG_ROWS.length - DISK_ROWS && c < DIAG_ROWS.length;
 
@@ -7351,7 +7361,7 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     else if (c.col === LI_COL) show = !!cfg && cosmologyOf(cfg) !== null && !cfg.problem.mhd;
     else if (radCol(c.col)) show = rad;
     else if (starCol(c.col)) show = hasStars() && (c.col !== STAR_LUM_COL || starLight() > 0);
-    else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
+    else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col)) && (cfg?.relativity === 'general' || !holeCol(c.col));
     else continue;
     for (const el of [c.dt, c.dd, c.spark]) el.style.display = show ? '' : 'none';
   }
@@ -7505,7 +7515,7 @@ function exportDiagnostics() {
   const burns = !!burnSpec(cfg);
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');

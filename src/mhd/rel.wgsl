@@ -281,11 +281,17 @@ fn rel_recover(D0: f32, S0: vec3<f32>, E0: f32, B0: vec3<f32>) -> SrRecovered {
   // of the total and the field's): the density is kept above b^2 / REL_SIGMA_MAX and the
   // internal energy above b^2 / REL_BSQ_E_MAX, as the codes of this kind do (Gammie et al. 2003;
   // Porth et al. 2019).
+  // The gas these limits add comes without momentum: u~ falls by the ratio of the inertia
+  // before and after, rho h + b^2 (added moving with the flow, in a fast outflow along the hole's
+  // axis it would bring its kinetic energy with it, and the flow runs away).
   let b2 = rel_kin(u, B0).b2;
+  let w0 = rho + g / (g - 1.0) * p + b2;
   let rmin = max(P.rho_floor, b2 / REL_SIGMA_MAX);
-  if (!(rho >= rmin)) { rho = rmin; floored = true; }
+  var raised = false;
+  if (!(rho >= rmin)) { rho = rmin; raised = b2 > 0.0; floored = true; }
   let pmin = max(P.p_floor, (g - 1.0) * b2 / REL_BSQ_E_MAX);
-  if (!(p >= pmin)) { p = pmin; floored = true; }
+  if (!(p >= pmin)) { p = pmin; raised = raised || b2 > 0.0; floored = true; }
+  if (raised) { u = u * clamp(w0 / (rho + g / (g - 1.0) * p + b2), 0.0, 1.0); }
   return SrRecovered(rho, u, p, p / (g - 1.0), floored);
 }
 

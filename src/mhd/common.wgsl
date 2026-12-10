@@ -95,11 +95,30 @@ fn mhd_prim_field(c: vec3<i32>, B: vec3<f32>) -> vec3<f32> {
   return B;
 }
 
+// A ghost's velocity (hydro/common.wgsl bc_velocity). On a metric the velocity is u~, the normal
+// observer's, and that observer falls toward the hole: at an outflow-only face it is the
+// coordinate velocity u^i that may not point inward, or the gas at rest to the observers would
+// come in through the face with the field the ghost copies from inside, which grows there (the
+// magnetized torus failed so, at the faces of its box). Two steps of u~ less the inward u^i; the
+// metric of here is the cell's.
+fn mhd_bc_u(u: vec3<f32>, m: Mapped) -> vec3<f32> {
+  var w = bc_velocity(u, m);
+  if (GR) {
+    for (var it = 0; it < 2; it++) {
+      let k = gr_kin(w);
+      for (var a = 0; a < 3; a++) {
+        if (m.side[a] != 0.0 && k.ui[a] * m.side[a] < 0.0) { w[a] -= k.ui[a]; }
+      }
+    }
+  }
+  return w;
+}
+
 // The state of a cell, or of the cell a ghost maps to (velocity and field mirrored at a
 // reflecting face: the normal components change sign).
 fn mq_at(m: Mapped, c: vec3<i32>) -> MQ {
   let w = mhd_prim(textureLoad(U1, c, 0), textureLoad(U2, c, 0), mhd_prim_field(c, bcell(c)));
-  return MQ(vec4<f32>(w.w1.x, bc_velocity(w.w1.yzw, m)), vec4<f32>(w.w2.x, w.w2.z, w.w2.y, w.w2.w), bcell(c) * m.bflip);
+  return MQ(vec4<f32>(w.w1.x, mhd_bc_u(w.w1.yzw, m)), vec4<f32>(w.w2.x, w.w2.z, w.w2.y, w.w2.w), bcell(c) * m.bflip);
 }
 // A shearing box's ghost beyond an x face: between the two sheared cells, linearly.
 fn mq_mix(a: MQ, b: MQ, f: f32) -> MQ {

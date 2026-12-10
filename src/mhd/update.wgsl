@@ -333,8 +333,7 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
   // Relativity (mhd/rel.wgsl; plans/general-relativity.md stage 3): the state (D, S, tau) from the
   // fluxes, then the recovery with the cell's field at the end of the stage, which gives the
   // internal energy kept beside it. A recovery that hit a floor or the speed limit rebuilds the
-  // state from its primitives, and in stage 2 lists the cell for the first-order flux correction
-  // (mhd/fofc.wgsl), as a cell the fluxes emptied.
+  // state from its primitives.
   if (SR) {
     var fl = 0.0;
     if (STAGE == 1u) { fl = shock_flag(t, axes); }
@@ -368,7 +367,9 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
     let r = rel_recover(D, S, tau, bc);
     out.rho_start = u1.x;
     out.rho_raw = D;
-    out.eint_raw = select(r.e, -1.0, r.floored && !g_redo);
+    // (Only a density the fluxes emptied lists the cell: the cells on the recovery's floors, which
+    // in the thin gas around a hole are there every step, by the thousand, are not for that list.)
+    out.eint_raw = r.e;
     out.st = NewState(vec4<f32>(D, S), vec4<f32>(tau, r.e, scn, fl));
     if (r.floored) {
       let s = rel_state(r.rho, r.u, r.p, bc);

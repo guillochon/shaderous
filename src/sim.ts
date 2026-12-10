@@ -4180,7 +4180,13 @@ export class Sim implements Simulation {
       // energy (E - KE there includes B^2 / 2).
       if (this.mhd && !this.destroyed) {
         diag.magnetic = await this.mhd.diagnostics(this.cur);
-        diag.eInt -= diag.magnetic.eMag;
+        // (With relativity the internal energy is the gas's own already, and the field's is in
+        // the other part of tau; the Lorentz factor and the floored cells are the field's pass's.)
+        const rel = diag.magnetic.rel;
+        if (rel) {
+          diag.maxMach = rel.wMax;
+          diag.floored = rel.floored;
+        } else diag.eInt -= diag.magnetic.eMag;
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
       if (this.particles && !this.destroyed && !this.particles.empty) {

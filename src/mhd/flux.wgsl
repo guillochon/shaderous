@@ -91,7 +91,7 @@ fn mq_start_at(m: Mapped, c: vec3<i32>) -> MQ {
     0.5 * (lo.z + textureLoad(SF, vec3<i32>(c.x, c.y, hi.z), 0).z),
   );
   let w = mhd_prim(textureLoad(S1, c, 0), textureLoad(S2, c, 0), mhd_prim_field(c, B));
-  return MQ(vec4<f32>(w.w1.x, bc_velocity(w.w1.yzw, m)), vec4<f32>(w.w2.x, w.w2.z, w.w2.y, w.w2.w), B * m.bflip);
+  return MQ(vec4<f32>(w.w1.x, mhd_bc_u(w.w1.yzw, m)), vec4<f32>(w.w2.x, w.w2.z, w.w2.y, w.w2.w), B * m.bflip);
 }
 fn mq_start(c: vec3<i32>) -> MQ {
   let m = bc_map(c);

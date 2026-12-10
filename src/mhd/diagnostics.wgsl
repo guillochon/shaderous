@@ -16,6 +16,8 @@
 #include "gravity/bh.wgsl"
 #include "mhd/mri.wgsl"
 
+const HOLE_SHELL = 2.0;
+
 fn red_cell(c: vec3<i32>) -> Red {
   let B = bcell(c);
   var div = 0.0;
@@ -39,5 +41,42 @@ fn red_cell(c: vec3<i32>) -> Red {
   r[3] = 0.5 * dot(B, B) / max(p, 1.0e-30);
   let dk = disk_channels(B, u1.x, u1.yzw, p, cell_pos(c), P.dx, P.geom.x);
   for (var i = 0; i < DISK_CHANNELS; i++) { r[4 + i] = dk[i]; }
+  // Around a black hole (gr/metric.wgsl): what crosses the horizon, summed over the shell of
+  // cells within HOLE_SHELL cells outside it and divided by its thickness: the rest mass,
+  // -rho u^r, and half the absolute magnetic flux, |B^r| / 2 (the flux through one hemisphere of
+  // a field that threads the hole).
+  // Relativity: the largest Lorentz factor (the normal observer's on a metric) and the cells on
+  // a floor or limit of the recovery, of the gas recovered with its field (the gas diagnostics
+  // recover it without: hydro/diagnostics.wgsl).
+  if (SR) {
+    let u2 = textureLoad(U2, c, 0);
+    let Bc = mhd_prim_field(c, B);
+    let w = rel_prim(u1, u2, Bc);
+    let W = gr_kin(w.u).W;
+    let b2 = rel_kin(w.u, Bc).b2;
+    r[6 + DISK_CHANNELS] = W;
+    r[7 + DISK_CHANNELS] = select(0.0, 1.0, w.rho <= max(P.rho_floor, b2 / REL_SIGMA_MAX) * 1.0001 || w.p <= max(P.p_floor, (sr_gamma() - 1.0) * b2 / REL_BSQ_E_MAX) * 1.0001 || W >= SR_W_MAX * 0.999);
+  }
+  if (GR) {
+    let x = gr_cell_x(c);
+    let rr = gr_radius(x);
+    let rh = gr_horizon();
+    let wsh = HOLE_SHELL * P.dx;
+    if (rr >= rh && rr < rh + wsh) {
+      gr_at(x);
+      let w = rel_prim(u1, textureLoad(U2, c, 0), B);
+      let dr = gr_dr(x);
+      r[4 + DISK_CHANNELS] = -w.rho * dot(gr_kin(w.u).ui, dr) * dv / wsh;
+      r[5 + DISK_CHANNELS] = 0.5 * abs(dot(B, dr)) * dv / wsh;
+      // The energy and the angular momentum about the spin axis going in: T^r_t and -T^r_phi,
+      // T^r_mu = (rho h + b^2) u^r u_mu - b^r b_mu (the pressure's part has no r component).
+      let q = rel_kin(w.u, B);
+      let wt = w.rho + sr_gamma() / (sr_gamma() - 1.0) * w.p + q.b2;
+      let ur = dot(q.k.ui, dr);
+      let br = dot(q.bi, dr);
+      r[8 + DISK_CHANNELS] = (wt * ur * (-q.k.en) - br * q.blt) * dv / wsh;
+      r[9 + DISK_CHANNELS] = -(wt * ur * (x.x * q.k.ul.y - x.y * q.k.ul.x) - br * (x.x * q.bl.y - x.y * q.bl.x)) * dv / wsh;
+    }
+  }
   return r;
 }

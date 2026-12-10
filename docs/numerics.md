@@ -5632,11 +5632,15 @@ magnetic pressure is $`b^2/2`$.
 - *Recovery* (once a cell and stage, in the update, with the cell's new field): the scheme of
   [Kastaun, Kalinani & Ciolfi (2021)](https://doi.org/10.1103/PhysRevD.103.023018), one bracketed root $`\mu = 1/hW`$ found by regula falsi with
   the Illinois modification in a fixed 24 steps. A recovery that meets a floor or the limit on
-  the Lorentz factor rebuilds the state from its primitives, and in the corrector lists the
-  cell for the first-order flux correction.
+  the Lorentz factor rebuilds the state from its primitives. (It does not list the cell for the
+  first-order flux correction, which is for the rare cell the fluxes emptied: in the thin gas
+  around a hole thousands of cells sit on the floors at every step, and listing them made the
+  magnetized torus fail at a different place and time in each run.)
 - *Magnetization limits*: where the field dominates, the gas's energy is the small difference of
   the total and the field's and is lost to rounding, so the density is kept above
-  $`b^2/100`$ and the internal energy above $`b^2/5000`$.
+  $`b^2/100`$ and the internal energy above $`b^2/5000`$. The gas these limits add comes
+  without momentum: $`\tilde u`$ falls by the ratio of the inertia $`\rho h + b^2`$ before and
+  after.
 - *Flux*: HLLE alone, with the fast speed bounded as [Gammie, McKinney & Tóth (2003)](https://doi.org/10.1086/374594):
   $`c^2 = c_s^2 + v_A^2 - c_s^2 v_A^2`$, $`v_A^2 = b^2/(\rho h + b^2)`$, in the formula for the
   sound cone of section 30 (with the metric's lapse and shift on a metric). The face velocity
@@ -5661,6 +5665,12 @@ s_i = \partial_i H\,\bigl[w\,(u\!\cdot\!l)^2 - (b\!\cdot\!l)^2\bigr]
   radius are a boundary that feeds the flow, and their field is held with them: the edges
   among them have no electric field.
 
+- *Outflow-only faces on a metric*: the normal observer falls toward the hole, so a ghost at
+  rest to it flows in through the face, with the field it copies from inside, and that field
+  grows at the face without bound (the magnetized torus failed so within 800 $`M`$). At an
+  outflow-only face it is therefore the ghost's coordinate velocity $`u^i`$ that may not point
+  inward. A run with a field on a metric should have such faces, or an outer held radius.
+
 So far a field with relativity runs on the uniform Cartesian grid as ideal MHD: no adaptive
 mesh, curved coordinates, mirror symmetry, resistivity, cooling or species.
 
@@ -5682,16 +5692,46 @@ full, the solutions' steadiness at second order in float64, and single precision
 | `gr-torus`: a torus about a hole of $`a = 0.9375M`$ for one orbit of its pressure maximum | density change 15% of the mass at $`64^3`$, 4.5% at $`128^3`$ (cells of $`0.375M`$); the peak within 2.5% |
 
 | `grmhd-bondi`: the same inflow along a radial (monopole) field with $`\beta = 1`$ at $`3M`$, which exerts no force on it | mean density error 0.31% at $`32^3`$, 0.072% at $`64^3`$; the radial field within 0.061% of its start in the mean; $`\nabla\cdot B`$ outside the excised cells $`3\times10^{-7}\,|B|/\Delta x`$ |
-| `grmhd-torus`: the torus of `gr-torus` with a loop of weak field ($`\beta = 100`$), $`64^3`$, one orbit | magnetic energy grown 7.6 times as the orbits wind the loop up; mass $`-0.14\%`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$; every cell finite |
+| `grmhd-torus`: the torus of `gr-torus` with a loop of weak field ($`\beta = 100`$), $`64^3`$, one orbit | magnetic energy grown 7.9 times as the orbits wind the loop up; mass conserved to $`7\times10^{-6}`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$; every cell finite |
 | `srmhd-balsara-1`: the first shock tube of [Balsara (2001)](https://doi.org/10.1086/318941) (the relativistic Brio-Wu tube), 256 cells in 2D, along $`x`$ and along $`y`$ | density within $`6.8\times10^{-4}`$ (L1) of the float64 step on a line at the same resolution and $`7.3\times10^{-3}`$ of it at eight times the resolution; the two axes agree to $`5\times10^{-8}`$ |
 | `srmhd-alfven`: a circularly polarized Alfvén wave with $`B_\perp = B_0`$ ([Del Zanna et al. 2007](https://doi.org/10.1051/0004-6361:20077093)), $`v_A = 0.38`$, one period | L1 error of the transverse field 0.023 at 32 cells, 0.0040 at 64: a ratio of 5.6 |
 | `srmhd-orszag-tang`: the vortex of [Beckwith & Stone (2011)](https://doi.org/10.1088/0067-0049/193/1/6) at $`v = 0.5`$, $`128^2`$ to $`t = 1`$ | mass conserved to $`10^{-9}`$, energy to $`10^{-10}`$; $`\nabla\cdot B`$ $`8\times10^{-8}`$; density to 3.1 times its start, Lorentz factor to 1.73; no cell floored |
 
+**What crosses the horizon** (`mhd/diagnostics.wgsl`; a run with a field). The Kerr-Schild
+radius $`r`$ is a function of the Cartesian coordinates, and the coordinates' volume element is
+the metric's ($`\sqrt{-g} = 1`$), so the flux of a vector $`V^i`$ through the sphere of radius
+$`r`$ is its integral $`\int V^i\,\partial_i r\,dV`$ over a thin shell, over the shell's
+thickness. Over the cells within two cells outside the horizon the diagnostics sum
+
+```math
+\dot M = -\frac{1}{2\Delta x}\sum \rho\,u^i\,\partial_i r\,\Delta V,\qquad
+\Phi = \frac{1}{2}\cdot\frac{1}{2\Delta x}\sum \bigl|B^i\,\partial_i r\bigr|\,\Delta V,
+```
+
+the rest mass falling in and half the absolute magnetic flux (one hemisphere's, of a field
+threading the hole), and report $`\phi = \Phi/\sqrt{\dot M}`$, which saturates near 15 in
+these units (50 in Gaussian ones) in a magnetically arrested disk
+([Tchekhovskoy, Narayan & McKinney 2011](https://doi.org/10.1111/j.1745-3933.2011.01147.x)).
+The same sum of $`T^i{}_t\,\partial_i r`$ and of $`-T^i{}_\phi\,\partial_i r`$, with
+$`T^i{}_\mu = (\rho h + b^2)u^iu_\mu - b^ib_\mu`$ (the pressure's part has no component along
+$`\partial_i r`$), gives the energy $`\dot E`$ (rest mass included) and the angular momentum
+about the spin axis $`\dot L`$ going in: $`1 - \dot E/\dot M`$ is the efficiency of the
+accretion. They are rows of the diagnostics panel and columns of its CSV (`hole_mdot`,
+`hole_flux`, `hole_phi`, `hole_edot`, `hole_ldot`), and `magnetic.hole` in the diagnostics of
+the API. Against the Bondi-Michel flow along a monopole (`grmhd-bondi`), whose rates are known:
+$`\dot M`$ low by 2.1% at $`32^3`$ and 0.40% at $`64^3`$, $`\Phi`$ by 2.2% and 0.50%;
+$`\dot E/\dot M`$ within 0.11% of the flow's Bernoulli constant $`h\,(-u_t)`$ at $`64^3`$,
+$`\dot L/\dot M`$ $`10^{-9}`$.
+
+With a field the largest Lorentz factor and the count of floored cells in the diagnostics are
+of the gas recovered with its field (the same pass); the proper density's and pressure's ranges
+are still of the gas recovered without it, so they are approximate where the field is strong.
+The view and the stream use the field, and the view's field strength and plasma beta are of
+the field in the gas's frame, $`\sqrt{b^2}`$ and $`2p/b^2`$.
+
 **Not yet:** the adaptive mesh, 2D, cooling and species with a metric, floors that fall with
-radius, a tally of what crosses the horizon; with a field, also HLLD, curved coordinates and
-resistivity. The run's diagnostics (proper density, largest Lorentz factor) recover each cell's
-gas without its field, so they are approximate where the field is strong; the view and the
-stream use the field.
+radius, the tally through the horizon of a run without a field; with a field, also HLLD,
+curved coordinates and resistivity.
 
 ## References
 
