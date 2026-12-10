@@ -5944,6 +5944,7 @@ velocity and field, so the state is rebuilt from those at the cooled pressure, o
 | the same: the Alfvén wave through re-meshes | 0.0078 against 0.0073 with one timestep |
 | `grmhd-amr-bins`: the inflow along a monopole on blocks, to $`12M`$ | density error 0.026% (one timestep 0.026%), worst 0.71% (0.71%); $`\dot M`$ and horizon flux unchanged to 7 digits; divergence as it started. Few blocks slower: 0.99 of the block updates |
 | the magnetized 3D torus on 3 levels (512 finest, 645 blocks), to $`8M`$, bins up to 8 times apart | mass, magnetic and internal energy and $`\dot M`$ within $`10^{-3}`$ of one timestep's ($`10^{-7}`$, $`2\times10^{-6}`$, $`3\times10^{-6}`$, $`7\times10^{-4}`$); 0.73 of the block updates, but 48 s against 44 s: the deposits and the cycles' bookkeeping cost more than the updates saved, and the automatic choice (which wants under 0.65 with a field) keeps one timestep |
+| the same on 4 levels (1024 finest) with the block budget of 40 GB: 13,679 blocks, 7,300 of them finest; an A40, to $`3M`$ | 0.63 of the block updates; 320 s against 354 s with one timestep when held on, 302 s and 305 s (two runs) under the automatic choice, which kept them: 14% less time. Mass the same to 7 digits, magnetic and internal energy within $`2\times10^{-4}`$ |
 
 **Not yet:** species with a metric; with a field, also curved coordinates other than
 (R, z) and resistivity.

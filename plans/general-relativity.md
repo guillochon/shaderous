@@ -532,8 +532,13 @@ read parents' bins left from the last cycle (`amr/bins_relax.wgsl`), which broug
 several levels around one fast region to the fastest bin almost everywhere. Measured on the 3D
 torus, 3 levels at 512 finest and 4 at 1024 (645 blocks, this desktop's budget): 0.73 and
 0.72 of the block updates, the same answers, and no gain in time (48 s against 44 s; 109 s
-against 111 s), so the automatic choice keeps one timestep there. Not measured: a mesh of
-tens of thousands of blocks on a pod, where the coarse levels' share is larger.
+against 111 s), so the automatic choice keeps one timestep there. On a pod
+(2026-12-10, an A40, 40 GB of blocks: 4 levels at 1024 finest, 13,679 blocks with the budget
+full, to 3 M): 0.63 of the block updates and 302 to 320 s against 354 s, 10 to 14% less time,
+the automatic choice keeping the bins on; mass the same, magnetic and internal energy within
+2e-4. The gain is small because over half the blocks (7,300) are the finest, which step
+every time. The A40 took 1.1 to 1.2 s per step there, about 115 s per M: 10^4 M on it would
+be near two weeks, so the long run wants a faster card or a smaller mesh.
 
 Stage 7, built (2026-12-10; docs section 31, "HLLC on a metric" and "Cooling on a metric").
 HLLC for gas on a metric through the orthonormal frame of the normal observer at each face
@@ -560,9 +565,9 @@ Stage 7, not started:
 
 - **A long 3D run on a pod.** The magnetized torus on 4 or 5 levels to $`10^4M`$, for the
   saturated accretion rate and the flux on the hole against the published code comparisons
-  (Porth et al. 2019). Per-block timesteps with a field are built; whether they pay on a mesh
-  that size is to be measured on the pod first (they did not on 645 blocks). It needs a paid
-  GPU pod.
+  (Porth et al. 2019). Per-block timesteps with a field are built and save 10 to 14% of the time on
+  13,679 blocks (above). It needs a paid GPU pod, and a cost estimate first: an A40 takes
+  about 115 s per M at 4 levels and 1024 finest.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the
