@@ -1,7 +1,9 @@
 # Plan: general-relativistic MHD on a fixed black-hole metric
 
-Status: 2026-12-09. Stage 1 is built except the 1D and 2D time-stepping reference (section 4);
-nothing is on the GPU. Section 3's float32 figures are measured.
+Status: 2026-12-09. Stages 1 to 4 are built and measured on the uniform Cartesian grid (each
+stage's section says what, and what it left); of stage 6, the setup option, three presets, the
+tallies through the horizon and the docs; of stage 5, the gas without a field. Not started:
+a field in (R, z); relativity with a field on refined blocks. Section 3's float32 figures are measured.
 
 ## 1. Goal
 
@@ -427,6 +429,23 @@ $`\beta_\text{min}`$. With $`\sqrt{-g} = 1`$ the field is the plain discrete cur
 | torus with one field loop, $`a = 0.9375`$, to $`t = 2000M`$ at low resolution | MRI grows at the linear rate's order; $`\dot M`$ and $`\phi_\text{BH} = \Phi/\sqrt{\dot M}`$ within the code comparison's spread for the lowest resolution |
 | $`\nabla\cdot B`$ everywhere outside the excised cells | rounding, for the whole run |
 
+Built (stage 5, gas without a field): `gr/metric.wgsl` serves an (R, z) run as the plane
+$`y = 0`$ of the Cartesian coordinates (`gr_xc`, `gr_sw`: positions (R, z, 0), vectors along
+(R, z, phi)), the momentum about the axis has no metric source, the radial momentum's geometric
+source is $`(p + S_\phi u^\phi/u^t)/R`$ with the metric's coordinate velocity (`sr_cyl_src`),
+and the predictor's geometric energy term is the metric's flux (it was flat space's, and the
+run converged at first order until it was not). The flows `gr-torus` and `gr-bondi` give their
+cells on the plane; the option rule is `relativity.grid`.
+
+| test | result |
+|---|---|
+| `gr-rz-bondi`, 64 and 128 cells to $`R = 16M`$ | mean density error 0.034% and 0.0085% (ratio 4.0); $`\dot M`$ through the horizon within 0.82% and 0.08% |
+| `gr-rz-torus`, 64 and 128 cells to $`R = 48M`$, one orbit | density change 7.2% and 1.4% of the mass; angular momentum about the axis conserved to $`2\times10^{-9}`$ |
+
+Left of stage 5: the magnetic field in (R, z) (`mhd/rel.wgsl` on the plane, the field's part of
+$`T^\phi{}_\phi`$, the faces' areas in the constrained transport), the magnetized torus in 2D, a
+preset.
+
 **Stage 5, (R, z).** Cylindrical Kerr-Schild has the determinant of flat cylindrical
 coordinates, and in the orthonormal triad the code's (R, z) runs use, the flat part of the
 metric is $`\delta_{ij}`$ with $`l = (rR/(r^2 + a^2),\ -aR/(r^2 + a^2),\ z/r)`$ along
@@ -446,7 +465,9 @@ Built so far, of the list below: the setup option, its rules and the three prese
 4); the tally of rest mass, magnetic flux, energy and angular momentum through the horizon
 (`hydro/diagnostics.wgsl` and `mhd/diagnostics.wgsl`, the `hole` rows of the diagnostics; within 0.4%, 0.5% and 0.1% of the
 Bondi-Michel flow's own at $`64^3`$; in the torus preset $`\dot M \approx 0.02`$ and $`\phi \approx 0.07`$ at
-$`1000M`$, far from arrested); the largest Lorentz factor and the count of floored cells from
+$`1000M`$, far from arrested, and with 3.6 cells across the horizon's radius a rough measure: in that run
+the box loses mass ten times faster than the hole gains it, 0.24 per $`M`$ against 0.02, which
+has not been looked into); the largest Lorentz factor and the count of floored cells from
 the gas recovered with its field; section 31 of docs/numerics.md. Left: the fields ($`b^2`$, $`\sigma`$, $`-u_t`$, $`u_\phi`$) and the outlines, the
 MCP tools' proper primitives with a field, the remaining presets.
 

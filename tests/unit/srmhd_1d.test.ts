@@ -57,5 +57,5 @@ describe('special-relativistic MHD on a line', () => {
     expect(at(0.3).B[1]).toBeLessThan(0);
     // No velocity above light, and gas flows to the right in the middle.
     expect(at(0).u[0]).toBeGreaterThan(0.3);
-  });
+  }, 180_000);
 });

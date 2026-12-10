@@ -289,7 +289,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     let ps = 0.5 * (face_pressure(fx.lo, 0) + face_pressure(fx.hi, 0));
     src_r = (ps + p0.a.x * p0.a.w * p0.a.w) / (f32(c.x) + 0.5);
     // (Special relativity: (p + S_phi v_phi) / R from the half step, hydro/sr.wgsl sr_cyl_src.)
-    if (SR) { src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(c.x) + 0.5); }
+    if (SR) {
+      if (GR) { gr_at(gr_cell_x(c)); }
+      src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(c.x) + 0.5);
+    }
     // Viscosity: the faces' pressures carry their -tau_R_R (the flux's d.x), and the source
     // wants -tau_phi_phi in its place (hydro/diffusion_core.wgsl cyl_tau_phiphi); the heat of the
     // internal energy that is advected on its own gains tau_phi_phi v_R / R.

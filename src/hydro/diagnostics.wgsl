@@ -138,15 +138,17 @@ fn red_cell(c: vec3<i32>) -> Red {
     // thickness (the gas alone: a run with a field takes them from mhd/diagnostics.wgsl).
     if (GR) {
       let x = gr_cell_x(c);
-      let rr = gr_radius(x);
-      let wsh = GR_HOLE_SHELL * P.dx;
-      if (rr >= gr_horizon() && rr < gr_horizon() + wsh) {
+      let hw = gr_hole_w(gr_radius(x)) * dv;
+      if (hw > 0.0) {
         let k = gr_kin(w.u);
         let ur = dot(k.ui, gr_dr(x));
         let wt = w.rho + sr_gamma() / (sr_gamma() - 1.0) * w.p;
-        r0[25] = -w.rho * ur * dv / wsh;
-        r0[26] = -wt * ur * k.en * dv / wsh;
-        r0[27] = -wt * ur * (x.x * k.ul.y - x.y * k.ul.x) * dv / wsh;
+        r0[25] = -w.rho * ur * hw;
+        r0[26] = -wt * ur * k.en * hw;
+        // (The momentum about the axis: x S_y - y S_x, or in (R, z) R S_phi.)
+        var lz = x.x * k.ul.y - x.y * k.ul.x;
+        if (cylindrical()) { lz = x.x * k.ul.z; }
+        r0[27] = -wt * ur * lz * hw;
       }
     }
   }

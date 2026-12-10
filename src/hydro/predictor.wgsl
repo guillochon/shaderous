@@ -104,7 +104,10 @@ fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q
   if (g_cyl_r > 0.0) {
     let k = 0.5 * g_dt / (g_cyl_r * g_dx);
     Dh -= k * s0.D * v.x;
-    Th -= k * (s0.S.x - s0.D * v.x);
+    // (On a metric the energy's radial flux is not S_R - D v_R: the flux function's, here.)
+    var ft = s0.S.x - s0.D * v.x;
+    if (GR) { ft = sr_flux(q.a.x, q.a.yzw, q.b.x, vec3<f32>(1.0, 0.0, 0.0)).tau; }
+    Th -= k * ft;
     Sh -= k * vec3<f32>(s0.S.x * v.x - s0.S.z * v.z, s0.S.y * v.x, 2.0 * s0.S.z * v.x);
   }
   var r = sr_recover(Dh, Sh, Th, s0.e);

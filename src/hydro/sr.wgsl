@@ -330,7 +330,9 @@ fn sr_cyl_dt_terms(rho: f32, u: vec3<f32>, p: f32, rc: f32, dx: f32) -> vec2<f32
 // it, and their weighed difference p / R cancels this to rounding.
 fn sr_cyl_src(rho: f32, u: vec3<f32>, p: f32, rc: f32) -> f32 {
   let st = sr_state(rho, u, p);
-  let vp = u.z / sqrt(1.0 + dot3(u, u));
+  var vp = u.z / sqrt(1.0 + dot3(u, u));
+  // (On a metric, of here: T^phi_phi = p + S_phi u^phi / u^t, with the momentum's lower index.)
+  if (GR) { vp = gr_vcoord(u).z; }
   return (p + st.S.z * vp) / rc;
 }
 fn sr_rate_sph(rho: f32, u: vec3<f32>, p: f32, h: vec2<f32>, hp: f32) -> f32 {

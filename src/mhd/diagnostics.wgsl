@@ -58,22 +58,21 @@ fn red_cell(c: vec3<i32>) -> Red {
   if (GR) {
     let x = gr_cell_x(c);
     let rr = gr_radius(x);
-    let rh = gr_horizon();
-    let wsh = GR_HOLE_SHELL * P.dx;
-    if (rr >= rh && rr < rh + wsh) {
+    let hw = gr_hole_w(rr) * dv;
+    if (hw > 0.0) {
       gr_at(x);
       let w = rel_prim(u1, textureLoad(U2, c, 0), B);
       let dr = gr_dr(x);
-      r[4 + DISK_CHANNELS] = -w.rho * dot(gr_kin(w.u).ui, dr) * dv / wsh;
-      r[5 + DISK_CHANNELS] = 0.5 * abs(dot(B, dr)) * dv / wsh;
+      r[4 + DISK_CHANNELS] = -w.rho * dot(gr_kin(w.u).ui, dr) * hw;
+      r[5 + DISK_CHANNELS] = 0.5 * abs(dot(B, dr)) * hw;
       // The energy and the angular momentum about the spin axis going in: T^r_t and -T^r_phi,
       // T^r_mu = (rho h + b^2) u^r u_mu - b^r b_mu (the pressure's part has no r component).
       let q = rel_kin(w.u, B);
       let wt = w.rho + sr_gamma() / (sr_gamma() - 1.0) * w.p + q.b2;
       let ur = dot(q.k.ui, dr);
       let br = dot(q.bi, dr);
-      r[8 + DISK_CHANNELS] = (wt * ur * (-q.k.en) - br * q.blt) * dv / wsh;
-      r[9 + DISK_CHANNELS] = -(wt * ur * (x.x * q.k.ul.y - x.y * q.k.ul.x) - br * (x.x * q.bl.y - x.y * q.bl.x)) * dv / wsh;
+      r[8 + DISK_CHANNELS] = (wt * ur * (-q.k.en) - br * q.blt) * hw;
+      r[9 + DISK_CHANNELS] = -(wt * ur * (x.x * q.k.ul.y - x.y * q.k.ul.x) - br * (x.x * q.bl.y - x.y * q.bl.x)) * hw;
     }
   }
   return r;

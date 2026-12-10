@@ -31,6 +31,19 @@ function holeOf(ctx: FlowContext): { bh: BlackHole; pos: readonly [number, numbe
   return { bh: { mass, spin: (m.spin ?? 0) * mass }, pos: m.pos ?? [0, 0, 0] };
 }
 
+/**
+ * A flow about the hole from its cell at a place from the hole in Cartesian Kerr-Schild
+ * coordinates: as it is on a Cartesian grid; in an axisymmetric (R, z) run the plane y = 0, the
+ * velocity along (R, z, phi) (gr/metric.wgsl gr_xc).
+ */
+function aboutHole(ctx: FlowContext, pos: readonly [number, number, number], cell: (at: [number, number, number]) => Prim) {
+  if (ctx.spec.domain?.geometry !== 'cylindrical') return (x: number, y: number, z: number) => cell([x - pos[0], y - pos[1], z - pos[2]]);
+  return (x: number, y: number) => {
+    const q = cell([x - pos[0], 0, y - pos[1]]);
+    return { ...q, vy: q.vz, vz: q.vy };
+  };
+}
+
 const GENERAL = { fact: 'physics.relativity', is: 'general', reason: 'Gas around a black hole: turn on general relativity' };
 
 interface TorusFlow { rIn: number; peak: number; rhoAir: number; pAir: number }
@@ -61,14 +74,13 @@ const torus: FlowDef<TorusFlow & Record<string, number | boolean>> = {
     const gamma = ctx.eos.params.gamma;
     // (Radii in units of the hole's mass.)
     const t = fmTorus(bh, { rIn: q.rIn * bh.mass, rMax: q.rIn * q.peak * bh.mass, gamma });
-    return (x, y, z) => {
-      const at: [number, number, number] = [x - pos[0], y - pos[1], z - pos[2]];
+    return aboutHole(ctx, pos, (at) => {
       const m = metricAt(bh, at);
       const g = t.at(at);
       if (g) return grCell(g, m, 1);
       const r = Math.max(m.r / bh.mass, 0.1);
       return { rho: q.rhoAir * r ** -1.5, vx: 0, vy: 0, vz: 0, p: q.pAir * r ** -2.5, s: 0 };
-    };
+    });
   },
 };
 
@@ -137,10 +149,7 @@ const inflow: FlowDef<BondiFlow & Record<string, number | boolean>> = {
   init: (ctx, q) => {
     const { bh, pos } = holeOf(ctx);
     const flow = bondi(bh, { rCrit: q.rCrit * bh.mass, K: q.K, gamma: ctx.eos.params.gamma });
-    return (x, y, z) => {
-      const at: [number, number, number] = [x - pos[0], y - pos[1], z - pos[2]];
-      return grCell(flow(at), metricAt(bh, at));
-    };
+    return aboutHole(ctx, pos, (at) => grCell(flow(at), metricAt(bh, at)));
   },
 };
 

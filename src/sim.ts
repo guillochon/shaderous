@@ -1121,7 +1121,10 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (generalRelativity(c)) {
     const m = metricOf(c)!;
     if (!(m.mass > 0) || !(Math.abs(m.spin) < m.mass)) return 'the hole\u2019s mass must be positive and its spin below its mass';
-    if (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian') return 'in 3D Cartesian coordinates only, so far';
+    // (Stage 5, without a field: an axisymmetric (R, z) run with the hole on its axis.)
+    const rz = c.ndim === 2 && c.problem.geometry === 'cylindrical';
+    if (rz && (metricOf(c)!.pos[0] !== 0 || c.problem.mhd)) return 'in (R, z): with the hole on the axis and without a magnetic field, so far';
+    if (!rz && (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian')) return 'in 3D Cartesian coordinates or axisymmetric (R, z) only, so far';
     if (onBlocks(c)) return 'on the uniform grid only, so far';
     if (c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'not with cooling or species, so far';
     if (c.symmetry?.some((v) => v)) return 'not with mirror symmetry, so far';
@@ -3223,7 +3226,9 @@ export class Sim implements Simulation {
           let mark = cutMarks ? cutMarks[o / 4] || (w.fixed ? -1 : 0) : cellMark(w);
           // On a hole's metric: its place from the hole, and the cells held inside the excised
           // sphere and beyond the outer one (as fixed cells are: gr/metric.wgsl gr_held).
-          const gm = hole ? metricAt({ mass: hole.mass, spin: hole.spin }, [x - hole.pos[0], y - hole.pos[1], z - hole.pos[2]]) : null;
+          // (An (R, z) run is the plane y = 0, its vectors along (R, z, phi): gr/metric.wgsl gr_xc.)
+          let gm = hole ? metricAt({ mass: hole.mass, spin: hole.spin }, cylindrical(c) ? [x - hole.pos[0], 0, y - hole.pos[1]] : [x - hole.pos[0], y - hole.pos[1], z - hole.pos[2]]) : null;
+          if (gm && cylindrical(c)) gm = { ...gm, l: [gm.l[0], gm.l[2], gm.l[1]] };
           if (gm && !mark && (gm.r < hole!.excise || gm.r > hole!.outer)) mark = -1;
           if (mark) this.solids = true;
           const go = mark > 0 ? 0 : 1; // the gas kept inside an obstacle is at rest

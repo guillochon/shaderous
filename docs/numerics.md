@@ -5708,7 +5708,9 @@ thickness. Over the cells within two cells outside the horizon the diagnostics s
 \Phi = \frac{1}{2}\cdot\frac{1}{2\Delta x}\sum \bigl|B^i\,\partial_i r\bigr|\,\Delta V,
 ```
 
-the rest mass falling in and half the absolute magnetic flux (one hemisphere's, of a field
+(each cell weighed by a Hann window across the shell in place of the $`1/2\Delta x`$: cells
+counted whole by their centers left the sum 3% low in (R, z) at 128 cells, falling only as the
+cell), the rest mass falling in and half the absolute magnetic flux (one hemisphere's, of a field
 threading the hole), and report $`\phi = \Phi/\sqrt{\dot M}`$, which saturates near 15 in
 these units (50 in Gaussian ones) in a magnetically arrested disk
 ([Tchekhovskoy, Narayan & McKinney 2011](https://doi.org/10.1111/j.1745-3933.2011.01147.x)).
@@ -5719,10 +5721,10 @@ about the spin axis $`\dot L`$ going in: $`1 - \dot E/\dot M`$ is the efficiency
 accretion. They are rows of the diagnostics panel and columns of its CSV (`hole_mdot`,
 `hole_flux`, `hole_phi`, `hole_edot`, `hole_ldot`), and `hole` in the diagnostics of the API
 (without a field the flux is 0 and the stress is the gas's alone; `gr-bondi` then has
-$`\dot M`$ low by 0.37% and $`\dot E/\dot M`$ within 0.03% at $`64^3`$). Against the Bondi-Michel flow along a monopole (`grmhd-bondi`), whose rates are known:
-$`\dot M`$ low by 2.1% at $`32^3`$ and 0.40% at $`64^3`$, $`\Phi`$ by 2.2% and 0.50%;
+$`\dot M`$ within 0.38% and $`\dot E/\dot M`$ within 0.03% at $`64^3`$). Against the Bondi-Michel flow along a monopole (`grmhd-bondi`), whose rates are known:
+$`\dot M`$ within 0.49% at $`32^3`$ and 0.36% at $`64^3`$, $`\Phi`$ within 0.32% and 0.23%;
 $`\dot E/\dot M`$ within 0.11% of the flow's Bernoulli constant $`h\,(-u_t)`$ at $`64^3`$,
-$`\dot L/\dot M`$ $`10^{-9}`$.
+$`\dot L/\dot M`$ $`10^{-10}`$.
 
 With a field the largest Lorentz factor and the count of floored cells in the diagnostics are
 of the gas recovered with its field (the same pass); the proper density's and pressure's ranges
@@ -5730,8 +5732,23 @@ are still of the gas recovered without it, so they are approximate where the fie
 The view and the stream use the field, and the view's field strength and plasma beta are of
 the field in the gas's frame, $`\sqrt{b^2}`$ and $`2p/b^2`$.
 
-**Not yet:** the adaptive mesh, 2D, cooling and species with a metric, floors that fall with
-radius; with a field, also HLLD,
+**Axisymmetric (R, z)** (gas without a field; `gr/metric.wgsl` `gr_xc`). An (R, z) run is the
+plane $`y = 0`$ of the Cartesian Kerr-Schild coordinates: there the components of a vector
+along $`(x, y, z)`$ are its components along the unit vectors of $`(R, \phi, z)`$, and a
+derivative along $`x`$ or $`z`$ is one along $`R`$ or $`z`$ of those components, so the metric,
+the fluxes and the source are the 3D run's, evaluated on the plane. What axisymmetry adds is the
+grid's, as for special relativity in section 30: the radial faces' areas, the lever arm of the
+momentum about the axis (which then has no source and is conserved to rounding), and the radial
+momentum's source $`T^\phi{}_\phi/R = (p + S_\phi u^\phi/u^t)/R`$. The half step's geometric
+terms take the metric's energy flux. The hole is on the axis.
+
+| run | result |
+|---|---|
+| `gr-rz-bondi`: the Bondi-Michel flow of `gr-bondi`, to $`R = 16M`$, $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.034% at 64 cells, 0.0085% at 128 (ratio 4.0; the 3D run at the cell of the first: 0.039%); $`\dot M`$ through the horizon within 0.82% and 0.08%, $`\dot E/\dot M`$ within 0.012% |
+| `gr-rz-torus`: the torus of `gr-torus` (spin 0.9375), to $`R = 48M`$, one orbit of the peak | density change over the volume 7.2% of the mass at 64 cells, 1.4% at 128 (ratio 5.2); mass $`-6\times10^{-5}`$; angular momentum about the axis $`-2\times10^{-9}`$; no floors |
+
+**Not yet:** the adaptive mesh, a field in (R, z), cooling and species with a metric, floors that
+fall with radius; with a field, also HLLD,
 curved coordinates and resistivity.
 
 ## References

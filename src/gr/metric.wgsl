@@ -23,9 +23,27 @@ var<private> g_gr_x: vec3<f32> = vec3<f32>(0.0);
 // The least radius the metric is evaluated at: well inside the held cells, off the ring.
 fn gr_rmin() -> f32 { return max(0.25 * GR_RX, 0.05 * GR_M); }
 
+// An axisymmetric (R, z) run (hydro/common.wgsl cylindrical(); plans/general-relativity.md stage
+// 5) is the plane y = 0 of these coordinates: there the Cartesian components along (x, y, z) of
+// a vector are its components along the unit vectors of (R, phi, z), and a derivative along x or
+// z is one along R or z of those components. The run's positions are (R, z, 0) and its vectors
+// (R, z, phi): gr_xc takes a position to (x, 0, z), and gr_sw a vector either way. Every
+// function below takes and returns the run's own; what axisymmetry adds to the equations (the
+// faces' areas, the lever arm of the momentum about the axis, the source T^phi_phi / R of the
+// radial one) is the grid's, as in flat space (hydro/update.wgsl, hydro/sr.wgsl sr_cyl_src).
+fn gr_xc(x: vec3<f32>) -> vec3<f32> {
+  if (cylindrical()) { return vec3<f32>(x.x, 0.0, x.y); }
+  return x;
+}
+fn gr_sw(v: vec3<f32>) -> vec3<f32> {
+  if (cylindrical()) { return v.xzy; }
+  return v;
+}
+
 // The Kerr-Schild radius of x: the positive root of r^4 - (R^2 - a^2) r^2 - a^2 z^2 = 0, in the
 // form that does not cancel on either side of R = a.
-fn gr_radius(x: vec3<f32>) -> f32 {
+fn gr_radius(xg: vec3<f32>) -> f32 {
+  let x = gr_xc(xg);
   let a2 = GR_A * GR_A;
   let p = dot3(x, x) - a2;
   let q = sqrt(p * p + 4.0 * a2 * x.z * x.z);
@@ -43,16 +61,17 @@ fn gr_cell_x(c: vec3<i32>) -> vec3<f32> {
 }
 
 struct GrHl { h2: f32, l: vec3<f32>, r: f32 }
-fn gr_hl(x: vec3<f32>) -> GrHl {
+fn gr_hl(xg: vec3<f32>) -> GrHl {
+  let x = gr_xc(xg);
   let a = GR_A;
-  let r = max(gr_radius(x), gr_rmin());
+  let r = max(gr_radius(xg), gr_rmin());
   let ra = r * r + a * a;
   // (r^4 + a^2 z^2 = r^2 (2 r^2 - R^2 + a^2), but the first form is the one that holds where r is held at its least.)
   let h = GR_M * r * r * r / (r * r * r * r + a * a * x.z * x.z);
   var l = vec3<f32>((r * x.x + a * x.y) / ra, (r * x.y - a * x.x) / ra, x.z / r);
   // (A unit vector, exactly where r is the point's own; kept one where r was held.)
   l = l / max(sqrt(dot3(l, l)), 1.0e-30);
-  return GrHl(2.0 * h, l, r);
+  return GrHl(2.0 * h, gr_sw(l), r);
 }
 
 // The metric of the point x becomes the metric of "here".
@@ -118,10 +137,12 @@ fn gr_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<f
 // The same from its two contractions with the stress-energy tensor, for any matter (with a field,
 // mhd/rel.wgsl rel_source): s_i = d_i H A + 2H V^j d_i l_j, A = T^{mu nu} l_mu l_nu less the
 // pressure's part, which is zero, and V^j = T^{j nu} l_nu likewise. The metric of here is x's.
-fn gr_source_of(x: vec3<f32>, A: f32, V: vec3<f32>) -> vec3<f32> {
+fn gr_source_of(xg: vec3<f32>, A: f32, Vg: vec3<f32>) -> vec3<f32> {
+  let x = gr_xc(xg);
+  let V = gr_sw(Vg);
   let a = GR_A;
-  let r = max(gr_radius(x), gr_rmin());
-  let l = g_gr_l;
+  let r = max(gr_radius(xg), gr_rmin());
+  let l = gr_sw(g_gr_l);
   // Q = 2 r^2 - R^2 + a^2 = sqrt((R^2 - a^2)^2 + 4 a^2 z^2); H = M r / Q; d_i r = (x r, y r, z (r^2 + a^2) / r) / Q.
   let pp = dot3(x, x) - a * a;
   let Q = max(sqrt(pp * pp + 4.0 * a * a * x.z * x.z), 1.0e-30);
@@ -135,24 +156,37 @@ fn gr_source_of(x: vec3<f32>, A: f32, V: vec3<f32>) -> vec3<f32> {
   let dly = (dr * x.y + vec3<f32>(-a, r, 0.0)) / ra - l.y * kk;
   let dlz = vec3<f32>(0.0, 0.0, 1.0 / r) - (x.z / (r * r)) * dr;
   let vdl = V.x * dlx + V.y * dly + V.z * dlz;
-  return dH * A + g_gr_h2 * vdl;
+  var s = dH * A + g_gr_h2 * vdl;
+  // (An (R, z) run: the momentum about the axis has no source, the lever arm carries it.)
+  if (cylindrical()) { s.y = 0.0; }
+  return gr_sw(s);
 }
 
 // The gradient of the Kerr-Schild radius at x, d_i r: a flux through a sphere of constant r is
 // the integral of its contraction with a vector over a thin shell, over the shell's thickness
 // (the measure of the shell in these coordinates is the Cartesian volume).
-fn gr_dr(x: vec3<f32>) -> vec3<f32> {
+fn gr_dr(xg: vec3<f32>) -> vec3<f32> {
+  let x = gr_xc(xg);
   let a = GR_A;
-  let r = max(gr_radius(x), gr_rmin());
+  let r = max(gr_radius(xg), gr_rmin());
   let pp = dot3(x, x) - a * a;
   let Q = max(sqrt(pp * pp + 4.0 * a * a * x.z * x.z), 1.0e-30);
-  return vec3<f32>(x.x * r, x.y * r, x.z * (r * r + a * a) / r) / Q;
+  return gr_sw(vec3<f32>(x.x * r, x.y * r, x.z * (r * r + a * a) / r) / Q);
 }
 // The thickness in cells of the shell just outside the horizon over which the diagnostics sum
 // what crosses it (hydro/diagnostics.wgsl, mhd/diagnostics.wgsl).
 const GR_HOLE_SHELL = 2.0;
 // The horizon's radius, M + sqrt(M^2 - a^2).
 fn gr_horizon() -> f32 { return GR_M + sqrt(max(GR_M * GR_M - GR_A * GR_A, 0.0)); }
+// The weight of a cell at radius r in that sum, per unit volume: a Hann window across the shell,
+// whose integral over r is 1. (Cells counted whole by their centers, the sum is the lattice's
+// count of the shell, which in (R, z) was 3% low at 128 cells and falling only as the cell.)
+fn gr_hole_w(r: f32) -> f32 {
+  let wsh = GR_HOLE_SHELL * P.dx;
+  let s = (r - gr_horizon()) / wsh;
+  if (s <= 0.0 || s >= 1.0) { return 0.0; }
+  return (1.0 - cos(6.2831853 * s)) / wsh;
+}
 
 // The size of the metric's acceleration at x, M / r^2, for the timestep.
 fn gr_accel(x: vec3<f32>) -> f32 {

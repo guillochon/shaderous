@@ -3,7 +3,7 @@
 // steady solutions it should hold, the Bondi-Michel inflow and the Fishbone-Moncrief torus
 // (reference/gr_solutions.ts), and a ring of gas on circular geodesics.
 // Registered through validation/frames.ts.
-import { OUTFLOW } from '../problems/boundaries';
+import { OUTFLOW, PERIODIC, REFLECT } from '../problems/boundaries';
 import { all, type Problem } from '../problems/types';
 import { keplerOmega, metricAt, type BlackHole, type MetricAt } from '../reference/gr_metric';
 import { bondi, fmTorus } from '../reference/gr_solutions';
@@ -158,6 +158,73 @@ async function bondiFieldRun(gpu: Parameters<TestDef['run']>[0], n: number, t: n
 }
 
 /**
+ * A flow about a hole in an axisymmetric (R, z) run (stage 5): the plane y = 0 of the Cartesian
+ * Kerr-Schild coordinates, R to `box` and z to half of it either way, the gas's velocity along
+ * (R, z, phi).
+ */
+const rzProblem = (id: string, tEnd: number, box: number, gamma: number, bh: BlackHole, gas: (x: V3, m: MetricAt) => GrPrim): Problem =>
+  ({
+    id, label: id, blurb: '', eos: 'ideal', eosParams: { gamma }, bcLo: [REFLECT, OUTFLOW, PERIODIC], bcHi: [OUTFLOW, OUTFLOW, PERIODIC],
+    gravity: 'off', G: 0, box, tEnd, supports2d: true, geometry: 'cylindrical',
+    init: () => (R: number, z: number) => {
+      const m = metricAt(bh, [R, 0, z]);
+      const q = cellOf(gas([R, 0, z], m), m);
+      return { ...q, vy: q.vz, vz: q.vy };
+    },
+  }) as Problem;
+
+/** The cells of an (R, z) run: as cellsOf, each at (R, 0, z) with its gas's velocity along (x, y, z) there. */
+async function cellsOfRz(sim: Sim, bh: BlackHole): Promise<GrCell[]> {
+  const { u1, u2 } = await sim.readState();
+  const n = sim.cfg.n;
+  const dx = sim.cfg.problem.box / n;
+  const gamma = sim.cfg.eosParams.gamma;
+  const out: GrCell[] = [];
+  for (let q = 0; q < n * n; q++) {
+    const x: V3 = [((q % n) + 0.5) * dx, 0, (Math.floor(q / n) + 0.5) * dx - sim.cfg.problem.box / 2];
+    const m = metricAt(bh, x);
+    const o = 4 * q;
+    const rec = recoverHydro({ D: u1[o], S: [u1[o + 1], u1[o + 3], u1[o + 2]], E: u2[o], B: [0, 0, 0] }, m, gamma);
+    out.push({ x, r: m.r, q: { rho: rec.rho, u: rec.u, p: rec.p, B: [0, 0, 0] }, held: u2[o + 3] !== 0 });
+  }
+  return out;
+}
+
+/** The Bondi-Michel flow of bondiRun in (R, z), n cells to R = 16: the same measures, and the momentum about the axis. */
+async function bondiRzRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number) {
+  const bh = { mass: 1, spin: 0 };
+  const gamma = 4 / 3;
+  const flow = bondi(bh, { rCrit: 8, K: 1, gamma });
+  const pr = rzProblem('gr-rz-bondi', t, 16, gamma, bh, (x) => flow(x));
+  return withSim(gpu, pr, n, { ...GR(bh, 1.2, 7.4), ndim: 2 }, async (sim) => {
+    const steps = await sim.runToEnd();
+    const d = await sim.diagnostics();
+    const cells = await cellsOfRz(sim, bh);
+    let sum = 0;
+    let cnt = 0;
+    let worst = 0;
+    let spin = 0;
+    for (const c of cells) {
+      if (c.held) continue;
+      const e = Math.abs(c.q.rho / flow(c.x).rho - 1);
+      if (c.r > 3 && c.r < 7) {
+        // (Each ring weighs its volume.)
+        sum += e * c.x[0];
+        cnt += c.x[0];
+        worst = Math.max(worst, e);
+        spin = Math.max(spin, Math.abs(c.q.u[1]));
+      }
+    }
+    const xh: V3 = [2.25, 0, 0];
+    const qh = flow(xh);
+    const kh = kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh));
+    const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kh.ui[0];
+    const hole = d.hole!;
+    return { l1: sum / cnt, worst, spin, steps, floored: d.floored, t: d.t, mdot: hole.mdot / mdot - 1, edot: hole.edot / hole.mdot / ((1 + (gamma / (gamma - 1)) * qh.p / qh.rho) * kh.mut) - 1 };
+  });
+}
+
+/**
  * A Fishbone-Moncrief torus about a hole of spin 0.9375 (inner edge 5 M, pressure maximum 9 M: it
  * reaches 18.9 M in the plane and 5.4 M above it), in thin gas at rest to the slicing's observers,
  * which falls in. After `orbits` turns of the pressure maximum: the density's change summed over
@@ -194,6 +261,49 @@ async function torusRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: n
   });
 }
 
+/**
+ * The torus of torusRun in (R, z), n cells to R = 48 M (the 3D run's cell at the same n): the
+ * same measures with each ring weighed by its volume, and the change of the angular momentum
+ * about the axis, sum of R S_phi over the volume, which the lever arm conserves.
+ */
+async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: number) {
+  const bh = { mass: 1, spin: 0.9375 };
+  const gamma = 4 / 3;
+  const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
+  const period = (2 * Math.PI) / keplerOmega(bh, 9);
+  const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
+  const pr = rzProblem('gr-rz-torus', orbits * period, 48, gamma, bh, (x, m) => torus.at(x) ?? air(m));
+  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2 }, async (sim) => {
+    const a = await cellsOfRz(sim, bh);
+    const ang = async () => {
+      const { u1 } = await sim.readState();
+      let s = 0;
+      for (let q = 0; q < n * n; q++) if (!a[q].held) s += a[q].x[0] * a[q].x[0] * u1[4 * q + 3];
+      return s;
+    };
+    const l0 = await ang();
+    const steps = await sim.runToEnd();
+    const d = await sim.diagnostics();
+    const b = await cellsOfRz(sim, bh);
+    const l1 = await ang();
+    let diff = 0;
+    let m0 = 0;
+    let m1 = 0;
+    let peak = 0;
+    let peak0 = 0;
+    for (let q = 0; q < a.length; q++) {
+      if (a[q].held) continue;
+      const R = a[q].x[0];
+      diff += R * Math.abs(b[q].q.rho - a[q].q.rho);
+      m0 += R * a[q].q.rho;
+      m1 += R * b[q].q.rho;
+      peak = Math.max(peak, b[q].q.rho);
+      peak0 = Math.max(peak0, a[q].q.rho);
+    }
+    return { l1: diff / m0, mass: m1 / m0 - 1, peak, peak0, steps, floored: d.floored, t: d.t, ang: l1 / l0 - 1, mdot: d.hole!.mdot };
+  });
+}
+
 export const GR_TESTS: TestDef[] = [
   {
     id: 'gr-bondi',
@@ -206,6 +316,33 @@ export const GR_TESTS: TestDef[] = [
       return {
         pass: hi.l1 < 0.001 && ratio > 3 && hi.floored === 0 && lo.floored === 0 && Math.abs(hi.mdot) < 0.05 && Math.abs(hi.edot) < 0.01,
         metrics: { l1_64: hi.l1, l1_32: lo.l1, ratio, worst_64: hi.worst, near_horizon_64: hi.inner, horizon_mdot_64: hi.mdot, horizon_mdot_32: lo.mdot, horizon_energy_per_mass_64: hi.edot, steps_64: hi.steps, t: hi.t, floored: hi.floored },
+      };
+    },
+  },
+  {
+    id: 'gr-rz-bondi',
+    name: 'General relativity: Bondi-Michel inflow in axisymmetric (R, z)',
+    criterion: 'The inflow of gr-bondi in an axisymmetric (R, z) run, the plane y = 0 of the Cartesian Kerr-Schild coordinates with the areas of the faces and the source of the radial momentum T^phi_phi / R of the grid, to t = 30 M: the mean density error over 3 M < r < 7 M below 0.1% at 128 cells to R = 16 M (the cell of the 64 cubed run) and falling at least 3 times from 64; no floors; the rest mass through the horizon within 5% and the energy per unit mass within 1% of the flow itself',
+    async run(gpu) {
+      const lo = await bondiRzRun(gpu, 64, 30);
+      const hi = await bondiRzRun(gpu, 128, 30);
+      const ratio = lo.l1 / hi.l1;
+      return {
+        pass: hi.l1 < 0.001 && ratio > 3 && hi.floored === 0 && lo.floored === 0 && Math.abs(hi.mdot) < 0.05 && Math.abs(hi.edot) < 0.01,
+        metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio, worst_128: hi.worst, spin_128: hi.spin, horizon_mdot_128: hi.mdot, horizon_mdot_64: lo.mdot, horizon_energy_per_mass_128: hi.edot, steps_128: hi.steps, t: hi.t, floored: hi.floored },
+      };
+    },
+  },
+  {
+    id: 'gr-rz-torus',
+    name: 'General relativity: a Fishbone-Moncrief torus in axisymmetric (R, z)',
+    criterion: 'The torus of gr-torus (spin 0.9375, inner edge 5 M, pressure maximum 9 M) in an (R, z) run to R = 48 M, held for one turn of its pressure maximum: at 128 cells (the cell of the 128 cubed run) the density change summed over the volume below 7% of the mass and falling at least 2.5 times from 64 cells; the peak density within 5%; the mass within 0.1%; the angular momentum about the axis, which the lever arm conserves, within 0.1%; no floors',
+    async run(gpu) {
+      const lo = await torusRzRun(gpu, 64, 1);
+      const hi = await torusRzRun(gpu, 128, 1);
+      return {
+        pass: hi.l1 < 0.07 && lo.l1 / hi.l1 > 2.5 && Math.abs(hi.peak / hi.peak0 - 1) < 0.05 && Math.abs(hi.mass) < 1e-3 && Math.abs(hi.ang) < 1e-3 && hi.floored === 0 && lo.floored === 0,
+        metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio: lo.l1 / hi.l1, peak_128: hi.peak, peak_start: hi.peak0, mass_128: hi.mass, angular_momentum_128: hi.ang, angular_momentum_64: lo.ang, horizon_mdot_128: hi.mdot, steps_128: hi.steps, floored_128: hi.floored, floored_64: lo.floored, t: hi.t },
       };
     },
   },
