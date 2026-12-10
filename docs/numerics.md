@@ -41,6 +41,7 @@ precision, are pointed out where they occur.
 28. [A galaxy's potential](#28-a-galaxys-potential)
 29. [Special relativity](#29-special-relativity)
 30. [One-dimensional runs](#30-one-dimensional-runs)
+31. [General relativity](#31-general-relativity)
 28. [References](#references)
 
 ---
@@ -5540,6 +5541,77 @@ figures; the stable detonation's front at 6.80 ($`D_{CJ}`$ 6.81); Brio-Wu at 102
 published plateau; the radiative shock's energy 4.2524 in 1D against 4.2540 in 2D; a wall
 reflecting Sod's shock to $`\rho`$ 2.079; a piston's shock at $`\rho`$ 2.07 (exact 2.0675); the
 Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/unit/one_d.test.ts`.
+
+## 31. General relativity
+
+Gas on the fixed spacetime of a black hole (`physics.relativity: "general"`,
+`physics.metric`; `gr/metric.wgsl`, the `GR` branches of `hydro/sr.wgsl`; float64 mirrors
+`src/reference/gr_metric.ts`, `grmhd.ts`, `gr_solutions.ts`; the plan, with what is built and
+what is not, is `plans/general-relativity.md`). So far: hydrodynamics without a magnetic field,
+on the uniform 3D Cartesian grid, with the HLLE flux.
+
+**Metric.** Kerr, in Cartesian Kerr-Schild coordinates with $`G = c = 1`$, the spin $`a`$ along
+$`+z`$:
+
+```math
+g_{\mu\nu} = \eta_{\mu\nu} + 2H\,l_\mu l_\nu,\qquad H = \frac{M r^3}{r^4 + a^2 z^2},\qquad
+l_\mu = \Bigl(1,\ \frac{r x + a y}{r^2 + a^2},\ \frac{r y - a x}{r^2 + a^2},\ \frac{z}{r}\Bigr),
+```
+
+with $`r`$ the positive root of $`r^4 - (x^2 + y^2 + z^2 - a^2)\,r^2 - a^2 z^2 = 0`$. These
+coordinates are regular at the horizon, so gas falls through it on the grid, and
+$`\sqrt{-g} = 1`$: volumes, face areas and the divergence are the grid's own. With
+$`s = \sqrt{1 + 2H}`$ the lapse is $`1/s`$, the shift $`\beta^i = 2H\,l_i/s^2`$,
+$`\gamma_{ij} = \delta_{ij} + 2H\,l_i l_j`$ and $`\gamma^{ij} = \delta_{ij} - 2H\,l_i l_j/s^2`$:
+each is flat space plus a term in $`H`$, formed on its own, so single precision loses nothing
+to the metric far from the hole (measured out to $`10^4 M`$). The metric is evaluated in closed
+form from a cell's or a face's position wherever it is needed; nothing is stored.
+
+**State.** $`D = \rho u^t`$, $`S_i = T^t{}_i`$ and $`\mathcal{E} = -T^t{}_t - D`$, the energy
+at infinity less the rest mass. The metric does not change with time, so the energy has no
+source; the momentum's is
+
+```math
+s_i = \tfrac12 T^{\mu\nu}\partial_i g_{\mu\nu}
+    = \partial_i H\; w\,(u\!\cdot\! l)^2 + 2H\, w\,(u\!\cdot\! l)\, u^j \partial_i l_j,
+\qquad w = \rho h,\quad u\!\cdot\! l = u^t + u^j l_j
+```
+
+(the pressure's term vanishes: $`l`$ is null and its spatial part a unit vector). The
+primitives are $`\rho`$, $`p`$ and $`\tilde u^i`$, the four-velocity projected into the frame of
+the observers at rest in the slicing, with $`W = \sqrt{1 + \gamma_{ij}\tilde u^i \tilde u^j}`$,
+$`u^t = W s`$ and $`u^i = \tilde u^i - 2H W l_i / s`$. On the flat metric all of this is §29's
+state. $`-u_t - 1`$ is formed without the rest mass cancelling,
+$`(W - 1)/s - 2H/(s(s+1)) - 2H\,(l\!\cdot\!\tilde u)`$.
+
+**Step.** §29's, with three changes. The recovery first forms the normal observer's state,
+$`D/s`$, $`S_i/s`$ and $`\tau_n = \mathcal{E} + (1 - 1/s) D + \beta^i S_i`$, and then solves as
+before with $`\gamma^{ij}`$ in $`|S|^2`$. Each face's flux takes the metric at the face's
+center (the same position whichever of its two cells asks), with wave speeds
+$`\lambda = \lambda'/s - \beta^n`$, $`\lambda'`$ the normal observer's with $`\gamma^{nn}`$ in
+it. The source is added from the half-step state at the cell's center, and half a step of it in
+the predictor. The step's limit takes $`M/r^2`$ as gravity's acceleration.
+
+**Excision.** Cells with $`r`$ below `physics.metric.excise` (0.6 of the horizon's radius
+unless given; it must be more than a cell) are held at their initial state: inside the horizon
+every characteristic points inward, so what they hold does not reach the gas outside. Cells
+beyond `physics.metric.outer`, if given, are held too, which feeds a steady inflow.
+
+**Setups.** The setup's velocity is $`\tilde u / W`$, which far from the hole is the ordinary
+velocity. Two flows build exact solutions in float64 (`setup/parts/flows/gr.ts`): `gr-torus`,
+the Fishbone & Moncrief (1976) torus, and `gr-bondi`, the Bondi-Michel inflow (Michel 1972).
+
+**Validation** (`src/validation/gr.ts`, group *General relativity*; unit tests
+`tests/unit/gr_*.test.ts`, `grmhd*.test.ts` for the algebra against the stress-energy tensor in
+full, the solutions' steadiness at second order in float64, and single precision):
+
+| test | measured |
+|---|---|
+| `gr-bondi`: the inflow through the horizon, $`r_c = 8M`$, to $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.18% at $`32^3`$, 0.039% at $`64^3`$ (cells of $`M/4`$) |
+| `gr-torus`: a torus about a hole of $`a = 0.9375M`$ for one orbit of its pressure maximum | density change 15% of the mass at $`64^3`$, 4.5% at $`128^3`$ (cells of $`0.375M`$); the peak within 2.5% |
+
+**Not yet:** magnetic fields, the adaptive mesh, 2D, cooling and species with a metric, floors
+that fall with radius, a tally of what crosses the horizon.
 
 ## References
 

@@ -16,8 +16,11 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
   var out: Flux;
   if (sl >= 0.0) {
     out.m = fl.D; out.mom = fl.S; out.e = fl.tau; out.vn = l.v.x / sqrt(1.0 + dot3(l.v, l.v));
+    // (On a metric: the coordinate velocity, the flux of D over D.)
+    if (GR) { out.vn = fl.D / max(sr_state(l.rho, l.v, l.p).D, 1.0e-30); }
   } else if (sr <= 0.0) {
     out.m = fr.D; out.mom = fr.S; out.e = fr.tau; out.vn = r.v.x / sqrt(1.0 + dot3(r.v, r.v));
+    if (GR) { out.vn = fr.D / max(sr_state(r.rho, r.v, r.p).D, 1.0e-30); }
   } else {
     let ul = sr_state(l.rho, l.v, l.p);
     let ur = sr_state(r.rho, r.v, r.p);

@@ -1,0 +1,96 @@
+// Gas around a black hole, for a run with general relativity (plans/general-relativity.md;
+// gr/metric.wgsl): the two steady solutions the solver is checked against
+// (reference/gr_solutions.ts, validation/gr.ts). Both are built in float64 in Boyer-Lindquist
+// coordinates and carried to the run's Cartesian Kerr-Schild ones; the hole is the setup's
+// (physics.metric), and lengths are in units of G M / c^2 for a hole of mass 1.
+//   gr-torus: the Fishbone-Moncrief torus, gas in circular orbits of constant u_phi u^t and
+//     entropy, in balance between pressure, rotation and the hole's gravity, in thin gas at
+//     rest to the observers of the slicing (which falls in).
+//   gr-bondi: the Bondi-Michel flow, the transonic radial inflow onto a hole without spin.
+// Velocities go out as those of the slicing's observers, v = u~ / W (SimConfig.metric).
+import type { Prim } from '../../../problems/types';
+import { metricAt, type BlackHole, type MetricAt } from '../../../reference/gr_metric';
+import { bondi, fmTorus } from '../../../reference/gr_solutions';
+import type { GrPrim } from '../../../reference/grmhd';
+import type { FlowContext, FlowDef } from '../flow';
+
+/** A setup's cell from the reference's gas at a point of the metric. */
+export function grCell(q: GrPrim, m: MetricAt, s = 0): Prim {
+  const lu = m.l[0] * q.u[0] + m.l[1] * q.u[1] + m.l[2] * q.u[2];
+  const W = Math.sqrt(1 + q.u[0] ** 2 + q.u[1] ** 2 + q.u[2] ** 2 + 2 * m.H * lu * lu);
+  return { rho: q.rho, vx: q.u[0] / W, vy: q.u[1] / W, vz: q.u[2] / W, p: q.p, s };
+}
+
+/** The setup's hole and its place. */
+function holeOf(ctx: FlowContext): { bh: BlackHole; pos: readonly [number, number, number] } {
+  const m = ctx.spec.physics?.metric ?? {};
+  const mass = m.mass ?? 1;
+  // (The document's spin is a / M.)
+  return { bh: { mass, spin: (m.spin ?? 0) * mass }, pos: m.pos ?? [0, 0, 0] };
+}
+
+const GENERAL = { fact: 'physics.relativity', is: 'general', reason: 'Gas around a black hole: turn on general relativity' };
+
+interface TorusFlow { rIn: number; peak: number; rhoAir: number; pAir: number }
+
+const torus: FlowDef<TorusFlow & Record<string, number | boolean>> = {
+  name: 'gr-torus',
+  label: 'Torus around a black hole (Fishbone-Moncrief)',
+  tip: 'For a run with general relativity: a torus of gas in circular orbits around the hole, of constant angular momentum (u_phi u^t) and entropy, in balance between its pressure, its rotation and the hole’s gravity. The density is 1 at the pressure maximum. Around it, thin gas at rest to the observers of the slicing, its density falling as r^-3/2, which falls into the hole. Lengths are in units of the hole’s mass (G = c = 1)',
+  wholeBox: true,
+  requires: [GENERAL],
+  fields: {
+    rIn: { label: 'Inner edge', default: 8, min: 2, max: 1e3, step: 0.25, tip: 'Radius of the torus’s inner edge in the equatorial plane, in units of the hole’s mass. It must lie outside the cusp of the torus’s equipotentials, which is itself outside the innermost stable orbit (the defaults suit a hole without spin; around one of spin 0.94 an edge at 5 with the maximum at 1.8 times that does)' },
+    peak: { label: 'Pressure maximum / inner edge', default: 1.75, min: 1.05, max: 10, step: 0.05, tip: 'Radius of the pressure maximum, where the gas is on the circular orbit of a free particle, over that of the inner edge. The larger, the larger and hotter the torus' },
+    rhoAir: { label: 'Density of the thin gas at r = M', default: 1e-6, min: 1e-12, max: 1e-2, factor: 2, tip: 'Density of the gas outside the torus at r = M, falling as r^-3/2 (the torus’s peak is 1)' },
+    pAir: { label: 'Pressure of the thin gas at r = M', default: 1e-9, min: 1e-16, max: 1e-3, factor: 2, tip: 'Its pressure at r = M, falling as r^-5/2' },
+  },
+  issues: (ctx, q) => {
+    const { bh } = holeOf(ctx);
+    try {
+      fmTorus({ mass: 1, spin: bh.spin / bh.mass }, { rIn: q.rIn, rMax: q.rIn * q.peak, gamma: 4 / 3 });
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    return null;
+  },
+  init: (ctx, q) => {
+    const { bh, pos } = holeOf(ctx);
+    const gamma = ctx.eos.params.gamma;
+    // (Radii in units of the hole's mass.)
+    const t = fmTorus(bh, { rIn: q.rIn * bh.mass, rMax: q.rIn * q.peak * bh.mass, gamma });
+    return (x, y, z) => {
+      const at: [number, number, number] = [x - pos[0], y - pos[1], z - pos[2]];
+      const m = metricAt(bh, at);
+      const g = t.at(at);
+      if (g) return grCell(g, m, 1);
+      const r = Math.max(m.r / bh.mass, 0.1);
+      return { rho: q.rhoAir * r ** -1.5, vx: 0, vy: 0, vz: 0, p: q.pAir * r ** -2.5, s: 0 };
+    };
+  },
+};
+
+interface BondiFlow { rCrit: number; K: number }
+
+const inflow: FlowDef<BondiFlow & Record<string, number | boolean>> = {
+  name: 'gr-bondi',
+  label: 'Radial inflow onto a black hole (Bondi-Michel)',
+  tip: 'For a run with general relativity and a hole without spin: the steady, adiabatic, radial inflow that passes through the sound speed at the sonic radius and falls through the horizon. Give the hole an outer radius (physics.metric.outer) a few cells inside the box faces: the cells beyond it are held at this flow, which feeds the box',
+  wholeBox: true,
+  requires: [GENERAL],
+  fields: {
+    rCrit: { label: 'Sonic radius', default: 8, min: 2.5, max: 1e4, step: 0.5, tip: 'Where the inflow reaches the sound speed, in units of the hole’s mass' },
+    K: { label: 'Entropy K', default: 1, min: 1e-6, max: 1e6, factor: 2, tip: 'p = K rho^gamma: it sets the density’s scale (the flow’s shape does not depend on it)' },
+  },
+  issues: (ctx) => (holeOf(ctx).bh.spin !== 0 ? 'the Bondi-Michel flow is for a hole without spin' : null),
+  init: (ctx, q) => {
+    const { bh, pos } = holeOf(ctx);
+    const flow = bondi(bh, { rCrit: q.rCrit * bh.mass, K: q.K, gamma: ctx.eos.params.gamma });
+    return (x, y, z) => {
+      const at: [number, number, number] = [x - pos[0], y - pos[1], z - pos[2]];
+      return grCell(flow(at), metricAt(bh, at));
+    };
+  },
+};
+
+export const flows = [torus, inflow];

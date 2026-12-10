@@ -795,6 +795,8 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('pressure', ph.pressure);
   over('reference', ph.reference);
   over('relativity', ph.relativity);
+  // (General relativity's hole: the document's spin is a / M; 0 for either held radius means its default.)
+  if (ph.relativity === 'general') over('metric', { mass: ph.metric?.mass ?? 1, spin: (ph.metric?.spin ?? 0) * (ph.metric?.mass ?? 1), pos: ph.metric?.pos, excise: ph.metric?.excise || undefined, outer: ph.metric?.outer || undefined });
   over('isentropicRecon', ph.isentropicRecon);
   over('cutCells', ph.cutCells);
   // ('auto' leaves it to the equation of state: primStored in sim.ts.)

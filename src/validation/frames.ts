@@ -15,6 +15,7 @@ import { SPH_TESTS } from './sph';
 import { SPH3D_TESTS } from './sph3d';
 import { EXACT_TESTS } from './exact';
 import { SR_TESTS } from './sr';
+import { GR_TESTS } from './gr';
 
 const gas = (over: Partial<Problem>): Problem => ({
   id: 'frame-test', label: 'Frame test', blurb: '', eos: 'ideal', eosParams: { gamma: 5 / 3 },
@@ -374,4 +375,5 @@ export const FRAME_TESTS: TestDef[] = [
   ...SPH3D_TESTS,
   ...EXACT_TESTS,
   ...SR_TESTS,
+  ...GR_TESTS,
 ];

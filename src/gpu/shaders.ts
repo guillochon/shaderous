@@ -10,6 +10,15 @@ export const shaderFiles: Record<string, string> = {};
 // Glob keys are relative to this file: "../hydro/x.wgsl", but "./x.wgsl" for files in gpu/.
 for (const [k, v] of Object.entries(raw)) shaderFiles[k.replace(/^\.\.\//, '').replace(/^\.\//, 'gpu/')] = v;
 
+/** A hole's metric as the shaders take it (gr/metric.wgsl): its mass and spin, its place from the grid's lower corner, and the radii inside and beyond which cells are held. */
+export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number }
+const f32s = (v: number): string => (Number.isFinite(v) ? Math.fround(v).toExponential(9) : '1.0e30');
+/** The <relativity> slot: Newtonian gas, special-relativistic (hydro/sr.wgsl), or that on a fixed Kerr-Schild metric (gr/metric.wgsl). */
+export function relativitySlot(sr: boolean, gr?: MetricSlot | null): string {
+  const g = gr ?? { mass: 0, spin: 0, x0: [0, 0, 0], excise: 0, outer: Infinity };
+  return `const SR = ${sr};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
+}
+
 // Slots most shaders never set: the composition (species/mixture.ts) is uniform unless a run's
 // species say otherwise.
 const DEFAULT_SLOTS: Slots = {
@@ -33,7 +42,8 @@ const DEFAULT_SLOTS: Slots = {
   // shearing box is left to the run's parameters unless hydroSlots knows there is none.
   geometry: 'const SPHERICAL = false;\nconst SHEAR_BOX = true;\n',
   // Newtonian gas unless hydroSlots says special-relativistic (hydro/sr.wgsl).
-  relativity: 'const SR = false;\n',
+  // (And no metric: gr/metric.wgsl's constants, which sim.ts relativitySlot sets for a run on one.)
+  relativity: relativitySlot(false),
   comp_src: 'amr/comp_src_off.wgsl',
   debris: 'debris/debris_off.wgsl',
   // A galaxy's static potential (gravity/galaxy.wgsl) unless hydroSlots says the run has none.

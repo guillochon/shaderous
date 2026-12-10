@@ -240,6 +240,7 @@ fn sum3(p: vec3<f32>) -> f32 {
 fn dot3(a: vec3<f32>, b: vec3<f32>) -> f32 { return sum3(a * b); }
 fn len3(a: vec3<f32>) -> f32 { return sqrt(sum3(a * a)); }
 #include <relativity>
+#include "gr/metric.wgsl"
 #include "hydro/sr.wgsl"
 fn spherical() -> bool {
   return SPHERICAL;

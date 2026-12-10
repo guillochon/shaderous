@@ -1,10 +1,12 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
 import { packGalaxy } from './gravity/galaxy';
 import { primToCons } from './reference/sr';
+import { horizon, metricAt } from './reference/gr_metric';
+import { primToCons as grPrimToCons } from './reference/grmhd';
 import { FACE_KEYS, noWallVelocity, OUTFLOW, OUTFLOW_ONLY, PERIODIC, REFLECT, type WallVelocity } from './problems/boundaries';
 import { defaultDrive, type DriveParams, writeDrive } from './hydro/drive';
 import { prepareEosTable } from './eos/tables';
-import { assemble, shaderFiles } from './gpu/shaders';
+import { assemble, relativitySlot, shaderFiles } from './gpu/shaders';
 import { RegionPass, type RegionGroups } from './hydro/region_pass';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, type Bindable, type Gpu } from './gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from './gpu/progress';
@@ -240,7 +242,17 @@ export interface SimConfig {
    * the primitives u = W v, and the flux HLLE. The ideal gas on the uniform grid, with none of
    * the physics that has no relativistic form here yet (relativityUnsupported).
    */
-  relativity: 'off' | 'special';
+  relativity: 'off' | 'special' | 'general';
+  /**
+   * General relativity (relativity 'general'; plans/general-relativity.md, gr/metric.wgsl): the
+   * black hole whose fixed Kerr metric, in Cartesian Kerr-Schild coordinates with G = c = 1,
+   * the gas moves on. `mass` and `spin` (a, along +z, |a| < mass); `pos` its place in the run's
+   * coordinates (the origin unless given); cells within `excise` of it (the Kerr-Schild radius;
+   * 0.6 of the horizon's unless given) or beyond `outer` (none unless given) are held at their
+   * initial state. The setup's velocity is that of the observers at rest in the slicing,
+   * v = u~ / W, which far from the hole is the ordinary one.
+   */
+  metric?: { mass: number; spin?: number; pos?: readonly [number, number, number]; excise?: number; outer?: number };
   /**
    * The density reconstructed along the adiabat (hydro/q.wgsl isen_on, P.flags bit 7): what is
    * limited is each neighbor's density brought to the cell's pressure adiabatically, so that a
@@ -1011,7 +1023,7 @@ export function refusal(c: SimConfig): string | null {
     ['Partly filled cells', cutUnsupported(c)],
     ['Hydrogen and helium', hheUnsupported(c.eos, c.eosParams, c.problem.composition?.name)],
     ['Particles', particlesUnsupported(c)],
-    ['Special relativity', relativityUnsupported(c)],
+    [generalRelativity(c) ? 'General relativity' : 'Special relativity', relativityUnsupported(c)],
   ];
   const hit = why.find(([, w]) => w);
   return hit ? `${hit[0]}: ${hit[1]}` : null;
@@ -1059,7 +1071,24 @@ export function oneDimUnsupported(c: SimConfig): string | null {
 }
 
 /** The gas is special-relativistic (SimConfig.relativity, hydro/sr.wgsl). */
-export const relativistic = (c: SimConfig): boolean => c.relativity === 'special';
+export const relativistic = (c: SimConfig): boolean => c.relativity === 'special' || c.relativity === 'general';
+/** The gas moves on a black hole's metric (SimConfig.relativity 'general', gr/metric.wgsl). */
+export const generalRelativity = (c: SimConfig): boolean => c.relativity === 'general';
+/** A run's black hole with its defaults filled in (SimConfig.metric), or null without general relativity. */
+export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number } | null {
+  if (!generalRelativity(c)) return null;
+  const m = c.metric ?? { mass: 1 };
+  const spin = m.spin ?? 0;
+  const pos = m.pos ?? [0, 0, 0];
+  return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise: m.excise ?? 0.6 * horizon({ mass: m.mass, spin }), outer: m.outer ?? Infinity };
+}
+/** The hole as the shaders take it: its place from the grid's lower corner. */
+const metricSlot = (c: SimConfig) => {
+  const m = metricOf(c);
+  if (!m) return null;
+  const lo = domainLo(c);
+  return { mass: m.mass, spin: m.spin, x0: [m.pos[0] - lo[0], m.pos[1] - lo[1], m.pos[2] - lo[2]] as [number, number, number], excise: m.excise, outer: m.outer };
+};
 
 /**
  * Why a run cannot be special-relativistic as configured, or null (docs/numerics.md section 29): the ideal gas with gamma at most 2, on the uniform grid or blocks, in Cartesian,
@@ -1081,6 +1110,16 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (rotationOf(c).some((v) => v !== 0) || c.problem.frame) return 'not in a rotating or accelerating frame';
   if (c.problem.damping || c.driving.accel > 0 || (c.startDamping?.rate ?? 0) > 0) return 'not with damping zones, driving or start-up damping';
   if (c.problem.moving?.length || c.cutCells || particlesOn(c) || c.problem.debris) return 'not with moving obstacles, partly filled cells, particles or debris tallies';
+  // On a metric (plans/general-relativity.md stage 2): the uniform 3D Cartesian grid so far.
+  if (generalRelativity(c)) {
+    const m = metricOf(c)!;
+    if (!(m.mass > 0) || !(Math.abs(m.spin) < m.mass)) return 'the hole\u2019s mass must be positive and its spin below its mass';
+    if (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian') return 'in 3D Cartesian coordinates only, so far';
+    if (onBlocks(c)) return 'on the uniform grid only, so far';
+    if (c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'not with cooling or species, so far';
+    if (c.symmetry?.some((v) => v)) return 'not with mirror symmetry, so far';
+    if (!(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
+  }
   return null;
 }
 
@@ -1387,9 +1426,10 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     // With implicit pressure the flux is advection's alone (hydro/riemann/advect.wgsl), and the
     // predictor takes the last solve's pressure gradient (hydro/predictor.wgsl).
     // (Special relativity takes its own: HLLC, Mignone & Bodo's, for both HLLC choices, and HLLE for HLL.)
-    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? (c.riemann === 'hll' ? 'hydro/riemann/sr_hlle.wgsl' : 'hydro/riemann/sr_hllc.wgsl') : `hydro/riemann/${c.riemann}.wgsl`,
+    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? (c.riemann === 'hll' || generalRelativity(c) ? 'hydro/riemann/sr_hlle.wgsl' : 'hydro/riemann/sr_hllc.wgsl') : `hydro/riemann/${c.riemann}.wgsl`,
     // Special-relativistic gas (hydro/sr.wgsl), or Newtonian.
-    relativity: `const SR = ${relativistic(c)};\n`,
+    // (On a hole's metric too: gr/metric.wgsl, and then HLLE alone.)
+    relativity: relativitySlot(relativistic(c), metricSlot(c)),
     // (PSPLIT_CENTER: the time-centered step of pressure/theta.wgsl, on the uniform grid and on blocks.)
     psplit: `const PSPLIT = ${implicitPressure(c)};\nconst PSPLIT_LAG = ${implicitPressure(c)};\nconst PSPLIT_CENTER = ${implicitPressure(c)};\n`,
     psplit_grad: implicitPressure(c) ? 'pressure/predict_on.wgsl' : 'pressure/predict_off.wgsl',
@@ -3127,6 +3167,7 @@ export class Sim implements Simulation {
     // and taken from before anything is rounded to single precision.
     const dev = refOn(c) ? { rho: new Float64Array(cells), eint: new Float64Array(cells), ke: new Float64Array(cells) } : null;
     const sr = relativistic(c);
+    const hole = metricOf(c);
     this.ref = null;
     // The equations of state of the cells' compositions, one for each (eosForMoments).
     let eosOf: ((k: readonly number[]) => Eos) | undefined;
@@ -3166,7 +3207,11 @@ export class Sim implements Simulation {
           }
           // With partly filled cells, a cell is solid only where it holds no gas (hydro/cut.ts):
           // one the surface crosses is gas whatever side its center is on, at rest where it was painted solid.
-          const mark = cutMarks ? cutMarks[o / 4] || (w.fixed ? -1 : 0) : cellMark(w);
+          let mark = cutMarks ? cutMarks[o / 4] || (w.fixed ? -1 : 0) : cellMark(w);
+          // On a hole's metric: its place from the hole, and the cells held inside the excised
+          // sphere and beyond the outer one (as fixed cells are: gr/metric.wgsl gr_held).
+          const gm = hole ? metricAt({ mass: hole.mass, spin: hole.spin }, [x - hole.pos[0], y - hole.pos[1], z - hole.pos[2]]) : null;
+          if (gm && !mark && (gm.r < hole!.excise || gm.r > hole!.outer)) mark = -1;
           if (mark) this.solids = true;
           const go = mark > 0 ? 0 : 1; // the gas kept inside an obstacle is at rest
           u1[o] = w.rho;
@@ -3190,7 +3235,17 @@ export class Sim implements Simulation {
             const v2 = vx * vx + vy * vy + vz * vz;
             if (!(v2 < 1)) throw new Error(`Special relativity: the gas at (${x.toPrecision(3)}, ${y.toPrecision(3)}, ${z.toPrecision(3)}) moves at ${Math.sqrt(v2).toPrecision(4)}, not below the speed of light (1 in code units)`);
             const W = 1 / Math.sqrt(1 - v2);
-            const s = primToCons({ rho: w.rho, u: [W * vx, W * vy, W * vz], p }, c.eosParams.gamma);
+            // (On a metric the setup's velocity is the normal observer's, v = u~ / W with the
+            // metric's W: gamma_ij v^i v^j < 1.)
+            let s = primToCons({ rho: w.rho, u: [W * vx, W * vy, W * vz], p }, c.eosParams.gamma);
+            if (gm) {
+              const vl = gm.l[0] * vx + gm.l[1] * vy + gm.l[2] * vz;
+              const g2 = v2 + 2 * gm.H * vl * vl;
+              if (!(g2 < 1)) throw new Error(`General relativity: the gas at (${x.toPrecision(3)}, ${y.toPrecision(3)}, ${z.toPrecision(3)}) moves at ${Math.sqrt(g2).toPrecision(4)} to the observers of the slicing, not below the speed of light (1 in code units)`);
+              const Wg = 1 / Math.sqrt(1 - g2);
+              const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: [0, 0, 0] }, gm, c.eosParams.gamma);
+              s = { D: gc.D, S: gc.S, tau: gc.E, e: p / (c.eosParams.gamma - 1) };
+            }
             u1[o] = s.D;
             u1[o + 1] = s.S[0];
             u1[o + 2] = s.S[1];

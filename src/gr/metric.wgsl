@@ -1,0 +1,139 @@
+// A fixed Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1
+// (plans/general-relativity.md section 2; its float64 mirror is src/reference/gr_metric.ts):
+//   g = eta + 2 H l l,   H = M r^3 / (r^4 + a^2 z^2),   l = (1, (r x + a y) / (r^2 + a^2), (r y - a x) / (r^2 + a^2), z / r),
+// the spin along +z. sqrt(-g) = 1, so volumes, areas and the divergence are the grid's own.
+// With s = sqrt(1 + 2H): lapse 1 / s, shift 2H l_i / s^2, gamma_ij = delta_ij + 2H l_i l_j,
+// gamma^ij = delta_ij - 2H l_i l_j / s^2. Each is flat space plus a term in H formed on its own.
+//
+// The slot <relativity> (src/sim.ts relativitySlot) sets GR and the hole: GR_M, GR_A, GR_X0 (its
+// place, from the grid's lower corner), GR_RX and GR_ROUT (cells inside the first radius or
+// beyond the second are held as they are). Without GR every branch on it is compiled out.
+//
+// The relativistic functions (hydro/sr.wgsl) read the metric of "here" from g_gr_h2 and g_gr_l,
+// which a pass sets with gr_at (a cell's center) or gr_face (a face's center, l turned so that
+// the face normal is x, as the face's velocities are) before it converts, recovers or forms a
+// flux. Requires dot3 (hydro/common.wgsl).
+
+// 2H and the spatial part of l, here.
+var<private> g_gr_h2: f32 = 0.0;
+var<private> g_gr_l: vec3<f32> = vec3<f32>(1.0, 0.0, 0.0);
+// The position (from the hole) of the cell a pass works on, for the predictor (hydro/predictor.wgsl).
+var<private> g_gr_x: vec3<f32> = vec3<f32>(0.0);
+
+// The least radius the metric is evaluated at: well inside the held cells, off the ring.
+fn gr_rmin() -> f32 { return max(0.25 * GR_RX, 0.05 * GR_M); }
+
+// The Kerr-Schild radius of x: the positive root of r^4 - (R^2 - a^2) r^2 - a^2 z^2 = 0, in the
+// form that does not cancel on either side of R = a.
+fn gr_radius(x: vec3<f32>) -> f32 {
+  let a2 = GR_A * GR_A;
+  let p = dot3(x, x) - a2;
+  let q = sqrt(p * p + 4.0 * a2 * x.z * x.z);
+  let r2 = select(2.0 * a2 * x.z * x.z / max(q - p, 1.0e-30), 0.5 * (p + q), p >= 0.0);
+  return sqrt(max(r2, 0.0));
+}
+
+// The position of the center of cell c of the uniform grid, from the hole.
+// (A run in fewer than three dimensions lies in the hole's plane.)
+fn gr_cell_x(c: vec3<i32>) -> vec3<f32> {
+  var x = (vec3<f32>(c) + 0.5) * P.dx - GR_X0;
+  if (P.dims.z == 1u) { x.z = 0.0; }
+  if (P.dims.y == 1u) { x.y = 0.0; }
+  return x;
+}
+
+struct GrHl { h2: f32, l: vec3<f32>, r: f32 }
+fn gr_hl(x: vec3<f32>) -> GrHl {
+  let a = GR_A;
+  let r = max(gr_radius(x), gr_rmin());
+  let ra = r * r + a * a;
+  // (r^4 + a^2 z^2 = r^2 (2 r^2 - R^2 + a^2), but the first form is the one that holds where r is held at its least.)
+  let h = GR_M * r * r * r / (r * r * r * r + a * a * x.z * x.z);
+  var l = vec3<f32>((r * x.x + a * x.y) / ra, (r * x.y - a * x.x) / ra, x.z / r);
+  // (A unit vector, exactly where r is the point's own; kept one where r was held.)
+  l = l / max(sqrt(dot3(l, l)), 1.0e-30);
+  return GrHl(2.0 * h, l, r);
+}
+
+// The metric of the point x becomes the metric of "here".
+fn gr_at(x: vec3<f32>) {
+  let m = gr_hl(x);
+  g_gr_h2 = m.h2;
+  g_gr_l = m.l;
+}
+// And of a face's center, in the frame where the face normal (axis 0, 1, 2) is x.
+fn gr_face(x: vec3<f32>, axis: i32) {
+  let m = gr_hl(x);
+  g_gr_h2 = m.h2;
+  var l = m.l;
+  if (axis == 1) { l = l.yzx; }
+  if (axis == 2) { l = l.zxy; }
+  g_gr_l = l;
+}
+
+// Whether the cell at x is held as it is: inside the excised sphere or beyond the outer one.
+fn gr_held(x: vec3<f32>) -> bool {
+  let r = gr_radius(x);
+  return r < GR_RX || r > GR_ROUT;
+}
+
+// Products with the spatial metric of here: gamma_ij a^i b^j, gamma^ij a_i b_j, a_i = gamma_ij a^j, a^i = gamma^ij a_j.
+fn gr_dot_low(a: vec3<f32>, b: vec3<f32>) -> f32 { return dot3(a, b) + g_gr_h2 * dot3(g_gr_l, a) * dot3(g_gr_l, b); }
+fn gr_dot_up(a: vec3<f32>, b: vec3<f32>) -> f32 { return dot3(a, b) - g_gr_h2 * dot3(g_gr_l, a) * dot3(g_gr_l, b) / (1.0 + g_gr_h2); }
+fn gr_lower(a: vec3<f32>) -> vec3<f32> { return a + (g_gr_h2 * dot3(g_gr_l, a)) * g_gr_l; }
+fn gr_raise(a: vec3<f32>) -> vec3<f32> { return a - (g_gr_h2 * dot3(g_gr_l, a) / (1.0 + g_gr_h2)) * g_gr_l; }
+
+// What the state, the fluxes and the source need of the velocity u~ here (hydro/sr.wgsl):
+// W = sqrt(1 + gamma_ij u~^i u~^j), u^t = W s, u^i = u~^i - 2H W l_i / s, u_i = gamma_ij u~^j,
+// -u_t = W / s - 2H (l.u~), and -u_t - 1 without the rest mass cancelling,
+// (W - 1) / s - (1 - 1/s) - 2H (l.u~) with W - 1 = u^2 / (W + 1), 1 - 1/s = 2H / (s (s + 1)).
+struct GrKin { W: f32, ut: f32, ui: vec3<f32>, ul: vec3<f32>, en: f32, en1: f32 }
+fn gr_kin(u: vec3<f32>) -> GrKin {
+  let h2 = g_gr_h2;
+  let l = g_gr_l;
+  let lu = dot3(l, u);
+  let u2 = dot3(u, u) + h2 * lu * lu;
+  let W = sqrt(1.0 + u2);
+  let s = sqrt(1.0 + h2);
+  return GrKin(W, W * s, u - (h2 * W / s) * l, u + (h2 * lu) * l, W / s - h2 * lu, u2 / ((W + 1.0) * s) - h2 / (s * (s + 1.0)) - h2 * lu);
+}
+
+// The coordinate velocity u^i / u^t of u~, here: what carries a scalar.
+fn gr_vcoord(u: vec3<f32>) -> vec3<f32> {
+  let k = gr_kin(u);
+  return k.ui / k.ut;
+}
+
+// The momentum source of the gas (rho, u~, p) in the cell at x, (1/2) T^{mu nu} d_i g_{mu nu}:
+//   s_i = d_i H w (u.l)^2 + 2H w (u.l) u^j d_i l_j,   w = rho h,  u.l = u^t + u^j l_j
+// (l is null and its spatial part a unit vector, so the pressure's term drops out). Every term
+// carries H or its gradient. Leaves the metric of x as that of here.
+fn gr_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<f32> {
+  gr_at(x);
+  let a = GR_A;
+  let r = max(gr_radius(x), gr_rmin());
+  let l = g_gr_l;
+  // Q = 2 r^2 - R^2 + a^2 = sqrt((R^2 - a^2)^2 + 4 a^2 z^2); H = M r / Q; d_i r = (x r, y r, z (r^2 + a^2) / r) / Q.
+  let pp = dot3(x, x) - a * a;
+  let Q = max(sqrt(pp * pp + 4.0 * a * a * x.z * x.z), 1.0e-30);
+  let ra = r * r + a * a;
+  let dr = vec3<f32>(x.x * r, x.y * r, x.z * ra / r) / Q;
+  let dQ = 4.0 * r * dr - 2.0 * x;
+  let dH = GR_M * (dr * Q - r * dQ) / (Q * Q);
+  let k = gr_kin(u);
+  let w = rho + gamma / (gamma - 1.0) * p;
+  let ul = k.ut + dot3(k.ui, l);
+  // v^j d_i l_j for v = u^j: d_i l_x = (d_i r x + r e_x + a e_y) / ra - l_x 2 r d_i r / ra, and so on.
+  let kk = 2.0 * r * dr / ra;
+  let dlx = (dr * x.x + vec3<f32>(r, a, 0.0)) / ra - l.x * kk;
+  let dly = (dr * x.y + vec3<f32>(-a, r, 0.0)) / ra - l.y * kk;
+  let dlz = vec3<f32>(0.0, 0.0, 1.0 / r) - (x.z / (r * r)) * dr;
+  let vdl = k.ui.x * dlx + k.ui.y * dly + k.ui.z * dlz;
+  return dH * (w * ul * ul) + (g_gr_h2 * w * ul) * vdl;
+}
+
+// The size of the metric's acceleration at x, M / r^2, for the timestep.
+fn gr_accel(x: vec3<f32>) -> f32 {
+  let r = max(gr_radius(x), gr_rmin());
+  return GR_M / (r * r);
+}

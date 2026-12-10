@@ -50,7 +50,11 @@ fn toward_first_order(q: Q, pr: Q, w: f32) -> Q {
 // half step whose recovery had to floor or limit the speed is first order. The passive scalar
 // is advected along v = u / W.
 fn sr_half(q: Q, s: Q, n: vec3<f32>) -> SrFlux {
+  // (On a metric each face state's flux takes the metric of its own face: the difference then
+  // holds the metric's gradient, which the source balances. g_gr_x is the cell's center.)
+  if (GR) { gr_at(g_gr_x + (0.5 * g_dx) * n); }
   let fp = sr_flux(q.a.x + 0.5 * s.a.x, q.a.yzw + 0.5 * s.a.yzw, q.b.x + 0.5 * s.b.x, n);
+  if (GR) { gr_at(g_gr_x - (0.5 * g_dx) * n); }
   let fm = sr_flux(q.a.x - 0.5 * s.a.x, q.a.yzw - 0.5 * s.a.yzw, q.b.x - 0.5 * s.b.x, n);
   return SrFlux(fp.D - fm.D, fp.S - fm.S, fp.tau - fm.tau);
 }
@@ -61,6 +65,7 @@ fn sr_dsigma(q: Q, s: Q) -> f32 {
 }
 fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q {
   let h = 0.5 * g_dt / g_dx;
+  if (GR) { gr_at(g_gr_x); }
   let s0 = sr_state(q.a.x, q.a.yzw, q.b.x);
   // (A spherical run: each axis's difference over its own cell length, g_hr; 1 elsewhere.)
   let dx = sr_scale(sr_half(q, sx, vec3<f32>(1.0, 0.0, 0.0)), g_hr.x);
@@ -69,7 +74,13 @@ fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q
   var Dh = s0.D - h * (dx.D + dy.D + dz.D);
   var Sh = s0.S - h * (dx.S + dy.S + dz.S);
   var Th = s0.tau - h * (dx.tau + dy.tau + dz.tau);
-  let v = q.a.yzw / sqrt(1.0 + dot3(q.a.yzw, q.a.yzw));
+  var v = q.a.yzw / sqrt(1.0 + dot3(q.a.yzw, q.a.yzw));
+  // A metric: half a step of its momentum source (the energy has none), and the coordinate
+  // velocity for what the flow carries. The metric of the cell's center is here again after it.
+  if (GR) {
+    Sh += (0.5 * g_dt) * gr_source(g_gr_x, q.a.x, q.a.yzw, q.b.x, sr_gamma());
+    v = gr_vcoord(q.a.yzw);
+  }
   // A spherical run: the divergence's geometric terms, with k = dt/2 times the cell's average of
   // 1/r and ct = cot(theta). For a density q with flux G, (2 G_r + ct G_theta) / r; for the
   // momenta, also the curvature of S v: S_r loses S_theta v_theta + S_phi v_phi, S_theta gains

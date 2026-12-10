@@ -1,0 +1,66 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "gr-torus",
+  "name": "Torus around a black hole",
+  "group": "General relativity",
+  "family": "gr-torus",
+  "familyName": "Torus around a black hole",
+  "variant": "No spin",
+  "blurb": "A torus of gas orbiting a black hole (mass 1, G = c = 1: lengths in units of G M / c², the horizon at r = 2) in general relativity: the Fishbone-Moncrief solution, in which pressure, rotation and the hole’s gravity balance, with its inner edge at 8 M and its pressure maximum at 14 M, where the gas turns once in 329 M. It should hold its shape; the thin gas around it falls through the horizon. Without a magnetic field there is nothing to carry angular momentum out, so the torus does not accrete.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 64,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "general",
+    "metric": {
+      "mass": 1,
+      "spin": 0,
+      "excise": 1.2
+    },
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-16
+    },
+    "riemann": "hll",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "gr-torus"
+    }
+  ],
+  "run": {
+    "tEnd": 1000,
+    "checkpointDt": 10
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

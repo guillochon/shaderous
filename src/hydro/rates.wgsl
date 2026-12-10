@@ -45,7 +45,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
       w = prim_dev(textureLoad(U1, c, 0), u2, r);
       w.w1.x += r.x;
     }
-    else { w = prim_from_cons(textureLoad(U1, c, 0), u2); }
+    else {
+      if (GR) { gr_at(gr_cell_x(c)); }
+      w = prim_from_cons(textureLoad(U1, c, 0), u2);
+    }
     // (As load_q in hydro/recon.wgsl returns it, before the radiation's share below.)
     prim_store(c, w.w1, vec4<f32>(w.w2.x, w.w2.z, w.w2.y, u2.w));
     // Unsplit scheme: the stable step is set by the sum of the per-axis signal speeds.
@@ -65,6 +68,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     if (SR) { rate = sr_rate(w.w1.x, w.w1.yzw, w.w2.x); }
     // A spherical run: per axis over its own cell length (none along the azimuth).
     var acc = length(g_load(c));
+    // A metric's pull, as gravity's; and the cells it holds set no step.
+    var gr_skip = false;
+    if (GR) {
+      acc = gr_accel(gr_cell_x(c));
+      gr_skip = gr_held(gr_cell_x(c));
+    }
     // With implicit pressure the sound speed does not limit the step, and gas at rest with a
     // pressure jump (a shock tube's start) would have no limit at all: the pressure's own
     // acceleration, less the field's that balances it in a column at rest, is one.
@@ -95,7 +104,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     }
     // Solid cells hold no gas to keep stable; a moving body's cells count, with their body's
     // velocity in their momentum, so that the body crosses at most the Courant fraction of a cell.
-    if (u2.w <= 0.5 || (MOVING && moving_mark(u2.w))) {
+    if ((u2.w <= 0.5 || (MOVING && moving_mark(u2.w))) && !gr_skip) {
       atomicMax(&wg_max[blk], bitcast<u32>(rate));
       atomicMax(&wg_max[blk + 1u], bitcast<u32>(acc));
     }

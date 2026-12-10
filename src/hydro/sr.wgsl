@@ -8,6 +8,13 @@
 // the proper internal energy density the last recovery found.
 // Primitives:    Q.a = (rho, u) with u = W v (well conditioned at any speed; v is not).
 // Requires P.
+//
+// General relativity (GR, gr/metric.wgsl; plans/general-relativity.md section 2): on a fixed
+// Kerr-Schild metric the same slots hold D = rho u^t, S_i = T^t_i and E = -T^t_t - D (the energy
+// at infinity less the rest mass, which has no source), and the velocity is u~, the four-velocity
+// projected into the frame of the observer at rest in the slicing. Each function below reads
+// the metric of "here" (g_gr_h2, g_gr_l), which its caller sets first; on the flat metric they
+// are the functions of special relativity, and with GR off every branch is compiled out.
 
 // Largest Lorentz factor a recovery gives (the f32 limit measured in stage 1).
 const SR_W_MAX: f32 = 50.0;
@@ -29,12 +36,31 @@ struct SrState { D: f32, S: vec3<f32>, tau: f32, e: f32 }
 // tau = D u^2 / (W + 1) + e W^2 + p u^2.
 fn sr_state(rho: f32, u: vec3<f32>, p: f32) -> SrState {
   let g = sr_gamma();
+  if (GR) {
+    // E = rho u^t (-u_t - 1) + (e + p) u^t (-u_t) - p, with no rest mass to cancel.
+    let k = gr_kin(u);
+    let D = rho * k.ut;
+    let e = p / (g - 1.0);
+    return SrState(D, ((rho + e + p) * k.ut) * k.ul, D * k.en1 + (e + p) * k.ut * k.en - p, e);
+  }
   let u2 = dot3(u, u);
   let W = sqrt(1.0 + u2);
   let D = rho * W;
   let e = p / (g - 1.0);
   let rhoh = rho + e + p;
   return SrState(D, rhoh * W * u, D * u2 / (W + 1.0) + e * W * W + p * u2, e);
+}
+
+// The normal observer's state of the stored one, here: D_n = D / s = rho W, S_i / s, and
+// tau_n = E + (1 - 1/s) D + beta^i S_i, from which the recovery is special relativity's with
+// gamma^ij in |S|^2 and the velocity along gamma^ij S_j. `up` is that raised momentum, `sn` its length.
+struct GrNormal { D: f32, up: vec3<f32>, sn: f32, tau: f32 }
+fn gr_normal(D: f32, S: vec3<f32>, E: f32) -> GrNormal {
+  let h2 = g_gr_h2;
+  let s = sqrt(1.0 + h2);
+  let Sn = S / s;
+  let tau = E + (h2 / (s * (s + 1.0))) * D + h2 * dot3(g_gr_l, S) / (1.0 + h2);
+  return GrNormal(D / s, gr_raise(Sn), sqrt(max(gr_dot_up(Sn, Sn), 0.0)), tau);
 }
 
 // Primitives in closed form from the stored state and its internal energy (2.3): with
@@ -45,6 +71,17 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   let D = max(u1.x, P.rho_floor);
   let e = max(u2.y, P.p_floor / (g - 1.0));
   let p = (g - 1.0) * e;
+  if (GR) {
+    // The same in the normal observer's frame: Q = tau_n + D_n + p = rho h W^2, |S_n| by gamma^ij.
+    let n = gr_normal(D, u1.yzw, u2.x);
+    let Qn = n.tau + n.D + p;
+    let zm = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
+    let dn = max(sqrt(max((Qn - n.sn) * (Qn + n.sn), 0.0)), max(n.sn / zm, 1.0e-30));
+    let un = n.up / dn;
+    let Wn = sqrt(1.0 + gr_dot_low(un, un));
+    let rn = max(n.D / Wn, P.rho_floor);
+    return SrPrim(rn, un, p, sr_cs(rn, p), e);
+  }
   let Q = u2.x + D + p;
   let s = len3(u1.yzw);
   // (No faster than the speed limit: a state with |S| at or above Q, which no gas has but an
@@ -60,6 +97,14 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
 // Flux of (D, S, tau) along unit axis n, at the state (rho, u, p): D v_n, S v_n + p n, S_n - D v_n.
 struct SrFlux { D: f32, S: vec3<f32>, tau: f32 }
 fn sr_flux(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> SrFlux {
+  if (GR) {
+    // Along the coordinate axis n: rho u^n, T^n_i, -T^n_t - rho u^n.
+    let g = sr_gamma();
+    let k = gr_kin(u);
+    let un = dot3(k.ui, n);
+    let hot = g / (g - 1.0) * p;
+    return SrFlux(rho * un, ((rho + hot) * un) * k.ul + p * n, rho * un * k.en1 + hot * un * k.en);
+  }
   let s = sr_state(rho, u, p);
   let W = sqrt(1.0 + dot3(u, u));
   let vn = dot3(u, n) / W;
@@ -69,6 +114,22 @@ fn sr_flux(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> SrFlux {
 // Wave speeds along unit axis n (2.5), with sigma = c_s^2 / (W^2 (1 - c_s^2)):
 // lambda = (v_n -+ sqrt(sigma (1 + sigma - v_n^2))) / (1 + sigma). No 1 - v^2 is formed.
 fn sr_speeds(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> vec2<f32> {
+  if (GR) {
+    // In the normal observer's frame lambda' = (v^n -+ sqrt(a (gamma^nn (1 + a) - v^n v^n))) / (1 + a),
+    // a = c_s^2 / (W^2 (1 - c_s^2)); along the coordinate axis, lambda = lambda' / s - beta^n.
+    let h2 = g_gr_h2;
+    let ln = dot3(g_gr_l, n);
+    let W2g = 1.0 + gr_dot_low(u, u);
+    let vg = dot3(u, n) / sqrt(W2g);
+    let cg = sr_cs(rho, p);
+    let c2 = min(cg * cg, 0.999999);
+    let a = c2 / (W2g * (1.0 - c2));
+    let gnn = 1.0 - h2 * ln * ln / (1.0 + h2);
+    let rt = sqrt(max(a * (gnn * (1.0 + a) - vg * vg), 0.0));
+    let kg = 1.0 / ((1.0 + a) * sqrt(1.0 + h2));
+    let beta = h2 * ln / (1.0 + h2);
+    return vec2<f32>((vg - rt) * kg - beta, (vg + rt) * kg - beta);
+  }
   let W2 = 1.0 + dot3(u, u);
   let vn = dot3(u, n) / sqrt(W2);
   let c = sr_cs(rho, p);
@@ -110,16 +171,26 @@ fn sr_zv(v: f32) -> f32 { return v / sqrt(max(1.0 - v * v, 1.0e-30)); }
 // q = tau / D, r = |S| / D: W = sqrt(1 + z^2), eps = W q - z r + z^2 / (1 + W), h = 1 + gamma eps,
 // f(z) = z - r / h. The root lies in [z(k/2), z(k)], k = r / (1 + q), capped at the speed limit;
 // `e0` (the cell's internal energy before) gives the start, z from the closed form.
-fn sr_recover(D0: f32, S: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
+fn sr_recover(D0: f32, S0: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
   let g = sr_gamma();
   var floored = false;
   var D = D0;
-  if (!(D >= P.rho_floor)) { D = P.rho_floor; floored = true; }
   var tau = tau0;
+  // (The momentum the velocity lies along, and its length. General relativity: the normal
+  // observer's state, with gamma^ij, gr_normal.)
+  var S = S0;
+  var sn = len3(S0);
+  if (GR) {
+    let n = gr_normal(D0, S0, tau0);
+    D = n.D;
+    tau = n.tau;
+    S = n.up;
+    sn = n.sn;
+  }
+  if (!(D >= P.rho_floor)) { D = P.rho_floor; floored = true; }
   let tmin = P.p_floor / (g - 1.0);
   if (!(tau >= tmin)) { tau = tmin; floored = true; }
   let q = tau / D;
-  let sn = len3(S);
   let r = sn / D;
   let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
   let k = r / (1.0 + q);
@@ -184,17 +255,26 @@ fn sr_entropy(rho: f32, p: f32) -> f32 { return p / pow(max(rho, 1.0e-30), sr_ga
 
 // Whether a recovery's heat is below what single precision resolves.
 fn sr_cold(r: SrRecovered) -> bool {
+  if (GR) { return r.floored || r.e < SR_ETA * r.rho * gr_dot_low(r.u, r.u); }
   return r.floored || r.e < SR_ETA * r.rho * dot3(r.u, r.u);
 }
 
 // Recovery from (D, S) and the entropy: the closure p = sigma rho^gamma in place of eps(z).
 // f(z) = z - r / h, h = 1 + gamma / (gamma - 1) sigma rho^(gamma - 1), rho = D / W: h falls as z
 // grows and h >= 1, so the root is in [r / h(W = 1), r]. `z0` is a start inside it if it is.
-fn sr_recover_entropy(D0: f32, S: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered {
+fn sr_recover_entropy(D0: f32, S0: vec3<f32>, sigma: f32, z0: f32) -> SrRecovered {
   let g = sr_gamma();
   let k = g / (g - 1.0);
-  let D = max(D0, P.rho_floor);
-  let sn = len3(S);
+  var Dn = D0;
+  var S = S0;
+  var sn = len3(S0);
+  if (GR) {
+    let n = gr_normal(D0, S0, 0.0);
+    Dn = n.D;
+    S = n.up;
+    sn = n.sn;
+  }
+  let D = max(Dn, P.rho_floor);
   let r = sn / D;
   // (Capped at the speed limit, as sr_recover is: a root beyond z_max is held there, the state
   // then rebuilt from the primitives by the caller. Without the cap, emptied gas at the center of

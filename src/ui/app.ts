@@ -6962,7 +6962,7 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
   if (radGroup) radGroup.hidden = !rad;
   if (!rad && RADIATION_FIELDS.includes(view.field)) view.field = 0;
   // The Lorentz factor, only for a relativistic run.
-  const sr = cfg.relativity === 'special';
+  const sr = cfg.relativity === 'special' || cfg.relativity === 'general';
   const lor = sel.querySelector<HTMLOptionElement>(`option[value="${LORENTZ_FIELD}"]`);
   if (lor) lor.hidden = !sr;
   if (!sr && view.field === LORENTZ_FIELD) view.field = 0;

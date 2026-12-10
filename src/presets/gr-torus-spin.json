@@ -1,0 +1,68 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "gr-torus-spin",
+  "name": "Torus around a spinning black hole",
+  "group": "General relativity",
+  "family": "gr-torus",
+  "familyName": "Torus around a black hole",
+  "variant": "Spin 0.94",
+  "blurb": "The same torus around a hole turning at a / M = 0.9375 (horizon at r = 1.35 M), as the standard test runs of accretion onto black holes start: inner edge at 5 M, pressure maximum at 9 M (one turn in 176 M). The hole drags the space around it, and the orbits with it: the balance is that of the Kerr metric.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 48,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "general",
+    "metric": {
+      "mass": 1,
+      "spin": 0.9375,
+      "excise": 1.0
+    },
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-16
+    },
+    "riemann": "hll",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "gr-torus",
+      "rIn": 5,
+      "peak": 1.8
+    }
+  ],
+  "run": {
+    "tEnd": 600,
+    "checkpointDt": 5
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

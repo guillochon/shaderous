@@ -233,6 +233,7 @@ export function summarize(doc: SetupSpec, info: { seed?: number; preset?: string
   if (problem.burn || doc.physics?.burn) chips.push('nuclear burning');
   chips.push(cfg.eos === 'ideal' ? `ideal gas (γ = ${+cfg.eosParams.gamma.toPrecision(3)})` : (EOS_SHORT[cfg.eos] ?? EOS_LABELS[cfg.eos]));
   if (cfg.relativity === 'special') chips.push('special relativity');
+  if (cfg.relativity === 'general') chips.push('general relativity');
   if (cfg.viscosity > 0) chips.push('viscosity');
   if (cfg.conductivity > 0) chips.push('heat conduction');
   if (cfg.resistivity > 0) chips.push('resistivity');

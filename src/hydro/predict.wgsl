@@ -49,6 +49,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     g_sph_geo = vec2<f32>(sg.ir, sg.cot);
   }
   g_inner = stencil_inside(c, 1);
+  if (GR) { g_gr_x = gr_cell_x(c); }
   let q = load_q(c);
   if (PSPLIT) { g_pgrad = pp_gradient(c); }
   // In 2D the layer is its own neighbor along z.

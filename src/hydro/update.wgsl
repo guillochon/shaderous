@@ -414,6 +414,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   net.mom.x += src_r;
   net.ei += cyl_heat;
   if (spherical()) { net.mom.y += src_t; }
+  // A metric (gr/metric.wgsl): its momentum source, from the half step's state at the cell's
+  // center (the energy at infinity has none). It leaves the cell's metric as that of here, for
+  // the recovery in advance.
+  if (GR) { net.mom += P.dx * gr_source(gr_cell_x(c), p0.a.x, p0.a.yzw, p0.b.x, sr_gamma()); }
   // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
   if (SR) {
     g_sr_sigma = sr_entropy(w0.a.x, w0.b.x);

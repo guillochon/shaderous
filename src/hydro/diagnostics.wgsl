@@ -110,9 +110,16 @@ fn red_cell(c: vec3<i32>) -> Red {
   // tau, split as tau - e (kinetic, with the rest mass left out) and e; the density, speed and
   // pressure are the proper ones, and the Mach number's place holds the Lorentz factor.
   if (SR) {
+    if (GR) { gr_at(gr_cell_x(c)); }
     let w = sr_prim(u1, u2);
-    let W = sqrt(1.0 + dot(w.u, w.u));
-    let sp = length(w.u) / W;
+    var W = sqrt(1.0 + dot(w.u, w.u));
+    var sp = length(w.u) / W;
+    // (On a metric: the normal observer's Lorentz factor and speed.)
+    if (GR) {
+      let k = gr_dot_low(w.u, w.u);
+      W = sqrt(1.0 + k);
+      sp = sqrt(k) / W;
+    }
     r0[0] = u1.x * dv;
     r0[4] = (u2.x - w.e) * dv;
     r0[5] = w.e * dv;

@@ -33,6 +33,8 @@ fn advance_dev(u1: vec4<f32>, u2: vec4<f32>, net: Net, dw: f32, p_half: f32, kic
 // before advance (hydro/update.wgsl).
 var<private> g_sr_sigma: f32 = 0.0;
 var<private> g_sr_shock: f32 = 0.0;
+// (On a metric, gr/metric.wgsl: that of the cell's center is the metric of here, which the
+// update's source leaves so.)
 fn sr_advance(u1: vec4<f32>, u2: vec4<f32>, dm: f32, dmom: vec3<f32>, de: f32, ds: f32, dsig: f32) -> NewState {
   let D = u1.x + dm;
   let S = u1.yzw + dmom;

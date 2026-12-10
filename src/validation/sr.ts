@@ -3,7 +3,7 @@
 // (reference/riemann_exact_sr.ts), the recovery against its float64 mirror (reference/sr.ts), the
 // Newtonian limit, order, conservation, symmetry, walls, and the whole step against the float64
 // reference step (reference/sr_hydro.ts). Registered through validation/frames.ts.
-import { assemble } from '../gpu/shaders';
+import { assemble, relativitySlot } from '../gpu/shaders';
 import { bindGroup, computePipeline, type Gpu } from '../gpu/device';
 import { exactRiemannSr, type SrState1D } from '../reference/riemann_exact_sr';
 import { closedForm, guessZ, lorentz, primToCons, recover, type SrPrim, type V3 } from '../reference/sr';
@@ -171,7 +171,7 @@ export const SR_TESTS: TestDef[] = [
       pb[44] = 1e-30; // rho_floor
       pb[45] = 1e-30; // p_floor
       d.queue.writeBuffer(params, 0, pb);
-      const pipe = await computePipeline(d, assemble('hydro/sr_test.wgsl', { relativity: 'const SR = true;\n' }), 'sr test');
+      const pipe = await computePipeline(d, assemble('hydro/sr_test.wgsl', { relativity: relativitySlot(true) }), 'sr test');
       const enc = d.createCommandEncoder();
       const pass = enc.beginComputePass();
       pass.setPipeline(pipe);

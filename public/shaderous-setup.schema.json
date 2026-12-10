@@ -774,10 +774,55 @@
     "relativity": {
      "enum": [
       "off",
-      "special"
+      "special",
+      "general"
      ],
      "title": "Relativity",
      "description": "Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical (r, theta) coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity, burning or a magnetic field. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time"
+    },
+    "metric": {
+     "type": "object",
+     "properties": {
+      "mass": {
+       "type": "number",
+       "title": "Black hole mass",
+       "description": "General relativity: the hole’s mass M, with G = c = 1. Its horizon is at r = M + (M² - a²)^½, 2 M without spin; times are in units of M too",
+       "minimum": 0.000001,
+       "maximum": 1000000
+      },
+      "spin": {
+       "type": "number",
+       "title": "Black hole spin",
+       "description": "The hole’s spin a / M, along +z: 0 for a hole that does not turn, toward 1 for the fastest (negative: turning the other way)",
+       "minimum": -0.998,
+       "maximum": 0.998
+      },
+      "pos": {
+       "type": "array",
+       "items": {
+        "type": "number"
+       },
+       "minItems": 3,
+       "maxItems": 3,
+       "title": "Black hole position",
+       "description": "Where the hole is, in the run’s coordinates (the box is centered on the origin)"
+      },
+      "excise": {
+       "type": "number",
+       "title": "Excised radius",
+       "description": "Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.6 of the horizon’s radius",
+       "minimum": 0,
+       "maximum": 1000000
+      },
+      "outer": {
+       "type": "number",
+       "title": "Outer held radius",
+       "description": "Cells beyond this radius are held at their initial state too, which feeds a steady inflow from outside. 0: none (the box faces decide)",
+       "minimum": 0,
+       "maximum": 1000000000
+      }
+     },
+     "additionalProperties": false
     },
     "isentropicRecon": {
      "type": "boolean",
@@ -4438,6 +4483,92 @@
       ],
       "additionalProperties": false,
       "description": "Isothermal gas in the galaxy’s potential (a galaxy part), in exact equilibrium: an exponential surface density, in vertical balance with the potential in 3D, on circular orbits with the pressure gradient’s correction, over ambient gas in the same balance. Beyond a radius it is relaxed toward that state, so the gas in the box’s corners does not stream out"
+     },
+     {
+      "type": "object",
+      "title": "Flow: Torus around a black hole (Fishbone-Moncrief)",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "gr-torus"
+       },
+       "rIn": {
+        "type": "number",
+        "title": "Inner edge",
+        "default": 8,
+        "minimum": 2,
+        "maximum": 1000
+       },
+       "peak": {
+        "type": "number",
+        "title": "Pressure maximum / inner edge",
+        "default": 1.75,
+        "minimum": 1.05,
+        "maximum": 10
+       },
+       "rhoAir": {
+        "type": "number",
+        "title": "Density of the thin gas at r = M",
+        "default": 0.000001,
+        "minimum": 1e-12,
+        "maximum": 0.01
+       },
+       "pAir": {
+        "type": "number",
+        "title": "Pressure of the thin gas at r = M",
+        "default": 1e-9,
+        "minimum": 1e-16,
+        "maximum": 0.001
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "For a run with general relativity: a torus of gas in circular orbits around the hole, of constant angular momentum (u_phi u^t) and entropy, in balance between its pressure, its rotation and the hole’s gravity. The density is 1 at the pressure maximum. Around it, thin gas at rest to the observers of the slicing, its density falling as r^-3/2, which falls into the hole. Lengths are in units of the hole’s mass (G = c = 1)"
+     },
+     {
+      "type": "object",
+      "title": "Flow: Radial inflow onto a black hole (Bondi-Michel)",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "gr-bondi"
+       },
+       "rCrit": {
+        "type": "number",
+        "title": "Sonic radius",
+        "default": 8,
+        "minimum": 2.5,
+        "maximum": 10000
+       },
+       "K": {
+        "type": "number",
+        "title": "Entropy K",
+        "default": 1,
+        "minimum": 0.000001,
+        "maximum": 1000000
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "For a run with general relativity and a hole without spin: the steady, adiabatic, radial inflow that passes through the sound speed at the sonic radius and falls through the horizon. Give the hole an outer radius (physics.metric.outer) a few cells inside the box faces: the cells beyond it are held at this flow, which feeds the box"
      },
      {
       "type": "object",

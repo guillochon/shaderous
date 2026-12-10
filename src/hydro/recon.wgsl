@@ -23,6 +23,8 @@ fn load_comp(c: vec3<i32>) -> vec4<f32> {
 fn cell_q(c: vec3<i32>) -> Q {
   if (PRIM_STORED) { return Q(prim_a(c), prim_b(c)); }
   let u2 = textureLoad(U2, c, 0);
+  // (On a metric the conversion is the cell's own: gr/metric.wgsl.)
+  if (GR) { gr_at(gr_cell_x(c)); }
   // (A gas stored as its deviation from a reference: the primitives' deviations, hydro/ref_on.wgsl.)
   if (REF_DEV) {
     let wd = prim_dev(textureLoad(U1, c, 0), u2, ref_at(c));

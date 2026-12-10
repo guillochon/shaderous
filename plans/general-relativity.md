@@ -229,7 +229,42 @@ stage 3's first task; the hydro path's step with a metric (`sr_hydro.ts` extende
 
 ## 5. Stage 2: GR hydrodynamics on the GPU
 
-`physics.relativity: "general"` with `physics.metric: { mass, spin, pos }`.
+`physics.relativity: "general"` with `physics.metric: { mass, spin, pos, excise, outer }`.
+
+Built (uniform 3D Cartesian grid):
+
+- `gr/metric.wgsl`: $`H`$ and $`l_i`$ at a point, the products with $`\gamma`$, the
+  kinematics of $`\tilde u`$ ($`u^t`$, $`u^i`$, $`u_i`$, $`-u_t`$ and $`-u_t - 1`$ without
+  cancellation), the momentum source, all in closed form from the cell's position. Nothing is
+  stored: the metric of "here" is two private variables, which a pass sets at a cell's center
+  (`gr_at`) or a face's (`gr_face`, with $`l`$ turned as the face's velocities are) before it
+  converts, recovers or forms a flux. There is no flat file: the hole's numbers are constants
+  of the `<relativity>` slot and every branch is on the constant `GR`, so a run without a
+  metric compiles to the shader it had (the 34 special-relativistic GPU tests pass unchanged).
+- `hydro/sr.wgsl`: the state, the closed-form primitives, both recoveries, the flux and the
+  wave speeds each take a `GR` branch. The recoveries first form the normal observer's state
+  and then run as they did. HLLE only; the face velocity is the flux of $`D`$ over $`D`$.
+- The source in the update, from the half-step state, and half a step of it in the predictor,
+  whose face fluxes take each face's metric. The step's limit takes $`M / r^2`$ as gravity's
+  acceleration.
+- Excision and the outer boundary ride on the `fixed` cells (they are held, and their
+  neighbors read them as gas): cells with $`r < r_x`$ (default $`0.6\,r_h`$) or beyond
+  `outer` keep their initial state. A setup whose $`r_x`$ is not more than a cell is refused.
+- Setup: `physics.metric` (the document's spin is $`a/M`$), the flows `gr-torus` and
+  `gr-bondi` (`setup/parts/flows/gr.ts`), the presets `gr-torus`, `gr-torus-spin` and
+  `gr-bondi`. The setup's velocity is the normal observer's, $`\tilde u / W`$.
+- Tests `gr-bondi` and `gr-torus` (`src/validation/gr.ts`), below.
+
+Measured:
+
+| test | result |
+|---|---|
+| Bondi-Michel flow, $`r_c = 8M`$, to $`t = 30M`$, held inside $`1.2M`$ and beyond $`7.4M`$ | mean density error over $`3M < r < 7M`$: 0.18% at $`32^3`$ ($`\Delta x = M/2`$), 0.039% at $`64^3`$: a ratio of 4.6. Largest error between the horizon and $`3M`$ at $`64^3`$: 0.9%. No cell floored |
+| Fishbone-Moncrief torus, $`a = 0.9375M`$, edge $`5M`$, peak $`9M`$, one orbit of the peak ($`175.5M`$), box $`48M`$ | density change summed over the grid, as a share of the mass: 15% at $`64^3`$, 4.5% at $`128^3`$ ($`\Delta x = 0.375M`$): a ratio of 3.4. Peak density 0.968 from 0.991; mass $`-1.4\times10^{-4}`$. No cell floored |
+
+Left of this stage: the float64 whole step with a metric and the GPU against it; dust on
+geodesics and the orbiting blob; ten orbits of the torus; the energy tally into the excised
+cells; floors that fall with radius; 2D; blocks. The plan below is as first written.
 
 - `gr/metric.wgsl` and `gr/metric_flat.wgsl`; `hydro/sr.wgsl` takes the metric in its state,
   recovery, flux and speeds. With the flat file the generated shader must equal today's, so the

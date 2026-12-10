@@ -604,6 +604,7 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
     // state that cannot be built here, such as a tabulated equation of state's before its table
     // is loaded, is not sampled: the run reports it.)
     const sr = spec.physics?.relativity === 'special';
+    // (On a hole's metric the limit is the metric's, which the simulator checks as it builds the state.)
     const floor = !!env.sampleFloor && (spec.parts ?? []).some((p) => p.kind === 'flow');
     let st: ReturnType<typeof sampleState> | null = null;
     if (sr || floor) {

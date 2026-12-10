@@ -152,8 +152,13 @@ export interface PhysicsSpec {
   pressure?: 'explicit' | 'implicit';
   /** the gas stored as its deviation from a reference state (SimConfig.reference): 'uniform' without gravity, 'column' in a uniform field */
   reference?: 'off' | 'uniform' | 'column';
-  /** special-relativistic gas, c = 1 in code units (SimConfig.relativity) */
-  relativity?: 'off' | 'special';
+  /** special-relativistic gas, c = 1 in code units, or that around a black hole, G = c = 1 (SimConfig.relativity) */
+  relativity?: 'off' | 'special' | 'general';
+  /**
+   * General relativity's black hole (SimConfig.metric): its mass and spin (a / M, along +z, between -1 and 1), its place (the origin unless given), and the Kerr-Schild radii within and beyond which
+   * cells are held at their initial state (0 or absent: 0.6 of the horizon's, and none).
+   */
+  metric?: { mass?: number; spin?: number; pos?: [number, number, number]; excise?: number; outer?: number };
   /** the density reconstructed along the adiabat, bounded where the gas is not smooth (SimConfig.isentropicRecon); on by default */
   isentropicRecon?: boolean;
   /** obstacles cut the cells they cross (SimConfig.cutCells): the liquid with implicit pressure */

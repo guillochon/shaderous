@@ -732,6 +732,22 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
   'physics.relativity': (doc, want, value, ctx) => {
     const ph = (doc.physics ??= {});
     if (!want || value === 'off') return delete ph.relativity, true;
+    // General relativity: a hole the grid resolves (its horizon an eighth of the box across the
+    // radius), on the uniform 3D Cartesian grid, without cooling.
+    if (value === 'general') {
+      setGeometry(doc, 'cartesian', ctx.g);
+      if (!setNdim(doc, 3, ctx)) return false;
+      setGrid(doc, ctx.g, 0);
+      ph.relativity = 'general';
+      setEos(doc, 'ideal', ctx.g);
+      ph.eosParams = { ...ph.eosParams, gamma: Math.min(ph.eosParams?.gamma ?? 5 / 3, 2) };
+      ph.gravity = 'off';
+      delete ph.cooling;
+      delete ph.coolParams;
+      ph.metric = { mass: (doc.domain?.box ?? 1) / 16, ...ph.metric };
+      return true;
+    }
+    delete ph.metric;
     ph.relativity = 'special';
     setEos(doc, 'ideal', ctx.g);
     ph.eosParams = { ...ph.eosParams, gamma: Math.min(ph.eosParams?.gamma ?? 5 / 3, 2) };
