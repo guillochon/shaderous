@@ -1,0 +1,369 @@
+# Plan: general-relativistic MHD on a fixed black-hole metric
+
+Status: draft, 2026-12-09. Nothing here is built. Every float32 figure below is an estimate
+until stage 1 measures it.
+
+## 1. Goal
+
+Run gas, with or without a magnetic field, around a spinning black hole: Bondi accretion, a
+Fishbone-Moncrief torus going turbulent by the magnetorotational instability, the plunge inside
+the innermost stable orbit and the funnel above the hole. The metric is fixed (Kerr, in
+Kerr-Schild coordinates); the gas does not act back on it. The runs use the engine that exists:
+the Cartesian grid and its blocks, axisymmetric (R, z), constrained transport, per-block
+timesteps, the page's views and the MCP tools.
+
+| Stage | Result | Size |
+|---|---|---|
+| 1 | Float64 reference: the metric, the GRMHD state and its recovery, a whole step; float32's limits measured | Medium |
+| 2 | GR hydrodynamics on the GPU: the special-relativistic path with a metric. Bondi flow, a torus at rest | Medium |
+| 3 | Special-relativistic MHD on the GPU (flat metric), uniform grid and blocks | Large |
+| 4 | GRMHD in 3D Cartesian Kerr-Schild: stages 2 and 3 joined. Magnetized Bondi, a turbulent torus | Medium |
+| 5 | Axisymmetric (R, z) GRMHD: the 2D torus, the run a laptop can do | Medium |
+| 6 | Floors, the horizon's tallies (accretion rate, flux on the hole), views, presets, setup options, docs | Medium |
+| 7 | Later: HLLC/HLLD through a local frame, cooling, a long 3D run on a pod | Open |
+
+Stages 2 and 3 do not depend on each other and can be built in either order or side by side;
+each ends with tests of its own.
+
+### Non-goals
+
+- A metric that evolves (no Einstein equations, no self-gravity of the gas, no neutron-star
+  mergers). The gas is a test fluid.
+- Newtonian gravity mixed with relativistic gas. With `relativity: "general"` the metric is the
+  only gravity; self-gravity, point masses, the galaxy potential and uniform fields are refused,
+  as they are for special relativity today.
+- Spherical Kerr-Schild grids. The spherical runs carry no magnetic field yet (§22 of
+  docs/numerics.md); a spherical GRMHD grid waits for that. It would be the better grid for a
+  thin disk, and section 9 says what it would take.
+- Equations of state other than the ideal gas with $`\Gamma \le 2`$; burning, radiation,
+  viscosity, conduction, the shearing box, rotating frames, comoving coordinates, particles.
+- Weak fields. Below $`M/r \sim 10^{-4}`$ the metric's terms sink toward float32's rounding of
+  the rest-mass terms (section 3); such runs are Newtonian ones.
+- Ray-traced images (light bending in the view). The views show the coordinate grid as it is.
+
+## 2. Formulation
+
+### The metric
+
+Kerr-Schild form, $`G = c = 1`$, mass $`M`$ and spin $`a`$ ($`|a| < M`$):
+
+```math
+g_{\mu\nu} = \eta_{\mu\nu} + 2H\,l_\mu l_\nu, \qquad
+H = \frac{M r^3}{r^4 + a^2 z^2}, \qquad
+l_\mu = \Big(1,\ \frac{rx + ay}{r^2 + a^2},\ \frac{ry - ax}{r^2 + a^2},\ \frac{z}{r}\Big),
+```
+
+with $`r`$ the larger root of $`r^4 - (x^2 + y^2 + z^2 - a^2)r^2 - a^2z^2 = 0`$. Three properties
+make this the metric to build on:
+
+- **Its determinant is flat space's.** $`\sqrt{-g} = 1`$ in Cartesian Kerr-Schild and $`R`$ in
+  the cylindrical form. Cell volumes, face areas, the divergence, and the divergence-free
+  condition $`\partial_i(\sqrt{-g}B^i) = 0`$ are the ones the grid has now. Constrained
+  transport, flux matching at refinement faces and restriction/prolongation need no change.
+- **It crosses the horizon smoothly.** The grid runs inside $`r_h = M + \sqrt{M^2 - a^2}`$ and
+  the cells near the ring are cut out (section 5); nothing inside can reach the outside but
+  numerical diffusion.
+- **Everything is in closed form**, with $`s = \sqrt{1 + 2H}`$:
+  $`\alpha = 1/s`$, $`\beta^i = 2H\,l_i/s^2`$, $`\gamma_{ij} = \delta_{ij} + 2Hl_il_j`$,
+  $`\gamma^{ij} = \delta_{ij} - 2Hl_il_j/s^2`$, $`g^{\mu\nu} = \eta^{\mu\nu} - 2Hl^\mu l^\nu`$. No
+  matrix is inverted, and each differs from flat space by a term proportional to $`H`$, formed
+  on its own, so slow gas far from the hole keeps its bits.
+
+The shader evaluates $`H`$, $`l`$ and their gradients from the cell's position
+(`gr/metric.wgsl`); nothing is stored per cell. `gr/metric_flat.wgsl` gives $`H = 0`$ as
+constants, so special-relativistic MHD is the same code with the metric folded away.
+
+A flat metric with `mass: 0` must give the special-relativistic results; $`a = 0`$ is
+Schwarzschild. Other fixed metrics (a boosted hole, two superposed holes, a star's
+Tolman-Oppenheimer-Volkoff metric) would be other files with the same interface; none is
+planned.
+
+### Stored state
+
+In the coordinate basis, with $`b^\mu`$ the field in the gas's frame and
+$`T^{\mu\nu} = (\rho h + b^2)u^\mu u^\nu + (p + b^2/2)g^{\mu\nu} - b^\mu b^\nu`$:
+
+```math
+D = \rho u^t, \qquad S_i = T^t{}_i, \qquad \mathcal{E} = -T^t{}_t - D, \qquad B^i = b^iu^t - b^tu^i .
+```
+
+```math
+\partial_t D + \partial_j(\rho u^j) = 0, \quad
+\partial_t S_i + \partial_j T^j{}_i = \tfrac12 T^{\mu\nu}\partial_i g_{\mu\nu}, \quad
+\partial_t \mathcal{E} + \partial_j(-T^j{}_t - \rho u^j) = 0, \quad
+\partial_t B^i + \partial_j(B^iv^j - B^jv^i) = 0,
+```
+
+with $`v^i = u^i/u^t`$ the coordinate velocity.
+
+- The momenta carry a lower index and the energy is $`-T^t{}_t`$, the energy at infinity. The
+  metric does not depend on time, so **the energy equation has no source**: total energy is
+  conserved to rounding, as it is in the Newtonian code with gravity in flux form.
+- On a flat metric this is exactly today's special-relativistic state $`(D, \mathbf{S}, \tau)`$,
+  in the same textures: `U1 = (D, S)`, `U2 = (E, e, D s, solid)`.
+- The induction equation is the Newtonian one with the coordinate velocity. The face field, the
+  edge electric fields of Gardiner & Stone and the corner upwinding stay as they are; only the
+  reference $`-\mathbf{v}\times\mathbf{B}`$ takes $`v^i = u^i/u^t`$.
+- Primitives: $`\rho`$, $`p`$, and $`\tilde u^i`$, the four-velocity projected into the frame of
+  the observer at rest in the slicing ($`W = \sqrt{1 + \gamma_{ij}\tilde u^i\tilde u^j}`$,
+  $`u^t = W/\alpha`$, $`u^i = \tilde u^i - \beta^iW/\alpha`$). This is the $`\mathbf{u} = W\mathbf{v}`$
+  the special-relativistic code already limits and reconstructs: no slope can make a face
+  faster than light, inside the horizon included.
+
+### The momentum source
+
+```math
+\tfrac12T^{\mu\nu}\partial_ig_{\mu\nu} = (\partial_iH)\,T^{\mu\nu}l_\mu l_\nu + 2H\,(T^{\mu\nu}l_\mu)\,\partial_il_\nu .
+```
+
+Both terms are proportional to $`H`$ or its gradient, with no cancellation between large terms.
+It is taken from the half-step state at the cell center. In (R, z) the flat geometry's own
+source joins it, as today (section 7).
+
+### Recovery
+
+The stored state is turned into the normal observer's: $`D_n = \alpha D`$, $`S_i^n = \alpha S_i`$,
+$`\tau_n = \mathcal{E} + (1 - \alpha)D + \beta^iS_i`$ (with $`1 - \alpha = 2H/[s(s + 1)]`$),
+$`\mathcal{B}^i = \alpha B^i`$. From there it is special-relativistic MHD with the metric
+$`\gamma_{ij}`$ for the dot products.
+
+- Without a field: the Galeazzi et al. (2013) root find the code has, with $`\gamma^{ij}`$ in
+  $`|\mathbf{S}|^2`$.
+- With a field: Kastaun, Kalinani & Ciolfi (2021), the same bracketed scheme extended to MHD
+  (one unknown, a root that always exists inside a known bracket, no rest-mass cancellation). A
+  fixed number of safeguarded Newton steps, as now.
+- The closed form used on every load keeps working without a field. With a field there is no
+  closed form from $`(D, S, \mathcal{E}, e, B)`$ that is as cheap, so the MHD path keeps the
+  primitives each recovery found beside the state (the hydro path has such a store,
+  `hydro/prim_store_on.wgsl`; stage 3 checks what the MHD path's textures have room for), and
+  only the passes that make a new state run the root find.
+- Cold or magnetically dominated gas takes its pressure from the carried entropy, as cold fast
+  gas does now.
+
+### Fluxes and wave speeds
+
+HLLE in the coordinate frame first. Along axis $`i`$, with the normal observer's velocity
+$`v^i = \tilde u^i/W`$ and $`c^2`$ the sound speed squared, or with a field Gammie et al.
+(2003)'s bound on the fast speed, $`c^2 = c_s^2 + v_A^2 - c_s^2v_A^2`$,
+$`v_A^2 = b^2/(\rho h + b^2)`$:
+
+```math
+\lambda_\pm = \frac{\alpha}{1 - v^2c^2}\Big[v^i(1 - c^2) \pm c\sqrt{(1 - v^2)\big(\gamma^{ii}(1 - v^2c^2) - v^iv^i(1 - c^2)\big)}\Big] - \beta^i .
+```
+
+The metric at a face is evaluated at the face center, once, so the two cells sharing it compute
+the same flux to the bit. The step's rate is the sum over axes of each one's fastest
+$`|\lambda|`$. HLLC and HLLD come later through a local orthonormal frame at the face
+(White, Stone & Gammie 2016), which lets the flat-space solvers be used unchanged (stage 7).
+
+### Integrators
+
+- **Without a field** (stage 2): the hydro path's MUSCL-Hancock step in conserved form, as for
+  special relativity, plus the source. It keeps blocks, per-block timesteps, species, the
+  passive scalar and obstacles as they are.
+- **With a field** (stages 3 to 5): the MHD path's van Leer predictor-corrector. Its stage 1
+  is already a first-order half step in conserved form followed by a conversion to primitives,
+  which is what a relativistic scheme wants.
+
+## 3. Single precision
+
+No production GRMHD code runs in float32, so stage 1 measures before anything is built on the
+GPU, with the float64 reference rounding every operation as the special-relativistic study did.
+What to expect:
+
+- **Far field.** A term of the source is $`\sim H\rho`$ against a momentum flux
+  $`\sim p + \rho v^2`$. Forming every metric quantity as "flat plus a term in $`H`$" keeps the
+  source exact to float32's relative precision however small $`H`$ is. What is lost is the
+  energy: $`\mathcal{E}`$ holds the binding energy $`-H\rho`$ beside the heat, so heat below
+  about $`10^{-6}H\rho`$ is rounding. A torus at $`r \sim 10M`$ with $`p/\rho \sim 10^{-3}`$ is
+  four orders above that.
+- **Strong field.** Kastaun et al.'s recovery loses the gas pressure when
+  $`b^2/p \gtrsim 10^5`$ (the pressure's error is about $`10^{-7}b^2`$). The funnel reaches that;
+  the entropy path and a cap on $`\sigma = b^2/\rho`$ cover it (section 5). A cap near 30 is
+  the first guess, against the 100 double-precision codes use.
+- **The speed limit** stays $`W \le 50`$; jets from such runs reach $`W \sim 10`$.
+- **Balance.** A torus at rest is not held by construction: the flux difference and the source
+  cancel to truncation error, second order. The well-balanced reconstruction is not extended to
+  this. Stage 2 measures how long a torus keeps its shape with no field, and that sets the
+  least resolution the presets use.
+- **Symmetry.** Sums over components go through `sum3`, as in the special-relativistic code. The
+  magnetic field's sums are not sorted yet; stage 3 sorts them.
+
+Stage 1 ends with a table like section 29's: the least $`\varepsilon`$ and the largest
+$`b^2/p`$ and $`W`$ recovered to 1% at $`r = 2, 10, 100, 1000\,M`$. If a limit is worse than
+the estimates above, the affected stage is redesigned before it is built.
+
+## 4. Stage 1: the float64 reference
+
+- `src/reference/gr_metric.ts`: Kerr-Schild $`H`$, $`l_\mu`$, their gradients, lapse, shift,
+  $`\gamma`$; Boyer-Lindquist to Kerr-Schild for setups; $`r_h`$, the innermost stable orbit, the
+  photon orbit. Tests: $`g^{\mu\alpha}g_{\alpha\nu} = \delta`$, $`\sqrt{-g} = 1`$, gradients
+  against finite differences, the source against Christoffel symbols.
+- `src/reference/grmhd.ts`: primitives to state, state to normal-observer state, both
+  recoveries, fluxes, wave speeds, the source. Tests: round trips over a grid of
+  $`(\rho, \varepsilon, W, b^2/p, r, a)`$; the flat metric gives `sr.ts`'s numbers.
+- `src/reference/grmhd_step.ts`: the whole step in 1D and 2D (HLLE, the van Leer integrator,
+  constrained transport), as `sr_hydro.ts` is for special relativity. Its results are what the
+  GPU is compared with to rounding.
+- Exact solutions as functions: the Bondi-Michel flow (Michel 1972; Hawley, Smarr & Wilson
+  1984), the Fishbone-Moncrief torus (1976), radial dust infall, circular geodesics.
+- The float32 study of section 3.
+
+Done when: the reference step holds a 1D Bondi flow (along a radial line of cells with the
+analytic state in the ghost cells) at second order, and the float32 table exists.
+
+## 5. Stage 2: GR hydrodynamics on the GPU
+
+`physics.relativity: "general"` with `physics.metric: { mass, spin, pos }`.
+
+- `gr/metric.wgsl` and `gr/metric_flat.wgsl`; `hydro/sr.wgsl` takes the metric in its state,
+  recovery, flux and speeds. With the flat file the generated shader must equal today's, so the
+  special-relativistic tests stay bit for bit.
+- The source, in the update and in the predictor's half step. The step's limit from the
+  source's acceleration, as for gravity.
+- **Excision.** Cells with $`r < r_x`$, a radius between the ring ($`r = 0`$) and the horizon
+  that stage 1 fixes from where the reference stays finite (AthenaK takes $`r = M`$), are held
+  at the floor state with the infall velocity of the metric and are not updated; the faces
+  around them compute fluxes as usual. They ride on the existing `solid` channel's plumbing but
+  absorb instead of reflecting. At least four cells must lie between $`r_x`$ and $`r_h`$; a setup
+  that does not resolve that is refused with the refinement it needs.
+- Floors applied in the normal observer's frame: density and pressure falling with radius
+  ($`\rho_\text{floor} \propto r^{-3/2}`$, $`p_\text{floor} \propto r^{-5/2}`$), $`W \le 50`$.
+- Setup: a `torus` part (Fishbone-Moncrief: inner edge, pressure maximum, entropy constant;
+  the spin comes from the metric) and a `bondi` flow (sonic radius, entropy). Both are built
+  on the CPU in float64 and transformed from Boyer-Lindquist.
+- Blocks: refinement zones around the hole (they exist); re-meshing recovers as it does now,
+  with each cell's own metric.
+
+Tests (`src/validation/gr.ts`):
+
+| test | passes when |
+|---|---|
+| flat metric against the special-relativistic suite | bit for bit |
+| `mass: 0` Kerr-Schild file against flat | to rounding |
+| GPU against the float64 step, 20 steps of a 2D Bondi flow | $`10^{-5}`$ |
+| dust falling radially from rest | $`u^r(r)`$ of the geodesic |
+| Bondi-Michel flow, $`a = 0`$, three resolutions | second order; steady to the truncation error |
+| a blob on a circular orbit at $`r = 8M`$, $`a = 0`$ and $`0.9`$ | period $`2\pi(r^{3/2} + a)`$ to 1% |
+| Fishbone-Moncrief torus without a field, $`a = 0`$ and $`0.9375`$, 10 orbits | peak density within a few percent (the figure sets the presets' resolution) |
+| total energy with closed outer faces | change equals the tallied loss into the excised cells |
+| the same torus on 3 levels | the uniform grid's result |
+
+## 6. Stage 3: special-relativistic MHD
+
+`relativity: "special"` with a magnetic field, on the flat metric file. This is the largest
+stage: the MHD path's state, conversions and solver all change, though its passes and buffers
+do not.
+
+- `mhd/rel.wgsl`: state from primitives, the Kastaun recovery, the entropy path, fluxes, fast
+  speed bound. `mhd/riemann/rel_hlle.wgsl`.
+- The stage's three passes (fluxes, edge fields, update) keep their layout. The flux pass
+  reconstructs $`(\rho, \tilde u, p)`$ and the tangential field; the edge pass's reference
+  field takes the coordinate velocity; the update writes $`(D, S, \mathcal{E})`$ and the faces,
+  then recovers.
+- The first-order flux correction (`mhd/fofc.wgsl`) takes a failed recovery (no root in the
+  bracket, a floor hit) as its trigger besides negative density and pressure.
+- Shock flag from the total pressure $`p + b^2/2`$, as now.
+- Blocks: `mhd/amr_*.wgsl` the same way; restriction and prolongation act on the state and the
+  faces, then recover. Per-block timesteps: the half-step ghosts are built as relativistic gas,
+  as the special-relativistic hydro path does.
+- The field's sums of squares and dot products sorted (`sum3`).
+
+Tests (`src/validation/srmhd.ts`), exact or published references:
+
+| test | passes when |
+|---|---|
+| GPU against the float64 step | $`10^{-5}`$ |
+| zero field against the special-relativistic hydro suite's HLLE results | to the integrators' difference (documented) |
+| Balsara (2001) shock tubes 1 to 5, 1600 cells against the float64 step at 16000 | L1 falling at first order; plateaus of Giacomazzo & Rezzolla (2006) to 1% |
+| the tubes along x, y, z | equal to $`10^{-6}`$ |
+| circularly polarized Alfvén wave at large amplitude (Del Zanna et al. 2007), 1D and oblique 2D | second order |
+| field loop carried at 0.5 | magnetic energy as the Newtonian loop's |
+| relativistic rotor and Orszag-Tang (Del Zanna et al. 2003; Beckwith & Stone 2011) | published maxima to a few percent; $`\nabla\cdot B`$ at rounding |
+| Komissarov (1999) cylindrical blast, weak and strong field | runs to the end; symmetric to the bit (weak), no floor outside the blast |
+| blocks without refinement against the uniform grid | equal |
+| a field loop crossing two levels | $`\nabla\cdot B`$ at rounding; energy as uniform |
+
+## 7. Stages 4 and 5: GRMHD
+
+**Stage 4, 3D Cartesian.** The MHD path takes `gr/metric.wgsl`: the conversions gain lapse,
+shift and $`\gamma`$; the flux pass evaluates the metric at each face; the update adds the
+source; excision holds the faces of excised cells (their edge fields are the infalling flow's,
+so flux threads the hole and stays divergence-free). The torus part gains a field from a
+vector potential on the edges, $`A_\phi \propto \max(\rho - \rho_\text{cut}, 0)`$ (weak, one
+loop) or the strong-flux form of the code comparison (Porth et al. 2019), normalized by
+$`\beta_\text{min}`$. With $`\sqrt{-g} = 1`$ the field is the plain discrete curl, as now.
+
+| test | passes when |
+|---|---|
+| zero field against stage 2 | to the integrators' difference |
+| flat metric against stage 3 | bit for bit |
+| Bondi flow with a radial field (the flow is unchanged by it), $`b^2/\rho`$ at the horizon 1 and 10 | second order in $`\rho`$, $`u^r`$; the field's $`r^{-2}`$ kept |
+| Gammie (1999) magnetized inflow in the equatorial plane | HARM's errors' order |
+| torus with one field loop, $`a = 0.9375`$, to $`t = 2000M`$ at low resolution | MRI grows at the linear rate's order; $`\dot M`$ and $`\phi_\text{BH} = \Phi/\sqrt{\dot M}`$ within the code comparison's spread for the lowest resolution |
+| $`\nabla\cdot B`$ everywhere outside the excised cells | rounding, for the whole run |
+
+**Stage 5, (R, z).** Cylindrical Kerr-Schild has the determinant of flat cylindrical
+coordinates, and in the orthonormal triad the code's (R, z) runs use, the flat part of the
+metric is $`\delta_{ij}`$ with $`l = (rR/(r^2 + a^2),\ -aR/(r^2 + a^2),\ z/r)`$ along
+$`(R, \phi, z)`$. So the run is the special-relativistic (R, z) scheme (its face weights, its
+lever arm for $`S_\phi`$, its source $`T^{\hat\phi}{}_{\hat\phi}/R`$ in place of
+$`p + S_\phi v_\phi`$) plus the metric's source and algebra. Angular momentum about the axis is
+then conserved to rounding, which Cartesian runs do not give. The magnetic field on (R, z)
+blocks exists (PR #16); stage 5 gives it the relativistic state.
+
+Tests: the stage 2 torus and Bondi flow in (R, z) against 3D; the magnetized torus in 2D to
+$`t = 2000M`$ (the channel flows and their breakup; no sustained turbulence is expected in
+axisymmetry); angular momentum and energy budgets closed against the horizon's tallies.
+
+## 8. Stage 6: what a person sees
+
+- **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
+  option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the
+  option table and the random tests' draws. Lengths are in code units with $`M`$ free, so
+  $`M = 1`$ makes them gravitational radii.
+- **Presets.** Bondi accretion; a torus in (R, z) with and without a field; a 3D torus on
+  refined blocks; a tilted torus (the Cartesian grid takes any tilt at no cost).
+- **Fields.** $`\rho`$, $`p`$, $`W`$, $`b^2`$, $`\sigma = b^2/\rho`$, $`\beta = 2p/b^2`$, the
+  radial four-velocity, the specific energy $`-u_t`$ (unbound where it exceeds 1) and angular
+  momentum $`u_\phi`$. The excised region drawn black, with the horizon, the ergosphere and
+  the innermost stable orbit as optional outlines.
+- **Tallies.** Mass, energy and angular momentum fluxes and the magnetic flux through a shell
+  just outside the horizon, as time series in the diagnostics graphs and the MCP `diagnostics`
+  tool; `stats`, `slice` and `probe` give proper primitives, as for special relativity.
+- **Floors** for magnetized runs: the cap on $`\sigma`$ (mass added in the normal frame), a
+  least $`\beta`$, and a count of floored cells in the diagnostics.
+- **Docs.** A section 30 of docs/numerics.md with the measured tables; docs/setups.md; the
+  paper's future-work line becomes a subsection. This plan is deleted when it is done.
+
+## 9. Open questions and risks
+
+1. **Float32** (section 3). The plan's largest unknown, which is why stage 1 comes first and
+   builds nothing on the GPU.
+2. **Resolution in Cartesian coordinates.** The horizon needs about 8 cells across $`r_h`$ and
+   the torus sits at 10 to 40 $`M`$, so a 3D run needs 4 or 5 levels, fixed in place. The
+   MRI's fastest mode in a $`\beta = 100`$ torus is a few percent of the scale height, which a
+   laptop will not resolve in 3D; the 3D presets will be under-resolved demonstrations, and
+   the measured runs go to a pod. The (R, z) stage is what makes the feature usable in the
+   page.
+3. **The excision boundary with a field.** Holding cells fixed next to evolving faces is where
+   Cartesian GRMHD codes see trouble. If the faces' treatment in stage 4 leaves noise at the
+   horizon, the fallback is to evolve the excised cells with first-order fluxes and reset only
+   their gas, not their field.
+4. **Cost.** The relativistic conversions and the metric at every face roughly double the
+   arithmetic of a Newtonian MHD step; the root find adds to it. Measured in stages 2 and 3
+   (shader compile time too: the ANEOS shaders showed how a large inlined function costs).
+5. **A spherical grid** would resolve the horizon and a thin disk far better. It needs the
+   magnetic field in spherical coordinates first (not built), and then this plan's algebra
+   with spherical Kerr-Schild's $`\sqrt{-g} = (r^2 + a^2\cos^2\theta)\sin\theta`$ in place of
+   the flat weights. A separate plan, after this one.
+
+## References
+
+Balsara 2001, ApJS 132, 83. Beckwith & Stone 2011, ApJS 193, 6. Del Zanna, Bucciantini &
+Londrillo 2003, A&A 400, 397. Del Zanna et al. 2007, A&A 473, 11. Fishbone & Moncrief 1976,
+ApJ 207, 962. Galeazzi et al. 2013, PRD 88, 064009. Gammie 1999, ApJ 522, L57. Gammie,
+McKinney & Tóth 2003, ApJ 589, 444. Giacomazzo & Rezzolla 2006, JFM 562, 223. Hawley, Smarr &
+Wilson 1984, ApJ 277, 296. Kastaun, Kalinani & Ciolfi 2021, PRD 103, 023018. Komissarov 1999,
+MNRAS 303, 343. Michel 1972, Ap&SS 15, 153. Porth et al. 2019, ApJS 243, 26. Stone et al. 2024
+(AthenaK), arXiv:2409.16053. White, Stone & Gammie 2016, ApJS 225, 22.
