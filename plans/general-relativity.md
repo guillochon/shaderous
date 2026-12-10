@@ -443,8 +443,8 @@ cells on the plane; the option rule is `relativity.grid`.
 | `gr-rz-torus`, 64 and 128 cells to $`R = 48M`$, one orbit | density change 7.2% and 1.4% of the mass; angular momentum about the axis conserved to $`2\times10^{-9}`$ |
 
 Left of stage 5: the magnetic field in (R, z) (`mhd/rel.wgsl` on the plane, the field's part of
-$`T^\phi{}_\phi`$, the faces' areas in the constrained transport), the magnetized torus in 2D, a
-preset.
+$`T^\phi{}_\phi`$, the faces' areas in the constrained transport), the magnetized torus in 2D.
+The preset `gr-torus-rz` is the spinning hole's torus at 256 cells to 48 M (1000 M in 3 s).
 
 **Stage 5, (R, z).** Cylindrical Kerr-Schild has the determinant of flat cylindrical
 coordinates, and in the orthonormal triad the code's (R, z) runs use, the flat part of the

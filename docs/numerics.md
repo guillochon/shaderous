@@ -5740,7 +5740,8 @@ the fluxes and the source are the 3D run's, evaluated on the plane. What axisymm
 grid's, as for special relativity in section 30: the radial faces' areas, the lever arm of the
 momentum about the axis (which then has no source and is conserved to rounding), and the radial
 momentum's source $`T^\phi{}_\phi/R = (p + S_\phi u^\phi/u^t)/R`$. The half step's geometric
-terms take the metric's energy flux. The hole is on the axis.
+terms take the metric's energy flux. The hole is on the axis. The preset `gr-torus-rz` is the
+torus about the spinning hole so.
 
 | run | result |
 |---|---|

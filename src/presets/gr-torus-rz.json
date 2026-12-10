@@ -1,0 +1,69 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "gr-torus-rz",
+  "name": "Torus around a spinning black hole",
+  "group": "General relativity",
+  "family": "gr-torus",
+  "familyName": "Torus around a black hole",
+  "variant": "Spin 0.94, axisymmetric (R, z)",
+  "blurb": "The torus around the hole of spin 0.9375 as an axisymmetric run: the plane of R and z, with the hole on the axis, at twice the resolution of the 3D run and a small part of its cost. The angular momentum about the axis is conserved to rounding, so the torus holds its shape for many turns (one turn of its pressure maximum takes 176 M); the thin gas around it falls through the horizon.",
+  "domain": {
+    "ndim": 2,
+    "n": 256,
+    "amr": 0,
+    "box": 48,
+    "supports2d": true,
+    "geometry": "cylindrical",
+    "bc": {
+      "lo": [
+        2,
+        1,
+        0
+      ],
+      "hi": [
+        1,
+        1,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "general",
+    "metric": {
+      "mass": 1,
+      "spin": 0.9375,
+      "excise": 1.0
+    },
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-16
+    },
+    "riemann": "hll",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "gr-torus",
+      "rIn": 5,
+      "peak": 1.8
+    }
+  ],
+  "run": {
+    "tEnd": 2000,
+    "checkpointDt": 10
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}
