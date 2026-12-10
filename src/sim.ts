@@ -1892,7 +1892,7 @@ export function packBrush(b: BrushOp): ArrayBuffer {
 }
 
 /** Channels of the diagnostics reduction (DIAG_OPS). */
-const DIAG_CHANNELS = 25;
+const DIAG_CHANNELS = 28;
 /** Number of floats the diagnostics readback holds: clock (4), reduction, the Masses block. */
 /** Floats and bytes of the clock (hydro/common.wgsl Clock). */
 export const CLOCK_FLOATS = 11;
@@ -2138,7 +2138,7 @@ export function packParams(
 }
 
 // Channel layout of the diagnostics reduction (hydro/diagnostics.wgsl).
-export const DIAG_OPS = [SUM, SUM, SUM, SUM, SUM, SUM, SUM, MAX, SUM, SUM, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, SUM, SUM, SUM, SUM, SUM];
+export const DIAG_OPS = [SUM, SUM, SUM, SUM, SUM, SUM, SUM, MAX, SUM, SUM, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM];
 
 export interface Diagnostics {
   t: number;
@@ -2198,6 +2198,12 @@ export interface Diagnostics {
    * eInt then does not, and the largest |div B| dx relative to the largest |B|.
    */
   magnetic?: MagDiagnostics;
+  /**
+   * Around a black hole (SimConfig.metric): what goes in through the horizon per unit time, summed
+   * over a shell two cells thick just outside it (MagDiagnostics.hole describes each; without a
+   * magnetic field the flux and phi are 0).
+   */
+  hole?: NonNullable<MagDiagnostics['hole']>;
   /** With radiation transport: its totals, luminosity and warnings (radiation/passes.ts). */
   radiation?: RadDiagnostics;
   /** With light particles: their totals (particles/particles.ts). */
@@ -4173,6 +4179,7 @@ export class Sim implements Simulation {
       const a = new Float32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
       const diag = withForces(diagnosticsFrom(a, this.nMasses), a, this.cfg);
+      if (this.cfg.relativity === 'general') diag.hole = { mdot: a[CLOCK_FLOATS + 25], flux: 0, phi: 0, edot: a[CLOCK_FLOATS + 26], ldot: a[CLOCK_FLOATS + 27] };
       if (cosmologyOf(this.cfg)) this.lastScale = withScale(diag, a).scale;
       if (li) withLayzerIrvine(diag, a.subarray(LI_FLOAT));
       if (diag.steps === 0 && diag.dt === 0) diag.dt = await this.previewDt();
@@ -4182,6 +4189,7 @@ export class Sim implements Simulation {
         diag.magnetic = await this.mhd.diagnostics(this.cur);
         // (With relativity the internal energy is the gas's own already, and the field's is in
         // the other part of tau; the Lorentz factor and the floored cells are the field's pass's.)
+        if (diag.magnetic.hole) diag.hole = diag.magnetic.hole;
         const rel = diag.magnetic.rel;
         if (rel) {
           diag.maxMach = rel.wMax;

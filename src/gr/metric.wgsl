@@ -148,6 +148,9 @@ fn gr_dr(x: vec3<f32>) -> vec3<f32> {
   let Q = max(sqrt(pp * pp + 4.0 * a * a * x.z * x.z), 1.0e-30);
   return vec3<f32>(x.x * r, x.y * r, x.z * (r * r + a * a) / r) / Q;
 }
+// The thickness in cells of the shell just outside the horizon over which the diagnostics sum
+// what crosses it (hydro/diagnostics.wgsl, mhd/diagnostics.wgsl).
+const GR_HOLE_SHELL = 2.0;
 // The horizon's radius, M + sqrt(M^2 - a^2).
 fn gr_horizon() -> f32 { return GR_M + sqrt(max(GR_M * GR_M - GR_A * GR_A, 0.0)); }
 

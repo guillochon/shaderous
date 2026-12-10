@@ -133,6 +133,22 @@ fn red_cell(c: vec3<i32>) -> Red {
     r0[17] = w.p;
     r0[18] = sp;
     r0[19] = sp;
+    // Around a black hole: the rest mass, energy and angular momentum about the spin axis going
+    // in through the horizon, summed over the shell of cells just outside it and divided by its
+    // thickness (the gas alone: a run with a field takes them from mhd/diagnostics.wgsl).
+    if (GR) {
+      let x = gr_cell_x(c);
+      let rr = gr_radius(x);
+      let wsh = GR_HOLE_SHELL * P.dx;
+      if (rr >= gr_horizon() && rr < gr_horizon() + wsh) {
+        let k = gr_kin(w.u);
+        let ur = dot(k.ui, gr_dr(x));
+        let wt = w.rho + sr_gamma() / (sr_gamma() - 1.0) * w.p;
+        r0[25] = -w.rho * ur * dv / wsh;
+        r0[26] = -wt * ur * k.en * dv / wsh;
+        r0[27] = -wt * ur * (x.x * k.ul.y - x.y * k.ul.x) * dv / wsh;
+      }
+    }
   }
   return r0;
 }

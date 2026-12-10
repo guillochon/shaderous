@@ -444,12 +444,11 @@ axisymmetry); angular momentum and energy budgets closed against the horizon's t
 
 Built so far, of the list below: the setup option, its rules and the three presets (stages 2 to
 4); the tally of rest mass, magnetic flux, energy and angular momentum through the horizon
-(`mhd/diagnostics.wgsl`, the `hole` rows of the diagnostics; within 0.4%, 0.5% and 0.1% of the
+(`hydro/diagnostics.wgsl` and `mhd/diagnostics.wgsl`, the `hole` rows of the diagnostics; within 0.4%, 0.5% and 0.1% of the
 Bondi-Michel flow's own at $`64^3`$; in the torus preset $`\dot M \approx 0.02`$ and $`\phi \approx 0.07`$ at
 $`1000M`$, far from arrested); the largest Lorentz factor and the count of floored cells from
 the gas recovered with its field; section 31 of docs/numerics.md. Left: the fields ($`b^2`$, $`\sigma`$, $`-u_t`$, $`u_\phi`$) and the outlines, the
-MCP tools' proper primitives with a field, the tally without a field (it is in the magnetic
-pass), the remaining presets.
+MCP tools' proper primitives with a field, the remaining presets.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

@@ -16,8 +16,6 @@
 #include "gravity/bh.wgsl"
 #include "mhd/mri.wgsl"
 
-const HOLE_SHELL = 2.0;
-
 fn red_cell(c: vec3<i32>) -> Red {
   let B = bcell(c);
   var div = 0.0;
@@ -42,7 +40,7 @@ fn red_cell(c: vec3<i32>) -> Red {
   let dk = disk_channels(B, u1.x, u1.yzw, p, cell_pos(c), P.dx, P.geom.x);
   for (var i = 0; i < DISK_CHANNELS; i++) { r[4 + i] = dk[i]; }
   // Around a black hole (gr/metric.wgsl): what crosses the horizon, summed over the shell of
-  // cells within HOLE_SHELL cells outside it and divided by its thickness: the rest mass,
+  // cells within GR_HOLE_SHELL cells outside it and divided by its thickness: the rest mass,
   // -rho u^r, and half the absolute magnetic flux, |B^r| / 2 (the flux through one hemisphere of
   // a field that threads the hole).
   // Relativity: the largest Lorentz factor (the normal observer's on a metric) and the cells on
@@ -61,7 +59,7 @@ fn red_cell(c: vec3<i32>) -> Red {
     let x = gr_cell_x(c);
     let rr = gr_radius(x);
     let rh = gr_horizon();
-    let wsh = HOLE_SHELL * P.dx;
+    let wsh = GR_HOLE_SHELL * P.dx;
     if (rr >= rh && rr < rh + wsh) {
       gr_at(x);
       let w = rel_prim(u1, textureLoad(U2, c, 0), B);

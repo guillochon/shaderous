@@ -71,7 +71,13 @@ async function bondiRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number
         worst = Math.max(worst, e);
       } else if (c.r > 1.7 && c.r <= 3) inner = Math.max(inner, e);
     }
-    return { l1: sum / cnt, worst, inner, steps, floored: d.floored, t: d.t };
+    // The tally through the horizon against the flow's own rates (as bondiFieldRun).
+    const xh: V3 = [2.25, 0, 0];
+    const qh = flow(xh);
+    const kh = kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh));
+    const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kh.ui[0];
+    const hole = d.hole!;
+    return { l1: sum / cnt, worst, inner, steps, floored: d.floored, t: d.t, mdot: hole.mdot / mdot - 1, edot: hole.edot / hole.mdot / ((1 + (gamma / (gamma - 1)) * qh.p / qh.rho) * kh.mut) - 1 };
   });
 }
 
@@ -144,7 +150,7 @@ async function bondiFieldRun(gpu: Parameters<TestDef['run']>[0], n: number, t: n
     const xh: V3 = [2.25, 0, 0];
     const qh = flow(xh);
     const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).ui[0];
-    const hole = d.magnetic!.hole!;
+    const hole = d.hole!;
     // (The energy per unit rest mass going in: the flow's Bernoulli constant h (-u_t); the field along the flow carries none.)
     const bern = (1 + (gamma / (gamma - 1)) * qh.p / qh.rho) * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).mut;
     return { l1: sum / cnt, worst, field: bsum / cnt, fieldWorst: bworst, sigma, steps, floored, t: d.t, divB: div, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1, wMax: d.maxMach, edot: hole.edot / hole.mdot / bern - 1, ldot: hole.ldot / hole.mdot };
@@ -198,8 +204,8 @@ export const GR_TESTS: TestDef[] = [
       const hi = await bondiRun(gpu, 64, 30);
       const ratio = lo.l1 / hi.l1;
       return {
-        pass: hi.l1 < 0.001 && ratio > 3 && hi.floored === 0 && lo.floored === 0,
-        metrics: { l1_64: hi.l1, l1_32: lo.l1, ratio, worst_64: hi.worst, near_horizon_64: hi.inner, steps_64: hi.steps, t: hi.t, floored: hi.floored },
+        pass: hi.l1 < 0.001 && ratio > 3 && hi.floored === 0 && lo.floored === 0 && Math.abs(hi.mdot) < 0.05 && Math.abs(hi.edot) < 0.01,
+        metrics: { l1_64: hi.l1, l1_32: lo.l1, ratio, worst_64: hi.worst, near_horizon_64: hi.inner, horizon_mdot_64: hi.mdot, horizon_mdot_32: lo.mdot, horizon_energy_per_mass_64: hi.edot, steps_64: hi.steps, t: hi.t, floored: hi.floored },
       };
     },
   },

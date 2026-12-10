@@ -5697,7 +5697,7 @@ full, the solutions' steadiness at second order in float64, and single precision
 | `srmhd-alfven`: a circularly polarized Alfvén wave with $`B_\perp = B_0`$ ([Del Zanna et al. 2007](https://doi.org/10.1051/0004-6361:20077093)), $`v_A = 0.38`$, one period | L1 error of the transverse field 0.023 at 32 cells, 0.0040 at 64: a ratio of 5.6 |
 | `srmhd-orszag-tang`: the vortex of [Beckwith & Stone (2011)](https://doi.org/10.1088/0067-0049/193/1/6) at $`v = 0.5`$, $`128^2`$ to $`t = 1`$ | mass conserved to $`10^{-9}`$, energy to $`10^{-10}`$; $`\nabla\cdot B`$ $`8\times10^{-8}`$; density to 3.1 times its start, Lorentz factor to 1.73; no cell floored |
 
-**What crosses the horizon** (`mhd/diagnostics.wgsl`; a run with a field). The Kerr-Schild
+**What crosses the horizon** (`hydro/diagnostics.wgsl`, and with a field `mhd/diagnostics.wgsl`). The Kerr-Schild
 radius $`r`$ is a function of the Cartesian coordinates, and the coordinates' volume element is
 the metric's ($`\sqrt{-g} = 1`$), so the flux of a vector $`V^i`$ through the sphere of radius
 $`r`$ is its integral $`\int V^i\,\partial_i r\,dV`$ over a thin shell, over the shell's
@@ -5717,8 +5717,9 @@ $`T^i{}_\mu = (\rho h + b^2)u^iu_\mu - b^ib_\mu`$ (the pressure's part has no co
 $`\partial_i r`$), gives the energy $`\dot E`$ (rest mass included) and the angular momentum
 about the spin axis $`\dot L`$ going in: $`1 - \dot E/\dot M`$ is the efficiency of the
 accretion. They are rows of the diagnostics panel and columns of its CSV (`hole_mdot`,
-`hole_flux`, `hole_phi`, `hole_edot`, `hole_ldot`), and `magnetic.hole` in the diagnostics of
-the API. Against the Bondi-Michel flow along a monopole (`grmhd-bondi`), whose rates are known:
+`hole_flux`, `hole_phi`, `hole_edot`, `hole_ldot`), and `hole` in the diagnostics of the API
+(without a field the flux is 0 and the stress is the gas's alone; `gr-bondi` then has
+$`\dot M`$ low by 0.37% and $`\dot E/\dot M`$ within 0.03% at $`64^3`$). Against the Bondi-Michel flow along a monopole (`grmhd-bondi`), whose rates are known:
 $`\dot M`$ low by 2.1% at $`32^3`$ and 0.40% at $`64^3`$, $`\Phi`$ by 2.2% and 0.50%;
 $`\dot E/\dot M`$ within 0.11% of the flow's Bernoulli constant $`h\,(-u_t)`$ at $`64^3`$,
 $`\dot L/\dot M`$ $`10^{-9}`$.
@@ -5730,7 +5731,7 @@ The view and the stream use the field, and the view's field strength and plasma 
 the field in the gas's frame, $`\sqrt{b^2}`$ and $`2p/b^2`$.
 
 **Not yet:** the adaptive mesh, 2D, cooling and species with a metric, floors that fall with
-radius, the tally through the horizon of a run without a field; with a field, also HLLD,
+radius; with a field, also HLLD,
 curved coordinates and resistivity.
 
 ## References
