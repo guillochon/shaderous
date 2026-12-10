@@ -211,7 +211,7 @@ async function bondiFieldRun(gpu: Parameters<TestDef['run']>[0], n: number, t: n
  * error over 3 M < r < rHi by volume (each cell recovered with the monopole's own field at its
  * center, which the flow leaves as it is), and the tallies through the horizon.
  */
-async function bondiFieldAmrRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number, levels: number, beta: number, box = 32, rOut = 15, rHi = 12) {
+async function bondiFieldAmrRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number, levels: number, beta: number, box = 32, rOut = 15, rHi = 12, over: Partial<SimConfig> = {}) {
   const bh = { mass: 1, spin: 0 };
   const gamma = 4 / 3;
   const flow = bondi(bh, { rCrit: 8, K: 1, gamma });
@@ -230,11 +230,15 @@ async function bondiFieldAmrRun(gpu: Parameters<TestDef['run']>[0], n: number, t
     return (C * (corner(X, u + h, v + h) - corner(X, u - h, v + h) - corner(X, u + h, v - h) + corner(X, u - h, v - h))) / (dx * dx);
   };
   const pr = { ...grProblem('grmhd-amr-bondi', t, box, gamma, bh, (x) => flow(x)), mhd: { face: () => face } } as Problem;
-  return withAmr(gpu, pr, n, { ...GR(bh, 1.2, rOut), amrLevels: levels }, async (sim) => {
+  return withAmr(gpu, pr, n, { ...GR(bh, 1.2, rOut), amrLevels: levels, ...over }, async (sim) => {
     // (The monopole's charge is in the eight cells at the center, held: the largest divergence
     // is theirs, and stays as it started if the faces around every other cell keep theirs.)
     const div0 = (await sim.diagnostics()).magnetic?.divB ?? -1;
     const steps = await sim.runToEnd();
+    // (Per-block timesteps: the slowest bin in use, and the block updates done against those of one timestep.)
+    const binsNow = await sim.readBins();
+    const topBin = Math.max(...sim.tree.leaves().map((l) => binsNow[l.slot]));
+    const work = over.timeBins ? await sim.binWork() : null;
     const d = await sim.diagnostics();
     const c = await sim.readLeaves();
     let sum = 0;
@@ -275,7 +279,7 @@ async function bondiFieldAmrRun(gpu: Parameters<TestDef['run']>[0], n: number, t
     const qh = flow(xh);
     const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).ui[0];
     const hole = d.hole!;
-    return { snapRho: ssum / vol, snapP: psum / vol, l1: sum / vol, worst, fine, coarse, bad, steps, cells: c.count, floored: d.floored, t: d.t, regrids: sim.regrids, divB: (d.magnetic?.divB ?? -1) / div0 - 1, eMag: d.magnetic?.eMag ?? 0, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
+    return { topBin, work: work ? work.updates / work.single : 1, snapRho: ssum / vol, snapP: psum / vol, l1: sum / vol, worst, fine, coarse, bad, steps, cells: c.count, floored: d.floored, t: d.t, regrids: sim.regrids, divB: (d.magnetic?.divB ?? -1) / div0 - 1, eMag: d.magnetic?.eMag ?? 0, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
   });
 }
 
@@ -701,6 +705,22 @@ export const GR_TESTS: TestDef[] = [
       return {
         pass: r.bad === 0 && r.l1 < 0.003 && r.worst < 0.03 && r.t > 29.9 && r.fine === 0.25 && r.coarse === 0.5 && Math.abs(r.mdot) < 0.02 && Math.abs(r.flux) < 0.02 && Math.abs(r.divB) < 1e-4 && r.snapRho < 0.003 && r.snapP < 0.003,
         metrics: { l1: r.l1, worst: r.worst, saved_density: r.snapRho, saved_pressure: r.snapP, mdot_error: r.mdot, flux_error: r.flux, divB_change: r.divB, finest_cell: r.fine, coarsest_cell: r.coarse, regrids: r.regrids, cells: r.cells, steps: r.steps, floored: r.floored, t: r.t },
+      };
+    },
+  },
+  {
+    id: 'grmhd-amr-bins',
+    name: 'General relativity with a magnetic field: per-block timesteps',
+    criterion: 'The inflow of grmhd-amr-bondi to t = 12 M with blocks stepping up to 4 times less often than the fastest (timeBins 2): blocks in a slower bin (few: the inflow is as fast in the coarse blocks of a box this small); every cell finite; the density error over 3 M < r < 12 M below 0.3% in the mean and 3% at worst, and within a tenth of the error with one timestep; the rest mass and the flux through the horizon within 2%; the largest divergence over the largest field within 0.2% of its start.',
+    async run(gpu) {
+      const one = await bondiFieldAmrRun(gpu, 128, 12, 2, 1);
+      const e = await bondiFieldAmrRun(gpu, 128, 12, 2, 1, 32, 15, 12, { timeBins: 2, timeBinsAlways: true });
+      return {
+        pass: e.bad === 0 && e.topBin >= 1 && e.work < 1 && e.l1 < 0.003 && e.worst < 0.03 && Math.abs(e.l1 / one.l1 - 1) < 0.1 && Math.abs(e.mdot) < 0.02 && Math.abs(e.flux) < 0.02 && Math.abs(e.divB) < 2e-3 && e.t > 11.9,
+        metrics: {
+          l1: e.l1, l1_one_timestep: one.l1, worst: e.worst, worst_one_timestep: one.worst, mdot_error: e.mdot, mdot_error_one_timestep: one.mdot, flux_error: e.flux, flux_error_one_timestep: one.flux,
+          divB_change: e.divB, slowest_bin: e.topBin, block_updates: e.work, steps: e.steps, steps_one_timestep: one.steps, floored: e.floored, cells: e.cells,
+        },
       };
     },
   },

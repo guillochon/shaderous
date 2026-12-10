@@ -30,14 +30,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     k = KMAX;
     for (var ch = 0u; ch < 8u; ch++) {
       let c = bt(slot, 12u + ch);
-      if (c >= 0) { k = min(k, KIN[1u + u32(c)]); }
+      // (The first sweep reads leaves alone. With a field the first guess is written for the
+      // leaves only (amr/bins_init.wgsl over the leaf list), so a parent's bin is still the last
+      // cycle's there: read, the fastest block anywhere under a parent brought the coarse leaves
+      // beside that parent down to its bin, and they every finer leaf beside them, level by
+      // level, until a torus on three levels of refinement whose leaves asked for bins 1 to 3 stepped all at 0.)
+      if (c >= 0 && (!DILATE || blk_leaf(c))) { k = min(k, KIN[1u + u32(c)]); }
     }
   } else {
     let nf = select(6u, 4u, is2d());
     for (var f = 0u; f < nf; f++) {
       let nb = bt(slot, 6u + f);
       if (nb >= 0 && nb != slot) {
-        k = min(k, KIN[1u + u32(nb)] + select(1u, 0u, DILATE));
+        if (!DILATE || blk_leaf(nb)) { k = min(k, KIN[1u + u32(nb)] + select(1u, 0u, DILATE)); }
       } else if (nb == -1) {
         k = min(k, KIN[1u + u32(bt(slot, 20u + f))]);
       }

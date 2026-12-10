@@ -2018,7 +2018,13 @@ as GADGET-2 ([Springel 2005][Springel2005]).
   A block in bin $`k`$ advances $`2^k\Delta t_\text{min}`$ at a time.
 - A first sweep lowers every block to the bin of its fastest face neighbor (once, so each fast
   region widens by one block). Further sweeps enforce two rules: face neighbors are at most
-  one bin apart, and a block is never slower than a coarser neighbor.
+  one bin apart, and a block is never slower than a coarser neighbor. The first sweep reads
+  leaves alone. With a field the first guess is written for the leaves only, and a parent
+  still held the last cycle's bin: read, the fastest block anywhere under a parent brought the
+  coarse leaves beside that parent to its bin, and they every finer leaf beside them, so a
+  mesh of several levels around one fast region stepped nearly all at the fastest bin (a
+  magnetized torus on three levels of refinement whose leaves asked for bins 1 to 3: 0.997 of the block
+  updates of one timestep; 0.73 with leaves alone read).
 - Across a face whose other side steps twice as often, the slower block takes the faster side's
   fluxes, recomputed from stored states: half when its own step starts and half at its
   midpoint. A faster block reads a slower neighbor that is part way through its step from that
@@ -5844,8 +5850,12 @@ own center and the metric at its own place, and sets the boundary velocity and t
 sphere's outflow on the recovered primitives (`mhd/amr_assemble.wgsl`); the fluxes take the
 metric at each face (`mhd/amr_flux.wgsl`), the corner electric fields the transport velocity
 $`\alpha v^i - \beta^i`$ of each cell (`mhd/amr_emf.wgsl`), and the update the sources and the
-recovery of `mhd/rel.wgsl` (`mhd/amr_update.wgsl`). All blocks take one timestep (per-block
-steps are off for relativity with a field). At a re-mesh the new cells' $`D`$, $`S_i`$ and
+recovery of `mhd/rel.wgsl` (`mhd/amr_update.wgsl`). Per-block timesteps (section 21) work
+as without relativity: a neighbor part way through its step is read from its conserved
+states blended in time, and recovered; a block taking its faster neighbors' second substep
+through the faces and edges it shares with them adds no source and no cooling (its own step
+gave the whole of each), keeps its shock flags, and is recovered again with the field the
+deposit leaves it. Not in (R, z) with a field, as without relativity. At a re-mesh the new cells' $`D`$, $`S_i`$ and
 internal energy are interpolated from states built with the old mesh's assembled field
 (`amr/regrid.wgsl`), and, once the new faces are made, the energy of each new cell is rebuilt
 from those with its new field (`rel_made`: a fixed point on $`W`$ for the momentum's share;
@@ -5930,8 +5940,13 @@ velocity and field, so the state is rebuilt from those at the cooled pressure, o
 | the same with the loop of field; on refined blocks without and with it | 0.08%; 0.05% and 0.05% |
 | `srmhd-cooling`: uniform magnetized gas at 0.9, to $`t = 1.2`$ | $`e`$ against $`T^{1/2} = 1 - t/3W`$ to $`1.5\times10^{-4}`$, $`u`$ to $`1.9\times10^{-4}`$; on blocks $`3\times10^{-5}`$ and $`5\times10^{-5}`$ |
 
+| `srmhd-amr-bins`: per-block timesteps (up to 4 times apart). Hot gas ($`p = 100`$) bursting into cold ($`p = 0.01`$) through a weak field, 2D, 1024 finest on one level, $`t = 0.2`$ | cold blocks in bin 2, 0.70 of the block updates; $`D`$ 0.052 from the float64 step at 2048 cells (one timestep 0.043; HLLD 0.064 against 0.053); mass to $`6\times10^{-8}`$, no cell floored, no divergence |
+| the same: the Alfvén wave through re-meshes | 0.0078 against 0.0073 with one timestep |
+| `grmhd-amr-bins`: the inflow along a monopole on blocks, to $`12M`$ | density error 0.026% (one timestep 0.026%), worst 0.71% (0.71%); $`\dot M`$ and horizon flux unchanged to 7 digits; divergence as it started. Few blocks slower: 0.99 of the block updates |
+| the magnetized 3D torus on 3 levels (512 finest, 645 blocks), to $`8M`$, bins up to 8 times apart | mass, magnetic and internal energy and $`\dot M`$ within $`10^{-3}`$ of one timestep's ($`10^{-7}`$, $`2\times10^{-6}`$, $`3\times10^{-6}`$, $`7\times10^{-4}`$); 0.73 of the block updates, but 48 s against 44 s: the deposits and the cycles' bookkeeping cost more than the updates saved, and the automatic choice (which wants under 0.65 with a field) keeps one timestep |
+
 **Not yet:** species with a metric; with a field, also curved coordinates other than
-(R, z), resistivity and per-block timesteps.
+(R, z) and resistivity.
 
 ## References
 

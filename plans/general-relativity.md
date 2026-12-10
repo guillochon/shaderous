@@ -521,7 +521,19 @@ of the uniform cells); the (R, z) magnetized torus at 1024 finest cells follows 
 grid's run on 19% of its cells. The view's field strength and $`\beta`$ on blocks are of
 $`b^2`$, as on the uniform grid (`amr/field.wgsl`). Saved states from blocks take each leaf
 cell's metric and field for their proper primitives (`io/capture.ts`; checked in
-`grmhd-amr-bondi`). Left: per-block timesteps with a field.
+`grmhd-amr-bondi`).
+
+Per-block timesteps with a field (2026-12-10; docs section 31, the same heading, and section
+21): the block update's relativistic branch takes deposits (no source, no cooling, flags
+kept, recovered again), and the refusal is gone (`AmrSim.timeBins`); the blending of
+neighbors' states in time was already common to both. Tests `srmhd-amr-bins` and
+`grmhd-amr-bins`. Found on the way, and fixed for every run with a field: the first bin sweep
+read parents' bins left from the last cycle (`amr/bins_relax.wgsl`), which brought a mesh of
+several levels around one fast region to the fastest bin almost everywhere. Measured on the 3D
+torus, 3 levels at 512 finest and 4 at 1024 (645 blocks, this desktop's budget): 0.73 and
+0.72 of the block updates, the same answers, and no gain in time (48 s against 44 s; 109 s
+against 111 s), so the automatic choice keeps one timestep there. Not measured: a mesh of
+tens of thousands of blocks on a pod, where the coarse levels' share is larger.
 
 Stage 7, built (2026-12-10; docs section 31, "HLLC on a metric" and "Cooling on a metric").
 HLLC for gas on a metric through the orthonormal frame of the normal observer at each face
@@ -548,8 +560,9 @@ Stage 7, not started:
 
 - **A long 3D run on a pod.** The magnetized torus on 4 or 5 levels to $`10^4M`$, for the
   saturated accretion rate and the flux on the hole against the published code comparisons
-  (Porth et al. 2019). It needs per-block timesteps with a field first (one timestep for all
-  blocks costs most of the levels' gain), and a paid GPU pod.
+  (Porth et al. 2019). Per-block timesteps with a field are built; whether they pay on a mesh
+  that size is to be measured on the pod first (they did not on 645 blocks). It needs a paid
+  GPU pod.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

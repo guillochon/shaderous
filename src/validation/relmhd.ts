@@ -355,6 +355,85 @@ export const RELMHD_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'srmhd-amr-bins',
+    name: 'Relativistic MHD on refined blocks: per-block timesteps',
+    criterion: 'With blocks stepping up to 4 times less often than the fastest (timeBins 2), with HLLE and with HLLD. Hot gas (p = 100) bursting into cold (p = 0.01) through a weak field, where the fast speed is near light’s behind the shock and 0.17 ahead (1024 finest cells on one level of refinement, 2D, t = 0.2): the cold blocks in bins 2 and up, and under 0.9 of the block updates one timestep takes; D = rho W within 0.08 (L1, by area) of the float64 step at 2048 cells and within 1.25 times the run with one timestep’s; the rest mass kept to 1e-5 but for what leaves; no cell floored, the field’s divergence below 1e-5. The Alfven wave of srmhd-amr-alfven with blocks split and merged as it passes: its error within 1.3 times that with one timestep.',
+    async run(gpu) {
+      const bins = { timeBins: 2, timeBinsAlways: true };
+      // Hot gas (p = 100) bursting into cold (p = 0.01) through a weak field: the fast speed is near light's behind the shock and 0.17 ahead of it.
+      const blast = (x: number): GrPrim => ({ rho: 1, u: [0, 0, 0], p: x < 0 ? 100 : 0.01, B: [0.05, 0.1, 0] });
+      const fine = runSrmhd1d(2048, 1 / 2048, 0.2, (i) => blast((i + 0.5) / 2048 - 0.5), { gamma: 5 / 3 }).q;
+      // (The leaves hold D = rho W.)
+      const fineD = fine.map((c) => c.rho * Math.sqrt(1 + c.u[0] ** 2 + c.u[1] ** 2 + c.u[2] ** 2));
+      const tube = (over: Partial<SimConfig>) => {
+        const pr = relProblem('srmhd-amr-bins-tube', 0.2, 5 / 3, (x) => cellOf(blast(x), x < 0 ? 1 : 0), (a) => blast(0).B[a]);
+        return withAmr(gpu, pr, 1024, { ...REL, ndim: 2, amrLevels: 1, ...over }, async (sim) => {
+          const d0 = await sim.diagnostics();
+          const steps = await sim.runToEnd();
+          const d = await sim.diagnostics();
+          const c = await sim.readLeaves();
+          const b = await sim.readBins();
+          const topBin = Math.max(...sim.tree.leaves().map((l) => b[l.slot]));
+          const work = over.timeBins ? await sim.binWork() : null;
+          let e = 0;
+          let a = 0;
+          let fineDx = Infinity;
+          let coarseDx = 0;
+          for (let q = 0; q < c.count; q++) {
+            // (The mean of the reference over the cell.)
+            const w = Math.round(c.dx[q] * 2048);
+            const i0 = Math.round((c.x[q] + 0.5 - 0.5 * c.dx[q]) * 2048);
+            let m = 0;
+            for (let k = 0; k < w; k++) m += fineD[Math.min(2047, Math.max(0, i0 + k))] / w;
+            const v = c.dx[q] ** 2;
+            e += v * Math.abs(c.u1[4 * q] - m);
+            a += v;
+            fineDx = Math.min(fineDx, c.dx[q]);
+            coarseDx = Math.max(coarseDx, c.dx[q]);
+          }
+          return { e: e / a, steps, topBin, work: work ? work.updates / work.single : 1, mass: d.mass / d0.mass - 1, floored: d.floored, divB: d.magnetic?.divB ?? -1, fineDx, coarseDx, cells: c.count };
+        });
+      };
+      const one = await tube({});
+      const te = await tube(bins);
+      const td = await tube({ ...bins, riemann: 'hllc' });
+      const od = await tube({ riemann: 'hllc' });
+      // The wave, split and merged as it passes (srmhd-amr-alfven's second run).
+      const g = 4 / 3;
+      const w = alfvenWave({ rho: 1, p: 1, B0: 1, eta: 1, gamma: g });
+      const t = 1 / w.vA;
+      const exact = (x: number) => primToCons(w.at(x + 0.5, t), FLAT, g).S;
+      const wave = (over: Partial<SimConfig>) => {
+        const pr = relProblem('srmhd-amr-bins-alfven', t, g, (x) => cellOf(w.at(x + 0.5, 0)), (a, x) => w.at(x + 0.5, 0).B[a], true);
+        return withAmr(gpu, pr, 128, { ...REL, ndim: 2, amrLevels: 1, refineHi: REFINE, refineLo: REFINE / 4, ...over }, async (sim) => {
+          await sim.runToEnd();
+          const d = await sim.diagnostics();
+          const c = await sim.readLeaves();
+          let e = 0;
+          let a = 0;
+          for (let q = 0; q < c.count; q++) {
+            const S = exact(c.x[q]);
+            const v = c.dx[q] ** 2;
+            e += v * (Math.abs(c.u1[4 * q + 2] - S[1]) + Math.abs(c.u1[4 * q + 3] - S[2]));
+            a += v;
+          }
+          return { e: e / a, floored: d.floored, divB: d.magnetic?.divB ?? -1, regrids: sim.regrids };
+        });
+      };
+      const w1 = await wave({});
+      const wb = await wave(bins);
+      const good = (r: typeof te, ref: typeof te) => r.topBin >= 2 && r.work < 0.9 && r.e < 0.08 && r.e < 1.25 * ref.e && Math.abs(r.mass) < 1e-5 && r.floored === 0 && r.divB >= 0 && r.divB < 1e-5;
+      return {
+        pass: good(te, one) && good(td, od) && wb.e < 1.3 * w1.e && wb.floored === 0 && wb.divB < 1e-5 && wb.regrids >= 4,
+        metrics: {
+          tube: te.e, tube_one_timestep: one.e, tube_hlld: td.e, tube_hlld_one_timestep: od.e, slowest_bin: te.topBin, block_updates: te.work, block_updates_hlld: td.work, steps: te.steps, steps_one_timestep: one.steps,
+          mass: te.mass, mass_hlld: td.mass, divB: te.divB, floored: te.floored + td.floored, finest_cell: te.fineDx, coarsest_cell: te.coarseDx, cells: te.cells,
+          wave: wb.e, wave_one_timestep: w1.e, wave_regrids: wb.regrids, wave_divB: wb.divB,
+        },
+      };
+    },
+  },
+  {
     id: 'srmhd-hlld',
     name: 'Relativistic MHD: HLLD against HLLE',
     criterion: 'The five-wave solver of Mignone, Ugliano & Bodo (2009) (mhd/riemann/rel_hlld.wgsl) in place of HLLE: a contact at rest in magnetized gas (rho 1 against 0.125, B = (0.5, 0.3, -0.2), 64 cells, t = 1) stays one cell wide, where HLLE spreads it over more than 6; the Alfven wave, the first Balsara tube, the Orszag-Tang vortex, the Alfven wave on blocks and the moving pinch in (R, z) each pass their own test with it (the pinch, which it holds to rounding, by its errors alone); a layer of sheared, magnetized gas at rest with no field through it (the field along it on one side only) stays one cell wide and still; the tube’s distance from the converged answer is below HLLE’s. (The smooth Alfven wave’s error at 64 cells is not: there the limiter’s error leads, and in float64 too HLLD’s is the larger.)',

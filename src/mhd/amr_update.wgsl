@@ -541,8 +541,10 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   // energy kept beside it; a recovery that hit a floor or the speed limit rebuilds the state
   // from its primitives. On a metric a held cell keeps its state, and the others gain the
   // metric's momentum source; an axisymmetric run the radial momentum's T^phi_phi / R. Both from
-  // the stage's assembled gas and field (the start's, or the half step's). (One timestep for
-  // all blocks: AmrSim.timeBins.)
+  // the stage's assembled gas and field (the start's, or the half step's). A deposit (time
+  // bins) adds its faster neighbors' second substep through the faces and edges it shares with
+  // them and nothing else: no source (the block's own step gave the whole of it), no cooling,
+  // and the recovery again, with the cell's field as the deposit leaves it.
   if (SR) {
     let xh = gr_blk_x(g_slot, t);
     if (GR) {
@@ -553,7 +555,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
         return;
       }
     }
-    if (GR || cyl) {
+    if ((GR || cyl) && !g_deposit) {
       let ws = textureLoad(W1, x, 0);
       let ps = textureLoad(W2, x, 0).x;
       let bs = textureLoad(W3, x, 0).xyz;
@@ -582,16 +584,17 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
       }
     }
     var s1 = vec4<f32>(D, S);
-    var s2 = vec4<f32>(tau, r.e, scn, flag);
+    // (A deposit keeps the flag the block's own stage left.)
+    var s2 = vec4<f32>(tau, r.e, scn, select(flag, u2.w, g_deposit));
     if (r.floored || cooled) {
       let s = rel_state(r.rho, r.u, r.p, bc);
       s1 = vec4<f32>(s.D, s.S);
-      s2 = vec4<f32>(s.tau, r.e, scn / max(D, P.rho_floor) * s.D, flag);
+      s2 = vec4<f32>(s.tau, r.e, scn / max(D, P.rho_floor) * s.D, s2.w);
     }
     textureStore(O1, x, s1);
     textureStore(O2, x, s2);
     // (Only a density the fluxes emptied marks the cell for the first-order redo: mhd/update.wgsl.)
-    if (STAGE == 2u && !REDO) {
+    if (STAGE == 2u && !REDO && !g_deposit) {
       if (!(D >= FOFC_KEEP * u1.x)) {
         textureStore(OB, x, vec4<f32>(bout, fofc_stamp()));
         textureStore(OB, fofc_corner(g_slot), vec4<f32>(0.0, 0.0, 0.0, fofc_stamp()));
