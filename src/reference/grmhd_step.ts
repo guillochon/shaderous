@@ -44,9 +44,11 @@ export interface Rate {
 /**
  * dU/dt of the cell centered on x0, of side h, in the flow `prim` on the metric `metric`:
  * minus the difference of the HLLE fluxes through its six faces plus the source. The cells'
- * states are the flow's values at their centers.
+ * states are the flow's values at their centers. With `fr` = Math.fround the fluxes, their
+ * differences and the source are rounded to single precision, as stored values and their sums
+ * are on the GPU (the arithmetic inside a flux is not).
  */
-export function rateAt(prim: (x: V3) => GrPrim, metric: (x: V3) => MetricAt, x0: V3, h: number, gamma: number): Rate {
+export function rateAt(prim: (x: V3) => GrPrim, metric: (x: V3) => MetricAt, x0: V3, h: number, gamma: number, fr: (x: number) => number = (x) => x): Rate {
   const out: Rate = { D: 0, S: [0, 0, 0], E: 0, B: [0, 0, 0] };
   const at = (j: number, k: number): V3 => {
     const x = [...x0] as V3;
@@ -64,15 +66,16 @@ export function rateAt(prim: (x: V3) => GrPrim, metric: (x: V3) => MetricAt, x0:
     };
     const f0 = flux(0);
     const f1 = flux(1);
-    out.D -= (f1.D - f0.D) / h;
-    out.E -= (f1.E - f0.E) / h;
+    const d = (a: number, b: number) => fr(fr(fr(b) - fr(a)) / h);
+    out.D = fr(out.D - d(f0.D, f1.D));
+    out.E = fr(out.E - d(f0.E, f1.E));
     for (let i = 0; i < 3; i++) {
-      out.S[i] -= (f1.S[i] - f0.S[i]) / h;
-      out.B[i] -= (f1.B[i] - f0.B[i]) / h;
+      out.S[i] = fr(out.S[i] - d(f0.S[i], f1.S[i]));
+      out.B[i] = fr(out.B[i] - d(f0.B[i], f1.B[i]));
     }
   }
   const s = source(prim(x0), metric(x0), gamma);
-  for (let i = 0; i < 3; i++) out.S[i] += s[i];
+  for (let i = 0; i < 3; i++) out.S[i] = fr(out.S[i] + fr(s[i]));
   return out;
 }
 

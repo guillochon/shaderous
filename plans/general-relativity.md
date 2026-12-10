@@ -1,7 +1,7 @@
 # Plan: general-relativistic MHD on a fixed black-hole metric
 
-Status: draft, 2026-12-09. Nothing here is built. Every float32 figure below is an estimate
-until stage 1 measures it.
+Status: 2026-12-09. Stage 1 is built except the 1D and 2D time-stepping reference (section 4);
+nothing is on the GPU. Section 3's float32 figures are measured.
 
 ## 1. Goal
 
@@ -37,8 +37,6 @@ each ends with tests of its own.
   thin disk, and section 9 says what it would take.
 - Equations of state other than the ideal gas with $`\Gamma \le 2`$; burning, radiation,
   viscosity, conduction, the shearing box, rotating frames, comoving coordinates, particles.
-- Weak fields. Below $`M/r \sim 10^{-4}`$ the metric's terms sink toward float32's rounding of
-  the rest-mass terms (section 3); such runs are Newtonian ones.
 - Ray-traced images (light bending in the view). The views show the coordinate grid as it is.
 
 ## 2. Formulation
@@ -167,50 +165,67 @@ $`|\lambda|`$. HLLC and HLLD come later through a local orthonormal frame at the
 
 ## 3. Single precision
 
-No production GRMHD code runs in float32, so stage 1 measures before anything is built on the
-GPU, with the float64 reference rounding every operation as the special-relativistic study did.
-What to expect:
+No production GRMHD code runs in float32, so stage 1 measured it before anything was built on
+the GPU: the float64 reference with every operation of the state, its conversion and the
+recovery rounded (`tests/unit/grmhd_f32.test.ts`; $`a = 0.9375`$, $`\Gamma = 5/3`$, errors to 1%).
 
-- **Far field.** A term of the source is $`\sim H\rho`$ against a momentum flux
-  $`\sim p + \rho v^2`$. Forming every metric quantity as "flat plus a term in $`H`$" keeps the
-  source exact to float32's relative precision however small $`H`$ is. What is lost is the
-  energy: $`\mathcal{E}`$ holds the binding energy $`-H\rho`$ beside the heat, so heat below
-  about $`10^{-6}H\rho`$ is rounding. A torus at $`r \sim 10M`$ with $`p/\rho \sim 10^{-3}`$ is
-  four orders above that.
-- **Strong field.** Kastaun et al.'s recovery loses the gas pressure when
-  $`b^2/p \gtrsim 10^5`$ (the pressure's error is about $`10^{-7}b^2`$). The funnel reaches that;
-  the entropy path and a cap on $`\sigma = b^2/\rho`$ cover it (section 5). A cap near 30 is
-  the first guess, against the 100 double-precision codes use.
-- **The speed limit** stays $`W \le 50`$; jets from such runs reach $`W \sim 10`$.
-- **Balance.** A torus at rest is not held by construction: the flux difference and the source
-  cancel to truncation error, second order. The well-balanced reconstruction is not extended to
-  this. Stage 2 measures how long a torus keeps its shape with no field, and that sets the
-  least resolution the presets use.
-- **Symmetry.** Sums over components go through `sum3`, as in the special-relativistic code. The
-  magnetic field's sums are not sorted yet; stage 3 sorts them.
+| what | measured |
+|---|---|
+| least $`\varepsilon`$, gas at rest | $`1.8\times10^{-7}`$ for $`r \le 10M`$; $`6\times10^{-9}`$ at 100; $`3\times10^{-9}`$ at 1000; $`6\times10^{-10}`$ at $`10^4`$ |
+| least $`\varepsilon`$, gas at the orbital speed | $`6\times10^{-5}`$ at $`r = 2M`$; $`3\times10^{-6}`$ at 10; $`3\times10^{-7}`$ at 100; $`3\times10^{-8}`$ at 1000 (about $`3\times10^{-5}u^2`$) |
+| least $`\varepsilon`$ at $`W = 10`$ | $`3\times10^{-3}`$ at any radius (special relativity's figure) |
+| largest $`b^2/p`$, $`\sigma = 1`$ to 100, orbital speed | $`2\times10^4`$ to $`6\times10^4`$ (the pressure's error is 2 to 5 times $`10^{-7}b^2`$) |
+| largest $`b^2/p`$ at $`W = 5`$ | 200 to 3000 |
+| noise in a torus's force balance, 200 cells per radius | 2 to 4 times $`10^{-6}`$ of the orbital acceleration, the same for tori at 12, 100, 1000 and $`10^4 M`$ |
+| the same at 800 cells per radius | 2 to 4 times $`10^{-5}`$ (it grows as $`r/h`$, as a pressure gradient's does in the Newtonian code) |
 
-Stage 1 ends with a table like section 29's: the least $`\varepsilon`$ and the largest
-$`b^2/p`$ and $`W`$ recovered to 1% at $`r = 2, 10, 100, 1000\,M`$. If a limit is worse than
-the estimates above, the affected stage is redesigned before it is built.
+What follows from it:
+
+- **The metric costs no precision.** Every metric quantity is "flat plus a term in $`H`$", the
+  source carries $`H`$ or its gradient in each term, and $`\mathcal{E}`$ and its flux are formed
+  without the rest mass. The limits are special relativity's, and the force balance is as
+  clean at $`10^4M`$ as at $`10M`$: weak fields need no separate treatment.
+- **A torus has room.** At $`r \sim 10M`$ its $`p/\rho`$ is near $`10^{-2}`$, three to four
+  orders above the least heat kept.
+- **The funnel does not.** At $`W = 5`$ and $`\sigma = 30`$ the pressure is noise unless
+  $`\varepsilon \gtrsim 0.05`$. The entropy path and a cap on $`\sigma`$ cover it (section 5); a
+  cap near 30 is the first guess, against the 100 double-precision codes use. Jets from these
+  runs will have a trustworthy speed and field, not a trustworthy temperature.
+- **The speed limit** stays $`W \le 50`$.
+- **Both recoveries converge in a fixed count**: 16 steps without a field, 24 with one
+  (regula falsi with the Illinois rule; no derivative to mirror in the shader).
+
+Not measured here, because it is truncation error and not rounding: how long a torus at rest
+keeps its shape. It is not held by construction; the flux difference and the source cancel at
+second order (`tests/unit/gr_solutions.test.ts`). Stage 2 measures the drift over ten orbits,
+and that sets the least resolution the presets use. Sums over components go through `sum3`, as
+in the special-relativistic code; the magnetic field's sums are not sorted yet, and stage 3
+sorts them.
 
 ## 4. Stage 1: the float64 reference
 
+Built:
+
 - `src/reference/gr_metric.ts`: Kerr-Schild $`H`$, $`l_\mu`$, their gradients, lapse, shift,
-  $`\gamma`$; Boyer-Lindquist to Kerr-Schild for setups; $`r_h`$, the innermost stable orbit, the
-  photon orbit. Tests: $`g^{\mu\alpha}g_{\alpha\nu} = \delta`$, $`\sqrt{-g} = 1`$, gradients
-  against finite differences, the source against Christoffel symbols.
-- `src/reference/grmhd.ts`: primitives to state, state to normal-observer state, both
-  recoveries, fluxes, wave speeds, the source. Tests: round trips over a grid of
-  $`(\rho, \varepsilon, W, b^2/p, r, a)`$; the flat metric gives `sr.ts`'s numbers.
-- `src/reference/grmhd_step.ts`: the whole step in 1D and 2D (HLLE, the van Leer integrator,
-  constrained transport), as `sr_hydro.ts` is for special relativity. Its results are what the
-  GPU is compared with to rounding.
-- Exact solutions as functions: the Bondi-Michel flow (Michel 1972; Hawley, Smarr & Wilson
-  1984), the Fishbone-Moncrief torus (1976), radial dust infall, circular geodesics.
+  $`\gamma`$; Boyer-Lindquist vectors to Cartesian Kerr-Schild for setups; the horizon, the
+  innermost stable orbit, the orbital frequency.
+- `src/reference/grmhd.ts`: primitives to state, state to the normal observer's, both
+  recoveries, fluxes, wave speeds, HLLE, the source; each with optional rounding to float32.
+  Checked component by component against $`T^{\mu\nu}`$ built in full, and against `sr.ts` on
+  the flat metric.
+- `src/reference/gr_solutions.ts`: the Bondi-Michel flow (with a radial field) and the
+  Fishbone-Moncrief torus. With $`u_\phi u^t`$ constant the torus's cusp lies well outside the
+  innermost stable orbit (at $`6.4M`$ for no spin and a peak at $`14M`$), so an inner edge
+  inside it is refused.
+- `src/reference/grmhd_step.ts`: the second-order rate of change of a cell (limited slopes,
+  HLLE with the metric at each face, the source). On the Bondi flow, on both sides of the
+  horizon, and on tori around holes of spin 0, 0.9375 and $`-0.5`$ it falls by 4 when the cells
+  halve: the solutions, the fluxes and the source agree.
 - The float32 study of section 3.
 
-Done when: the reference step holds a 1D Bondi flow (along a radial line of cells with the
-analytic state in the ghost cells) at second order, and the float32 table exists.
+Left: time stepping. The 1D flat-metric step with a field (the Balsara tubes' reference) is
+stage 3's first task; the hydro path's step with a metric (`sr_hydro.ts` extended) is stage
+2's, since each is the mirror of that stage's shaders.
 
 ## 5. Stage 2: GR hydrodynamics on the GPU
 
@@ -222,7 +237,8 @@ analytic state in the ghost cells) at second order, and the float32 table exists
 - The source, in the update and in the predictor's half step. The step's limit from the
   source's acceleration, as for gravity.
 - **Excision.** Cells with $`r < r_x`$, a radius between the ring ($`r = 0`$) and the horizon
-  that stage 1 fixes from where the reference stays finite (AthenaK takes $`r = M`$), are held
+  (AthenaK takes $`r = M`$; the reference is finite and the Bondi flow steady down to at least
+  $`1.2M`$ without spin), are held
   at the floor state with the infall velocity of the metric and are not updated; the faces
   around them compute fluxes as usual. They ride on the existing `solid` channel's plumbing but
   absorb instead of reflecting. At least four cells must lie between $`r_x`$ and $`r_h`$; a setup
@@ -338,8 +354,8 @@ axisymmetry); angular momentum and energy budgets closed against the horizon's t
 
 ## 9. Open questions and risks
 
-1. **Float32** (section 3). The plan's largest unknown, which is why stage 1 comes first and
-   builds nothing on the GPU.
+1. **Float32 in the funnel** (section 3). Measured, and fine everywhere but in fast, strongly
+   magnetized gas, whose temperature will be the entropy path's.
 2. **Resolution in Cartesian coordinates.** The horizon needs about 8 cells across $`r_h`$ and
    the torus sits at 10 to 40 $`M`$, so a 3D run needs 4 or 5 levels, fixed in place. The
    MRI's fastest mode in a $`\beta = 100`$ torus is a few percent of the scale height, which a

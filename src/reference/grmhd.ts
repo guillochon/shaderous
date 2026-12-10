@@ -9,7 +9,7 @@
 // Stored state, in the coordinate basis: D = rho u^t, S_i = T^t_i, E = -T^t_t - D, B^i.
 // The metric does not depend on time, so E has no source.
 
-import { dotLow, dotUp, lower, oneMinusLapse, raise, sOf, type MetricAt, type V3 } from './gr_metric';
+import { sOf, type MetricAt, type V3 } from './gr_metric';
 import { recover as srRecover, type RecoverOptions } from './sr';
 
 export type { V3 };
@@ -56,39 +56,65 @@ export interface Kin {
   b2: number;
 }
 
-export function kinematics(q: GrPrim, m: MetricAt): Kin {
-  const u2 = dotLow(m, q.u, q.u);
-  const W = Math.sqrt(1 + u2);
-  const s = sOf(m);
-  const lu = dot(m.l, q.u);
-  const ut = W * s;
-  const k = (2 * m.H * W) / s;
-  const ui: V3 = [q.u[0] - k * m.l[0], q.u[1] - k * m.l[1], q.u[2] - k * m.l[2]];
-  const ul = lower(m, q.u);
+/** Rounding of every intermediate: the identity, or Math.fround to see what a shader keeps. */
+export type Round = (x: number) => number;
+const ID: Round = (x) => x;
+
+// The metric's products with every operation rounded (gr_metric.ts has them unrounded).
+const dotR = (a: V3, b: V3, fr: Round) => fr(fr(fr(a[0] * b[0]) + fr(a[1] * b[1])) + fr(a[2] * b[2]));
+const lowerR = (m: MetricAt, a: V3, fr: Round): V3 => {
+  const k = fr(fr(2 * m.H) * dotR(m.l, a, fr));
+  return [fr(a[0] + fr(k * m.l[0])), fr(a[1] + fr(k * m.l[1])), fr(a[2] + fr(k * m.l[2]))];
+};
+const raiseR = (m: MetricAt, a: V3, fr: Round): V3 => {
+  const k = fr(fr(fr(2 * m.H) * dotR(m.l, a, fr)) / fr(1 + 2 * m.H));
+  return [fr(a[0] - fr(k * m.l[0])), fr(a[1] - fr(k * m.l[1])), fr(a[2] - fr(k * m.l[2]))];
+};
+const dotLowR = (m: MetricAt, a: V3, b: V3, fr: Round) => fr(dotR(a, b, fr) + fr(fr(fr(2 * m.H) * dotR(m.l, a, fr)) * dotR(m.l, b, fr)));
+const dotUpR = (m: MetricAt, a: V3, b: V3, fr: Round) => fr(dotR(a, b, fr) - fr(fr(fr(fr(2 * m.H) * dotR(m.l, a, fr)) * dotR(m.l, b, fr)) / fr(1 + 2 * m.H)));
+
+/** The metric as a shader would hold it: H, l and their gradients rounded to single precision. */
+export function roundMetric(m: MetricAt): MetricAt {
+  const f = Math.fround;
+  const v = (a: V3): V3 => [f(a[0]), f(a[1]), f(a[2])];
+  return { H: f(m.H), l: v(m.l), dH: v(m.dH), dl: [v(m.dl[0]), v(m.dl[1]), v(m.dl[2])], r: f(m.r) };
+}
+
+export function kinematics(q: GrPrim, m: MetricAt, fr: Round = ID): Kin {
+  const u2 = dotLowR(m, q.u, q.u, fr);
+  const W = fr(Math.sqrt(1 + u2));
+  const s = fr(Math.sqrt(1 + 2 * m.H));
+  const lu = dotR(m.l, q.u, fr);
+  const ut = fr(W * s);
+  const k = fr(fr(2 * m.H * W) / s);
+  const ui: V3 = [fr(q.u[0] - fr(k * m.l[0])), fr(q.u[1] - fr(k * m.l[1])), fr(q.u[2] - fr(k * m.l[2]))];
+  const ul = lowerR(m, q.u, fr);
   // -u_t = alpha W - beta^i u_i = W / s - 2H (l . u~)
-  const mut = W / s - 2 * m.H * lu;
-  // -u_t - 1 = (W - 1) / s - (1 - alpha) - 2H (l . u~), with W - 1 = u^2 / (W + 1)
-  const mut1 = u2 / ((W + 1) * s) - oneMinusLapse(m) - 2 * m.H * lu;
-  const bt = dot(q.B, ul);
-  const bi: V3 = [(q.B[0] + bt * ui[0]) / ut, (q.B[1] + bt * ui[1]) / ut, (q.B[2] + bt * ui[2]) / ut];
+  const mut = fr(fr(W / s) - fr(2 * m.H * lu));
+  // -u_t - 1 = (W - 1) / s - (1 - alpha) - 2H (l . u~), with W - 1 = u^2 / (W + 1) and 1 - alpha = 2H / (s (s + 1))
+  const mut1 = fr(fr(fr(u2 / fr(fr(W + 1) * s)) - fr(fr(2 * m.H) / fr(s * fr(s + 1)))) - fr(2 * m.H * lu));
+  const bt = dotR(q.B, ul, fr);
+  const bi: V3 = [fr(fr(q.B[0] + fr(bt * ui[0])) / ut), fr(fr(q.B[1] + fr(bt * ui[1])) / ut), fr(fr(q.B[2] + fr(bt * ui[2])) / ut)];
   // b_i = gamma_ij b^j + beta_i b^t, b_t = g_tt b^t + beta_i b^i (beta_i = 2H l_i, g_tt = -1 + 2H)
-  const lb = dot(m.l, bi);
-  const blo = lower(m, bi);
-  const bl: V3 = [blo[0] + 2 * m.H * m.l[0] * bt, blo[1] + 2 * m.H * m.l[1] * bt, blo[2] + 2 * m.H * m.l[2] * bt];
-  const blt = (-1 + 2 * m.H) * bt + 2 * m.H * lb;
-  const b2 = (dotLow(m, q.B, q.B) + bt * bt) / (ut * ut);
+  const lb = dotR(m.l, bi, fr);
+  const blo = lowerR(m, bi, fr);
+  const h2 = fr(2 * m.H);
+  const bl: V3 = [fr(blo[0] + fr(fr(h2 * m.l[0]) * bt)), fr(blo[1] + fr(fr(h2 * m.l[1]) * bt)), fr(blo[2] + fr(fr(h2 * m.l[2]) * bt))];
+  const blt = fr(fr(fr(h2 * bt) - bt) + fr(h2 * lb));
+  const b2 = fr(fr(dotLowR(m, q.B, q.B, fr) + fr(bt * bt)) / fr(ut * ut));
   return { W, ut, ui, ul, mut, mut1, bt, bi, bl, blt, b2 };
 }
 
 /** The stored state of a primitive state, E formed without the rest mass cancelling. */
-export function primToCons(q: GrPrim, m: MetricAt, gamma: number): GrCons & { e: number } {
-  const k = kinematics(q, m);
-  const e = q.p / (gamma - 1);
-  const w = q.rho + e + q.p + k.b2;
-  const D = q.rho * k.ut;
-  const S: V3 = [0, 1, 2].map((i) => w * k.ut * k.ul[i] - k.bt * k.bl[i]) as V3;
+export function primToCons(q: GrPrim, m: MetricAt, gamma: number, fr: Round = ID): GrCons & { e: number } {
+  const k = kinematics(q, m, fr);
+  const e = fr(q.p / (gamma - 1));
+  const hot = fr(fr(e + q.p) + k.b2);
+  const w = fr(q.rho + hot);
+  const D = fr(q.rho * k.ut);
+  const S: V3 = [0, 1, 2].map((i) => fr(fr(fr(w * k.ut) * k.ul[i]) - fr(k.bt * k.bl[i]))) as V3;
   // -T^t_t - D = rho u^t (-u_t - 1) + (e + p + b^2) u^t (-u_t) - (p + b^2 / 2) + b^t b_t
-  const E = D * k.mut1 + (e + q.p + k.b2) * k.ut * k.mut - (q.p + 0.5 * k.b2) + k.bt * k.blt;
+  const E = fr(fr(fr(fr(D * k.mut1) + fr(fr(hot * k.ut) * k.mut)) - fr(q.p + fr(0.5 * k.b2))) + fr(k.bt * k.blt));
   return { D, S, E, B: [...q.B] as V3, e };
 }
 
@@ -112,14 +138,15 @@ export function stressEnergy(q: GrPrim, m: MetricAt, gamma: number, ginv: number
  * tau_n = alpha^2 T^tt - D_n = E + (1 - alpha) D + beta^i S_i (T^t_t = -alpha^2 T^tt + beta^i T^t_i). From here the recovery is
  * special-relativistic MHD with gamma_ij in the dot products.
  */
-export function toNormal(c: GrCons, m: MetricAt): { D: number; S: V3; tau: number; B: V3 } {
-  const s = sOf(m);
-  const bS = (2 * m.H * dot(m.l, c.S)) / (1 + 2 * m.H);
+export function toNormal(c: GrCons, m: MetricAt, fr: Round = ID): { D: number; S: V3; tau: number; B: V3 } {
+  const s = fr(Math.sqrt(1 + 2 * m.H));
+  const bS = fr(fr(fr(2 * m.H) * dotR(m.l, c.S, fr)) / fr(1 + 2 * m.H));
+  const oml = fr(fr(2 * m.H) / fr(s * fr(s + 1)));
   return {
-    D: c.D / s,
-    S: [c.S[0] / s, c.S[1] / s, c.S[2] / s],
-    tau: c.E + oneMinusLapse(m) * c.D + bS,
-    B: [c.B[0] / s, c.B[1] / s, c.B[2] / s],
+    D: fr(c.D / s),
+    S: [fr(c.S[0] / s), fr(c.S[1] / s), fr(c.S[2] / s)],
+    tau: fr(fr(c.E + fr(oml * c.D)) + bS),
+    B: [fr(c.B[0] / s), fr(c.B[1] / s), fr(c.B[2] / s)],
   };
 }
 
@@ -137,13 +164,14 @@ export interface GrRecoverOptions extends RecoverOptions {}
  * observer's state, with |S|^2 = gamma^ij S_i S_j and u~^i along gamma^ij S_j.
  */
 export function recoverHydro(c: GrCons, m: MetricAt, gamma: number, o: GrRecoverOptions = {}): GrRecovered {
-  const n = toNormal(c, m);
-  const sn = Math.sqrt(Math.max(dotUp(m, n.S, n.S), 0));
+  const fr = o.f32 ? Math.fround : ID;
+  const n = toNormal(c, m, fr);
+  const sn = fr(Math.sqrt(Math.max(dotUpR(m, n.S, n.S, fr), 0)));
   const r = srRecover({ D: n.D, S: [sn, 0, 0], tau: n.tau }, gamma, o);
   const z = r.u[0];
-  const up = raise(m, n.S);
-  const k = sn > 0 ? z / sn : 0;
-  return { rho: r.rho, u: [up[0] * k, up[1] * k, up[2] * k], p: r.p, B: [...c.B] as V3, e: r.e, floored: r.floored, residual: r.residual };
+  const up = raiseR(m, n.S, fr);
+  const k = sn > 0 ? fr(z / sn) : 0;
+  return { rho: r.rho, u: [fr(up[0] * k), fr(up[1] * k), fr(up[2] * k)], p: r.p, B: [...c.B] as V3, e: r.e, floored: r.floored, residual: r.residual };
 }
 
 /** Root-find steps of recover() (a fixed count, as a shader takes). */
@@ -165,12 +193,12 @@ export const GR_W_MAX = 50;
  * are found by bracketed regula falsi (Illinois) with a fixed number of steps.
  */
 export function recover(c: GrCons, m: MetricAt, gamma: number, o: GrRecoverOptions = {}): GrRecovered {
-  const fr = o.f32 ? Math.fround : (x: number) => x;
+  const fr = o.f32 ? Math.fround : ID;
   const rhoFloor = o.rhoFloor ?? 1e-12;
   const pFloor = o.pFloor ?? 1e-14;
   const iters = o.iters ?? GR_ITERS;
   const wMax = o.wMax ?? GR_W_MAX;
-  const n = toNormal(c, m);
+  const n = toNormal(c, m, fr);
   let floored = false;
   let D = fr(n.D);
   if (!(D >= rhoFloor)) {
@@ -179,11 +207,11 @@ export function recover(c: GrCons, m: MetricAt, gamma: number, o: GrRecoverOptio
   }
   const q = fr(n.tau / D);
   const ri: V3 = [fr(n.S[0] / D), fr(n.S[1] / D), fr(n.S[2] / D)];
-  const sd = Math.sqrt(D);
+  const sd = fr(Math.sqrt(D));
   const b: V3 = [fr(n.B[0] / sd), fr(n.B[1] / sd), fr(n.B[2] / sd)];
-  const r2 = fr(Math.max(dotUp(m, ri, ri), 0));
-  const b2 = fr(dotLow(m, b, b));
-  const rb = fr(dot(ri, b));
+  const r2 = Math.max(dotUpR(m, ri, ri, fr), 0);
+  const b2 = dotLowR(m, b, b, fr);
+  const rb = dotR(ri, b, fr);
   const rb2 = fr(rb * rb);
   // b^2 r_perp^2 = b^2 r^2 - (r.b)^2 >= 0
   const b2rp2 = Math.max(fr(b2 * r2 - rb2), 0);
@@ -243,9 +271,9 @@ export function recover(c: GrCons, m: MetricAt, gamma: number, o: GrRecoverOptio
   const s = state(mu);
   let W = s.W;
   // v^i = mu x (r^i + mu (r.b) b^i)
-  const rUp = raise(m, ri);
+  const rUp = raiseR(m, ri, fr);
   let u: V3 = [0, 1, 2].map((i) => fr(W * mu * s.x * (rUp[i] + mu * rb * b[i]))) as V3;
-  const u2 = dotLow(m, u, u);
+  const u2 = dotLowR(m, u, u, fr);
   if (u2 > zMax2) {
     const k = Math.sqrt(zMax2 / u2);
     u = [u[0] * k, u[1] * k, u[2] * k];
