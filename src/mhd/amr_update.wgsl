@@ -568,10 +568,22 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     let S = u1.yzw + dtdx * net_a.yzw;
     let tau = u2.x + dtdx * net_b.x;
     let scn = u2.z + dtdx * net_b.z;
-    let r = rel_recover(D, S, tau, bc);
+    var r = rel_recover(D, S, tau, bc);
+    // Cooling (hydro/cooling.wgsl), once a step: in the gas's own frame over its proper time
+    // dt / u^t. The heat leaves evenly in all directions there, so the gas keeps its density,
+    // its velocity and its field, and the state is that of the cooled pressure.
+    var cooled = false;
+    if (COOLING && EOS_HAS_ENERGY && STAGE == 2u && !g_deposit) {
+      let e1 = cool_integrate(r.rho, r.e, dt / gr_kin(r.u).ut);
+      if (e1 == e1 && e1 != r.e) {
+        r.e = e1;
+        r.p = (sr_gamma() - 1.0) * e1;
+        cooled = true;
+      }
+    }
     var s1 = vec4<f32>(D, S);
     var s2 = vec4<f32>(tau, r.e, scn, flag);
-    if (r.floored) {
+    if (r.floored || cooled) {
       let s = rel_state(r.rho, r.u, r.p, bc);
       s1 = vec4<f32>(s.D, s.S);
       s2 = vec4<f32>(s.tau, r.e, scn / max(D, P.rho_floor) * s.D, flag);

@@ -5671,8 +5671,9 @@ s_i = \partial_i H\,\bigl[w\,(u\!\cdot\!l)^2 - (b\!\cdot\!l)^2\bigr]
   outflow-only face it is therefore the ghost's coordinate velocity $`u^i`$ that may not point
   inward. A run with a field on a metric should have such faces, or an outer held radius.
 
-So far a field with relativity runs on the uniform grid, Cartesian or axisymmetric (R, z), as ideal MHD: no adaptive
-mesh, curved coordinates, mirror symmetry, resistivity, cooling or species.
+So far a field with relativity runs Cartesian or axisymmetric (R, z), on the uniform grid or
+the adaptive mesh (below), as ideal MHD with or without cooling: no other curved coordinates,
+mirror symmetry, resistivity or species.
 
 **Setups.** The setup's velocity is $`\tilde u / W`$, which far from the hole is the ordinary
 velocity. Two flows build exact solutions in float64 (`setup/parts/flows/gr.ts`): `gr-torus`,
@@ -5835,9 +5836,57 @@ the funnel's gas reached the Lorentz factor's cap.
 | `gr-torus-field-rz` at 1024 finest cells, 2 levels, to $`240M`$, against the uniform grid at 1024 | 19% of its cells; 18189 steps against 18371; magnetic energy 2.08 against 2.15, $`\dot M`$ 0.13 against 0.12 at the end (the flow is turbulent by then) |
 | preset `gr-torus-field-amr`: the magnetized torus, 256 finest cells, 2 levels, to $`100M`$ | 16% of the uniform grid's cells; mass constant to 6 digits; $`\nabla\cdot B\,dx/|B|`$ $`1.3\times10^{-7}`$; 216 s |
 
-**Not yet:** cooling and species with a metric; with a field, also HLLD, curved coordinates
-other than (R, z), resistivity and per-block timesteps; the view's field strength and
-$`\beta`$ on blocks are of the coordinate field $`B^i`$, not $`b^2`$.
+**HLLC on a metric** (gas without a field; `hydro/riemann/gr_hllc.wgsl`, mirrored in float64 by
+`reference/grmhd.ts` `hllcFlux`). The Riemann problem at a face is solved in the orthonormal
+frame of the normal observer there (Pons et al. 1998; White, Stone & Gammie 2016), where the gas
+is special relativity's and the solver of section 29 applies as it stands. With the face normal
+along $`x`$, $`g = \sqrt{\gamma^{xx}}`$ and $`q = |(l_y, l_z)|`$, the frame's covectors are
+
+```math
+e^{\hat x} = dx/g, \qquad e^{\hat y} = \frac{m + 2Hq\,l}{\sqrt{1 + 2Hq^2}}, \qquad e^{\hat z} = k ,
+```
+
+$`m`$ the unit vector along $`(0, l_y, l_z)`$ and $`k = \hat x \times m`$: the last two span the
+face, so the first is its unit normal. The velocities go over as $`u^{\hat a} = e^{\hat a}_i
+\tilde u^i`$. In that frame the face moves at $`\xi = \beta^x/(\alpha g)`$, so what crosses it
+is $`F' = F - \xi U`$ of the flat solution at the speed $`\xi`$ (the state between the waves
+that $`\xi`$ falls between), and the coordinate fluxes are
+
+```math
+F_D = gF'_D, \qquad F_{S_i} = g\,e^{\hat a}_i F'_{\hat a}, \qquad F_E = g\big(\alpha F'_\tau - (1 - \alpha)F'_D\big) - \beta^iF_{S_i} ,
+```
+
+the last from $`-T^x{}_t = -\alpha T^x{}_\nu n^\nu - \beta^iT^x{}_i`$ with $`E = \tau + D`$ on
+both sides. A contact within rounding of $`\xi`$ is at rest on the grid and carries no mass
+(section 29's snap, about $`\xi`$ in place of zero). Blended wholly toward HLLE near shocks it
+is the coordinate frame's HLLE, to rounding. The setup's HLLC (either) chooses it; the presets
+keep HLLE. With a field every choice is HLLE still.
+
+| check | result |
+|---|---|
+| float64: equal states on either side, 26 points about holes of spin 0 and 0.9375, $`W`$ to 9.6 | the physical flux to $`10^{-11}`$ |
+| float64: blended wholly to HLLE | the coordinate HLLE to $`10^{-10}`$ |
+| float64: a density jump of 100 at rest in the coordinates, outside the horizon | mass flux below $`10^{-12}`$ (HLLE: above $`10^{-3}`$) |
+| `gr-hllc`: Bondi inflow at 64 cells | mean density error 0.039% (HLLE the same), falling 4.5 times from 32 cells |
+| `gr-hllc`: the (R, z) torus at 128 cells, one turn | density change 1.24% of the mass against HLLE's 1.38%; the peak density 1.0% up against 1.9% |
+
+**Cooling on a metric** (`hydro/cooling.wgsl` `sr_cooling`; with a field `mhd/update.wgsl` and
+`mhd/amr_update.wgsl`). The gas cools in its own frame over its proper time $`dt/u^t`$, losing
+$`dq`$ of internal energy per unit proper volume, radiated evenly there. A unit of coordinate
+volume and time is one of proper volume and time ($`\sqrt{-g} = 1`$), so the stored state gains
+$`u^tu_\mu\,dq`$: $`S_i`$ gains $`u^tu_i\,dq`$ and $`E`$ gains $`u^t(-u_t)\,dq`$, which in flat
+space are section 29's $`Wu\,dq`$ and $`W^2dq`$. With a field the gas keeps its density,
+velocity and field, so the state is rebuilt from those at the cooled pressure, once a step.
+
+| run | result |
+|---|---|
+| `gr-cooling`: the (R, z) torus with $`\Lambda = 0.05\rho^2T^{1/2}`$ for $`2M`$ against the same without, cells denser than 0.1 | $`e`$ against the decay at rest over $`t/u^t`$: 0.08% in the mean, 0.5% at worst (the densest cool by half); with the lapse left out of the time, 3.1% |
+| the same with the loop of field; on refined blocks without and with it | 0.08%; 0.05% and 0.05% |
+| `srmhd-cooling`: uniform magnetized gas at 0.9, to $`t = 1.2`$ | $`e`$ against $`T^{1/2} = 1 - t/3W`$ to $`1.5\times10^{-4}`$, $`u`$ to $`1.9\times10^{-4}`$; on blocks $`3\times10^{-5}`$ and $`5\times10^{-5}`$ |
+
+**Not yet:** species with a metric; with a field, also HLLD, curved coordinates other than
+(R, z), resistivity and per-block timesteps; the view's field strength and $`\beta`$ on
+blocks are of the coordinate field $`B^i`$, not $`b^2`$.
 
 ## References
 

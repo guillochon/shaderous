@@ -1108,7 +1108,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
   // Cartesian grid, ideal MHD, HLLE.
   if (c.problem.mhd) {
     if ((c.problem.geometry ?? 'cartesian') !== 'cartesian' && !cylindrical(c)) return 'with a magnetic field: in Cartesian coordinates or axisymmetric (R, z) only, so far';
-    if (c.symmetry?.some((v) => v) || c.resistivity > 0 || c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'with a magnetic field: not with mirror symmetry, resistivity, cooling or species, so far';
+    if (c.symmetry?.some((v) => v) || c.resistivity > 0 || speciesGroups(c.problem) > 0) return 'with a magnetic field: not with mirror symmetry, resistivity or species, so far';
   }
   if (implicitPressure(c)) return 'with explicit pressure only';
   if (c.reference !== 'off') return 'not with a reference state';
@@ -1124,7 +1124,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
     const rz = c.ndim === 2 && c.problem.geometry === 'cylindrical';
     if (rz && metricOf(c)!.pos[0] !== 0) return 'in (R, z): with the hole on the axis';
     if (!rz && (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian')) return 'in 3D Cartesian coordinates or axisymmetric (R, z) only, so far';
-    if (c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'not with cooling or species, so far';
+    if (speciesGroups(c.problem) > 0) return 'not with species, so far';
     if (c.symmetry?.some((v) => v)) return 'not with mirror symmetry, so far';
     if (!(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
   }
@@ -1434,7 +1434,7 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     // With implicit pressure the flux is advection's alone (hydro/riemann/advect.wgsl), and the
     // predictor takes the last solve's pressure gradient (hydro/predictor.wgsl).
     // (Special relativity takes its own: HLLC, Mignone & Bodo's, for both HLLC choices, and HLLE for HLL.)
-    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? (c.riemann === 'hll' || generalRelativity(c) ? 'hydro/riemann/sr_hlle.wgsl' : 'hydro/riemann/sr_hllc.wgsl') : `hydro/riemann/${c.riemann}.wgsl`,
+    riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? (c.riemann === 'hll' ? 'hydro/riemann/sr_hlle.wgsl' : generalRelativity(c) ? 'hydro/riemann/gr_hllc.wgsl' : 'hydro/riemann/sr_hllc.wgsl') : `hydro/riemann/${c.riemann}.wgsl`,
     // Special-relativistic gas (hydro/sr.wgsl), or Newtonian.
     // (On a hole's metric too: gr/metric.wgsl, and then HLLE alone.)
     relativity: relativitySlot(relativistic(c), metricSlot(c), !!c.problem.mhd),

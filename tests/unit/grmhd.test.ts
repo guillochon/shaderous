@@ -1,8 +1,8 @@
 // General-relativistic MHD on a Kerr-Schild metric, float64 reference (plans/general-relativity.md).
 import { describe, expect, it } from 'vitest';
 import { FLAT, dg4, g4, g4inv, metricAt, type BlackHole, type MetricAt, type V3 } from '../../src/reference/gr_metric';
-import { hlleFlux, kinematics, physFlux, primToCons, recover, recoverHydro, source, stressEnergy, toNormal, waveSpeeds, type GrPrim } from '../../src/reference/grmhd';
-import { hlleFlux as srHlle, physFlux as srFlux, primToCons as srCons, waveSpeeds as srSpeeds } from '../../src/reference/sr';
+import { hllcFlux, hlleFlux, kinematics, physFlux, primToCons, recover, recoverHydro, source, stressEnergy, toNormal, waveSpeeds, type GrPrim } from '../../src/reference/grmhd';
+import { hllcFlux as srHllc, hlleFlux as srHlle, physFlux as srFlux, primToCons as srCons, waveSpeeds as srSpeeds } from '../../src/reference/sr';
 
 const g53 = 5 / 3;
 const g43 = 4 / 3;
@@ -220,5 +220,71 @@ describe('GRMHD recovery', () => {
             worst = Math.max(worst, Math.abs(a.rho / b.rho - 1), Math.abs(Math.hypot(...a.u) - Math.hypot(...b.u)) / kinematics(q, m).W);
           }
     expect(worst).toBeLessThan(1e-9);
+  });
+});
+
+describe('GR HLLC through the face frame', () => {
+  const rel = (a: number, b: number, scale: number) => Math.abs(a - b) / scale;
+  const size = (f: { D: number; S: V3; E: number }) => Math.abs(f.D) + Math.abs(f.S[0]) + Math.abs(f.S[1]) + Math.abs(f.S[2]) + Math.abs(f.E);
+  const B0: V3 = [0, 0, 0];
+  it('gives the physical flux between equal states', () => {
+    for (const m of metrics)
+      for (const u of us)
+        for (const [rho, p] of gases)
+          for (let j = 0; j < 3; j++) {
+            const q: GrPrim = { rho, u, p, B: B0 };
+            const f = hllcFlux(q, q, m, g43, j);
+            const x = physFlux(q, m, g43, j);
+            const sc = size(x) + rho + p;
+            expect(rel(f.D, x.D, sc)).toBeLessThan(1e-11);
+            for (let i = 0; i < 3; i++) expect(rel(f.S[i], x.S[i], sc)).toBeLessThan(1e-11);
+            expect(rel(f.E, x.E, sc)).toBeLessThan(1e-11);
+          }
+  });
+  it('blended wholly to HLLE is the coordinate frame HLLE', () => {
+    for (const m of metrics)
+      for (let a = 0; a < us.length; a++)
+        for (let j = 0; j < 3; j++) {
+          const l: GrPrim = { rho: 1, u: us[a], p: 0.4, B: B0 };
+          const r: GrPrim = { rho: 0.3, u: us[(a + 1) % us.length], p: 0.05, B: B0 };
+          const f = hllcFlux(l, r, m, g43, j, 1);
+          const x = hlleFlux(l, r, m, g43, j);
+          const sc = size(x) + 1;
+          expect(rel(f.D, x.D, sc)).toBeLessThan(1e-10);
+          for (let i = 0; i < 3; i++) expect(rel(f.S[i], x.S[i], sc)).toBeLessThan(1e-10);
+          expect(rel(f.E, x.E, sc)).toBeLessThan(1e-10);
+        }
+  });
+  it('is the flat HLLC without a metric', () => {
+    for (let a = 0; a < us.length; a++)
+      for (let j = 0; j < 3; j++) {
+        const l = { rho: 1, u: us[a], p: 0.4 };
+        const r = { rho: 0.3, u: us[(a + 2) % us.length], p: 0.05 };
+        const f = hllcFlux({ ...l, B: B0 }, { ...r, B: B0 }, FLAT, g43, j);
+        const x = srHllc(l, r, g43, j);
+        const sc = Math.abs(x.D) + Math.abs(x.tau) + 1;
+        expect(rel(f.D, x.D, sc)).toBeLessThan(1e-12);
+        for (let i = 0; i < 3; i++) expect(rel(f.S[i], x.S[i], sc)).toBeLessThan(1e-12);
+        expect(rel(f.E, x.tau, sc)).toBeLessThan(1e-12);
+      }
+  });
+  it('carries no mass through a contact at rest in the coordinates', () => {
+    // Gas with u^i = 0 on both sides of a density jump at equal pressure: u~^i = W beta^i / alpha,
+    // W = 1 / sqrt(1 - 4 H^2), outside the horizon (2H < 1).
+    let n = 0;
+    for (const m of metrics.slice(1)) {
+      if (!(2 * m.H < 0.9)) continue;
+      const W = 1 / Math.sqrt(1 - 4 * m.H * m.H);
+      const u = m.l.map((c) => (W * 2 * m.H * c) / Math.sqrt(1 + 2 * m.H)) as V3;
+      expect(Math.abs(kinematics({ rho: 1, u, p: 1, B: B0 }, m).ui[0])).toBeLessThan(1e-12);
+      for (let j = 0; j < 3; j++) {
+        const f = hllcFlux({ rho: 1, u, p: 0.2, B: B0 }, { rho: 0.01, u, p: 0.2, B: B0 }, m, g43, j);
+        expect(Math.abs(f.D)).toBeLessThan(1e-12);
+        // (HLLE diffuses it.)
+        expect(Math.abs(hlleFlux({ rho: 1, u, p: 0.2, B: B0 }, { rho: 0.01, u, p: 0.2, B: B0 }, m, g43, j).D)).toBeGreaterThan(1e-3);
+      }
+      n++;
+    }
+    expect(n).toBeGreaterThan(4);
   });
 });

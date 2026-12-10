@@ -380,14 +380,26 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
     let S = u1.yzw + dtdx * net_a.yzw;
     let tau = u2.x + dtdx * net_b.x;
     let scn = u2.z + dtdx * net_b.z;
-    let r = rel_recover(D, S, tau, bc);
+    var r = rel_recover(D, S, tau, bc);
+    // Cooling (hydro/cooling.wgsl), once a step: in the gas's own frame over its proper time
+    // dt / u^t. The heat leaves evenly in all directions there, so the gas keeps its density,
+    // its velocity and its field, and the state is that of the cooled pressure.
+    var cooled = false;
+    if (COOLING && EOS_HAS_ENERGY && STAGE == 2u) {
+      let e1 = cool_integrate(r.rho, r.e, dt / gr_kin(r.u).ut);
+      if (e1 == e1 && e1 != r.e) {
+        r.e = e1;
+        r.p = (sr_gamma() - 1.0) * e1;
+        cooled = true;
+      }
+    }
     out.rho_start = u1.x;
     out.rho_raw = D;
     // (Only a density the fluxes emptied lists the cell: the cells on the recovery's floors, which
     // in the thin gas around a hole are there every step, by the thousand, are not for that list.)
     out.eint_raw = r.e;
     out.st = NewState(vec4<f32>(D, S), vec4<f32>(tau, r.e, scn, fl));
-    if (r.floored) {
+    if (r.floored || cooled) {
       let s = rel_state(r.rho, r.u, r.p, bc);
       out.st = NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, r.e, scn / max(D, P.rho_floor) * s.D, fl));
     }

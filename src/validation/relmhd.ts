@@ -247,6 +247,71 @@ export const RELMHD_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'srmhd-cooling',
+    name: 'Relativistic MHD: optically thin cooling of magnetized gas moving at 0.9',
+    criterion: 'Uniform periodic gas (rho 1, p 1, gamma 5/3) moving at 0.9 along x (W 2.29) through a uniform field (1, 0.5, 0.25), with Lambda = rho^2 T^(1/2), 32^2 to t = 1.2: the heat leaves evenly in the frame of the gas, so its proper internal energy follows the decay at rest over the proper time, T^(1/2) = 1 - t / 3 W, to 0.2%, and its density and velocity stay as they were to 1e-4 and 3e-4; on the uniform grid and on blocks',
+    async run(gpu) {
+      const g = 5 / 3;
+      const v = 0.9;
+      const W = 1 / Math.sqrt(1 - v * v);
+      const tEnd = 1.2;
+      const B = [1, 0.5, 0.25];
+      const pr = {
+        ...relProblem('srmhd-cooling', tEnd, g, () => ({ rho: 1, vx: v, vy: 0, vz: 0, p: 1, s: 0 }), (a) => B[a], true),
+        cooling: 'power', coolParams: { rate: 1, alpha: 0.5, heat: 0, tFloor: 0 },
+      } as Problem;
+      const expected = 1.5 * (1 - tEnd / (3 * W)) ** 2;
+      const s0 = primToCons({ rho: 1, u: [v * W, 0, 0], p: 1, B: B as [number, number, number] }, FLAT, g);
+      const check = (D: number[], S: number[][], E: number[], e: number[]) => {
+        let eErr = 0;
+        let uErr = 0;
+        let dErr = 0;
+        for (let q = 0; q < D.length; q++) {
+          const r = recover({ D: D[q], S: S[q] as [number, number, number], E: E[q], B: B as [number, number, number] }, FLAT, g);
+          eErr = Math.max(eErr, Math.abs(r.p / (g - 1) / expected - 1), Math.abs(e[q] / expected - 1));
+          uErr = Math.max(uErr, Math.abs(r.u[0] - v * W), Math.abs(r.u[1]), Math.abs(r.u[2]));
+          dErr = Math.max(dErr, Math.abs(D[q] / s0.D - 1));
+        }
+        return { eErr, uErr, dErr };
+      };
+      const uni = await withSim(gpu, pr, 32, { ...REL, ndim: 2 }, async (sim) => {
+        await sim.runToEnd();
+        const { u1, u2 } = await sim.readState();
+        const D: number[] = [];
+        const S: number[][] = [];
+        const E: number[] = [];
+        const e: number[] = [];
+        for (let o = 0; o < u1.length; o += 4) {
+          D.push(u1[o]);
+          S.push([u1[o + 1], u1[o + 2], u1[o + 3]]);
+          E.push(u2[o]);
+          e.push(u2[o + 1]);
+        }
+        return check(D, S, E, e);
+      });
+      const blk = await withAmr(gpu, pr, 32, { ...REL, ndim: 2, amrLevels: 1 }, async (sim) => {
+        await sim.runToEnd();
+        const c = await sim.readLeaves();
+        const D: number[] = [];
+        const S: number[][] = [];
+        const E: number[] = [];
+        const e: number[] = [];
+        for (let q = 0; q < c.count; q++) {
+          D.push(c.u1[4 * q]);
+          S.push([c.u1[4 * q + 1], c.u1[4 * q + 2], c.u1[4 * q + 3]]);
+          E.push(c.u2[4 * q]);
+          e.push(c.u2[4 * q + 1]);
+        }
+        return check(D, S, E, e);
+      });
+      const ok = (r: typeof uni) => r.eErr < 2e-3 && r.uErr < 3e-4 * v * W && r.dErr < 1e-4;
+      return {
+        pass: ok(uni) && ok(blk),
+        metrics: { energy_error: uni.eErr, velocity_error: uni.uErr, density_error: uni.dErr, energy_error_blocks: blk.eErr, velocity_error_blocks: blk.uErr, density_error_blocks: blk.dErr, expected_energy: expected, lorentz: W },
+      };
+    },
+  },
+  {
     id: 'srmhd-orszag-tang',
     name: 'Relativistic MHD: an Orszag-Tang vortex at half the speed of light',
     criterion: 'The vortex of Beckwith & Stone (2011): rho = 25 / 36 pi, p = 5 / 12 pi, gamma 4/3, v = 0.5 (-sin 2 pi y, sin 2 pi x), B = (-sin 2 pi y, sin 4 pi x) / sqrt(4 pi), periodic, 128 cells to t = 1: mass and energy conserved to 1e-5, the field’s divergence at rounding (1e-5 of its largest value over a cell), no cell floored, shocks formed (density above twice its start)',

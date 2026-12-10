@@ -37,15 +37,27 @@ fn apply_cooling(st: NewState, dt: f32) -> NewState {
 // per unit proper volume. Radiated isotropically there, the loss takes 4-momentum dq u^mu per unit
 // proper volume, of which the lab frame's (whose volume is 1 / W of it) holds W dq u^mu: tau gains
 // W^2 dq and S gains W u dq, D none. The primitives then come from the recovery, started from e'.
+// On a metric (the cell's, which the caller has made that of here: gr/metric.wgsl) the proper
+// time is dt / u^t and a unit of coordinate volume and time is one of proper volume and time
+// (sqrt(-g) = 1), so the stored state T^t_mu gains u^t u_mu dq: S_i gains u^t u_i dq and
+// E = -T^t_t - D gains u^t (-u_t) dq.
 fn sr_cooling(st: NewState, dt: f32) -> NewState {
   let w = sr_prim(st.u1, st.u2);
-  let W = sqrt(1.0 + dot(w.u, w.u));
+  var W = sqrt(1.0 + dot(w.u, w.u));
+  var ul = w.u;
+  var en = W;
+  if (GR) {
+    let k = gr_kin(w.u);
+    W = k.ut;
+    ul = k.ul;
+    en = k.en;
+  }
   let e1 = cool_integrate(w.rho, w.e, dt / W);
   if (!(e1 == e1)) { return st; }
   let dq = e1 - w.e;
   if (dq == 0.0) { return st; }
-  let S = st.u1.yzw + W * w.u * dq;
-  let tau = st.u2.x + W * W * dq;
+  let S = st.u1.yzw + W * ul * dq;
+  let tau = st.u2.x + W * en * dq;
   let r = sr_recover(st.u1.x, S, tau, e1);
   // Cold fast gas (eps below SR_ETA u^2, as the update's entropy path has it): its heat is a
   // difference of tau and |S| far below their rounding, and recovered from them it came out at

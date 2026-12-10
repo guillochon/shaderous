@@ -49,13 +49,13 @@ async function cellsOf(sim: Sim, bh: BlackHole): Promise<GrCell[]> {
 }
 
 /** The Bondi flow held for `t`: the L1 error of the density over rLo < r < rHi, relative, and the largest. */
-async function bondiRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number) {
+async function bondiRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number, over: Partial<SimConfig> = {}) {
   const bh = { mass: 1, spin: 0 };
   const gamma = 4 / 3;
   const flow = bondi(bh, { rCrit: 8, K: 1, gamma });
   const box = 16;
   const pr = grProblem('gr-bondi', t, box, gamma, bh, (x) => flow(x));
-  return withSim(gpu, pr, n, GR(bh, 1.2, 7.4), async (sim) => {
+  return withSim(gpu, pr, n, { ...GR(bh, 1.2, 7.4), ...over }, async (sim) => {
     const steps = await sim.runToEnd();
     const d = await sim.diagnostics();
     const cells = await cellsOf(sim, bh);
@@ -456,14 +456,14 @@ async function torusRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: n
  * same measures with each ring weighed by its volume, and the change of the angular momentum
  * about the axis, sum of R S_phi over the volume, which the lever arm conserves.
  */
-async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: number, floors?: [number, number]) {
+async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: number, floors?: [number, number], over: Partial<SimConfig> = {}) {
   const bh = { mass: 1, spin: 0.9375 };
   const gamma = 4 / 3;
   const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
   const period = (2 * Math.PI) / keplerOmega(bh, 9);
   const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
   const pr = rzProblem('gr-rz-torus', orbits * period, 48, gamma, bh, (x, m) => torus.at(x) ?? air(m));
-  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2, ...(floors ? { rhoFloor: floors[0], pFloor: floors[1] } : {}) }, async (sim) => {
+  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2, ...(floors ? { rhoFloor: floors[0], pFloor: floors[1] } : {}), ...over }, async (sim) => {
     const a = await cellsOfRz(sim, bh);
     const ang = async () => {
       const { u1 } = await sim.readState();
@@ -507,30 +507,8 @@ async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits:
  * angular momentum about the axis (sum of R S_phi, the gas's and the field's), the divergence.
  */
 async function torusFieldRzRun(gpu: Parameters<TestDef['run']>[0], n: number) {
-  const bh = { mass: 1, spin: 0.9375 };
-  const gamma = 4 / 3;
-  const box = 48;
+  const { pr, bh, box } = torusFieldRzProblem();
   const dx = box / n;
-  const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
-  const period = (2 * Math.PI) / keplerOmega(bh, 9);
-  const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
-  const aphi = (R: number, z: number) => Math.max((torus.at([R, 0, z])?.rho ?? 0) - 0.2, 0);
-  let b2 = 0;
-  let pMax = 0;
-  for (let i = 1; i < 2000; i++) {
-    const R = 5 + (i * 20) / 2000;
-    const g = torus.at([R, 0, 0]);
-    if (!g) continue;
-    const h = 1e-5 * R;
-    b2 = Math.max(b2, kinematics({ ...g, B: [0, 0, (aphi(R + h, 0) - aphi(R - h, 0)) / (2 * h * R)] }, metricAt(bh, [R, 0, 0])).b2);
-    pMax = Math.max(pMax, g.p);
-  }
-  const amp = Math.sqrt((2 * pMax) / (100 * b2));
-  const pr = {
-    ...rzProblem('grmhd-rz-torus', period, box, gamma, bh, (x, m) => torus.at(x) ?? air(m)),
-    bcLo: [REFLECT, 3, PERIODIC], bcHi: [3, 3, PERIODIC],
-    mhd: { potential: () => (R: number, z: number): V3 => [0, 0, R > 0 ? (amp * aphi(R, z)) / R : 0] },
-  } as Problem;
   return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2 }, async (sim) => {
     const sums = async () => {
       const { u1, u2 } = await sim.readState();
@@ -553,6 +531,96 @@ async function torusFieldRzRun(gpu: Parameters<TestDef['run']>[0], n: number) {
     const b = await sums();
     return { growth: d.magnetic!.eMag / d0.magnetic!.eMag, mass: b.m / a.m - 1, ang: b.l / a.l - 1, divB: d.magnetic!.divB, bad: b.bad, steps, wMax: d.maxMach, mdot: d.hole!.mdot };
   });
+}
+
+/** The magnetized torus of grmhd-rz-torus as a problem, to tEnd (one turn of its pressure maximum unless given). */
+function torusFieldRzProblem(tEnd?: number) {
+  const bh = { mass: 1, spin: 0.9375 };
+  const gamma = 4 / 3;
+  const box = 48;
+  const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
+  const period = (2 * Math.PI) / keplerOmega(bh, 9);
+  const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
+  const aphi = (R: number, z: number) => Math.max((torus.at([R, 0, z])?.rho ?? 0) - 0.2, 0);
+  let b2 = 0;
+  let pMax = 0;
+  for (let i = 1; i < 2000; i++) {
+    const R = 5 + (i * 20) / 2000;
+    const g = torus.at([R, 0, 0]);
+    if (!g) continue;
+    const h = 1e-5 * R;
+    b2 = Math.max(b2, kinematics({ ...g, B: [0, 0, (aphi(R + h, 0) - aphi(R - h, 0)) / (2 * h * R)] }, metricAt(bh, [R, 0, 0])).b2);
+    pMax = Math.max(pMax, g.p);
+  }
+  const amp = Math.sqrt((2 * pMax) / (100 * b2));
+  const pr = {
+    ...rzProblem('grmhd-rz-torus', tEnd ?? period, box, gamma, bh, (x, m) => torus.at(x) ?? air(m)),
+    bcLo: [REFLECT, 3, PERIODIC], bcHi: [3, 3, PERIODIC],
+    mhd: { potential: () => (R: number, z: number): V3 => [0, 0, R > 0 ? (amp * aphi(R, z)) / R : 0] },
+  } as Problem;
+  return { pr, bh, box, gamma };
+}
+
+/**
+ * Cooling on a metric: the torus in (R, z), with or without its field, for a time t far shorter
+ * than its turn, with the cooling function rate rho^2 T^(1/2) and without. The gas hardly
+ * moves, so each cell's internal energy with cooling over that without is the decay of gas at
+ * rest in its own frame, sqrt(T) = sqrt(T_0) - (gamma - 1) rate rho tau / 2, over its proper
+ * time tau = t / u^t. Returns that ratio's error over the cells denser than 0.1, in the mean
+ * and at worst, and the same if the time were dilated by the Lorentz factor W of the normal
+ * observer alone (no lapse), which is what the check has to tell apart.
+ */
+async function coolRzRun(gpu: Parameters<TestDef['run']>[0], n: number, field: boolean, blocks = false) {
+  const t = 2;
+  const rate = 0.05;
+  const f = torusFieldRzProblem(t);
+  const bh = f.bh;
+  const gamma = f.gamma;
+  const base = field ? f.pr : ({ ...f.pr, mhd: undefined, bcLo: [REFLECT, OUTFLOW, PERIODIC], bcHi: [OUTFLOW, OUTFLOW, PERIODIC] } as Problem);
+  const run = async (cool: boolean) => {
+    const pr = (cool ? { ...base, cooling: 'power', coolParams: { rate, alpha: 0.5, heat: 0, tFloor: 0 } } : base) as Problem;
+    const cfg = { ...GR(bh, 1.0), ndim: 2 as const };
+    if (blocks)
+      return withAmr(gpu, pr, n, { ...cfg, amrLevels: 1 }, async (sim) => {
+        await sim.runToEnd();
+        const c = await sim.readLeaves();
+        const m = new Map<string, number>();
+        for (let q = 0; q < c.count; q++) m.set(`${c.x[q].toFixed(4)},${c.y[q].toFixed(4)}`, c.u2[4 * q + 1]);
+        return { e: m, floored: (await sim.diagnostics()).floored };
+      });
+    return withSim(gpu, pr, n, cfg, async (sim) => {
+      await sim.runToEnd();
+      const { u2 } = await sim.readState();
+      const dx = f.box / n;
+      const m = new Map<string, number>();
+      for (let q = 0; q < n * n; q++) m.set(`${(((q % n) + 0.5) * dx).toFixed(4)},${((Math.floor(q / n) + 0.5) * dx - f.box / 2).toFixed(4)}`, u2[4 * q + 1]);
+      return { e: m, floored: (await sim.diagnostics()).floored };
+    });
+  };
+  const off = await run(false);
+  const on = await run(true);
+  const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
+  let sum = 0;
+  let worst = 0;
+  let flat = 0;
+  let cnt = 0;
+  let least = 1;
+  for (const [key, e0] of off.e) {
+    const [R, z] = key.split(',').map(Number);
+    const x: V3 = [R, 0, z];
+    const g = torus.at(x);
+    const e1 = on.e.get(key);
+    if (!g || !(g.rho > 0.1) || e1 === undefined) continue;
+    const k = kinematics(g, metricAt(bh, x));
+    const law = (tau: number) => (1 - (0.5 * (gamma - 1) * rate * g.rho * tau) / Math.sqrt(g.p / g.rho)) ** 2;
+    const err = Math.abs(e1 / e0 / law(t / k.ut) - 1);
+    sum += err;
+    worst = Math.max(worst, err);
+    flat += Math.abs(e1 / e0 / law(t / k.W) - 1);
+    least = Math.min(least, e1 / e0);
+    cnt++;
+  }
+  return { mean: sum / cnt, worst, flat: flat / cnt, least, cells: cnt, floored: on.floored };
 }
 
 export const GR_TESTS: TestDef[] = [
@@ -618,6 +686,48 @@ export const GR_TESTS: TestDef[] = [
       return {
         pass: r.bad === 0 && r.l1 < 0.003 && r.worst < 0.03 && r.t > 29.9 && r.fine === 0.25 && r.coarse === 0.5 && Math.abs(r.mdot) < 0.02 && Math.abs(r.flux) < 0.02 && Math.abs(r.divB) < 1e-4,
         metrics: { l1: r.l1, worst: r.worst, mdot_error: r.mdot, flux_error: r.flux, divB_change: r.divB, finest_cell: r.fine, coarsest_cell: r.coarse, regrids: r.regrids, cells: r.cells, steps: r.steps, floored: r.floored, t: r.t },
+      };
+    },
+  },
+  {
+    id: 'gr-hllc',
+    name: 'General relativity: HLLC through the frame of each face',
+    criterion: 'The flux of the relativistic HLLC solver in the orthonormal frame of the normal observer at each face, in place of HLLE. The inflow of gr-bondi at 32 and 64 cells: the mean density error below 0.1% and falling at least 3 times, the rest mass through the horizon within 5%, no cell on a floor. The torus of gr-rz-torus at 128 cells for one turn: the density change no more than with HLLE, the mass within 0.1%, no cell on a floor',
+    async run(gpu) {
+      const C: Partial<SimConfig> = { riemann: 'hllc' };
+      const lo = await bondiRun(gpu, 32, 30, C);
+      const hi = await bondiRun(gpu, 64, 30, C);
+      const e = await bondiRun(gpu, 64, 30);
+      const tc = await torusRzRun(gpu, 128, 1, undefined, C);
+      const te = await torusRzRun(gpu, 128, 1);
+      const ratio = lo.l1 / hi.l1;
+      return {
+        pass: hi.l1 < 0.001 && ratio > 3 && hi.floored === 0 && lo.floored === 0 && Math.abs(hi.mdot) < 0.05 && tc.l1 <= te.l1 && Math.abs(tc.mass) < 1e-3 && tc.floored === 0,
+        metrics: {
+          bondi_l1_64: hi.l1, bondi_l1_32: lo.l1, ratio, bondi_l1_64_hlle: e.l1, bondi_worst_64: hi.worst, bondi_worst_64_hlle: e.worst, horizon_mdot_64: hi.mdot, steps_64: hi.steps,
+          torus_l1: tc.l1, torus_l1_hlle: te.l1, torus_peak: tc.peak / tc.peak0, torus_peak_hlle: te.peak / te.peak0, torus_mass: tc.mass, torus_angular_momentum: tc.ang, torus_steps: tc.steps, floored: hi.floored + lo.floored + tc.floored,
+        },
+      };
+    },
+  },
+  {
+    id: 'gr-cooling',
+    name: 'General relativity: optically thin cooling over the proper time of the gas',
+    criterion: 'The torus of gr-rz-torus at 128 cells with Lambda = 0.05 rho^2 T^(1/2) for 2 M, against the same run without cooling: over the cells denser than 0.1 the internal energy has fallen by the decay law of gas at rest in its own frame over the proper time t / u^t, to 1% in the mean and 3% at worst (the densest by a fifth or more); with the lapse left out of the time the mean is off by more than 2%. The same with the loop of field of grmhd-rz-torus (the MHD update), and on refined blocks with and without the field',
+    async run(gpu) {
+      const gas = await coolRzRun(gpu, 128, false);
+      const mag = await coolRzRun(gpu, 128, true);
+      const gasB = await coolRzRun(gpu, 256, false, true);
+      const magB = await coolRzRun(gpu, 256, true, true);
+      const ok = (r: typeof gas) => r.mean < 0.01 && r.worst < 0.03 && r.flat > 0.02 && r.least < 0.85 && r.cells > 100;
+      return {
+        pass: ok(gas) && ok(mag) && ok(gasB) && ok(magB),
+        metrics: {
+          mean: gas.mean, worst: gas.worst, mean_without_lapse: gas.flat, least_ratio: gas.least, cells: gas.cells,
+          field_mean: mag.mean, field_worst: mag.worst, field_mean_without_lapse: mag.flat,
+          blocks_mean: gasB.mean, blocks_worst: gasB.worst, blocks_cells: gasB.cells,
+          blocks_field_mean: magB.mean, blocks_field_worst: magB.worst, blocks_field_cells: magB.cells,
+        },
       };
     },
   },

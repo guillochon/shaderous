@@ -2,7 +2,10 @@
 
 Status: 2026-12-10. Stages 1 to 6 are built and measured (each stage's section says what, and
 what it left), on the uniform grid and on refined blocks, with and without a field, Cartesian
-and in (R, z). Not started: stage 7. Section 3's float32 figures are measured.
+and in (R, z). Of stage 7, HLLC through the face's frame for gas without a field and cooling
+on a metric (with and without a field) are built; HLLD with relativity and the long 3D run on
+a pod are not started (section 8's end says what each needs). Section 3's float32 figures are
+measured.
 
 ## 1. Goal
 
@@ -21,7 +24,7 @@ timesteps, the page's views and the MCP tools.
 | 4 | GRMHD in 3D Cartesian Kerr-Schild: stages 2 and 3 joined. Magnetized Bondi, a turbulent torus | Medium |
 | 5 | Axisymmetric (R, z) GRMHD: the 2D torus, the run a laptop can do | Medium |
 | 6 | Floors, the horizon's tallies (accretion rate, flux on the hole), views, presets, setup options, docs | Medium |
-| 7 | Later: HLLC/HLLD through a local frame, cooling, a long 3D run on a pod | Open |
+| 7 | HLLC through a local frame and cooling (built); HLLD, a long 3D run on a pod (not started) | Open |
 
 Stages 2 and 3 do not depend on each other and can be built in either order or side by side;
 each ends with tests of its own.
@@ -518,6 +521,28 @@ of the uniform cells); the (R, z) magnetized torus at 1024 finest cells follows 
 grid's run on 19% of its cells. Left: per-block timesteps with a field; the view's $`b^2`$ and
 $`\beta`$ on blocks (they show the coordinate field's); saved states' proper primitives from
 blocks with a field are unchecked.
+
+Stage 7, built (2026-12-10; docs section 31, "HLLC on a metric" and "Cooling on a metric").
+HLLC for gas on a metric through the orthonormal frame of the normal observer at each face
+(`hydro/riemann/gr_hllc.wgsl`; float64 `reference/grmhd.ts` `hllcFlux`, checked against the
+physical flux, the coordinate HLLE and a contact at rest in the coordinates): test `gr-hllc`
+(Bondi as HLLE; the torus's drift 10% smaller and its peak twice as well held). It is what the
+setup's HLLC chooses; the presets keep HLLE. Cooling on a metric over the proper time
+$`dt/u^t`$, for gas and, new in flat space too, for gas with a field: tests `gr-cooling`
+(0.08% against the decay law; 3% without the lapse) and `srmhd-cooling`.
+
+Stage 7, not started:
+
+- **HLLD with relativity.** No relativistic HLLD exists here in flat space either (the solver
+  of Mignone, Ugliano & Bodo 2009: five waves, a root find for the total pressure, and its
+  failures falling back to HLLE). It is flat-space work first (`mhd/riemann/`, a float64
+  mirror, the tests of section 6 again); the frame transform of `gr_hllc.wgsl` then carries it
+  to a metric with the field's components added ($`B^{\hat a} = e^{\hat a}_iB^i/\sqrt\gamma`$
+  and the face's electric field back through the same covectors), as White et al. do.
+- **A long 3D run on a pod.** The magnetized torus on 4 or 5 levels to $`10^4M`$, for the
+  saturated accretion rate and the flux on the hole against the published code comparisons
+  (Porth et al. 2019). It needs per-block timesteps with a field first (one timestep for all
+  blocks costs most of the levels' gain), and a paid GPU pod.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

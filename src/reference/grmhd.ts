@@ -10,7 +10,7 @@
 // The metric does not depend on time, so E has no source.
 
 import { sOf, type MetricAt, type V3 } from './gr_metric';
-import { recover as srRecover, type RecoverOptions } from './sr';
+import { physFlux as srPhysFlux, primToCons as srPrimToCons, recover as srRecover, SR_CONTACT_SNAP, waveSpeeds as srWaveSpeeds, type RecoverOptions, type SrPrim } from './sr';
 
 export type { V3 };
 
@@ -359,6 +359,101 @@ export function hlleFlux(l: GrPrim, r: GrPrim, m: MetricAt, gamma: number, j: nu
     E: mix(fl.E, fr.E, ul.E, ur.E),
     B: [0, 1, 2].map((i) => (i === j ? 0 : mix(fl.B[i], fr.B[i], ul.B[i], ur.B[i]))) as V3,
   };
+}
+
+/**
+ * HLLC flux of gas without a field along the coordinate axis j, through the orthonormal frame of
+ * the normal observer at the face (Pons et al. 1998; White, Stone & Gammie 2016; plan stage 7;
+ * hydro/riemann/gr_hllc.wgsl). With the axes turned so that j is x, g = sqrt(gamma^xx) and
+ * q = |(l_y, l_z)|, the frame's covectors are
+ *   e^x = dx / g,   e^y = (m + 2H q l) / sqrt(1 + 2H q^2),   e^z = k,
+ * m the unit vector along (0, l_y, l_z) and k = x cross m: the last two span the face, so the
+ * first is its unit normal. There the gas is special relativity's (u^a = e^a_i u~^i), and the
+ * face moves at xi = beta^x / (alpha g). With F' = F - xi U of the flat problem's solution at
+ * that speed (sr.ts hllcFlux, whose contact is taken at rest when it is within rounding of xi),
+ *   F_D = g F'_D,   F_{S_i} = g e^a_i F'_a,   F_E = g (alpha F'_tau - (1 - alpha) F'_D) - beta^i F_{S_i},
+ * the last of -T^x_t = -alpha T^x_nu n^nu - beta^i T^x_i with E = tau + D on both sides.
+ * wHll blends toward HLLE in the same frame, which is hlleFlux's.
+ */
+export function hllcFlux(l: GrPrim, r: GrPrim, m: MetricAt, gamma: number, j: number, wHll = 0): GrFlux {
+  const ax = [j, (j + 1) % 3, (j + 2) % 3];
+  const rot = (v: V3): V3 => [v[ax[0]], v[ax[1]], v[ax[2]]];
+  const unrot = (v: V3): V3 => {
+    const o: V3 = [0, 0, 0];
+    ax.forEach((a, i) => (o[a] = v[i]));
+    return o;
+  };
+  const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const h2 = 2 * m.H;
+  const L = rot(m.l);
+  const s = Math.sqrt(1 + h2);
+  const g = Math.sqrt(1 - (h2 * L[0] * L[0]) / (1 + h2));
+  const xi = (h2 * L[0]) / (s * g);
+  const q = Math.hypot(L[1], L[2]);
+  const mm: V3 = q > 1e-12 ? [0, L[1] / q, L[2] / q] : [0, 1, 0];
+  const kk: V3 = [0, -mm[2], mm[1]];
+  const ny = Math.sqrt(1 + h2 * q * q);
+  const frame = (p: GrPrim): SrPrim => {
+    const u = rot(p.u);
+    return { rho: p.rho, u: [u[0] / g, (dot(mm, u) + h2 * q * dot(L, u)) / ny, dot(kk, u)], p: p.p };
+  };
+  const a = frame(l);
+  const b = frame(r);
+  const [lm, lp] = srWaveSpeeds(a, 0, gamma);
+  const [rm, rp] = srWaveSpeeds(b, 0, gamma);
+  const sl = Math.min(lm, rm);
+  const sr = Math.max(lp, rp);
+  const fl = srPhysFlux(a, gamma, 0);
+  const fr = srPhysFlux(b, gamma, 0);
+  const ul = srPrimToCons(a, gamma);
+  const ur = srPrimToCons(b, gamma);
+  // F - xi U of the flat problem: (D, S, tau).
+  let fD: number;
+  let fS: V3;
+  let fT: number;
+  if (xi <= sl || xi >= sr) {
+    const f = xi <= sl ? fl : fr;
+    const u = xi <= sl ? ul : ur;
+    fD = f.D - xi * u.D;
+    fS = [0, 1, 2].map((i) => f.S[i] - xi * u.S[i]) as V3;
+    fT = f.tau - xi * u.tau;
+  } else {
+    const inv = 1 / (sr - sl);
+    const hf = (x: number, y: number, ux: number, uy: number) => (sr * x - sl * y + sl * sr * (uy - ux)) * inv;
+    const hu = (ux: number, uy: number, x: number, y: number) => (sr * uy - sl * ux - (y - x)) * inv;
+    const hD = hf(fl.D, fr.D, ul.D, ur.D) - xi * hu(ul.D, ur.D, fl.D, fr.D);
+    const hS = [0, 1, 2].map((i) => hf(fl.S[i], fr.S[i], ul.S[i], ur.S[i]) - xi * hu(ul.S[i], ur.S[i], fl.S[i], fr.S[i])) as V3;
+    const hT = hf(fl.tau, fr.tau, ul.tau, ur.tau) - xi * hu(ul.tau, ur.tau, fl.tau, fr.tau);
+    const E = hu(ul.tau + ul.D, ur.tau + ur.D, fl.tau + fl.D, fr.tau + fr.D);
+    const FE = hf(fl.tau + fl.D, fr.tau + fr.D, ul.tau + ul.D, ur.tau + ur.D);
+    const mo = hu(ul.S[0], ur.S[0], fl.S[0], fr.S[0]);
+    const Fm = hf(fl.S[0], fr.S[0], ul.S[0], ur.S[0]);
+    const bb = E + Fm;
+    const lsRaw = (2 * mo) / (bb + Math.sqrt(Math.max(bb * bb - 4 * FE * mo, 0)));
+    const w2 = Math.max(1 + dot(a.u, a.u), 1 + dot(b.u, b.u));
+    const ls = Math.abs(lsRaw - xi) < SR_CONTACT_SNAP * w2 ? xi : lsRaw;
+    const ps = Fm - FE * ls;
+    const left = ls >= xi;
+    const p = left ? a : b;
+    const u = left ? ul : ur;
+    const f = left ? fl : fr;
+    const S = left ? sl : sr;
+    const vn = p.u[0] / Math.sqrt(1 + dot(p.u, p.u));
+    const k = (ls - vn) / (S - ls);
+    const dD = u.D * k;
+    const dS: V3 = [u.S[0] * k + (ps - p.p) / (S - ls), u.S[1] * k, u.S[2] * k];
+    const dE = (u.tau + u.D) * k + (ps * ls - p.p * vn) / (S - ls);
+    const cD = f.D - xi * u.D + (S - xi) * dD;
+    const cS = [0, 1, 2].map((i) => f.S[i] - xi * u.S[i] + (S - xi) * dS[i]) as V3;
+    const cT = f.tau - xi * u.tau + (S - xi) * (dE - dD);
+    const mix = (x: number, y: number) => x + (y - x) * wHll;
+    fD = mix(cD, hD);
+    fS = [0, 1, 2].map((i) => mix(cS[i], hS[i])) as V3;
+    fT = mix(cT, hT);
+  }
+  const Sx: V3 = [0, 1, 2].map((i) => (i === 0 ? fS[0] : 0) + g * ((fS[1] * (mm[i] + h2 * q * L[i])) / ny + fS[2] * kk[i])) as V3;
+  const E = g * (fT / s - (h2 / (s * (s + 1))) * fD) - (h2 / (1 + h2)) * dot(L, Sx);
+  return { D: g * fD, S: unrot(Sx), E, B: [0, 0, 0] };
 }
 
 /**

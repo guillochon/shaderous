@@ -260,9 +260,9 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
   // What special-relativistic gas does not take yet (sim.ts relativityUnsupported).
   // A field with relativity runs as ideal MHD alone, Cartesian or in (R, z), so far (sim.ts relativityUnsupported).
   'relativity.field': {
-    label: 'A magnetic field with curved coordinates other than (R, z), mirror symmetry, resistivity, cooling or species',
+    label: 'A magnetic field with curved coordinates other than (R, z), mirror symmetry, resistivity or species',
     of: (s) => FACTS.magnetic.of(s) === true && (!['cartesian', 'cylindrical'].includes(s.domain?.geometry ?? 'cartesian') || (s.domain?.symmetric?.length ?? 0) > 0 ||
-      (s.physics?.resistivity ?? 0) > 0 || (s.physics?.cooling ?? 'off') !== 'off' || FACTS['species.any'].of(s) === true),
+      (s.physics?.resistivity ?? 0) > 0 || FACTS['species.any'].of(s) === true),
   },
   // The grids a black hole's metric does not run on yet (sim.ts relativityUnsupported).
   'relativity.grid': {
@@ -571,7 +571,7 @@ export const OPTIONS: Option[] = [
   { path: 'mesh.jeansRefine', label: 'Refine the Jeans length', tip: 'With self-gravity, refine where the Jeans length is under this many cells. 0 is off', page: 'mesh', control: num(0, 64, { integer: true, step: 1 }), apply: 'restart', default: 16, requires: [...ADAPTIVE, ...SELF] },
 
   // ---- solver ----
-  { path: 'physics.riemann', label: 'Riemann solver', tip: 'How the flux between neighboring cells is worked out. HLLC resolves contact waves; its low-Mach version cuts dissipation in slow flow; HLL is the most diffusive and the most robust. With a magnetic field the MHD solver is on (any field part turns it on), and the choices become its MHD versions: HLLC and HLLC, low Mach are both HLLD, which resolves the Alfvén and contact waves; HLL is HLLE. With special relativity, HLLC (either) is the relativistic HLLC of Mignone & Bodo and HLL is HLLE', page: 'solver', control: pickOf(RIEMANN_KINDS, ['hllc', 'HLLC'], ['hllclm', 'HLLC, low Mach'], ['hll', 'HLL']), apply: 'shaders', default: 'hllc', linkKey: 'riemann', cfg: 'riemann' },
+  { path: 'physics.riemann', label: 'Riemann solver', tip: 'How the flux between neighboring cells is worked out. HLLC resolves contact waves; its low-Mach version cuts dissipation in slow flow; HLL is the most diffusive and the most robust. With a magnetic field the MHD solver is on (any field part turns it on), and the choices become its MHD versions: HLLC and HLLC, low Mach are both HLLD, which resolves the Alfvén and contact waves; HLL is HLLE. With relativity, HLLC (either) is the relativistic HLLC of Mignone & Bodo (around a black hole, solved in the frame of an observer at each face) and HLL is HLLE; with a field as well, every choice is HLLE', page: 'solver', control: pickOf(RIEMANN_KINDS, ['hllc', 'HLLC'], ['hllclm', 'HLLC, low Mach'], ['hll', 'HLL']), apply: 'shaders', default: 'hllc', linkKey: 'riemann', cfg: 'riemann' },
   { path: 'physics.limiter', label: 'Limiter', tip: 'How steeply the reconstruction may vary within a cell: Koren is sharpest, Minmod most diffusive and most robust', page: 'solver', control: pickOf(LIMITER_KINDS, ['koren', 'Third order (Koren)'], ['mc', 'Monotonized central'], ['vanleer', 'van Leer'], ['minmod', 'Minmod']), apply: 'shaders', default: 'koren', linkKey: 'limiter', cfg: 'limiter' },
   { path: 'physics.cfl', label: 'CFL number', tip: 'Timestep as a fraction of the time a signal takes to cross a cell. Smaller is more stable and slower', page: 'solver', control: num(0.05, 1, { step: 0.05 }), apply: 'live', default: 0.8, linkKey: 'cfl', cfg: 'cfl' },
   { path: 'physics.startDamping.rate', label: 'Start-up damping rate', tip: 'For a while after the start, every cell’s velocity is damped at this rate (per unit time), so that whatever settled stars are still out of balance with on the grid is taken away while it is small instead of ringing through the run. The rate falls smoothly to zero over the start-up damping time. 0 is off', page: 'solver', control: num(0, undefined, { factor: 2 }), apply: 'live', default: 0, linkKey: 'sdr', cfg: 'startDamping.rate' },
@@ -601,13 +601,13 @@ export const OPTIONS: Option[] = [
     control: pick({ value: 'off', label: 'Off (Newtonian)' }, { value: 'special', label: 'Special' }, {
       value: 'general', label: 'General (black hole)',
       tip: 'The gas moves in the curved spacetime of a black hole of fixed mass and spin (the Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1: lengths and times in units of the hole\u2019s mass). The gas falls through the horizon; the cells well inside it are held. The setup\u2019s velocities are those seen by the observers at rest in the slicing, which far from the hole are the ordinary ones. In 3D, or axisymmetric (R, z) with the hole on the axis; on the uniform grid, with the HLLE flux, without cooling or species, so far',
-      excludes: [{ fact: 'relativity.grid', reason: 'In 3D Cartesian coordinates or axisymmetric (R, z), so far' }],
+      excludes: [{ fact: 'relativity.grid', reason: 'In 3D Cartesian coordinates or axisymmetric (R, z), so far' }, { fact: 'species.any', reason: 'Not with species, so far' }],
     }),
     apply: 'restart', default: 'off', linkKey: 'sr', cfg: 'relativity',
     requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas, so far' }],
     excludes: [
       { fact: 'pressure.implicit', reason: 'With explicit pressure only' },
-      { fact: 'relativity.field', reason: 'With a magnetic field: Cartesian or axisymmetric (R, z), without mirror symmetry, resistivity, cooling or species, so far' },
+      { fact: 'relativity.field', reason: 'With a magnetic field: Cartesian or axisymmetric (R, z), without mirror symmetry, resistivity or species, so far' },
       { fact: 'radiation', reason: 'Not with radiation' },
       { fact: 'gravity.self', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },
       { fact: 'gravity.uniform', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },
