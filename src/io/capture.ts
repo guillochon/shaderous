@@ -117,6 +117,43 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
       };
     }
   }
+  // Relativity on blocks: the same for each leaf's cells, in the order of the gas's (leaf by leaf).
+  if (sim instanceof AmrSim && (cfg.relativity === 'special' || cfg.relativity === 'general')) {
+    const leaves = sim.tree.leaves();
+    const cyl = cfg.problem.geometry === 'cylindrical';
+    const per = BS * BS * (flat ? 1 : BS);
+    const W = BS + 1;
+    const perF = W * W * (flat ? 1 : W);
+    const at = (o: number) => {
+      const b = Math.floor(o / per);
+      const q = o - b * per;
+      return { b, i: q % BS, j: Math.floor(q / BS) % BS, k: Math.floor(q / (BS * BS)) };
+    };
+    if (sim.mhd && faces) {
+      const fc = faces;
+      rel.B = (o) => {
+        const { b, i, j, k } = at(o);
+        if (!cyl) return [mag.Bcc1[o], mag.Bcc2[o], mag.Bcc3[o]];
+        // (The radial faces weighed by their radii, as the solver's cell field: mhd/amr_common.wgsl faces_at.)
+        const t = (k * W + j) * W + i;
+        const ig = leaves[b].c[0] * BS + i;
+        return [(ig * fc[3 * (b * perF + t)] + (ig + 1) * fc[3 * (b * perF + t + 1)]) / (2 * ig + 1), mag.Bcc2[o], mag.Bcc3[o]];
+      };
+    }
+    const bh = metricOf(cfg);
+    if (bh) {
+      const lo = domainLo(cfg);
+      rel.metric = (o) => {
+        const { b, i, j, k } = at(o);
+        const h = sim.dx0 / (1 << leaves[b].level);
+        const x = (leaves[b].c[0] * BS + i + 0.5) * h + lo[0] - bh.pos[0];
+        const y = (leaves[b].c[1] * BS + j + 0.5) * h + lo[1] - bh.pos[1];
+        const z = flat ? -bh.pos[2] : (leaves[b].c[2] * BS + k + 0.5) * h + lo[2] - bh.pos[2];
+        const m = metricAt(bh, cyl ? [x, 0, y] : [x, y, z]);
+        return cyl ? { ...m, l: [m.l[0], m.l[2], m.l[1]] } : m;
+      };
+    }
+  }
   const hole = sim instanceof Sim ? metricOf(cfg) : null;
   if (sim instanceof Sim && hole) {
     // (An (R, z) run is the plane y = 0, its vectors along (R, z, phi): gr/metric.wgsl gr_xc.)

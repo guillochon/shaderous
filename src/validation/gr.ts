@@ -256,11 +256,24 @@ async function bondiFieldAmrRun(gpu: Parameters<TestDef['run']>[0], n: number, t
       fine = Math.min(fine, c.dx[q]);
       coarse = Math.max(coarse, c.dx[q]);
     }
+    // A saved state's primitives from the blocks (io/capture.ts): the proper density and
+    // pressure recovered with each leaf cell's metric and field, against the flow's.
+    const snap = (await capture(sim)).data;
+    let ssum = 0;
+    let psum = 0;
+    for (let q = 0; q < c.count; q++) {
+      const x: V3 = [c.x[q], c.y[q], c.z[q]];
+      const r = metricAt(bh, x).r;
+      if (Math.abs(c.u2[4 * q + 3]) > 0.5 || !(r > 3 && r < rHi)) continue;
+      const v = c.dx[q] ** 3;
+      ssum += v * Math.abs(snap.rho![q] / flow(x).rho - 1);
+      psum += v * Math.abs(snap.press![q] / flow(x).p - 1);
+    }
     const xh: V3 = [2.25, 0, 0];
     const qh = flow(xh);
     const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).ui[0];
     const hole = d.hole!;
-    return { l1: sum / vol, worst, fine, coarse, bad, steps, cells: c.count, floored: d.floored, t: d.t, regrids: sim.regrids, divB: (d.magnetic?.divB ?? -1) / div0 - 1, eMag: d.magnetic?.eMag ?? 0, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
+    return { snapRho: ssum / vol, snapP: psum / vol, l1: sum / vol, worst, fine, coarse, bad, steps, cells: c.count, floored: d.floored, t: d.t, regrids: sim.regrids, divB: (d.magnetic?.divB ?? -1) / div0 - 1, eMag: d.magnetic?.eMag ?? 0, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
   });
 }
 
@@ -680,12 +693,12 @@ export const GR_TESTS: TestDef[] = [
   {
     id: 'grmhd-amr-bondi',
     name: 'General relativity on refined blocks: Bondi-Michel inflow along a radial magnetic field',
-    criterion: 'The inflow of gr-amr-bondi threaded by the monopole of grmhd-bondi (beta = 1 at 3 M), cells of 0.25 M within 8 M of the hole and 0.5 M beyond, to t = 30 M: every cell finite; the density error over 3 M < r < 12 M, by volume, below 0.3% in the mean and 3% at worst across the level edge; the rest mass and the magnetic flux through the horizon within 2% of the flow\u2019s; the largest divergence of the field (the monopole\u2019s own charge, in the held cells at the center) as at the start to 1e-4',
+    criterion: 'The inflow of gr-amr-bondi threaded by the monopole of grmhd-bondi (beta = 1 at 3 M), cells of 0.25 M within 8 M of the hole and 0.5 M beyond, to t = 30 M: every cell finite; the density error over 3 M < r < 12 M, by volume, below 0.3% in the mean and 3% at worst across the level edge; the rest mass and the magnetic flux through the horizon within 2% of the flow\u2019s; the largest divergence of the field (the monopole\u2019s own charge, in the held cells at the center) as at the start to 1e-4; a saved state’s proper density and pressure within 0.3% of the flow’s in the mean',
     async run(gpu) {
       const r = await bondiFieldAmrRun(gpu, 128, 30, 2, 1);
       return {
-        pass: r.bad === 0 && r.l1 < 0.003 && r.worst < 0.03 && r.t > 29.9 && r.fine === 0.25 && r.coarse === 0.5 && Math.abs(r.mdot) < 0.02 && Math.abs(r.flux) < 0.02 && Math.abs(r.divB) < 1e-4,
-        metrics: { l1: r.l1, worst: r.worst, mdot_error: r.mdot, flux_error: r.flux, divB_change: r.divB, finest_cell: r.fine, coarsest_cell: r.coarse, regrids: r.regrids, cells: r.cells, steps: r.steps, floored: r.floored, t: r.t },
+        pass: r.bad === 0 && r.l1 < 0.003 && r.worst < 0.03 && r.t > 29.9 && r.fine === 0.25 && r.coarse === 0.5 && Math.abs(r.mdot) < 0.02 && Math.abs(r.flux) < 0.02 && Math.abs(r.divB) < 1e-4 && r.snapRho < 0.003 && r.snapP < 0.003,
+        metrics: { l1: r.l1, worst: r.worst, saved_density: r.snapRho, saved_pressure: r.snapP, mdot_error: r.mdot, flux_error: r.flux, divB_change: r.divB, finest_cell: r.fine, coarsest_cell: r.coarse, regrids: r.regrids, cells: r.cells, steps: r.steps, floored: r.floored, t: r.t },
       };
     },
   },

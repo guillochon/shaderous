@@ -518,9 +518,10 @@ Tests `srmhd-amr-alfven` (the uniform grid's error on coarse blocks, and through
 and `grmhd-amr-bondi` (density 0.039%, $`\dot M`$ 0.35%, horizon flux 0.23% across a level
 edge); preset `gr-torus-field-amr` (the magnetized 3D torus, 256 finest cells on 2 levels, 16%
 of the uniform cells); the (R, z) magnetized torus at 1024 finest cells follows the uniform
-grid's run on 19% of its cells. Left: per-block timesteps with a field; the view's $`b^2`$ and
-$`\beta`$ on blocks (they show the coordinate field's); saved states' proper primitives from
-blocks with a field are unchecked.
+grid's run on 19% of its cells. The view's field strength and $`\beta`$ on blocks are of
+$`b^2`$, as on the uniform grid (`amr/field.wgsl`). Saved states from blocks take each leaf
+cell's metric and field for their proper primitives (`io/capture.ts`; checked in
+`grmhd-amr-bondi`). Left: per-block timesteps with a field.
 
 Stage 7, built (2026-12-10; docs section 31, "HLLC on a metric" and "Cooling on a metric").
 HLLC for gas on a metric through the orthonormal frame of the normal observer at each face

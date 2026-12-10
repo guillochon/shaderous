@@ -354,6 +354,9 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
         // Special relativity (docs/numerics.md section 29): the state (D, S, tau) of the setup's
         // (rho, v, p), and e beside it, as the uniform grid's (sim.ts).
         if (c.relativity === 'special' || c.relativity === 'general') {
+          // (The cell's field as the solver takes it: in (R, z) the radial faces weighed by their radii, hydro/common.wgsl cyl_bcell_r.)
+          const ig = b.c[0] * BS + i;
+          const Bq: [number, number, number] = faces && cyl ? [(ig * f(0, i, j, k) + (ig + 1) * f(0, i + 1, j, k)) / (2 * ig + 1), Bc[1], Bc[2]] : Bc;
           const vx = w.vx * go;
           const vy = w.vy * go;
           const vz = w.vz * go;
@@ -369,10 +372,10 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
             const Wg = 1 / Math.sqrt(1 - g2);
             // (With a field, mhd/rel.wgsl: the momentum and the energy hold its part. A held cell
             // stores its gas without a field, mhd/common.wgsl mhd_prim_field.)
-            const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: faces && mark !== -1 ? Bc : [0, 0, 0] }, gm, c.eosParams.gamma);
+            const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: faces && mark !== -1 ? Bq : [0, 0, 0] }, gm, c.eosParams.gamma);
             st = { D: gc.D, S: gc.S, tau: gc.E, e: p / (c.eosParams.gamma - 1) };
           } else if (faces) {
-            const mc = grPrimToCons({ rho: w.rho, u: [Wl * vx, Wl * vy, Wl * vz], p, B: Bc }, FLAT, c.eosParams.gamma);
+            const mc = grPrimToCons({ rho: w.rho, u: [Wl * vx, Wl * vy, Wl * vz], p, B: Bq }, FLAT, c.eosParams.gamma);
             st = { D: mc.D, S: mc.S, tau: mc.E, e: p / (c.eosParams.gamma - 1) };
           }
           u1[o] = st.D;

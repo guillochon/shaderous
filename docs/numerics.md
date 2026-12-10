@@ -5885,8 +5885,7 @@ velocity and field, so the state is rebuilt from those at the cooled pressure, o
 | `srmhd-cooling`: uniform magnetized gas at 0.9, to $`t = 1.2`$ | $`e`$ against $`T^{1/2} = 1 - t/3W`$ to $`1.5\times10^{-4}`$, $`u`$ to $`1.9\times10^{-4}`$; on blocks $`3\times10^{-5}`$ and $`5\times10^{-5}`$ |
 
 **Not yet:** species with a metric; with a field, also HLLD, curved coordinates other than
-(R, z), resistivity and per-block timesteps; the view's field strength and $`\beta`$ on
-blocks are of the coordinate field $`B^i`$, not $`b^2`$.
+(R, z), resistivity and per-block timesteps.
 
 ## References
 

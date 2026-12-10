@@ -98,9 +98,14 @@ fn magnetic_value(f: u32, c: vec3<i32>, p: f32, rho: f32, x: vec3<f32>) -> f32 {
   return magnetic_of(f, 0.5 * (lo + hi), div, p, rho, x);
 }
 
+// The velocity u = W v of the cell the view is at, under relativity with a field.
+var<private> g_view_u: vec3<f32> = vec3<f32>(0.0);
 // The same from the cell's field B and the sum of its faces' differences div.
 fn magnetic_of(f: u32, B: vec3<f32>, div: f32, p: f32, rho: f32, x: vec3<f32>) -> f32 {
-  let b2 = dot(B, B);
+  var b2 = dot(B, B);
+  // (Relativity: the strength and beta are of the field in the gas's frame, b^2 of mhd/rel.wgsl,
+  // with the velocity the caller recovered at this cell: render/field.wgsl.)
+  if (REL_B) { b2 = rel_kin(g_view_u, B).b2; }
   switch (f - F_MAGNETIC) {
     case 0u, 1u, 2u { return B[f - F_MAGNETIC]; }
     case 3u { return sqrt(b2); }
@@ -199,7 +204,10 @@ fn leaf_value(f: Leaf) -> Cell {
       bhi[a] = textureLoad(BF, c + e, 0)[a];
     }
     g_rel_B = 0.5 * (blo + bhi);
+    // (In (R, z) the radial faces weighed by their radii, as the solver's: mhd/amr_common.wgsl faces_at.)
+    if (cylindrical()) { g_rel_B.x = cyl_bcell_r(blk_coord(f.slot).x * BS + f.l.x, blo.x, bhi.x); }
     if (GR) { if (gr_held(g_gr_x)) { g_rel_B = vec3<f32>(0.0); } }
+    g_view_u = view_prim(u1, u2).u;
   }
   var x = field_value(V.field, u1, u2, g, f32(f.level), phi);
   if (V.field == F_MASS_FRACTION) { x = mass_fraction(c); }
