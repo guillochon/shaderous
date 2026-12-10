@@ -303,7 +303,11 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
     if (a < axes) {
       var lo = flux_at(a, tf);
       var hi = flux_at(a, tf + e);
-      if (cyl && a == 0) {
+      if (cyl && a == 0 && SR) {
+        // (Relativity: the faces' areas here, the source with the stage's gas below.)
+        lo = Fl(vec4<f32>(lo.a.xyz * wc.x, lo.a.w * wc.x * wc.x), lo.b * wc.x);
+        hi = Fl(vec4<f32>(hi.a.xyz * wc.y, hi.a.w * wc.y * wc.y), hi.b * wc.y);
+      } else if (cyl && a == 0) {
         // (Each face's B_R^2, less the viscous -tau_R_R its momentum flux carries: mhd/flux.wgsl.)
         let xlo = FX[3u * flux_index(tf) + 2u].w;
         let xhi = FX[3u * flux_index(tf + e) + 2u].w;
@@ -341,16 +345,23 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
     // gas without a field (mhd/common.wgsl mhd_prim_field); the others gain the metric's momentum
     // source, of the stage's own gas (the start's, or the half step's with the mean of the cell's
     // field at the start and at the end).
-    if (GR) {
+    // An axisymmetric (R, z) run (stage 5) has the radial momentum's geometric source,
+    //   T^phi_phi / R,  T^phi_phi = (rho h + b^2) u^phi u_phi + p + b^2 / 2 - b^phi b_phi,
+    // of the same gas, with the metric of the cell (flat without one). Where the total pressure
+    // is uniform and nothing turns, the faces carry exactly it and their weighed difference
+    // cancels this to rounding.
+    if (GR || cyl) {
       let x = gr_cell_x(t);
       let b0 = bcell(t);
-      gr_at(x);
-      if (gr_held(x)) {
-        out.rho_start = u1.x;
-        out.rho_raw = u1.x;
-        out.eint_raw = u2.y;
-        out.st = NewState(u1, vec4<f32>(u2.xyz, 0.0));
-        return out;
+      if (GR) {
+        gr_at(x);
+        if (gr_held(x)) {
+          out.rho_start = u1.x;
+          out.rho_raw = u1.x;
+          out.eint_raw = u2.y;
+          out.st = NewState(u1, vec4<f32>(u2.xyz, 0.0));
+          return out;
+        }
       }
       var bs = b0;
       var ws = rel_prim(u1, u2, b0);
@@ -358,7 +369,12 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
         bs = 0.5 * (b0 + bc);
         ws = rel_prim(textureLoad(H1, t, 0), textureLoad(H2, t, 0), bs);
       }
-      net_a = vec4<f32>(net_a.x, net_a.yzw + P.dx * rel_source(x, ws.rho, ws.u, ws.p, bs));
+      if (GR) { net_a = vec4<f32>(net_a.x, net_a.yzw + P.dx * rel_source(x, ws.rho, ws.u, ws.p, bs)); }
+      if (cyl) {
+        let q = rel_kin(ws.u, bs);
+        let wt = ws.rho + sr_gamma() / (sr_gamma() - 1.0) * ws.p + q.b2;
+        net_a.y += (wt * q.k.ui.z * q.k.ul.z + ws.p + 0.5 * q.b2 - q.bi.z * q.bl.z) / (f32(t.x) + 0.5);
+      }
     }
     let D = u1.x + dtdx * net_a.x;
     let S = u1.yzw + dtdx * net_a.yzw;

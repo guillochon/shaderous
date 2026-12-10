@@ -150,7 +150,10 @@ fn voxel(c: vec3<i32>) -> Cell {
   g_acc = P.gext.xyz;
   if (P.grav_on != 0u) { g_acc += textureLoad(GF, c, 0).xyz; }
   comp_use(comp_tex(c));
-  if (GR) { gr_at(gr_cell_x(c)); }
+  if (GR) {
+    g_gr_x = gr_cell_x(c);
+    gr_at(g_gr_x);
+  }
   if (SR) { g_rel_B = bcell(c); }
   var x = field_value(V.field, u1, u2, g, 0.0, phi);
   if (V.field == F_MASS_FRACTION) { x = mass_fraction(c); }

@@ -123,6 +123,13 @@ const torusField: FlowDef<TorusFlow & { beta: number; cut: number } & Record<str
       pMax = Math.max(pMax, g.p);
     }
     const k = b2 > 0 ? Math.sqrt((2 * pMax) / (q.beta * b2)) : 0;
+    // (An (R, z) run: the potential about the axis is its third component, at (R, 0, z).)
+    if (ctx.spec.domain?.geometry === 'cylindrical') {
+      return (x, y) => {
+        const R = x - pos[0];
+        return [0, 0, R > 0 ? (k * aphi([R, 0, y - pos[1]])) / R : 0];
+      };
+    }
     return (x, y, z) => {
       const at: [number, number, number] = [x - pos[0], y - pos[1], z - pos[2]];
       const R2 = at[0] * at[0] + at[1] * at[1];

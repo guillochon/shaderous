@@ -72,7 +72,14 @@ fn red_cell(c: vec3<i32>) -> Red {
       let ur = dot(q.k.ui, dr);
       let br = dot(q.bi, dr);
       r[8 + DISK_CHANNELS] = (wt * ur * (-q.k.en) - br * q.blt) * hw;
-      r[9 + DISK_CHANNELS] = -(wt * ur * (x.x * q.k.ul.y - x.y * q.k.ul.x) - br * (x.x * q.bl.y - x.y * q.bl.x)) * hw;
+      // (The momentum about the axis: x S_y - y S_x, or in (R, z) R S_phi.)
+      var lu = x.x * q.k.ul.y - x.y * q.k.ul.x;
+      var lb = x.x * q.bl.y - x.y * q.bl.x;
+      if (cylindrical()) {
+        lu = x.x * q.k.ul.z;
+        lb = x.x * q.bl.z;
+      }
+      r[9 + DISK_CHANNELS] = -(wt * ur * lu - br * lb) * hw;
     }
   }
   return r;

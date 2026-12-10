@@ -3,7 +3,7 @@
 // (reference/srmhd_1d.ts), an exact Alfven wave of large amplitude at second order, and a
 // relativistic Orszag-Tang vortex for conservation and the field's divergence.
 // Registered through validation/frames.ts.
-import { OUTFLOW } from '../problems/boundaries';
+import { OUTFLOW, REFLECT } from '../problems/boundaries';
 import { all, PERIODIC, type Prim, type Problem } from '../problems/types';
 import { FLAT } from '../reference/gr_metric';
 import { recover, type GrPrim } from '../reference/grmhd';
@@ -36,18 +36,19 @@ async function primsOf(sim: Sim): Promise<GrPrim[]> {
   const f = await sim.mhd!.readFaces(sim.cur);
   const { n, ny, nz } = sim;
   const fx = n + 1;
-  const per = sim.cfg.problem.bcLo[0] === PERIODIC;
+  // (A periodic axis's upper face is cell 0's lower one: mhd/bcell.wgsl.)
+  const per = [0, 1, 2].map((ax) => sim.cfg.bcLo[ax] === PERIODIC);
   const texel = (i: number, j: number, k: number) => 4 * ((k * (ny + 1) + j) * fx + i);
-  const up = (i: number, m: number) => (per && i + 1 >= m ? 0 : i + 1);
+  const up = (i: number, m: number, ax: number) => (per[ax] && i + 1 >= m ? 0 : i + 1);
   const out: GrPrim[] = [];
   for (let k = 0; k < nz; k++)
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < n; i++) {
         const o = 4 * ((k * ny + j) * n + i);
         const B: [number, number, number] = [
-          0.5 * (f[texel(i, j, k)] + f[texel(up(i, n), j, k)]),
-          ny === 1 ? f[texel(i, j, k) + 1] : 0.5 * (f[texel(i, j, k) + 1] + f[texel(i, up(j, ny), k) + 1]),
-          nz === 1 ? f[texel(i, j, k) + 2] : 0.5 * (f[texel(i, j, k) + 2] + f[texel(i, j, up(k, nz)) + 2]),
+          0.5 * (f[texel(i, j, k)] + f[texel(up(i, n, 0), j, k)]),
+          ny === 1 ? f[texel(i, j, k) + 1] : 0.5 * (f[texel(i, j, k) + 1] + f[texel(i, up(j, ny, 1), k) + 1]),
+          nz === 1 ? f[texel(i, j, k) + 2] : 0.5 * (f[texel(i, j, k) + 2] + f[texel(i, j, up(k, nz, 2)) + 2]),
         ];
         const r = recover({ D: u1[o], S: [u1[o + 1], u1[o + 2], u1[o + 3]], E: u2[o], B }, FLAT, sim.cfg.eosParams.gamma);
         out.push({ rho: r.rho, u: r.u, p: r.p, B });
@@ -55,7 +56,58 @@ async function primsOf(sim: Sim): Promise<GrPrim[]> {
   return out;
 }
 
+/**
+ * A z-pinch moving along its axis, in (R, z): in its rest frame B_phi = k R held by the pressure
+ * p0 - k^2 R^2, with a uniform B_z; seen moving at v along z the gas has that pressure, the
+ * field W k R about the axis and the same B_z, and is in balance still. After t = 0.3 over
+ * R < 0.6 (the open edge at R = 1 has not been heard from): the mean changes of the pressure and
+ * of B_phi as shares of their own sizes, and the largest radial u.
+ */
+async function pinchRun(gpu: Parameters<TestDef['run']>[0], n: number, v = 0.5) {
+  const k = 0.8;
+  const W = 1 / Math.sqrt(1 - v * v);
+  const gamma = 5 / 3;
+  const pOf = (R: number) => 1 - k * k * R * R;
+  const pr = {
+    ...relProblem('srmhd-rz-pinch', 0.3, gamma, (R) => ({ rho: 1, vx: 0, vy: v, vz: 0, p: pOf(R), s: 0 }), (axis, R) => (axis === 0 ? 0 : axis === 1 ? 0.5 : W * k * R)),
+    geometry: 'cylindrical', bcLo: [REFLECT, PERIODIC, PERIODIC], bcHi: [OUTFLOW, PERIODIC, PERIODIC],
+  } as Problem;
+  return withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+    const steps = await sim.runToEnd();
+    const q = await primsOf(sim);
+    const d = await sim.diagnostics();
+    let dp = 0;
+    let db = 0;
+    let cnt = 0;
+    let ur = 0;
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const R = (i + 0.5) / n;
+        if (R > 0.6) continue;
+        const c = q[j * n + i];
+        dp += R * Math.abs(c.p / pOf(R) - 1);
+        db += R * Math.abs(c.B[2] / (W * k * R) - 1);
+        cnt += R;
+        ur = Math.max(ur, Math.abs(c.u[0]));
+      }
+    return { p: dp / cnt, b: db / cnt, ur, steps, floored: d.floored, divB: d.magnetic!.divB };
+  });
+}
+
 export const RELMHD_TESTS: TestDef[] = [
+  {
+    id: 'srmhd-rz-pinch',
+    name: 'Relativistic MHD in (R, z): a z-pinch moving along its axis',
+    criterion: 'Axisymmetric (R, z): a pinch in balance between its pressure and the hoop stress of its field about the axis (B_phi = 0.8 R in its rest frame, p = 1 - 0.64 R^2, with a uniform B_z = 0.5), moving at 0.5 c along z, where its field about the axis is W times stronger and an electric field stands beside it. To t = 0.3: over R < 0.6 the pressure and B_phi keep to their start within 0.1% in the mean at 128 cells, the error falling at least 3 times from 64; the radial u below 1e-3; no floors',
+    async run(gpu) {
+      const lo = await pinchRun(gpu, 64);
+      const hi = await pinchRun(gpu, 128);
+      return {
+        pass: hi.p < 1e-3 && hi.b < 1e-3 && lo.p / hi.p > 3 && hi.ur < 1e-3 && hi.floored === 0 && hi.divB < 1e-5,
+        metrics: { pressure_128: hi.p, pressure_64: lo.p, ratio: lo.p / hi.p, bphi_128: hi.b, bphi_64: lo.b, u_r_128: hi.ur, u_r_64: lo.ur, divB: hi.divB, steps_128: hi.steps, floored: hi.floored },
+      };
+    },
+  },
   {
     id: 'srmhd-balsara-1',
     name: 'Relativistic MHD: the first Balsara shock tube along x and y',

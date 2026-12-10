@@ -7,7 +7,9 @@ import { displayLabel, kelvinPerCodeT, unitOf } from '../../src/units/units';
 
 describe('unit readouts', () => {
   it('assigns a measure to every view field', () => {
-    expect(FIELDS.length).toBe(40);
+    expect(FIELDS.length).toBe(43);
+    // Relativity's magnetization, energy and angular momentum, in units of c = 1.
+    for (const f of [40, 41, 42]) expect(fieldMeasure(f, 5 / 3)).toBeNull();
     // The Lorentz factor, a pure number.
     expect(fieldMeasure(37, 5 / 3)).toBeNull();
     // Burning's heating rate, per unit volume as the cooling's.

@@ -2,8 +2,8 @@
 
 Status: 2026-12-09. Stages 1 to 4 are built and measured on the uniform Cartesian grid (each
 stage's section says what, and what it left); of stage 6, the setup option, three presets, the
-tallies through the horizon and the docs; of stage 5, the gas without a field. Not started:
-a field in (R, z); relativity with a field on refined blocks. Section 3's float32 figures are measured.
+tallies through the horizon and the docs; stage 5. Not started: relativity with a field on
+refined blocks. Section 3's float32 figures are measured.
 
 ## 1. Goal
 
@@ -442,9 +442,19 @@ cells on the plane; the option rule is `relativity.grid`.
 | `gr-rz-bondi`, 64 and 128 cells to $`R = 16M`$ | mean density error 0.034% and 0.0085% (ratio 4.0); $`\dot M`$ through the horizon within 0.82% and 0.08% |
 | `gr-rz-torus`, 64 and 128 cells to $`R = 48M`$, one orbit | density change 7.2% and 1.4% of the mass; angular momentum about the axis conserved to $`2\times10^{-9}`$ |
 
-Left of stage 5: the magnetic field in (R, z) (`mhd/rel.wgsl` on the plane, the field's part of
-$`T^\phi{}_\phi`$, the faces' areas in the constrained transport), the magnetized torus in 2D.
-The preset `gr-torus-rz` is the spinning hole's torus at 256 cells to 48 M (1000 M in 3 s).
+With a field (`mhd/update.wgsl`): the radial source is $`T^\phi{}_\phi/R`$ of the whole stress,
+from the stage's gas and field; the passes, the constrained transport and `mhd/rel.wgsl` are as
+they were (the metric functions already served the plane).
+
+| test | result |
+|---|---|
+| `srmhd-rz-pinch`: a z-pinch moving at $`0.5c`$ along its axis, flat space | pressure held to $`6\times10^{-7}`$, $`B_\phi`$ to $`2.7\times10^{-5}`$ at 128 cells (3.8 times less than at 64) |
+| `grmhd-rz-bondi`, 64 and 128 cells | mean density error 0.050% and 0.012%; horizon $`\dot M`$ within 0.06%, flux within 0.01% |
+| `grmhd-rz-torus`, 128 cells, one orbit | magnetic energy grown 27 times; mass to $`2\times10^{-6}`$, angular momentum (gas and field) to $`5\times10^{-7}`$ |
+| preset `gr-torus-field-rz`, 512 cells, to $`2000M`$ (130 s) | the disk turbulent by $`500M`$, a funnel of ordered field through the hole; mass lost 0.086 per $`M`$ after $`1000M`$ against $`\dot M`$ of 0.03 to 0.09 at the horizon; $`\dot E/\dot M \approx 0.9`$; $`\phi \approx 1.5`$; Lorentz factor at its limit of 50 in the funnel |
+
+The presets: `gr-torus-rz` (256 cells, 1000 M in 3 s) and `gr-torus-field-rz`. Left of stage 5:
+the growth of the channel mode against the linear rate.
 
 **Stage 5, (R, z).** Cylindrical Kerr-Schild has the determinant of flat cylindrical
 coordinates, and in the orthonormal triad the code's (R, z) runs use, the flat part of the
@@ -468,8 +478,12 @@ Bondi-Michel flow's own at $`64^3`$; in the torus preset $`\dot M \approx 0.02`$
 $`1000M`$, far from arrested, and with 3.6 cells across the horizon's radius a rough measure: in that run
 the box loses mass ten times faster than the hole gains it, 0.24 per $`M`$ against 0.02, which
 has not been looked into); the largest Lorentz factor and the count of floored cells from
-the gas recovered with its field; section 31 of docs/numerics.md. Left: the fields ($`b^2`$, $`\sigma`$, $`-u_t`$, $`u_\phi`$) and the outlines, the
-MCP tools' proper primitives with a field, the remaining presets.
+the gas recovered with its field; section 31 of docs/numerics.md. Also built: the view's fields
+$`\sigma`$, $`-u_t`$ and $`u_\phi`$ (`render/field_value.wgsl`; $`b^2`$ and $`\beta`$ are the
+magnetic group's strength and beta), and the outlines of the horizon, the ergosphere and the
+innermost stable orbit over the picture (`ui/app.ts` `holeOutlines`), looked at in the (R, z)
+slice, mirrored and revolved, and in a 3D slice and volume. Left: the MCP tools' proper
+primitives with a field, floors that fall with radius, the remaining presets.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

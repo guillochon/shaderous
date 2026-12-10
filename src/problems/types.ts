@@ -98,6 +98,7 @@ export const FIELDS = [
   'Radiation energy', 'Radiation temperature', 'Radiation flux', 'Reduced flux', 'Cell optical depth', 'Speed of light factor r',
   'Lorentz factor',
   'Specific entropy', 'Vapor fraction',
+  'Magnetization σ', 'Energy at infinity −u_t', 'Angular momentum u_φ',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -113,6 +114,12 @@ export const NUCLEAR_HEATING_FIELD = 30;
 export const RADIATION_FIELDS: readonly number[] = [31, 32, 33, 34, 35, 36];
 /** Special relativity (SimConfig.relativity): the Lorentz factor. Shown only for a relativistic run. */
 export const LORENTZ_FIELD = 37;
+/**
+ * Relativity's own fields: the magnetization b² / ρ (with a field), and with a metric the energy
+ * −u_t and the angular momentum u_φ about the hole's axis, each per unit rest mass.
+ */
+export const SIGMA_FIELD = 40;
+export const HOLE_FIELDS: readonly number[] = [41, 42];
 /** ANEOS materials (eos/aneos_diag.ts): the specific entropy in J/(kg K) and the mass fraction in vapor. Shown only for an ANEOS run. */
 export const ANEOS_FIELDS: readonly number[] = [38, 39];
 /**
@@ -121,11 +128,11 @@ export const ANEOS_FIELDS: readonly number[] = [38, 39];
  */
 export const FIELD_MENU: { group: string; fields: number[] }[] = [
   { group: 'Gas', fields: [0, 3, 1, 9, 38, 39, 10, 30, 2] },
-  { group: 'Flow', fields: [4, 5, 6, 7, 8, 37, 16] },
+  { group: 'Flow', fields: [4, 5, 6, 7, 8, 37, 41, 42, 16] },
   { group: 'Derivatives', fields: [11, 12, 13, 20] },
   { group: 'Gravity', fields: [15, 17] },
   { group: 'Mesh and timestep', fields: [14, 21, 18] },
-  { group: 'Magnetic field', fields: [25, 22, 23, 24, 26, 27, 28, 29] },
+  { group: 'Magnetic field', fields: [25, 22, 23, 24, 26, 40, 27, 28, 29] },
   { group: 'Radiation', fields: [31, 32, 33, 34, 35, 36] },
 ];
 /** What each field shows, for its tooltip. */
@@ -170,11 +177,14 @@ export const FIELD_TIPS = [
   'The Lorentz factor W = 1 / sqrt(1 - v²) of a relativistic run (c = 1)',
   'Specific entropy of an ANEOS material in J/(kg K), from its table (ANEOS’s zero): it rises where the material is shocked, and is what impact papers plot to say how hot an impact left it',
   'The share of the mass in vapor, 0 to 1: the lever rule inside the vapor dome, 1 in gas and in the supercritical fluid below the critical density, 0 in liquid and solid. The dome’s edges are the table’s nodes',
+  'The magnetization σ = b² / ρ of a relativistic run with a field: the magnetic energy density of the gas’s own frame over its rest-mass energy density. Above 1 the field outweighs the gas, as in the funnel over a black hole; the solver adds gas where it would pass 100',
+  'With a black hole: −u_t, the energy of the gas per unit rest mass as seen from far away, which it keeps as it falls or flies out freely. Below 1 the gas is bound to the hole; above 1 it has the speed to escape. Without a metric it is the Lorentz factor',
+  'With a black hole: u_φ, the angular momentum of the gas about the hole’s axis per unit rest mass, which it keeps in free fall. A circular orbit in the equatorial plane has the Keplerian value for its radius',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
-export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24]);
+export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42]);
 /** Fields always shown on a linear scale: the signed ones, refinement levels, the potential and the shock flag. */
-export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39]);
+export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41]);
 
 export interface ProblemParam {
   id: string;

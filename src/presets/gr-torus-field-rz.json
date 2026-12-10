@@ -1,0 +1,70 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "gr-torus-field-rz",
+  "name": "Magnetized torus around a spinning black hole",
+  "group": "General relativity",
+  "family": "gr-torus",
+  "familyName": "Torus around a black hole",
+  "variant": "Magnetized, axisymmetric (R, z)",
+  "blurb": "The magnetized torus around the hole of spin 0.9375 as an axisymmetric run, in the plane of R and z with the hole on the axis, at four times the resolution of the 3D run. The orbits wind the loop of field up, the magnetorotational instability grows as channels of gas moving in and out along the field, and the torus starts to feed the hole; the field the gas brings in threads the horizon and clears a funnel along the axis. In axisymmetry the turbulence cannot sustain itself as it does in 3D (a field cannot be kept up by motions that share its symmetry), so the accretion dies down in the end.",
+  "domain": {
+    "ndim": 2,
+    "n": 512,
+    "amr": 0,
+    "box": 48,
+    "supports2d": true,
+    "geometry": "cylindrical",
+    "bc": {
+      "lo": [
+        2,
+        3,
+        0
+      ],
+      "hi": [
+        3,
+        3,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "general",
+    "metric": {
+      "mass": 1,
+      "spin": 0.9375,
+      "excise": 1.0
+    },
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-16
+    },
+    "riemann": "hll",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "gr-torus-field",
+      "rIn": 5,
+      "peak": 1.8,
+      "beta": 100
+    }
+  ],
+  "run": {
+    "tEnd": 2000,
+    "checkpointDt": 5
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

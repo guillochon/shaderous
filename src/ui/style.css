@@ -287,6 +287,9 @@ details[open] > summary .sum { display: none; }
 #marks line { stroke: #7fe3a0; stroke-width: 2; stroke-linecap: round; }
 #marks path { fill: #7fe3a0; }
 #marks .sink circle { stroke: #ff9d5c; stroke-dasharray: 3 3; }
+#marks .hole path { fill: none; stroke: #ffffff; stroke-width: 1.25; stroke-opacity: 0.85; }
+#marks .hole path.ergo { stroke-dasharray: 5 3; }
+#marks .hole path.isco { stroke-dasharray: 1.5 3; }
 #marks .point circle.dot { fill: #ff9d5c; stroke: none; }
 #marks .moving path.vel { fill: none; stroke: #7fe3a0; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #marks .point path.vel { fill: none; stroke: #ff9d5c; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

@@ -5671,7 +5671,7 @@ s_i = \partial_i H\,\bigl[w\,(u\!\cdot\!l)^2 - (b\!\cdot\!l)^2\bigr]
   outflow-only face it is therefore the ghost's coordinate velocity $`u^i`$ that may not point
   inward. A run with a field on a metric should have such faces, or an outer held radius.
 
-So far a field with relativity runs on the uniform Cartesian grid as ideal MHD: no adaptive
+So far a field with relativity runs on the uniform grid, Cartesian or axisymmetric (R, z), as ideal MHD: no adaptive
 mesh, curved coordinates, mirror symmetry, resistivity, cooling or species.
 
 **Setups.** The setup's velocity is $`\tilde u / W`$, which far from the hole is the ordinary
@@ -5732,7 +5732,17 @@ are still of the gas recovered without it, so they are approximate where the fie
 The view and the stream use the field, and the view's field strength and plasma beta are of
 the field in the gas's frame, $`\sqrt{b^2}`$ and $`2p/b^2`$.
 
-**Axisymmetric (R, z)** (gas without a field; `gr/metric.wgsl` `gr_xc`). An (R, z) run is the
+**The view** (`render/field_value.wgsl`, `ui/app.ts` `holeOutlines`). Three fields are
+relativity's own: the magnetization $`\sigma = b^2/\rho`$ (with a field), and with a metric the
+energy $`-u_t`$ and the angular momentum $`u_\phi`$ about the hole's axis, per unit rest mass,
+both kept by gas in free fall (gas with $`-u_t > 1`$ has the speed to escape). Over the picture
+the hole is outlined: its horizon, the edge of its ergosphere (dashed, a spinning hole's) and
+the prograde innermost stable circular orbit (dotted). In Kerr-Schild coordinates the surface of
+radius $`r`$ is the spheroid $`x^2 + y^2 = (r^2 + a^2)\sin^2\theta`$, $`z = r\cos\theta`$; an
+(R, z) run shows its section, a slice of a 3D run the section through the hole's centre along
+the slice's plane, and a perspective view the equator and two meridians.
+
+**Axisymmetric (R, z)** (`gr/metric.wgsl` `gr_xc`). An (R, z) run is the
 plane $`y = 0`$ of the Cartesian Kerr-Schild coordinates: there the components of a vector
 along $`(x, y, z)`$ are its components along the unit vectors of $`(R, \phi, z)`$, and a
 derivative along $`x`$ or $`z`$ is one along $`R`$ or $`z`$ of those components, so the metric,
@@ -5743,12 +5753,31 @@ momentum's source $`T^\phi{}_\phi/R = (p + S_\phi u^\phi/u^t)/R`$. The half step
 terms take the metric's energy flux. The hole is on the axis. The preset `gr-torus-rz` is the
 torus about the spinning hole so.
 
+With a magnetic field (relativistic MHD in (R, z), with or without a metric) the source is that
+of the whole stress,
+
+```math
+\frac{T^\phi{}_\phi}{R},\qquad T^\phi{}_\phi = (\rho h + b^2)\,u^\phi u_\phi + p + \tfrac12 b^2 - b^\phi b_\phi,
+```
+
+from the stage's own gas and field at the cell's centre, as the metric's source is; the
+constrained transport is the Newtonian (R, z) one unchanged, since the induction equation of
+$`B^i`$ does not hold the metric. (The run's vectors are along $`(R, z, \phi)`$, a left-handed
+triple of the Cartesian frame: every cross product in the scheme comes in pairs, so only a field
+set from a vector potential changes sign, which changes nothing.) The preset
+`gr-torus-field-rz` is the magnetized torus at 512 cells to $`48M`$: 2000 $`M`$ in two minutes,
+with the mass it loses after $`1000M`$ (0.086 per $`M`$) matching the tally through the horizon
+(0.03 to 0.09), $`\dot E/\dot M \approx 0.9`$ and $`\phi \approx 1.5`$.
+
 | run | result |
 |---|---|
 | `gr-rz-bondi`: the Bondi-Michel flow of `gr-bondi`, to $`R = 16M`$, $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.034% at 64 cells, 0.0085% at 128 (ratio 4.0; the 3D run at the cell of the first: 0.039%); $`\dot M`$ through the horizon within 0.82% and 0.08%, $`\dot E/\dot M`$ within 0.012% |
+| `srmhd-rz-pinch`: flat space; a z-pinch ($`B_\phi = 0.8R`$ in its rest frame, $`p = 1 - 0.64R^2`$, uniform $`B_z`$) moving at $`0.5c`$ along its axis, to $`t = 0.3`$ | over $`R < 0.6`$ the pressure within $`6\times10^{-7}`$ of its start in the mean at 128 cells, $`B_\phi`$ within $`2.7\times10^{-5}`$ (3.8 times less than at 64); radial $`u`$ $`10^{-5}`$ |
+| `grmhd-rz-bondi`: the inflow along a monopole of `grmhd-bondi` ($`\beta = 1`$ at $`3M`$) | mean density error 0.050% at 64 cells, 0.012% at 128 (ratio 4.1); the radial field within 0.016%; $`\dot M`$ and $`\Phi`$ through the horizon within 0.06% and 0.01% |
+| `grmhd-rz-torus`: the magnetized torus of `grmhd-torus`, 128 cells, one orbit | magnetic energy grown 27 times; mass $`-2\times10^{-6}`$; angular momentum about the axis, gas and field, $`-5\times10^{-7}`$; $`\nabla\cdot B`$ $`4\times10^{-8}`$ |
 | `gr-rz-torus`: the torus of `gr-torus` (spin 0.9375), to $`R = 48M`$, one orbit of the peak | density change over the volume 7.2% of the mass at 64 cells, 1.4% at 128 (ratio 5.2); mass $`-6\times10^{-5}`$; angular momentum about the axis $`-2\times10^{-9}`$; no floors |
 
-**Not yet:** the adaptive mesh, a field in (R, z), cooling and species with a metric, floors that
+**Not yet:** the adaptive mesh, cooling and species with a metric, floors that
 fall with radius; with a field, also HLLD,
 curved coordinates and resistivity.
 

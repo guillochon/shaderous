@@ -190,6 +190,78 @@ async function cellsOfRz(sim: Sim, bh: BlackHole): Promise<GrCell[]> {
   return out;
 }
 
+/** As cellsOfRz with a magnetic field: each cell's field (along x, y, z at its place) from its faces, weighed as mhd/bcell.wgsl does. */
+async function cellsOfRzField(sim: Sim, bh: BlackHole): Promise<GrCell[]> {
+  const { u1, u2 } = await sim.readState();
+  const f = await sim.mhd!.readFaces(sim.cur);
+  const n = sim.cfg.n;
+  const dx = sim.cfg.problem.box / n;
+  const gamma = sim.cfg.eosParams.gamma;
+  const texel = (i: number, j: number) => 4 * (j * (n + 1) + i);
+  const out: GrCell[] = [];
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const x: V3 = [(i + 0.5) * dx, 0, (j + 0.5) * dx - sim.cfg.problem.box / 2];
+      const m = metricAt(bh, x);
+      const o = 4 * (j * n + i);
+      const held = u2[o + 3] !== 0;
+      const br = (i * f[texel(i, j)] + (i + 1) * f[texel(i + 1, j)]) / (2 * i + 1);
+      const B: V3 = held ? [0, 0, 0] : [br, f[texel(i, j) + 2], 0.5 * (f[texel(i, j) + 1] + f[texel(i, j + 1) + 1])];
+      const rec = recover({ D: u1[o], S: [u1[o + 1], u1[o + 3], u1[o + 2]], E: u2[o], B }, m, gamma);
+      out.push({ x, r: m.r, q: { rho: rec.rho, u: rec.u, p: rec.p, B }, held });
+    }
+  return out;
+}
+
+/**
+ * The magnetized Bondi flow of bondiFieldRun in (R, z): the monopole's faces from its flux
+ * function Psi = -C z / r (B_R = -d_z Psi / R, B_z = d_R Psi / R, each face holding the exact
+ * flux through it), n cells to R = 16.
+ */
+async function bondiFieldRzRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number, beta: number) {
+  const bh = { mass: 1, spin: 0 };
+  const gamma = 4 / 3;
+  const flow = bondi(bh, { rCrit: 8, K: 1, gamma });
+  const box = 16;
+  const dx = box / n;
+  const x3: V3 = [3, 0, 0];
+  const q3 = flow(x3);
+  const C = Math.sqrt((2 * q3.p) / (beta * kinematics({ ...q3, B: [1 / 9, 0, 0] }, metricAt(bh, x3)).b2));
+  const psi = (R: number, z: number) => { const r = Math.hypot(R, z); return r > 0 ? (-C * z) / r : 0; };
+  const face = (axis: number, R: number, z: number) => {
+    const h = dx / 2;
+    if (axis === 0) return R > 1e-9 * dx ? -(psi(R, z + h) - psi(R, z - h)) / (R * dx) : 0;
+    if (axis === 1) return (psi(R + h, z) - psi(R - h, z)) / (R * dx);
+    return 0;
+  };
+  const pr = { ...rzProblem('grmhd-rz-bondi', t, box, gamma, bh, (x) => flow(x)), mhd: { face: () => face } } as Problem;
+  return withSim(gpu, pr, n, { ...GR(bh, 1.2, 7.4), ndim: 2 }, async (sim) => {
+    const steps = await sim.runToEnd();
+    const d = await sim.diagnostics();
+    const cells = await cellsOfRzField(sim, bh);
+    let sum = 0;
+    let bsum = 0;
+    let cnt = 0;
+    let worst = 0;
+    let bphi = 0;
+    for (const c of cells) {
+      if (c.held || !(c.r > 3 && c.r < 7)) continue;
+      const e = Math.abs(c.q.rho / flow(c.x).rho - 1);
+      const br = (c.q.B[0] * c.x[0] + c.q.B[2] * c.x[2]) / c.r;
+      sum += e * c.x[0];
+      bsum += Math.abs((br * c.r * c.r) / C - 1) * c.x[0];
+      cnt += c.x[0];
+      worst = Math.max(worst, e);
+      bphi = Math.max(bphi, Math.abs(c.q.B[1]) * c.r * c.r / C);
+    }
+    const xh: V3 = [2.25, 0, 0];
+    const qh = flow(xh);
+    const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).ui[0];
+    const hole = d.hole!;
+    return { l1: sum / cnt, worst, field: bsum / cnt, bphi, steps, floored: d.floored, divB: d.magnetic!.divB, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
+  });
+}
+
 /** The Bondi-Michel flow of bondiRun in (R, z), n cells to R = 16: the same measures, and the momentum about the axis. */
 async function bondiRzRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number) {
   const bh = { mass: 1, spin: 0 };
@@ -304,6 +376,60 @@ async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits:
   });
 }
 
+/**
+ * The magnetized torus of grmhd-torus in (R, z), n cells to R = 48 M, for one turn of its
+ * pressure maximum: the growth of the magnetic energy, the changes of the mass and of the
+ * angular momentum about the axis (sum of R S_phi, the gas's and the field's), the divergence.
+ */
+async function torusFieldRzRun(gpu: Parameters<TestDef['run']>[0], n: number) {
+  const bh = { mass: 1, spin: 0.9375 };
+  const gamma = 4 / 3;
+  const box = 48;
+  const dx = box / n;
+  const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
+  const period = (2 * Math.PI) / keplerOmega(bh, 9);
+  const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
+  const aphi = (R: number, z: number) => Math.max((torus.at([R, 0, z])?.rho ?? 0) - 0.2, 0);
+  let b2 = 0;
+  let pMax = 0;
+  for (let i = 1; i < 2000; i++) {
+    const R = 5 + (i * 20) / 2000;
+    const g = torus.at([R, 0, 0]);
+    if (!g) continue;
+    const h = 1e-5 * R;
+    b2 = Math.max(b2, kinematics({ ...g, B: [0, 0, (aphi(R + h, 0) - aphi(R - h, 0)) / (2 * h * R)] }, metricAt(bh, [R, 0, 0])).b2);
+    pMax = Math.max(pMax, g.p);
+  }
+  const amp = Math.sqrt((2 * pMax) / (100 * b2));
+  const pr = {
+    ...rzProblem('grmhd-rz-torus', period, box, gamma, bh, (x, m) => torus.at(x) ?? air(m)),
+    bcLo: [REFLECT, 3, PERIODIC], bcHi: [3, 3, PERIODIC],
+    mhd: { potential: () => (R: number, z: number): V3 => [0, 0, R > 0 ? (amp * aphi(R, z)) / R : 0] },
+  } as Problem;
+  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2 }, async (sim) => {
+    const sums = async () => {
+      const { u1, u2 } = await sim.readState();
+      let m = 0;
+      let l = 0;
+      let bad = 0;
+      for (let q = 0; q < n * n; q++) {
+        const R = ((q % n) + 0.5) * dx;
+        if (!Number.isFinite(u1[4 * q] + u1[4 * q + 3] + u2[4 * q])) bad++;
+        if (u2[4 * q + 3] !== 0) continue;
+        m += R * u1[4 * q];
+        l += R * R * u1[4 * q + 3];
+      }
+      return { m, l, bad };
+    };
+    const a = await sums();
+    const d0 = await sim.diagnostics();
+    const steps = await sim.runToEnd();
+    const d = await sim.diagnostics();
+    const b = await sums();
+    return { growth: d.magnetic!.eMag / d0.magnetic!.eMag, mass: b.m / a.m - 1, ang: b.l / a.l - 1, divB: d.magnetic!.divB, bad: b.bad, steps, wMax: d.maxMach, mdot: d.hole!.mdot };
+  });
+}
+
 export const GR_TESTS: TestDef[] = [
   {
     id: 'gr-bondi',
@@ -343,6 +469,32 @@ export const GR_TESTS: TestDef[] = [
       return {
         pass: hi.l1 < 0.07 && lo.l1 / hi.l1 > 2.5 && Math.abs(hi.peak / hi.peak0 - 1) < 0.05 && Math.abs(hi.mass) < 1e-3 && Math.abs(hi.ang) < 1e-3 && hi.floored === 0 && lo.floored === 0,
         metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio: lo.l1 / hi.l1, peak_128: hi.peak, peak_start: hi.peak0, mass_128: hi.mass, angular_momentum_128: hi.ang, angular_momentum_64: lo.ang, horizon_mdot_128: hi.mdot, steps_128: hi.steps, floored_128: hi.floored, floored_64: lo.floored, t: hi.t },
+      };
+    },
+  },
+  {
+    id: 'grmhd-rz-bondi',
+    name: 'General relativity: Bondi-Michel inflow along a radial magnetic field in (R, z)',
+    criterion: 'The inflow of grmhd-bondi (a monopole field with beta = 1 at 3 M, which exerts no force on gas flowing along it) in an axisymmetric (R, z) run, to t = 30 M: the mean density error over 3 M < r < 7 M below 0.2% at 128 cells and falling at least 3 times from 64; the radial field within 0.2% of its start in the mean and no field about the axis; the rest mass and the magnetic flux through the horizon within 2%; no floors',
+    async run(gpu) {
+      const lo = await bondiFieldRzRun(gpu, 64, 30, 1);
+      const hi = await bondiFieldRzRun(gpu, 128, 30, 1);
+      const ratio = lo.l1 / hi.l1;
+      return {
+        pass: hi.l1 < 0.002 && ratio > 3 && hi.field < 0.002 && hi.bphi < 1e-6 && hi.floored === 0 && lo.floored === 0 && Math.abs(hi.mdot) < 0.02 && Math.abs(hi.flux) < 0.02,
+        metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio, worst_128: hi.worst, field_128: hi.field, field_64: lo.field, bphi_128: hi.bphi, divB: hi.divB, horizon_mdot_128: hi.mdot, horizon_flux_128: hi.flux, steps_128: hi.steps, floored: hi.floored },
+      };
+    },
+  },
+  {
+    id: 'grmhd-rz-torus',
+    name: 'General relativity: a magnetized torus in (R, z)',
+    criterion: 'The torus of grmhd-torus (spin 0.9375, a loop of field with beta = 100) in an axisymmetric (R, z) run of 128 cells to R = 48 M, with faces that let gas out only, for one turn of its pressure maximum: every cell finite; the magnetic energy grown at least 3 times as the orbits wind the loop up; the mass within 0.1% and the angular momentum about the axis (the gas and the field) within 0.1%; div B below 1e-5 of the largest field over a cell',
+    async run(gpu) {
+      const r = await torusFieldRzRun(gpu, 128);
+      return {
+        pass: r.bad === 0 && r.growth > 3 && Math.abs(r.mass) < 1e-3 && Math.abs(r.ang) < 1e-3 && r.divB < 1e-5,
+        metrics: { magnetic_energy_growth: r.growth, mass: r.mass, angular_momentum: r.ang, divB: r.divB, lorentz_max: r.wMax, horizon_mdot: r.mdot, steps: r.steps },
       };
     },
   },

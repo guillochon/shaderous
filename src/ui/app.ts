@@ -26,7 +26,7 @@ import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, type TermCylinder, type TermSphere } from './terms';
 import { opacity as meanOpacity } from '../opacity/opacity';
 import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR, PF_WITH_GAS } from '../particles/particles';
-import { type CellProbe, configFor, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
+import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
 import { mixMoments, problemCoefficients, speciesNuclides } from '../species/mixture';
@@ -39,8 +39,9 @@ import { laneEmdenCached, polytropeMass } from '../problems/lane_emden';
 import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
-import { ANEOS_FIELDS, familyById, FIELD_MENU, LORENTZ_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
+import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
@@ -5932,6 +5933,71 @@ function massesNow(): Diagnostics['masses'] {
 /** Greatest length in pixels of a point mass's velocity arrow. */
 const VEL_ARROW = 48;
 
+/**
+ * The outlines of a black hole (general relativity): its horizon, the edge of its ergosphere
+ * (dashed; a spinning hole's) and the innermost stable circular orbit (dotted; prograde, in the
+ * equatorial plane). In the Kerr-Schild coordinates of the run the surface of radius r is the
+ * spheroid x^2 + y^2 = (r^2 + a^2) sin^2(theta), z = r cos(theta). An (R, z) run shows its
+ * section (on the meridian facing the camera when revolved); a 3D slice the section through the
+ * hole's center along the slice's plane; a perspective view the equator and two meridians.
+ */
+function holeOutlines(): string {
+  const m = cfg ? metricOf(cfg) : null;
+  if (!m) return '';
+  const at = projector();
+  const a = m.spin;
+  const rH = horizon(m);
+  const N = 96;
+  const rz = cfg.ndim === 2;
+  // (An (R, z) run shown across its axis, mirrored or revolved, has both sides of the section.)
+  const across = rz && axisView() !== null;
+  // A point given from the hole along x, y, z, in fractions of the box. An (R, z) run's are the
+  // half-plane's own (R, z), R negative on the far side of the axis (outlineMatrix).
+  const place = (q: number[]): number[] => (rz ? [q[0] / cfg.problem.box, boxFrac(cfg, q[2] + m.pos[1], 1), 0] : q.map((v, ax) => boxFrac(cfg, v + m.pos[ax], ax)));
+  // A curve through the points pt(s), s from 0 to 2 pi times `turns`.
+  const curve = (cls: string, pt: (s: number) => number[], turns = 1) => {
+    let d = '';
+    for (let i = 0; i <= N; i++) {
+      const c = at(place(pt((2 * Math.PI * turns * i) / N)));
+      if (!(c.w > 0)) return '';
+      d += `${i ? 'L' : 'M'}${c.x.toFixed(1)} ${c.y.toFixed(1)}`;
+    }
+    return `<path class="${cls}" d="${d}" />`;
+  };
+  const erg = (th: number) => m.mass + Math.sqrt(Math.max(m.mass * m.mass - a * a * Math.cos(th) ** 2, 0));
+  // A meridian of the surface r(theta), in the plane turned by phi about the axis, and a circle about it.
+  const meridian = (r: (th: number) => number, phi: number) => (th: number) => {
+    const R = Math.sqrt(r(th) ** 2 + a * a) * Math.sin(th);
+    return [R * Math.cos(phi), R * Math.sin(phi), r(th) * Math.cos(th)];
+  };
+  const circle = (r: number) => (ph: number) => [Math.sqrt(r * r + a * a) * Math.cos(ph), Math.sqrt(r * r + a * a) * Math.sin(ph), 0];
+  const flat = flatView();
+  let out = '';
+  if (rz) {
+    // The section, and the stable orbit as a small ring where it crosses the plane.
+    const turns = across ? 1 : 0.5;
+    out += curve('horizon', meridian(() => rH, 0), turns);
+    if (a !== 0) out += curve('ergo', meridian(erg, 0), turns);
+    const ri = Math.sqrt(isco(m) ** 2 + a * a);
+    for (const side of across ? [1, -1] : [1]) out += curve('isco', (t) => [side * ri + 0.12 * m.mass * Math.cos(t), 0, 0.12 * m.mass * Math.sin(t)]);
+  } else if (flat && view.sliceAxis !== 2) {
+    const phi = view.sliceAxis === 1 ? 0 : Math.PI / 2;
+    out += curve('horizon', meridian(() => rH, phi));
+    if (a !== 0) out += curve('ergo', meridian(erg, phi));
+  } else {
+    if (!flat) {
+      for (const phi of [0, Math.PI / 2]) {
+        out += curve('horizon', meridian(() => rH, phi));
+        if (a !== 0) out += curve('ergo', meridian(erg, phi));
+      }
+    }
+    out += curve('horizon', circle(rH));
+    if (a !== 0) out += curve('ergo', circle(2 * m.mass));
+    out += curve('isco', circle(isco(m)));
+  }
+  return out ? `<g class="hole">${out}</g>` : '';
+}
+
 /** Draw the markers of the sources and sinks where they are in the current view. */
 let marksDrawn = '';
 function drawSources() {
@@ -6002,6 +6068,7 @@ function drawSources() {
       html += `<g class="sink point">${ring}${edge}${arrow}<circle class="dot" cx="${c.x}" cy="${c.y}" r="${Math.min(2.5, Math.max(1, r / 2))}" /></g>`;
     }
   }
+  html += holeOutlines();
   if (html !== marksDrawn) $('marks').innerHTML = marksDrawn = html;
 }
 
@@ -6966,6 +7033,13 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
   const lor = sel.querySelector<HTMLOptionElement>(`option[value="${LORENTZ_FIELD}"]`);
   if (lor) lor.hidden = !sr;
   if (!sr && view.field === LORENTZ_FIELD) view.field = 0;
+  // Its magnetization with a field, and the energy and angular momentum about a black hole.
+  const gr = cfg.relativity === 'general';
+  for (const [f, on] of [[SIGMA_FIELD, sr], ...HOLE_FIELDS.map((h) => [h, gr])] as [number, boolean][]) {
+    const o = sel.querySelector<HTMLOptionElement>(`option[value="${f}"]`);
+    if (o) o.hidden = !on;
+    if (!on && view.field === f) view.field = 0;
+  }
   const species = cfg.problem.species ?? [];
   const key = species.join(',');
   let group = sel.querySelector<HTMLOptGroupElement>('optgroup[data-species]');

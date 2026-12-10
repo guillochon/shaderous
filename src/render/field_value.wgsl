@@ -34,6 +34,9 @@ const F_RADIATION = 31u;   // E, T_rad, |F|, |F| / (c E), kappa_R rho dx, r: ren
 const N_RADIATION = 6u;
 const F_ENTROPY = 38u;   // the specific entropy of an ANEOS material, J/(kg K); 0 for other equations of state
 const F_VAPOR = 39u;     // the mass fraction of an ANEOS material in vapor
+const F_SIGMA = 40u;       // relativity with a field: the magnetization b^2 / rho of the gas's frame
+const F_ENERGY = 41u;      // relativity: -u_t, the energy per unit rest mass as seen from far away (W without a metric)
+const F_ANGMOM = 42u;      // general relativity: u_phi about the hole's axis, per unit rest mass
 const F_LORENTZ = 37u;     // special relativity (hydro/sr.wgsl): the Lorentz factor; 1 in a Newtonian run
 
 // Mass fraction of species V.sp.x at texel c of the state: its rho X over the sum of all of
@@ -65,9 +68,11 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
   // Special relativity (hydro/sr.wgsl): the proper density, the velocity v = u / W, the proper
   // internal energy; the scalar is per unit rest mass, D.
   var W = 1.0;
+  var uu = vec3<f32>(0.0);
   if (SR) {
     let w = view_prim(u1, u2);
     rho = w.rho;
+    uu = w.u;
     W = sqrt(1.0 + dot(w.u, w.u));
     v = w.u / W;
     eint = w.e;
@@ -127,6 +132,22 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     // Time bin, the magnetic fields and the nuclear heating: set by the display passes that have them.
     case 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u, 30u { return 0.0; }
     case F_LORENTZ { return W; }
+    // (The display passes set the cell's metric, its field g_rel_B and its place g_gr_x.)
+    case F_SIGMA {
+      if (!SR) { return 0.0; }
+      return rel_kin(uu, g_rel_B).b2 / rho;
+    }
+    case F_ENERGY {
+      if (GR) { return gr_kin(uu).en; }
+      return W;
+    }
+    case F_ANGMOM {
+      if (!GR) { return 0.0; }
+      let k = gr_kin(uu);
+      // (In (R, z) the third component is the one about the axis.)
+      if (cylindrical()) { return g_gr_x.x * k.ul.z; }
+      return g_gr_x.x * k.ul.y - g_gr_x.y * k.ul.x;
+    }
     case F_ENTROPY { return eos_entropy_si(rho, eint); }
     case F_VAPOR { return eos_vapor_fraction(rho, eint); }
     default { return rho; }

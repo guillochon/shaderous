@@ -261,16 +261,16 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
   // A field with relativity runs on the uniform Cartesian grid as ideal MHD alone, so far (sim.ts relativityUnsupported).
   'relativity.field': {
     label: 'A magnetic field with an adaptive mesh, curved coordinates, mirror symmetry, resistivity, cooling or species',
-    of: (s) => FACTS.magnetic.of(s) === true && ((s.domain?.amr ?? 0) > 0 || (s.domain?.geometry ?? 'cartesian') !== 'cartesian' || (s.domain?.symmetric?.length ?? 0) > 0 ||
+    of: (s) => FACTS.magnetic.of(s) === true && ((s.domain?.amr ?? 0) > 0 || !['cartesian', 'cylindrical'].includes(s.domain?.geometry ?? 'cartesian') || (s.domain?.symmetric?.length ?? 0) > 0 ||
       (s.physics?.resistivity ?? 0) > 0 || (s.physics?.cooling ?? 'off') !== 'off' || FACTS['species.any'].of(s) === true),
   },
   // The grids a black hole's metric does not run on yet (sim.ts relativityUnsupported).
   'relativity.grid': {
-    label: 'A grid other than 3D Cartesian or axisymmetric (R, z) without a magnetic field',
+    label: 'A grid other than 3D Cartesian or axisymmetric (R, z)',
     of: (s) => {
       const nd = FACTS['domain.ndim'].of(s);
       const g = FACTS['domain.geometry'].of(s);
-      return !((nd === 3 && g === 'cartesian') || (nd === 2 && g === 'cylindrical' && FACTS.magnetic.of(s) !== true));
+      return !((nd === 3 && g === 'cartesian') || (nd === 2 && g === 'cylindrical'));
     },
   },
   'relativity.blocked': {
@@ -600,14 +600,14 @@ export const OPTIONS: Option[] = [
   { path: 'physics.relativity', label: 'Relativity', tip: 'Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical (r, theta) coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity or burning. With a magnetic field (relativistic MHD): on the uniform Cartesian grid, without resistivity. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time', page: 'solver',
     control: pick({ value: 'off', label: 'Off (Newtonian)' }, { value: 'special', label: 'Special' }, {
       value: 'general', label: 'General (black hole)',
-      tip: 'The gas moves in the curved spacetime of a black hole of fixed mass and spin (the Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1: lengths and times in units of the hole\u2019s mass). The gas falls through the horizon; the cells well inside it are held. The setup\u2019s velocities are those seen by the observers at rest in the slicing, which far from the hole are the ordinary ones. In 3D, or axisymmetric (R, z) with the hole on the axis and no magnetic field; on the uniform grid, with the HLLE flux, without cooling or species, so far',
-      excludes: [{ fact: 'relativity.grid', reason: 'In 3D Cartesian coordinates, or axisymmetric (R, z) without a magnetic field, so far' }, { fact: 'mesh.adaptive', reason: 'On the uniform grid only, so far' }],
+      tip: 'The gas moves in the curved spacetime of a black hole of fixed mass and spin (the Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1: lengths and times in units of the hole\u2019s mass). The gas falls through the horizon; the cells well inside it are held. The setup\u2019s velocities are those seen by the observers at rest in the slicing, which far from the hole are the ordinary ones. In 3D, or axisymmetric (R, z) with the hole on the axis; on the uniform grid, with the HLLE flux, without cooling or species, so far',
+      excludes: [{ fact: 'relativity.grid', reason: 'In 3D Cartesian coordinates or axisymmetric (R, z), so far' }, { fact: 'mesh.adaptive', reason: 'On the uniform grid only, so far' }],
     }),
     apply: 'restart', default: 'off', linkKey: 'sr', cfg: 'relativity',
     requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas, so far' }],
     excludes: [
       { fact: 'pressure.implicit', reason: 'With explicit pressure only' },
-      { fact: 'relativity.field', reason: 'With a magnetic field: on the uniform Cartesian grid, without mirror symmetry, resistivity, cooling or species, so far' },
+      { fact: 'relativity.field', reason: 'With a magnetic field: on the uniform grid, Cartesian or axisymmetric (R, z), without mirror symmetry, resistivity, cooling or species, so far' },
       { fact: 'radiation', reason: 'Not with radiation' },
       { fact: 'gravity.self', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },
       { fact: 'gravity.uniform', reason: 'Not with gravity: Newtonian gravity with relativistic gas is not consistent' },

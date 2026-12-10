@@ -1108,7 +1108,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
   // Cartesian grid, ideal MHD, HLLE.
   if (c.problem.mhd) {
     if (onBlocks(c)) return 'with a magnetic field: on the uniform grid only, so far';
-    if ((c.problem.geometry ?? 'cartesian') !== 'cartesian') return 'with a magnetic field: in Cartesian coordinates only, so far';
+    if ((c.problem.geometry ?? 'cartesian') !== 'cartesian' && !cylindrical(c)) return 'with a magnetic field: in Cartesian coordinates or axisymmetric (R, z) only, so far';
     if (c.symmetry?.some((v) => v) || c.resistivity > 0 || c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'with a magnetic field: not with mirror symmetry, resistivity, cooling or species, so far';
   }
   if (implicitPressure(c)) return 'with explicit pressure only';
@@ -1123,7 +1123,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
     if (!(m.mass > 0) || !(Math.abs(m.spin) < m.mass)) return 'the hole\u2019s mass must be positive and its spin below its mass';
     // (Stage 5, without a field: an axisymmetric (R, z) run with the hole on its axis.)
     const rz = c.ndim === 2 && c.problem.geometry === 'cylindrical';
-    if (rz && (metricOf(c)!.pos[0] !== 0 || c.problem.mhd)) return 'in (R, z): with the hole on the axis and without a magnetic field, so far';
+    if (rz && metricOf(c)!.pos[0] !== 0) return 'in (R, z): with the hole on the axis';
     if (!rz && (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian')) return 'in 3D Cartesian coordinates or axisymmetric (R, z) only, so far';
     if (onBlocks(c)) return 'on the uniform grid only, so far';
     if (c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'not with cooling or species, so far';
