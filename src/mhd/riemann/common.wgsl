@@ -31,11 +31,20 @@ fn side_cf(s: MSide, bn: f32) -> f32 {
 }
 
 fn side_cons(s: MSide, bn: f32) -> C7 {
+  // (Relativity, mhd/rel.wgsl: v holds u = W v, and the state is (D, S, tau).)
+  if (SR) {
+    let st = rel_state(s.rho, s.v, s.p, vec3<f32>(bn, s.bt));
+    return C7(vec4<f32>(st.D, st.S), vec4<f32>(st.tau, s.bt, 0.0));
+  }
   let E = s.eint + 0.5 * s.rho * dot(s.v, s.v) + 0.5 * (bn * bn + dot(s.bt, s.bt));
   return C7(vec4<f32>(s.rho, s.rho * s.v), vec4<f32>(E, s.bt, 0.0));
 }
 
 fn side_flux(s: MSide, bn: f32) -> C7 {
+  if (SR) {
+    let f = rel_flux_k(s.rho, s.p, rel_kin(s.v, vec3<f32>(bn, s.bt)));
+    return C7(vec4<f32>(f.D, f.S), vec4<f32>(f.tau, f.B.yz, 0.0));
+  }
   let pt = side_pt(s, bn);
   let E = s.eint + 0.5 * s.rho * dot(s.v, s.v) + 0.5 * (bn * bn + dot(s.bt, s.bt));
   let vb = s.v.x * bn + dot(s.v.yz, s.bt);
@@ -53,7 +62,31 @@ fn mflux_of(f: C7, vn: f32, l: MSide, r: MSide) -> MFlux {
   return MFlux(f.a.x, f.a.yzw, f.b.x, f.b.yz, f.a.x * select(r.eint / r.rho, l.eint / l.rho, up), f.a.x * select(r.s, l.s, up), vn);
 }
 
+// Relativistic HLLE (mhd/rel.wgsl): the fastest speeds of the two sides, and the face velocity
+// the flux of D over the HLL state's D (the coordinate velocity, as hydro/riemann/sr_hlle.wgsl).
+fn rel_hlle(l: MSide, r: MSide, bn: f32) -> MFlux {
+  let Bl = vec3<f32>(bn, l.bt);
+  let Br = vec3<f32>(bn, r.bt);
+  let kl = rel_kin(l.v, Bl);
+  let kr = rel_kin(r.v, Br);
+  let wl = rel_speeds_k(l.rho, l.v, l.p, kl);
+  let wr = rel_speeds_k(r.rho, r.v, r.p, kr);
+  let sl = min(wl.x, wr.x);
+  let sr = max(wl.y, wr.y);
+  let fl = side_flux(l, bn);
+  let fr = side_flux(r, bn);
+  let ul = side_cons(l, bn);
+  let ur = side_cons(r, bn);
+  if (sl >= 0.0) { return mflux_of(fl, fl.a.x / max(ul.a.x, 1.0e-30), l, r); }
+  if (sr <= 0.0) { return mflux_of(fr, fr.a.x / max(ur.a.x, 1.0e-30), l, r); }
+  let inv = 1.0 / (sr - sl);
+  let f = c7_scale(c7_add(c7_sub(c7_scale(fl, sr), c7_scale(fr, sl)), c7_scale(c7_sub(ur, ul), sl * sr)), inv);
+  let dh = (sr * ur.a.x - sl * ul.a.x - (fr.a.x - fl.a.x)) * inv;
+  return mflux_of(f, f.a.x / max(dh, 1.0e-30), l, r);
+}
+
 fn mhd_hlle(l: MSide, r: MSide, bn: f32) -> MFlux {
+  if (SR) { return rel_hlle(l, r, bn); }
   let cfl = side_cf(l, bn);
   let cfr = side_cf(r, bn);
   let sl = min(l.v.x - cfl, r.v.x - cfr);

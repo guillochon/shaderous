@@ -5297,7 +5297,8 @@ Gas at any speed below light on a flat metric, in units with $`c = 1`$ (`src/hyd
 float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.ts`). The setup's `physics.relativity: "special"` turns it on: the ideal
 gas with $`\Gamma \le 2`$ (so that the sound speed stays below light), on the uniform grid or the
 adaptive mesh (with per-block timesteps), without gravity (Newtonian gravity with
-relativistic gas is not consistent), burning or a magnetic field. Species ride on $`D`$, as the
+relativistic gas is not consistent) or burning. A magnetic field runs on the uniform Cartesian
+grid (section 31, *Magnetic fields*). Species ride on $`D`$, as the
 passive scalar does, and cooling acts in the gas's own frame.
 
 **Equations and stored state.** With $`W = (1 - v^2)^{-1/2}`$, $`h = 1 + \varepsilon + p/\rho`$,
@@ -5547,8 +5548,8 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 Gas on the fixed spacetime of a black hole (`physics.relativity: "general"`,
 `physics.metric`; `gr/metric.wgsl`, the `GR` branches of `hydro/sr.wgsl`; float64 mirrors
 `src/reference/gr_metric.ts`, `grmhd.ts`, `gr_solutions.ts`; the plan, with what is built and
-what is not, is `plans/general-relativity.md`). So far: hydrodynamics without a magnetic field,
-on the uniform 3D Cartesian grid, with the HLLE flux.
+what is not, is `plans/general-relativity.md`). So far: gas with or without a magnetic field
+(GRMHD), on the uniform 3D Cartesian grid, with the HLLE flux.
 
 **Metric.** Kerr, in Cartesian Kerr-Schild coordinates with $`G = c = 1`$, the spin $`a`$ along
 $`+z`$:
@@ -5597,9 +5598,79 @@ unless given; it must be more than a cell) are held at their initial state: insi
 every characteristic points inward, so what they hold does not reach the gas outside. Cells
 beyond `physics.metric.outer`, if given, are held too, which feeds a steady inflow.
 
+**Magnetic fields** (`mhd/rel.wgsl`; float64 mirrors `src/reference/grmhd.ts` and, for the
+whole step on a line without a metric, `srmhd_1d.ts`). With `physics.relativity` `"special"` or
+`"general"` and a field, the MHD path of section 21 runs as it is, with the van Leer
+predictor-corrector, the same reconstruction (now of $`\rho`$, $`\tilde u`$, $`p`$ and the
+tangential field) and the same constrained transport, and with these changes. The run's field
+is $`B^i = {}^*\!F^{it}`$ on the faces (the determinant of the metric is $`-1`$, so no factor
+of it appears), the comoving field is
+
+```math
+b^t = B^i u_i,\qquad b^i = \frac{B^i + b^t u^i}{u^t},\qquad
+b^2 = \frac{\gamma_{ij}B^iB^j + (b^t)^2}{(u^t)^2},
+```
+
+and the stored state is
+
+```math
+D = \rho u^t,\qquad S_i = (\rho h + b^2)\,u^t u_i - b^t b_i,\qquad
+E = -T^t{}_t - D = \rho u^t(-u_t - 1) + (e + p + b^2)\,u^t(-u_t) - \bigl(p + \tfrac12 b^2\bigr) + b^t b_t,
+```
+
+with the internal energy $`e`$ kept beside it as for relativistic gas without a field. The
+magnetic pressure is $`b^2/2`$.
+
+- *Primitives from a stored state* (every load of a cell): with $`p = (\gamma - 1)e`$ known,
+  $`z = \rho h W^2`$ is the root of
+  $`z + \tfrac12 B^2(1 + v^2) - (S\!\cdot\!B)^2/2z^2 = \tau + D + p`$ with
+  $`v^2 = \bigl(S^2 + (2z + B^2)(S\!\cdot\!B)^2/z^2\bigr)/(z + B^2)^2`$, between
+  $`\tau + D + p - B^2`$ and $`\tau + D + p`$: eight Newton steps kept in the bracket (none
+  without a field, where it is section 30's closed form). Then
+  $`v^i = \bigl(S^i + (S\!\cdot\!B)B^i/z\bigr)/(z + B^2)`$. All in the normal observer's frame on a
+  metric.
+- *Recovery* (once a cell and stage, in the update, with the cell's new field): the scheme of
+  [Kastaun, Kalinani & Ciolfi (2021)](https://doi.org/10.1103/PhysRevD.103.023018), one bracketed root $`\mu = 1/hW`$ found by regula falsi with
+  the Illinois modification in a fixed 24 steps. A recovery that meets a floor or the limit on
+  the Lorentz factor rebuilds the state from its primitives, and in the corrector lists the
+  cell for the first-order flux correction.
+- *Magnetization limits*: where the field dominates, the gas's energy is the small difference of
+  the total and the field's and is lost to rounding, so the density is kept above
+  $`b^2/100`$ and the internal energy above $`b^2/5000`$.
+- *Flux*: HLLE alone, with the fast speed bounded as [Gammie, McKinney & Tóth (2003)](https://doi.org/10.1086/374594):
+  $`c^2 = c_s^2 + v_A^2 - c_s^2 v_A^2`$, $`v_A^2 = b^2/(\rho h + b^2)`$, in the formula for the
+  sound cone of section 30 (with the metric's lapse and shift on a metric). The face velocity
+  the edge fields' upwinding uses is the flux of $`D`$ over the HLL state's $`D`$.
+- *Edge fields*: the cell-centred reference field is $`-v\times B`$ with the coordinate
+  velocity $`v^i = u^i/u^t`$, which is what carries $`B^i`$ in these variables on any metric.
+- *Timestep*: the sum over the axes of each axis's fastest wave.
+- *On a metric*: each face's flux is computed with the metric at its centre; the momentum gains
+  the source of section 31 with the field's part,
+
+```math
+s_i = \partial_i H\,\bigl[w\,(u\!\cdot\!l)^2 - (b\!\cdot\!l)^2\bigr]
+ + 2H\,\bigl[w\,(u\!\cdot\!l)\,u^j - (b\!\cdot\!l)\,b^j\bigr]\,\partial_i l_j,\qquad w = \rho h + b^2,
+```
+
+  evaluated with the stage's own gas (the corrector: the half-step gas with the mean of the
+  cell's field at the start and the end of the step). The cells held inside the excised sphere
+  store their gas without a field, so their primitives never change, and the field passes
+  through them by induction alone, carried by that gas toward the centre: the excised region is
+  a sink for the field as for the gas. (Holding the field there instead made it pile up against
+  the held cells and grow without bound within a hundred $`M`$.) The cells held beyond the outer
+  radius are a boundary that feeds the flow, and their field is held with them: the edges
+  among them have no electric field.
+
+So far a field with relativity runs on the uniform Cartesian grid as ideal MHD: no adaptive
+mesh, curved coordinates, mirror symmetry, resistivity, cooling or species.
+
 **Setups.** The setup's velocity is $`\tilde u / W`$, which far from the hole is the ordinary
 velocity. Two flows build exact solutions in float64 (`setup/parts/flows/gr.ts`): `gr-torus`,
-the Fishbone & Moncrief (1976) torus, and `gr-bondi`, the Bondi-Michel inflow (Michel 1972).
+the Fishbone & Moncrief (1976) torus, `gr-torus-field`, the same torus with a loop of weak
+field from the vector potential $`A_\phi \propto \max(\rho - \rho_\text{cut}, 0)`$ as the test
+runs of accretion onto black holes start
+([Porth et al. 2019](https://doi.org/10.3847/1538-4365/ab29fd)), and `gr-bondi`, the Bondi-Michel
+inflow (Michel 1972).
 
 **Validation** (`src/validation/gr.ts`, group *General relativity*; unit tests
 `tests/unit/gr_*.test.ts`, `grmhd*.test.ts` for the algebra against the stress-energy tensor in
@@ -5610,8 +5681,17 @@ full, the solutions' steadiness at second order in float64, and single precision
 | `gr-bondi`: the inflow through the horizon, $`r_c = 8M`$, to $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.18% at $`32^3`$, 0.039% at $`64^3`$ (cells of $`M/4`$) |
 | `gr-torus`: a torus about a hole of $`a = 0.9375M`$ for one orbit of its pressure maximum | density change 15% of the mass at $`64^3`$, 4.5% at $`128^3`$ (cells of $`0.375M`$); the peak within 2.5% |
 
-**Not yet:** magnetic fields, the adaptive mesh, 2D, cooling and species with a metric, floors
-that fall with radius, a tally of what crosses the horizon.
+| `grmhd-bondi`: the same inflow along a radial (monopole) field with $`\beta = 1`$ at $`3M`$, which exerts no force on it | mean density error 0.31% at $`32^3`$, 0.072% at $`64^3`$; the radial field within 0.061% of its start in the mean; $`\nabla\cdot B`$ outside the excised cells $`3\times10^{-7}\,|B|/\Delta x`$ |
+| `grmhd-torus`: the torus of `gr-torus` with a loop of weak field ($`\beta = 100`$), $`64^3`$, one orbit | magnetic energy grown 7.6 times as the orbits wind the loop up; mass $`-0.14\%`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$; every cell finite |
+| `srmhd-balsara-1`: the first shock tube of [Balsara (2001)](https://doi.org/10.1086/318941) (the relativistic Brio-Wu tube), 256 cells in 2D, along $`x`$ and along $`y`$ | density within $`6.8\times10^{-4}`$ (L1) of the float64 step on a line at the same resolution and $`7.3\times10^{-3}`$ of it at eight times the resolution; the two axes agree to $`5\times10^{-8}`$ |
+| `srmhd-alfven`: a circularly polarized Alfvén wave with $`B_\perp = B_0`$ ([Del Zanna et al. 2007](https://doi.org/10.1051/0004-6361:20077093)), $`v_A = 0.38`$, one period | L1 error of the transverse field 0.023 at 32 cells, 0.0040 at 64: a ratio of 5.6 |
+| `srmhd-orszag-tang`: the vortex of [Beckwith & Stone (2011)](https://doi.org/10.1088/0067-0049/193/1/6) at $`v = 0.5`$, $`128^2`$ to $`t = 1`$ | mass conserved to $`10^{-9}`$, energy to $`10^{-10}`$; $`\nabla\cdot B`$ $`8\times10^{-8}`$; density to 3.1 times its start, Lorentz factor to 1.73; no cell floored |
+
+**Not yet:** the adaptive mesh, 2D, cooling and species with a metric, floors that fall with
+radius, a tally of what crosses the horizon; with a field, also HLLD, curved coordinates and
+resistivity. The run's diagnostics (proper density, largest Lorentz factor) recover each cell's
+gas without its field, so they are approximate where the field is strong; the view and the
+stream use the field.
 
 ## References
 

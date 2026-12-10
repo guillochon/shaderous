@@ -66,7 +66,7 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
   // internal energy; the scalar is per unit rest mass, D.
   var W = 1.0;
   if (SR) {
-    let w = sr_prim(u1, u2);
+    let w = view_prim(u1, u2);
     rho = w.rho;
     W = sqrt(1.0 + dot(w.u, w.u));
     v = w.u / W;

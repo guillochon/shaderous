@@ -79,7 +79,6 @@ fn load_b(c: vec3<i32>) -> vec3<f32> {
 
 // The state of a cell at the start of the step, as mq_load reads the stage's.
 fn mq_start_at(m: Mapped, c: vec3<i32>) -> MQ {
-  let w = prim_from_cons(textureLoad(S1, c, 0), textureLoad(S2, c, 0));
   let n = mhd_dims();
   let up = c + 1;
   let wrap = vec3<bool>(up.x >= n.x && periodic_axis(0), up.y >= n.y && P.bc_lo[1] == 0u, up.z >= n.z && P.bc_lo[2] == 0u);
@@ -91,6 +90,7 @@ fn mq_start_at(m: Mapped, c: vec3<i32>) -> MQ {
     0.5 * (lo.y + textureLoad(SF, vec3<i32>(c.x, hi.y, c.z), 0).y),
     0.5 * (lo.z + textureLoad(SF, vec3<i32>(c.x, c.y, hi.z), 0).z),
   );
+  let w = mhd_prim(textureLoad(S1, c, 0), textureLoad(S2, c, 0), mhd_prim_field(c, B));
   return MQ(vec4<f32>(w.w1.x, bc_velocity(w.w1.yzw, m)), vec4<f32>(w.w2.x, w.w2.z, w.w2.y, w.w2.w), B * m.bflip);
 }
 fn mq_start(c: vec3<i32>) -> MQ {
@@ -123,6 +123,8 @@ fn face_first_order(t: vec3<i32>, axis: i32, ml: vec3<i32>, mr: vec3<i32>) -> Fa
   let a = mq_start(t - e);
   let b = mq_start(t);
   let bn = textureLoad(SF, face_texel(axis, t), 0)[axis];
+  // (On a metric the face's own, in its frame: gr/metric.wgsl.)
+  if (GR) { gr_face(gr_cell_x(t) - (0.5 * P.dx) * vec3<f32>(e), axis); }
   return face_of(a, a, b, b, bn, axis, false, 1.0, comp_tex(ml), comp_tex(mr), vec2<f32>(0.0), clock.dt);
 }
 
@@ -165,6 +167,7 @@ fn face_second_order(t: vec3<i32>, axis: i32) -> FaceOut {
     if (g.x > 0.0) { fl = mq_blend(ql, mq_start(t - e), g.x); }
     if (g.y > 0.0) { fr = mq_blend(qr, mq_start(t), g.y); }
   }
+  if (GR) { gr_face(gr_cell_x(t) - (0.5 * P.dx) * vec3<f32>(e), axis); }
   var o = face_of(qll, fl, fr, qrr, bface(axis, t), axis, STAGE == 2u, w, comp_tex(bc_map(t - e).c), comp_tex(bc_map(t).c), g, dt);
   let n = mhd_dims();
   g_tied_face = (t[axis] == 0 && bc_tied(P.bc_lo[axis])) || (t[axis] == n[axis] && bc_tied(P.bc_hi[axis]));

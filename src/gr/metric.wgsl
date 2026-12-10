@@ -110,6 +110,15 @@ fn gr_vcoord(u: vec3<f32>) -> vec3<f32> {
 // carries H or its gradient. Leaves the metric of x as that of here.
 fn gr_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<f32> {
   gr_at(x);
+  let k = gr_kin(u);
+  let w = rho + gamma / (gamma - 1.0) * p;
+  let ul = k.ut + dot3(k.ui, g_gr_l);
+  return gr_source_of(x, w * ul * ul, (w * ul) * k.ui);
+}
+// The same from its two contractions with the stress-energy tensor, for any matter (with a field,
+// mhd/rel.wgsl rel_source): s_i = d_i H A + 2H V^j d_i l_j, A = T^{mu nu} l_mu l_nu less the
+// pressure's part, which is zero, and V^j = T^{j nu} l_nu likewise. The metric of here is x's.
+fn gr_source_of(x: vec3<f32>, A: f32, V: vec3<f32>) -> vec3<f32> {
   let a = GR_A;
   let r = max(gr_radius(x), gr_rmin());
   let l = g_gr_l;
@@ -120,16 +129,13 @@ fn gr_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<f
   let dr = vec3<f32>(x.x * r, x.y * r, x.z * ra / r) / Q;
   let dQ = 4.0 * r * dr - 2.0 * x;
   let dH = GR_M * (dr * Q - r * dQ) / (Q * Q);
-  let k = gr_kin(u);
-  let w = rho + gamma / (gamma - 1.0) * p;
-  let ul = k.ut + dot3(k.ui, l);
   // v^j d_i l_j for v = u^j: d_i l_x = (d_i r x + r e_x + a e_y) / ra - l_x 2 r d_i r / ra, and so on.
   let kk = 2.0 * r * dr / ra;
   let dlx = (dr * x.x + vec3<f32>(r, a, 0.0)) / ra - l.x * kk;
   let dly = (dr * x.y + vec3<f32>(-a, r, 0.0)) / ra - l.y * kk;
   let dlz = vec3<f32>(0.0, 0.0, 1.0 / r) - (x.z / (r * r)) * dr;
-  let vdl = k.ui.x * dlx + k.ui.y * dly + k.ui.z * dlz;
-  return dH * (w * ul * ul) + (g_gr_h2 * w * ul) * vdl;
+  let vdl = V.x * dlx + V.y * dly + V.z * dlz;
+  return dH * A + g_gr_h2 * vdl;
 }
 
 // The size of the metric's acceleration at x, M / r^2, for the timestep.

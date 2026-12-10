@@ -306,6 +306,40 @@ Tests (`src/validation/gr.ts`):
 stage: the MHD path's state, conversions and solver all change, though its passes and buffers
 do not.
 
+Built (uniform Cartesian grid, 1D to 3D, ideal MHD, HLLE):
+
+- `mhd/rel.wgsl`, written on the metric of "here" (flat unless a pass sets one, so stage 4 uses
+  it as it is): the state from primitives, the primitives from a stored state and its internal
+  energy (one bracketed Newton solve for $`\rho h W^2`$), the Kastaun recovery in a fixed 24
+  steps, the flux, the bound on the fast speed, the timestep's rate. It is included with
+  `hydro/sr.wgsl`, so every shader has it.
+- Branches on `SR` in `mhd/riemann/common.wgsl` (the two sides' states and fluxes, HLLE with
+  the face velocity $`F_D / D_\text{HLL}`$), `mhd/common.wgsl` and `mhd/flux.wgsl` (a cell's
+  primitives, `mhd_prim`), `mhd/emf.wgsl` (the reference field takes the coordinate velocity,
+  which needs the energy texture: bound in that pass now), `mhd/update.wgsl` (the state from the
+  fluxes, then the recovery with the cell's new field; a floored recovery rebuilds the state and
+  lists the cell for the first-order flux correction), `mhd/rates.wgsl`.
+- The initial state with the cell's field (`sim.ts`), the refusals (`relativityUnsupported`:
+  no blocks, curved coordinates, mirror symmetry, resistivity, cooling or species with a field
+  yet) and the option rule (`relativity.field`). The view and the stream recover a cell's gas
+  with its field (`view_prim`); the diagnostics pass does not yet.
+- The preset `sr-orszag-tang` (the vortex at half the speed of light).
+- `src/reference/srmhd_1d.ts`: the float64 step on a line (the GPU's scheme, with `grmhd.ts` on
+  the flat metric), with the Balsara tube and the exact Alfvén wave; `tests/unit/srmhd_1d.test.ts`.
+
+Measured (`src/validation/relmhd.ts`):
+
+| test | result |
+|---|---|
+| Balsara (2001) tube 1, 256 cells in 2D, along $`x`$ and $`y`$, against the float64 step | L1 of the density $`6.8\times10^{-4}`$ at the same resolution (the GPU takes half the timestep in 2D), $`7.3\times10^{-3}`$ against 2048 cells; the axes agree to $`5\times10^{-8}`$ |
+| circularly polarized Alfvén wave, $`B_\perp = B_0`$, $`v_A = 0.38`$, one period | L1 of the transverse field 0.023 at 32, 0.0040 at 64 (ratio 5.6); the float64 step: 0.017, 0.0022 |
+| relativistic Orszag-Tang at $`v = 0.5`$, $`128^2`$, $`t = 1`$ | mass to $`10^{-9}`$, energy to $`10^{-10}`$, $`\nabla\cdot B`$ $`8\times10^{-8}`$, no floors |
+| every Newtonian MHD test (33), special-relativistic test (35) | pass unchanged |
+
+Left of this stage: the GPU against the float64 step to rounding; tubes 2 to 5 and along $`z`$;
+the oblique wave; the loop, rotor and Komissarov blasts; the entropy path; HLLD; blocks. The
+plan below is as first written.
+
 - `mhd/rel.wgsl`: state from primitives, the Kastaun recovery, the entropy path, fluxes, fast
   speed bound. `mhd/riemann/rel_hlle.wgsl`.
 - The stage's three passes (fluxes, edge fields, update) keep their layout. The flux pass
@@ -336,6 +370,36 @@ Tests (`src/validation/srmhd.ts`), exact or published references:
 | a field loop crossing two levels | $`\nabla\cdot B`$ at rounding; energy as uniform |
 
 ## 7. Stages 4 and 5: GRMHD
+
+Built (stage 4, uniform 3D Cartesian grid):
+
+- The MHD passes set the metric: each cell's before its primitives (`mhd_prim_field`), each
+  face's, in the face's frame, before its Riemann problem (`mhd/flux.wgsl`); the update adds the
+  momentum source with the field's terms (`rel_source`, `gr_source_of`), of the stage's own gas.
+- Held cells. Inside the excised sphere a cell stores its gas without a field, so its
+  primitives never change, and the field passes through by induction, carried by that gas to
+  the centre. The first design held the field too (no electric field on edges among held cells):
+  the flux the flow brought piled up against them and grew a thousandfold in 100 $`M`$. Beyond
+  the outer radius the field is held with the gas (those cells feed the flow).
+- Magnetization limits in the recovery: $`\rho \ge b^2/100`$, $`e \ge b^2/5000`$.
+- The flow `gr-torus-field` (the loop $`A_\phi \propto \max(\rho - \rho_\text{cut}, 0)`$,
+  normalized by the ratio of the largest gas and magnetic pressures in the equatorial plane) and
+  the preset of the same name.
+
+Measured (`src/validation/gr.ts`):
+
+| test | result |
+|---|---|
+| Bondi-Michel flow along a monopole field, $`\beta = 1`$ at $`3M`$, to $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.31% at $`32^3`$, 0.072% at $`64^3`$ (ratio 4.3; without the field 0.18% and 0.039%); the radial field within 0.061% of its start; $`\nabla\cdot B`$ outside the excised cells $`3\times10^{-7}\,|B|/\Delta x`$ |
+| the magnetized torus ($`a = 0.9375M`$, $`\beta = 100`$), $`64^3`$, one orbit of the peak | magnetic energy grown 7.6 times (the orbits wind the loop up); mass $`-0.14\%`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$ of the largest field over a cell; every cell finite |
+| the preset `gr-torus-field`, $`128^3`$, to $`t = 900M`$ | magnetic energy grown 60 times by $`550M`$, then steady; gas accreting at 1.3 per $`100M`$ (of 1416); magnetization to the limit of 100 along the axis |
+
+The preset run to 2000 M stays finite, but after about 1000 M the turbulent disk has spread to
+the faces of its 48 M box and gas comes in through them (the mass, falling until then, is 14%
+above its start by 2000 M): the preset ends at 1200 M. A larger box needs the adaptive mesh.
+
+Left: faces that let gas out only; the torus's growth rate against the linear MRI; the tally of flux through the horizon;
+floors that fall with radius; stage 5 ((R, z)). The plan below is as first written.
 
 **Stage 4, 3D Cartesian.** The MHD path takes `gr/metric.wgsl`: the conversions gain lapse,
 shift and $`\gamma`$; the flux pass evaluates the metric at each face; the update adds the

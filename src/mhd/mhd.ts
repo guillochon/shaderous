@@ -19,7 +19,8 @@ import { PERIODIC } from '../problems/types';
 export const mhdOn = (c: SimConfig): boolean => c.problem.mhd !== undefined;
 
 /** The MHD Riemann solver for the run's choice: HLLE for HLL, HLLD (which resolves contacts) otherwise. */
-export const mhdRiemann = (c: SimConfig): string => (c.riemann === 'hll' ? 'mhd/riemann/hlle.wgsl' : 'mhd/riemann/hlld.wgsl');
+// (With relativity HLLE alone: mhd/rel.wgsl.)
+export const mhdRiemann = (c: SimConfig): string => (c.riemann === 'hll' || c.relativity !== 'off' ? 'mhd/riemann/hlle.wgsl' : 'mhd/riemann/hlld.wgsl');
 
 /**
  * Why this configuration cannot run with a magnetic field, or null if it can. Every physics option
@@ -373,11 +374,12 @@ export class MhdPasses {
       ]);
       // The fix reads the start of the step and writes the slab's fluxes; [round][slab].
       this.gFix.push([fix, fixLast].map((pipe) => this.slabs.map((sl) => bindGroupUsed(d, pipe, { 0: params, 1: clock, ...mid, ...fl, 14: sl.buf, ...comp, ...startAgain, ...fofc }, 'MHD flux correction fix'))));
-      // The edges read the density, momentum and faces alone (mhd/emf.wgsl): not the energy (3)
-      // nor, as they run no equation of state, the composition.
+      // The edges read the density, momentum and faces (mhd/emf.wgsl), and the energy (3) for
+      // relativity's velocity (mhd/rel.wgsl; the shader names it either way, so it is bound),
+      // but not, as they run no equation of state, the composition.
       this.gEmf.push([
-        perSlab((sb) => bindGroup(d, e1, { 0: params, 1: clock, 2: start[2], 4: start[4], ...fl, 8: this.emf, 14: sb })),
-        perSlab((sb) => bindGroup(d, e2, { 0: params, 1: clock, 2: mid[2], 4: mid[4], ...fl, 8: this.emf, 14: sb })),
+        perSlab((sb) => bindGroup(d, e1, { 0: params, 1: clock, 2: start[2], 3: start[3], 4: start[4], ...fl, 8: this.emf, 14: sb })),
+        perSlab((sb) => bindGroup(d, e2, { 0: params, 1: clock, 2: mid[2], 3: mid[3], 4: mid[4], ...fl, 8: this.emf, 14: sb })),
       ]);
       // Stage 1 writes the half-step state, so its unused half-step inputs (12, 13) take the
       // start's, and its unused compensation output (16) the other parity's, which stage 2

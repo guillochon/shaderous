@@ -29,13 +29,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     let c = vec3<i32>(gid);
     comp_use(comp_tex(c));
     let u2 = textureLoad(U2, c, 0);
-    let w = prim_from_cons(textureLoad(U1, c, 0), u2);
+    let w = mhd_prim(textureLoad(U1, c, 0), u2, mhd_prim_field(c, bcell(c)));
     var cs = w.w2.y;
     if (RAD_RATE) { cs = sqrt(cs * cs + rad_cs2(c, w.w1.x, u2.y)); }
     let cf = fast_max(w.w1.x, cs, bcell(c));
     var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w);
     // Diffusion near the axis of an axisymmetric run (hydro/rates.wgsl).
     if (cylindrical()) { rate += diff_speed(w.w1.x, w.w2.w) * 0.5 / (f32(c.x) + 0.5); }
+    // Relativity (mhd/rel.wgsl): each axis's fastest wave, summed.
+    if (SR) { rate = rel_rate(w.w1.x, w.w1.yzw, w.w2.x, bcell(c)); }
+    // (A held cell of a run on a metric sets no step: gr/metric.wgsl.)
+    if (GR) { if (gr_held(gr_cell_x(c))) { rate = 0.0; } }
     atomicMax(&wg_max[blk], bitcast<u32>(rate));
     atomicMax(&wg_max[blk + 1u], bitcast<u32>(length(g_load(c))));
   }

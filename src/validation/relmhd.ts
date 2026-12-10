@@ -1,0 +1,180 @@
+// Special-relativistic MHD on the GPU (plans/general-relativity.md stage 3; mhd/rel.wgsl): the
+// first shock tube of Balsara (2001) against the float64 step on a line
+// (reference/srmhd_1d.ts), an exact Alfven wave of large amplitude at second order, and a
+// relativistic Orszag-Tang vortex for conservation and the field's divergence.
+// Registered through validation/frames.ts.
+import { OUTFLOW } from '../problems/boundaries';
+import { all, PERIODIC, type Prim, type Problem } from '../problems/types';
+import { FLAT } from '../reference/gr_metric';
+import { recover, type GrPrim } from '../reference/grmhd';
+import { alfvenWave, balsara1, runSrmhd1d } from '../reference/srmhd_1d';
+import type { Sim, SimConfig } from '../sim';
+import { withSim, type TestDef } from './tests';
+
+type Face = (axis: number, x: number, y: number, z: number) => number;
+
+/** A relativistic magnetized problem in a unit box centered on the origin. */
+const relProblem = (id: string, tEnd: number, gamma: number, init: (x: number, y: number, z: number) => Prim, face: Face, periodic = false): Problem =>
+  ({
+    id, label: id, blurb: '', eos: 'ideal', eosParams: { gamma }, bcLo: all(periodic ? PERIODIC : OUTFLOW), bcHi: all(periodic ? PERIODIC : OUTFLOW),
+    gravity: 'off', G: 0, box: 1, tEnd, supports2d: true, supports1d: true,
+    mhd: { face: () => face },
+    init: () => init,
+  }) as Problem;
+
+const REL: Partial<SimConfig> = { relativity: 'special', riemann: 'hll', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
+
+/** A cell's setup state from the reference's primitives (v = u / W). */
+function cellOf(q: GrPrim, s = 0): Prim {
+  const W = Math.sqrt(1 + q.u[0] ** 2 + q.u[1] ** 2 + q.u[2] ** 2);
+  return { rho: q.rho, vx: q.u[0] / W, vy: q.u[1] / W, vz: q.u[2] / W, p: q.p, s };
+}
+
+/** Every cell's primitives, recovered in float64 from the stored state and the mean of its faces. */
+async function primsOf(sim: Sim): Promise<GrPrim[]> {
+  const { u1, u2 } = await sim.readState();
+  const f = await sim.mhd!.readFaces(sim.cur);
+  const { n, ny, nz } = sim;
+  const fx = n + 1;
+  const per = sim.cfg.problem.bcLo[0] === PERIODIC;
+  const texel = (i: number, j: number, k: number) => 4 * ((k * (ny + 1) + j) * fx + i);
+  const up = (i: number, m: number) => (per && i + 1 >= m ? 0 : i + 1);
+  const out: GrPrim[] = [];
+  for (let k = 0; k < nz; k++)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < n; i++) {
+        const o = 4 * ((k * ny + j) * n + i);
+        const B: [number, number, number] = [
+          0.5 * (f[texel(i, j, k)] + f[texel(up(i, n), j, k)]),
+          ny === 1 ? f[texel(i, j, k) + 1] : 0.5 * (f[texel(i, j, k) + 1] + f[texel(i, up(j, ny), k) + 1]),
+          nz === 1 ? f[texel(i, j, k) + 2] : 0.5 * (f[texel(i, j, k) + 2] + f[texel(i, j, up(k, nz)) + 2]),
+        ];
+        const r = recover({ D: u1[o], S: [u1[o + 1], u1[o + 2], u1[o + 3]], E: u2[o], B }, FLAT, sim.cfg.eosParams.gamma);
+        out.push({ rho: r.rho, u: r.u, p: r.p, B });
+      }
+  return out;
+}
+
+export const RELMHD_TESTS: TestDef[] = [
+  {
+    id: 'srmhd-balsara-1',
+    name: 'Relativistic MHD: the first Balsara shock tube along x and y',
+    criterion: 'The relativistic Brio-Wu tube (gamma 2; rho, p = 1, 1 against 0.125, 0.1; B_n = 0.5, B_t = 1 reversing), 256 cells in 2D to t = 0.4, HLLE: the density within 2e-3 (L1) of the float64 step on a line at the same resolution and within 0.01 of it at eight times the resolution, along either axis; no cell floored',
+    async run(gpu) {
+      const n = 256;
+      const ref = runSrmhd1d(n, 1 / n, 0.4, (i) => balsara1((i + 0.5) / n - 0.5), { gamma: 2 });
+      const fine = runSrmhd1d(8 * n, 1 / (8 * n), 0.4, (i) => balsara1((i + 0.5) / (8 * n) - 0.5), { gamma: 2 });
+      const m: Record<string, number> = {};
+      let ok = true;
+      for (const axis of [0, 1]) {
+        const s = (x: number, y: number) => (axis === 0 ? x : y);
+        const pr = relProblem(`srmhd-balsara-${axis}`, 0.4, 2, (x, y) => cellOf(balsara1(s(x, y)), s(x, y) < 0 ? 1 : 0),
+          (a, x, y) => (a === axis ? 0.5 : a === 1 - axis ? (s(x, y) < 0 ? 1 : -1) * (axis === 0 ? 1 : -1) : 0));
+        const r = await withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+          const steps = await sim.runToEnd();
+          const q = await primsOf(sim);
+          const d = await sim.diagnostics();
+          const mag = await sim.magnetic();
+          const row = Array.from({ length: n }, (_, i) => q[axis === 0 ? (n >> 1) * n + i : i * n + (n >> 1)]);
+          let same = 0;
+          let conv = 0;
+          for (let i = 0; i < n; i++) {
+            same += Math.abs(row[i].rho - ref.q[i].rho);
+            let mean = 0;
+            for (let j = 0; j < 8; j++) mean += fine.q[8 * i + j].rho;
+            conv += Math.abs(row[i].rho - mean / 8);
+          }
+          return { same: same / n, conv: conv / n, steps, floored: d.floored, divB: mag?.divB ?? -1 };
+        });
+        m[`against_same_${'xy'[axis]}`] = r.same;
+        m[`against_fine_${'xy'[axis]}`] = r.conv;
+        m[`steps_${'xy'[axis]}`] = r.steps;
+        m[`divB_${'xy'[axis]}`] = r.divB;
+        m[`floored_${'xy'[axis]}`] = r.floored;
+        ok &&= r.same < 2e-3 && r.conv < 0.01 && r.floored === 0 && r.divB < 1e-5;
+      }
+      m.reference_steps = ref.steps;
+      return { pass: ok, metrics: m };
+    },
+  },
+  {
+    id: 'srmhd-alfven',
+    name: 'Relativistic MHD: a circularly polarized Alfven wave of large amplitude',
+    criterion: 'The exact wave of Del Zanna et al. (2007) with B_perp = B_0 = 1 in gas of rho = p = 1 (gamma 4/3; v_A = 0.38), along x in a periodic 2D box, for one period: the L1 error of the transverse field below 0.02 at 64 cells and falling by more than 3 from 32 (second order)',
+    async run(gpu) {
+      const g = 4 / 3;
+      const w = alfvenWave({ rho: 1, p: 1, B0: 1, eta: 1, gamma: g });
+      const t = 1 / w.vA;
+      const run = (n: number) => {
+        const pr = relProblem('srmhd-alfven', t, g, (x) => cellOf(w.at(x + 0.5, 0)), (a, x) => w.at(x + 0.5, 0).B[a], true);
+        return withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+          const steps = await sim.runToEnd();
+          const q = await primsOf(sim);
+          const d = await sim.diagnostics();
+          let e = 0;
+          for (let i = 0; i < n; i++) {
+            const x = w.at((i + 0.5) / n, t);
+            const c = q[(n >> 1) * n + i];
+            e += Math.abs(c.B[1] - x.B[1]) + Math.abs(c.B[2] - x.B[2]);
+          }
+          return { e: e / n, steps, floored: d.floored };
+        });
+      };
+      const lo = await run(32);
+      const hi = await run(64);
+      const ref = (n: number) => {
+        const r = runSrmhd1d(n, 1 / n, t, (i) => w.at((i + 0.5) / n, 0), { gamma: g, bc: 'periodic' });
+        let e = 0;
+        for (let i = 0; i < n; i++) {
+          const x = w.at((i + 0.5) / n, t);
+          e += Math.abs(r.q[i].B[1] - x.B[1]) + Math.abs(r.q[i].B[2] - x.B[2]);
+        }
+        return e / n;
+      };
+      return {
+        pass: hi.e < 0.02 && lo.e / hi.e > 3 && hi.floored === 0,
+        metrics: { error_64: hi.e, error_32: lo.e, ratio: lo.e / hi.e, reference_64: ref(64), reference_32: ref(32), vA: w.vA, steps_64: hi.steps, floored: hi.floored },
+      };
+    },
+  },
+  {
+    id: 'srmhd-orszag-tang',
+    name: 'Relativistic MHD: an Orszag-Tang vortex at half the speed of light',
+    criterion: 'The vortex of Beckwith & Stone (2011): rho = 25 / 36 pi, p = 5 / 12 pi, gamma 4/3, v = 0.5 (-sin 2 pi y, sin 2 pi x), B = (-sin 2 pi y, sin 4 pi x) / sqrt(4 pi), periodic, 128 cells to t = 1: mass and energy conserved to 1e-5, the field’s divergence at rounding (1e-5 of its largest value over a cell), no cell floored, shocks formed (density above twice its start)',
+    async run(gpu) {
+      const n = 128;
+      const tp = 2 * Math.PI;
+      const k = 1 / Math.sqrt(4 * Math.PI);
+      const rho0 = 25 / (36 * Math.PI);
+      // (The field from its potential A_z = (cos 4 pi x / 4 pi + cos 2 pi y / 2 pi) / sqrt(4 pi), so its divergence starts at rounding.)
+      const pr = {
+        ...relProblem('srmhd-orszag-tang', 1, 4 / 3, (x, y) => ({ rho: rho0, vx: -0.5 * Math.sin(tp * y), vy: 0.5 * Math.sin(tp * x), vz: 0, p: 5 / (12 * Math.PI), s: 0 }), () => 0, true),
+        mhd: { potential: () => (x: number, y: number): [number, number, number] => [0, 0, k * (Math.cos(2 * tp * x) / (2 * tp) + Math.cos(tp * y) / tp)] },
+      } as Problem;
+      return withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+        const sum = async () => {
+          const { u1, u2 } = await sim.readState();
+          let D = 0;
+          let E = 0;
+          let max = 0;
+          for (let o = 0; o < u1.length; o += 4) {
+            D += u1[o];
+            E += u2[o];
+            max = Math.max(max, u1[o]);
+          }
+          return { D, E, max };
+        };
+        const a = await sum();
+        const steps = await sim.runToEnd();
+        const b = await sum();
+        const d = await sim.diagnostics();
+        const mag = await sim.magnetic();
+        const q = await primsOf(sim);
+        let wMax = 0;
+        for (const c of q) wMax = Math.max(wMax, Math.sqrt(1 + c.u[0] ** 2 + c.u[1] ** 2 + c.u[2] ** 2));
+        const m = { mass: b.D / a.D - 1, energy: b.E / a.E - 1, divB: mag?.divB ?? -1, floored: d.floored, rho_max: b.max / rho0, lorentz_max: wMax, steps };
+        return { pass: Math.abs(m.mass) < 1e-5 && Math.abs(m.energy) < 1e-5 && m.divB >= 0 && m.divB < 1e-5 && m.floored === 0 && m.rho_max > 2, metrics: m };
+      });
+    },
+  },
+];

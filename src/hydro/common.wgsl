@@ -242,6 +242,7 @@ fn len3(a: vec3<f32>) -> f32 { return sqrt(sum3(a * a)); }
 #include <relativity>
 #include "gr/metric.wgsl"
 #include "hydro/sr.wgsl"
+#include "mhd/rel.wgsl"
 fn spherical() -> bool {
   return SPHERICAL;
 }

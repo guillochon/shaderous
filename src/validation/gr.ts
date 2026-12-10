@@ -7,7 +7,7 @@ import { OUTFLOW } from '../problems/boundaries';
 import { all, type Problem } from '../problems/types';
 import { keplerOmega, metricAt, type BlackHole, type MetricAt } from '../reference/gr_metric';
 import { bondi, fmTorus } from '../reference/gr_solutions';
-import { recoverHydro, type GrPrim } from '../reference/grmhd';
+import { kinematics, recover, recoverHydro, type GrPrim } from '../reference/grmhd';
 import { grCell as cellOf } from '../setup/parts/flows/gr';
 import type { Sim, SimConfig } from '../sim';
 import { withSim, type TestDef } from './tests';
@@ -76,6 +76,74 @@ async function bondiRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number
 }
 
 /**
+ * The Bondi flow threaded by a radial field, B^i = C x^i / r^3 (a split-free monopole: the flow
+ * is along the field, which then exerts no force, so the gas's solution is the same and the field
+ * stays as it is). Each face holds the exact flux through it (the solid angle it subtends at the
+ * hole), so the field's divergence starts at rounding. `beta`: the gas pressure over b^2 / 2 at
+ * r = 3 M. The errors of the density as bondiRun's, and of the radial field over the same shell.
+ */
+async function bondiFieldRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number, beta: number) {
+  const bh = { mass: 1, spin: 0 };
+  const gamma = 4 / 3;
+  const flow = bondi(bh, { rCrit: 8, K: 1, gamma });
+  const box = 16;
+  const dx = box / n;
+  // C from beta at r = 3: b^2 of the unit monopole there.
+  const x3: V3 = [3, 0, 0];
+  const q3 = flow(x3);
+  const b2 = kinematics({ ...q3, B: [1 / 9, 0, 0] }, metricAt(bh, x3)).b2;
+  const C = Math.sqrt((2 * q3.p) / (beta * b2));
+  const corner = (X: number, u: number, v: number) => (X === 0 ? 0 : Math.atan((u * v) / (X * Math.sqrt(X * X + u * u + v * v))));
+  const face = (axis: number, x: number, y: number, z: number) => {
+    const c = [x, y, z];
+    const X = c[axis];
+    const u = c[(axis + 1) % 3];
+    const v = c[(axis + 2) % 3];
+    const h = dx / 2;
+    return (C * (corner(X, u + h, v + h) - corner(X, u - h, v + h) - corner(X, u + h, v - h) + corner(X, u - h, v - h))) / (dx * dx);
+  };
+  const pr = { ...grProblem('grmhd-bondi', t, box, gamma, bh, (x) => flow(x)), mhd: { face: () => face } } as Problem;
+  return withSim(gpu, pr, n, GR(bh, 1.2, 7.4), async (sim) => {
+    const steps = await sim.runToEnd();
+    const d = await sim.diagnostics();
+    const { u1, u2 } = await sim.readState();
+    const f = await sim.mhd!.readFaces(sim.cur);
+    const texel = (i: number, j: number, k: number) => 4 * ((k * (n + 1) + j) * (n + 1) + i);
+    let sum = 0;
+    let bsum = 0;
+    let cnt = 0;
+    let worst = 0;
+    let bworst = 0;
+    let sigma = 0;
+    let floored = 0;
+    // The field's divergence over the cells outside the excised sphere (the monopole's charge is in the eight cells at the center), as a share of |B| / dx there.
+    let div = 0;
+    for (let k = 0; k < n; k++)
+      for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+          const x: V3 = [(i + 0.5) * dx - box / 2, (j + 0.5) * dx - box / 2, (k + 0.5) * dx - box / 2];
+          const m = metricAt(bh, x);
+          const B: V3 = [0.5 * (f[texel(i, j, k)] + f[texel(i + 1, j, k)]), 0.5 * (f[texel(i, j, k) + 1] + f[texel(i, j + 1, k) + 1]), 0.5 * (f[texel(i, j, k) + 2] + f[texel(i, j, k + 1) + 2])];
+          if (m.r > 1.2) div = Math.max(div, Math.abs(f[texel(i + 1, j, k)] - f[texel(i, j, k)] + f[texel(i, j + 1, k) + 1] - f[texel(i, j, k) + 1] + f[texel(i, j, k + 1) + 2] - f[texel(i, j, k) + 2]) / Math.hypot(...B));
+          if (!(m.r > 3 && m.r < 7)) continue;
+          const o = 4 * ((k * n + j) * n + i);
+          const rec = recover({ D: u1[o], S: [u1[o + 1], u1[o + 2], u1[o + 3]], E: u2[o], B }, m, gamma);
+          if (rec.floored) floored++;
+          const e = Math.abs(rec.rho / flow(x).rho - 1);
+          const Br = ((B[0] * x[0] + B[1] * x[1] + B[2] * x[2]) * m.r) / C;
+          const eb = Math.abs(Br - 1);
+          sum += e;
+          bsum += eb;
+          cnt++;
+          worst = Math.max(worst, e);
+          bworst = Math.max(bworst, eb);
+          sigma = Math.max(sigma, kinematics({ rho: rec.rho, u: rec.u, p: rec.p, B }, m).b2 / rec.rho);
+        }
+    return { l1: sum / cnt, worst, field: bsum / cnt, fieldWorst: bworst, sigma, steps, floored, t: d.t, divB: div };
+  });
+}
+
+/**
  * A Fishbone-Moncrief torus about a hole of spin 0.9375 (inner edge 5 M, pressure maximum 9 M: it
  * reaches 18.9 M in the plane and 5.4 M above it), in thin gas at rest to the slicing's observers,
  * which falls in. After `orbits` turns of the pressure maximum: the density's change summed over
@@ -125,6 +193,91 @@ export const GR_TESTS: TestDef[] = [
         pass: hi.l1 < 0.001 && ratio > 3 && hi.floored === 0 && lo.floored === 0,
         metrics: { l1_64: hi.l1, l1_32: lo.l1, ratio, worst_64: hi.worst, near_horizon_64: hi.inner, steps_64: hi.steps, t: hi.t, floored: hi.floored },
       };
+    },
+  },
+  {
+    id: 'grmhd-bondi',
+    name: 'General relativity: Bondi-Michel inflow along a radial magnetic field',
+    criterion: 'The inflow of gr-bondi threaded by a monopole field, as strong as the gas pressure at 3 M (beta = 1 there), which exerts no force on gas flowing along it, to t = 30 M: the mean density error over 3 M < r < 7 M below 0.2% at 64 cubed and falling by more than 3 from 32 cubed; the radial field within 0.2% of its start in the mean; the divergence of the field outside the excised cells at rounding (1e-5 of |B| / dx); no cell at a floor',
+    async run(gpu) {
+      const lo = await bondiFieldRun(gpu, 32, 30, 1);
+      const hi = await bondiFieldRun(gpu, 64, 30, 1);
+      const ratio = lo.l1 / hi.l1;
+      return {
+        pass: hi.l1 < 0.002 && ratio > 3 && hi.field < 0.002 && hi.floored === 0 && lo.floored === 0 && hi.divB < 1e-5,
+        metrics: { l1_64: hi.l1, l1_32: lo.l1, ratio, worst_64: hi.worst, field_64: hi.field, field_32: lo.field, field_worst_64: hi.fieldWorst, sigma_max: hi.sigma, divB: hi.divB, steps_64: hi.steps, t: hi.t, floored: hi.floored },
+      };
+    },
+  },
+  {
+    id: 'grmhd-torus',
+    name: 'General relativity: a magnetized torus about a spinning hole',
+    criterion: 'The torus of gr-torus with a loop of weak field inside it (A_phi = max(rho - 0.2, 0), gas pressure 100 times the magnetic at their largest), 64 cubed, for one orbit of its pressure maximum: every cell finite; the divergence of the field outside the excised cells at rounding (1e-5 of the largest |B| over a cell); the magnetic energy grown by more than 3 (the orbits wind the loop up); the mass within 0.5% of its start',
+    async run(gpu) {
+      const bh = { mass: 1, spin: 0.9375 };
+      const gamma = 4 / 3;
+      const n = 64;
+      const box = 48;
+      const dx = box / n;
+      const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
+      const period = (2 * Math.PI) / keplerOmega(bh, 9);
+      const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
+      const aphi = (x: number, y: number, z: number) => Math.max((torus.at([x, y, z])?.rho ?? 0) - 0.2, 0);
+      // The loop's strength from the largest b^2 in the equatorial plane (as the flow gr-torus-field).
+      let b2 = 0;
+      let pMax = 0;
+      for (let i = 1; i < 2000; i++) {
+        const R = 5 + (i * 20) / 2000;
+        const g = torus.at([R, 0, 0]);
+        if (!g) continue;
+        const h = 1e-5 * R;
+        const bz = (aphi(R + h, 0, 0) - aphi(R - h, 0, 0)) / (2 * h * R);
+        b2 = Math.max(b2, kinematics({ ...g, B: [0, 0, bz] }, metricAt(bh, [R, 0, 0])).b2);
+        pMax = Math.max(pMax, g.p);
+      }
+      const amp = Math.sqrt((2 * pMax) / (100 * b2));
+      const pr = {
+        ...grProblem('grmhd-torus', period, box, gamma, bh, (x, m) => torus.at(x) ?? air(m)),
+        mhd: { potential: () => (x: number, y: number, z: number): V3 => { const R2 = x * x + y * y; const a = R2 > 0 ? (amp * aphi(x, y, z)) / R2 : 0; return [-a * y, a * x, 0]; } },
+      } as Problem;
+      return withSim(gpu, pr, n, GR(bh, 1.0), async (sim) => {
+        const texel = (i: number, j: number, k: number) => 4 * ((k * (n + 1) + j) * (n + 1) + i);
+        const sums = async () => {
+          const { u1, u2 } = await sim.readState();
+          const f = await sim.mhd!.readFaces(sim.cur);
+          let mass = 0;
+          let emag = 0;
+          let bad = 0;
+          let div = 0;
+          let bmax = 0;
+          let sigma = 0;
+          let wmax = 0;
+          for (let k = 0; k < n; k++)
+            for (let j = 0; j < n; j++)
+              for (let i = 0; i < n; i++) {
+                const x: V3 = [(i + 0.5) * dx - box / 2, (j + 0.5) * dx - box / 2, (k + 0.5) * dx - box / 2];
+                const m = metricAt(bh, x);
+                const o = 4 * ((k * n + j) * n + i);
+                const B: V3 = [0.5 * (f[texel(i, j, k)] + f[texel(i + 1, j, k)]), 0.5 * (f[texel(i, j, k) + 1] + f[texel(i, j + 1, k) + 1]), 0.5 * (f[texel(i, j, k) + 2] + f[texel(i, j, k + 1) + 2])];
+                if (!(Number.isFinite(u1[o] + u1[o + 1] + u1[o + 2] + u1[o + 3] + u2[o]) && Number.isFinite(B[0] + B[1] + B[2]))) { bad++; continue; }
+                if (m.r < 1.0) continue;
+                div = Math.max(div, Math.abs(f[texel(i + 1, j, k)] - f[texel(i, j, k)] + f[texel(i, j + 1, k) + 1] - f[texel(i, j, k) + 1] + f[texel(i, j, k + 1) + 2] - f[texel(i, j, k) + 2]));
+                bmax = Math.max(bmax, Math.hypot(...B));
+                const rec = recover({ D: u1[o], S: [u1[o + 1], u1[o + 2], u1[o + 3]], E: u2[o], B }, m, gamma);
+                const kk = kinematics({ rho: rec.rho, u: rec.u, p: rec.p, B }, m);
+                mass += u1[o];
+                emag += 0.5 * kk.b2;
+                sigma = Math.max(sigma, kk.b2 / rec.rho);
+                wmax = Math.max(wmax, kk.W);
+              }
+          return { mass, emag, bad, div: div / bmax, sigma, wmax };
+        };
+        const a = await sums();
+        const steps = await sim.runToEnd();
+        const b = await sums();
+        const m = { magnetic_energy_growth: b.emag / a.emag, mass: b.mass / a.mass - 1, divB: b.div, divB_start: a.div, not_finite: b.bad, sigma_max: b.sigma, lorentz_max: b.wmax, steps };
+        return { pass: m.not_finite === 0 && m.divB < 1e-5 && m.magnetic_energy_growth > 3 && Math.abs(m.mass) < 5e-3, metrics: m };
+      });
     },
   },
   {

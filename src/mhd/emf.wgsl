@@ -55,6 +55,9 @@ fn eref(c: vec3<i32>) -> Ref {
   let u = textureLoad(U1, m.c, 0);
   var v = bc_velocity(u.yzw / max(u.x, P.rho_floor), m);
   var B = bcell(m.c) * m.bflip;
+  // Relativity (mhd/rel.wgsl): the momentum is not rho v, and the velocity that carries the field
+  // is the coordinate velocity u^i / u^t of the cell's primitives, which need its energy too.
+  if (SR) { v = bc_velocity(gr_vcoord(rel_prim(u, textureLoad(U2, m.c, 0), mhd_prim_field(m.c, bcell(m.c))).u), m); }
   // A shearing box's ghost beyond an x face: between the two sheared cells.
   if (shear_ghost(c)) {
     let c1 = shear_next(m.c);
@@ -128,6 +131,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // ideal MHD (2D: E_z, code y, on the x faces is the flux of B_phi through them). Resistivity
   // keeps its eta J_z there: the axial current (hydro/common.wgsl cyl_ohm_jz).
   if (cylindrical() && t.x == 0) { E = vec3<f32>(E.x, select(0.0, (P.ohm.x / P.dx) * J.y, RESISTIVITY), 0.0); }
+  // On a metric, the cells held beyond the outer radius (gr/metric.wgsl gr_held) are a boundary
+  // that feeds the flow, and their field is held with their gas: an edge more than a cell beyond
+  // it (all four of its cells held) has no field. (The cells held inside the excised sphere are a
+  // sink instead: the field passes through them, carried by their gas.)
+  if (GR) {
+    let xc = gr_cell_x(t);
+    for (var a = 0; a < 3; a++) {
+      var off = vec3<f32>(0.5 * P.dx);
+      off[a] = 0.0;
+      if (gr_radius(xc - off) > GR_ROUT + P.dx) { E[a] = 0.0; }
+    }
+  }
+  // Relativity: an edge field that is not a number (a face whose two states gave no flux, in gas
+  // at the limit of the Lorentz factor where the field dominates) is none, so that the faces
+  // around it keep their field: the gas of such cells goes to the floors in the recovery, but a
+  // face has nothing to fall back to.
+  if (SR) {
+    for (var a = 0; a < 3; a++) {
+      if (!(abs(E[a]) <= 1.0e30)) { E[a] = 0.0; }
+    }
+  }
   let dt = select(clock.dt, 0.5 * clock.dt, STAGE == 1u);
   EMF[emf_index(t)] = vec4<f32>((dt / g_dx) * E, 0.0);
 }

@@ -71,10 +71,34 @@ fn bface(a: i32, t: vec3<i32>) -> f32 {
 
 #include "mhd/state.wgsl"
 
+// The primitives of a stored state with its cell-centered field: hydro/prim.wgsl's, or with
+// relativity mhd/rel.wgsl's, whose velocity is u = W v and whose momentum holds the field's
+// part: w1 = (rho, u), w2 = (p, sound speed, scalar per D, e).
+fn mhd_prim(u1: vec4<f32>, u2: vec4<f32>, B: vec3<f32>) -> Prims {
+  if (SR) {
+    let w = rel_prim(u1, u2, B);
+    return Prims(vec4<f32>(w.rho, w.u), vec4<f32>(w.p, w.cs, u2.z / max(u1.x, P.rho_floor), w.e));
+  }
+  return prim_from_cons(u1, u2);
+}
+
+// On a metric, a held cell (gr/metric.wgsl gr_held) stores the state of its gas without a field,
+// which never changes; the field passes through it by induction alone, carried by that gas.
+// mhd_prim_field: the field a cell's primitives are recovered with, and the metric of the cell set
+// as that of here.
+fn mhd_prim_field(c: vec3<i32>, B: vec3<f32>) -> vec3<f32> {
+  if (GR) {
+    let x = gr_cell_x(c);
+    gr_at(x);
+    if (gr_held(x)) { return vec3<f32>(0.0); }
+  }
+  return B;
+}
+
 // The state of a cell, or of the cell a ghost maps to (velocity and field mirrored at a
 // reflecting face: the normal components change sign).
 fn mq_at(m: Mapped, c: vec3<i32>) -> MQ {
-  let w = prim_from_cons(textureLoad(U1, c, 0), textureLoad(U2, c, 0));
+  let w = mhd_prim(textureLoad(U1, c, 0), textureLoad(U2, c, 0), mhd_prim_field(c, bcell(c)));
   return MQ(vec4<f32>(w.w1.x, bc_velocity(w.w1.yzw, m)), vec4<f32>(w.w2.x, w.w2.z, w.w2.y, w.w2.w), bcell(c) * m.bflip);
 }
 // A shearing box's ghost beyond an x face: between the two sheared cells, linearly.

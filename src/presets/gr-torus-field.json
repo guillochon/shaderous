@@ -1,0 +1,69 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "gr-torus-field",
+  "name": "Magnetized torus around a spinning black hole",
+  "group": "General relativity",
+  "family": "gr-torus",
+  "familyName": "Torus around a black hole",
+  "variant": "Magnetized",
+  "blurb": "The torus around the hole of spin 0.9375 with a loop of weak magnetic field inside it (gas pressure 100 times the magnetic at their largest), as the test runs of accretion onto black holes start. The orbits wind the loop up, the magnetorotational instability grows within a few turns of the inner torus, and gas begins to fall into the hole along with the field it carries.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 48,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "general",
+    "metric": {
+      "mass": 1,
+      "spin": 0.9375,
+      "excise": 1.0
+    },
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-16
+    },
+    "riemann": "hll",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "gr-torus-field",
+      "rIn": 5,
+      "peak": 1.8,
+      "beta": 100
+    }
+  ],
+  "run": {
+    "tEnd": 1200,
+    "checkpointDt": 5
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

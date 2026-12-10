@@ -38,7 +38,8 @@ fn pack_value(code: u32, c: vec3<i32>) -> vec2<f32> {
   if (SR) {
     // (hydro/sr.wgsl: the proper density, v = u / W; the scalar is per unit rest mass, D.)
     if (GR) { gr_at(gr_cell_x(c)); }
-    let w = sr_prim(u1, u2);
+    g_rel_B = pack_bcc(c);
+    let w = view_prim(u1, u2);
     rho = w.rho;
     p = w.p;
     v = w.u / sqrt(1.0 + dot(w.u, w.u));

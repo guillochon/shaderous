@@ -6,12 +6,14 @@
 //   gr-torus: the Fishbone-Moncrief torus, gas in circular orbits of constant u_phi u^t and
 //     entropy, in balance between pressure, rotation and the hole's gravity, in thin gas at
 //     rest to the observers of the slicing (which falls in).
+//   gr-torus-field: the same torus with a loop of weak field inside it, along its surfaces of
+//     constant density, from which the magnetorotational instability grows.
 //   gr-bondi: the Bondi-Michel flow, the transonic radial inflow onto a hole without spin.
 // Velocities go out as those of the slicing's observers, v = u~ / W (SimConfig.metric).
 import type { Prim } from '../../../problems/types';
 import { metricAt, type BlackHole, type MetricAt } from '../../../reference/gr_metric';
 import { bondi, fmTorus } from '../../../reference/gr_solutions';
-import type { GrPrim } from '../../../reference/grmhd';
+import { kinematics, type GrPrim } from '../../../reference/grmhd';
 import type { FlowContext, FlowDef } from '../flow';
 
 /** A setup's cell from the reference's gas at a point of the metric. */
@@ -70,6 +72,55 @@ const torus: FlowDef<TorusFlow & Record<string, number | boolean>> = {
   },
 };
 
+/**
+ * The torus with a poloidal loop of field, from the vector potential A_phi = max(rho - cut, 0)
+ * (rho the torus's density, 1 at its peak), as the test runs of accretion onto black holes start
+ * (Porth et al. 2019): B = grad A_phi x grad phi, the run's B^i (gr/metric.wgsl; the metric's
+ * determinant is 1). Its strength: the largest gas pressure over the largest b^2 / 2 in the
+ * equatorial plane is `beta`.
+ */
+const torusField: FlowDef<TorusFlow & { beta: number; cut: number } & Record<string, number | boolean>> = {
+  name: 'gr-torus-field',
+  label: 'Magnetized torus around a black hole',
+  tip: 'For a run with general relativity: the Fishbone-Moncrief torus with a loop of weak magnetic field inside it, along its surfaces of constant density. The orbits shear the field, the magnetorotational instability grows within a few turns, and the turbulence it drives carries angular momentum outward: the gas accretes onto the hole.',
+  wholeBox: true,
+  requires: [GENERAL],
+  issues: (ctx, q) => torus.issues!(ctx, q),
+  init: (ctx, q) => torus.init!(ctx, q),
+  fields: {
+    ...torus.fields,
+    beta: { label: 'Gas over magnetic pressure', default: 100, min: 1, max: 1e6, factor: 2, tip: 'The largest gas pressure in the torus over the largest magnetic pressure (b² / 2) in its equatorial plane: 100 in the standard runs' },
+    cut: { label: 'Density where the field ends', default: 0.2, min: 0.01, max: 0.9, step: 0.05, tip: 'The loop fills the torus where its density is above this share of the peak' },
+  },
+  potential: (ctx, q) => {
+    const { bh, pos } = holeOf(ctx);
+    const gamma = ctx.spec.physics?.eosParams?.gamma ?? 5 / 3;
+    const t = fmTorus(bh, { rIn: q.rIn * bh.mass, rMax: q.rIn * q.peak * bh.mass, gamma });
+    const aphi = (at: [number, number, number]) => Math.max((t.at(at)?.rho ?? 0) - q.cut, 0);
+    // The equatorial plane: B^z = (1 / R) d A_phi / d R, and b^2 with the torus's own motion.
+    let b2 = 0;
+    let pMax = 0;
+    const r0 = q.rIn * bh.mass;
+    for (let i = 1; i < 2000; i++) {
+      const R = r0 * (1 + (4 * q.peak * i) / 2000);
+      const g = t.at([R, 0, 0]);
+      if (!g) continue;
+      const h = 1e-5 * R;
+      const bz = (aphi([R + h, 0, 0]) - aphi([R - h, 0, 0])) / (2 * h * R);
+      b2 = Math.max(b2, kinematics({ ...g, B: [0, 0, bz] }, metricAt(bh, [R, 0, 0])).b2);
+      pMax = Math.max(pMax, g.p);
+    }
+    const k = b2 > 0 ? Math.sqrt((2 * pMax) / (q.beta * b2)) : 0;
+    return (x, y, z) => {
+      const at: [number, number, number] = [x - pos[0], y - pos[1], z - pos[2]];
+      const R2 = at[0] * at[0] + at[1] * at[1];
+      if (!(R2 > 0)) return [0, 0, 0];
+      const a = (k * aphi(at)) / R2;
+      return [-a * at[1], a * at[0], 0];
+    };
+  },
+};
+
 interface BondiFlow { rCrit: number; K: number }
 
 const inflow: FlowDef<BondiFlow & Record<string, number | boolean>> = {
@@ -93,4 +144,4 @@ const inflow: FlowDef<BondiFlow & Record<string, number | boolean>> = {
   },
 };
 
-export const flows = [torus, inflow];
+export const flows = [torus, torusField, inflow];

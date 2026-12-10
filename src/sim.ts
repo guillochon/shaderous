@@ -1,7 +1,7 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
 import { packGalaxy } from './gravity/galaxy';
 import { primToCons } from './reference/sr';
-import { horizon, metricAt } from './reference/gr_metric';
+import { FLAT, horizon, metricAt } from './reference/gr_metric';
 import { primToCons as grPrimToCons } from './reference/grmhd';
 import { FACE_KEYS, noWallVelocity, OUTFLOW, OUTFLOW_ONLY, PERIODIC, REFLECT, type WallVelocity } from './problems/boundaries';
 import { defaultDrive, type DriveParams, writeDrive } from './hydro/drive';
@@ -1103,7 +1103,14 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (!(c.eosParams.gamma > 1 && c.eosParams.gamma <= 2)) return 'gamma must be above 1 and at most 2 (the sound speed stays below light)';
   if (c.problem.shear || cosmologyOf(c)) return 'not in a shearing box or comoving coordinates';
   if (isSelfGravity(c.gravity) || uniformField(c).some((v) => v !== 0) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? []).length > 0 || c.problem.galaxy) return 'not with gravity of any kind: Newtonian gravity with relativistic gas is not consistent';
-  if (c.problem.mhd || radiationOn(c)) return 'not with a magnetic field or radiation';
+  if (radiationOn(c)) return 'not with radiation';
+  // With a magnetic field (mhd/rel.wgsl; plans/general-relativity.md stage 3): the uniform
+  // Cartesian grid, ideal MHD, HLLE.
+  if (c.problem.mhd) {
+    if (onBlocks(c)) return 'with a magnetic field: on the uniform grid only, so far';
+    if ((c.problem.geometry ?? 'cartesian') !== 'cartesian') return 'with a magnetic field: in Cartesian coordinates only, so far';
+    if (c.symmetry?.some((v) => v) || c.resistivity > 0 || c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'with a magnetic field: not with mirror symmetry, resistivity, cooling or species, so far';
+  }
   if (implicitPressure(c)) return 'with explicit pressure only';
   if (c.reference !== 'off') return 'not with a reference state';
   if (c.viscosity > 0 || conducts(c) || burnSpec(c)) return 'not with viscosity, conduction or burning';
@@ -3243,8 +3250,16 @@ export class Sim implements Simulation {
               const g2 = v2 + 2 * gm.H * vl * vl;
               if (!(g2 < 1)) throw new Error(`General relativity: the gas at (${x.toPrecision(3)}, ${y.toPrecision(3)}, ${z.toPrecision(3)}) moves at ${Math.sqrt(g2).toPrecision(4)} to the observers of the slicing, not below the speed of light (1 in code units)`);
               const Wg = 1 / Math.sqrt(1 - g2);
-              const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: [0, 0, 0] }, gm, c.eosParams.gamma);
+              // (With a field, mhd/rel.wgsl: the momentum and the energy hold its part, with the
+              // cell's field, the mean of its faces.)
+              // A held cell stores its gas without a field (mhd/common.wgsl mhd_prim_field).
+              const B = faces && mark !== -1 ? cellField(c, faces, n, nz, i, j, k) : [0, 0, 0];
+              const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: [B[0], B[1], B[2]] }, gm, c.eosParams.gamma);
               s = { D: gc.D, S: gc.S, tau: gc.E, e: p / (c.eosParams.gamma - 1) };
+            } else if (faces) {
+              const B = cellField(c, faces, n, nz, i, j, k);
+              const mc = grPrimToCons({ rho: w.rho, u: [W * vx, W * vy, W * vz], p, B: [B[0], B[1], B[2]] }, FLAT, c.eosParams.gamma);
+              s = { D: mc.D, S: mc.S, tau: mc.E, e: p / (c.eosParams.gamma - 1) };
             }
             u1[o] = s.D;
             u1[o + 1] = s.S[0];

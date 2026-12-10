@@ -330,6 +330,52 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
   net_a.y += src_r;
   var u1 = textureLoad(U1, t, 0);
   var u2 = textureLoad(U2, t, 0);
+  // Relativity (mhd/rel.wgsl; plans/general-relativity.md stage 3): the state (D, S, tau) from the
+  // fluxes, then the recovery with the cell's field at the end of the stage, which gives the
+  // internal energy kept beside it. A recovery that hit a floor or the speed limit rebuilds the
+  // state from its primitives, and in stage 2 lists the cell for the first-order flux correction
+  // (mhd/fofc.wgsl), as a cell the fluxes emptied.
+  if (SR) {
+    var fl = 0.0;
+    if (STAGE == 1u) { fl = shock_flag(t, axes); }
+    // On a metric (plans/general-relativity.md stage 4): a held cell keeps its state, that of its
+    // gas without a field (mhd/common.wgsl mhd_prim_field); the others gain the metric's momentum
+    // source, of the stage's own gas (the start's, or the half step's with the mean of the cell's
+    // field at the start and at the end).
+    if (GR) {
+      let x = gr_cell_x(t);
+      let b0 = bcell(t);
+      gr_at(x);
+      if (gr_held(x)) {
+        out.rho_start = u1.x;
+        out.rho_raw = u1.x;
+        out.eint_raw = u2.y;
+        out.st = NewState(u1, vec4<f32>(u2.xyz, 0.0));
+        return out;
+      }
+      var bs = b0;
+      var ws = rel_prim(u1, u2, b0);
+      if (STAGE == 2u) {
+        bs = 0.5 * (b0 + bc);
+        ws = rel_prim(textureLoad(H1, t, 0), textureLoad(H2, t, 0), bs);
+      }
+      net_a = vec4<f32>(net_a.x, net_a.yzw + P.dx * rel_source(x, ws.rho, ws.u, ws.p, bs));
+    }
+    let D = u1.x + dtdx * net_a.x;
+    let S = u1.yzw + dtdx * net_a.yzw;
+    let tau = u2.x + dtdx * net_b.x;
+    let scn = u2.z + dtdx * net_b.z;
+    let r = rel_recover(D, S, tau, bc);
+    out.rho_start = u1.x;
+    out.rho_raw = D;
+    out.eint_raw = select(r.e, -1.0, r.floored && !g_redo);
+    out.st = NewState(vec4<f32>(D, S), vec4<f32>(tau, r.e, scn, fl));
+    if (r.floored) {
+      let s = rel_state(r.rho, r.u, r.p, bc);
+      out.st = NewState(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, r.e, scn / max(D, P.rho_floor) * s.D, fl));
+    }
+    return out;
+  }
   // A non-inertial frame's velocity-dependent forces (gravity/frame_off.wgsl): stage 1 the
   // half step's whole share, stage 2 the first half of the step's; gravity/correct.wgsl adds
   // the second after the second kick.
