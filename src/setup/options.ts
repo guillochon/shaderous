@@ -601,7 +601,7 @@ export const OPTIONS: Option[] = [
     control: pick({ value: 'off', label: 'Off (Newtonian)' }, { value: 'special', label: 'Special' }, {
       value: 'general', label: 'General (black hole)',
       tip: 'The gas moves in the curved spacetime of a black hole of fixed mass and spin (the Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1: lengths and times in units of the hole\u2019s mass). The gas falls through the horizon; the cells well inside it are held. The setup\u2019s velocities are those seen by the observers at rest in the slicing, which far from the hole are the ordinary ones. In 3D, or axisymmetric (R, z) with the hole on the axis; on the uniform grid, with the HLLE flux, without cooling or species, so far',
-      excludes: [{ fact: 'relativity.grid', reason: 'In 3D Cartesian coordinates or axisymmetric (R, z), so far' }, { fact: 'mesh.adaptive', reason: 'On the uniform grid only, so far' }],
+      excludes: [{ fact: 'relativity.grid', reason: 'In 3D Cartesian coordinates or axisymmetric (R, z), so far' }],
     }),
     apply: 'restart', default: 'off', linkKey: 'sr', cfg: 'relativity',
     requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas, so far' }],

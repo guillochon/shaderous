@@ -2,8 +2,8 @@
 
 Status: 2026-12-09. Stages 1 to 4 are built and measured on the uniform Cartesian grid (each
 stage's section says what, and what it left); of stage 6, the setup option, three presets, the
-tallies through the horizon and the docs; stage 5. Not started: relativity with a field on
-refined blocks. Section 3's float32 figures are measured.
+tallies through the horizon and the docs; stage 5; the metric on refined blocks for gas without
+a field. Not started: relativity with a field on refined blocks. Section 3's float32 figures are measured.
 
 ## 1. Goal
 
@@ -486,16 +486,27 @@ slice, mirrored and revolved, and in a 3D slice and volume; floors that fall wit
 outward, in the recovery and the faces' states; test `gr-rz-floors`). Found on the way: with a
 field the diagnostics' largest Lorentz factor and floored cells were of a recovery in flat
 space (`mhd/diagnostics.wgsl` had not set the cell's metric). A saved state, and so the tools that
-read one, gives the proper density and pressure and the velocity $`	ilde u/W`$ of the gas
+read one, gives the proper density and pressure and the velocity $`\tilde u/W`$ of the gas
 recovered with the metric and the field (`io/snapshot.ts` `primitivesFrom`; it was the Newtonian
 reading of the stored state on a metric, and special relativity's without the field; checked
 in `grmhd-rz-bondi`). The torus flows take a
-`tilt` (the torus built about the hole's axis and turned, its $`	ilde u`$ and its loop of field
+`tilt` (the torus built about the hole's axis and turned, its $`\tilde u`$ and its loop of field
 with it), and the preset `gr-torus-tilted` is the magnetized torus tilted 15° ($`128^3`$,
 $`600M`$ in under three minutes): the mass it loses matches the tally through the horizon (13
 against 13 to 18 by $`600M`$), and by then the torus's plane has turned about a quarter of the
 way around the hole's axis, as the frame dragging at its pressure maximum ($`2a/r^3`$, 88° in
-$`600M`$ at $`9M`$) would have it. Left: a 3D torus on refined blocks.
+$`600M`$ at $`9M`$) would have it.
+
+Built (2026-12-10): the metric on refined blocks, for gas without a field (`amr/gr.wgsl`; docs
+section 31, "The adaptive mesh"). `gr/metric.wgsl` `gr_cell_x` and `gr_dx` answer for the block
+a pass names (`gr_block`), so the shared flux, predictor and recovery code is unchanged; the
+ghosts' recovery, the finer neighbor's fluxes at a level edge, the re-mesh's new cells, the
+timestep, the refinement flags (finest within $`6M`$ of the hole; held cells' surfaces ask for
+nothing), the diagnostics' tallies and the view take the metric at their cells. Test
+`gr-amr-bondi` (density to 0.026% in the mean across a level edge, $`\dot M`$ to 0.37%); preset
+`gr-torus-amr` (256 finest cells on 2 levels, a quarter of the uniform cells); the (R, z) torus
+runs on blocks too. Left: a field with relativity on blocks (`mhd/amr_*.wgsl` take no
+relativity yet), and with it the magnetized 3D torus on refined blocks.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

@@ -11,7 +11,7 @@ import { bondi, fmTorus } from '../reference/gr_solutions';
 import { kinematics, recover, recoverHydro, type GrPrim } from '../reference/grmhd';
 import { grCell as cellOf } from '../setup/parts/flows/gr';
 import type { Sim, SimConfig } from '../sim';
-import { withSim, type TestDef } from './tests';
+import { withAmr, withSim, type TestDef } from './tests';
 
 type V3 = [number, number, number];
 
@@ -79,6 +79,52 @@ async function bondiRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number
     const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kh.ui[0];
     const hole = d.hole!;
     return { l1: sum / cnt, worst, inner, steps, floored: d.floored, t: d.t, mdot: hole.mdot / mdot - 1, edot: hole.edot / hole.mdot / ((1 + (gamma / (gamma - 1)) * qh.p / qh.rho) * kh.mut) - 1 };
+  });
+}
+
+/**
+ * The Bondi flow of bondiRun on refined blocks, `levels` levels below a finest cell of box / n:
+ * the density's error over 3 M < r < 7 M weighed by volume, the cells' sizes there, the mass.
+ */
+async function bondiAmrRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number, levels: number, box = 32, rOut = 15, rHi = 12) {
+  const bh = { mass: 1, spin: 0 };
+  const gamma = 4 / 3;
+  const flow = bondi(bh, { rCrit: 8, K: 1, gamma });
+  const pr = grProblem('gr-amr-bondi', t, box, gamma, bh, (x) => flow(x));
+  return withAmr(gpu, pr, n, { ...GR(bh, 1.2, rOut), amrLevels: levels }, async (sim) => {
+    const steps = await sim.runToEnd();
+    const d = await sim.diagnostics();
+    const c = await sim.readLeaves();
+    let sum = 0;
+    let vol = 0;
+    let worst = 0;
+    let fine = Infinity;
+    let coarse = 0;
+    let bad = 0;
+    let dmin = Infinity;
+    let dmax = 0;
+    for (let q = 0; q < c.count; q++) {
+      dmin = Math.min(dmin, c.dx[q]);
+      dmax = Math.max(dmax, c.dx[q]);
+      const x: V3 = [c.x[q], c.y[q], c.z[q]];
+      const m = metricAt(bh, x);
+      if (!Number.isFinite(c.u1[4 * q] + c.u2[4 * q])) bad++;
+      if (Math.abs(c.u2[4 * q + 3]) > 0.5 || !(m.r > 3 && m.r < rHi)) continue;
+      const rec = recoverHydro({ D: c.u1[4 * q], S: [c.u1[4 * q + 1], c.u1[4 * q + 2], c.u1[4 * q + 3]], E: c.u2[4 * q], B: [0, 0, 0] }, m, gamma);
+      const e = Math.abs(rec.rho / flow(x).rho - 1);
+      const v = c.dx[q] ** 3;
+      sum += e * v;
+      vol += v;
+      worst = Math.max(worst, e);
+      fine = Math.min(fine, c.dx[q]);
+      coarse = Math.max(coarse, c.dx[q]);
+    }
+    // The tally through the horizon against the flow's own rate (as bondiRun).
+    const xh: V3 = [2.25, 0, 0];
+    const qh = flow(xh);
+    const kh = kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh));
+    const mdot = d.hole!.mdot / (-4 * Math.PI * 2.25 ** 2 * qh.rho * kh.ui[0]) - 1;
+    return { mdot, dmin, dmax, regrids: sim.regrids, l1: sum / vol, worst, fine, coarse, bad, steps, cells: c.count, floored: d.floored, t: d.t };
   });
 }
 
@@ -488,6 +534,18 @@ export const GR_TESTS: TestDef[] = [
       return {
         pass: hi.l1 < 0.07 && lo.l1 / hi.l1 > 2.5 && Math.abs(hi.peak / hi.peak0 - 1) < 0.05 && Math.abs(hi.mass) < 1e-3 && Math.abs(hi.ang) < 1e-3 && hi.floored === 0 && lo.floored === 0,
         metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio: lo.l1 / hi.l1, peak_128: hi.peak, peak_start: hi.peak0, mass_128: hi.mass, angular_momentum_128: hi.ang, angular_momentum_64: lo.ang, horizon_mdot_128: hi.mdot, steps_128: hi.steps, floored_128: hi.floored, floored_64: lo.floored, t: hi.t },
+      };
+    },
+  },
+  {
+    id: 'gr-amr-bondi',
+    name: 'General relativity on refined blocks: Bondi-Michel inflow',
+    criterion: 'The inflow of gr-bondi in a box of 32 M on blocks, cells of 0.25 M within 8 M of the hole and 0.5 M beyond, to t = 30 M: every cell finite; the density error over 3 M < r < 12 M, weighed by volume, below 0.2% in the mean and 2% at worst, across the edge between the levels; both levels still there; the rest mass through the horizon per unit time within 1% of the flow’s',
+    async run(gpu) {
+      const r = await bondiAmrRun(gpu, 128, 30, 2);
+      return {
+        pass: r.bad === 0 && r.l1 < 0.002 && r.worst < 0.02 && r.t > 29.9 && r.fine === 0.25 && r.coarse === 0.5 && Math.abs(r.mdot) < 0.01,
+        metrics: { l1: r.l1, mdot_error: r.mdot, worst: r.worst, dmin: r.dmin, dmax: r.dmax, regrids: r.regrids, finest_cell: r.fine, coarsest_cell: r.coarse, cells: r.cells, steps: r.steps, floored: r.floored, t: r.t },
       };
     },
   },

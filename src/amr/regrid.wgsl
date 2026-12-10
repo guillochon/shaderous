@@ -11,6 +11,7 @@
 #include "hydro/common.wgsl"
 #include <limiter>
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 
 @group(0) @binding(1) var U1: texture_3d<f32>;
@@ -35,6 +36,8 @@ fn cons_from_w(c: vec3<i32>) -> MaybeCons {
   let w2 = textureLoad(W2, c, 0);
   // (Special relativity: the stored state of (rho, u, p), hydro/sr.wgsl.)
   if (SR) {
+    // (On a metric: the cell's own; main has named the block these texels are of.)
+    if (GR) { gr_at(gr_cell_x(c)); }
     let s = sr_state(w1.x, w1.yzw, w2.x);
     return MaybeCons(Cons(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, s.e, s.D * w2.z, 0.0)), true);
   }
@@ -57,6 +60,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let lc = (l >> vec3<u32>(1u)) + (BS / 2) * vec3<i32>(oct & 1, (oct >> 1u) & 1, (oct >> 2u) & 1);
     let o = blk_origin(src);
     let c = atl(o, lc);
+    gr_block(src);
     let uc = Cons(textureLoad(U1, c, 0), textureLoad(U2, c, 0));
     let ex = vec3<i32>(1, 0, 0);
     let ey = vec3<i32>(0, 1, 0);
@@ -82,6 +86,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // recover outside the neighborhood (amr/cons.wgsl sr_child_ok). Every child's invocation
     // decides alike, from the same parent: the children still sum to it.
     if (SR) {
+      // (On a metric the children are judged with the parent's: a bound, not their state.)
+      if (GR) { gr_at(gr_cell_x(c)); }
       let b = sr_bounds(uc, xm, xp, ym, yp, zm, zp);
       var ok = true;
       for (var k = 0; k < select(2, 1, is2d()); k++) {
@@ -169,6 +175,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // primitives instead: admissible, at the price of conservation in that cell. (Unchecked, such
   // a cell made gas at |u| = 1e15 whose fluxes created mass and energy: a 2D blast on 3 levels
   // ended with 8 times its mass, plumes of dense gas in its emptied center.)
+  // (On a metric the new cell's own, and whether the hole holds it: by its place, as at the start.)
+  if (GR) {
+    let xh = gr_blk_x(inv.slot, l);
+    gr_at(xh);
+    if (kind >= 2) { u.b.w = select(select(u.b.w, 0.0, u.b.w < -0.5 || fract(abs(u.b.w)) > 0.0), -1.0, gr_held(xh)); }
+  }
   if (SR && kind >= 2 && u.b.w <= 0.5) {
     let r = sr_recover(u.a.x, u.a.yzw, u.b.x, u.b.y);
     if (r.floored) {

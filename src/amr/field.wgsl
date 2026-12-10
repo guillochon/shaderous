@@ -16,6 +16,7 @@
 #include "gravity/ext_bind.wgsl"
 #include <eos>
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "render/field_value.wgsl"
 #include "render/project.wgsl"
 #include "amr/list.wgsl"
@@ -181,6 +182,11 @@ fn leaf_value(f: Leaf) -> Cell {
   g_acc = P.gext.xyz;
   if (P.grav_on != 0u) { g_acc += textureLoad(GF, c, 0).xyz; }
   comp_use(comp_tex(c));
+  // (On a metric: the cell's own, render/field.wgsl.)
+  if (GR) {
+    g_gr_x = gr_blk_x(f.slot, f.l);
+    gr_at(g_gr_x);
+  }
   var x = field_value(V.field, u1, u2, g, f32(f.level), phi);
   if (V.field == F_MASS_FRACTION) { x = mass_fraction(c); }
   if (V.field == F_NUCLEAR_HEATING) { x = textureLoad(HEAT, c, 0).x; }

@@ -271,9 +271,9 @@ fn axis_fluxes(c: vec3<i32>, e: vec3<i32>, axis: i32, w0: Q, p0: Q) -> Faces {
   }
   // (On a metric each face's flux takes the metric of its center: gr/metric.wgsl. The same
   // position whichever of its two cells asks, so both compute the same flux.)
-  if (GR) { gr_face(gr_cell_x(c - e) + (0.5 * P.dx) * vec3<f32>(e), axis); }
+  if (GR) { gr_face(gr_cell_x(c - e) + (0.5 * gr_dx()) * vec3<f32>(e), axis); }
   let flo = face_flux(pm1, sm, p0, lo, axis, km1, k0, fm, t.x, ref_face(r0, r1, r2, 1.0, fm), ref_face(r1, r2, r3, -1.0, t.x), wm1.b.z, w0.b.z);
-  if (GR) { gr_face(gr_cell_x(c) + (0.5 * P.dx) * vec3<f32>(e), axis); }
+  if (GR) { gr_face(gr_cell_x(c) + (0.5 * gr_dx()) * vec3<f32>(e), axis); }
   let fhi = face_flux(p0, hi, pp1, sp, axis, k0, kp1, t.y, fp, ref_face(r1, r2, r3, 1.0, t.y), ref_face(r2, r3, r4, -1.0, fp), w0.b.z, wp1.b.z);
   return Faces(
     add_diffusion(wall_face(flo, below, axis, nm1.a[axis + 1]), c - e, e, axis, nm1, w0),
@@ -376,7 +376,7 @@ fn flux_between(a: vec3<i32>, e: vec3<i32>, axis: i32) -> Flux {
     g_qr = vec2<f32>(0.0);
   }
   // (On a metric, the face's own: as axis_fluxes has it.)
-  if (GR) { gr_face(gr_cell_x(a) + (0.5 * P.dx) * vec3<f32>(e), axis); }
+  if (GR) { gr_face(gr_cell_x(a) + (0.5 * gr_dx()) * vec3<f32>(e), axis); }
   return add_diffusion(wall_face(face_flux(pl, sl, pr, sr, axis, kl, kr, fl, fr, ref_face(r0, r1, r2, 1.0, fl), ref_face(r1, r2, r3, -1.0, fr), wl.b.z, wr.b.z), wall, axis, vw), a, e, axis, nl, nr);
 }
 

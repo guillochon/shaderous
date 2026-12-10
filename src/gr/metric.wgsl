@@ -51,9 +51,24 @@ fn gr_radius(xg: vec3<f32>) -> f32 {
   return sqrt(max(r2, 0.0));
 }
 
-// The position of the center of cell c of the uniform grid, from the hole.
-// (A run in fewer than three dimensions lies in the hole's plane.)
+// On refined blocks a pass names the block it works on (amr/gr.wgsl gr_block): the place, from
+// the hole, of the lower corner of texel (0, 0, 0) of the lattice its texels lie on, and its
+// cells' size. The texels are those the pass addresses its cells by, ghosts included.
+var<private> g_gr_blk: bool = false;
+var<private> g_gr_o: vec3<f32> = vec3<f32>(0.0);
+var<private> g_gr_h: f32 = 1.0;
+// (1 along the axes the run has, 0 along the others: it lies in the hole's plane.)
+var<private> g_gr_axes: vec3<f32> = vec3<f32>(1.0);
+// The size of the cells a pass works on.
+fn gr_dx() -> f32 {
+  if (g_gr_blk) { return g_gr_h; }
+  return P.dx;
+}
+
+// The position of the center of cell c of the uniform grid (or of the block's lattice), from
+// the hole. (A run in fewer than three dimensions lies in the hole's plane.)
 fn gr_cell_x(c: vec3<i32>) -> vec3<f32> {
+  if (g_gr_blk) { return ((vec3<f32>(c) + 0.5) * g_gr_h + g_gr_o) * g_gr_axes; }
   var x = (vec3<f32>(c) + 0.5) * P.dx - GR_X0;
   if (P.dims.z == 1u) { x.z = 0.0; }
   if (P.dims.y == 1u) { x.y = 0.0; }
@@ -200,7 +215,7 @@ fn gr_horizon() -> f32 { return GR_M + sqrt(max(GR_M * GR_M - GR_A * GR_A, 0.0))
 // whose integral over r is 1. (Cells counted whole by their centers, the sum is the lattice's
 // count of the shell, which in (R, z) was 3% low at 128 cells and falling only as the cell.)
 fn gr_hole_w(r: f32) -> f32 {
-  let wsh = GR_HOLE_SHELL * P.dx;
+  let wsh = GR_HOLE_SHELL * gr_dx();
   let s = (r - gr_horizon()) / wsh;
   if (s <= 0.0 || s >= 1.0) { return 0.0; }
   return (1.0 - cos(6.2831853 * s)) / wsh;

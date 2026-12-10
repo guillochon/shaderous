@@ -25,6 +25,7 @@
 #include "hydro/pfloor.wgsl"
 #include "hydro/fluff.wgsl"
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 #include <bins>
 #include "amr/blk_dt.wgsl"
@@ -272,6 +273,8 @@ fn match_faces(own: array<Faces, 3>, slot: i32, l: vec3<i32>) -> array<Faces, 3>
         g_fb_slot = src;
         g_fb_l = a;
         g_cyl_x0 = blk_coord(src).x * BS - o.x;
+        // (On a metric: the faces are the neighbor's, at its texels' places.)
+        gr_block(src);
         var fl = flux_between(atl(o, a), e, axis);
         // An axisymmetric run: a refined neighbor's faces across z lie at their own radii, and
         // their areas go as those (the coarse face's flux is their area-weighted mean).
@@ -287,6 +290,7 @@ fn match_faces(own: array<Faces, 3>, slot: i32, l: vec3<i32>) -> array<Faces, 3>
     }
     g_dx = dx_own;
     g_cyl_x0 = blk_coord(slot).x * BS - blk_origin(slot).x;
+    gr_block(slot);
     if (hi) { out[axis].hi = flux_scale(sum, w); } else { out[axis].lo = flux_scale(sum, w); }
   }
   return out;
@@ -345,6 +349,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   g_cell = l;
   g_cyl_x0 = blk_coord(slot).x * BS - blk_origin(slot).x;
   let c = atl(blk_origin(slot), l);
+  // (On a metric: the positions of this block's texels, gr/metric.wgsl gr_cell_x.)
+  gr_block(slot);
   if (has_solids()) {
     // Solid and fixed cells keep their state.
     let held = textureLoad(U2, c, 0);
@@ -418,7 +424,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
       if (BINS_ON) { sx = own[0]; }
       let ps = 0.5 * (face_pressure(sx.lo, 0) + face_pressure(sx.hi, 0));
       src_r = (ps + p0.a.x * p0.a.w * p0.a.w) / (f32(gl.x) + 0.5);
-      if (SR) { src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(gl.x) + 0.5); }
+      if (SR) {
+        if (GR) { gr_at(gr_cell_x(c)); }
+        src_r = sr_cyl_src(p0.a.x, p0.a.yzw, p0.b.x, f32(gl.x) + 0.5);
+      }
       // Viscosity: the faces' pressures carry their -tau_R_R (the flux's d.x), and the source
       // wants -tau_phi_phi in its place (hydro/diffusion_core.wgsl cyl_tau_phiphi); the heat of
       // the internal energy that is advected on its own gains tau_phi_phi v_R / R.
@@ -558,6 +567,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   net.mom.x += src_r;
   net.ei += cyl_heat;
   if (spherical()) { net.mom.y += src_t; }
+  // A metric (gr/metric.wgsl): its momentum source from the half step's state at the cell's
+  // center, as on the uniform grid (hydro/update.wgsl). It leaves the cell's metric as that of
+  // here, for the recovery in advance.
+  // (A deposit half way through the step adds no source, only the cell's metric.)
+  if (GR) {
+    let gs = g_dx * gr_source(gr_cell_x(c), p0.a.x, p0.a.yzw, p0.b.x, sr_gamma());
+    if (!g_deposit) { net.mom += gs; }
+  }
   // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
   if (SR) {
     g_sr_sigma = sr_entropy(abs(w0.a.x), w0.b.x);

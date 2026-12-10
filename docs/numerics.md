@@ -5790,8 +5790,30 @@ third of its air at $`r = M`$: after an orbit the air beyond $`30M`$ is at 0.97 
 the mean (floors of one value raised it 370 times and the run lost its torus), the torus has
 changed by 1.4% of its mass as without, and 224 cells are on a floor.
 
-**Not yet:** the adaptive mesh, cooling and species with a metric; with a field, also HLLD,
-curved coordinates and resistivity.
+**The adaptive mesh** (gas without a field; `amr/gr.wgsl`). The metric is a function of
+position, so on refined blocks each pass names the block whose cells it addresses (`gr_block`)
+and the shared reconstruction, fluxes, predictor and recovery take the metric at their own
+cells and faces as on the uniform grid, at the block's cell size. Three places are the mesh's
+own. A ghost cell's state is recovered with the metric of the cell it was read from, or, where
+it is interpolated from a coarser block, of the ghost's own place (`amr/assemble.wgsl`). A
+coarse cell beside a finer block takes the finer faces' fluxes, which are computed with the
+finer block's positions and cell size (`amr/update.wgsl` `match_faces`: with the coarse block's,
+the cells along a level edge were 38% off in six steps). A new cell made by a re-mesh is held or
+not by its own place, and its interpolated state is checked against its own metric
+(`amr/regrid.wgsl`). Per-block timesteps run as elsewhere; the half-way deposit adds no metric
+source. The mesh is refined to its finest level within $`6M`$ of the hole (the plunge inside the
+innermost stable orbit, and the horizon), and by the indicator elsewhere; the surfaces of the
+cells the metric holds ask for nothing (as obstacles' surfaces they refined the whole outer
+sphere). The tallies through the horizon are summed over a shell two of the local cells thick.
+
+| run | result |
+|---|---|
+| `gr-amr-bondi`: the Bondi-Michel flow in a box of $`32M`$, cells of $`0.25M`$ within $`8M`$ and $`0.5M`$ beyond, to $`t = 30M`$ | mean density error over $`3M < r < 12M`$ 0.026%, the largest 0.26%, across the level edge; $`\dot M`$ through the horizon within 0.37%; no re-mesh |
+| preset `gr-torus-amr`: the torus without spin, 256 finest cells, 2 levels | 25% of the uniform grid's cells; mass constant to 7 digits over $`100M`$ |
+| `gr-torus-rz` at 512 finest cells, 2 levels, one orbit | 17% of the uniform grid's cells, re-meshed as the torus moves; mass to $`10^{-6}`$ |
+
+**Not yet:** cooling and species with a metric; with a field, also the adaptive mesh, HLLD,
+curved coordinates other than (R, z) and resistivity.
 
 ## References
 

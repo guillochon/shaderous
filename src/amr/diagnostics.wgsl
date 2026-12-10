@@ -3,6 +3,7 @@
 #include "hydro/common.wgsl"
 #include <eos>
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "gravity/rot.wgsl"
 
 @group(0) @binding(1) var U1: texture_3d<f32>;
@@ -128,14 +129,39 @@ fn red_cell(c: vec3<i32>) -> Red {
   r1[24] = p * dv;
   // Special relativity: as hydro/diagnostics.wgsl has it.
   if (SR) {
+    // (On a metric: the cell's own, and the normal observer's Lorentz factor and speed.)
+    let xh = gr_blk_x(slot, l);
+    if (GR) {
+      gr_at(xh);
+      g_gr_blk = true;
+      g_gr_h = dx;
+    }
     let w = sr_prim(u1, u2);
-    let W = sqrt(1.0 + dot(w.u, w.u));
-    let sp = length(w.u) / W;
+    var W = sqrt(1.0 + dot(w.u, w.u));
+    var sp = length(w.u) / W;
+    if (GR) {
+      let k = gr_dot_low(w.u, w.u);
+      W = sqrt(1.0 + k);
+      sp = sqrt(k) / W;
+      // The tallies through the horizon, as hydro/diagnostics.wgsl has them: the shell is two of
+      // the cells that are there thick.
+      let hw = gr_hole_w(gr_radius(xh)) * dv;
+      if (hw > 0.0) {
+        let k2 = gr_kin(w.u);
+        let ur = dot(k2.ui, gr_dr(xh));
+        let wt = w.rho + sr_gamma() / (sr_gamma() - 1.0) * w.p;
+        r1[25] = -w.rho * ur * hw;
+        r1[26] = -wt * ur * k2.en * hw;
+        var lz = xh.x * k2.ul.y - xh.y * k2.ul.x;
+        if (cylindrical()) { lz = xh.x * k2.ul.z; }
+        r1[27] = -wt * ur * lz * hw;
+      }
+    }
     r1[0] = u1.x * dv;
     r1[4] = (u2.x - w.e) * dv;
     r1[5] = w.e * dv;
     r1[7] = W;
-    r1[8] = select(0.0, 1.0, w.rho <= P.rho_floor * 1.0001 || w.p <= P.p_floor * 1.0001 || W >= SR_W_MAX * 0.999);
+    r1[8] = select(0.0, 1.0, w.rho <= gr_rho_floor() * 1.0001 || w.p <= gr_p_floor() * 1.0001 || W >= SR_W_MAX * 0.999);
     r1[10] = w.rho;
     r1[11] = w.rho;
     r1[14] = u2.z / max(u1.x, P.rho_floor);

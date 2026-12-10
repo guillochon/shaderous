@@ -10,8 +10,10 @@ import type { Eos } from '../eos/eos';
 import { eosForMoments, makeEos } from '../eos/eos';
 import { burnIndicator, burnIndices, isNetworkBurn } from '../burn/burn';
 import { cellMark, type Prim } from '../problems/types';
-import { burnSpec, implicitPressure, type SimConfig } from '../sim';
+import { burnSpec, implicitPressure, metricOf, type SimConfig } from '../sim';
 import { primToCons } from '../reference/sr';
+import { metricAt } from '../reference/gr_metric';
+import { primToCons as grPrimToCons } from '../reference/grmhd';
 import { packSpecies, SPECIES_JUMP_SCALE } from '../species/species';
 import { hydrogenParticles, mixMoments, type Moments } from '../species/mixture';
 import { blockFaces } from '../mhd/amr_mhd';
@@ -102,6 +104,18 @@ export function indicator(cfg: SimConfig, dx0: number, b: BlockAt, fn: (x: numbe
   // Any sample above it decides the block, so with several samples per cell one per cell is
   // looked at first (the cell-centered ones of the full sampling below): a block inside a star
   // or disk is then settled at a small fraction of the cost.
+  // About a black hole (general relativity): a block within 6 M of it, as amr/flag.wgsl.
+  const hole = metricOf(cfg);
+  if (hole) {
+    const cyl = cfg.problem.geometry === 'cylindrical';
+    let d2 = 0;
+    for (let a = 0; a < cfg.ndim; a++) {
+      const l = b.c[a] * BS * dx + lo[a] - hole.pos[cyl && a === 1 ? 1 : a];
+      const q = Math.max(l, -(l + BS * dx), 0);
+      d2 += q * q;
+    }
+    if (d2 < (6 * hole.mass) ** 2) return Infinity;
+  }
   const dense = cfg.refineDense;
   if (dense > 0 && sub > 1) {
     const first = sub >> 1;
@@ -273,11 +287,17 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
   let solids = false;
   let vmax = 0;
   const pstat: [number, number, number, number] = [0, 0, Infinity, 0];
+  // On a hole's metric (general relativity), as the uniform grid's start (sim.ts).
+  const hole = metricOf(c);
+  const cyl = c.problem.geometry === 'cylindrical';
   let o = 0;
   for (let k = 0; k < depth; k++)
     for (let j = 0; j < rows; j++)
       for (let i = 0; i < BS; i++, o += 4) {
-        const w = fn((b.c[0] * BS + i + 0.5) * dx + lo[0], c.ndim === 1 ? lineY(c) : (b.c[1] * BS + j + 0.5) * dx + lo[1], three ? (b.c[2] * BS + k + 0.5) * dx + lo[2] : 0);
+        const px = (b.c[0] * BS + i + 0.5) * dx + lo[0];
+        const py = c.ndim === 1 ? lineY(c) : (b.c[1] * BS + j + 0.5) * dx + lo[1];
+        const pz = three ? (b.c[2] * BS + k + 0.5) * dx + lo[2] : 0;
+        const w = fn(px, py, pz);
         const p = pressureOf(eos, w);
         // Where the species set the equation of state, the cell's own.
         let ce = eos;
@@ -302,7 +322,12 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
             radGiven![q] = 1;
           }
         }
-        const mark = cellMark(w);
+        let mark = cellMark(w);
+        // Its place from the hole, and the cells held inside the excised sphere and beyond the
+        // outer one. (An (R, z) run is the plane y = 0, its vectors along (R, z, phi).)
+        let gm = hole ? metricAt({ mass: hole.mass, spin: hole.spin }, cyl ? [px - hole.pos[0], 0, py - hole.pos[1]] : [px - hole.pos[0], py - hole.pos[1], pz - hole.pos[2]]) : null;
+        if (gm && cyl) gm = { ...gm, l: [gm.l[0], gm.l[2], gm.l[1]] };
+        if (gm && !mark && (gm.r < hole!.excise || gm.r > hole!.outer)) mark = -1;
         if (mark) solids = true;
         else {
           vmax = Math.max(vmax, Math.hypot(w.vx, w.vy, w.vz));
@@ -331,14 +356,23 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
         u2[o + 3] = mark;
         // Special relativity (docs/numerics.md section 29): the state (D, S, tau) of the setup's
         // (rho, v, p), and e beside it, as the uniform grid's (sim.ts).
-        if (c.relativity === 'special') {
+        if (c.relativity === 'special' || c.relativity === 'general') {
           const vx = w.vx * go;
           const vy = w.vy * go;
           const vz = w.vz * go;
           const v2 = vx * vx + vy * vy + vz * vz;
           if (!(v2 < 1)) throw new Error(`Special relativity: gas moves at ${Math.sqrt(v2).toPrecision(4)}, not below the speed of light (1 in code units)`);
           const Wl = 1 / Math.sqrt(1 - v2);
-          const st = primToCons({ rho: w.rho, u: [Wl * vx, Wl * vy, Wl * vz], p }, c.eosParams.gamma);
+          let st = primToCons({ rho: w.rho, u: [Wl * vx, Wl * vy, Wl * vz], p }, c.eosParams.gamma);
+          // (On a metric the setup's velocity is the normal observer's, v = u~ / W with the metric's W.)
+          if (gm) {
+            const vl = gm.l[0] * vx + gm.l[1] * vy + gm.l[2] * vz;
+            const g2 = v2 + 2 * gm.H * vl * vl;
+            if (!(g2 < 1)) throw new Error(`General relativity: gas moves at ${Math.sqrt(g2).toPrecision(4)} to the observers of the slicing, not below the speed of light`);
+            const Wg = 1 / Math.sqrt(1 - g2);
+            const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: [0, 0, 0] }, gm, c.eosParams.gamma);
+            st = { D: gc.D, S: gc.S, tau: gc.E, e: p / (c.eosParams.gamma - 1) };
+          }
           u1[o] = st.D;
           u1[o + 1] = st.S[0];
           u1[o + 2] = st.S[1];
@@ -349,7 +383,7 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
           mass += (st.D - w.rho) * vol;
         }
         // (Special relativity: the species ride on D = rho W.)
-        if (sp) packSpecies(sp, o, blockCells * 4, G, c.relativity === 'special' ? u1[o] : w.rho, w.X);
+        if (sp) packSpecies(sp, o, blockCells * 4, G, c.relativity === 'special' || c.relativity === 'general' ? u1[o] : w.rho, w.X);
       }
   // (One-sided differences at the block's own faces.)
   if (rad) diffusionFlux({ ...c, bcLo: [1, 1, 1] }, [BS, rows, depth], dx, rad, radRho!, radT!, radGiven!);

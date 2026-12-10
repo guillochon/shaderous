@@ -24,6 +24,7 @@
 #include "hydro/prim.wgsl"
 #include "hydro/diff_rate.wgsl"
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 
 @group(0) @binding(1) var U1: texture_3d<f32>;
@@ -65,8 +66,13 @@ fn from_coarse(slot: i32, l: vec3<i32>, cs: i32) -> Cons {
     var at = lc;
     if (k > 0) { at[(k - 1) / 2] += select(-1, 1, (k & 1) == 0); }
     // An interior cell is its own source (u_near of the center is u_at's value exactly).
-    if (mid) { v[k] = MaybeCons(mid_cons(cs, at), true); } else { v[k] = u_near(cs, at); }
+    // (On a metric a half-step prediction is turned to its state with its own cell's.)
+    if (mid) {
+      if (GR) { gr_at(gr_blk_x(cs, at)); }
+      v[k] = MaybeCons(mid_cons(cs, at), true);
+    } else { v[k] = u_near(cs, at); }
   }
+  if (GR) { gr_at(gr_blk_x(slot, l)); }
   if (cylindrical()) { g_cyl_ic = f32(gc.x) + 0.5; }
   if (spherical()) { g_sph_pro = sph_centroid(bt(cs, 0u), gc.xy); }
   var u = prolong(v[0].u, v[1], v[2], v[3], v[4], v[5], v[6], gf & vec3<i32>(1));
@@ -89,9 +95,13 @@ fn main(
     let s = ghost_src(inv.slot, inv.l);
     if (s.kind != 2) {
       var u: Cons;
+      // (On a metric: that of the cell the state is of, which is the source's own, or for a
+      // ghost interpolated from a coarser block the ghost's.)
       if (s.kind == 0) {
+        if (GR) { gr_at(gr_blk_x(s.slot, s.l)); }
         if (mid_block(s.slot)) { u = mid_cons(s.slot, s.l); } else { u = u_at(s.slot, s.l); }
       } else {
+        if (GR) { gr_at(gr_blk_x(inv.slot, inv.l)); }
         u = from_coarse(inv.slot, inv.l, s.slot);
       }
       let c = atl(blk_origin(inv.slot), inv.l);
@@ -113,7 +123,10 @@ fn main(
       textureStore(W2, c, w.w2);
 
       let depth = select(BS, 1, is2d());
-      if (all(inv.l >= vec3<i32>(0)) && all(inv.l < vec3<i32>(BS, BS, depth)) && blk_leaf(inv.slot) && !solid) {
+      // (The cells a metric holds set no step: hydro/rates.wgsl.)
+      var gr_skip = false;
+      if (GR) { gr_skip = gr_held(gr_blk_x(inv.slot, inv.l)); }
+      if (all(inv.l >= vec3<i32>(0)) && all(inv.l < vec3<i32>(BS, BS, depth)) && blk_leaf(inv.slot) && !solid && !gr_skip) {
         // Unsplit scheme: the stable step is set by the sum of the per-axis signal speeds.
         // (With implicit pressure the sound speed only sets a ceiling: hydro/rates.wgsl.)
         let snd = select(1.0, P.ohm.y, P.ohm.y > 0.0);
@@ -156,6 +169,8 @@ fn main(
         if (P.grav_on != 0u) { g += textureLoad(G, c, 0).xyz; }
         g += ext_accel_wb(blk_pos(inv.slot, inv.l), g_dx);
         var acc = length(g);
+        // (A metric's pull, as gravity's.)
+        if (GR) { acc = gr_accel(gr_blk_x(inv.slot, inv.l)); }
         // Implicit pressure for a gas: the solved pressure's own acceleration, less the field's
         // that balances it in gas at rest, limits the step too (hydro/rates.wgsl has why).
         if (AP_ACC) { acc = max(acc, length(ap_pressure_accel(c, abs(w.w1.x), g_dx) + g)); }

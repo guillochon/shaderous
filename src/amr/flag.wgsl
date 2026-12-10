@@ -19,11 +19,24 @@
 // Gas thinner than P.refine.x (ambient gas around a star, say) does not ask for refinement by
 // the indicator: its ripples, relative to its own tiny density, are not worth resolving. Gas
 // denser than P.refine.y, where a preset sets it, is refined to the finest level outright.
+// About a black hole (general relativity, gr/metric.wgsl) every block that comes within
+// GR_REFINE_R of it is refined to the finest level: the plunge inside the innermost stable
+// orbit and the horizon. The cells the metric holds (inside the excised sphere, beyond the
+// outer one) are no obstacle: their surfaces ask for nothing.
 // One value per slot, accumulated with an atomic max on the float's bit pattern (which orders
 // the same way as the float for non-negative values). Every gas cell writes at least a tiny
 // positive value, so a block that reads exactly 0 lies wholly inside an obstacle.
 const GAS_MIN = 1e-30;
 const EPS = 0.01;
+// (In units of the hole's mass: the innermost stable orbit of a hole without spin.)
+const GR_REFINE_R = 6.0;
+fn near_hole(slot: i32, l: vec3<i32>) -> bool {
+  if (!GR) { return false; }
+  var x = blk_pos(slot, l) - P.org.xyz - GR_X0;
+  if (is2d()) { x.z = 0.0; }
+  if (is1d()) { x.y = 0.0; }
+  return length(x) < GR_REFINE_R * GR_M;
+}
 #include "hydro/common.wgsl"
 #include "amr/grid.wgsl"
 #include "amr/list.wgsl"
@@ -93,8 +106,8 @@ fn lohner(c: vec3<i32>) -> f32 {
     e[a] = 1;
     let sp = textureLoad(W1, c + e, 0).x < 0.0;
     let sm = textureLoad(W1, c - e, 0).x < 0.0;
-    if (sp != sm) { return 1.0; }
-    if (sp) { continue; }
+    if (sp != sm && !GR) { return 1.0; }
+    if (sp || sm) { continue; }
     let s = second(c, e, r0, p0);
     num += vec2<f32>(s.x * s.x, s.z * s.z);
     den += vec2<f32>(s.y * s.y, s.w * s.w);
@@ -136,13 +149,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Inside an obstacle there is no flow to resolve: the gas kept there for when it is removed
   // may hold any jumps. Only the surface (seen from the gas cells beside it) asks for refinement.
   if (textureLoad(W1, c, 0).x < 0.0) {
-    if (solid_surface(c)) { atomicMax(&FLAGS[u32(inv.slot)], bitcast<u32>(1.0)); }
+    if (!GR && solid_surface(c)) { atomicMax(&FLAGS[u32(inv.slot)], bitcast<u32>(1.0)); }
     return;
   }
   var ind = max(max(lohner(c), species_indicator(c)), burn_indicator(c, blk_dx(inv.slot)));
   if (textureLoad(W1, c, 0).x < P.refine.x) { ind = 0.0; }
   // Above any threshold the refinement criterion may be given.
-  if (near_mass(inv.slot, inv.l)) { ind = 1e30; }
+  if (near_mass(inv.slot, inv.l) || near_hole(inv.slot, inv.l)) { ind = 1e30; }
   // Gas above the preset's density for it (the stars of a collision) is kept at the finest level.
   if (P.refine.y > 0.0 && textureLoad(W1, c, 0).x > P.refine.y) { ind = 1e30; }
   if (has_potential() && P.geom.w > 0.0) {

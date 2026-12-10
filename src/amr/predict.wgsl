@@ -14,6 +14,7 @@
 #include <eos>
 #include <limiter>
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 #include <bins>
 #include "amr/blk_dt.wgsl"
@@ -214,6 +215,8 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   }
   // The point masses' pull at the cell predicted (gravity/ext.wgsl), which the field atlas leaves out.
   if (is1d()) { mask.y = 0.0; }
+  // (On a metric: the place of the cell predicted, for the predictor's own metric and source.)
+  if (GR) { g_gr_x = gr_blk_x(slot, l); }
   var pr = predict_cell(slot, l, mask, grav_at(gpos) + ext_accel_wb(blk_pos(slot, l), blk_dx(slot)));
   if (at_source) { pr.a = vec4<f32>(pr.a.x, src_velocity(pr.a.yzw, s)); }
   let c = atl(blk_origin(inv.slot), inv.l);

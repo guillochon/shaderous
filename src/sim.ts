@@ -1125,7 +1125,6 @@ export function relativityUnsupported(c: SimConfig): string | null {
     const rz = c.ndim === 2 && c.problem.geometry === 'cylindrical';
     if (rz && metricOf(c)!.pos[0] !== 0) return 'in (R, z): with the hole on the axis';
     if (!rz && (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian')) return 'in 3D Cartesian coordinates or axisymmetric (R, z) only, so far';
-    if (onBlocks(c)) return 'on the uniform grid only, so far';
     if (c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'not with cooling or species, so far';
     if (c.symmetry?.some((v) => v)) return 'not with mirror symmetry, so far';
     if (!(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
