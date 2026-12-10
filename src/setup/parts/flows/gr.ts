@@ -46,7 +46,20 @@ function aboutHole(ctx: FlowContext, pos: readonly [number, number, number], cel
 
 const GENERAL = { fact: 'physics.relativity', is: 'general', reason: 'Gas around a black hole: turn on general relativity' };
 
-interface TorusFlow { rIn: number; peak: number; rhoAir: number; pAir: number }
+interface TorusFlow { rIn: number; peak: number; rhoAir: number; pAir: number; tilt: number }
+
+type V3 = [number, number, number];
+/**
+ * The turn about the x axis that tilts the torus's axis from the hole's by `deg` degrees (toward
+ * -y), and its inverse. The torus is built about the hole's axis and carried over by the turn,
+ * its u~ with it: an equilibrium only for a hole without spin, as a tilted torus is meant to be
+ * (the hole's spin drags it around: Fragile et al. 2007).
+ */
+function tilted(deg: number): { to: (v: V3) => V3; from: (v: V3) => V3 } {
+  const c = Math.cos((deg * Math.PI) / 180);
+  const s = Math.sin((deg * Math.PI) / 180);
+  return { to: (v) => [v[0], c * v[1] - s * v[2], s * v[1] + c * v[2]], from: (v) => [v[0], c * v[1] + s * v[2], -s * v[1] + c * v[2]] };
+}
 
 const torus: FlowDef<TorusFlow & Record<string, number | boolean>> = {
   name: 'gr-torus',
@@ -59,9 +72,11 @@ const torus: FlowDef<TorusFlow & Record<string, number | boolean>> = {
     peak: { label: 'Pressure maximum / inner edge', default: 1.75, min: 1.05, max: 10, step: 0.05, tip: 'Radius of the pressure maximum, where the gas is on the circular orbit of a free particle, over that of the inner edge. The larger, the larger and hotter the torus' },
     rhoAir: { label: 'Density of the thin gas at r = M', default: 1e-6, min: 1e-12, max: 1e-2, factor: 2, tip: 'Density of the gas outside the torus at r = M, falling as r^-3/2 (the torus’s peak is 1)' },
     pAir: { label: 'Pressure of the thin gas at r = M', default: 1e-9, min: 1e-16, max: 1e-3, factor: 2, tip: 'Its pressure at r = M, falling as r^-5/2' },
+    tilt: { label: 'Tilt', default: 0, min: 0, max: 90, step: 5, tip: 'Angle in degrees between the torus’s axis and the hole’s spin, in a 3D run. A tilted torus around a spinning hole is not in balance: the hole’s spin drags its orbits around, the inner parts fastest, and the torus warps and precesses' },
   },
   issues: (ctx, q) => {
     const { bh } = holeOf(ctx);
+    if (q.tilt !== 0 && ctx.spec.domain?.geometry === 'cylindrical') return 'a tilted torus is not axisymmetric: it needs a 3D run';
     try {
       fmTorus({ mass: 1, spin: bh.spin / bh.mass }, { rIn: q.rIn, rMax: q.rIn * q.peak, gamma: 4 / 3 });
     } catch (e) {
@@ -74,10 +89,11 @@ const torus: FlowDef<TorusFlow & Record<string, number | boolean>> = {
     const gamma = ctx.eos.params.gamma;
     // (Radii in units of the hole's mass.)
     const t = fmTorus(bh, { rIn: q.rIn * bh.mass, rMax: q.rIn * q.peak * bh.mass, gamma });
+    const turn = tilted(q.tilt);
     return aboutHole(ctx, pos, (at) => {
       const m = metricAt(bh, at);
-      const g = t.at(at);
-      if (g) return grCell(g, m, 1);
+      const g = q.tilt ? t.at(turn.from(at)) : t.at(at);
+      if (g) return grCell(q.tilt ? { ...g, u: turn.to(g.u) } : g, m, 1);
       const r = Math.max(m.r / bh.mass, 0.1);
       return { rho: q.rhoAir * r ** -1.5, vx: 0, vy: 0, vz: 0, p: q.pAir * r ** -2.5, s: 0 };
     });
@@ -130,12 +146,14 @@ const torusField: FlowDef<TorusFlow & { beta: number; cut: number } & Record<str
         return [0, 0, R > 0 ? (k * aphi([R, 0, y - pos[1]])) / R : 0];
       };
     }
+    // (A tilted torus: its loop about its own axis.)
+    const turn = tilted(q.tilt);
     return (x, y, z) => {
-      const at: [number, number, number] = [x - pos[0], y - pos[1], z - pos[2]];
+      const at = turn.from([x - pos[0], y - pos[1], z - pos[2]]);
       const R2 = at[0] * at[0] + at[1] * at[1];
       if (!(R2 > 0)) return [0, 0, 0];
       const a = (k * aphi(at)) / R2;
-      return [-a * at[1], a * at[0], 0];
+      return turn.to([-a * at[1], a * at[0], 0]);
     };
   },
 };

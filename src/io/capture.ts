@@ -3,10 +3,11 @@ import { domainHi, domainLo } from '../domain';
 import { AmrSim } from '../amr/amr_sim';
 import { BS } from '../amr/tree';
 import type { Problem } from '../problems';
-import { Sim, type SimConfig, type Simulation } from '../sim';
+import { metricOf, Sim, type SimConfig, type Simulation } from '../sim';
+import { metricAt } from '../reference/gr_metric';
 import { spherical, sphGrid } from '../spherical';
 import { eosSolves } from '../eos/eos';
-import { pressureOf, primitivesFrom, SNAPSHOT_FORMAT, SnapshotSampler, type PressureSource, type Restart, type Snapshot, type SnapshotMeta } from './snapshot';
+import { pressureOf, primitivesFrom, type RelCells, SNAPSHOT_FORMAT, SnapshotSampler, type PressureSource, type Restart, type Snapshot, type SnapshotMeta } from './snapshot';
 
 /**
  * Read the state back from the GPU as blocks of primitive variables. With `lazyPressure`, for
@@ -61,6 +62,8 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
   const mag: Record<string, Float32Array> = {};
   let mhdMeta: SnapshotMeta['mhd'];
   let faces: Float32Array | undefined;
+  // Relativity on the uniform grid: what its primitives need (snapshot.ts primitivesFrom).
+  const rel: RelCells = {};
   if (sim instanceof AmrSim && sim.mhd) {
     // Blocks: every face of every leaf (Snapshot.faces), and the cell-centered field from them.
     const leaves = sim.tree.leaves();
@@ -104,6 +107,32 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
           }
         }
     mhdMeta = uniformMhdMeta(sim, f);
+    // (The cell's field as the solver takes it: in (R, z) the radial faces weighed by their areas, mhd/bcell.wgsl.)
+    if (cfg.relativity === 'special' || cfg.relativity === 'general') {
+      const cyl = cfg.problem.geometry === 'cylindrical';
+      rel.B = (o) => {
+        const i = o % n;
+        const br = cyl ? (i * mag.Bf1[o] + (i + 1) * (2 * mag.Bcc1[o] - mag.Bf1[o])) / (2 * i + 1) : mag.Bcc1[o];
+        return [br, mag.Bcc2[o], mag.Bcc3[o]];
+      };
+    }
+  }
+  const hole = sim instanceof Sim ? metricOf(cfg) : null;
+  if (sim instanceof Sim && hole) {
+    // (An (R, z) run is the plane y = 0, its vectors along (R, z, phi): gr/metric.wgsl gr_xc.)
+    const cyl = cfg.problem.geometry === 'cylindrical';
+    const lo = domainLo(cfg);
+    const dx = sim.dx;
+    rel.metric = (o) => {
+      const i = o % sim.n;
+      const j = Math.floor(o / sim.n) % sim.ny;
+      const k = Math.floor(o / (sim.n * sim.ny));
+      const x = (i + 0.5) * dx + lo[0] - hole.pos[0];
+      const y = (j + 0.5) * dx + lo[1] - hole.pos[1];
+      const z = sim.nz === 1 ? -hole.pos[2] : (k + 0.5) * dx + lo[2] - hole.pos[2];
+      const m = metricAt(hole, cyl ? [x, 0, y] : [x, y, z]);
+      return cyl ? { ...m, l: [m.l[0], m.l[2], m.l[1]] } : m;
+    };
   }
   // Radiation (radiation/passes.ts): its energy and flux, in the gas's frame, as Er and Fr1-3.
   const rad: Record<string, Float32Array> = {};
@@ -136,7 +165,7 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
   // solved for the temperature cell by cell takes microseconds a cell, half a minute on a mesh of
   // 6 million cells, all that time on the page's one thread, which drives the run too.
   const defer = !!opts.deferPressure && cfg.relativity !== 'special' && eosSolves(cfg.eos);
-  const prim = primitivesFrom(cfg, u1, u2, X, opts.lazyPressure || defer);
+  const prim = primitivesFrom(cfg, u1, u2, X, opts.lazyPressure || defer, rel);
   if (defer) delete (prim as Partial<typeof prim>).press;
   return {
     ...head,

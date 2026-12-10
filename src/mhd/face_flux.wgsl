@@ -28,12 +28,12 @@ fn rq_of(q: MQ, axis: i32) -> Rq {
 // speed as a fallback for a barotropic gas.
 fn make_side(r: Rq, axis: i32, lo: vec2<f32>) -> MSide {
   var s: MSide;
-  s.rho = max(r.a.x, max(lo.x, P.rho_floor));
+  s.rho = max(r.a.x, max(lo.x, gr_rho_floor()));
   s.v = rot(r.a.yzw, axis);
   s.s = r.b.y;
   s.bt = r.b.zw;
   if (EOS_HAS_ENERGY) {
-    s.p = max(r.b.x, max(lo.y, P.p_floor));
+    s.p = max(r.b.x, max(lo.y, gr_p_floor()));
     let f = eos_face(s.rho, s.p);
     s.cs = f.x;
     s.eint = f.y;

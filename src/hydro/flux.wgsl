@@ -77,11 +77,11 @@ fn to_side(pr: Q, s: Q, sgn: f32, axis: i32, lo: vec2<f32>, rf: vec4<f32>, df: f
   let a = pr.a + hs * s.a;
   let b = pr.b.xy + hs * s.b.xy;
   var o: Side;
-  o.rho = max(a.x + rf.z, max(lo.x, P.rho_floor));
+  o.rho = max(a.x + rf.z, max(lo.x, gr_rho_floor()));
   o.v = rot(a.yzw, axis);
   o.s = b.y;
   if (EOS_HAS_ENERGY) {
-    o.p = max(b.x + rf.w, max(lo.y, P.p_floor));
+    o.p = max(b.x + rf.w, max(lo.y, gr_p_floor()));
     // (Raised by a floor or the bound, the deviation follows.)
     o.pd = select(b.x, o.p - rf.w, o.p != b.x + rf.w);
     if (!REF_DEV) { o.pd = o.p; }

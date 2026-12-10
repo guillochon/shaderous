@@ -409,8 +409,7 @@ Three failures of the long torus run, and what cured each:
 - Gas added by the magnetization limits moving with the flow fed a runaway along the axis; it
   now comes without momentum.
 
-Left: the torus's growth rate against the linear MRI; floors that fall with radius; stage 5
-((R, z)). The plan below is as first written.
+Left: the torus's growth rate against the linear MRI. The plan below is as first written.
 
 **Stage 4, 3D Cartesian.** The MHD path takes `gr/metric.wgsl`: the conversions gain lapse,
 shift and $`\gamma`$; the flux pass evaluates the metric at each face; the update adds the
@@ -482,8 +481,21 @@ the gas recovered with its field; section 31 of docs/numerics.md. Also built: th
 $`\sigma`$, $`-u_t`$ and $`u_\phi`$ (`render/field_value.wgsl`; $`b^2`$ and $`\beta`$ are the
 magnetic group's strength and beta), and the outlines of the horizon, the ergosphere and the
 innermost stable orbit over the picture (`ui/app.ts` `holeOutlines`), looked at in the (R, z)
-slice, mirrored and revolved, and in a 3D slice and volume. Left: the MCP tools' proper
-primitives with a field, floors that fall with radius, the remaining presets.
+slice, mirrored and revolved, and in a 3D slice and volume; floors that fall with radius
+(`gr_rho_floor`, `gr_p_floor`: the run's floors at $`r = M`$, as $`r^{-3/2}`$ and $`r^{-5/2}`$
+outward, in the recovery and the faces' states; test `gr-rz-floors`). Found on the way: with a
+field the diagnostics' largest Lorentz factor and floored cells were of a recovery in flat
+space (`mhd/diagnostics.wgsl` had not set the cell's metric). A saved state, and so the tools that
+read one, gives the proper density and pressure and the velocity $`	ilde u/W`$ of the gas
+recovered with the metric and the field (`io/snapshot.ts` `primitivesFrom`; it was the Newtonian
+reading of the stored state on a metric, and special relativity's without the field; checked
+in `grmhd-rz-bondi`). The torus flows take a
+`tilt` (the torus built about the hole's axis and turned, its $`	ilde u`$ and its loop of field
+with it), and the preset `gr-torus-tilted` is the magnetized torus tilted 15° ($`128^3`$,
+$`600M`$ in under three minutes): the mass it loses matches the tally through the horizon (13
+against 13 to 18 by $`600M`$), and by then the torus's plane has turned about a quarter of the
+way around the hole's axis, as the frame dragging at its pressure maximum ($`2a/r^3`$, 88° in
+$`600M`$ at $`9M`$) would have it. Left: a 3D torus on refined blocks.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

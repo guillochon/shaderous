@@ -126,9 +126,9 @@ fn rel_normal(D: f32, S: vec3<f32>, E: f32, B: vec3<f32>) -> RelNormal {
 const REL_PRIM_ITERS = 8;
 fn rel_prim(u1: vec4<f32>, u2: vec4<f32>, B: vec3<f32>) -> SrPrim {
   let g = sr_gamma();
-  let e = max(u2.y, P.p_floor / (g - 1.0));
+  let e = max(u2.y, gr_p_floor() / (g - 1.0));
   let p = (g - 1.0) * e;
-  let m = rel_normal(max(u1.x, P.rho_floor), u1.yzw, u2.x, B);
+  let m = rel_normal(max(u1.x, gr_rho_floor()), u1.yzw, u2.x, B);
   let D = m.n.D;
   let S2 = m.n.sn * m.n.sn;
   let T2 = m.SB * m.SB;
@@ -154,10 +154,10 @@ fn rel_prim(u1: vec4<f32>, u2: vec4<f32>, B: vec3<f32>) -> SrPrim {
   let v = (m.n.up + (m.SB / z) * m.B) / zb;
   let v2 = gr_dot_low(v, v);
   // (A state no gas has, not a number included: gas at rest.)
-  if (!(v2 >= 0.0 && v2 < 1.0e30)) { return SrPrim(max(D, P.rho_floor), vec3<f32>(0.0), p, sr_cs(max(D, P.rho_floor), p), e); }
+  if (!(v2 >= 0.0 && v2 < 1.0e30)) { return SrPrim(max(D, gr_rho_floor()), vec3<f32>(0.0), p, sr_cs(max(D, gr_rho_floor()), p), e); }
   let W = 1.0 / sqrt(1.0 - min(v2, vmax2));
   let u = v * (W * select(1.0, sqrt(vmax2 / max(v2, 1.0e-30)), v2 > vmax2));
-  let rho = max(D / W, P.rho_floor);
+  let rho = max(D / W, gr_rho_floor());
   return SrPrim(rho, u, p, sr_cs(rho, p), e);
 }
 
@@ -199,7 +199,7 @@ fn rel_recover(D0: f32, S0: vec3<f32>, E0: f32, B0: vec3<f32>) -> SrRecovered {
   let m = rel_normal(D0, S0, E0, B0);
   var floored = false;
   var D = m.n.D;
-  if (!(D >= P.rho_floor)) { D = P.rho_floor; floored = true; }
+  if (!(D >= gr_rho_floor())) { D = gr_rho_floor(); floored = true; }
   k_q = m.n.tau / D;
   let r = m.n.sn / D;
   k_r2 = r * r;
@@ -275,7 +275,7 @@ fn rel_recover(D0: f32, S0: vec3<f32>, E0: f32, B0: vec3<f32>) -> SrRecovered {
     W = 1.0;
     floored = true;
   }
-  var rho = max(D / W, P.rho_floor);
+  var rho = max(D / W, gr_rho_floor());
   var p = (g - 1.0) * rho * s.eps;
   // Where the field dominates, the gas is lost to rounding (its energy is the small difference
   // of the total and the field's): the density is kept above b^2 / REL_SIGMA_MAX and the
@@ -286,10 +286,10 @@ fn rel_recover(D0: f32, S0: vec3<f32>, E0: f32, B0: vec3<f32>) -> SrRecovered {
   // axis it would bring its kinetic energy with it, and the flow runs away).
   let b2 = rel_kin(u, B0).b2;
   let w0 = rho + g / (g - 1.0) * p + b2;
-  let rmin = max(P.rho_floor, b2 / REL_SIGMA_MAX);
+  let rmin = max(gr_rho_floor(), b2 / REL_SIGMA_MAX);
   var raised = false;
   if (!(rho >= rmin)) { rho = rmin; raised = b2 > 0.0; floored = true; }
-  let pmin = max(P.p_floor, (g - 1.0) * b2 / REL_BSQ_E_MAX);
+  let pmin = max(gr_p_floor(), (g - 1.0) * b2 / REL_BSQ_E_MAX);
   if (!(p >= pmin)) { p = pmin; raised = raised || b2 > 0.0; floored = true; }
   if (raised) { u = u * clamp(w0 / (rho + g / (g - 1.0) * p + b2), 0.0, 1.0); }
   return SrRecovered(rho, u, p, p / (g - 1.0), floored);

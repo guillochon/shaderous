@@ -68,8 +68,8 @@ fn gr_normal(D: f32, S: vec3<f32>, E: f32) -> GrNormal {
 struct SrPrim { rho: f32, u: vec3<f32>, p: f32, cs: f32, e: f32 }
 fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   let g = sr_gamma();
-  let D = max(u1.x, P.rho_floor);
-  let e = max(u2.y, P.p_floor / (g - 1.0));
+  let D = max(u1.x, gr_rho_floor());
+  let e = max(u2.y, gr_p_floor() / (g - 1.0));
   let p = (g - 1.0) * e;
   if (GR) {
     // The same in the normal observer's frame: Q = tau_n + D_n + p = rho h W^2, |S_n| by gamma^ij.
@@ -79,7 +79,7 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
     let dn = max(sqrt(max((Qn - n.sn) * (Qn + n.sn), 0.0)), max(n.sn / zm, 1.0e-30));
     let un = n.up / dn;
     let Wn = sqrt(1.0 + gr_dot_low(un, un));
-    let rn = max(n.D / Wn, P.rho_floor);
+    let rn = max(n.D / Wn, gr_rho_floor());
     return SrPrim(rn, un, p, sr_cs(rn, p), e);
   }
   let Q = u2.x + D + p;
@@ -90,7 +90,7 @@ fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   let den = max(sqrt(max((Q - s) * (Q + s), 0.0)), max(s / zmax, 1.0e-30));
   let u = u1.yzw / den;
   let W = sqrt(1.0 + dot3(u, u));
-  let rho = max(D / W, P.rho_floor);
+  let rho = max(D / W, gr_rho_floor());
   return SrPrim(rho, u, p, sr_cs(rho, p), e);
 }
 
@@ -187,8 +187,8 @@ fn sr_recover(D0: f32, S0: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
     S = n.up;
     sn = n.sn;
   }
-  if (!(D >= P.rho_floor)) { D = P.rho_floor; floored = true; }
-  let tmin = P.p_floor / (g - 1.0);
+  if (!(D >= gr_rho_floor())) { D = gr_rho_floor(); floored = true; }
+  let tmin = gr_p_floor() / (g - 1.0);
   if (!(tau >= tmin)) { tau = tmin; floored = true; }
   let q = tau / D;
   let r = sn / D;
@@ -214,7 +214,7 @@ fn sr_recover(D0: f32, S0: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
     z = zmax;
     W = Wm;
     let etau = max((Wm * q - zmax * zmax * Wm / (1.0 + Wm)) / (1.0 + g * zmax * zmax), 0.0);
-    eps = min(etau, max(e0, 0.0) / max(D / Wm, P.rho_floor));
+    eps = min(etau, max(e0, 0.0) / max(D / Wm, gr_rho_floor()));
     floored = true;
   } else {
     // Start: the closed form with the internal energy from before.
@@ -238,9 +238,9 @@ fn sr_recover(D0: f32, S0: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
     W = sqrt(1.0 + z * z);
     eps = max(W * q - z * r + z * z / (1.0 + W), 0.0);
   }
-  let rho = max(D / W, P.rho_floor);
+  let rho = max(D / W, gr_rho_floor());
   var p = (g - 1.0) * rho * eps;
-  if (!(p >= P.p_floor)) { p = P.p_floor; floored = true; }
+  if (!(p >= gr_p_floor())) { p = gr_p_floor(); floored = true; }
   let u = select(vec3<f32>(0.0), S * (z / sn), sn > 0.0);
   return SrRecovered(rho, u, p, p / (g - 1.0), floored);
 }
@@ -274,7 +274,7 @@ fn sr_recover_entropy(D0: f32, S0: vec3<f32>, sigma: f32, z0: f32) -> SrRecovere
     S = n.up;
     sn = n.sn;
   }
-  let D = max(Dn, P.rho_floor);
+  let D = max(Dn, gr_rho_floor());
   let r = sn / D;
   // (Capped at the speed limit, as sr_recover is: a root beyond z_max is held there, the state
   // then rebuilt from the primitives by the caller. Without the cap, emptied gas at the center of
@@ -295,8 +295,8 @@ fn sr_recover_entropy(D0: f32, S0: vec3<f32>, sigma: f32, z0: f32) -> SrRecovere
     z = zn;
   }
   let W = sqrt(1.0 + z * z);
-  let rho = max(D / W, P.rho_floor);
-  let p = max(sigma * pow(rho, g), P.p_floor);
+  let rho = max(D / W, gr_rho_floor());
+  let p = max(sigma * pow(rho, g), gr_p_floor());
   let u = select(vec3<f32>(0.0), S * (z / sn), sn > 0.0);
   return SrRecovered(rho, u, p, p / (g - 1.0), z >= zmax * 0.9999);
 }

@@ -870,13 +870,13 @@
       "rho": {
        "type": "number",
        "title": "Density floor",
-       "description": "No cell is thinner than this",
+       "description": "No cell is thinner than this. Around a black hole (general relativity) it is the floor at r = M, and falls outward as r^-3/2",
        "minimum": 0
       },
       "p": {
        "type": "number",
        "title": "Pressure floor",
-       "description": "No cell has less pressure than this",
+       "description": "No cell has less pressure than this. Around a black hole (general relativity) it is the floor at r = M, and falls outward as r^-5/2",
        "minimum": 0
       }
      },
@@ -4525,6 +4525,13 @@
         "default": 1e-9,
         "minimum": 1e-16,
         "maximum": 0.001
+       },
+       "tilt": {
+        "type": "number",
+        "title": "Tilt",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 90
        }
       },
       "required": [
@@ -4575,6 +4582,13 @@
         "default": 1e-9,
         "minimum": 1e-16,
         "maximum": 0.001
+       },
+       "tilt": {
+        "type": "number",
+        "title": "Tilt",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 90
        },
        "beta": {
         "type": "number",

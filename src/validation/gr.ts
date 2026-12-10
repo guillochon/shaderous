@@ -3,6 +3,7 @@
 // steady solutions it should hold, the Bondi-Michel inflow and the Fishbone-Moncrief torus
 // (reference/gr_solutions.ts), and a ring of gas on circular geodesics.
 // Registered through validation/frames.ts.
+import { capture } from '../io/capture';
 import { OUTFLOW, PERIODIC, REFLECT } from '../problems/boundaries';
 import { all, type Problem } from '../problems/types';
 import { keplerOmega, metricAt, type BlackHole, type MetricAt } from '../reference/gr_metric';
@@ -258,7 +259,18 @@ async function bondiFieldRzRun(gpu: Parameters<TestDef['run']>[0], n: number, t:
     const qh = flow(xh);
     const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).ui[0];
     const hole = d.hole!;
-    return { l1: sum / cnt, worst, field: bsum / cnt, bphi, steps, floored: d.floored, divB: d.magnetic!.divB, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
+    // A saved state's primitives (io/capture.ts): the proper density and pressure of the gas
+    // recovered with the metric and the field, against the flow's.
+    const snap = (await capture(sim)).data;
+    let ssum = 0;
+    let psum = 0;
+    for (let q = 0; q < cells.length; q++) {
+      const c = cells[q];
+      if (c.held || !(c.r > 3 && c.r < 7)) continue;
+      ssum += Math.abs(snap.rho![q] / flow(c.x).rho - 1) * c.x[0];
+      psum += Math.abs(snap.press![q] / flow(c.x).p - 1) * c.x[0];
+    }
+    return { snapRho: ssum / cnt, snapP: psum / cnt, l1: sum / cnt, worst, field: bsum / cnt, bphi, steps, floored: d.floored, divB: d.magnetic!.divB, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
   });
 }
 
@@ -338,14 +350,14 @@ async function torusRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: n
  * same measures with each ring weighed by its volume, and the change of the angular momentum
  * about the axis, sum of R S_phi over the volume, which the lever arm conserves.
  */
-async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: number) {
+async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: number, floors?: [number, number]) {
   const bh = { mass: 1, spin: 0.9375 };
   const gamma = 4 / 3;
   const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
   const period = (2 * Math.PI) / keplerOmega(bh, 9);
   const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
   const pr = rzProblem('gr-rz-torus', orbits * period, 48, gamma, bh, (x, m) => torus.at(x) ?? air(m));
-  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2 }, async (sim) => {
+  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2, ...(floors ? { rhoFloor: floors[0], pFloor: floors[1] } : {}) }, async (sim) => {
     const a = await cellsOfRz(sim, bh);
     const ang = async () => {
       const { u1 } = await sim.readState();
@@ -363,16 +375,23 @@ async function torusRzRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits:
     let m1 = 0;
     let peak = 0;
     let peak0 = 0;
+    // (The air far out: the mean of its density over what it started with, beyond 30 M.)
+    let far = 0;
+    let nfar = 0;
     for (let q = 0; q < a.length; q++) {
       if (a[q].held) continue;
       const R = a[q].x[0];
+      if (a[q].r > 30 && a[q].q.rho < 1e-7) {
+        far += b[q].q.rho / a[q].q.rho;
+        nfar++;
+      }
       diff += R * Math.abs(b[q].q.rho - a[q].q.rho);
       m0 += R * a[q].q.rho;
       m1 += R * b[q].q.rho;
       peak = Math.max(peak, b[q].q.rho);
       peak0 = Math.max(peak0, a[q].q.rho);
     }
-    return { l1: diff / m0, mass: m1 / m0 - 1, peak, peak0, steps, floored: d.floored, t: d.t, ang: l1 / l0 - 1, mdot: d.hole!.mdot };
+    return { far: far / nfar, l1: diff / m0, mass: m1 / m0 - 1, peak, peak0, steps, floored: d.floored, t: d.t, ang: l1 / l0 - 1, mdot: d.hole!.mdot };
   });
 }
 
@@ -473,16 +492,28 @@ export const GR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'gr-rz-floors',
+    name: 'General relativity: floors that fall with radius',
+    criterion: 'The torus of gr-rz-torus at 128 cells with floors of 3e-7 in density and 3e-10 in pressure, a third of its air at r = M, for one orbit. The floors fall as r^-3/2 and r^-5/2, so the air beyond 30 M, 5e-9 and thinner, keeps within a factor of 3 of its start in the mean (a floor of one value would raise it 50 times and more); the torus changes as without (below 2% of the mass), and the mass within 0.1%',
+    async run(gpu) {
+      const r = await torusRzRun(gpu, 128, 1, [3e-7, 3e-10]);
+      return {
+        pass: r.far > 1 / 3 && r.far < 3 && r.l1 < 0.02 && Math.abs(r.mass) < 1e-3,
+        metrics: { far_air_over_start: r.far, density_change: r.l1, mass: r.mass, floored: r.floored, steps: r.steps },
+      };
+    },
+  },
+  {
     id: 'grmhd-rz-bondi',
     name: 'General relativity: Bondi-Michel inflow along a radial magnetic field in (R, z)',
-    criterion: 'The inflow of grmhd-bondi (a monopole field with beta = 1 at 3 M, which exerts no force on gas flowing along it) in an axisymmetric (R, z) run, to t = 30 M: the mean density error over 3 M < r < 7 M below 0.2% at 128 cells and falling at least 3 times from 64; the radial field within 0.2% of its start in the mean and no field about the axis; the rest mass and the magnetic flux through the horizon within 2%; no floors',
+    criterion: 'The inflow of grmhd-bondi (a monopole field with beta = 1 at 3 M, which exerts no force on gas flowing along it) in an axisymmetric (R, z) run, to t = 30 M: the mean density error over 3 M < r < 7 M below 0.2% at 128 cells and falling at least 3 times from 64; the radial field within 0.2% of its start in the mean and no field about the axis; the rest mass and the magnetic flux through the horizon within 2%; a saved state gives the proper density and pressure within 0.2% of the flow; no floors',
     async run(gpu) {
       const lo = await bondiFieldRzRun(gpu, 64, 30, 1);
       const hi = await bondiFieldRzRun(gpu, 128, 30, 1);
       const ratio = lo.l1 / hi.l1;
       return {
-        pass: hi.l1 < 0.002 && ratio > 3 && hi.field < 0.002 && hi.bphi < 1e-6 && hi.floored === 0 && lo.floored === 0 && Math.abs(hi.mdot) < 0.02 && Math.abs(hi.flux) < 0.02,
-        metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio, worst_128: hi.worst, field_128: hi.field, field_64: lo.field, bphi_128: hi.bphi, divB: hi.divB, horizon_mdot_128: hi.mdot, horizon_flux_128: hi.flux, steps_128: hi.steps, floored: hi.floored },
+        pass: hi.l1 < 0.002 && ratio > 3 && hi.field < 0.002 && hi.snapRho < 0.002 && hi.snapP < 0.002 && hi.bphi < 1e-6 && hi.floored === 0 && lo.floored === 0 && Math.abs(hi.mdot) < 0.02 && Math.abs(hi.flux) < 0.02,
+        metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio, worst_128: hi.worst, saved_density_128: hi.snapRho, saved_pressure_128: hi.snapP, field_128: hi.field, field_64: lo.field, bphi_128: hi.bphi, divB: hi.divB, horizon_mdot_128: hi.mdot, horizon_flux_128: hi.flux, steps_128: hi.steps, floored: hi.floored },
       };
     },
   },

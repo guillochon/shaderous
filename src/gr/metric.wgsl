@@ -74,16 +74,34 @@ fn gr_hl(xg: vec3<f32>) -> GrHl {
   return GrHl(2.0 * h, gr_sw(l), r);
 }
 
+// The floors of here (hydro/sr.wgsl, mhd/rel.wgsl). About a hole they fall with radius as the
+// thinnest gas of an accretion flow does, the density's as r^-3/2 and the pressure's as r^-5/2
+// (Gammie, McKinney & Toth 2003): the run's floors are those at r = M, and one pair of numbers
+// then serves the funnel at the horizon and the air at the edge of the box, where a floor
+// right for the first would be most of the gas of the second.
+var<private> g_gr_fl: f32 = 1.0;
+fn gr_rho_floor() -> f32 {
+  if (GR) { return P.rho_floor * g_gr_fl; }
+  return P.rho_floor;
+}
+fn gr_p_floor() -> f32 {
+  if (GR) { return P.p_floor * pow(g_gr_fl, 5.0 / 3.0); }
+  return P.p_floor;
+}
+fn gr_floor_fall(r: f32) -> f32 { return pow(max(r / GR_M, 1.0), -1.5); }
+
 // The metric of the point x becomes the metric of "here".
 fn gr_at(x: vec3<f32>) {
   let m = gr_hl(x);
   g_gr_h2 = m.h2;
   g_gr_l = m.l;
+  g_gr_fl = gr_floor_fall(m.r);
 }
 // And of a face's center, in the frame where the face normal (axis 0, 1, 2) is x.
 fn gr_face(x: vec3<f32>, axis: i32) {
   let m = gr_hl(x);
   g_gr_h2 = m.h2;
+  g_gr_fl = gr_floor_fall(m.r);
   var l = m.l;
   if (axis == 1) { l = l.yzx; }
   if (axis == 2) { l = l.zxy; }

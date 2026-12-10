@@ -1,0 +1,70 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "gr-torus-tilted",
+  "name": "Magnetized torus around a spinning black hole",
+  "group": "General relativity",
+  "family": "gr-torus",
+  "familyName": "Torus around a black hole",
+  "variant": "Magnetized, tilted 15°",
+  "blurb": "The magnetized torus with its axis tilted 15° from the spin of the hole (0.9375), as the Cartesian grid takes at no cost. The torus is no longer in balance: the spinning hole drags the orbits around its axis, faster the closer in, so the torus warps and precesses as it starts to accrete, and the gas reaches the hole in two streams from above and below the torus’s plane rather than through a flat inner disk.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 48,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        3,
+        3,
+        3
+      ],
+      "hi": [
+        3,
+        3,
+        3
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "general",
+    "metric": {
+      "mass": 1,
+      "spin": 0.9375,
+      "excise": 1.0
+    },
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-16
+    },
+    "riemann": "hll",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "gr-torus-field",
+      "rIn": 5,
+      "peak": 1.8,
+      "beta": 100,
+      "tilt": 15
+    }
+  ],
+  "run": {
+    "tEnd": 2000,
+    "checkpointDt": 5
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

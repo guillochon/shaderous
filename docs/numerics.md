@@ -5740,7 +5740,10 @@ the hole is outlined: its horizon, the edge of its ergosphere (dashed, a spinnin
 the prograde innermost stable circular orbit (dotted). In Kerr-Schild coordinates the surface of
 radius $`r`$ is the spheroid $`x^2 + y^2 = (r^2 + a^2)\sin^2\theta`$, $`z = r\cos\theta`$; an
 (R, z) run shows its section, a slice of a 3D run the section through the hole's centre along
-the slice's plane, and a perspective view the equator and two meridians.
+the slice's plane, and a perspective view the equator and two meridians. A saved state
+(`io/snapshot.ts` `primitivesFrom`) holds the proper density and pressure and the velocity
+$`	ilde u/W`$ of the slicing's observers, recovered in float64 with each cell's metric and
+field; `grmhd-rz-bondi` finds them within 0.012% and 0.018% of the flow's.
 
 **Axisymmetric (R, z)** (`gr/metric.wgsl` `gr_xc`). An (R, z) run is the
 plane $`y = 0`$ of the Cartesian Kerr-Schild coordinates: there the components of a vector
@@ -5777,8 +5780,17 @@ with the mass it loses after $`1000M`$ (0.086 per $`M`$) matching the tally thro
 | `grmhd-rz-torus`: the magnetized torus of `grmhd-torus`, 128 cells, one orbit | magnetic energy grown 27 times; mass $`-2\times10^{-6}`$; angular momentum about the axis, gas and field, $`-5\times10^{-7}`$; $`\nabla\cdot B`$ $`4\times10^{-8}`$ |
 | `gr-rz-torus`: the torus of `gr-torus` (spin 0.9375), to $`R = 48M`$, one orbit of the peak | density change over the volume 7.2% of the mass at 64 cells, 1.4% at 128 (ratio 5.2); mass $`-6\times10^{-5}`$; angular momentum about the axis $`-2\times10^{-9}`$; no floors |
 
-**Not yet:** the adaptive mesh, cooling and species with a metric, floors that
-fall with radius; with a field, also HLLD,
+**Floors that fall with radius** (`gr/metric.wgsl` `gr_rho_floor`). About a hole the floors of
+the recovery and of the faces' states are those of the run at $`r = M`$ and fall outward as
+the thinnest gas of an accretion flow does, the density's as $`r^{-3/2}`$ and the pressure's as
+$`r^{-5/2}`$ ([Gammie, McKinney & Toth 2003](https://doi.org/10.1086/374594)): one pair of
+numbers then serves the funnel at the horizon and the air at the edge of the box. `gr-rz-floors`
+is the torus of `gr-rz-torus` with floors of $`3\times10^{-7}`$ and $`3\times10^{-10}`$, a
+third of its air at $`r = M`$: after an orbit the air beyond $`30M`$ is at 0.97 of its start in
+the mean (floors of one value raised it 370 times and the run lost its torus), the torus has
+changed by 1.4% of its mass as without, and 224 cells are on a floor.
+
+**Not yet:** the adaptive mesh, cooling and species with a metric; with a field, also HLLD,
 curved coordinates and resistivity.
 
 ## References

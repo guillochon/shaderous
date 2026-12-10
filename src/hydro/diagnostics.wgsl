@@ -124,7 +124,7 @@ fn red_cell(c: vec3<i32>) -> Red {
     r0[4] = (u2.x - w.e) * dv;
     r0[5] = w.e * dv;
     r0[7] = W;
-    r0[8] = select(0.0, 1.0, w.rho <= P.rho_floor * 1.0001 || w.p <= P.p_floor * 1.0001 || W >= SR_W_MAX * 0.999);
+    r0[8] = select(0.0, 1.0, w.rho <= gr_rho_floor() * 1.0001 || w.p <= gr_p_floor() * 1.0001 || W >= SR_W_MAX * 0.999);
     r0[10] = w.rho;
     r0[11] = w.rho;
     r0[14] = u2.z / max(u1.x, P.rho_floor);

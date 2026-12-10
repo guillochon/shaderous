@@ -47,13 +47,15 @@ fn red_cell(c: vec3<i32>) -> Red {
   // a floor or limit of the recovery, of the gas recovered with its field (the gas diagnostics
   // recover it without: hydro/diagnostics.wgsl).
   if (SR) {
+    // (With the cell's metric: without it the recovery here was flat space's.)
+    if (GR) { gr_at(gr_cell_x(c)); }
     let u2 = textureLoad(U2, c, 0);
     let Bc = mhd_prim_field(c, B);
     let w = rel_prim(u1, u2, Bc);
     let W = gr_kin(w.u).W;
     let b2 = rel_kin(w.u, Bc).b2;
     r[6 + DISK_CHANNELS] = W;
-    r[7 + DISK_CHANNELS] = select(0.0, 1.0, w.rho <= max(P.rho_floor, b2 / REL_SIGMA_MAX) * 1.0001 || w.p <= max(P.p_floor, (sr_gamma() - 1.0) * b2 / REL_BSQ_E_MAX) * 1.0001 || W >= SR_W_MAX * 0.999);
+    r[7 + DISK_CHANNELS] = select(0.0, 1.0, w.rho <= max(gr_rho_floor(), b2 / REL_SIGMA_MAX) * 1.0001 || w.p <= max(gr_p_floor(), (sr_gamma() - 1.0) * b2 / REL_BSQ_E_MAX) * 1.0001 || W >= SR_W_MAX * 0.999);
   }
   if (GR) {
     let x = gr_cell_x(c);

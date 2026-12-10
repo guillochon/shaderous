@@ -2,6 +2,8 @@
 // stores it: what gets written to a file and read back, and how a run is started from one.
 import { makeEos } from '../eos/eos';
 import { closedForm } from '../reference/sr';
+import { FLAT, type MetricAt } from '../reference/gr_metric';
+import { recover } from '../reference/grmhd';
 import { hydrogenParticles, mixMoments, problemCoefficients } from '../species/mixture';
 import type { PointMass, Prim } from '../problems';
 import type { SimConfig } from '../sim';
@@ -137,12 +139,41 @@ export const maxLevel = (s: Snapshot) => s.levels.reduce((m, l) => Math.max(m, l
  * state, each cell's pressure is its own composition's, as the shaders have it and as a run
  * started from these primitives turns it back into an energy (Sim's initial state).
  */
-export function primitivesFrom(cfg: SimConfig, u1: Float32Array, u2: Float32Array, X: readonly Float32Array[] = [], lazyPressure = false): Record<Variable, Float32Array> {
+/**
+ * What a relativistic state's primitives need beside the state (primitivesFrom): each cell's
+ * metric (general relativity; its vectors along the grid's axes) and its magnetic field.
+ */
+export interface RelCells {
+  metric?: (i: number) => MetricAt;
+  B?: (i: number) => [number, number, number];
+}
+
+export function primitivesFrom(cfg: SimConfig, u1: Float32Array, u2: Float32Array, X: readonly Float32Array[] = [], lazyPressure = false, rel?: RelCells): Record<Variable, Float32Array> {
   const pressure = pressureOf(cfg, u1, u2, X);
   const count = u1.length / 4;
   const out = Object.fromEntries(VARIABLES.map((v) => [v, new Float32Array(count)])) as Record<Variable, Float32Array>;
   // Special relativity: the stored state is (D, S, tau) and the internal energy density e; the
   // primitives are the proper density, v = u / W and the pressure (reference/sr.ts closedForm).
+  // On a metric or with a field (reference/grmhd.ts recover): the proper density and pressure of
+  // the gas recovered with them, and the velocity u~ / W of the slicing's observers, as a setup
+  // gives it. (A cell held inside the excised sphere stores its gas without a field.)
+  if ((cfg.relativity === 'special' || cfg.relativity === 'general') && rel && (rel.metric || rel.B)) {
+    for (let i = 0; i < count; i++) {
+      const D = u1[4 * i];
+      const m = rel.metric ? rel.metric(i) : FLAT;
+      const B = rel.B && u2[4 * i + 3] !== -1 ? rel.B(i) : ([0, 0, 0] as [number, number, number]);
+      const c = recover({ D, S: [u1[4 * i + 1], u1[4 * i + 2], u1[4 * i + 3]], E: u2[4 * i], B }, m, cfg.eosParams.gamma);
+      const lu = m.l[0] * c.u[0] + m.l[1] * c.u[1] + m.l[2] * c.u[2];
+      const W = Math.sqrt(1 + c.u[0] * c.u[0] + c.u[1] * c.u[1] + c.u[2] * c.u[2] + 2 * m.H * lu * lu);
+      out.rho[i] = c.rho;
+      out.vel1[i] = c.u[0] / W;
+      out.vel2[i] = c.u[1] / W;
+      out.vel3[i] = c.u[2] / W;
+      out.press[i] = c.p;
+      out.r0[i] = u2[4 * i + 2] / D;
+    }
+    return out;
+  }
   if (cfg.relativity === 'special') {
     for (let i = 0; i < count; i++) {
       const D = u1[4 * i];
