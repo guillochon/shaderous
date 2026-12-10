@@ -7,7 +7,8 @@
 // metric. The reference for the shock tubes of Balsara (2001) at a resolution the GPU's runs are
 // then compared with.
 import { FLAT } from './gr_metric';
-import { hlleFlux, primToCons, recover, type GrCons, type GrPrim } from './grmhd';
+import { hlleFlux, primToCons, recover, type GrCons, type GrFlux, type GrPrim } from './grmhd';
+import { hlldFlux, type HlldOptions } from './rel_hlld';
 
 type V3 = [number, number, number];
 
@@ -19,6 +20,10 @@ export interface Srmhd1dOptions {
   bc?: 'outflow' | 'periodic';
   rhoFloor?: number;
   pFloor?: number;
+  /** The fluxes: HLLE (default) or HLLD (reference/rel_hlld.ts), in both stages. */
+  riemann?: 'hlle' | 'hlld';
+  /** HLLD's root find (reference/rel_hlld.ts HlldOptions), to stand in for the GPU's looser one. */
+  hlld?: HlldOptions;
 }
 
 const mc = (a: number, b: number): number => (a * b <= 0 ? 0 : Math.sign(a) * Math.min(2 * Math.abs(a), 2 * Math.abs(b), 0.5 * Math.abs(a + b)));
@@ -28,6 +33,7 @@ export function runSrmhd1d(n: number, dx: number, tEnd: number, init: (i: number
   const gamma = o.gamma;
   const cfl = o.cfl ?? 0.4;
   const periodic = o.bc === 'periodic';
+  const riemann = (l: GrPrim, r: GrPrim): GrFlux => (o.riemann === 'hlld' ? hlldFlux(l, r, FLAT, gamma, 0, 0, o.hlld) : hlleFlux(l, r, FLAT, gamma, 0));
   const ro = { rhoFloor: o.rhoFloor ?? 1e-12, pFloor: o.pFloor ?? 1e-14 };
   let q: GrPrim[] = Array.from({ length: n }, (_, i) => init(i));
   let U: GrCons[] = q.map((c) => primToCons(c, FLAT, gamma));
@@ -75,7 +81,7 @@ export function runSrmhd1d(n: number, dx: number, tEnd: number, init: (i: number
     for (const c of q) smax = Math.max(smax, speed(c));
     const dt = Math.min((cfl * dx) / smax, tEnd - t);
     // Stage 1: first order, half a step.
-    const F1 = Array.from({ length: n + 1 }, (_, f) => hlleFlux(at(q, f - 1), at(q, f), FLAT, gamma, 0));
+    const F1 = Array.from({ length: n + 1 }, (_, f) => riemann(at(q, f - 1), at(q, f)));
     const half = update(U, F1, (0.5 * dt) / dx);
     // Stage 2: reconstructed, from the half-step state, a whole step from the start.
     const h = half.q;
@@ -88,7 +94,7 @@ export function runSrmhd1d(n: number, dx: number, tEnd: number, init: (i: number
       if (!(rho > 0 && p > 0)) return c;
       return { rho, p, u: [f((x) => x.u[0]), f((x) => x.u[1]), f((x) => x.u[2])], B: [c.B[0], f((x) => x.B[1]), f((x) => x.B[2])] };
     };
-    const F2 = Array.from({ length: n + 1 }, (_, f) => hlleFlux(side(f - 1, 1), side(f, -1), FLAT, gamma, 0));
+    const F2 = Array.from({ length: n + 1 }, (_, f) => riemann(side(f - 1, 1), side(f, -1)));
     const full = update(U, F2, dt / dx);
     U = full.U;
     q = full.q;

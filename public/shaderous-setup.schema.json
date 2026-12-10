@@ -735,7 +735,7 @@
       "hll"
      ],
      "title": "Riemann solver",
-     "description": "How the flux between neighboring cells is worked out. HLLC resolves contact waves; its low-Mach version cuts dissipation in slow flow; HLL is the most diffusive and the most robust. With a magnetic field the MHD solver is on (any field part turns it on), and the choices become its MHD versions: HLLC and HLLC, low Mach are both HLLD, which resolves the Alfvén and contact waves; HLL is HLLE. With relativity, HLLC (either) is the relativistic HLLC of Mignone & Bodo (around a black hole, solved in the frame of an observer at each face) and HLL is HLLE; with a field as well, every choice is HLLE"
+     "description": "How the flux between neighboring cells is worked out. HLLC resolves contact waves; its low-Mach version cuts dissipation in slow flow; HLL is the most diffusive and the most robust. With a magnetic field the MHD solver is on (any field part turns it on), and the choices become its MHD versions: HLLC and HLLC, low Mach are both HLLD, which resolves the Alfvén and contact waves; HLL is HLLE. With relativity, HLLC (either) is the relativistic HLLC of Mignone & Bodo (around a black hole, solved in the frame of an observer at each face) and HLL is HLLE; with a field as well, HLLC (either) is the relativistic HLLD of Mignone, Ugliano & Bodo, which costs more per step and gives HLLE at the faces where it finds no solution"
     },
     "limiter": {
      "enum": [

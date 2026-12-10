@@ -19,8 +19,8 @@ import { PERIODIC } from '../problems/types';
 export const mhdOn = (c: SimConfig): boolean => c.problem.mhd !== undefined;
 
 /** The MHD Riemann solver for the run's choice: HLLE for HLL, HLLD (which resolves contacts) otherwise. */
-// (With relativity HLLE alone: mhd/rel.wgsl.)
-export const mhdRiemann = (c: SimConfig): string => (c.riemann === 'hll' || c.relativity !== 'off' ? 'mhd/riemann/hlle.wgsl' : 'mhd/riemann/hlld.wgsl');
+// (With relativity HLLD is Mignone, Ugliano & Bodo's, mhd/riemann/rel_hlld.wgsl.)
+export const mhdRiemann = (c: SimConfig): string => (c.riemann === 'hll' ? 'mhd/riemann/hlle.wgsl' : c.relativity !== 'off' ? 'mhd/riemann/rel_hlld.wgsl' : 'mhd/riemann/hlld.wgsl');
 
 /**
  * Why this configuration cannot run with a magnetic field, or null if it can. Every physics option

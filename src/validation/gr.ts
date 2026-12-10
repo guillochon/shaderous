@@ -26,8 +26,10 @@ const grProblem = (id: string, tEnd: number, box: number, gamma: number, bh: Bla
     },
   }) as Problem;
 
+/** The solver the runs here take unless told: HLLE, or HLLD ('hllc') while grmhd-hlld reruns the magnetized ones. */
+let RIEMANN: SimConfig['riemann'] = 'hll';
 const GR = (bh: BlackHole, excise: number, outer?: number): Partial<SimConfig> => ({
-  relativity: 'general', metric: { mass: bh.mass, spin: bh.spin, excise, outer }, riemann: 'hll', limiter: 'mc', cfl: 0.4, ndim: 3, rhoFloor: 1e-12, pFloor: 1e-16,
+  relativity: 'general', metric: { mass: bh.mass, spin: bh.spin, excise, outer }, riemann: RIEMANN, limiter: 'mc', cfl: 0.4, ndim: 3, rhoFloor: 1e-12, pFloor: 1e-16,
 });
 
 interface GrCell { x: V3; r: number; q: GrPrim; held: boolean }
@@ -754,6 +756,39 @@ export const GR_TESTS: TestDef[] = [
         pass: r.far > 1 / 3 && r.far < 3 && r.l1 < 0.02 && Math.abs(r.mass) < 1e-3,
         metrics: { far_air_over_start: r.far, density_change: r.l1, mass: r.mass, floored: r.floored, steps: r.steps },
       };
+    },
+  },
+  {
+    id: 'grmhd-hlld',
+    name: 'General relativity with a magnetic field: HLLD through the frame of each face',
+    criterion: 'The five-wave solver of relativistic MHD (srmhd-hlld) in the orthonormal frame of the normal observer at each face, in place of HLLE. The inflow along a monopole of grmhd-bondi at 32 and 64 cubed: the mean density error below 0.2% and falling more than 3 times, the field within 0.2% of its start, the rest mass and the flux through the horizon within 5%, no cell on a floor. The same in (R, z) at 128 cells and on refined blocks (grmhd-rz-bondi, grmhd-amr-bondi) within their own bounds, but for the largest divergence over the largest field on blocks, within 0.2% of its start (the largest field, in the cells beside the excised sphere, moves 0.09%). The magnetized torus of grmhd-rz-torus for one turn: every cell finite, the magnetic energy grown at least 3 times, mass and angular momentum within 0.1%.',
+    async run(gpu) {
+      const e = await bondiFieldRun(gpu, 64, 30, 1);
+      const te = await torusFieldRzRun(gpu, 128);
+      RIEMANN = 'hllc';
+      try {
+        const lo = await bondiFieldRun(gpu, 32, 30, 1);
+        const hi = await bondiFieldRun(gpu, 64, 30, 1);
+        const rz = await bondiFieldRzRun(gpu, 128, 30, 1);
+        const blk = await bondiFieldAmrRun(gpu, 128, 30, 2, 1);
+        const t = await torusFieldRzRun(gpu, 128);
+        const ratio = lo.l1 / hi.l1;
+        return {
+          pass: hi.l1 < 0.002 && ratio > 3 && hi.field < 0.002 && hi.floored === 0 && lo.floored === 0 && hi.divB < 1e-5 && Math.abs(hi.mdot) < 0.05 && Math.abs(hi.flux) < 0.05
+            && rz.l1 < 0.002 && rz.field < 0.002 && rz.bphi < 1e-6 && rz.floored === 0 && Math.abs(rz.mdot) < 0.02 && Math.abs(rz.flux) < 0.02
+            && blk.bad === 0 && blk.l1 < 0.003 && blk.worst < 0.03 && Math.abs(blk.mdot) < 0.02 && Math.abs(blk.flux) < 0.02 && Math.abs(blk.divB) < 2e-3
+            && t.bad === 0 && t.growth > 3 && Math.abs(t.mass) < 1e-3 && Math.abs(t.ang) < 1e-3 && t.divB < 1e-5,
+          metrics: {
+            bondi_l1_64: hi.l1, bondi_l1_32: lo.l1, ratio, bondi_l1_64_hlle: e.l1, bondi_worst_64: hi.worst, bondi_worst_64_hlle: e.worst, bondi_field_64: hi.field, bondi_field_64_hlle: e.field, horizon_mdot_64: hi.mdot, horizon_flux_64: hi.flux, bondi_steps_64: hi.steps, bondi_steps_64_hlle: e.steps, divB: hi.divB,
+            rz_l1: rz.l1, rz_field: rz.field, rz_bphi: rz.bphi, rz_mdot: rz.mdot, rz_flux: rz.flux,
+            blocks_l1: blk.l1, blocks_worst: blk.worst, blocks_mdot: blk.mdot, blocks_flux: blk.flux, blocks_divB_change: blk.divB,
+            torus_growth: t.growth, torus_growth_hlle: te.growth, torus_mass: t.mass, torus_angular_momentum: t.ang, torus_divB: t.divB, torus_lorentz_max: t.wMax, torus_lorentz_max_hlle: te.wMax, torus_steps: t.steps, torus_steps_hlle: te.steps,
+            floored: hi.floored + lo.floored + rz.floored,
+          },
+        };
+      } finally {
+        RIEMANN = 'hll';
+      }
     },
   },
   {

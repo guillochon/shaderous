@@ -5641,10 +5641,30 @@ magnetic pressure is $`b^2/2`$.
   $`b^2/100`$ and the internal energy above $`b^2/5000`$. The gas these limits add comes
   without momentum: $`\tilde u`$ falls by the ratio of the inertia $`\rho h + b^2`$ before and
   after.
-- *Flux*: HLLE alone, with the fast speed bounded as [Gammie, McKinney & Tóth (2003)](https://doi.org/10.1086/374594):
+- *Flux*: HLLE, with the fast speed bounded as [Gammie, McKinney & Tóth (2003)](https://doi.org/10.1086/374594):
   $`c^2 = c_s^2 + v_A^2 - c_s^2 v_A^2`$, $`v_A^2 = b^2/(\rho h + b^2)`$, in the formula for the
   sound cone of section 30 (with the metric's lapse and shift on a metric). The face velocity
-  the edge fields' upwinding uses is the flux of $`D`$ over the HLL state's $`D`$.
+  the edge fields' upwinding uses is the flux of $`D`$ over the HLL state's $`D`$. The setup's
+  HLLC (either) chooses HLLD instead, below.
+- *HLLD* (`mhd/riemann/rel_hlld.wgsl`; float64 `reference/rel_hlld.ts`): the five-wave solver
+  of [Mignone, Ugliano & Bodo (2009)](https://doi.org/10.1111/j.1365-2966.2008.14221.x), between
+  HLLE's two fast waves: two Alfvén waves and the contact. The states behind the fast waves
+  follow from the jumps across them once the total pressure $`p`$ there is known, and $`p`$ is
+  the root of $`f(p)`$, the difference of the normal velocities the two sides give the gas at
+  the contact. Secant steps find it (at most 10) from two guesses: the mean of the two sides'
+  total pressures, which is the answer between equal states, and the three-wave solver's,
+  which is the answer with no normal field. $`f`$ has a second root, where the two Alfvén
+  waves coincide; it is refused unless the gas on their two sides moves at one speed (as with
+  no normal field, where the three inner waves are one). A root must also give physical states
+  with the waves in order. Where none is found the steps run once more from the total pressure
+  of the HLL state, and failing that the face takes HLLE's flux: in float64, 0.03% of faces
+  with jumps of 10% and speeds of 0.3, 0.6% at jumps of 30% and speeds of 0.5, and a fifth of
+  faces between unrelated states at Lorentz factors of 2 to 3. What a fast wave carries,
+  $`R = \lambda U - F`$, is formed from the gas's speed through the wave, $`\lambda - v^x`$,
+  so that cold, fast gas loses nothing to rounding in single precision. The steps end at
+  rounding's floor: a step that no longer brings $`f`$ down, from a pressure that already
+  holds to $`10^{-4}`$, is the last. Next to flagged shocks the flux blends toward HLLE. It
+  costs 1.5 times HLLE's time per step (the (R, z) torus at 512 cells).
 - *Edge fields*: the cell-centred reference field is $`-v\times B`$ with the coordinate
   velocity $`v^i = u^i/u^t`$, which is what carries $`B^i`$ in these variables on any metric.
 - *Timestep*: the sum over the axes of each axis's fastest wave.
@@ -5696,6 +5716,11 @@ full, the solutions' steadiness at second order in float64, and single precision
 | `grmhd-torus`: the torus of `gr-torus` with a loop of weak field ($`\beta = 100`$), $`64^3`$, one orbit | magnetic energy grown 7.9 times as the orbits wind the loop up; mass conserved to $`7\times10^{-6}`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$; every cell finite |
 | `srmhd-balsara-1`: the first shock tube of [Balsara (2001)](https://doi.org/10.1086/318941) (the relativistic Brio-Wu tube), 256 cells in 2D, along $`x`$ and along $`y`$ | density within $`6.8\times10^{-4}`$ (L1) of the float64 step on a line at the same resolution and $`7.3\times10^{-3}`$ of it at eight times the resolution; the two axes agree to $`5\times10^{-8}`$ |
 | `srmhd-alfven`: a circularly polarized Alfvén wave with $`B_\perp = B_0`$ ([Del Zanna et al. 2007](https://doi.org/10.1051/0004-6361:20077093)), $`v_A = 0.38`$, one period | L1 error of the transverse field 0.023 at 32 cells, 0.0040 at 64: a ratio of 5.6 |
+| `srmhd-hlld`: HLLD in place of HLLE. A contact at rest (density 1 against 0.125, a field through it), 64 cells, $`t = 1`$ | one cell wide, where HLLE spreads it over 8 |
+| the same: a layer of sheared gas at rest with a field along it on one side | one cell wide and still to rounding; HLLE: 32 cells, speeds of 0.002 across it |
+| the same: the Balsara tube | $`4.3\times10^{-3}`$ from the converged answer against HLLE's $`7.3\times10^{-3}`$; $`1.5\times10^{-3}`$ from the float64 HLLD step on a line |
+| the same: the Alfvén wave, the vortex, the wave on blocks, the pinch in (R, z) | wave error 0.0205 at 32 cells and 0.0046 at 64 (HLLE: 0.0226, 0.0040; at 64 the limiter's error leads, and in float64 on a line HLLD's is the larger too, 0.0031 against 0.0022); vortex energy to $`10^{-8}`$, no cell floored; blocks 0.0117, 0.0076 through re-meshes; the pinch held to $`8\times10^{-7}`$ |
+| float64 (`tests/unit/rel_hlld.test.ts`): two phases of the Alfvén wave on either side of a face (a rotation of the field moving at $`v_A`$) | the flux of the side it comes from to $`10^{-8}`$ (HLLE: off by more than $`10^{-3}`$) |
 | `srmhd-orszag-tang`: the vortex of [Beckwith & Stone (2011)](https://doi.org/10.1088/0067-0049/193/1/6) at $`v = 0.5`$, $`128^2`$ to $`t = 1`$ | mass conserved to $`10^{-9}`$, energy to $`10^{-10}`$; $`\nabla\cdot B`$ $`8\times10^{-8}`$; density to 3.1 times its start, Lorentz factor to 1.73; no cell floored |
 
 **What crosses the horizon** (`hydro/diagnostics.wgsl`, and with a field `mhd/diagnostics.wgsl`). The Kerr-Schild
@@ -5860,7 +5885,28 @@ the last from $`-T^x{}_t = -\alpha T^x{}_\nu n^\nu - \beta^iT^x{}_i`$ with $`E =
 both sides. A contact within rounding of $`\xi`$ is at rest on the grid and carries no mass
 (section 29's snap, about $`\xi`$ in place of zero). Blended wholly toward HLLE near shocks it
 is the coordinate frame's HLLE, to rounding. The setup's HLLC (either) chooses it; the presets
-keep HLLE. With a field every choice is HLLE still.
+keep HLLE.
+
+**HLLD on a metric** (`mhd/riemann/rel_hlld.wgsl`; float64 `reference/rel_hlld.ts` `hlldFlux`).
+With a field the setup's HLLC (either) chooses section 30's HLLD, solved in the same frame.
+The field goes into it as the velocities do, and by the lapse: $`B^{\hat a} =
+\alpha\,e^{\hat a}_iB^i`$. Its fluxes come back as
+
+```math
+F_{B^i} = g\,\big(e_{\hat a}{}^i F'_{B^{\hat a}} + \beta^i B^{\hat x}/\alpha\big), \qquad
+e_{\hat x}{}^i = \gamma^{ix}/g, \quad e_{\hat y}{}^i = m^i/\sqrt{1 + 2Hq^2}, \quad e_{\hat z}{}^i = k^i ,
+```
+
+with $`F'_{B^{\hat x}} = -\xi B^{\hat x}`$ (the normal field has no flux of its own), and the
+rest as HLLC's. The presets keep HLLE.
+
+| check | result |
+|---|---|
+| float64: equal states on either side, 13 points about holes of spin 0 and 0.9375, each axis | the physical flux, the field's included, to $`10^{-9}`$ |
+| float64: blended wholly to HLLE | the coordinate HLLE to $`10^{-9}`$ |
+| `grmhd-hlld`: the inflow along a monopole at 64 cubed | mean density error 0.073% (HLLE 0.072%), falling 4.3 times from 32; field 0.062%; rest mass and flux through the horizon to 0.35% and 0.23% |
+| the same in (R, z) at 128 cells; on refined blocks | 0.012%; 0.045% in the mean and 0.73% at worst across the level edge |
+| the same: the magnetized (R, z) torus, one turn | magnetic energy up 36.8 times against HLLE's 27.2; mass to $`10^{-6}`$; largest Lorentz factor 1.9 against 3.5 |
 
 | check | result |
 |---|---|
@@ -5884,7 +5930,7 @@ velocity and field, so the state is rebuilt from those at the cooled pressure, o
 | the same with the loop of field; on refined blocks without and with it | 0.08%; 0.05% and 0.05% |
 | `srmhd-cooling`: uniform magnetized gas at 0.9, to $`t = 1.2`$ | $`e`$ against $`T^{1/2} = 1 - t/3W`$ to $`1.5\times10^{-4}`$, $`u`$ to $`1.9\times10^{-4}`$; on blocks $`3\times10^{-5}`$ and $`5\times10^{-5}`$ |
 
-**Not yet:** species with a metric; with a field, also HLLD, curved coordinates other than
+**Not yet:** species with a metric; with a field, also curved coordinates other than
 (R, z), resistivity and per-block timesteps.
 
 ## References

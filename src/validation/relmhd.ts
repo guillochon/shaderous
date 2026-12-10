@@ -26,6 +26,9 @@ const relProblem = (id: string, tEnd: number, gamma: number, init: (x: number, y
 const REFINE = 0.06;
 
 const REL: Partial<SimConfig> = { relativity: 'special', riemann: 'hll', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
+/** The solver the tests here run with: HLLE, or HLLD ('hllc') while srmhd-hlld reruns them. */
+let RIEMANN: SimConfig['riemann'] = 'hll';
+const ref1d = (): 'hlle' | 'hlld' => (RIEMANN === 'hll' ? 'hlle' : 'hlld');
 
 /** A cell's setup state from the reference's primitives (v = u / W). */
 function cellOf(q: GrPrim, s = 0): Prim {
@@ -75,7 +78,7 @@ async function pinchRun(gpu: Parameters<TestDef['run']>[0], n: number, v = 0.5) 
     ...relProblem('srmhd-rz-pinch', 0.3, gamma, (R) => ({ rho: 1, vx: 0, vy: v, vz: 0, p: pOf(R), s: 0 }), (axis, R) => (axis === 0 ? 0 : axis === 1 ? 0.5 : W * k * R)),
     geometry: 'cylindrical', bcLo: [REFLECT, PERIODIC, PERIODIC], bcHi: [OUTFLOW, PERIODIC, PERIODIC],
   } as Problem;
-  return withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+  return withSim(gpu, pr, n, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
     const steps = await sim.runToEnd();
     const q = await primsOf(sim);
     const d = await sim.diagnostics();
@@ -117,7 +120,7 @@ export const RELMHD_TESTS: TestDef[] = [
     criterion: 'The relativistic Brio-Wu tube (gamma 2; rho, p = 1, 1 against 0.125, 0.1; B_n = 0.5, B_t = 1 reversing), 256 cells in 2D to t = 0.4, HLLE: the density within 2e-3 (L1) of the float64 step on a line at the same resolution and within 0.01 of it at eight times the resolution, along either axis; no cell floored',
     async run(gpu) {
       const n = 256;
-      const ref = runSrmhd1d(n, 1 / n, 0.4, (i) => balsara1((i + 0.5) / n - 0.5), { gamma: 2 });
+      const ref = runSrmhd1d(n, 1 / n, 0.4, (i) => balsara1((i + 0.5) / n - 0.5), { gamma: 2, riemann: ref1d() });
       const fine = runSrmhd1d(8 * n, 1 / (8 * n), 0.4, (i) => balsara1((i + 0.5) / (8 * n) - 0.5), { gamma: 2 });
       const m: Record<string, number> = {};
       let ok = true;
@@ -125,7 +128,7 @@ export const RELMHD_TESTS: TestDef[] = [
         const s = (x: number, y: number) => (axis === 0 ? x : y);
         const pr = relProblem(`srmhd-balsara-${axis}`, 0.4, 2, (x, y) => cellOf(balsara1(s(x, y)), s(x, y) < 0 ? 1 : 0),
           (a, x, y) => (a === axis ? 0.5 : a === 1 - axis ? (s(x, y) < 0 ? 1 : -1) * (axis === 0 ? 1 : -1) : 0));
-        const r = await withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+        const r = await withSim(gpu, pr, n, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
           const steps = await sim.runToEnd();
           const q = await primsOf(sim);
           const d = await sim.diagnostics();
@@ -162,7 +165,7 @@ export const RELMHD_TESTS: TestDef[] = [
       const t = 1 / w.vA;
       const run = (n: number) => {
         const pr = relProblem('srmhd-alfven', t, g, (x) => cellOf(w.at(x + 0.5, 0)), (a, x) => w.at(x + 0.5, 0).B[a], true);
-        return withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+        return withSim(gpu, pr, n, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
           const steps = await sim.runToEnd();
           const q = await primsOf(sim);
           const d = await sim.diagnostics();
@@ -178,7 +181,7 @@ export const RELMHD_TESTS: TestDef[] = [
       const lo = await run(32);
       const hi = await run(64);
       const ref = (n: number) => {
-        const r = runSrmhd1d(n, 1 / n, t, (i) => w.at((i + 0.5) / n, 0), { gamma: g, bc: 'periodic' });
+        const r = runSrmhd1d(n, 1 / n, t, (i) => w.at((i + 0.5) / n, 0), { gamma: g, bc: 'periodic', riemann: ref1d() });
         let e = 0;
         for (let i = 0; i < n; i++) {
           const x = w.at((i + 0.5) / n, t);
@@ -203,7 +206,7 @@ export const RELMHD_TESTS: TestDef[] = [
       const pr = relProblem('srmhd-amr-alfven', t, g, (x) => cellOf(w.at(x + 0.5, 0)), (a, x) => w.at(x + 0.5, 0).B[a], true);
       const exact = (x: number) => primToCons(w.at(x + 0.5, t), FLAT, g).S;
       const uni = (n: number) =>
-        withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+        withSim(gpu, pr, n, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
           await sim.runToEnd();
           const { u1 } = await sim.readState();
           let e = 0;
@@ -216,7 +219,7 @@ export const RELMHD_TESTS: TestDef[] = [
         });
       const u64 = await uni(64);
       const u32 = await uni(32);
-      const blocks = (n: number, over: Partial<SimConfig>) => withAmr(gpu, pr, n, { ...REL, ndim: 2, amrLevels: 1, ...over }, async (sim) => {
+      const blocks = (n: number, over: Partial<SimConfig>) => withAmr(gpu, pr, n, { ...REL, riemann: RIEMANN, ndim: 2, amrLevels: 1, ...over }, async (sim) => {
         const steps = await sim.runToEnd();
         const d = await sim.diagnostics();
         const c = await sim.readLeaves();
@@ -274,7 +277,7 @@ export const RELMHD_TESTS: TestDef[] = [
         }
         return { eErr, uErr, dErr };
       };
-      const uni = await withSim(gpu, pr, 32, { ...REL, ndim: 2 }, async (sim) => {
+      const uni = await withSim(gpu, pr, 32, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
         await sim.runToEnd();
         const { u1, u2 } = await sim.readState();
         const D: number[] = [];
@@ -289,7 +292,7 @@ export const RELMHD_TESTS: TestDef[] = [
         }
         return check(D, S, E, e);
       });
-      const blk = await withAmr(gpu, pr, 32, { ...REL, ndim: 2, amrLevels: 1 }, async (sim) => {
+      const blk = await withAmr(gpu, pr, 32, { ...REL, riemann: RIEMANN, ndim: 2, amrLevels: 1 }, async (sim) => {
         await sim.runToEnd();
         const c = await sim.readLeaves();
         const D: number[] = [];
@@ -325,7 +328,7 @@ export const RELMHD_TESTS: TestDef[] = [
         ...relProblem('srmhd-orszag-tang', 1, 4 / 3, (x, y) => ({ rho: rho0, vx: -0.5 * Math.sin(tp * y), vy: 0.5 * Math.sin(tp * x), vz: 0, p: 5 / (12 * Math.PI), s: 0 }), () => 0, true),
         mhd: { potential: () => (x: number, y: number): [number, number, number] => [0, 0, k * (Math.cos(2 * tp * x) / (2 * tp) + Math.cos(tp * y) / tp)] },
       } as Problem;
-      return withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+      return withSim(gpu, pr, n, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
         const sum = async () => {
           const { u1, u2 } = await sim.readState();
           let D = 0;
@@ -349,6 +352,77 @@ export const RELMHD_TESTS: TestDef[] = [
         const m = { mass: b.D / a.D - 1, energy: b.E / a.E - 1, divB: mag?.divB ?? -1, floored: d.floored, rho_max: b.max / rho0, lorentz_max: wMax, steps };
         return { pass: Math.abs(m.mass) < 1e-5 && Math.abs(m.energy) < 1e-5 && m.divB >= 0 && m.divB < 1e-5 && m.floored === 0 && m.rho_max > 2, metrics: m };
       });
+    },
+  },
+  {
+    id: 'srmhd-hlld',
+    name: 'Relativistic MHD: HLLD against HLLE',
+    criterion: 'The five-wave solver of Mignone, Ugliano & Bodo (2009) (mhd/riemann/rel_hlld.wgsl) in place of HLLE: a contact at rest in magnetized gas (rho 1 against 0.125, B = (0.5, 0.3, -0.2), 64 cells, t = 1) stays one cell wide, where HLLE spreads it over more than 6; the Alfven wave, the first Balsara tube, the Orszag-Tang vortex, the Alfven wave on blocks and the moving pinch in (R, z) each pass their own test with it (the pinch, which it holds to rounding, by its errors alone); a layer of sheared, magnetized gas at rest with no field through it (the field along it on one side only) stays one cell wide and still; the tube’s distance from the converged answer is below HLLE’s. (The smooth Alfven wave’s error at 64 cells is not: there the limiter’s error leads, and in float64 too HLLD’s is the larger.)',
+    async run(gpu) {
+      const test = (id: string) => RELMHD_TESTS.find((t) => t.id === id)!.run(gpu);
+      const contact = () => {
+        const B = [0.5, 0.3, -0.2];
+        const pr = relProblem('srmhd-contact', 1, 5 / 3, (x) => ({ rho: x < 0 ? 1 : 0.125, vx: 0, vy: 0, vz: 0, p: 1, s: 0 }), (a) => B[a]);
+        return withSim(gpu, pr, 64, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
+          const steps = await sim.runToEnd();
+          const q = await primsOf(sim);
+          const d = await sim.diagnostics();
+          let width = 0;
+          let u = 0;
+          for (let i = 0; i < 64; i++) {
+            const c = q[32 * 64 + i];
+            if (c.rho > 0.125 * (1 + 1e-4) && c.rho < 1 - 1e-4) width++;
+            u = Math.max(u, Math.hypot(c.u[0], c.u[1], c.u[2]));
+          }
+          return { width, u, steps, floored: d.floored };
+        });
+      };
+      // (Equal total pressure p + b^2 / 2 on the two sides; u = W v.)
+      const layer = () => {
+        const W2 = 1 / (1 - 0.4 * 0.4);
+        const pr = relProblem('srmhd-layer', 1, 5 / 3, (x) => (x < 0 ? { rho: 1, vx: 0, vy: 0.4, vz: 0, p: 1, s: 0 } : { rho: 0.2, vx: 0, vy: -0.3, vz: 0, p: 1 + 0.5 / W2, s: 0 }), (a, x) => (a === 2 && x < 0 ? 1 : 0));
+        return withSim(gpu, pr, 64, { ...REL, riemann: RIEMANN, ndim: 2 }, async (sim) => {
+          await sim.runToEnd();
+          const q = await primsOf(sim);
+          let width = 0;
+          let u = 0;
+          for (let i = 0; i < 64; i++) {
+            const c = q[32 * 64 + i];
+            if (c.rho > 0.2 * (1 + 1e-4) && c.rho < 1 - 1e-4) width++;
+            u = Math.max(u, Math.abs(c.u[0]));
+          }
+          return { width, u };
+        });
+      };
+      const ce = await contact();
+      const le = await layer();
+      const ae = await test('srmhd-alfven');
+      const be = await test('srmhd-balsara-1');
+      const oe = await test('srmhd-orszag-tang');
+      RIEMANN = 'hllc';
+      try {
+        const cd = await contact();
+        const ld = await layer();
+        const ad = await test('srmhd-alfven');
+        const bd = await test('srmhd-balsara-1');
+        const od = await test('srmhd-orszag-tang');
+        const md = await test('srmhd-amr-alfven');
+        const pd = await test('srmhd-rz-pinch');
+        const m = (r: { metrics?: Record<string, number | string> }, k: string) => Number(r.metrics?.[k] ?? NaN);
+        const metrics = {
+          contact_width: cd.width, contact_width_hlle: ce.width, contact_u: cd.u, contact_floored: cd.floored, layer_width: ld.width, layer_width_hlle: le.width, layer_u: ld.u, layer_u_hlle: le.u,
+          alfven_64: m(ad, 'error_64'), alfven_64_hlle: m(ae, 'error_64'), alfven_32: m(ad, 'error_32'), alfven_32_hlle: m(ae, 'error_32'), alfven_reference_64: m(ad, 'reference_64'),
+          tube_fine_x: m(bd, 'against_fine_x'), tube_fine_x_hlle: m(be, 'against_fine_x'), tube_same_x: m(bd, 'against_same_x'), tube_same_y: m(bd, 'against_same_y'), tube_steps: m(bd, 'steps_x'), tube_steps_hlle: m(be, 'steps_x'),
+          vortex_energy: m(od, 'energy'), vortex_divB: m(od, 'divB'), vortex_rho_max: m(od, 'rho_max'), vortex_rho_max_hlle: m(oe, 'rho_max'), vortex_floored: m(od, 'floored'),
+          blocks_alfven: m(md, 'error_blocks'), blocks_alfven_mixed: m(md, 'error_blocks_mixed'), pinch_pressure: m(pd, 'pressure_128'), pinch_bphi: m(pd, 'bphi_128'), pinch_u_r: m(pd, 'u_r_128'), pinch_floored: m(pd, 'floored'), pinch_divB: m(pd, 'divB'),
+          pass_alfven: +ad.pass, pass_tube: +bd.pass, pass_vortex: +od.pass, pass_blocks: +md.pass,
+        };
+        const pinch = metrics.pinch_pressure < 1e-3 && metrics.pinch_bphi < 1e-3 && metrics.pinch_u_r < 1e-3 && metrics.pinch_floored === 0 && metrics.pinch_divB < 1e-5;
+        const pass = cd.width <= 1 && ce.width > 6 && cd.floored === 0 && ld.width <= 1 && ld.u < 1e-4 && ad.pass && bd.pass && od.pass && md.pass && pinch && metrics.tube_fine_x < metrics.tube_fine_x_hlle;
+        return { pass, metrics };
+      } finally {
+        RIEMANN = 'hll';
+      }
     },
   },
 ];
