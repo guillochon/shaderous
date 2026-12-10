@@ -1,0 +1,72 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "gr-torus-field-amr",
+  "name": "Magnetized torus around a spinning black hole",
+  "group": "General relativity",
+  "family": "gr-torus",
+  "familyName": "Torus around a black hole",
+  "variant": "Magnetized, refined mesh",
+  "blurb": "The magnetized torus about the spinning hole on an adaptive mesh: cells of 0.19 M within 6 M of the hole (seven across the horizon’s radius, twice the uniform preset’s) and where the torus’s gas is steep, 0.75 M in the air far from both, about a sixth of the cells of a uniform grid at the finest spacing. The field is wound up by the shear and the gas it lets fall reaches the hole through cells fine enough to follow it. All blocks take one timestep. Slow: about four minutes per 100 M.",
+  "domain": {
+    "ndim": 3,
+    "n": 256,
+    "amr": 2,
+    "box": 48,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        3,
+        3,
+        3
+      ],
+      "hi": [
+        3,
+        3,
+        3
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.3333333333333333
+    },
+    "gravity": "off",
+    "G": 0,
+    "relativity": "general",
+    "metric": {
+      "mass": 1,
+      "spin": 0.9375,
+      "excise": 1.0
+    },
+    "floors": {
+      "rho": 1e-12,
+      "p": 1e-16
+    },
+    "riemann": "hll",
+    "limiter": "mc",
+    "cfl": 0.4
+  },
+  "mesh": {
+    "refineRho": 0.0001
+  },
+  "parts": [
+    {
+      "kind": "flow",
+      "name": "gr-torus-field",
+      "rIn": 5,
+      "peak": 1.8,
+      "beta": 100
+    }
+  ],
+  "run": {
+    "tEnd": 600,
+    "checkpointDt": 5
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

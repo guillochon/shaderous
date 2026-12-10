@@ -12,7 +12,7 @@ import { burnIndicator, burnIndices, isNetworkBurn } from '../burn/burn';
 import { cellMark, type Prim } from '../problems/types';
 import { burnSpec, implicitPressure, metricOf, type SimConfig } from '../sim';
 import { primToCons } from '../reference/sr';
-import { metricAt } from '../reference/gr_metric';
+import { FLAT, metricAt } from '../reference/gr_metric';
 import { primToCons as grPrimToCons } from '../reference/grmhd';
 import { packSpecies, SPECIES_JUMP_SCALE } from '../species/species';
 import { hydrogenParticles, mixMoments, type Moments } from '../species/mixture';
@@ -343,12 +343,9 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
         u1[o + 2] = w.rho * w.vy * go;
         u1[o + 3] = w.rho * w.vz * go;
         u2[o] = eint + 0.5 * w.rho * (w.vx * w.vx + w.vy * w.vy + w.vz * w.vz) * go;
-        if (faces) {
-          const bx = 0.5 * (f(0, i, j, k) + f(0, i + 1, j, k));
-          const by = 0.5 * (f(1, i, j, k) + f(1, i, j + 1, k));
-          const bz = three ? 0.5 * (f(2, i, j, k) + f(2, i, j, k + 1)) : f(2, i, j, k);
-          u2[o] += 0.5 * (bx * bx + by * by + bz * bz);
-        }
+        // (The cell's field: the mean of its faces.)
+        const Bc: [number, number, number] = faces ? [0.5 * (f(0, i, j, k) + f(0, i + 1, j, k)), 0.5 * (f(1, i, j, k) + f(1, i, j + 1, k)), three ? 0.5 * (f(2, i, j, k) + f(2, i, j, k + 1)) : f(2, i, j, k)] : [0, 0, 0];
+        if (faces) u2[o] += 0.5 * (Bc[0] * Bc[0] + Bc[1] * Bc[1] + Bc[2] * Bc[2]);
         // With implicit pressure on blocks a liquid's unused internal-energy slot carries the
         // solved pressure from step to step (amr/pressure/correct.wgsl): it starts as p(rho).
         u2[o + 1] = c.pressure === 'implicit' && !eos.hasEnergy ? p : eint;
@@ -370,8 +367,13 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
             const g2 = v2 + 2 * gm.H * vl * vl;
             if (!(g2 < 1)) throw new Error(`General relativity: gas moves at ${Math.sqrt(g2).toPrecision(4)} to the observers of the slicing, not below the speed of light`);
             const Wg = 1 / Math.sqrt(1 - g2);
-            const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: [0, 0, 0] }, gm, c.eosParams.gamma);
+            // (With a field, mhd/rel.wgsl: the momentum and the energy hold its part. A held cell
+            // stores its gas without a field, mhd/common.wgsl mhd_prim_field.)
+            const gc = grPrimToCons({ rho: w.rho, u: [Wg * vx, Wg * vy, Wg * vz], p, B: faces && mark !== -1 ? Bc : [0, 0, 0] }, gm, c.eosParams.gamma);
             st = { D: gc.D, S: gc.S, tau: gc.E, e: p / (c.eosParams.gamma - 1) };
+          } else if (faces) {
+            const mc = grPrimToCons({ rho: w.rho, u: [Wl * vx, Wl * vy, Wl * vz], p, B: Bc }, FLAT, c.eosParams.gamma);
+            st = { D: mc.D, S: mc.S, tau: mc.E, e: p / (c.eosParams.gamma - 1) };
           }
           u1[o] = st.D;
           u1[o + 1] = st.S[0];

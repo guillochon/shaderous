@@ -22,6 +22,7 @@
 #include "hydro/prim.wgsl"
 #include "hydro/diff_rate.wgsl"
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 #include "gravity/ext_bind.wgsl"
 
@@ -103,10 +104,41 @@ fn main(
         comp_use(k);
         comp_store(c, k);
       }
-      let w = prim_from_cons(u.a, u.b);
       let cf = faces_at(level, g);
       let B = cf.B;
       let f = cf.lo;
+      var w: Prims;
+      if (SR) {
+        // Relativity (mhd/rel.wgsl): the primitives (rho, u = W v, p) of the state with its
+        // cell's field. On a metric: that of the cell the state is of (the cell a ghost beyond
+        // the domain maps to), a cell the metric holds has the state of its gas without a field
+        // (mhd/common.wgsl mhd_prim_field), and a ghost beyond an outflow face lets no gas in by
+        // its coordinate velocity (mhd_bc_u there).
+        let m = map_cell(level, g);
+        var Bp = B * m.bflip;
+        if (GR) {
+          var xh = (vec3<f32>(m.g) + 0.5) * g_dx - GR_X0;
+          if (is2d()) { xh.z = 0.0; }
+          gr_at(xh);
+          if (gr_held(xh)) { Bp = vec3<f32>(0.0); }
+        }
+        let r = rel_prim(u.a, u.b, Bp);
+        var uu = r.u;
+        if (count != 0) {
+          uu = bc_velocity(uu, Mapped(vec3<i32>(0), m.flip, m.side, m.bflip, m.vadd));
+          if (GR) {
+            for (var it = 0; it < 2; it++) {
+              let k = gr_kin(uu);
+              for (var a = 0; a < 3; a++) {
+                if (m.side[a] != 0.0 && k.ui[a] * m.side[a] < 0.0) { uu[a] -= k.ui[a]; }
+              }
+            }
+          }
+        }
+        w = Prims(vec4<f32>(r.rho, uu), vec4<f32>(r.p, r.cs, u.b.z / max(u.a.x, P.rho_floor), r.e));
+      } else {
+        w = prim_from_cons(u.a, u.b);
+      }
       textureStore(W1, c, w.w1);
       textureStore(W2, c, w.w2);
       // The fourth channel carries the shock flag the half-step state holds in U2.w (stage 2).
@@ -117,10 +149,20 @@ fn main(
         if (RAD_RATE) { cs2 += rad_cs2(c, w.w1.x, u.b.y); }
         let cf = sqrt(cs2 + dot(B, B) / w.w1.x);
         var rate = abs(w.w1.y) + abs(w.w1.z) + abs(w.w1.w) + P.geom.y * cf + diff_speed(w.w1.x, w.w2.w) / select(1.0, P.cosmo.w, cosmo_on());
+        // (Relativity: each axis's fastest wave, summed; the cells a metric holds set no step: mhd/rates.wgsl.)
+        if (SR) { rate = rel_rate(w.w1.x, w.w1.yzw, w.w2.x, B); }
+        var gr_acc = 0.0;
+        if (GR) {
+          let xh = gr_blk_x(slot, l);
+          if (gr_held(xh)) { rate = 0.0; } else { gr_acc = gr_accel(xh); }
+          gr_at(xh);
+        }
         // An axisymmetric run: the radial faces' weights, the centrifugal acceleration and
         // diffusion near the axis (amr/assemble.wgsl), with the fast speed for the sound speed.
+        // (Not with relativity, whose rate is already the fastest wave's: W1 holds u = W v there
+        // and cf is the Newtonian speed, either of which may pass light's; as mhd/rates.wgsl.)
         var geo = 0.0;
-        if (cylindrical()) {
+        if (cylindrical() && !SR) {
           let rc = blk_pos(slot, l).x / g_dx;
           let ct = cyl_dt_terms(w.w1.yzw, cf, rc, g_dx);
           rate += ct.x + diff_speed(w.w1.x, w.w2.w) / select(1.0, P.cosmo.w, cosmo_on()) * 0.5 / rc;
@@ -132,7 +174,7 @@ fn main(
         // The acceleration limits the step too (hydro/clock.wgsl), per cell size.
         var g = P.gext.xyz + ext_accel_wb(blk_pos(slot, l), blk_dx(slot));
         if (P.grav_on != 0u) { g += textureLoad(G, c, 0).xyz; }
-        atomicMax(&wg_max[1], bitcast<u32>((length(g) + geo) / g_dx));
+        atomicMax(&wg_max[1], bitcast<u32>((length(g) + geo + gr_acc) / g_dx));
       }
     }
   }

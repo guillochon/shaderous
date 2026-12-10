@@ -21,6 +21,7 @@
 #include <limiter>
 #include "hydro/pfloor.wgsl"
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 #include <bins>
 
@@ -135,6 +136,8 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     if (REDO && across.x + across.y + across.z != 0) { continue; }
     var e = vec3<i32>(0);
     e[a] = 1;
+    // (On a metric: that of the face, mhd/flux.wgsl.)
+    if (GR) { gr_face(gr_blk_x(slot, t) - (0.5 * blk_dx(slot)) * vec3<f32>(e), a); }
     let on_surface = t[a] == 0 || t[a] == BS;
     let t1 = t[(a + 1) % 3];
     let t2 = t[(a + 2) % 3];

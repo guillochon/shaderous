@@ -205,6 +205,66 @@ async function bondiFieldRun(gpu: Parameters<TestDef['run']>[0], n: number, t: n
 }
 
 /**
+ * The inflow along a monopole of bondiFieldRun on refined blocks, as bondiAmrRun: the density's
+ * error over 3 M < r < rHi by volume (each cell recovered with the monopole's own field at its
+ * center, which the flow leaves as it is), and the tallies through the horizon.
+ */
+async function bondiFieldAmrRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number, levels: number, beta: number, box = 32, rOut = 15, rHi = 12) {
+  const bh = { mass: 1, spin: 0 };
+  const gamma = 4 / 3;
+  const flow = bondi(bh, { rCrit: 8, K: 1, gamma });
+  const dx = box / n;
+  const x3: V3 = [3, 0, 0];
+  const q3 = flow(x3);
+  const C = Math.sqrt((2 * q3.p) / (beta * kinematics({ ...q3, B: [1 / 9, 0, 0] }, metricAt(bh, x3)).b2));
+  const corner = (X: number, u: number, v: number) => (X === 0 ? 0 : Math.atan((u * v) / (X * Math.sqrt(X * X + u * u + v * v))));
+  // (The flux through a face of the finest cells: a coarser face is the mean of its four.)
+  const face = (axis: number, x: number, y: number, z: number) => {
+    const c = [x, y, z];
+    const X = c[axis];
+    const u = c[(axis + 1) % 3];
+    const v = c[(axis + 2) % 3];
+    const h = dx / 2;
+    return (C * (corner(X, u + h, v + h) - corner(X, u - h, v + h) - corner(X, u + h, v - h) + corner(X, u - h, v - h))) / (dx * dx);
+  };
+  const pr = { ...grProblem('grmhd-amr-bondi', t, box, gamma, bh, (x) => flow(x)), mhd: { face: () => face } } as Problem;
+  return withAmr(gpu, pr, n, { ...GR(bh, 1.2, rOut), amrLevels: levels }, async (sim) => {
+    // (The monopole's charge is in the eight cells at the center, held: the largest divergence
+    // is theirs, and stays as it started if the faces around every other cell keep theirs.)
+    const div0 = (await sim.diagnostics()).magnetic?.divB ?? -1;
+    const steps = await sim.runToEnd();
+    const d = await sim.diagnostics();
+    const c = await sim.readLeaves();
+    let sum = 0;
+    let vol = 0;
+    let worst = 0;
+    let fine = Infinity;
+    let coarse = 0;
+    let bad = 0;
+    for (let q = 0; q < c.count; q++) {
+      const x: V3 = [c.x[q], c.y[q], c.z[q]];
+      const m = metricAt(bh, x);
+      if (!Number.isFinite(c.u1[4 * q] + c.u2[4 * q])) bad++;
+      if (Math.abs(c.u2[4 * q + 3]) > 0.5 || !(m.r > 3 && m.r < rHi)) continue;
+      const B: V3 = [(C * x[0]) / m.r ** 3, (C * x[1]) / m.r ** 3, (C * x[2]) / m.r ** 3];
+      const rec = recover({ D: c.u1[4 * q], S: [c.u1[4 * q + 1], c.u1[4 * q + 2], c.u1[4 * q + 3]], E: c.u2[4 * q], B }, m, gamma);
+      const e = Math.abs(rec.rho / flow(x).rho - 1);
+      const v = c.dx[q] ** 3;
+      sum += e * v;
+      vol += v;
+      worst = Math.max(worst, e);
+      fine = Math.min(fine, c.dx[q]);
+      coarse = Math.max(coarse, c.dx[q]);
+    }
+    const xh: V3 = [2.25, 0, 0];
+    const qh = flow(xh);
+    const mdot = -4 * Math.PI * 2.25 ** 2 * qh.rho * kinematics({ ...qh, B: [0, 0, 0] }, metricAt(bh, xh)).ui[0];
+    const hole = d.hole!;
+    return { l1: sum / vol, worst, fine, coarse, bad, steps, cells: c.count, floored: d.floored, t: d.t, regrids: sim.regrids, divB: (d.magnetic?.divB ?? -1) / div0 - 1, eMag: d.magnetic?.eMag ?? 0, mdot: hole.mdot / mdot - 1, flux: hole.flux / (2 * Math.PI * C) - 1 };
+  });
+}
+
+/**
  * A flow about a hole in an axisymmetric (R, z) run (stage 5): the plane y = 0 of the Cartesian
  * Kerr-Schild coordinates, R to `box` and z to half of it either way, the gas's velocity along
  * (R, z, phi).
@@ -546,6 +606,18 @@ export const GR_TESTS: TestDef[] = [
       return {
         pass: r.bad === 0 && r.l1 < 0.002 && r.worst < 0.02 && r.t > 29.9 && r.fine === 0.25 && r.coarse === 0.5 && Math.abs(r.mdot) < 0.01,
         metrics: { l1: r.l1, mdot_error: r.mdot, worst: r.worst, dmin: r.dmin, dmax: r.dmax, regrids: r.regrids, finest_cell: r.fine, coarsest_cell: r.coarse, cells: r.cells, steps: r.steps, floored: r.floored, t: r.t },
+      };
+    },
+  },
+  {
+    id: 'grmhd-amr-bondi',
+    name: 'General relativity on refined blocks: Bondi-Michel inflow along a radial magnetic field',
+    criterion: 'The inflow of gr-amr-bondi threaded by the monopole of grmhd-bondi (beta = 1 at 3 M), cells of 0.25 M within 8 M of the hole and 0.5 M beyond, to t = 30 M: every cell finite; the density error over 3 M < r < 12 M, by volume, below 0.3% in the mean and 3% at worst across the level edge; the rest mass and the magnetic flux through the horizon within 2% of the flow\u2019s; the largest divergence of the field (the monopole\u2019s own charge, in the held cells at the center) as at the start to 1e-4',
+    async run(gpu) {
+      const r = await bondiFieldAmrRun(gpu, 128, 30, 2, 1);
+      return {
+        pass: r.bad === 0 && r.l1 < 0.003 && r.worst < 0.03 && r.t > 29.9 && r.fine === 0.25 && r.coarse === 0.5 && Math.abs(r.mdot) < 0.02 && Math.abs(r.flux) < 0.02 && Math.abs(r.divB) < 1e-4,
+        metrics: { l1: r.l1, worst: r.worst, mdot_error: r.mdot, flux_error: r.flux, divB_change: r.divB, finest_cell: r.fine, coarsest_cell: r.coarse, regrids: r.regrids, cells: r.cells, steps: r.steps, floored: r.floored, t: r.t },
       };
     },
   },

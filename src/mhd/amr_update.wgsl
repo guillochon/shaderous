@@ -20,6 +20,7 @@
 #include "hydro/pfloor.wgsl"
 #include "hydro/fluff.wgsl"
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 #include <bins>
 #include <cooling>
@@ -505,7 +506,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   // pressure the mean of the block's own two radial faces' (their normal momentum flux less what
   // the mass carries, plus what the flux pass left beside each: B_R^2 less the viscous -tau_R_R),
   // and with viscosity -tau_phi_phi / R; from the stage's assembled state. A deposit adds none.
-  if (cyl && !g_deposit) {
+  if (cyl && !g_deposit && !SR) {
     let il = flux_entry(inv.row, 0, t);
     let ih = flux_entry(inv.row, 0, t + vec3<i32>(1, 0, 0));
     let fl = FL[il];
@@ -535,6 +536,57 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   if (g_deposit) { ph = eos_pressure(max(u1.x, P.rho_floor), u2.y); }
   var flag = 0.0;
   if (STAGE == 1u) { flag = shock_flag(t); }
+  // Relativity (mhd/rel.wgsl), as mhd/update.wgsl has it: the state (D, S, tau) from the fluxes,
+  // then the recovery with the cell's field at the end of the stage, which gives the internal
+  // energy kept beside it; a recovery that hit a floor or the speed limit rebuilds the state
+  // from its primitives. On a metric a held cell keeps its state, and the others gain the
+  // metric's momentum source; an axisymmetric run the radial momentum's T^phi_phi / R. Both from
+  // the stage's assembled gas and field (the start's, or the half step's). (One timestep for
+  // all blocks: AmrSim.timeBins.)
+  if (SR) {
+    let xh = gr_blk_x(g_slot, t);
+    if (GR) {
+      gr_at(xh);
+      if (gr_held(xh)) {
+        textureStore(O1, x, u1);
+        textureStore(O2, x, vec4<f32>(u2.xyz, 0.0));
+        return;
+      }
+    }
+    if (GR || cyl) {
+      let ws = textureLoad(W1, x, 0);
+      let ps = textureLoad(W2, x, 0).x;
+      let bs = textureLoad(W3, x, 0).xyz;
+      if (GR) { net_a = vec4<f32>(net_a.x, net_a.yzw + g_dx * rel_source(xh, ws.x, ws.yzw, ps, bs)); }
+      if (cyl) {
+        let q = rel_kin(ws.yzw, bs);
+        let wt = ws.x + sr_gamma() / (sr_gamma() - 1.0) * ps + q.b2;
+        net_a.y += (wt * q.k.ui.z * q.k.ul.z + ps + 0.5 * q.b2 - q.bi.z * q.bl.z) / (f32(gr) + 0.5);
+      }
+    }
+    let D = u1.x + dtdx * net_a.x;
+    let S = u1.yzw + dtdx * net_a.yzw;
+    let tau = u2.x + dtdx * net_b.x;
+    let scn = u2.z + dtdx * net_b.z;
+    let r = rel_recover(D, S, tau, bc);
+    var s1 = vec4<f32>(D, S);
+    var s2 = vec4<f32>(tau, r.e, scn, flag);
+    if (r.floored) {
+      let s = rel_state(r.rho, r.u, r.p, bc);
+      s1 = vec4<f32>(s.D, s.S);
+      s2 = vec4<f32>(s.tau, r.e, scn / max(D, P.rho_floor) * s.D, flag);
+    }
+    textureStore(O1, x, s1);
+    textureStore(O2, x, s2);
+    // (Only a density the fluxes emptied marks the cell for the first-order redo: mhd/update.wgsl.)
+    if (STAGE == 2u && !REDO) {
+      if (!(D >= FOFC_KEEP * u1.x)) {
+        textureStore(OB, x, vec4<f32>(bout, fofc_stamp()));
+        textureStore(OB, fofc_corner(g_slot), vec4<f32>(0.0, 0.0, 0.0, fofc_stamp()));
+      }
+    }
+    return;
+  }
   // A non-inertial frame's velocity-dependent forces (gravity/frame_off.wgsl), as in
   // mhd/update.wgsl: stage 1 its half step's whole share, stage 2 the first half of the
   // block's step; the second half below, or in amr/correct.wgsl after its kick.

@@ -5790,7 +5790,7 @@ third of its air at $`r = M`$: after an orbit the air beyond $`30M`$ is at 0.97 
 the mean (floors of one value raised it 370 times and the run lost its torus), the torus has
 changed by 1.4% of its mass as without, and 224 cells are on a floor.
 
-**The adaptive mesh** (gas without a field; `amr/gr.wgsl`). The metric is a function of
+**The adaptive mesh** (`amr/gr.wgsl`). The metric is a function of
 position, so on refined blocks each pass names the block whose cells it addresses (`gr_block`)
 and the shared reconstruction, fluxes, predictor and recovery take the metric at their own
 cells and faces as on the uniform grid, at the block's cell size. Three places are the mesh's
@@ -5812,8 +5812,32 @@ sphere). The tallies through the horizon are summed over a shell two of the loca
 | preset `gr-torus-amr`: the torus without spin, 256 finest cells, 2 levels | 25% of the uniform grid's cells; mass constant to 7 digits over $`100M`$ |
 | `gr-torus-rz` at 512 finest cells, 2 levels, one orbit | 17% of the uniform grid's cells, re-meshed as the torus moves; mass to $`10^{-6}`$ |
 
-**Not yet:** cooling and species with a metric; with a field, also the adaptive mesh, HLLD,
-curved coordinates other than (R, z) and resistivity.
+With a magnetic field (flat or on a metric) the block passes of section 12 take the relativistic
+branches of the uniform grid's: the assembly recovers every cell and ghost with the field at its
+own center and the metric at its own place, and sets the boundary velocity and the outer
+sphere's outflow on the recovered primitives (`mhd/amr_assemble.wgsl`); the fluxes take the
+metric at each face (`mhd/amr_flux.wgsl`), the corner electric fields the transport velocity
+$`\alpha v^i - \beta^i`$ of each cell (`mhd/amr_emf.wgsl`), and the update the sources and the
+recovery of `mhd/rel.wgsl` (`mhd/amr_update.wgsl`). All blocks take one timestep (per-block
+steps are off for relativity with a field). At a re-mesh the new cells' $`D`$, $`S_i`$ and
+internal energy are interpolated from states built with the old mesh's assembled field
+(`amr/regrid.wgsl`), and, once the new faces are made, the energy of each new cell is rebuilt
+from those with its new field (`rel_made`: a fixed point on $`W`$ for the momentum's share;
+`mhd/amr_regrid_energy.wgsl`), so a re-mesh changes no cell's pressure by the field's
+interpolation. In (R, z) the timestep's rate is the relativistic waves' alone, as on the uniform
+grid: with the Newtonian axis terms, formed from $`u = Wv`$, the step fell thirteenfold once
+the funnel's gas reached the Lorentz factor's cap.
+
+| run | result |
+|---|---|
+| `srmhd-amr-alfven`: the Alfven wave of `srmhd-alfven` on blocks of 64 cells left coarse, and split to 128 cells and merged 9 times as it passes | $`L_1`$ error of the transverse momentum 0.0099 and 0.0073, against 0.0093 on the uniform grid at 64 cells; no floors; $`\nabla\cdot B`$ zero |
+| `grmhd-amr-bondi`: the inflow along a monopole ($`\beta = 1`$ at $`3M`$), cells of $`0.25M`$ within $`8M`$ and $`0.5M`$ beyond, to $`t = 30M`$ | mean density error over $`3M < r < 12M`$ 0.039%, the largest 0.70%; $`\dot M`$ within 0.35% and the flux through the horizon within 0.23%; the divergence unchanged |
+| `gr-torus-field-rz` at 1024 finest cells, 2 levels, to $`240M`$, against the uniform grid at 1024 | 19% of its cells; 18189 steps against 18371; magnetic energy 2.08 against 2.15, $`\dot M`$ 0.13 against 0.12 at the end (the flow is turbulent by then) |
+| preset `gr-torus-field-amr`: the magnetized torus, 256 finest cells, 2 levels, to $`100M`$ | 16% of the uniform grid's cells; mass constant to 6 digits; $`\nabla\cdot B\,dx/|B|`$ $`1.3\times10^{-7}`$; 216 s |
+
+**Not yet:** cooling and species with a metric; with a field, also HLLD, curved coordinates
+other than (R, z), resistivity and per-block timesteps; the view's field strength and
+$`\beta`$ on blocks are of the coordinate field $`B^i`$, not $`b^2`$.
 
 ## References
 

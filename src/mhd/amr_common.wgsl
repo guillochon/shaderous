@@ -106,6 +106,8 @@ fn cons_at(level: u32, g0: vec3<i32>) -> Cons {
   // A plain copy keeps its bits: two blocks then see the same numbers for the same cell, and
   // compute the faces and edges they share identically.
   if (all(m.flip == vec3<f32>(1.0)) && all(m.side == vec3<f32>(0.0)) && all(m.vadd == vec3<f32>(0.0))) { return u; }
+  // (Relativity: the momentum is not rho v; mhd/amr_assemble.wgsl gives the boundary its primitives.)
+  if (SR) { return u; }
   let v = bc_velocity(u.a.yzw / max(u.a.x, P.rho_floor), Mapped(vec3<i32>(0), m.flip, m.side, m.bflip, m.vadd));
   return Cons(vec4<f32>(u.a.x, v * u.a.x), u.b);
 }

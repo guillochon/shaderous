@@ -1097,6 +1097,9 @@ export class AmrSim implements Simulation {
     // Light particles step with the whole mesh: their deposit must be in every solve, and
     // within a cycle the potential is solved block by block (plans/hybrid-particles.md 3.3).
     if (particlesOn(this.cfg)) return 0;
+    // Relativity with a magnetic field steps all blocks together, so far (mhd/amr_update.wgsl:
+    // no deposits, and the neighbors' states are not blended in time).
+    if (this.cfg.relativity !== 'off' && this.cfg.problem.mhd) return 0;
     const most = isSelfGravity(this.cfg.gravity) ? MAX_TIME_BINS_SELF_GRAVITY : MAX_TIME_BINS;
     if (this.cfg.timeBins === TIME_BINS_AUTO) {
       // Automatic: cycles of up to 16 substeps, wherever per-block timesteps are available. The
@@ -1371,7 +1374,7 @@ export class AmrSim implements Simulation {
         bindGroup(d, this.pRegrid, {
           0: this.params, 1: v(this.state[p][0]), 2: v(this.state[p][1]),
           3: v((this.mhd?.primitives ?? this.prim)[0]), 4: v((this.mhd?.primitives ?? this.prim)[1]),
-          5: v(this.state[o][0]), 6: v(this.state[o][1]), 7: this.rg, 8: this.paintBuf, 30: this.bt, 31: this.listLeaf,
+          5: v(this.state[o][0]), 6: v(this.state[o][1]), 7: this.rg, 8: this.paintBuf, 9: v(this.mhd?.centered ?? this.dummyPhi), 30: this.bt, 31: this.listLeaf,
         }),
       );
     }
@@ -4285,7 +4288,13 @@ export class AmrSim implements Simulation {
       // energy (E - KE there includes B^2 / 2).
       if (this.mhd && !this.destroyed) {
         diag.magnetic = await this.mhd.diagnostics(this.cur);
-        diag.eInt -= diag.magnetic.eMag;
+        // (With relativity: as the uniform grid's, sim.ts.)
+        if (diag.magnetic.hole) diag.hole = diag.magnetic.hole;
+        const rel = diag.magnetic.rel;
+        if (rel) {
+          diag.maxMach = rel.wMax;
+          diag.floored = rel.floored;
+        } else diag.eInt -= diag.magnetic.eMag;
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
       if (this.particles && !this.destroyed && !this.particles.empty) diag.particles = (await this.particles.readTotals()) ?? undefined;

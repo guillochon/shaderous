@@ -187,6 +187,20 @@ fn leaf_value(f: Leaf) -> Cell {
     g_gr_x = gr_blk_x(f.slot, f.l);
     gr_at(g_gr_x);
   }
+  // (Relativity with a field: the cell's, the mean of its faces, for its primitives; none in a
+  // cell the metric holds: mhd/common.wgsl mhd_prim_field.)
+  if (REL_B) {
+    let blo = textureLoad(BF, c, 0).xyz;
+    var bhi = blo;
+    for (var a = 0; a < 3; a++) {
+      if (a == 2 && is2d()) { break; }
+      var e = vec3<i32>(0);
+      e[a] = 1;
+      bhi[a] = textureLoad(BF, c + e, 0)[a];
+    }
+    g_rel_B = 0.5 * (blo + bhi);
+    if (GR) { if (gr_held(g_gr_x)) { g_rel_B = vec3<f32>(0.0); } }
+  }
   var x = field_value(V.field, u1, u2, g, f32(f.level), phi);
   if (V.field == F_MASS_FRACTION) { x = mass_fraction(c); }
   if (V.field == F_NUCLEAR_HEATING) { x = textureLoad(HEAT, c, 0).x; }

@@ -1,9 +1,8 @@
 # Plan: general-relativistic MHD on a fixed black-hole metric
 
-Status: 2026-12-09. Stages 1 to 4 are built and measured on the uniform Cartesian grid (each
-stage's section says what, and what it left); of stage 6, the setup option, three presets, the
-tallies through the horizon and the docs; stage 5; the metric on refined blocks for gas without
-a field. Not started: relativity with a field on refined blocks. Section 3's float32 figures are measured.
+Status: 2026-12-10. Stages 1 to 6 are built and measured (each stage's section says what, and
+what it left), on the uniform grid and on refined blocks, with and without a field, Cartesian
+and in (R, z). Not started: stage 7. Section 3's float32 figures are measured.
 
 ## 1. Goal
 
@@ -505,8 +504,20 @@ timestep, the refinement flags (finest within $`6M`$ of the hole; held cells' su
 nothing), the diagnostics' tallies and the view take the metric at their cells. Test
 `gr-amr-bondi` (density to 0.026% in the mean across a level edge, $`\dot M`$ to 0.37%); preset
 `gr-torus-amr` (256 finest cells on 2 levels, a quarter of the uniform cells); the (R, z) torus
-runs on blocks too. Left: a field with relativity on blocks (`mhd/amr_*.wgsl` take no
-relativity yet), and with it the magnetized 3D torus on refined blocks.
+runs on blocks too.
+
+Built (2026-12-10): relativity with a field on refined blocks, flat and on a metric (docs
+section 31, the same heading). The block MHD passes (`mhd/amr_assemble`, `amr_flux`, `amr_emf`,
+`amr_update`, `amr_regrid_energy`, `amr_diagnostics`) take the uniform grid's relativistic
+branches with the metric at their cells; one timestep for all blocks; a re-mesh interpolates
+$`D`$, $`S_i`$ and the internal energy and rebuilds the energy with the new field (`rel_made`).
+Tests `srmhd-amr-alfven` (the uniform grid's error on coarse blocks, and through 9 re-meshes)
+and `grmhd-amr-bondi` (density 0.039%, $`\dot M`$ 0.35%, horizon flux 0.23% across a level
+edge); preset `gr-torus-field-amr` (the magnetized 3D torus, 256 finest cells on 2 levels, 16%
+of the uniform cells); the (R, z) magnetized torus at 1024 finest cells follows the uniform
+grid's run on 19% of its cells. Left: per-block timesteps with a field; the view's $`b^2`$ and
+$`\beta`$ on blocks (they show the coordinate field's); saved states' proper primitives from
+blocks with a field are unchecked.
 
 - **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
   option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the

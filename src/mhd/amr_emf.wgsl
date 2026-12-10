@@ -7,6 +7,7 @@
 #include <eos>
 #include "hydro/pfloor.wgsl"
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 #include <bins>
 #include <diffusion>
@@ -34,6 +35,7 @@ fn fc(a: i32, t: vec3<i32>) -> vec3<f32> {
 #include "mhd/corner.wgsl"
 
 var<private> g_o: vec3<i32>;
+var<private> g_eslot: i32;
 
 // The face field the moving walls carry (mhd/corner.wgsl).
 fn wall_bn(a: i32, l: vec3<i32>) -> f32 {
@@ -42,6 +44,12 @@ fn wall_bn(a: i32, l: vec3<i32>) -> f32 {
 
 fn eref(l: vec3<i32>) -> Ref {
   let q = mq_block(g_o, l);
+  // Relativity (mhd/emf.wgsl): the assembled velocity is u = W v, and what carries the field is
+  // the coordinate velocity u^i / u^t, with the cell's metric.
+  if (SR) {
+    if (GR) { gr_at(gr_blk_x(g_eslot, l)); }
+    return Ref(efield(gr_vcoord(q.a.yzw), q.B), q.B);
+  }
   return Ref(efield(q.a.yzw, q.B), q.B);
 }
 
@@ -52,6 +60,7 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   let t = inv.l;
   g_row = inv.row;
   g_o = blk_origin(inv.slot);
+  g_eslot = inv.slot;
   set_proper_dx(blk_dx(inv.slot), clock.ah);
   let ex = vec3<i32>(1, 0, 0);
   let ey = vec3<i32>(0, 1, 0);
@@ -107,6 +116,21 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
   // The axis of an axisymmetric run (mhd/emf.wgsl): E_phi vanishes on it, and only resistivity's
   // axial current carries B_phi across it.
   if (cylindrical() && blk_coord(inv.slot).x * BS + t.x == 0) { E = vec3<f32>(E.x, select(0.0, (P.ohm.x / g_dx) * J.y, RESISTIVITY), 0.0); }
+  // On a metric (mhd/emf.wgsl): no field on an edge more than a cell beyond the outer radius;
+  // and an edge field that is not a number is none.
+  if (GR) {
+    let xc = gr_blk_x(inv.slot, t);
+    for (var a = 0; a < 3; a++) {
+      var off = vec3<f32>(0.5 * g_dx);
+      off[a] = 0.0;
+      if (gr_radius(xc - off) > GR_ROUT + g_dx) { E[a] = 0.0; }
+    }
+  }
+  if (SR) {
+    for (var a = 0; a < 3; a++) {
+      if (!(abs(E[a]) <= 1.0e30)) { E[a] = 0.0; }
+    }
+  }
   let dt = stage_dt(inv.slot, STAGE);
   textureStore(EO, atl(g_o, t), vec4<f32>((dt / g_dx) * E, 0.0));
 }

@@ -6,10 +6,10 @@
 import { OUTFLOW, REFLECT } from '../problems/boundaries';
 import { all, PERIODIC, type Prim, type Problem } from '../problems/types';
 import { FLAT } from '../reference/gr_metric';
-import { recover, type GrPrim } from '../reference/grmhd';
+import { primToCons, recover, type GrPrim } from '../reference/grmhd';
 import { alfvenWave, balsara1, runSrmhd1d } from '../reference/srmhd_1d';
 import type { Sim, SimConfig } from '../sim';
-import { withSim, type TestDef } from './tests';
+import { withAmr, withSim, type TestDef } from './tests';
 
 type Face = (axis: number, x: number, y: number, z: number) => number;
 
@@ -21,6 +21,9 @@ const relProblem = (id: string, tEnd: number, gamma: number, init: (x: number, y
     mhd: { face: () => face },
     init: () => init,
   }) as Problem;
+
+/** The refinement threshold of srmhd-amr-alfven's second run. */
+const REFINE = 0.06;
 
 const REL: Partial<SimConfig> = { relativity: 'special', riemann: 'hll', limiter: 'mc', cfl: 0.4, rhoFloor: 1e-10, pFloor: 1e-12 };
 
@@ -186,6 +189,60 @@ export const RELMHD_TESTS: TestDef[] = [
       return {
         pass: hi.e < 0.02 && lo.e / hi.e > 3 && hi.floored === 0,
         metrics: { error_64: hi.e, error_32: lo.e, ratio: lo.e / hi.e, reference_64: ref(64), reference_32: ref(32), vA: w.vA, steps_64: hi.steps, floored: hi.floored },
+      };
+    },
+  },
+  {
+    id: 'srmhd-amr-alfven',
+    name: 'Relativistic MHD on refined blocks: the Alfven wave of large amplitude',
+    criterion: 'The wave of srmhd-alfven on the block grid for one period, on blocks of 64 cells across the box left coarse, and with the refinement threshold lowered to 0.06 so that blocks are split to 128 cells and merged again as the wave passes: the L1 error of the transverse momentum over the leaf cells no more than 1.3 times the uniform grid\u2019s at 64 cells by the same measure, in both; no cell on a floor; the field\u2019s divergence at rounding; at least four re-meshes in the second run, part of it on the coarse level (fewer steps than a run at 128 cells throughout)',
+    async run(gpu) {
+      const g = 4 / 3;
+      const w = alfvenWave({ rho: 1, p: 1, B0: 1, eta: 1, gamma: g });
+      const t = 1 / w.vA;
+      const pr = relProblem('srmhd-amr-alfven', t, g, (x) => cellOf(w.at(x + 0.5, 0)), (a, x) => w.at(x + 0.5, 0).B[a], true);
+      const exact = (x: number) => primToCons(w.at(x + 0.5, t), FLAT, g).S;
+      const uni = (n: number) =>
+        withSim(gpu, pr, n, { ...REL, ndim: 2 }, async (sim) => {
+          await sim.runToEnd();
+          const { u1 } = await sim.readState();
+          let e = 0;
+          for (let i = 0; i < n; i++) {
+            const S = exact((i + 0.5) / n - 0.5);
+            const o = 4 * ((n >> 1) * n + i);
+            e += Math.abs(u1[o + 2] - S[1]) + Math.abs(u1[o + 3] - S[2]);
+          }
+          return e / n;
+        });
+      const u64 = await uni(64);
+      const u32 = await uni(32);
+      const blocks = (n: number, over: Partial<SimConfig>) => withAmr(gpu, pr, n, { ...REL, ndim: 2, amrLevels: 1, ...over }, async (sim) => {
+        const steps = await sim.runToEnd();
+        const d = await sim.diagnostics();
+        const c = await sim.readLeaves();
+        let e = 0;
+        let a = 0;
+        let fine = Infinity;
+        let coarse = 0;
+        for (let q = 0; q < c.count; q++) {
+          const S = exact(c.x[q]);
+          const v = c.dx[q] ** 2;
+          e += v * (Math.abs(c.u1[4 * q + 2] - S[1]) + Math.abs(c.u1[4 * q + 3] - S[2]));
+          a += v;
+          fine = Math.min(fine, c.dx[q]);
+          coarse = Math.max(coarse, c.dx[q]);
+        }
+        return { e: e / a, steps, floored: d.floored, divB: d.magnetic?.divB ?? -1, fine, coarse, cells: c.count, regrids: sim.regrids };
+      });
+      // Left coarse (the wave is smooth), and split and merged where the indicator passes a low threshold.
+      const flat = await blocks(128, {});
+      const mixed = await blocks(128, { refineHi: REFINE, refineLo: REFINE / 4 });
+      return {
+        pass: flat.e < 1.3 * u64 && mixed.e < 1.3 * u64 && flat.floored === 0 && mixed.floored === 0 && flat.divB >= 0 && flat.divB < 1e-5 && mixed.divB >= 0 && mixed.divB < 1e-5 && mixed.regrids >= 4 && mixed.steps > flat.steps && mixed.steps < 2 * flat.steps,
+        metrics: {
+          error_blocks: flat.e, error_blocks_mixed: mixed.e, error_uniform_64: u64, error_uniform_32: u32, floored: flat.floored + mixed.floored, divB: flat.divB, divB_mixed: mixed.divB,
+          finest_cell_mixed: mixed.fine, coarsest_cell_mixed: mixed.coarse, cells_mixed: mixed.cells, cells: flat.cells, regrids_mixed: mixed.regrids, steps: flat.steps, steps_mixed: mixed.steps,
+        },
       };
     },
   },

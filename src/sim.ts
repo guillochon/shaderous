@@ -1107,7 +1107,6 @@ export function relativityUnsupported(c: SimConfig): string | null {
   // With a magnetic field (mhd/rel.wgsl; plans/general-relativity.md stage 3): the uniform
   // Cartesian grid, ideal MHD, HLLE.
   if (c.problem.mhd) {
-    if (onBlocks(c)) return 'with a magnetic field: on the uniform grid only, so far';
     if ((c.problem.geometry ?? 'cartesian') !== 'cartesian' && !cylindrical(c)) return 'with a magnetic field: in Cartesian coordinates or axisymmetric (R, z) only, so far';
     if (c.symmetry?.some((v) => v) || c.resistivity > 0 || c.cooling !== 'off' || speciesGroups(c.problem) > 0) return 'with a magnetic field: not with mirror symmetry, resistivity, cooling or species, so far';
   }
@@ -1438,7 +1437,7 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     riemann: implicitPressure(c) ? 'hydro/riemann/advect.wgsl' : relativistic(c) ? (c.riemann === 'hll' || generalRelativity(c) ? 'hydro/riemann/sr_hlle.wgsl' : 'hydro/riemann/sr_hllc.wgsl') : `hydro/riemann/${c.riemann}.wgsl`,
     // Special-relativistic gas (hydro/sr.wgsl), or Newtonian.
     // (On a hole's metric too: gr/metric.wgsl, and then HLLE alone.)
-    relativity: relativitySlot(relativistic(c), metricSlot(c)),
+    relativity: relativitySlot(relativistic(c), metricSlot(c), !!c.problem.mhd),
     // (PSPLIT_CENTER: the time-centered step of pressure/theta.wgsl, on the uniform grid and on blocks.)
     psplit: `const PSPLIT = ${implicitPressure(c)};\nconst PSPLIT_LAG = ${implicitPressure(c)};\nconst PSPLIT_CENTER = ${implicitPressure(c)};\n`,
     psplit_grad: implicitPressure(c) ? 'pressure/predict_on.wgsl' : 'pressure/predict_off.wgsl',

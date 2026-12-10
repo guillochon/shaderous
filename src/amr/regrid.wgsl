@@ -24,6 +24,9 @@
 // [0] where the marks start, [1] the bodies' marks as bits, [2 + slot] 1 + the block's place
 // among the painted (0: not painted), then four marks to a word per painted block.
 @group(0) @binding(8) var<storage, read> PAINT: array<u32>;
+// With a magnetic field: the cell-centered field of the last assembly, ghosts included
+// (mhd/amr_assemble.wgsl's W3); a placeholder without one.
+@group(0) @binding(9) var W3: texture_3d<f32>;
 
 #include "amr/cons.wgsl"
 
@@ -38,6 +41,14 @@ fn cons_from_w(c: vec3<i32>) -> MaybeCons {
   if (SR) {
     // (On a metric: the cell's own; main has named the block these texels are of.)
     if (GR) { gr_at(gr_cell_x(c)); }
+    // (With a field, mhd/rel.wgsl: the momentum and the energy hold its part; a cell the metric
+    // holds has the state of its gas alone.)
+    if (REL_B) {
+      var B = textureLoad(W3, c, 0).xyz;
+      if (GR) { if (gr_held(gr_cell_x(c))) { B = vec3<f32>(0.0); } }
+      let m = rel_state(w1.x, w1.yzw, w2.x, B);
+      return MaybeCons(Cons(vec4<f32>(m.D, m.S), vec4<f32>(m.tau, w2.w, m.D * w2.z, 0.0)), true);
+    }
     let s = sr_state(w1.x, w1.yzw, w2.x);
     return MaybeCons(Cons(vec4<f32>(s.D, s.S), vec4<f32>(s.tau, s.e, s.D * w2.z, 0.0)), true);
   }
@@ -85,7 +96,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Special relativity: the parent's own state for all its children where any of them would
     // recover outside the neighborhood (amr/cons.wgsl sr_child_ok). Every child's invocation
     // decides alike, from the same parent: the children still sum to it.
-    if (SR) {
+    // (With a field the hydro recovery does not apply: mhd/amr_regrid_energy.wgsl rebuilds the
+    // children's energy from their D, S and internal energy with their new field.)
+    if (SR && !REL_B) {
       // (On a metric the children are judged with the parent's: a bound, not their state.)
       if (GR) { gr_at(gr_cell_x(c)); }
       let b = sr_bounds(uc, xm, xp, ym, yp, zm, zp);
@@ -181,7 +194,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     gr_at(xh);
     if (kind >= 2) { u.b.w = select(select(u.b.w, 0.0, u.b.w < -0.5 || fract(abs(u.b.w)) > 0.0), -1.0, gr_held(xh)); }
   }
-  if (SR && kind >= 2 && u.b.w <= 0.5) {
+  // (With a field the energy holds the field's, and mhd/amr_regrid_energy.wgsl rebuilds it.)
+  if (SR && !REL_B && kind >= 2 && u.b.w <= 0.5) {
     let r = sr_recover(u.a.x, u.a.yzw, u.b.x, u.b.y);
     if (r.floored) {
       let st = sr_state(r.rho, r.u, r.p);

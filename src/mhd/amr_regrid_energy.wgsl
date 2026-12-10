@@ -5,6 +5,7 @@
 // One invocation per texel [0, BS] of each new leaf: its faces, and its cell where there is one.
 #include "hydro/common.wgsl"
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 #include "amr/list.wgsl"
 
 @group(0) @binding(1) var U1: texture_3d<f32>;   // the re-meshed state (amr/regrid.wgsl's output)
@@ -48,7 +49,25 @@ fn main(@builtin(local_invocation_index) lix: u32, @builtin(workgroup_id) wid: v
     // (An axisymmetric run: B_R weighed by the faces' areas, mhd/bcell.wgsl.)
     if (cylindrical()) { B.x = cyl_bcell_r(blk_coord(slot).x * BS + l.x, lo.x, textureLoad(BF, atl(o, l + vec3<i32>(1, 0, 0)), 0).x); }
     let rho = max(u1.x, P.rho_floor);
-    u2.x = 0.5 * dot(u1.yzw, u1.yzw) / rho + u2.y + 0.5 * dot(B, B);
+    if (SR) {
+      // Relativity (mhd/rel.wgsl rel_made): the state of the cell's D, S and internal energy with
+      // its new field. On a metric the cell's own; a cell it holds keeps its gas's state, which
+      // has no field (mhd/common.wgsl mhd_prim_field).
+      var held = false;
+      if (GR) {
+        let xh = gr_blk_x(slot, l);
+        gr_at(xh);
+        held = gr_held(xh);
+      }
+      if (!held && u2.w <= 0.5) {
+        let st = rel_made(u1.x, u1.yzw, u2.y, B);
+        let sc = u2.z / rho;
+        u1 = vec4<f32>(st.D, st.S);
+        u2 = vec4<f32>(st.tau, max(u2.y, gr_p_floor() / (sr_gamma() - 1.0)), sc * st.D, u2.w);
+      }
+    } else {
+      u2.x = 0.5 * dot(u1.yzw, u1.yzw) / rho + u2.y + 0.5 * dot(B, B);
+    }
   }
   textureStore(O1, x, u1);
   textureStore(O2, x, u2);

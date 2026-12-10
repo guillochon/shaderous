@@ -123,6 +123,10 @@ export class AmrMhd {
   get primitives(): GPUTexture[] {
     return [this.w[0], this.w[1]];
   }
+  /** The assembled cell-centered field (W3), ghosts included: for the re-meshing of a relativistic state (amr/regrid.wgsl). */
+  get centered(): GPUTexture {
+    return this.w[2];
+  }
   /** The old tree, copied before a re-mesh replaces it. */
   private btOld: GPUBuffer;
   private idxOld: GPUTexture;
@@ -736,7 +740,7 @@ export class AmrMhd {
     const r = new Float32Array(buf.getMappedRange().slice(0));
     buf.unmap();
     buf.destroy();
-    return magneticFrom(r, !!this.dep.cfg.problem.disk);
+    return magneticFrom(r, !!this.dep.cfg.problem.disk, this.dep.cfg.relativity === 'general', this.dep.cfg.relativity !== 'off');
   }
 
   /** Write a leaf's faces (blockFaces' layout) at the atlas texel `origin` of its cell (0, 0, 0), compensations zeroed. */

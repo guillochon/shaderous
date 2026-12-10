@@ -161,6 +161,43 @@ fn rel_prim(u1: vec4<f32>, u2: vec4<f32>, B: vec3<f32>) -> SrPrim {
   return SrPrim(rho, u, p, sr_cs(rho, p), e);
 }
 
+// The state of a cell a re-mesh made (mhd/amr_regrid_energy.wgsl): its D and S and its internal
+// energy were interpolated or averaged, and its field is new, so its energy is rebuilt from them
+// as the Newtonian one is from the kinetic and internal energies and B^2 / 2 (the field's energy
+// is not conserved by prolongation, the gas's is). With p = (gamma - 1) e, z = rho h W^2 is
+//   z = D W + gamma / (gamma - 1) p W^2,  W from rel_prim's v^2(z),
+// by damped fixed-point steps from W = 1; then the state of (D / W, W v, p) with the field.
+const REL_MADE_ITERS = 16;
+fn rel_made(D0: f32, S: vec3<f32>, e0: f32, B: vec3<f32>) -> RelState {
+  let g = sr_gamma();
+  let e = max(e0, gr_p_floor() / (g - 1.0));
+  let p = (g - 1.0) * e;
+  let m = rel_normal(max(D0, gr_rho_floor()), S, 0.0, B);
+  let D = m.n.D;
+  let S2 = m.n.sn * m.n.sn;
+  let T2 = m.SB * m.SB;
+  let vmax2 = 1.0 - 1.0 / (SR_W_MAX * SR_W_MAX);
+  var W = 1.0;
+  var z = D + g / (g - 1.0) * p;
+  for (var i = 0; i < REL_MADE_ITERS; i++) {
+    z = D * W + g / (g - 1.0) * p * W * W;
+    let zb = z + m.B2;
+    let v2 = clamp((S2 + (2.0 * z + m.B2) * T2 / (z * z)) / (zb * zb), 0.0, vmax2);
+    W = 0.5 * (W + 1.0 / sqrt(1.0 - v2));
+  }
+  let v = (m.n.up + (m.SB / z) * m.B) / (z + m.B2);
+  let v2 = gr_dot_low(v, v);
+  var u = vec3<f32>(0.0);
+  var Wn = 1.0;
+  if (v2 >= 0.0 && v2 < 1.0e30) {
+    Wn = 1.0 / sqrt(1.0 - min(v2, vmax2));
+    u = v * (Wn * select(1.0, sqrt(vmax2 / max(v2, 1.0e-30)), v2 > vmax2));
+  }
+  // (rho from the coordinate D, as rel_state's D = rho u^t: u^t = W / sqrt(1 + 2H).)
+  let k = rel_kin(u, B);
+  return rel_state_k(max(max(D0, gr_rho_floor()) / k.k.ut, gr_rho_floor()), p, k);
+}
+
 // The recovery of Kastaun, Kalinani & Ciolfi (2021): mu = 1 / (h W) the root of
 //   f(mu) = mu - 1 / (nu + rbar^2 mu)
 // in (0, mu_plus], with r = S / D, q = tau / D, b = B / sqrt(D), x = 1 / (1 + mu b^2),

@@ -14,9 +14,10 @@ for (const [k, v] of Object.entries(raw)) shaderFiles[k.replace(/^\.\.\//, '').r
 export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number }
 const f32s = (v: number): string => (Number.isFinite(v) ? Math.fround(v).toExponential(9) : '1.0e30');
 /** The <relativity> slot: Newtonian gas, special-relativistic (hydro/sr.wgsl), or that on a fixed Kerr-Schild metric (gr/metric.wgsl). */
-export function relativitySlot(sr: boolean, gr?: MetricSlot | null): string {
+/** `field`: relativity with a magnetic field (mhd/rel.wgsl), whose stored energy holds the field's. */
+export function relativitySlot(sr: boolean, gr?: MetricSlot | null, field = false): string {
   const g = gr ?? { mass: 0, spin: 0, x0: [0, 0, 0], excise: 0, outer: Infinity };
-  return `const SR = ${sr};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
+  return `const SR = ${sr};\nconst REL_B = ${sr && field};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
 }
 
 // Slots most shaders never set: the composition (species/mixture.ts) is uniform unless a run's

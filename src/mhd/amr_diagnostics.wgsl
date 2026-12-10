@@ -6,6 +6,7 @@
 #include "hydro/common.wgsl"
 #include <eos>
 #include "amr/grid.wgsl"
+#include "amr/gr.wgsl"
 
 @group(0) @binding(1) var U1: texture_3d<f32>;
 @group(0) @binding(2) var U2: texture_3d<f32>;
@@ -21,7 +22,7 @@ fn red_cell(c: vec3<i32>) -> Red {
   r[1] = 0.0;
   r[2] = 0.0;
   r[3] = 0.0;
-  for (var i = 4; i < 4 + DISK_CHANNELS; i++) { r[i] = 0.0; }
+  for (var i = 4; i < 10 + DISK_CHANNELS; i++) { r[i] = 0.0; }
   let slot = c.x / BS;
   if (!blk_leaf(slot)) { return r; }
   let l = vec3<i32>(c.x % BS, c.y, c.z);
@@ -58,5 +59,45 @@ fn red_cell(c: vec3<i32>) -> Red {
   r[3] = 0.5 * dot(B, B) / max(p, 1.0e-30);
   let dk = disk_channels(B, u1.x, u1.yzw, p, blk_pos(slot, l), dx, dv);
   for (var i = 0; i < DISK_CHANNELS; i++) { r[4 + i] = dk[i]; }
+  // Relativity and a black hole, as mhd/diagnostics.wgsl has them: the largest Lorentz factor
+  // and the floored cells of the gas recovered with its field, and what crosses the horizon,
+  // over a shell two of the cells that are there thick.
+  if (SR) {
+    let u2 = textureLoad(U2, c0, 0);
+    let xh = gr_blk_x(slot, l);
+    var Bc = B;
+    if (GR) {
+      gr_at(xh);
+      g_gr_blk = true;
+      g_gr_h = dx;
+      if (gr_held(xh)) { Bc = vec3<f32>(0.0); }
+    }
+    let w = rel_prim(u1, u2, Bc);
+    let W = gr_kin(w.u).W;
+    let b2 = rel_kin(w.u, Bc).b2;
+    r[6 + DISK_CHANNELS] = W;
+    r[7 + DISK_CHANNELS] = select(0.0, 1.0, w.rho <= max(gr_rho_floor(), b2 / REL_SIGMA_MAX) * 1.0001 || w.p <= max(gr_p_floor(), (sr_gamma() - 1.0) * b2 / REL_BSQ_E_MAX) * 1.0001 || W >= SR_W_MAX * 0.999);
+    if (GR) {
+      let hw = gr_hole_w(gr_radius(xh)) * dv;
+      if (hw > 0.0) {
+        let wf = rel_prim(u1, u2, B);
+        let dr = gr_dr(xh);
+        let q = rel_kin(wf.u, B);
+        r[4 + DISK_CHANNELS] = -wf.rho * dot(q.k.ui, dr) * hw;
+        r[5 + DISK_CHANNELS] = 0.5 * abs(dot(B, dr)) * hw;
+        let wt = wf.rho + sr_gamma() / (sr_gamma() - 1.0) * wf.p + q.b2;
+        let ur = dot(q.k.ui, dr);
+        let br = dot(q.bi, dr);
+        r[8 + DISK_CHANNELS] = (wt * ur * (-q.k.en) - br * q.blt) * hw;
+        var lu = xh.x * q.k.ul.y - xh.y * q.k.ul.x;
+        var lb = xh.x * q.bl.y - xh.y * q.bl.x;
+        if (cyl) {
+          lu = xh.x * q.k.ul.z;
+          lb = xh.x * q.bl.z;
+        }
+        r[9 + DISK_CHANNELS] = -(wt * ur * lu - br * lb) * hw;
+      }
+    }
+  }
   return r;
 }
