@@ -5989,10 +5989,14 @@ pod for about two weeks or a coarser mesh.
 
 **A metric that evolves** is being built in stages (`plans/evolving-metric.md`). So far the
 vacuum Einstein equations (Z4c with moving-puncture gauge, fourth order, float32 with the
-fields stored as departures from flat space) run on a uniform grid on the GPU
-(`src/gr/z4c.ts`, its shaders generated from the reference `src/reference/z4c.ts`), tested by
-`nr-*`: they follow the float32 reference to rounding and hold a black hole for $`1000M`$.
-They are not connected to the gas, the adaptive mesh or the page.
+fields stored as departures from flat space) run on the GPU on a uniform grid
+(`src/gr/z4c.ts`) and on refined blocks that follow black holes (`src/gr/z4c_blocks.ts`),
+their shaders generated from the reference `src/reference/z4c.ts`. The tests `nr-*` follow
+the float32 reference to rounding, hold a black hole for $`1000M`$, and collide two from rest:
+the energy radiated (0.0529% of the mass against the published 0.0553%) and the ring-down
+($`M\omega = 0.378 - 0.0896\,i`$ against $`0.3737 - 0.0890\,i`$). The wave converges at about
+order 1.5, not the scheme's fourth; that is open. They are not connected to the gas, the gas's
+adaptive mesh or the page.
 
 ## References
 

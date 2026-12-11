@@ -1,9 +1,11 @@
 # Plan: a metric that evolves (numerical relativity)
 
-Status: stages 1 and 2 done, 2026-12-11. The reference and its float32 twin exist
-(`src/reference/z4c.ts`), and the vacuum equations run on the GPU on a uniform grid
-(`src/gr/z4c.ts`), matching the reference to rounding and holding a black hole for
-$`1000M`$ (section 5). It is not yet connected to the gas or offered as an option.
+Status: stages 1 to 3 done, 2026-12-11. The reference and its float32 twin exist
+(`src/reference/z4c.ts`); the vacuum equations run on the GPU on a uniform grid
+(`src/gr/z4c.ts`, section 5) and on refined blocks that follow black holes
+(`src/gr/z4c_blocks.ts`, section 6), where two holes fall together, merge and ring down with
+the radiated energy and the ring-down within 5% of the published ones. The wave does not yet
+converge at fourth order (section 6). It is not yet connected to the gas or offered as an option.
 
 ## 1. Goal
 
@@ -17,7 +19,7 @@ docs/numerics.md section 31 stays as it is, for runs whose gas is too light to m
 |---|---|---|
 | 1 | Done. Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decided that the plan goes on | Medium |
 | 2 | Done. Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
-| 3 | Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
+| 3 | Done, but for fourth-order convergence of the wave. Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
 | 4 | Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
 | 5 | Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
 | 6 | Orbiting black holes: initial data with spin and momentum, the metric on per-block timesteps, a few orbits and a merger | Large |
@@ -86,8 +88,8 @@ rounding it gives the shader's arithmetic.
 Six `rgba32float` textures hold the 22 fields (two channels spare), in the uniform grid's
 textures and in the block atlas. The Runge-Kutta step needs four such sets (the state, and
 three that take turns as a stage's state, its rate and the sum of rates; a texture of this
-format cannot be read and written in one pass): 384 bytes a cell, measured in stage 2, several
-times what the gas takes. The metric is most of a run's memory: a 2.5 GB budget holds 7
+format cannot be read and written in one pass): 384 bytes a cell, measured in stage 2, and
+571 on blocks, which add a copy with ghost layers (stage 3); several times what the gas takes. The metric is most of a run's memory: a 2.5 GB budget holds 7
 million cells ($`191^3`$), or 1700 blocks.
 
 After each step the algebraic constraints are enforced, as every such code does:
@@ -352,6 +354,77 @@ Results (2026-12-11, RTX 3080, Chrome):
   head-on from rest, in an octant, with the radiated energy against the published value for
   the same separation; the ring-down's frequency and decay against the least-damped mode of a
   Schwarzschild hole, $`M\omega = 0.3737 - 0.0890\,i`$; fourth-order convergence of the wave.
+
+### Results (done 2026-12-11)
+
+- **What was built.** `src/gr/z4c_blocks.ts` (`MetricBlocks`): the 22 fields on an octree of
+  blocks of $`16^3`$ cells (`src/gr/z4c_mesh.ts`), every leaf a slot of six atlas textures. It
+  is the metric's own tree and atlas, not the gas's (`amr/`): the gas's tree balances across
+  faces and carries the gas's ghost layout, and the metric needs neighbors across edges and
+  corners too. Joining the two is stage 5's. Each Runge-Kutta stage is three passes: fill (the
+  state with two ghost layers, a ghost read by lookup in the tree: the same level copied, a
+  finer leaf by the mean of its eight cells, a coarser one by the cubic through
+  $`4^3`$ coarse cells; the box's edges as on the uniform grid), rate, and sums. One timestep
+  for all blocks, half the finest cell. A re-mesh is the fill pass reading the old tree and
+  writing the new leaves. 571 bytes a cell (four state sets and the ghosted one).
+- **One level is the uniform grid** (`nr-blocks-uniform`): the same bits after 20 steps.
+- **One hole on six levels** (`nr-blocks-hole`, an octant of side $`128M`$, cells of $`4M`$ at
+  the edge and $`M/8`$ at the hole, 43 blocks, $`200M`$ in 20 s): the Hamiltonian constraint
+  beyond $`2M`$ at most $`9.7\times10^{-6}`$, the horizon's mass within 0.93% of 1 throughout.
+  29 million cells stepped a second.
+- **The hole's place and mass** (`src/gr/z4c_holes.ts`). The place follows
+  $`dx/dt = -\beta`$, read by a probe pass (cubic interpolation in the finest leaf) twice a
+  step of the tracker; the mesh is nested cubes about it and is built again when the set of
+  leaves changes. The mass is $`\sqrt{A/16\pi}`$ of the surface where the expansion of outgoing
+  light vanishes, found as one radius per direction about the tracked place from the probed
+  metric and extrinsic curvature (the surface's own tilt is neglected: right for a round
+  horizon, approximate for the two just merged). At cells of $`M/4`$ it reads 0.91, at
+  $`M/8`$ 0.991, at $`M/16`$ of a hole of half the mass 0.990 of the true value.
+- **A hole pushed across the mesh** (`nr-blocks-push`): a hole $`0.03M`$ off the plane where
+  blocks of all levels meet, pushed through it by a shift of 0.4 that falls off within a few
+  $`M`$, against the same hole not pushed. It crosses, the mesh is rebuilt three times; its
+  Hamiltonian constraint ends at $`7.09\times10^{-5}`$ against $`7.07\times10^{-5}`$, its
+  largest from $`10M`$ on is $`1.15\times10^{-4}`$ against $`9.2\times10^{-5}`$, and the two
+  masses agree to 0.012%. This is a push by the gauge, with re-meshes under the hole; it is
+  not a hole with momentum, which needs Bowen-York data (stage 6).
+- **A floor on $`\chi`$** ($`10^{-5}`$, with the algebraic constraints) was needed: a
+  puncture at some offsets from the cells (0.03 of a cell of $`M/8`$) undershot
+  $`\chi`$ below zero within $`3M`$ and the run blew up. The plan's "kept above small floors"
+  had not been done in stage 2; the uniform-grid tests are unchanged by it.
+- **Two holes head-on** (`nr-head-on`; Brill-Lindquist data $`8.6M`$ apart, model BL1 of
+  [Sperhake 2007](https://doi.org/10.1103/PhysRevD.76.104015), octant of side $`128M`$, seven
+  levels with cells of $`M/16`$ at the holes and $`M/2`$ within $`44M`$, about 310 blocks,
+  $`220M`$ in 4 minutes on an RTX 3080). The Weyl tensor's electric and magnetic parts are a
+  pass of their own (`gr/z4c_weyl.wgsl`, generated like the rate), probed on a sphere and
+  contracted with the tetrad on the CPU. Measured against published:
+
+  | | here | published |
+  |---|---|---|
+  | Energy radiated, $`l = 2, m = 0`$, at $`40M`$ | 0.0529% of $`M`$ | $`0.0553 \pm 0.0008`$% (0.0522% without the initial burst) |
+  | Ring-down $`M\omega`$ | $`0.378 - 0.0896\,i`$ | $`0.3737 - 0.0890\,i`$ |
+  | Each hole's horizon mass at $`10M`$ | 0.5093 | 0.5145 |
+  | Common horizon first found | $`50M`$ | |
+  | Final horizon mass | 0.977 | 0.9994 (what is left) |
+
+  The parts of $`\psi_4`$ that the symmetry forbids are $`10^{-21}`$ (imaginary) and
+  $`10^{-7}`$ ($`m \ne 0`$) against a peak of $`3.8\times10^{-4}`$. The final horizon mass
+  drifts down from 0.984 at $`60M`$: the horizon is found on cells of $`M/16`$ with the
+  simple finder, and its error is the largest of the table.
+- **Convergence of the wave: not fourth order** (`nr-wave-convergence`; holes $`2.303M`$
+  apart, cells in the ratio $`1 : 2/3 : 1/2`$, $`\psi_4`$ at $`20M`$ for $`70M`$). The three
+  waves differ by 4.1% and 1.7% (root mean square): a ratio of 2.38, where fourth order gives
+  5.94 and second 2.86, so about order 1.5. The radiated energies are 0.0751, 0.0727 and
+  0.0739%, not in order. The test holds the differences at these sizes; it does not show the
+  plan's fourth order. Not investigated; the suspects are the mean of eight cells that fills a
+  coarse ghost from a finer leaf (second order for values at cell centers; fourth order needs
+  the $`4^3`$ fine cells about it), the first-order tracking of the mesh to the hole (levels
+  change under the wave at different times on the three meshes), and the puncture itself.
+  This has to be settled before stage 6, whose phase errors over orbits depend on it.
+- **Not done or not checked.** The magnetic part of the Weyl tensor is tested only to vanish
+  where it should (a hole at rest, the head-on collision): its sign has no test yet and needs
+  a spinning hole or an orbit. No spin measure. The outgoing-wave edges are the uniform
+  grid's; no run looked for reflections off them. Per-block timesteps are stage 6's. One GPU
+  and browser.
 
 ## 7. Stage 4: gas on a stored metric
 

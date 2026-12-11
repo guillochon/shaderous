@@ -24,6 +24,8 @@ export const AL = 18;
 export const BX = 19;
 /** Ghost layers of the reference's arrays (the widest stencil offered; the GPU's blocks have 2). */
 export const NG = 3;
+/** The least chi the algebraic constraints leave (beside a puncture). */
+export const CHI_FLOOR = 1e-5;
 
 export interface Grid {
   nx: number;
@@ -322,6 +324,64 @@ export function cell(u: Float64Array, N: number, idx: number, dx: number, p: Par
   }
 }
 
+/** The electric (0 to 5: xx, xy, xz, yy, yz, zz) and magnetic (6 to 11) parts of the Weyl tensor of the cell `weyl` was last called on. */
+export const WEYL = new Float64Array(12);
+const KD = new Float64Array(9);
+const DK = new Float64Array(27);
+const CURL = new Float64Array(9);
+
+/**
+ * The Weyl tensor of one cell in vacuum, into WEYL: E_ij = R_ij + K K_ij - K_ik K^k_j and
+ * B_ij = eps_(i|^kl D_k K_l|j), with the physical metric. Gravitational waves are read from
+ * these: psi4 = (E_ij - i B_ij) mbar^i mbar^j for a null vector mbar across the direction the
+ * wave travels in.
+ */
+export function weyl(u: Float64Array, N: number, idx: number, dx: number, p: Params): void {
+  cell(u, N, idx, dx, p);
+  const chi = 1 + u[CHI * N + idx];
+  const K = u[KH * N + idx] + 2 * u[TH * N + idx];
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      const q = i * 3 + j;
+      let aa = 0;
+      for (let k = 0; k < 3; k++) aa = aa + A[i * 3 + k] * AM[k * 3 + j];
+      KD[q] = (A[q] + (G[q] * K) / 3) / chi;
+      if (j >= i) WEYL[SYM[q]] = RIC[q] + ((K * A[q]) / 3 + (2 / 9) * K * K * G[q] - aa) / chi;
+    }
+  }
+  // D_k K_lj without the term that is symmetric in k and l (it drops out of the curl).
+  for (let k = 0; k < 3; k++) {
+    const dK = D1[KH * 3 + k] + 2 * D1[TH * 3 + k];
+    for (let l = 0; l < 3; l++) {
+      for (let j = 0; j < 3; j++) {
+        const f = SYM[l * 3 + j];
+        let d = (D1[(AXX + f) * 3 + k] + (D1[(HXX + f) * 3 + k] * K) / 3 + (G[l * 3 + j] * dK) / 3) / chi - (KD[l * 3 + j] * D1[CHI * 3 + k]) / chi;
+        for (let m = 0; m < 3; m++) {
+          let up = 0;
+          for (let n = 0; n < 3; n++) up = up + GU[m * 3 + n] * D1[CHI * 3 + n];
+          const gam = GAM[m * 9 + k * 3 + j] - ((m === k ? D1[CHI * 3 + j] : 0) + (m === j ? D1[CHI * 3 + k] : 0) - G[k * 3 + j] * up) / (2 * chi);
+          d = d - gam * KD[l * 3 + m];
+        }
+        DK[k * 9 + l * 3 + j] = d;
+      }
+    }
+  }
+  for (let m = 0; m < 3; m++) {
+    const k = ((m + 1) % 3) | 0;
+    const l = ((m + 2) % 3) | 0;
+    for (let j = 0; j < 3; j++) CURL[m * 3 + j] = DK[k * 9 + l * 3 + j] - DK[l * 9 + k * 3 + j];
+  }
+  // eps_i^kl = gamma_im [mkl] / sqrt(gamma), and sqrt(gamma) = chi^(-3/2), gamma_im = gamma~_im / chi.
+  const rt = Math.sqrt(chi);
+  for (let i = 0; i < 3; i++) {
+    for (let j = i; j < 3; j++) {
+      let s = 0;
+      for (let m = 0; m < 3; m++) s = s + G[i * 3 + m] * CURL[m * 3 + j] + G[j * 3 + m] * CURL[m * 3 + i];
+      WEYL[6 + SYM[i * 3 + j]] = 0.5 * rt * s;
+    }
+  }
+}
+
 /**
  * The whole rate of one cell into OUT: `cell`, then Kreiss-Oliger dissipation, or on an outgoing
  * edge (`edge`) the outgoing-wave condition instead: every departure falls as 1/r and leaves at
@@ -433,6 +493,10 @@ export function enforceCell(u: Float64Array, N: number, idx: number, p: Params):
   u[(AXX + 4) * N + idx] = u[(AXX + 4) * N + idx] - tr * yz;
   u[(AXX + 5) * N + idx] = u[(AXX + 5) * N + idx] - tr * g22;
   u[TH * N + idx] = p.z4 === 1 ? u[TH * N + idx] : 0;
+  // chi stays positive: beside a puncture, where it nears zero, an undershoot would change its
+  // sign and the right-hand side divides by it.
+  const chi = u[CHI * N + idx];
+  u[CHI * N + idx] = chi < CHI_FLOOR - 1 ? CHI_FLOOR - 1 : chi;
 }
 
 /** The algebraic constraints on every interior cell. */

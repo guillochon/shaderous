@@ -17,7 +17,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let p = z4c_pos(c);
   // The outermost layer of an outgoing edge takes the outgoing-wave condition.
   let edge = any((ZP.lo == vec3i(2)) & (c == vec3i(0))) || any((ZP.hi == vec3i(2)) & (c == ZP.n - 1));
-  let r = z4c_rate(c, p.x, p.y, p.z, edge);
+  let r = z4c_rate(c, ZP.dx, p.x, p.y, p.z, edge);
   textureStore(OUT0, c, r.t0);
   textureStore(OUT1, c, r.t1);
   textureStore(OUT2, c, r.t2);

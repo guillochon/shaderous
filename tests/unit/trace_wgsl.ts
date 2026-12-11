@@ -245,20 +245,29 @@ export async function z4cShaders(source: string, from: string): Promise<Record<s
   {
     const { $, k } = load();
     const st = stencil($);
-    k.rate(st.u, N, center, $.leaf('ZP.dx'), params($), $.leaf('x'), $.leaf('y'), $.leaf('z'), $.leaf('edge', true));
+    k.rate(st.u, N, center, $.leaf('dx'), params($), $.leaf('x'), $.leaf('y'), $.leaf('z'), $.leaf('edge', true));
     const { body, exprs } = emit(k.OUT);
     files['gr/z4c_rate.wgsl'] =
       head('the rate of change of the 22 fields of one cell') +
-      `fn z4c_rate(c: vec3i, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {\n${st.lets()}\n${body}\n  return Z4cSet(${pack(exprs, NF)});\n}\n`;
+      `fn z4c_rate(c: vec3i, dx: f32, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {\n${st.lets()}\n${body}\n  return Z4cSet(${pack(exprs, NF)});\n}\n`;
   }
   {
     const { $, k } = load();
     const st = stencil($);
-    k.cell(st.u, N, center, $.leaf('ZP.dx'), params($));
+    k.cell(st.u, N, center, $.leaf('dx'), params($));
     const { body, exprs } = emit(k.CON);
     files['gr/z4c_con.wgsl'] =
       head('the constraints of one cell (Hamiltonian, momentum, Gamma~ - Gamma~(metric), Theta)') +
-      `fn z4c_con(c: vec3i) -> array<vec4f, 2> {\n${st.lets()}\n${body}\n  return array<vec4f, 2>(${pack(exprs, 8)});\n}\n`;
+      `fn z4c_con(c: vec3i, dx: f32) -> array<vec4f, 2> {\n${st.lets()}\n${body}\n  return array<vec4f, 2>(${pack(exprs, 8)});\n}\n`;
+  }
+  {
+    const { $, k } = load();
+    const st = stencil($);
+    k.weyl(st.u, N, center, $.leaf('dx'), params($));
+    const { body, exprs } = emit(k.WEYL);
+    files['gr/z4c_weyl.wgsl'] =
+      head('the electric and magnetic parts of the Weyl tensor of one cell') +
+      `fn z4c_weyl(c: vec3i, dx: f32) -> array<vec4f, 3> {\n${st.lets()}\n${body}\n  return array<vec4f, 3>(${pack(exprs, 12)});\n}\n`;
   }
   {
     const { $, k } = load();

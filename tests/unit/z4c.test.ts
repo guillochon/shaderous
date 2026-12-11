@@ -147,3 +147,39 @@ describe('Z4c in float32', () => {
     expect(s.get(BX, 1, 1, 1)).not.toBe(0);
   });
 });
+
+describe('The Weyl tensor', () => {
+  // Along a radius of a black hole of mass M the tidal field is -2M/R^3, across it M/R^3 (R the areal radius), and there is no magnetic part.
+  const at: [number, number, number] = [3, 2, 1.5];
+  const tides = (data: Data, areal: (r: number) => number, radial: (r: number) => number) => {
+    const s = new Z4c(box(3, 0.05, at, { params: { slicing: 0, shift: 0 } }));
+    s.set(data, true);
+    const w = s.weyl(1, 1, 1);
+    const [x, y, z] = s.position(1, 1, 1);
+    const r = Math.hypot(x, y, z);
+    const n = [x / r, y / r, z / r];
+    const E = [[w[0], w[1], w[2]], [w[1], w[3], w[4]], [w[2], w[4], w[5]]];
+    let err = 0;
+    // E_ij = (M / R^3) (gamma_ij - 3 s_i s_j) with s the unit radial covector; gamma_ij = a delta_ij + b n_i n_j.
+    const R = areal(r);
+    const a = (R / r) ** 2;
+    const grr = radial(r);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      const gamma = a * (i === j ? 1 : 0) + (grr - a) * n[i] * n[j];
+      err = Math.max(err, Math.abs(E[i][j] - (gamma - 3 * grr * n[i] * n[j]) / R ** 3));
+    }
+    return { err, mag: Math.max(...Array.from(w.subarray(6)).map(Math.abs)), scale: 1 / R ** 3 };
+  };
+
+  it('of a hole at rest in isotropic coordinates', () => {
+    const t = tides(isotropic(1), (r) => r * (1 + 1 / (2 * r)) ** 2, (r) => (1 + 1 / (2 * r)) ** 4);
+    expect(t.err).toBeLessThan(1e-4 * t.scale);
+    expect(t.mag).toBeLessThan(1e-12);
+  });
+
+  it('of a hole in Kerr-Schild coordinates, where the slices are curved: the same tides, and still no magnetic part', () => {
+    const t = tides(kerrSchild({ mass: 1, spin: 0 }), (r) => r, (r) => 1 + 2 / r);
+    expect(t.err).toBeLessThan(1e-4 * t.scale);
+    expect(t.mag).toBeLessThan(1e-4 * t.scale);
+  });
+});

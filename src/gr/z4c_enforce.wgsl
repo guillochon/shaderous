@@ -1,6 +1,8 @@
 // Generated from src/reference/z4c_kernel.ts by npm run gen (tests/unit/trace_wgsl.ts): the algebraic constraints of one cell (det gamma~ = 1, A~ trace-free, Theta zero for BSSN).
 // Do not edit.
 fn z4c_enforce(v: Z4cSet) -> Z4cSet {
+  let t119 = v.t0.x < (-0.9999899864196777);
+  let t120 = select(v.t0.x, (-0.9999899864196777), t119);
   let t13 = v.t0.y + v.t1.x;
   let t14 = t13 + v.t1.z;
   let t15 = v.t0.y * v.t1.x;
@@ -99,5 +101,5 @@ fn z4c_enforce(v: Z4cSet) -> Z4cSet {
   let t114 = v.t3.y - t113;
   let t115 = ZP.z4 == 1.0;
   let t117 = select(0.0, v.t3.z, t115);
-  return Z4cSet(vec4f(v.t0.x, t50, t52, t54), vec4f(t57, t59, t62, v.t1.w), vec4f(t104, t106, t108, t110), vec4f(t112, t114, t117, v.t3.w), vec4f(v.t4.x, v.t4.y, v.t4.z, v.t4.w), vec4f(v.t5.x, v.t5.y, 0.0, 0.0));
+  return Z4cSet(vec4f(t120, t50, t52, t54), vec4f(t57, t59, t62, v.t1.w), vec4f(t104, t106, t108, t110), vec4f(t112, t114, t117, v.t3.w), vec4f(v.t4.x, v.t4.y, v.t4.z, v.t4.w), vec4f(v.t5.x, v.t5.y, 0.0, 0.0));
 }

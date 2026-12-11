@@ -1,6 +1,6 @@
 // Generated from src/reference/z4c_kernel.ts by npm run gen (tests/unit/trace_wgsl.ts): the constraints of one cell (Hamiltonian, momentum, Gamma~ - Gamma~(metric), Theta).
 // Do not edit.
-fn z4c_con(c: vec3i) -> array<vec4f, 2> {
+fn z4c_con(c: vec3i, dx: f32) -> array<vec4f, 2> {
   let s0 = z4c_src(c + vec3i(1,0,0));
   let u0_0 = z4c_tex0(s0);
   let s1 = z4c_src(c + vec3i(-1,0,0));
@@ -359,8 +359,8 @@ fn z4c_con(c: vec3i) -> array<vec4f, 2> {
   let t744 = t742 - t743;
   let t745 = 30.0 * u0_72.y;
   let t746 = t744 - t745;
-  let t8 = 12.0 * ZP.dx;
-  let t10 = t8 * ZP.dx;
+  let t8 = 12.0 * dx;
+  let t10 = t8 * dx;
   let t11 = 1.0 / t10;
   let t747 = t746 * t11;
   let t2587 = t2586 * t747;
@@ -387,8 +387,8 @@ fn z4c_con(c: vec3i) -> array<vec4f, 2> {
   let t779 = t775 - t778;
   let t782 = t771 - t779;
   let t783 = t781 - t782;
-  let t12 = 144.0 * ZP.dx;
-  let t13 = t12 * ZP.dx;
+  let t12 = 144.0 * dx;
+  let t13 = t12 * dx;
   let t14 = 1.0 / t13;
   let t784 = t783 * t14;
   let t2590 = t2589 * t784;

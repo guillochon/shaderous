@@ -109,6 +109,13 @@ export class Z4c {
     return { rhs: Float64Array.from(this.k.OUT), con: Float64Array.from(this.k.CON) };
   }
 
+  /** The electric (0 to 5) and magnetic (6 to 11) parts of the Weyl tensor at a cell. */
+  weyl(i: number, j: number, k: number): Float64Array {
+    this.k.strides(this.grid);
+    this.k.weyl(this.u, this.size, this.index(i, j, k), this.grid.dx, this.params);
+    return Float64Array.from(this.k.WEYL);
+  }
+
   /** One classical fourth-order Runge-Kutta step. */
   step(dt: number): void {
     const { k, grid: g, params: p, u, us, du, acc } = this;
@@ -259,6 +266,23 @@ export function puncture(m: number): Data {
     const psi = 1 + m / (2 * r);
     out[CHI] = psi ** -4 - 1;
     out[AL] = psi ** -2 - 1;
+  };
+}
+
+/**
+ * Brill-Lindquist data: any number of black holes at rest, psi = 1 + sum of m / (2 |x - x_a|),
+ * with the lapse collapsed in advance (alpha = psi^-2). `shift`, if given, is a uniform shift
+ * to start from: the gauge then carries the holes across the grid at minus that velocity.
+ */
+export function brillLindquist(holes: readonly { m: number; at: readonly [number, number, number] }[], shift: readonly [number, number, number] = [0, 0, 0]): Data {
+  return (x, y, z, out) => {
+    let psi = 1;
+    for (const h of holes) psi += h.m / (2 * Math.hypot(x - h.at[0], y - h.at[1], z - h.at[2]));
+    out[CHI] = psi ** -4 - 1;
+    out[AL] = psi ** -2 - 1;
+    out[BX] = shift[0];
+    out[BX + 1] = shift[1];
+    out[BX + 2] = shift[2];
   };
 }
 

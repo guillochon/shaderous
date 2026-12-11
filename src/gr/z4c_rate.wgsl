@@ -1,6 +1,6 @@
 // Generated from src/reference/z4c_kernel.ts by npm run gen (tests/unit/trace_wgsl.ts): the rate of change of the 22 fields of one cell.
 // Do not edit.
-fn z4c_rate(c: vec3i, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {
+fn z4c_rate(c: vec3i, dx: f32, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {
   let s0 = z4c_src(c + vec3i(1,0,0));
   let u0_0 = z4c_tex0(s0);
   let s1 = z4c_src(c + vec3i(-1,0,0));
@@ -336,7 +336,7 @@ fn z4c_rate(c: vec3i, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {
   let t22 = 8.0 * t21;
   let t25 = u0_2.x - u0_3.x;
   let t26 = t22 - t25;
-  let t12 = 12.0 * ZP.dx;
+  let t12 = 12.0 * dx;
   let t13 = 1.0 / t12;
   let t27 = t26 * t13;
   let t4993 = x * t27;
@@ -395,7 +395,7 @@ fn z4c_rate(c: vec3i, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {
   let t2058 = t2056 + t2057;
   let t3995 = t3994 + t2058;
   let t4972 = -ZP.sigma;
-  let t4973 = 16.0 * ZP.dx;
+  let t4973 = 16.0 * dx;
   let t4974 = t4972 / t4973;
   let t616 = u0_2.x + u0_3.x;
   let t614 = u0_0.x + u0_1.x;
@@ -884,7 +884,7 @@ fn z4c_rate(c: vec3i, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {
   let t1534 = t1532 - t1533;
   let t1535 = 30.0 * u4_170.z;
   let t1536 = t1534 - t1535;
-  let t14 = t12 * ZP.dx;
+  let t14 = t12 * dx;
   let t15 = 1.0 / t14;
   let t1537 = t1536 * t15;
   let t2209 = t54 + t54;
@@ -1000,8 +1000,8 @@ fn z4c_rate(c: vec3i, x: f32, y: f32, z: f32, edge: bool) -> Z4cSet {
   let t1569 = t1565 - t1568;
   let t1572 = t1561 - t1569;
   let t1573 = t1571 - t1572;
-  let t16 = 144.0 * ZP.dx;
-  let t17 = t16 * ZP.dx;
+  let t16 = 144.0 * dx;
+  let t17 = t16 * dx;
   let t18 = 1.0 / t17;
   let t1574 = t1573 * t18;
   let t2212 = t81 + t63;

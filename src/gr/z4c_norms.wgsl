@@ -7,7 +7,7 @@
 
 fn red_cell(c: vec3i) -> Red {
   var r: Red;
-  let k = z4c_con(c);
+  let k = z4c_con(c, ZP.dx);
   let inside = z4c_radius(c) < ZP.rmin;
   let a = select(k[0] * k[0], vec4f(0.0), inside);
   let b = select(k[1] * k[1], vec4f(0.0), inside);

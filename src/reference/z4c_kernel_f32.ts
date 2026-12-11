@@ -10,6 +10,7 @@ export const GX = 15;
 export const AL = 18;
 export const BX = 19;
 export const NG = 3;
+export const CHI_FLOOR = 1e-5;
 export interface Grid {
     nx: number;
     ny: number;
@@ -281,6 +282,58 @@ export function cell(u: Float64Array, N: number, idx: number, dx: number, p: Par
         CON[1 + i] = s;
     }
 }
+export const WEYL = new Float64Array(12);
+const KD = new Float64Array(9);
+const DK = new Float64Array(27);
+const CURL = new Float64Array(9);
+export function weyl(u: Float64Array, N: number, idx: number, dx: number, p: Params): void {
+    cell(u, N, idx, dx, p);
+    const chi = Math.fround(1 + u[CHI * N + idx]);
+    const K = Math.fround(u[KH * N + idx] + Math.fround(2 * u[TH * N + idx]));
+    for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+            const q = Math.fround(Math.fround(i * 3) + j);
+            let aa = 0;
+            for (let k = 0; k < 3; k++)
+                aa = Math.fround(aa + Math.fround(A[i * 3 + k] * AM[k * 3 + j]));
+            KD[q] = Math.fround((Math.fround(A[q] + Math.fround((Math.fround(G[q] * K)) / 3))) / chi);
+            if (j >= i)
+                WEYL[SYM[q]] = Math.fround(RIC[q] + Math.fround((Math.fround(Math.fround(Math.fround((Math.fround(K * A[q])) / 3) + Math.fround(Math.fround(Math.fround((Math.fround(2 / 9)) * K) * K) * G[q])) - aa)) / chi));
+        }
+    }
+    for (let k = 0; k < 3; k++) {
+        const dK = Math.fround(D1[KH * 3 + k] + Math.fround(2 * D1[TH * 3 + k]));
+        for (let l = 0; l < 3; l++) {
+            for (let j = 0; j < 3; j++) {
+                const f = SYM[l * 3 + j];
+                let d = Math.fround(Math.fround((Math.fround(Math.fround(D1[(AXX + f) * 3 + k] + Math.fround((Math.fround(D1[(HXX + f) * 3 + k] * K)) / 3)) + Math.fround((Math.fround(G[l * 3 + j] * dK)) / 3))) / chi) - Math.fround((Math.fround(KD[l * 3 + j] * D1[CHI * 3 + k])) / chi));
+                for (let m = 0; m < 3; m++) {
+                    let up = 0;
+                    for (let n = 0; n < 3; n++)
+                        up = Math.fround(up + Math.fround(GU[m * 3 + n] * D1[CHI * 3 + n]));
+                    const gam = Math.fround(GAM[m * 9 + k * 3 + j] - Math.fround((Math.fround(Math.fround((m === k ? D1[CHI * 3 + j] : 0) + (m === j ? D1[CHI * 3 + k] : 0)) - Math.fround(G[k * 3 + j] * up))) / (Math.fround(2 * chi))));
+                    d = Math.fround(d - Math.fround(gam * KD[l * 3 + m]));
+                }
+                DK[k * 9 + l * 3 + j] = d;
+            }
+        }
+    }
+    for (let m = 0; m < 3; m++) {
+        const k = ((m + 1) % 3) | 0;
+        const l = ((m + 2) % 3) | 0;
+        for (let j = 0; j < 3; j++)
+            CURL[m * 3 + j] = Math.fround(DK[k * 9 + l * 3 + j] - DK[l * 9 + k * 3 + j]);
+    }
+    const rt = Math.fround(Math.sqrt(chi));
+    for (let i = 0; i < 3; i++) {
+        for (let j = i; j < 3; j++) {
+            let s = 0;
+            for (let m = 0; m < 3; m++)
+                s = Math.fround(Math.fround(s + Math.fround(G[i * 3 + m] * CURL[m * 3 + j])) + Math.fround(G[j * 3 + m] * CURL[m * 3 + i]));
+            WEYL[6 + SYM[i * 3 + j]] = Math.fround(Math.fround(0.5 * rt) * s);
+        }
+    }
+}
 export function rate(u: Float64Array, N: number, idx: number, dx: number, p: Params, x: number, y: number, z: number, edge: boolean): void {
     cell(u, N, idx, dx, p);
     const ko = p.koOrder === 6 ? Math.fround(p.sigma / (Math.fround(64 * dx))) : Math.fround(-p.sigma / (Math.fround(16 * dx)));
@@ -378,6 +431,8 @@ export function enforceCell(u: Float64Array, N: number, idx: number, p: Params):
     u[(AXX + 4) * N + idx] = Math.fround(u[(AXX + 4) * N + idx] - Math.fround(tr * yz));
     u[(AXX + 5) * N + idx] = Math.fround(u[(AXX + 5) * N + idx] - Math.fround(tr * g22));
     u[TH * N + idx] = p.z4 === 1 ? u[TH * N + idx] : 0;
+    const chi = u[CHI * N + idx];
+    u[CHI * N + idx] = chi < Math.fround(CHI_FLOOR - 1) ? Math.fround(CHI_FLOOR - 1) : chi;
 }
 export function enforce(u: Float64Array, g: Grid, p: Params): void {
     const N = strides(g);
