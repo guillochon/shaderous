@@ -552,6 +552,70 @@ async function torusFieldRzRun(gpu: Parameters<TestDef['run']>[0], n: number) {
   });
 }
 
+/**
+ * The magnetorotational instability in the torus of grmhd-rz-torus: a uniform vertical field B0
+ * through the torus's dense part (from A_phi = B0 R^2 w / 2, w rising from 0 to 1 between
+ * densities of 0.1 and 0.4 of the peak, so the field closes inside the torus and the thin gas
+ * has none), which the orbits do not wind up where it is uniform. The radial field there starts
+ * at zero and grows as the channel modes do. Returns, every `dt`, the root mean square of B_R
+ * and of B_phi over B0 in the cells with 8 M < R < 10 M and |z| < 1 M.
+ */
+async function mriRzRun(gpu: Parameters<TestDef['run']>[0], n: number, tEnd: number, dt: number, B0: number, over: Partial<SimConfig> = {}) {
+  const bh = { mass: 1, spin: 0.9375 };
+  const gamma = 4 / 3;
+  const box = 48;
+  const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
+  const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
+  const w = (R: number, z: number) => {
+    const s = Math.min(1, Math.max(0, ((torus.at([R, 0, z])?.rho ?? 0) - 0.1) / 0.3));
+    return s * s * (3 - 2 * s);
+  };
+  const pr = {
+    ...rzProblem('grmhd-rz-mri', dt, box, gamma, bh, (x, m) => torus.at(x) ?? air(m)),
+    bcLo: [REFLECT, 3, PERIODIC], bcHi: [3, 3, PERIODIC],
+    mhd: { potential: () => (R: number, z: number): V3 => [0, 0, 0.5 * B0 * R * w(R, z)] },
+  } as Problem;
+  const dx = box / n;
+  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ndim: 2, ...over }, async (sim) => {
+    const tx = (i: number, j: number) => 4 * (j * (n + 1) + i);
+    const amp = async () => {
+      const f = await sim.mhd!.readFaces(sim.cur);
+      let sr = 0;
+      let sp = 0;
+      let sz = 0;
+      let c = 0;
+      let bad = 0;
+      for (let j = 0; j < n; j++) {
+        const z = (j + 0.5) * dx - box / 2;
+        if (Math.abs(z) > 1) continue;
+        for (let i = 0; i < n; i++) {
+          const R = (i + 0.5) * dx;
+          if (R < 8 || R > 10) continue;
+          const bR = 0.5 * (f[tx(i, j)] + f[tx(i + 1, j)]);
+          const bZ = 0.5 * (f[tx(i, j) + 1] + f[tx(i, j + 1) + 1]);
+          const bP = f[tx(i, j) + 2];
+          if (!Number.isFinite(bR + bP + bZ)) bad++;
+          sr += bR * bR;
+          sp += bP * bP;
+          sz += bZ * bZ;
+          c++;
+        }
+      }
+      return { r: Math.sqrt(sr / c) / B0, p: Math.sqrt(sp / c) / B0, z: Math.sqrt(sz / c) / B0, bad };
+    };
+    const series: { t: number; r: number; p: number; z: number; bad: number }[] = [{ t: 0, ...(await amp()) }];
+    let steps = 0;
+    for (let t = dt; t <= tEnd + 1e-9; t += dt) {
+      sim.cfg.tEnd = t;
+      sim.writeParams();
+      steps = await sim.runToEnd();
+      series.push({ t, ...(await amp()) });
+    }
+    const d = await sim.diagnostics();
+    return { series, steps, floored: d.floored, divB: d.magnetic!.divB, wMax: d.maxMach };
+  });
+}
+
 /** The magnetized torus of grmhd-rz-torus as a problem, to tEnd (one turn of its pressure maximum unless given). */
 function torusFieldRzProblem(tEnd?: number) {
   const bh = { mass: 1, spin: 0.9375 };
@@ -834,6 +898,33 @@ export const GR_TESTS: TestDef[] = [
       return {
         pass: r.bad === 0 && r.growth > 3 && Math.abs(r.mass) < 1e-3 && Math.abs(r.ang) < 1e-3 && r.divB < 1e-5,
         metrics: { magnetic_energy_growth: r.growth, mass: r.mass, angular_momentum: r.ang, divB: r.divB, lorentz_max: r.wMax, horizon_mdot: r.mdot, steps: r.steps },
+      };
+    },
+  },
+  {
+    id: 'grmhd-rz-mri',
+    name: 'General relativity: the magnetorotational instability in a torus',
+    criterion: 'The torus of grmhd-rz-torus (spin 0.9375) in (R, z) at 512 cells, threaded by a uniform vertical field B0 = 0.0088 where it is dense, to 160 M, with HLLE and with HLLD: the radial field between 8 M and 10 M near the midplane starts at zero and passes B0; its growth from 0.1 B0 to B0 is exponential at a rate between 0.025 and 0.045 per M (linear theory: half of |dOmega/dlnR|, 0.025 at 10 M to 0.034 at 8 M, times a factor between 1 and 4/3 in the Kerr metric (Gammie 2004)); the two solvers agree within 20%; no cell fails',
+    async run(gpu) {
+      const rate = (series: { t: number; r: number }[]) => {
+        const hi = series.findIndex((q) => q.r > 1);
+        if (hi < 0) return 0;
+        let lo = 0;
+        for (let k = 0; k < hi; k++) if (series[k].r < 0.1) lo = k;
+        const pts = series.slice(lo, hi + 1).filter((q) => q.r > 0);
+        const mt = pts.reduce((a, q) => a + q.t, 0) / pts.length;
+        const my = pts.reduce((a, q) => a + Math.log(q.r), 0) / pts.length;
+        return pts.reduce((a, q) => a + (q.t - mt) * (Math.log(q.r) - my), 0) / pts.reduce((a, q) => a + (q.t - mt) ** 2, 0);
+      };
+      const a = await mriRzRun(gpu, 512, 160, 5, 0.0088, { riemann: 'hll' });
+      const b = await mriRzRun(gpu, 512, 160, 5, 0.0088, { riemann: 'hllc' });
+      const ga = rate(a.series);
+      const gb = rate(b.series);
+      const bad = [...a.series, ...b.series].reduce((m, q) => m + q.bad, 0);
+      const peak = (r: typeof a) => r.series.reduce((m, q) => Math.max(m, q.r), 0);
+      return {
+        pass: bad === 0 && ga > 0.025 && ga < 0.045 && gb > 0.025 && gb < 0.045 && Math.abs(ga - gb) < 0.2 * ga && peak(a) > 1 && peak(b) > 1,
+        metrics: { rate_hlle: ga, rate_hlld: gb, peak_hlle: peak(a), peak_hlld: peak(b), early_hlle: a.series[4].r, bad_cells: bad, steps_hlle: a.steps, steps_hlld: b.steps, div_b: Math.max(a.divB, b.divB) },
       };
     },
   },

@@ -4,8 +4,10 @@ Status: 2026-12-10. Stages 1 to 6 are built and measured (each stage's section s
 what it left), on the uniform grid and on refined blocks, with and without a field, Cartesian
 and in (R, z). Of stage 7, HLLC through the face's frame for gas without a field and cooling
 on a metric (with and without a field) and HLLD for relativistic MHD, flat and on a metric,
-are built; the long 3D run on a pod is not started (section 8's end says what it needs). Section 3's float32 figures are
-measured.
+are built, the torus's growth rate is measured against the linear instability, and HLLD has
+long runs of the torus in (R, z) and in 3D. The paper has its subsection (`sec:grmhd`). One
+item is open: the long 3D run on a pod (section 8's end says what it needs). Section 3's
+float32 figures are measured.
 
 ## 1. Goal
 
@@ -24,7 +26,7 @@ timesteps, the page's views and the MCP tools.
 | 4 | GRMHD in 3D Cartesian Kerr-Schild: stages 2 and 3 joined. Magnetized Bondi, a turbulent torus | Medium |
 | 5 | Axisymmetric (R, z) GRMHD: the 2D torus, the run a laptop can do | Medium |
 | 6 | Floors, the horizon's tallies (accretion rate, flux on the hole), views, presets, setup options, docs | Medium |
-| 7 | HLLC and HLLD through a local frame, cooling (built); a long 3D run on a pod (not started) | Open |
+| 7 | HLLC and HLLD through a local frame, cooling, the growth rate against the linear instability (built); a long 3D run on a pod (not started) | Open |
 
 Stages 2 and 3 do not depend on each other and can be built in either order or side by side;
 each ends with tests of its own.
@@ -411,7 +413,12 @@ Three failures of the long torus run, and what cured each:
 - Gas added by the magnetization limits moving with the flow fed a runaway along the axis; it
   now comes without momentum.
 
-Left: the torus's growth rate against the linear MRI. The plan below is as first written.
+The torus's growth rate against the linear MRI (2026-12-10; docs section 31, "The
+magnetorotational instability"; test `grmhd-rz-mri`): with a uniform vertical field through the
+torus the radial field at 8 to 10 $`M`$ grows at 0.035 per $`M`$ with HLLE and HLLD, at 512 and
+1024 cells, against linear theory's 0.025 to 0.034 times a factor between 1 and 4/3. The
+presets' loop gives no clean rate (the orbits wind it, and its fastest mode is 4 to 13 cells at
+512). The plan below is as first written.
 
 **Stage 4, 3D Cartesian.** The MHD path takes `gr/metric.wgsl`: the conversions gain lapse,
 shift and $`\gamma`$; the flux pass evaluates the metric at each face; the update adds the
@@ -557,11 +564,13 @@ metric through `gr_hllc.wgsl`'s frame with the field's components, on the unifor
 Tests `srmhd-hlld` (a contact and a sheared layer at rest held to one cell where HLLE spreads
 them over 8 and 32; the Balsara tube 41% nearer the converged answer) and `grmhd-hlld` (the
 monopole inflow as HLLE; the (R, z) torus's field energy up 36.8 times in one turn against
-27.2). It costs 1.5 times HLLE per step. Left: no long run of the torus with it (the funnel's
-strongly magnetized gas is where the root find is likeliest to fail to HLLE; not measured);
-the 3D torus with it is untried.
+27.2). It costs 1.5 times HLLE per step. Long runs with it (2026-12-10; docs section 31, "Long
+runs of the torus presets with either solver"): the (R, z) torus to $`800M`$ at 512 and 1024
+cells and the 3D torus on blocks to $`200M`$, no cell non-finite, the magnetic energy peaking
+18 to 25% above HLLE's. How often the root find falls back to HLLE in the funnel is not
+counted.
 
-Stage 7, not started:
+Stage 7, the one item not started:
 
 - **A long 3D run on a pod.** The magnetized torus on 4 or 5 levels to $`10^4M`$, for the
   saturated accretion rate and the flux on the hole against the published code comparisons
@@ -569,23 +578,9 @@ Stage 7, not started:
   13,679 blocks (above). It needs a paid GPU pod, and a cost estimate first: an A40 takes
   about 115 s per M at 4 levels and 1024 finest.
 
-- **Setup.** `physics.relativity: "general"`, `physics.metric`, the refusals of section 1 as
-  option rules with their reasons, the `torus` part and the `bondi` flow in the schema, the
-  option table and the random tests' draws. Lengths are in code units with $`M`$ free, so
-  $`M = 1`$ makes them gravitational radii.
-- **Presets.** Bondi accretion; a torus in (R, z) with and without a field; a 3D torus on
-  refined blocks; a tilted torus (the Cartesian grid takes any tilt at no cost).
-- **Fields.** $`\rho`$, $`p`$, $`W`$, $`b^2`$, $`\sigma = b^2/\rho`$, $`\beta = 2p/b^2`$, the
-  radial four-velocity, the specific energy $`-u_t`$ (unbound where it exceeds 1) and angular
-  momentum $`u_\phi`$. The excised region drawn black, with the horizon, the ergosphere and
-  the innermost stable orbit as optional outlines.
-- **Tallies.** Mass, energy and angular momentum fluxes and the magnetic flux through a shell
-  just outside the horizon, as time series in the diagnostics graphs and the MCP `diagnostics`
-  tool; `stats`, `slice` and `probe` give proper primitives, as for special relativity.
-- **Floors** for magnetized runs: the cap on $`\sigma`$ (mass added in the normal frame), a
-  least $`\beta`$, and a count of floored cells in the diagnostics.
-- **Docs.** A section 30 of docs/numerics.md with the measured tables; docs/setups.md; the
-  paper's future-work line becomes a subsection. This plan is deleted when it is done.
+The setup options, presets, view fields, horizon tallies, floors and docs that this list
+held as first written are stage 6's, and are built (stage 6's section above). The paper's
+subsection is written. This plan is deleted when the pod run is done or dropped.
 
 ## 9. Open questions and risks
 

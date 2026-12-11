@@ -7,7 +7,7 @@
   "family": "gr-torus",
   "familyName": "Torus around a black hole",
   "variant": "Magnetized, refined mesh",
-  "blurb": "The magnetized torus about the spinning hole on an adaptive mesh: cells of 0.19 M within 6 M of the hole (seven across the horizon’s radius, twice the uniform preset’s) and where the torus’s gas is steep, 0.75 M in the air far from both, about a sixth of the cells of a uniform grid at the finest spacing. The field is wound up by the shear and the gas it lets fall reaches the hole through cells fine enough to follow it. All blocks take one timestep. Slow: about four minutes per 100 M.",
+  "blurb": "The magnetized torus about the spinning hole on an adaptive mesh: cells of 0.19 M within 6 M of the hole (seven across the horizon’s radius, twice the uniform preset’s) and where the torus’s gas is steep, 0.75 M in the air far from both, about a sixth of the cells of a uniform grid at the finest spacing. The field is wound up by the shear and the gas it lets fall reaches the hole through cells fine enough to follow it. Blocks of slow gas take longer steps where that saves enough work (on a large mesh; at the default memory all take one timestep). Slow: about four minutes per 100 M.",
   "domain": {
     "ndim": 3,
     "n": 256,

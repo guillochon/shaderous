@@ -5946,6 +5946,41 @@ velocity and field, so the state is rebuilt from those at the cooled pressure, o
 | the magnetized 3D torus on 3 levels (512 finest, 645 blocks), to $`8M`$, bins up to 8 times apart | mass, magnetic and internal energy and $`\dot M`$ within $`10^{-3}`$ of one timestep's ($`10^{-7}`$, $`2\times10^{-6}`$, $`3\times10^{-6}`$, $`7\times10^{-4}`$); 0.73 of the block updates, but 48 s against 44 s: the deposits and the cycles' bookkeeping cost more than the updates saved, and the automatic choice (which wants under 0.65 with a field) keeps one timestep |
 | the same on 4 levels (1024 finest) with the block budget of 40 GB: 13,679 blocks, 7,300 of them finest; an A40, to $`3M`$ | 0.63 of the block updates; 320 s against 354 s with one timestep when held on, 302 s and 305 s (two runs) under the automatic choice, which kept them: 14% less time. Mass the same to 7 digits, magnetic and internal energy within $`2\times10^{-4}`$ |
 
+**The magnetorotational instability** (`grmhd-rz-mri`). The loop of the torus presets is wound
+up by the orbits from the first step, and at 512 cells its fastest mode
+($`\lambda = 2\pi v_{Az}/\Omega`$) spans only 4 to 13 cells between $`7M`$ and $`12M`$, so a
+growth rate does not come cleanly out of those runs: the part of $`B_R`$ that is even about the
+midplane (none at the start) sits near $`3\times10^{-4}`$ of the vertical field for 350 to
+$`400M`$ and then grows to order one by $`600M`$, at 0.021 and 0.034 per $`M`$ in two runs of one
+setup. The test instead threads the torus's dense part with a uniform vertical field $`B_0`$
+($`A_\phi = B_0R^2w/2`$, $`w`$ rising from 0 to 1 between densities of 0.1 and 0.4 of the peak),
+which the orbits do not wind, and follows the root mean square of $`B_R`$ over
+$`8M < R < 10M`$, $`|z| < M`$, which starts at zero. The field's own force disturbs the torus at
+once ($`B_R`$ at 0.07 to 0.1 of $`B_0`$ by $`20M`$, less for a weaker field), and the rate is the
+fit to $`\ln B_R`$ from its last sample below $`0.1B_0`$ to its first above $`B_0`$. Linear
+theory's fastest rate is $`\tfrac12|d\Omega/d\ln R|`$, 0.034 per $`M`$ at $`8M`$ and 0.025 at
+$`10M`$ for this torus's constant angular momentum, times a factor between 1 and 4/3 around a Kerr
+hole ([Gammie 2004](https://doi.org/10.1086/423443)).
+
+| run | growth rate per $`M`$ |
+|---|---|
+| `grmhd-rz-mri`: 512 cells, $`B_0 = 0.0088`$, to $`160M`$, HLLE; HLLD | 0.035; 0.035 (the field peaks at $`1.8B_0`$ in both) |
+| the same at 1024 cells, HLLE | 0.035 |
+| 512 cells, $`B_0 = 0.0176`$; 1024 cells, $`B_0 = 0.0044`$ | 0.038; 0.041 |
+| $`B_0 = 0.0005`$, 512 and 1024 cells (a field 18 times weaker) | no exponential growth by $`250M`$ |
+
+**Long runs of the torus presets with either solver** (the headless runner; values in
+`paper/research/gr-validation.md`):
+
+| run | HLLE | HLLD |
+|---|---|---|
+| `gr-torus-field-rz` to $`800M`$, 512 cells: steps; peak magnetic energy over its start; mass left | 37,384; 141 at $`605M`$; 0.938 | 37,860; 166 at $`535M`$; 0.925 |
+| the same at 1024 cells | 76,712; 186 at $`630M`$; 0.904 | 76,527; 221 at $`590M`$; 0.893 |
+| `gr-torus-field-amr` (3D, 512 finest, 645 blocks) to $`200M`$: steps; magnetic energy over its start; mass change; $`\nabla\cdot B`$ | 5,910; 49.8; $`-5.6\times10^{-6}`$; $`1.5\times10^{-7}`$ | 5,419; 62.1; $`-5.8\times10^{-6}`$; $`1.1\times10^{-7}`$ |
+
+No cell went non-finite in any of them. The largest Lorentz factor reaches its limit of 50 in
+the funnel of the (R, z) runs with both solvers.
+
 **Not yet:** species with a metric; with a field, also curved coordinates other than
 (R, z) and resistivity.
 
