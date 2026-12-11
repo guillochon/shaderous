@@ -1,0 +1,397 @@
+# Plan: a metric that evolves (numerical relativity)
+
+Status: draft, 2026-12-10. Nothing here is built. Speeds, memory and the single-precision
+figures below are estimates, not measurements; stage 1 replaces the last with measurements
+before anything is built on the GPU, and may end the plan.
+
+## 1. Goal
+
+Solve Einstein's equations for the metric together with the gas, so that the spacetime is made
+by what is in the box: a neutron star that holds itself up, rings and collapses to a black hole;
+a black hole that moves; two black holes that fall together, merge and ring down, with the
+gravitational wave read off the grid; and, on a pod, two neutron stars. The fixed Kerr metric of
+docs/numerics.md section 31 stays as it is, for runs whose gas is too light to matter.
+
+| Stage | Result | Size |
+|---|---|---|
+| 1 | Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decides whether the plan goes on | Medium |
+| 2 | Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
+| 3 | Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
+| 4 | Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
+| 5 | Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
+| 6 | Orbiting black holes: initial data with spin and momentum, the metric on per-block timesteps, a few orbits and a merger | Large |
+| 7 | What a person sees: setup options, presets, view fields, tallies, docs, the paper | Medium |
+| 8 | Neutron-star binaries, with a field; axisymmetric (R, z) runs. On a pod | Open |
+
+Stage 4 does not depend on stages 2 and 3 and can be built beside them. Stages 1 to 5 are
+perhaps three to five weeks of sessions; stage 6 as much again.
+
+### Non-goals
+
+- Replacing the fixed metric. A torus around a hole does not need Einstein's equations, and
+  the closed-form metric is exact, free and costs no memory.
+- Spacetimes that are not asymptotically flat (cosmology with a perturbed metric), and
+  alternative theories of gravity.
+- Neutrinos, a nuclear equation of state at finite temperature and its composition, radiation
+  on a curved metric. The gas is section 31's: an ideal gas with or without a field. A cold
+  polytrope with a thermal part is the one addition (stage 5).
+- Waveforms good enough for data analysis. The aim is the physics shown correctly and measured
+  to percent level, not phase errors of a hundredth of a radian over twenty orbits.
+- Solving the constraints for arbitrary matter on the GPU. Initial data come from closed forms,
+  from an ordinary differential equation, from one elliptic equation solved on the CPU in
+  float64 (stage 6), or from a file (stage 8).
+- Ray-traced images. The views show the coordinate grid.
+
+## 2. Formulation
+
+### Which form of the equations
+
+Z4c ([Bernuzzi & Hilditch 2010][BH10]; [Hilditch et al. 2013][H13]): the conformal
+decomposition of BSSN ([Shibata & Nakamura 1995][SN95]; [Baumgarte & Shapiro 1999][BS99]) with
+one more field, $`\Theta`$, which makes the Hamiltonian constraint's violation a wave that
+leaves the grid, and with damping terms ($`\kappa_1`$, $`\kappa_2`$) that make violations decay.
+BSSN leaves that violation where it was made. In float32 every step makes some, so the choice
+matters more here than in a float64 code. Z4c is BSSN plus a few terms, so stage 1 measures
+both from one reference. CCZ4 is the alternative with the same properties; Z4c is preferred
+because it is what the block-structured GPU codes nearest to this one run
+([Daszuta et al. 2021][D21]; [Zhu et al. 2024][Z24]).
+
+Fields, 22 in all: the conformal factor $`\chi = \gamma^{-1/3}`$, the conformal metric
+$`\tilde\gamma_{ij}`$ (6, unit determinant), $`\hat K = K - 2\Theta`$,
+$`\tilde A_{ij}`$ (6, trace-free), $`\Theta`$, $`\tilde\Gamma^i`$ (3), the lapse $`\alpha`$ and
+the shift $`\beta^i`$ (3).
+
+Gauge: the moving-puncture gauge ([Campanelli et al. 2006][C06]; [Baker et al. 2006][B06]),
+which lets black holes sit on the grid with nothing cut out and move across it:
+
+```math
+\partial_t\alpha = \beta^i\partial_i\alpha - 2\alpha\hat K, \qquad
+\partial_t\beta^i = \beta^j\partial_j\beta^i + \tfrac34\tilde\Gamma^i - \eta\beta^i ,
+```
+
+the shift in its integrated form, which needs no further field.
+
+### What is stored
+
+The departures from flat space, never the fields themselves: $`\chi - 1`$,
+$`\tilde\gamma_{ij} - \delta_{ij}`$ and $`\alpha - 1`$; the other fields are already zero in
+flat space. This is section 31's rule ("flat space plus a term, formed on its own") carried to
+a stored metric, and it is what lets a weak field far from the source keep its bits. Every
+expression in the shader is written in the departures: $`\tilde\gamma^{ij}`$ as
+$`\delta^{ij}`$ minus a series or a cofactor form in the departure, $`1/\chi`$ as
+$`1 - (\chi - 1)/\chi`$, and so on. The float64 reference is written the same way, so that
+rounding it gives the shader's arithmetic.
+
+Six `rgba32float` textures hold the 22 fields (two channels spare), in the uniform grid's
+textures and in the block atlas. With two copies for reading and writing and one accumulator
+for the time integrator that is 288 bytes a cell, several times what the gas takes: the
+metric is most of a run's memory. Stage 2 counts what a 2.5 GB budget holds; the estimate is
+about 4 million cells, or a thousand blocks.
+
+After each step the algebraic constraints are enforced, as every such code does:
+$`\det\tilde\gamma = 1`$ and $`\tilde A_{ij}`$ trace-free, and $`\chi`$ and $`\alpha`$ kept
+above small floors.
+
+### Space and time
+
+- **Fourth-order centered differences** for every derivative, the advection terms
+  $`\beta^i\partial_i`$ included, with Kreiss-Oliger dissipation. Blocks carry two ghost
+  layers, which is exactly a fourth-order centered stencil. The lopsided advection stencils
+  and the sixth-derivative dissipation that fourth-order codes usually pair with it need three.
+  Stage 1 measures in float64 whether two layers do (centered advection, fourth-derivative
+  dissipation, which costs an order of accuracy in the dissipation term) or whether the blocks
+  must grow to three for a run with an evolving metric. Second order throughout is the
+  fall-back that needs nothing new from the grid, and stage 1 measures it too: it is enough for
+  a star, not for an orbit.
+- **Mixed derivatives need the cells across a block's edges and corners**, which the gas's
+  passes never read without a field. With a field the tree already keeps edge neighbors
+  (docs section 21). Stage 3 extends the texel lookup of `amr/assemble.wgsl` to corners for the
+  metric's textures.
+- **Time: the classical fourth-order Runge-Kutta step**, method of lines, one timestep for
+  every block at first. The metric's speed limit is light's everywhere, so the step is
+  $`\Delta t = C\,\Delta x_\text{finest}`$ with $`C`$ near 0.25 to 0.4, close to what
+  relativistic gas already takes.
+- **Coupling to the gas at second order.** The gas keeps its predictor-corrector. Within one
+  step: the metric's first stage takes the stress-energy at $`t^n`$; the gas's predictor runs on
+  the metric at $`t^n`$; the metric's second and third stages take the stress-energy of the
+  half-step state; the gas's corrector runs on the metric of the third stage (at
+  $`t^{n+1/2}`$); the metric's fourth stage takes the stress-energy of the new state. No pass
+  runs twice, and the metric the fluxes see is time-centered.
+
+### Edges of the box
+
+Outgoing-wave (Sommerfeld) conditions on every field: at the outermost cells the right-hand
+side is $`-v\,(x^i/r)\partial_if - v\,(f - f_\infty)/r`$ with one-sided differences, $`v`$ the
+field's speed. They reflect at the percent level, so the box is made large with coarse blocks
+(a root grid of side $`500M`$ to $`1000M`$ costs little on blocks). Reflecting faces take each
+tensor component's parity, so a head-on collision runs in an octant and an orbit in half the
+box.
+
+### Refinement
+
+Metric fields are not conserved quantities. A new fine block is filled by fourth-order
+interpolation without limiting, a coarse ghost of a fine block the same, and a coarse cell
+under fine ones takes their mean. No flux matching is needed for the metric; the gas keeps its
+own. What is refined:
+
+- **Around each black hole**: nested regions of fixed size per level, centered on the hole's
+  tracked position ($`\dot x^i_\text{p} = -\beta^i(x_\text{p})`$, integrated on the CPU from a
+  small readback, a few steps late, as the mesh's indicators are now). The rule "keep every
+  block near a point mass at the finest level" (docs section 17) is the starting point; it
+  gains a radius per level.
+- **Around dense gas**: `refineDense`, as the star presets do.
+- **Elsewhere**: fixed nested boxes out to the wave zone. Löhner's indicator on $`\chi`$ is
+  tried, but smooth $`1/r`$ fields do not raise it, so fixed boxes are the expected answer.
+
+### Gas on an evolving metric
+
+Section 31's scheme reads its metric through one file, `gr/metric.wgsl`, written for
+Kerr-Schild: $`H`$, $`l_\mu`$ and their gradients, with $`\sqrt{-g} = 1`$. An evolved metric
+has none of that. Stage 4 adds a second implementation of the same interface, which returns
+$`\alpha`$, $`\beta^i`$, $`\gamma_{ij}`$, $`\sqrt\gamma`$ and their first derivatives from the
+stored fields, and changes what the general case needs:
+
+- **Densitized variables.** The stored gas state becomes $`\sqrt\gamma`$ times section 31's
+  $`(D, S_i, \tau)`$, and the face field $`\sqrt\gamma B^i`$, so that the divergence and
+  constrained transport stay the grid's own. On Kerr-Schild $`\sqrt\gamma`$ is $`1/\alpha`$
+  and section 31's state is recovered, which is the test.
+- **An energy source.** The metric changes in time, so the energy equation gains the source in
+  $`K_{ij}`$ and $`\partial_i\alpha`$ of the usual 3+1 form
+  ([Banyuls et al. 1997][Ban97]). Energy is no longer conserved to rounding; the constraints
+  measure the error instead.
+- **The metric at a face** is the fourth-order mean of the cells along the face's normal, two
+  on each side. The two cells that share a face read the same four cells in the same order, so
+  their fluxes agree to the bit and conservation without stored fluxes holds as it does now.
+  Across a refinement boundary the coarse cell forms the fine faces' metric from the fine
+  cells, as it forms their gas states.
+- **The stress-energy the metric needs**, $`\rho_\text{ADM}`$, $`S_i`$ and $`S_{ij}`$ of the
+  normal observer, comes from the gas's primitives in the assemble pass, into two more
+  textures (10 numbers).
+- **Inside a black hole** the gas is not cut out by radius, since the hole moves. Where the
+  lapse is below a threshold (0.2 to 0.3) the gas is held at the floor and its stress-energy
+  left out of the metric's source.
+
+The recovery, the Riemann solvers through the face's orthonormal frame, floors and cooling
+are section 31's, with $`\gamma_{ij}`$ now a full symmetric matrix where Kerr-Schild's was a
+rank-one change of the identity.
+
+## 3. Single precision
+
+No numerical relativity code runs in float32. Whether this one can is the plan's first
+question, and it is answered in float64 with every operation rounded (`Math.fround`), as
+section 31's was (`tests/unit/grmhd_f32.test.ts`), before any shader is written.
+
+What to expect, to be replaced by stage 1's table:
+
+- **Second derivatives are where bits are lost.** Differencing a field of size $`u`$ that
+  varies over a length $`L`$ on cells of $`\Delta x`$ leaves a rounding error of about
+  $`\epsilon\,u/\Delta x^2`$ in a second derivative of size $`u/L^2`$: a relative error of
+  $`\epsilon\,(L/\Delta x)^2`$, with $`\epsilon = 6\times10^{-8}`$. At 30 cells per scale
+  length that is $`5\times10^{-5}`$; at 300 it is $`5\times10^{-3}`$. Storing departures from
+  flat space is what makes $`u`$ the size of the field's variation and not one. The rule that
+  follows is unusual: a smooth region must not be over-resolved. Nested boxes around a hole
+  keep $`r/\Delta x`$ between about 8 and 64 at every level, which is the comfortable range.
+- **The noise is constraint violation made at every step**, at every point. That is the
+  "robust stability" testbed of [Alcubierre et al. (2004)][AwA1] and
+  [Babiuc et al. (2008)][AwA2], with a noise amplitude set by the arithmetic and some $`10^3`$
+  times larger than the testbed's. A formulation that passes it with damping is the first
+  requirement.
+- **The state's own update** adds $`\Delta t`$ times a rate to a stored number $`10^5`$ times
+  in a long run, and each addition rounds. If that random walk shows in stage 1, the
+  integrator's accumulator carries the lost low bits (compensated summation; the face fields of
+  MHD already keep such a compensation, docs section 21), at the cost of one more copy of the
+  fields.
+- **Waves are large enough.** At $`100M`$ from an equal-mass merger the wave's strain is near
+  $`10^{-3}`$, a tenth of the static departure $`M/r`$ it rides on, so float32 holds it to
+  about six digits of its own size.
+- **A star's balance** is the gradient of $`\alpha - 1`$ against the pressure gradient, the
+  same subtraction as a Newtonian star's, for which the code has its well-balanced
+  reconstruction and settled initial states (docs sections 8 and 16). Stage 5 measures the
+  drift of a star at rest and decides whether the relativistic star needs the same.
+
+Stage 1 ends with a table of these and a decision. If a single black hole cannot be held for
+$`1000M`$ at the resolution a laptop affords with constraints that stay bounded, the plan
+stops there, and the finding is written into docs/numerics.md section 31 as the reason.
+
+## 4. Stage 1: the float64 reference, and float32's limits
+
+`src/reference/z4c.ts`: the right-hand sides of Z4c and BSSN in the stored (departure) form,
+the constraints, the gauge, dissipation and the Runge-Kutta step on a uniform grid with periodic
+or outgoing-wave edges, in one, two and three dimensions; a switch that rounds every operation.
+Unit tests:
+
+- the constraints and the right-hand side of exact stationary data vanish to the stencil's
+  order (Schwarzschild in isotropic and in Kerr-Schild coordinates, the latter from
+  `src/reference/gr_metric.ts`);
+- the testbeds: robust stability, the linear wave, the gauge wave and the shifted gauge wave,
+  for 1000 crossing times, with their published pass criteria;
+- a single puncture in one octant at a coarse resolution: the lapse collapses, the slice
+  settles to a trumpet, the constraints stay bounded;
+- each of these again with rounding, with two and with three ghost layers' worth of stencil,
+  at second and at fourth order, with BSSN and with Z4c, with and without the compensated
+  update.
+
+Results: the table of section 3, the choice of formulation, order, ghost layers, damping and
+dissipation coefficients, and go or stop.
+
+## 5. Stage 2: vacuum on the GPU, uniform grid
+
+- The six textures, the right-hand-side pass, the Runge-Kutta combination passes, the
+  algebraic constraints, the constraint norms as a reduction, outgoing-wave and reflecting
+  edges, all in `src/gr/z4c*.wgsl` behind `physics.metric.evolve`.
+- The right-hand side is long (some thousands of operations a cell). It is split into passes
+  only if a single shader will not compile or runs slowly; the Ricci tensor is the natural
+  cut.
+- Tests `nr-*`: the testbeds against the float64 reference run with rounding, to a few units
+  of rounding after 20 steps and by their own criteria after 1000 crossing times; a single
+  puncture in an octant held for $`1000M`$ with the Hamiltonian constraint's norm bounded and
+  the horizon's mass (stage 3's measure) within 1%; convergence at the order chosen.
+- Measured: cell updates per second, and the memory per cell. These decide what stage 6 can
+  afford.
+
+## 6. Stage 3: vacuum on blocks, and waves
+
+- The metric's textures in the atlas; corner and edge neighbors for its stencils;
+  fourth-order prolongation, mean restriction; the fields carried through a re-mesh.
+- The tracked position of each hole, and the nested refinement around it.
+- Brill-Lindquist data, which is in closed form: any number of holes at rest,
+  $`\psi = 1 + \sum m_a/2|x - x_a|`$.
+- The wave: the Weyl scalar $`\psi_4`$ from the fields the right-hand side already forms, in a
+  pass of its own run only when asked; sampled on spheres by the CPU and projected on the
+  spin-weighted harmonics of $`l = 2`$.
+- A black hole's mass and spin. First the simplest measure that works (the area of the
+  surface where the expansion of outgoing light changes sign, searched as a radius per
+  direction from the tracked position on the CPU); a full horizon finder only if that fails.
+- Tests: a single hole on five levels as on the uniform grid; a hole given a push by the gauge
+  crossing a refinement boundary without a lasting kick in the constraints; two equal holes
+  head-on from rest, in an octant, with the radiated energy against the published value for
+  the same separation; the ring-down's frequency and decay against the least-damped mode of a
+  Schwarzschild hole, $`M\omega = 0.3737 - 0.0890\,i`$; fourth-order convergence of the wave.
+
+## 7. Stage 4: gas on a stored metric
+
+Independent of stages 2 and 3: the fields are filled once from a closed form and not evolved.
+
+- The second implementation of the metric interface, the densitized state, the energy source,
+  the face metric, the stress-energy textures (section 2).
+- Tests: section 31's `gr-bondi`, `grmhd-bondi`, `gr-torus`, `grmhd-torus` and `gr-hllc`
+  (the (R, z) tests wait for stage 8), with the Kerr-Schild metric sampled into the
+  stored fields, within their own bounds and close to the closed-form runs (the difference is
+  the fourth-order face mean against the exact face value). A star of
+  Tolman-Oppenheimer-Volkoff in its own frozen metric (the Cowling approximation): its central
+  density held, its radial mode's frequency against the published Cowling value
+  ([Font et al. 2002][F02]).
+- A cold polytrope with a thermal part, $`p = K\rho^\Gamma + (\Gamma_\text{th} - 1)\rho
+  \varepsilon_\text{th}`$, if the ideal gas alone cannot hold the star's surface; the floors of
+  section 31 with a density that follows the star, not $`r^{-3/2}`$.
+
+## 8. Stage 5: gas and metric together
+
+- The interleaved step of section 2. The stress-energy into the right-hand side, with
+  $`8\pi`$ in the units $`G = c = 1`$; `physics.metric.mass` no longer sets the scale, the
+  gas does.
+- Initial data: the star from its ordinary differential equations in isotropic coordinates,
+  integrated on the CPU in float64; several stars far apart superposed, which violates the
+  constraints slightly and is where the damping earns its place.
+- Tests `nr-star-*`: a stable star for ten dynamical times with the central density's drift
+  and the constraints bounded; its fundamental radial mode against the published full-relativity
+  frequency, which differs from the Cowling one by nearly a factor of two and so tests the
+  coupling; a star on the unstable branch migrating to the stable one or, pushed inward,
+  collapsing: the lapse falls, a horizon appears with the star's mass, the gas inside is held
+  at the floor and the run goes on; a star moving across the grid at 0.1 through refinement
+  boundaries.
+
+## 9. Stage 6: orbiting black holes
+
+- Initial data with momentum and spin (Bowen-York punctures:
+  [Brandt & Brügmann 1997][BB97]): one nonlinear elliptic equation for a regular function,
+  solved on the CPU in float64 in a worker and interpolated onto the blocks. The GPU's
+  multigrid is not used: float32 would put a floor under the constraints from the first step.
+- The metric on per-block timesteps. With one timestep for every block, eight levels cost
+  several times what the finest level alone costs; an inspiral of $`1000M`$ at $`M/64`$ is
+  some $`10^{12}`$ cell updates of four stages each, a day or more on a desktop GPU by the
+  guess that stage 2 replaces. The existing bins (docs section 18) are extended to the metric:
+  a slower block's ghost cells are filled from the coarser block's fields interpolated in
+  time, here from the Runge-Kutta stages. This is the part of the plan most likely to cost
+  more than its size says.
+- Tests: an equal-mass binary without spin from a few orbits out: the number of orbits, the
+  merger time and the wave against a published run from the same data; the final hole's spin
+  against 0.69 and the energy radiated; a hole with spin held, its spin measured.
+
+## 10. Stage 7: what a person sees
+
+- **Setup.** `physics.metric.evolve`, the gauge and damping parameters with defaults, the
+  parts `puncture` (mass, position, momentum, spin) and `tov` (central density, polytrope,
+  velocity), the refusals as option rules with their reasons, the option table and the random
+  tests' draws.
+- **Presets.** One black hole; two head-on; a star ringing; a star collapsing; an orbiting
+  pair if stage 6 is built.
+- **Fields.** The lapse, $`\chi`$, $`K`$, the two constraints, $`\psi_4`$; the horizon drawn
+  as an outline.
+- **Tallies.** Constraint norms, each hole's position, mass and spin, the wave's $`l = 2`$
+  modes at a chosen radius and the energy it has carried off, as time series in the diagnostics
+  graphs and the MCP `diagnostics` tool. A run whose constraints grow past a bound says so.
+- **Files.** The metric's fields in saved states and `.athdf` outputs.
+- **Docs and paper.** A section of docs/numerics.md with the measured tables; docs/setups.md;
+  a subsection of the paper after `sec:grmhd`. This plan is deleted when it is done.
+
+## 11. Stage 8: open
+
+- **Neutron-star binaries.** Equilibrium data for two stars in orbit are not something a
+  browser solves; they are read from a file made by a public initial-data code. With a field
+  this is the run that uses everything section 31 built. It is a pod run: the cost estimate
+  comes from stage 6's measured rates.
+- **Axisymmetric (R, z).** A head-on collision or a rotating star's collapse in two
+  dimensions is the run a laptop could do at high resolution, as (R, z) was for the torus.
+  The tensor equations on the axis need care ($`1/R`$ terms that cancel analytically and not
+  in float32), which is why it is not an early stage.
+
+## 12. Open questions and risks
+
+1. **Float32** (section 3). The whole plan rests on stage 1's answer. The likely failure is
+   not an explosion but constraints that settle at a level too high to trust a mass to 1%.
+2. **Memory.** At about 290 bytes a cell the default budget holds a thousand blocks. Two
+   holes with eight levels each fit only with small nested regions; a star fits easily.
+   Dropping the integrator's accumulator for a low-storage scheme saves a third.
+3. **Two ghost layers.** If stage 1 says three are needed, every block of a run with an
+   evolving metric grows by a third in memory, and the atlas's layout gains a second block
+   size.
+4. **Shader size.** The right-hand side may exceed what a WGSL compiler turns around in
+   reasonable time on some backends (the update pipeline already takes 2.5 s to compile), and
+   Firefox has crashed on large function-local arrays. Tensors are written out as scalars, not
+   as arrays indexed at run time.
+5. **Per-block timesteps for the metric** (stage 6). Without them orbits are a pod run; with
+   them the time interpolation at bin boundaries is a known source of reflections.
+6. **Horizon measures.** Mass and spin to 1% need a horizon found to a fraction of a cell. The
+   cheap search may not be enough for spinning or just-merged holes.
+7. **Initial data for stars in orbit** depend on a file from another code, and on its license
+   and format.
+
+## References
+
+Each link was resolved in SciX on 2026-12-10 and is the paper named. Figures quoted from them
+in the docs or the paper are to be read from the papers, not from this plan.
+
+[SN95]: https://doi.org/10.1103/PhysRevD.52.5428
+[BS99]: https://doi.org/10.1103/PhysRevD.59.024007
+[BH10]: https://doi.org/10.1103/PhysRevD.81.084003
+[H13]: https://doi.org/10.1103/PhysRevD.88.084057
+[C06]: https://doi.org/10.1103/PhysRevLett.96.111101
+[B06]: https://doi.org/10.1103/PhysRevLett.96.111102
+[AwA1]: https://doi.org/10.1088/0264-9381/21/2/019
+[AwA2]: https://doi.org/10.1088/0264-9381/25/12/125012
+[Ban97]: https://doi.org/10.1086/303604
+[BB97]: https://doi.org/10.1103/PhysRevLett.78.3606
+[F02]: https://doi.org/10.1103/PhysRevD.65.084024
+[D21]: https://doi.org/10.3847/1538-4365/ac157b
+[Z24]: https://arxiv.org/abs/2409.10383
+
+- Shibata & Nakamura (1995); Baumgarte & Shapiro (1999): the BSSN form.
+- Bernuzzi & Hilditch (2010); Hilditch et al. (2013): Z4c and its constraint damping.
+- Campanelli et al. (2006); Baker et al. (2006): moving punctures.
+- Alcubierre et al. (2004); Babiuc et al. (2008): the standard testbeds.
+- Banyuls et al. (1997): relativistic hydrodynamics in 3+1 conservative form.
+- Brandt & Brügmann (1997): puncture initial data.
+- Font et al. (2002): a relativistic star's modes on a three-dimensional grid.
+- Daszuta et al. (2021): Z4c on block-based refinement (GR-Athena++).
+- Zhu et al. (2024): Z4c on GPUs (AthenaK).

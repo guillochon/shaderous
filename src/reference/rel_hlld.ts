@@ -1,6 +1,6 @@
 // Float64 relativistic HLLD (Mignone, Ugliano & Bodo 2009, MNRAS 393, 1141; "MUB"), in flat
 // space and, through the orthonormal frame of the normal observer at a face, on a Kerr-Schild
-// metric (plans/general-relativity.md stage 7; docs/numerics.md section 31). The GPU's is
+// metric (docs/numerics.md section 31). The GPU's is
 // mhd/riemann/rel_hlld.wgsl, which this mirrors step by step.
 //
 // Five waves: the two fast waves (speeds lL, lR, the HLLE estimates), two Alfven waves and the

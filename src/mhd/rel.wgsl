@@ -1,4 +1,4 @@
-// Relativistic MHD (plans/general-relativity.md stages 3 and 4; float64 mirror
+// Relativistic MHD (docs/numerics.md section 31; float64 mirror
 // src/reference/grmhd.ts): the stored state of gas with a field, its primitives, the recovery,
 // and what the HLLE flux needs, c = 1. The stored state is (D, S_i, E) with the proper internal
 // energy e beside it, as for relativistic gas without a field (hydro/sr.wgsl), and the field

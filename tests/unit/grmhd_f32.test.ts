@@ -1,5 +1,5 @@
-// What single precision keeps of GRMHD on a Kerr-Schild metric (plans/general-relativity.md
-// section 3): the reference with every operation of the state, its conversion to the normal
+// What single precision keeps of GRMHD on a Kerr-Schild metric (docs/numerics.md section 31):
+// the reference with every operation of the state, its conversion to the normal
 // observer's and the recovery rounded to float32, and the force balance of a torus with its
 // fluxes and their differences rounded.
 import { describe, expect, it } from 'vitest';

@@ -1,4 +1,4 @@
-// Special-relativistic MHD in one dimension in float64 (plans/general-relativity.md stage 3):
+// Special-relativistic MHD in one dimension in float64 (docs/numerics.md section 31):
 // the scheme of the GPU's MHD path (mhd/flux.wgsl, mhd/update.wgsl with mhd/rel.wgsl) on a line,
 // where the field along the line is constant and needs no constrained transport. The van Leer
 // predictor-corrector: a half step with first-order HLLE fluxes of the start, then a full step

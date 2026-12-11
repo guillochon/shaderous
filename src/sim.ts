@@ -244,7 +244,7 @@ export interface SimConfig {
    */
   relativity: 'off' | 'special' | 'general';
   /**
-   * General relativity (relativity 'general'; plans/general-relativity.md, gr/metric.wgsl): the
+   * General relativity (relativity 'general'; docs/numerics.md section 31, gr/metric.wgsl): the
    * black hole whose fixed Kerr metric, in Cartesian Kerr-Schild coordinates with G = c = 1,
    * the gas moves on. `mass` and `spin` (a, along +z, |a| < mass); `pos` its place in the run's
    * coordinates (the origin unless given); cells within `excise` of it (the Kerr-Schild radius;
@@ -1104,7 +1104,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (c.problem.shear || cosmologyOf(c)) return 'not in a shearing box or comoving coordinates';
   if (isSelfGravity(c.gravity) || uniformField(c).some((v) => v !== 0) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim) ?? []).length > 0 || c.problem.galaxy) return 'not with gravity of any kind: Newtonian gravity with relativistic gas is not consistent';
   if (radiationOn(c)) return 'not with radiation';
-  // With a magnetic field (mhd/rel.wgsl; plans/general-relativity.md stage 3): the uniform
+  // With a magnetic field (mhd/rel.wgsl; docs/numerics.md section 31): the uniform
   // Cartesian grid, ideal MHD, HLLE.
   if (c.problem.mhd) {
     if ((c.problem.geometry ?? 'cartesian') !== 'cartesian' && !cylindrical(c)) return 'with a magnetic field: in Cartesian coordinates or axisymmetric (R, z) only, so far';
@@ -1116,7 +1116,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (rotationOf(c).some((v) => v !== 0) || c.problem.frame) return 'not in a rotating or accelerating frame';
   if (c.problem.damping || c.driving.accel > 0 || (c.startDamping?.rate ?? 0) > 0) return 'not with damping zones, driving or start-up damping';
   if (c.problem.moving?.length || c.cutCells || particlesOn(c) || c.problem.debris) return 'not with moving obstacles, partly filled cells, particles or debris tallies';
-  // On a metric (plans/general-relativity.md stage 2): the uniform 3D Cartesian grid so far.
+  // On a metric (docs/numerics.md section 31): the uniform 3D Cartesian grid so far.
   if (generalRelativity(c)) {
     const m = metricOf(c)!;
     if (!(m.mass > 0) || !(Math.abs(m.spin) < m.mass)) return 'the hole\u2019s mass must be positive and its spin below its mass';

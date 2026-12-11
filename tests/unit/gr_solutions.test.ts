@@ -1,5 +1,5 @@
 // Exact flows on the Kerr metric and the discretization's rate of change on them
-// (plans/general-relativity.md section 4).
+// (docs/numerics.md section 31).
 import { describe, expect, it } from 'vitest';
 import { blFunctions, fourVelocity, g4, isco, keplerOmega, ksPoint, metricAt, type BlackHole, type V3 } from '../../src/reference/gr_metric';
 import { bondi, fmTorus } from '../../src/reference/gr_solutions';

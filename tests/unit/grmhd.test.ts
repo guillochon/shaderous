@@ -1,4 +1,4 @@
-// General-relativistic MHD on a Kerr-Schild metric, float64 reference (plans/general-relativity.md).
+// General-relativistic MHD on a Kerr-Schild metric, float64 reference (docs/numerics.md section 31).
 import { describe, expect, it } from 'vitest';
 import { FLAT, dg4, g4, g4inv, metricAt, type BlackHole, type MetricAt, type V3 } from '../../src/reference/gr_metric';
 import { hllcFlux, hlleFlux, kinematics, physFlux, primToCons, recover, recoverHydro, source, stressEnergy, toNormal, waveSpeeds, type GrPrim } from '../../src/reference/grmhd';

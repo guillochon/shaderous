@@ -1,4 +1,4 @@
-// Special-relativistic MHD on the GPU (plans/general-relativity.md stage 3; mhd/rel.wgsl): the
+// Special-relativistic MHD on the GPU (docs/numerics.md section 31; mhd/rel.wgsl): the
 // first shock tube of Balsara (2001) against the float64 step on a line
 // (reference/srmhd_1d.ts), an exact Alfven wave of large amplitude at second order, and a
 // relativistic Orszag-Tang vortex for conservation and the field's divergence.

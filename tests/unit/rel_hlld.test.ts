@@ -1,4 +1,4 @@
-// Relativistic HLLD, float64 reference (src/reference/rel_hlld.ts; plans/general-relativity.md stage 7).
+// Relativistic HLLD, float64 reference (src/reference/rel_hlld.ts; docs/numerics.md section 31).
 import { describe, expect, it } from 'vitest';
 import { FLAT, metricAt, type MetricAt, type V3 } from '../../src/reference/gr_metric';
 import { hlleFlux, physFlux, primToCons, waveSpeeds, type GrPrim } from '../../src/reference/grmhd';

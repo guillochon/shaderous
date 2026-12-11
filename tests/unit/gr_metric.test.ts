@@ -1,4 +1,4 @@
-// The Kerr metric in Cartesian Kerr-Schild coordinates, float64 reference (plans/general-relativity.md).
+// The Kerr metric in Cartesian Kerr-Schild coordinates, float64 reference (docs/numerics.md section 31).
 import { describe, expect, it } from 'vitest';
 import {
   FLAT, blFunctions, blToCartesian, dg4, dotLow, dotUp, fourVelocity, g4, g4inv, horizon, isco, keplerOmega, ksPoint, ksRadius, ksSpheroidal,

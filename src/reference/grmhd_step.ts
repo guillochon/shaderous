@@ -1,4 +1,4 @@
-// Float64 GRMHD discretization (plans/general-relativity.md sections 2 and 4): the second-order
+// Float64 GRMHD discretization (docs/numerics.md section 31): the second-order
 // rate of change of a cell from limited linear face states, HLLE with the metric at each face,
 // and the momentum source at the cell center. What the GPU passes are checked against.
 

@@ -249,7 +249,7 @@ The preset `gr-torus-field-amr` (3D, 3 levels, 512 finest, 645 blocks) to 200 M:
 | HLLD | 5,419 | 62.1 | 27.2 | 1.1e-7 | -5.8e-6 | 0 |
 
 The pod measurement (13,679 blocks, 1.1 to 1.2 s a step on an A40, local timesteps 10 to 14%
-less time) is in docs/numerics.md, section 31, and plans/general-relativity.md.
+less time) is in docs/numerics.md, section 31.
 
 The five-wave solver's fall-back rates (0.03% of faces; a fifth) are from the float64 unit
 tests, quoted in docs/numerics.md, section 30, "HLLD".

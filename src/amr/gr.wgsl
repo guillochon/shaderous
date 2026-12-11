@@ -1,4 +1,4 @@
-// General relativity on refined blocks (gr/metric.wgsl; plans/general-relativity.md): a pass
+// General relativity on refined blocks (gr/metric.wgsl; docs/numerics.md section 31): a pass
 // names the block whose cells it addresses, and the metric's position of a texel,
 // gr_cell_x(c), is then that of the block's lattice, ghosts included.
 // Requires amr/grid.wgsl and the relativity slot.

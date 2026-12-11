@@ -5553,8 +5553,8 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 
 Gas on the fixed spacetime of a black hole (`physics.relativity: "general"`,
 `physics.metric`; `gr/metric.wgsl`, the `GR` branches of `hydro/sr.wgsl`; float64 mirrors
-`src/reference/gr_metric.ts`, `grmhd.ts`, `gr_solutions.ts`; the plan, with what is built and
-what is not, is `plans/general-relativity.md`). So far: gas with or without a magnetic field
+`src/reference/gr_metric.ts`, `grmhd.ts`, `gr_solutions.ts`; a metric that evolves is planned
+in `plans/evolving-metric.md`). So far: gas with or without a magnetic field
 (GRMHD), on the uniform 3D Cartesian grid, with the HLLE flux.
 
 **Metric.** Kerr, in Cartesian Kerr-Schild coordinates with $`G = c = 1`$, the spin $`a`$ along
@@ -5982,7 +5982,10 @@ No cell went non-finite in any of them. The largest Lorentz factor reaches its l
 the funnel of the (R, z) runs with both solvers.
 
 **Not yet:** species with a metric; with a field, also curved coordinates other than
-(R, z) and resistivity.
+(R, z) and resistivity. No run of the magnetized 3D torus to the $`10^4M`$ of the published
+comparisons ([Porth et al. 2019](https://doi.org/10.3847/1538-4365/ab29fd)) has been made: on
+4 levels with 1024 cells finest an A40 takes about 115 s per $`M`$ (above), so it needs a paid
+pod for about two weeks or a coarser mesh.
 
 ## References
 

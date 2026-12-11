@@ -1,5 +1,5 @@
 // A fixed Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1
-// (plans/general-relativity.md section 2; its float64 mirror is src/reference/gr_metric.ts):
+// (docs/numerics.md section 31; its float64 mirror is src/reference/gr_metric.ts):
 //   g = eta + 2 H l l,   H = M r^3 / (r^4 + a^2 z^2),   l = (1, (r x + a y) / (r^2 + a^2), (r y - a x) / (r^2 + a^2), z / r),
 // the spin along +z. sqrt(-g) = 1, so volumes, areas and the divergence are the grid's own.
 // With s = sqrt(1 + 2H): lapse 1 / s, shift 2H l_i / s^2, gamma_ij = delta_ij + 2H l_i l_j,
@@ -23,8 +23,8 @@ var<private> g_gr_x: vec3<f32> = vec3<f32>(0.0);
 // The least radius the metric is evaluated at: well inside the held cells, off the ring.
 fn gr_rmin() -> f32 { return max(0.25 * GR_RX, 0.05 * GR_M); }
 
-// An axisymmetric (R, z) run (hydro/common.wgsl cylindrical(); plans/general-relativity.md stage
-// 5) is the plane y = 0 of these coordinates: there the Cartesian components along (x, y, z) of
+// An axisymmetric (R, z) run (hydro/common.wgsl cylindrical(); docs/numerics.md section 31)
+// is the plane y = 0 of these coordinates: there the Cartesian components along (x, y, z) of
 // a vector are its components along the unit vectors of (R, phi, z), and a derivative along x or
 // z is one along R or z of those components. The run's positions are (R, z, 0) and its vectors
 // (R, z, phi): gr_xc takes a position to (x, 0, z), and gr_sw a vector either way. Every

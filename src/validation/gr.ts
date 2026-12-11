@@ -1,4 +1,4 @@
-// General-relativistic hydrodynamics on the GPU (plans/general-relativity.md stage 2;
+// General-relativistic hydrodynamics on the GPU (docs/numerics.md section 31;
 // gr/metric.wgsl, hydro/sr.wgsl): gas on a black hole's fixed Kerr-Schild metric against the
 // steady solutions it should hold, the Bondi-Michel inflow and the Fishbone-Moncrief torus
 // (reference/gr_solutions.ts), and a ring of gas on circular geodesics.

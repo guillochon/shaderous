@@ -334,14 +334,14 @@ fn cell_step(t: vec3<i32>, tf: vec3<i32>, bc: vec3<f32>, axes: i32, dt: f32, dtd
   net_a.y += src_r;
   var u1 = textureLoad(U1, t, 0);
   var u2 = textureLoad(U2, t, 0);
-  // Relativity (mhd/rel.wgsl; plans/general-relativity.md stage 3): the state (D, S, tau) from the
+  // Relativity (mhd/rel.wgsl; docs/numerics.md section 31): the state (D, S, tau) from the
   // fluxes, then the recovery with the cell's field at the end of the stage, which gives the
   // internal energy kept beside it. A recovery that hit a floor or the speed limit rebuilds the
   // state from its primitives.
   if (SR) {
     var fl = 0.0;
     if (STAGE == 1u) { fl = shock_flag(t, axes); }
-    // On a metric (plans/general-relativity.md stage 4): a held cell keeps its state, that of its
+    // On a metric (docs/numerics.md section 31): a held cell keeps its state, that of its
     // gas without a field (mhd/common.wgsl mhd_prim_field); the others gain the metric's momentum
     // source, of the stage's own gas (the start's, or the half step's with the mean of the cell's
     // field at the start and at the end).

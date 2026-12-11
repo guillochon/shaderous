@@ -1,4 +1,4 @@
-// Gas around a black hole, for a run with general relativity (plans/general-relativity.md;
+// Gas around a black hole, for a run with general relativity (docs/numerics.md section 31;
 // gr/metric.wgsl): the two steady solutions the solver is checked against
 // (reference/gr_solutions.ts, validation/gr.ts). Both are built in float64 in Boyer-Lindquist
 // coordinates and carried to the run's Cartesian Kerr-Schild ones; the hole is the setup's

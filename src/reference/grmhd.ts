@@ -1,5 +1,5 @@
 // Float64 general-relativistic MHD of an ideal gas on a fixed Kerr-Schild metric, G = c = 1
-// (plans/general-relativity.md section 2): primitives to the stored state, the stored state to
+// (docs/numerics.md section 31): primitives to the stored state, the stored state to
 // the normal observer's, the recoveries, the physical and HLLE fluxes, the wave speeds and the
 // momentum source. With the flat metric (gr_metric.ts FLAT) and no field this is sr.ts.
 //

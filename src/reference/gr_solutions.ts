@@ -1,5 +1,5 @@
 // Exact stationary flows on the Kerr metric, in Cartesian Kerr-Schild primitives
-// (plans/general-relativity.md section 4): the Bondi-Michel flow onto a hole without spin
+// (docs/numerics.md section 31): the Bondi-Michel flow onto a hole without spin
 // (Michel 1972; Hawley, Smarr & Wilson 1984), with a radial field that does not change it, and
 // the Fishbone & Moncrief (1976) torus. Setups and tests take their states from here.
 

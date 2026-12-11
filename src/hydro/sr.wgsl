@@ -9,7 +9,7 @@
 // Primitives:    Q.a = (rho, u) with u = W v (well conditioned at any speed; v is not).
 // Requires P.
 //
-// General relativity (GR, gr/metric.wgsl; plans/general-relativity.md section 2): on a fixed
+// General relativity (GR, gr/metric.wgsl; docs/numerics.md section 31): on a fixed
 // Kerr-Schild metric the same slots hold D = rho u^t, S_i = T^t_i and E = -T^t_t - D (the energy
 // at infinity less the rest mass, which has no source), and the velocity is u~, the four-velocity
 // projected into the frame of the observer at rest in the slicing. Each function below reads

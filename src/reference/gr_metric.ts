@@ -1,5 +1,5 @@
-// Float64 Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1 (plans/general-relativity.md
-// section 2): g = eta + 2 H l l, with the spin along +z. Everything the relativistic state needs
+// Float64 Kerr metric in Cartesian Kerr-Schild coordinates, G = c = 1 (docs/numerics.md section 31):
+// g = eta + 2 H l l, with the spin along +z. Everything the relativistic state needs
 // is in closed form from H and l, each as "flat space plus a term in H":
 //
 //   lapse alpha = 1 / s, s = sqrt(1 + 2H);   shift beta^i = 2H l_i / s^2;
