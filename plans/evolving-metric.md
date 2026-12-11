@@ -1,8 +1,8 @@
 # Plan: a metric that evolves (numerical relativity)
 
-Status: draft, 2026-12-10. Nothing here is built. Speeds, memory and the single-precision
-figures below are estimates, not measurements; stage 1 replaces the last with measurements
-before anything is built on the GPU, and may end the plan.
+Status: stage 1 done, 2026-12-10, and the answer is to go on (section 4). The reference and
+its float32 twin exist (`src/reference/z4c.ts`); nothing is built on the GPU. Speeds and memory
+below are estimates; the single-precision figures of section 3 are measured.
 
 ## 1. Goal
 
@@ -14,7 +14,7 @@ docs/numerics.md section 31 stays as it is, for runs whose gas is too light to m
 
 | Stage | Result | Size |
 |---|---|---|
-| 1 | Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decides whether the plan goes on | Medium |
+| 1 | Done. Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decided that the plan goes on | Medium |
 | 2 | Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
 | 3 | Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
 | 4 | Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
@@ -181,7 +181,34 @@ No numerical relativity code runs in float32. Whether this one can is the plan's
 question, and it is answered in float64 with every operation rounded (`Math.fround`), as
 section 31's was (`tests/unit/grmhd_f32.test.ts`), before any shader is written.
 
-What to expect, to be replaced by stage 1's table:
+Measured in stage 1 (float64 against the same arithmetic with every operation rounded to
+float32; runs of `tests/unit/z4c_long.test.ts`, fourth order, Z4c with
+$`\kappa_1 = 0.02`$ unless said):
+
+| Run | Float64 | Float32 | Verdict |
+|---|---|---|---|
+| Rates and constraints of a Kerr-Schild hole (spin 0.9, $`\Delta x = 0.1M`$) | $`10^{-7}`$, falling 15 times on halving | rates differ from float64 by under $`10^{-3}`$ | fourth order; rounding in a rate is far below the truncation of a coarse grid |
+| One hole, octant, $`32^3`$ cells of $`M/4`$, $`1000M`$ | Hamiltonian rms beyond $`2M`$ at most 0.0130, 0.0108 at the end; horizon mass 0.999 | 0.0130, 0.0108, 0.999 | the same to four digits |
+| The same with three-cell stencils (lopsided advection, sixth-derivative dissipation) | 0.0129 at most, 0.0081 at the end; horizon mass 0.894 and falling | the same to four digits | holds, no better |
+| The same on $`40^3`$ cells of $`3M/16`$, $`300M`$ | 0.0160 at most, 0.0124 at the end | the same to four digits | the same |
+| The same with the compensated update, $`300M`$ | | as without, to four digits | not needed |
+| The same without damping ($`\kappa_1 = 0`$) | fails at $`280M`$ | fails at $`270M`$ | damping is required |
+| The same at second order | fails at $`60M`$ | fails at $`60M`$ | fourth order is required at this resolution |
+| The same with BSSN | constraint grows from $`100M`$, fails at $`620M`$ | the same | Z4c |
+| Noise of $`10^{-10}`$ on flat space, 50 and 100 cells, 1000 crossings | Hamiltonian falls to $`10^{-12}`$; fields drift linearly to $`10^{-8}`$ | falls to $`10^{-11}`$; the same drift | pass |
+| Gravitational wave of $`10^{-8}`$, 50 and 100 cells, 1000 crossings | error 5% and 3.5% of the amplitude; Hamiltonian $`2\times10^{-15}`$ | 4.5% and 2.5%; $`6\times10^{-12}`$ and $`3\times10^{-11}`$, level | pass: storing departures works |
+| Gauge wave of 0.01, 50 cells, 1000 crossings | Hamiltonian 0.0037, phase error of order one | 0.0036, the same | the same |
+| Gauge wave of 0.01, 100 cells, 1000 crossings | Hamiltonian $`3\times10^{-5}`$ | 0.25 and the wave ten times too large; already $`10^{-3}`$ at 100 crossings | **float32 fails**: the over-resolution rule below |
+| Gauge wave of 0.01 with BSSN, 50 cells | fails at 280 crossings | fails at 650 | Z4c |
+| Gauge wave of 0.1, 50 cells | grows a hundredfold by 100 crossings | the same | fails in both, as it does for conformal formulations in the literature |
+
+Not measured: the shifted gauge wave; a spinning or moving hole; a box edge further than $`8M`$
+(the horizon mass above swings between 0.91 and 1.00 with the edge that close, and the
+measure itself is crude, from the fields along one axis); the published pass criteria of the
+testbeds to the letter; the compensated update beyond $`300M`$. At cells of $`M/2`$ a quick
+run to $`150M`$ held the hole only with the three-cell stencils, and not smoothly.
+
+What was expected beforehand, with what the table says of each:
 
 - **Second derivatives are where bits are lost.** Differencing a field of size $`u`$ that
   varies over a length $`L`$ on cells of $`\Delta x`$ leaves a rounding error of about
@@ -209,9 +236,11 @@ What to expect, to be replaced by stage 1's table:
   reconstruction and settled initial states (docs sections 8 and 16). Stage 5 measures the
   drift of a star at rest and decides whether the relativistic star needs the same.
 
-Stage 1 ends with a table of these and a decision. If a single black hole cannot be held for
-$`1000M`$ at the resolution a laptop affords with constraints that stay bounded, the plan
-stops there, and the finding is written into docs/numerics.md section 31 as the reason.
+The first point is confirmed and is the one limit found: a smooth wave on 100 cells a
+wavelength loses to rounding within a few hundred crossings where 50 cells do not, so the
+refinement criterion of stage 3 must also coarsen what is over-resolved. The second is
+confirmed for Z4c with damping. The third did not show: the compensated update changed nothing
+and is dropped, which saves a copy of the fields.
 
 ## 4. Stage 1: the float64 reference, and float32's limits
 
@@ -231,8 +260,26 @@ Unit tests:
   at second and at fourth order, with BSSN and with Z4c, with and without the compensated
   update.
 
-Results: the table of section 3, the choice of formulation, order, ghost layers, damping and
-dissipation coefficients, and go or stop.
+Results (2026-12-10; the table is in section 3). The reference is `src/reference/z4c.ts`
+over the kernel `src/reference/z4c_kernel.ts`; its float32 twin `z4c_kernel_f32.ts` is
+generated from it by `npm run gen`. Fast checks are `tests/unit/z4c.test.ts`; the long runs
+are `tests/unit/z4c_long.test.ts`, which run only when `Z4C_CASE` names one.
+
+- **Go.** One black hole is held for $`1000M`$ on $`32^3`$ cells of $`M/4`$ in float32 with
+  the Hamiltonian constraint bounded near 0.01, and float32 matches float64 to four digits in
+  every black-hole run made.
+- **Formulation:** Z4c with $`\kappa_1 = 0.02`$, $`\kappa_2 = 0`$; 1+log slicing and the
+  integrated Gamma driver with $`\eta = 2/M`$. BSSN and undamped Z4c both lose the hole.
+- **Order:** fourth. Second order loses the hole by $`60M`$ at $`M/4`$.
+- **Ghost layers:** two. Centered advection and fourth-derivative dissipation with
+  $`\sigma = 0.2`$ hold the hole at $`M/4`$ as well as the three-cell stencils do, so the
+  blocks keep their two layers. The three-cell stencils remain in the reference in case
+  moving holes (stage 3) need them.
+- **Compensated update:** not used.
+- **The limit to carry forward:** no more than about 50 cells across the shortest scale of a
+  smooth field over hundreds of crossing times.
+- Not done here, and moved to stage 2: the shifted gauge wave, and the testbeds' published
+  pass criteria checked to the letter.
 
 ## 5. Stage 2: vacuum on the GPU, uniform grid
 

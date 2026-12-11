@@ -50,6 +50,7 @@ for (const f32 of [false, true]) {
 }
 CASES['punct-z4c-f32-kahan'] = { kind: 'puncture', f32: true, z4: 1, n: 32, dx: 0.25, compensated: true, tEnd: 300 };
 CASES['punct-nodamp-f32'] = { kind: 'puncture', f32: true, z4: 1, n: 32, dx: 0.25, params: { kappa1: 0 }, tEnd: 300 };
+CASES['punct-nodamp-f64'] = { kind: 'puncture', f32: false, z4: 1, n: 32, dx: 0.25, params: { kappa1: 0 }, tEnd: 300 };
 
 function run(name: string, c: Run): void {
   const series: Record<string, number>[] = [];
