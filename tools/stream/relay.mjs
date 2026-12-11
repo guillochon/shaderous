@@ -24,7 +24,8 @@
 //   POST status          (job) what holds the run up, JSON { busy: "writing a checkpoint at t = 68", t },
 //                        or { busy: null } once over (a header ends it too, and a frame of a
 //                        time past t: one sent before, arriving late, does not)
-//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred, ranges, wants }
+//   GET  interest        (job) what the viewers want: { viewers, vars, level, bits, everyMs, regions, pred, ranges, wants };
+//                        409 before a header (after the relay restarted: the job sends it again)
 //                        (level: the finest all the viewers can hold, made coarser until the frame
 //                        fits SHADEROUS_RELAY_FRAME_MB; capped: the level they asked, when it was)
 //                        (ranges: per variable, the colour ranges viewers show it in, [lo, hi, log]
@@ -463,7 +464,9 @@ const server = createServer(async (req, res) => {
       setBusy(r, name, typeof s.busy === 'string' && s.busy ? s.busy.slice(0, 120) : null, Number.isFinite(s.t) ? s.t : -Infinity);
       return reply(200, busyEvent(r));
     }
-    if (what === 'interest') return reply(200, interest(r));
+    // With no header (the relay restarted), 409: the job sends its header again. A viewer can
+    // not follow a run without one, so it would never show interest that brings a frame's 409.
+    if (what === 'interest') return r.header ? reply(200, interest(r)) : reply(409, { error: 'no header: PUT the header first' });
     if (what === 'header') return r.header ? reply(200, { ...r.header, headerSeq: r.headerSeq, ...(r.json?.caps ? { caps: r.json.caps } : {}) }) : reply(404, { error: 'the run has not started' });
     if (what === 'events') {
       res.writeHead(200, { ...CORS, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });

@@ -45,6 +45,9 @@ describe('the relay keeps frames within its budget (tools/stream/relay.mjs)', ()
   const caps = [{ leaves: 4, nodes: 4 }, { leaves: 32, nodes: 36 }, { leaves: 256, nodes: 292 }];
 
   it('asks for the coarsest level before a frame says how big each level is', async () => {
+    // Before a header (as after the relay restarted), what the viewers want is a 409: the job
+    // sends its header again, which no viewer can bring about (it can not follow without one).
+    expect((await fetch(`${BASE}/interest`, { headers: job })).status).toBe(409);
     expect((await post('header', JSON.stringify({ ndim: 3, rootSize: [4, 1, 1], blockSize: [16, 16, 16] }), { 'content-type': 'application/json' })).status).toBe(200);
     await want('v1', ['rho', 'press'], 2);
     const i = await interest();
