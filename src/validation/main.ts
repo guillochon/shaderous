@@ -44,6 +44,7 @@ const GROUPS: { name: string; ids: string[] }[] = [
   { name: 'Magnetic fields', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('mhd-')) },
   { name: 'Special relativity', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('sr-')) },
   { name: 'General relativity', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('gr-') || id.startsWith('grmhd-') || id.startsWith('srmhd-')) },
+  { name: 'An evolving metric', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('nr-')) },
   { name: 'Against the reference, and files', ids: ['gpu-vs-cpu', 'snapshot-roundtrip'] },
 ];
 {

@@ -5987,6 +5987,13 @@ comparisons ([Porth et al. 2019](https://doi.org/10.3847/1538-4365/ab29fd)) has 
 4 levels with 1024 cells finest an A40 takes about 115 s per $`M`$ (above), so it needs a paid
 pod for about two weeks or a coarser mesh.
 
+**A metric that evolves** is being built in stages (`plans/evolving-metric.md`). So far the
+vacuum Einstein equations (Z4c with moving-puncture gauge, fourth order, float32 with the
+fields stored as departures from flat space) run on a uniform grid on the GPU
+(`src/gr/z4c.ts`, its shaders generated from the reference `src/reference/z4c.ts`), tested by
+`nr-*`: they follow the float32 reference to rounding and hold a black hole for $`1000M`$.
+They are not connected to the gas, the adaptive mesh or the page.
+
 ## References
 
 [Hernquist1993]: https://doi.org/10.1086/191784

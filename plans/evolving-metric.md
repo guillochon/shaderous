@@ -1,8 +1,9 @@
 # Plan: a metric that evolves (numerical relativity)
 
-Status: stage 1 done, 2026-12-10, and the answer is to go on (section 4). The reference and
-its float32 twin exist (`src/reference/z4c.ts`); nothing is built on the GPU. Speeds and memory
-below are estimates; the single-precision figures of section 3 are measured.
+Status: stages 1 and 2 done, 2026-12-11. The reference and its float32 twin exist
+(`src/reference/z4c.ts`), and the vacuum equations run on the GPU on a uniform grid
+(`src/gr/z4c.ts`), matching the reference to rounding and holding a black hole for
+$`1000M`$ (section 5). It is not yet connected to the gas or offered as an option.
 
 ## 1. Goal
 
@@ -15,7 +16,7 @@ docs/numerics.md section 31 stays as it is, for runs whose gas is too light to m
 | Stage | Result | Size |
 |---|---|---|
 | 1 | Done. Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decided that the plan goes on | Medium |
-| 2 | Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
+| 2 | Done. Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
 | 3 | Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
 | 4 | Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
 | 5 | Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
@@ -83,10 +84,11 @@ $`1 - (\chi - 1)/\chi`$, and so on. The float64 reference is written the same wa
 rounding it gives the shader's arithmetic.
 
 Six `rgba32float` textures hold the 22 fields (two channels spare), in the uniform grid's
-textures and in the block atlas. With two copies for reading and writing and one accumulator
-for the time integrator that is 288 bytes a cell, several times what the gas takes: the
-metric is most of a run's memory. Stage 2 counts what a 2.5 GB budget holds; the estimate is
-about 4 million cells, or a thousand blocks.
+textures and in the block atlas. The Runge-Kutta step needs four such sets (the state, and
+three that take turns as a stage's state, its rate and the sum of rates; a texture of this
+format cannot be read and written in one pass): 384 bytes a cell, measured in stage 2, several
+times what the gas takes. The metric is most of a run's memory: a 2.5 GB budget holds 7
+million cells ($`191^3`$), or 1700 blocks.
 
 After each step the algebraic constraints are enforced, as every such code does:
 $`\det\tilde\gamma = 1`$ and $`\tilde A_{ij}`$ trace-free, and $`\chi`$ and $`\alpha`$ kept
@@ -278,8 +280,8 @@ are `tests/unit/z4c_long.test.ts`, which run only when `Z4C_CASE` names one.
 - **Compensated update:** not used.
 - **The limit to carry forward:** no more than about 50 cells across the shortest scale of a
   smooth field over hundreds of crossing times.
-- Not done here, and moved to stage 2: the shifted gauge wave, and the testbeds' published
-  pass criteria checked to the letter.
+- Not done here: the shifted gauge wave, and the testbeds' published pass criteria checked to
+  the letter (see stage 2's results for both).
 
 ## 5. Stage 2: vacuum on the GPU, uniform grid
 
@@ -295,6 +297,42 @@ are `tests/unit/z4c_long.test.ts`, which run only when `Z4C_CASE` names one.
   the horizon's mass (stage 3's measure) within 1%; convergence at the order chosen.
 - Measured: cell updates per second, and the memory per cell. These decide what stage 6 can
   afford.
+
+Results (2026-12-11, RTX 3080, Chrome):
+
+- **How it is built.** `src/gr/z4c.ts` (`MetricGpu`) steps four sets of six textures with two
+  compute passes: the rate of every cell, and a sum $`a + s\,b`$ with the algebraic
+  constraints after it where the reference enforces them; 11 passes a step. The arithmetic of
+  a cell is not written by hand: `tests/unit/trace_wgsl.ts` runs the reference kernel's
+  per-cell functions once on symbols, with every loop unrolled, and writes what was computed
+  as straight-line WGSL (`gr/z4c_rate.wgsl`, 4400 statements and 270 texel reads;
+  `z4c_con.wgsl`; `z4c_enforce.wgsl`; made by `npm run gen` and checked by the unit tests).
+  One shader holds the whole right-hand side; no split was needed. The textures hold no ghost
+  cells: a read past an edge is folded back by the edge's rule (`gr/z4c.wgsl`), in the order
+  the reference fills its ghost layers. The constraints' norms are a reduction
+  (`gr/z4c_norms.wgsl`).
+- **Against the reference** (`nr-reference`): after one step the GPU's fields differ from the
+  float32 reference's by about one unit of rounding, after 20 steps by 7 to 25, on a gauge
+  wave, on noise in every field with the full gauge, and on a black hole with mirror and
+  outgoing edges.
+- **Testbeds, 1000 crossing times at 50 cells** (`nr-gauge-wave`, `nr-linear-wave`,
+  `nr-robust`): as the float32 reference in each. The gauge wave keeps its size within 5%
+  with the Hamiltonian constraint at 0.006, and converges at order 3.95 between 25 and 50
+  cells. The wave of $`10^{-8}`$ ends 2% off the exact one. The noise decays.
+- **One black hole, $`1000M`$** (`nr-puncture`, $`32^3`$ cells of $`M/4`$ in an octant): the
+  Hamiltonian constraint beyond $`2M`$ at most 0.0130 and 0.01083 at the end, the lapse at the
+  hole 0.0351, the horizon mass 0.9993: the reference's numbers. 24 seconds.
+- **Speed and memory** (`nr-speed`): 14.7 and 14.9 million cells stepped a second at $`64^3`$
+  and $`128^3`$ (a step being all four stages); 384 bytes a cell. A $`128^3`$ box takes
+  0.14 s a step, so $`1000M`$ at cells of $`M/8`$ is about 40 minutes.
+- **Not done.** The option `physics.metric.evolve`: nothing in `Sim` knows `MetricGpu` yet,
+  and an option with nothing behind it in the page would mislead; it comes with stage 4, where
+  the gas first reads a stored metric. The shifted gauge wave: its exact solution has a shift
+  that changes in time under harmonic coordinates, which neither a held shift nor the Gamma
+  driver follows, so it does not test this gauge; dropped. The testbeds' published pass
+  criteria were not checked to the letter: the tests compare with the references of stage 1.
+  Only one GPU and browser were tried; shader compile time was not measured on its own (the
+  first test, three setups with both pipelines compiled, takes 5.5 s in all).
 
 ## 6. Stage 3: vacuum on blocks, and waves
 
@@ -397,7 +435,7 @@ Independent of stages 2 and 3: the fields are filled once from a closed form and
 
 1. **Float32** (section 3). The whole plan rests on stage 1's answer. The likely failure is
    not an explosion but constraints that settle at a level too high to trust a mass to 1%.
-2. **Memory.** At about 290 bytes a cell the default budget holds a thousand blocks. Two
+2. **Memory.** At 384 bytes a cell the default budget holds 1700 blocks. Two
    holes with eight levels each fit only with small nested regions; a star fits easily.
    Dropping the integrator's accumulator for a low-storage scheme saves a third.
 3. **Two ghost layers.** If stage 1 says three are needed, every block of a run with an

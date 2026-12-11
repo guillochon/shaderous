@@ -281,41 +281,37 @@ export function cell(u: Float64Array, N: number, idx: number, dx: number, p: Par
         CON[1 + i] = s;
     }
 }
+export function rate(u: Float64Array, N: number, idx: number, dx: number, p: Params, x: number, y: number, z: number, edge: boolean): void {
+    cell(u, N, idx, dx, p);
+    const ko = p.koOrder === 6 ? Math.fround(p.sigma / (Math.fround(64 * dx))) : Math.fround(-p.sigma / (Math.fround(16 * dx)));
+    const r = Math.fround(Math.sqrt(Math.fround(Math.fround(Math.fround(x * x) + Math.fround(y * y)) + Math.fround(z * z))));
+    for (let f = 0; f < NF; f++) {
+        const b = (f * N + idx) | 0;
+        let d = 0;
+        for (let a = 0; a < 3; a++) {
+            const s = ST[a];
+            if (p.koOrder === 6)
+                d = Math.fround(d + (Math.fround(Math.fround(Math.fround(Math.fround(u[b + 3 * s] + u[b - 3 * s]) - Math.fround(6 * (Math.fround(u[b + 2 * s] + u[b - 2 * s])))) + Math.fround(15 * (Math.fround(u[b + s] + u[b - s])))) - Math.fround(20 * u[b]))));
+            else
+                d = Math.fround(d + (Math.fround(Math.fround(Math.fround(u[b + 2 * s] + u[b - 2 * s]) - Math.fround(4 * (Math.fround(u[b + s] + u[b - s])))) + Math.fround(6 * u[b]))));
+        }
+        const v = f === AL ? Math.fround(Math.sqrt(2)) : 1;
+        OUT[f] = edge ? Math.fround((Math.fround(-v * (Math.fround(Math.fround(Math.fround(Math.fround(x * D1[f * 3]) + Math.fround(y * D1[f * 3 + 1])) + Math.fround(z * D1[f * 3 + 2])) + u[b])))) / r) : Math.fround(OUT[f] + Math.fround(ko * d));
+    }
+}
 export function rhs(u: Float64Array, du: Float64Array, g: Grid, p: Params): void {
     const N = strides(g);
     const sx = ST[1];
     const sxy = ST[2];
     const dx = g.dx;
-    const ko = p.koOrder === 6 ? Math.fround(p.sigma / (Math.fround(64 * dx))) : Math.fround(-p.sigma / (Math.fround(16 * dx)));
     for (let k = 0; k < g.nz; k++) {
         for (let j = 0; j < g.ny; j++) {
             for (let i = 0; i < g.nx; i++) {
                 const idx = (i + NG + sx * (j + NG) + sxy * (k + NG)) | 0;
-                cell(u, N, idx, dx, p);
                 const edge = (g.bc[1] === 2 && i === Math.fround(g.nx - 1)) || (g.bc[3] === 2 && j === Math.fround(g.ny - 1)) || (g.bc[5] === 2 && k === Math.fround(g.nz - 1)) || (g.bc[0] === 2 && i === 0) || (g.bc[2] === 2 && j === 0) || (g.bc[4] === 2 && k === 0);
-                if (edge) {
-                    const x = Math.fround(g.x0 + Math.fround((Math.fround(i + 0.5)) * dx));
-                    const y = Math.fround(g.y0 + Math.fround((Math.fround(j + 0.5)) * dx));
-                    const z = Math.fround(g.z0 + Math.fround((Math.fround(k + 0.5)) * dx));
-                    const r = Math.fround(Math.sqrt(Math.fround(Math.fround(Math.fround(x * x) + Math.fround(y * y)) + Math.fround(z * z))));
-                    for (let f = 0; f < NF; f++) {
-                        const v = f === AL ? Math.fround(Math.sqrt(2)) : 1;
-                        du[f * N + idx] = Math.fround((Math.fround(-v * (Math.fround(Math.fround(Math.fround(Math.fround(x * D1[f * 3]) + Math.fround(y * D1[f * 3 + 1])) + Math.fround(z * D1[f * 3 + 2])) + u[f * N + idx])))) / r);
-                    }
-                    continue;
-                }
-                for (let f = 0; f < NF; f++) {
-                    const b = (f * N + idx) | 0;
-                    let d = 0;
-                    for (let a = 0; a < 3; a++) {
-                        const s = ST[a];
-                        if (p.koOrder === 6)
-                            d = Math.fround(d + (Math.fround(Math.fround(Math.fround(Math.fround(u[b + 3 * s] + u[b - 3 * s]) - Math.fround(6 * (Math.fround(u[b + 2 * s] + u[b - 2 * s])))) + Math.fround(15 * (Math.fround(u[b + s] + u[b - s])))) - Math.fround(20 * u[b]))));
-                        else
-                            d = Math.fround(d + (Math.fround(Math.fround(Math.fround(u[b + 2 * s] + u[b - 2 * s]) - Math.fround(4 * (Math.fround(u[b + s] + u[b - s])))) + Math.fround(6 * u[b]))));
-                    }
-                    du[b] = Math.fround(OUT[f] + Math.fround(ko * d));
-                }
+                rate(u, N, idx, dx, p, Math.fround(g.x0 + Math.fround((Math.fround(i + 0.5)) * dx)), Math.fround(g.y0 + Math.fround((Math.fround(j + 0.5)) * dx)), Math.fround(g.z0 + Math.fround((Math.fround(k + 0.5)) * dx)), edge);
+                for (let f = 0; f < NF; f++)
+                    du[f * N + idx] = OUT[f];
             }
         }
     }
@@ -343,6 +339,46 @@ export function constraints(u: Float64Array, g: Grid, p: Params, rMin: number, o
         }
     }
 }
+export function enforceCell(u: Float64Array, N: number, idx: number, p: Params): void {
+    const hxx = u[HXX * N + idx];
+    const hxy = u[(HXX + 1) * N + idx];
+    const hxz = u[(HXX + 2) * N + idx];
+    const hyy = u[(HXX + 3) * N + idx];
+    const hyz = u[(HXX + 4) * N + idx];
+    const hzz = u[(HXX + 5) * N + idx];
+    const d = Math.fround(Math.fround(Math.fround(Math.fround(hxx + hyy) + hzz) + (Math.fround(Math.fround(Math.fround(Math.fround(Math.fround(Math.fround(hxx * hyy) + Math.fround(hxx * hzz)) + Math.fround(hyy * hzz)) - Math.fround(hxy * hxy)) - Math.fround(hxz * hxz)) - Math.fround(hyz * hyz)))) + (Math.fround(Math.fround(Math.fround(hxx * (Math.fround(Math.fround(hyy * hzz) - Math.fround(hyz * hyz)))) - Math.fround(hxy * (Math.fround(Math.fround(hxy * hzz) - Math.fround(hyz * hxz))))) + Math.fround(hxz * (Math.fround(Math.fround(hxy * hyz) - Math.fround(hyy * hxz)))))));
+    const c = Math.fround(Math.cbrt(Math.fround(1 + d)));
+    const ds = Math.fround(-d / (Math.fround(c * (Math.fround(Math.fround(1 + c) + Math.fround(c * c))))));
+    const xx = Math.fround(hxx + Math.fround(ds * (Math.fround(1 + hxx))));
+    const xy = Math.fround(hxy + Math.fround(ds * hxy));
+    const xz = Math.fround(hxz + Math.fround(ds * hxz));
+    const yy = Math.fround(hyy + Math.fround(ds * (Math.fround(1 + hyy))));
+    const yz = Math.fround(hyz + Math.fround(ds * hyz));
+    const zz = Math.fround(hzz + Math.fround(ds * (Math.fround(1 + hzz))));
+    u[HXX * N + idx] = xx;
+    u[(HXX + 1) * N + idx] = xy;
+    u[(HXX + 2) * N + idx] = xz;
+    u[(HXX + 3) * N + idx] = yy;
+    u[(HXX + 4) * N + idx] = yz;
+    u[(HXX + 5) * N + idx] = zz;
+    const g00 = Math.fround(1 + xx);
+    const g11 = Math.fround(1 + yy);
+    const g22 = Math.fround(1 + zz);
+    const u00 = Math.fround(Math.fround(g11 * g22) - Math.fround(yz * yz));
+    const u01 = Math.fround(Math.fround(xz * yz) - Math.fround(xy * g22));
+    const u02 = Math.fround(Math.fround(xy * yz) - Math.fround(xz * g11));
+    const u11 = Math.fround(Math.fround(g00 * g22) - Math.fround(xz * xz));
+    const u12 = Math.fround(Math.fround(xy * xz) - Math.fround(g00 * yz));
+    const u22 = Math.fround(Math.fround(g00 * g11) - Math.fround(xy * xy));
+    const tr = Math.fround((Math.fround(Math.fround(Math.fround(Math.fround(u00 * u[AXX * N + idx]) + Math.fround(u11 * u[(AXX + 3) * N + idx])) + Math.fround(u22 * u[(AXX + 5) * N + idx])) + Math.fround(2 * (Math.fround(Math.fround(Math.fround(u01 * u[(AXX + 1) * N + idx]) + Math.fround(u02 * u[(AXX + 2) * N + idx])) + Math.fround(u12 * u[(AXX + 4) * N + idx])))))) / 3);
+    u[AXX * N + idx] = Math.fround(u[AXX * N + idx] - Math.fround(tr * g00));
+    u[(AXX + 1) * N + idx] = Math.fround(u[(AXX + 1) * N + idx] - Math.fround(tr * xy));
+    u[(AXX + 2) * N + idx] = Math.fround(u[(AXX + 2) * N + idx] - Math.fround(tr * xz));
+    u[(AXX + 3) * N + idx] = Math.fround(u[(AXX + 3) * N + idx] - Math.fround(tr * g11));
+    u[(AXX + 4) * N + idx] = Math.fround(u[(AXX + 4) * N + idx] - Math.fround(tr * yz));
+    u[(AXX + 5) * N + idx] = Math.fround(u[(AXX + 5) * N + idx] - Math.fround(tr * g22));
+    u[TH * N + idx] = p.z4 === 1 ? u[TH * N + idx] : 0;
+}
 export function enforce(u: Float64Array, g: Grid, p: Params): void {
     const N = strides(g);
     const sx = ST[1];
@@ -350,51 +386,12 @@ export function enforce(u: Float64Array, g: Grid, p: Params): void {
     for (let k = 0; k < g.nz; k++) {
         for (let j = 0; j < g.ny; j++) {
             for (let i = 0; i < g.nx; i++) {
-                const idx = (i + NG + sx * (j + NG) + sxy * (k + NG)) | 0;
-                const hxx = u[HXX * N + idx];
-                const hxy = u[(HXX + 1) * N + idx];
-                const hxz = u[(HXX + 2) * N + idx];
-                const hyy = u[(HXX + 3) * N + idx];
-                const hyz = u[(HXX + 4) * N + idx];
-                const hzz = u[(HXX + 5) * N + idx];
-                const d = Math.fround(Math.fround(Math.fround(Math.fround(hxx + hyy) + hzz) + (Math.fround(Math.fround(Math.fround(Math.fround(Math.fround(Math.fround(hxx * hyy) + Math.fround(hxx * hzz)) + Math.fround(hyy * hzz)) - Math.fround(hxy * hxy)) - Math.fround(hxz * hxz)) - Math.fround(hyz * hyz)))) + (Math.fround(Math.fround(Math.fround(hxx * (Math.fround(Math.fround(hyy * hzz) - Math.fround(hyz * hyz)))) - Math.fround(hxy * (Math.fround(Math.fround(hxy * hzz) - Math.fround(hyz * hxz))))) + Math.fround(hxz * (Math.fround(Math.fround(hxy * hyz) - Math.fround(hyy * hxz)))))));
-                const c = Math.fround(Math.cbrt(Math.fround(1 + d)));
-                const ds = Math.fround(-d / (Math.fround(c * (Math.fround(Math.fround(1 + c) + Math.fround(c * c))))));
-                const xx = Math.fround(hxx + Math.fround(ds * (Math.fround(1 + hxx))));
-                const xy = Math.fround(hxy + Math.fround(ds * hxy));
-                const xz = Math.fround(hxz + Math.fround(ds * hxz));
-                const yy = Math.fround(hyy + Math.fround(ds * (Math.fround(1 + hyy))));
-                const yz = Math.fround(hyz + Math.fround(ds * hyz));
-                const zz = Math.fround(hzz + Math.fround(ds * (Math.fround(1 + hzz))));
-                u[HXX * N + idx] = xx;
-                u[(HXX + 1) * N + idx] = xy;
-                u[(HXX + 2) * N + idx] = xz;
-                u[(HXX + 3) * N + idx] = yy;
-                u[(HXX + 4) * N + idx] = yz;
-                u[(HXX + 5) * N + idx] = zz;
-                const g00 = Math.fround(1 + xx);
-                const g11 = Math.fround(1 + yy);
-                const g22 = Math.fround(1 + zz);
-                const u00 = Math.fround(Math.fround(g11 * g22) - Math.fround(yz * yz));
-                const u01 = Math.fround(Math.fround(xz * yz) - Math.fround(xy * g22));
-                const u02 = Math.fround(Math.fround(xy * yz) - Math.fround(xz * g11));
-                const u11 = Math.fround(Math.fround(g00 * g22) - Math.fround(xz * xz));
-                const u12 = Math.fround(Math.fround(xy * xz) - Math.fround(g00 * yz));
-                const u22 = Math.fround(Math.fround(g00 * g11) - Math.fround(xy * xy));
-                const tr = Math.fround((Math.fround(Math.fround(Math.fround(Math.fround(u00 * u[AXX * N + idx]) + Math.fround(u11 * u[(AXX + 3) * N + idx])) + Math.fround(u22 * u[(AXX + 5) * N + idx])) + Math.fround(2 * (Math.fround(Math.fround(Math.fround(u01 * u[(AXX + 1) * N + idx]) + Math.fround(u02 * u[(AXX + 2) * N + idx])) + Math.fround(u12 * u[(AXX + 4) * N + idx])))))) / 3);
-                u[AXX * N + idx] = Math.fround(u[AXX * N + idx] - Math.fround(tr * g00));
-                u[(AXX + 1) * N + idx] = Math.fround(u[(AXX + 1) * N + idx] - Math.fround(tr * xy));
-                u[(AXX + 2) * N + idx] = Math.fround(u[(AXX + 2) * N + idx] - Math.fround(tr * xz));
-                u[(AXX + 3) * N + idx] = Math.fround(u[(AXX + 3) * N + idx] - Math.fround(tr * g11));
-                u[(AXX + 4) * N + idx] = Math.fround(u[(AXX + 4) * N + idx] - Math.fround(tr * yz));
-                u[(AXX + 5) * N + idx] = Math.fround(u[(AXX + 5) * N + idx] - Math.fround(tr * g22));
-                if (p.z4 !== 1)
-                    u[TH * N + idx] = 0;
+                enforceCell(u, N, (i + NG + sx * (j + NG) + sxy * (k + NG)) | 0, p);
             }
         }
     }
 }
-const PAR = new Float64Array(Math.fround(NF * 3));
+export const PAR = new Float64Array(Math.fround(NF * 3));
 for (let f = 0; f < NF; f++)
     for (let a = 0; a < 3; a++)
         PAR[f * 3 + a] = 1;

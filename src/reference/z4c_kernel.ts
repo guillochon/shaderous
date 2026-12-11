@@ -322,41 +322,42 @@ export function cell(u: Float64Array, N: number, idx: number, dx: number, p: Par
   }
 }
 
+/**
+ * The whole rate of one cell into OUT: `cell`, then Kreiss-Oliger dissipation, or on an outgoing
+ * edge (`edge`) the outgoing-wave condition instead: every departure falls as 1/r and leaves at
+ * its speed. x, y, z are the cell's coordinates. (Both are formed and one is chosen, so that the
+ * shader made from this function has no branch.)
+ */
+export function rate(u: Float64Array, N: number, idx: number, dx: number, p: Params, x: number, y: number, z: number, edge: boolean): void {
+  cell(u, N, idx, dx, p);
+  const ko = p.koOrder === 6 ? p.sigma / (64 * dx) : -p.sigma / (16 * dx);
+  const r = Math.sqrt(x * x + y * y + z * z);
+  for (let f = 0; f < NF; f++) {
+    const b = (f * N + idx) | 0;
+    let d = 0;
+    for (let a = 0; a < 3; a++) {
+      const s = ST[a];
+      if (p.koOrder === 6) d = d + (u[b + 3 * s] + u[b - 3 * s] - 6 * (u[b + 2 * s] + u[b - 2 * s]) + 15 * (u[b + s] + u[b - s]) - 20 * u[b]);
+      else d = d + (u[b + 2 * s] + u[b - 2 * s] - 4 * (u[b + s] + u[b - s]) + 6 * u[b]);
+    }
+    const v = f === AL ? Math.sqrt(2) : 1;
+    OUT[f] = edge ? (-v * (x * D1[f * 3] + y * D1[f * 3 + 1] + z * D1[f * 3 + 2] + u[b])) / r : OUT[f] + ko * d;
+  }
+}
+
 /** du = the right-hand side of u, whose ghost cells are filled. */
 export function rhs(u: Float64Array, du: Float64Array, g: Grid, p: Params): void {
   const N = strides(g);
   const sx = ST[1];
   const sxy = ST[2];
   const dx = g.dx;
-  const ko = p.koOrder === 6 ? p.sigma / (64 * dx) : -p.sigma / (16 * dx);
   for (let k = 0; k < g.nz; k++) {
     for (let j = 0; j < g.ny; j++) {
       for (let i = 0; i < g.nx; i++) {
         const idx = (i + NG + sx * (j + NG) + sxy * (k + NG)) | 0;
-        cell(u, N, idx, dx, p);
         const edge = (g.bc[1] === 2 && i === g.nx - 1) || (g.bc[3] === 2 && j === g.ny - 1) || (g.bc[5] === 2 && k === g.nz - 1) || (g.bc[0] === 2 && i === 0) || (g.bc[2] === 2 && j === 0) || (g.bc[4] === 2 && k === 0);
-        if (edge) {
-          // Outgoing waves: every departure falls as 1/r and leaves at its speed.
-          const x = g.x0 + (i + 0.5) * dx;
-          const y = g.y0 + (j + 0.5) * dx;
-          const z = g.z0 + (k + 0.5) * dx;
-          const r = Math.sqrt(x * x + y * y + z * z);
-          for (let f = 0; f < NF; f++) {
-            const v = f === AL ? Math.sqrt(2) : 1;
-            du[f * N + idx] = (-v * (x * D1[f * 3] + y * D1[f * 3 + 1] + z * D1[f * 3 + 2] + u[f * N + idx])) / r;
-          }
-          continue;
-        }
-        for (let f = 0; f < NF; f++) {
-          const b = (f * N + idx) | 0;
-          let d = 0;
-          for (let a = 0; a < 3; a++) {
-            const s = ST[a];
-            if (p.koOrder === 6) d = d + (u[b + 3 * s] + u[b - 3 * s] - 6 * (u[b + 2 * s] + u[b - 2 * s]) + 15 * (u[b + s] + u[b - s]) - 20 * u[b]);
-            else d = d + (u[b + 2 * s] + u[b - 2 * s] - 4 * (u[b + s] + u[b - s]) + 6 * u[b]);
-          }
-          du[b] = OUT[f] + ko * d;
-        }
+        rate(u, N, idx, dx, p, g.x0 + (i + 0.5) * dx, g.y0 + (j + 0.5) * dx, g.z0 + (k + 0.5) * dx, edge);
+        for (let f = 0; f < NF; f++) du[f * N + idx] = OUT[f];
       }
     }
   }
@@ -387,7 +388,54 @@ export function constraints(u: Float64Array, g: Grid, p: Params, rMin: number, o
   }
 }
 
-/** The algebraic constraints: det gamma~ = 1, A~ trace-free, Theta zero for BSSN. Interior cells. */
+/** The algebraic constraints of one cell: det gamma~ = 1, A~ trace-free, Theta zero for BSSN. */
+export function enforceCell(u: Float64Array, N: number, idx: number, p: Params): void {
+  const hxx = u[HXX * N + idx];
+  const hxy = u[(HXX + 1) * N + idx];
+  const hxz = u[(HXX + 2) * N + idx];
+  const hyy = u[(HXX + 3) * N + idx];
+  const hyz = u[(HXX + 4) * N + idx];
+  const hzz = u[(HXX + 5) * N + idx];
+  // det - 1 in the departures: the trace, the second invariant and the determinant of h.
+  const d =
+    hxx + hyy + hzz + (hxx * hyy + hxx * hzz + hyy * hzz - hxy * hxy - hxz * hxz - hyz * hyz) + (hxx * (hyy * hzz - hyz * hyz) - hxy * (hxy * hzz - hyz * hxz) + hxz * (hxy * hyz - hyy * hxz));
+  // det^(-1/3) - 1, without the cancellation of forming it from det^(-1/3).
+  const c = Math.cbrt(1 + d);
+  const ds = -d / (c * (1 + c + c * c));
+  const xx = hxx + ds * (1 + hxx);
+  const xy = hxy + ds * hxy;
+  const xz = hxz + ds * hxz;
+  const yy = hyy + ds * (1 + hyy);
+  const yz = hyz + ds * hyz;
+  const zz = hzz + ds * (1 + hzz);
+  u[HXX * N + idx] = xx;
+  u[(HXX + 1) * N + idx] = xy;
+  u[(HXX + 2) * N + idx] = xz;
+  u[(HXX + 3) * N + idx] = yy;
+  u[(HXX + 4) * N + idx] = yz;
+  u[(HXX + 5) * N + idx] = zz;
+  const g00 = 1 + xx;
+  const g11 = 1 + yy;
+  const g22 = 1 + zz;
+  // The inverse of a metric of unit determinant is its cofactors.
+  const u00 = g11 * g22 - yz * yz;
+  const u01 = xz * yz - xy * g22;
+  const u02 = xy * yz - xz * g11;
+  const u11 = g00 * g22 - xz * xz;
+  const u12 = xy * xz - g00 * yz;
+  const u22 = g00 * g11 - xy * xy;
+  const tr =
+    (u00 * u[AXX * N + idx] + u11 * u[(AXX + 3) * N + idx] + u22 * u[(AXX + 5) * N + idx] + 2 * (u01 * u[(AXX + 1) * N + idx] + u02 * u[(AXX + 2) * N + idx] + u12 * u[(AXX + 4) * N + idx])) / 3;
+  u[AXX * N + idx] = u[AXX * N + idx] - tr * g00;
+  u[(AXX + 1) * N + idx] = u[(AXX + 1) * N + idx] - tr * xy;
+  u[(AXX + 2) * N + idx] = u[(AXX + 2) * N + idx] - tr * xz;
+  u[(AXX + 3) * N + idx] = u[(AXX + 3) * N + idx] - tr * g11;
+  u[(AXX + 4) * N + idx] = u[(AXX + 4) * N + idx] - tr * yz;
+  u[(AXX + 5) * N + idx] = u[(AXX + 5) * N + idx] - tr * g22;
+  u[TH * N + idx] = p.z4 === 1 ? u[TH * N + idx] : 0;
+}
+
+/** The algebraic constraints on every interior cell. */
 export function enforce(u: Float64Array, g: Grid, p: Params): void {
   const N = strides(g);
   const sx = ST[1];
@@ -395,57 +443,14 @@ export function enforce(u: Float64Array, g: Grid, p: Params): void {
   for (let k = 0; k < g.nz; k++) {
     for (let j = 0; j < g.ny; j++) {
       for (let i = 0; i < g.nx; i++) {
-        const idx = (i + NG + sx * (j + NG) + sxy * (k + NG)) | 0;
-        const hxx = u[HXX * N + idx];
-        const hxy = u[(HXX + 1) * N + idx];
-        const hxz = u[(HXX + 2) * N + idx];
-        const hyy = u[(HXX + 3) * N + idx];
-        const hyz = u[(HXX + 4) * N + idx];
-        const hzz = u[(HXX + 5) * N + idx];
-        // det - 1 in the departures: the trace, the second invariant and the determinant of h.
-        const d =
-          hxx + hyy + hzz + (hxx * hyy + hxx * hzz + hyy * hzz - hxy * hxy - hxz * hxz - hyz * hyz) + (hxx * (hyy * hzz - hyz * hyz) - hxy * (hxy * hzz - hyz * hxz) + hxz * (hxy * hyz - hyy * hxz));
-        // det^(-1/3) - 1, without the cancellation of forming it from det^(-1/3).
-        const c = Math.cbrt(1 + d);
-        const ds = -d / (c * (1 + c + c * c));
-        const xx = hxx + ds * (1 + hxx);
-        const xy = hxy + ds * hxy;
-        const xz = hxz + ds * hxz;
-        const yy = hyy + ds * (1 + hyy);
-        const yz = hyz + ds * hyz;
-        const zz = hzz + ds * (1 + hzz);
-        u[HXX * N + idx] = xx;
-        u[(HXX + 1) * N + idx] = xy;
-        u[(HXX + 2) * N + idx] = xz;
-        u[(HXX + 3) * N + idx] = yy;
-        u[(HXX + 4) * N + idx] = yz;
-        u[(HXX + 5) * N + idx] = zz;
-        const g00 = 1 + xx;
-        const g11 = 1 + yy;
-        const g22 = 1 + zz;
-        // The inverse of a metric of unit determinant is its cofactors.
-        const u00 = g11 * g22 - yz * yz;
-        const u01 = xz * yz - xy * g22;
-        const u02 = xy * yz - xz * g11;
-        const u11 = g00 * g22 - xz * xz;
-        const u12 = xy * xz - g00 * yz;
-        const u22 = g00 * g11 - xy * xy;
-        const tr =
-          (u00 * u[AXX * N + idx] + u11 * u[(AXX + 3) * N + idx] + u22 * u[(AXX + 5) * N + idx] + 2 * (u01 * u[(AXX + 1) * N + idx] + u02 * u[(AXX + 2) * N + idx] + u12 * u[(AXX + 4) * N + idx])) / 3;
-        u[AXX * N + idx] = u[AXX * N + idx] - tr * g00;
-        u[(AXX + 1) * N + idx] = u[(AXX + 1) * N + idx] - tr * xy;
-        u[(AXX + 2) * N + idx] = u[(AXX + 2) * N + idx] - tr * xz;
-        u[(AXX + 3) * N + idx] = u[(AXX + 3) * N + idx] - tr * g11;
-        u[(AXX + 4) * N + idx] = u[(AXX + 4) * N + idx] - tr * yz;
-        u[(AXX + 5) * N + idx] = u[(AXX + 5) * N + idx] - tr * g22;
-        if (p.z4 !== 1) u[TH * N + idx] = 0;
+        enforceCell(u, N, (i + NG + sx * (j + NG) + sxy * (k + NG)) | 0, p);
       }
     }
   }
 }
 
-// How each field changes sign in a mirror normal to x, y, z: +1 or -1.
-const PAR = new Float64Array(NF * 3);
+/** How each field changes sign in a mirror normal to x, y, z: +1 or -1. */
+export const PAR = new Float64Array(NF * 3);
 for (let f = 0; f < NF; f++) for (let a = 0; a < 3; a++) PAR[f * 3 + a] = 1;
 for (let a = 0; a < 3; a++) {
   PAR[(GX + a) * 3 + a] = -1;
