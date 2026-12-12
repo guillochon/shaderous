@@ -799,6 +799,47 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
   option or a preset (stage 7).
 
 
+### Where the time goes (2026-12-12)
+
+`nr-profile` times each dispatch of a step as a pass of its own (`src/gr/profile.ts`,
+`MetricBlocks.profile`; run with `PW_GPU_TIMING=1` so Chrome does not round the timestamps).
+On the desktop GPU:
+
+- **The GPU is busy throughout.** The passes' times add up to the time of the same steps
+  untimed (3,302 of 3,308 ms for a unit of time of the orbit), and splitting the pass costs
+  nothing. No time goes to the page between submissions.
+- **One hole, one timestep** (43 blocks): 37 ns for a cell's step, 27 million a second. Of
+  it the rates 47%, **the ghost cells 45%**, the sums 8%. A ghost texel costs 1.8 ns and
+  there are 1.95 for a cell, so writing a block out with its ghost layers costs what the whole
+  right side of the equations does (about 4 ns for a cell and stage each).
+- **The orbit at its start** (1,480 blocks, 21,760 block-steps and 3.3 s for a unit of time):
+
+  | by what the pass does | | by the levels stepped | |
+  | --- | --- | --- | --- |
+  | rates | 48.7% | 7 and 6 (cells of 1/32, 1/16; 180 blocks) | 51.7% |
+  | ghost cells | 33.2% | 3 (the wave's zone; 728 blocks) | 20.7% |
+  | neighbors of another pace brought to the stage | 9.6% | 5 (52 blocks) | 10.9% |
+  | Runge-Kutta sums | 6.7% | 4 (56 blocks) | 8.3% |
+  | the history kept for other paces | 1.6% | 2 to 0 (464 blocks) | 8.3% |
+
+- **Per-level paces cost more for a block's step.** One hole: 1.95 times fewer block-steps,
+  1.36 times less time. The rates fall by 1.77, the ghost cells by 1.22 only, and the
+  neighbors brought and the history add 10%.
+- **The mesh grows by a ninth as soon as the holes leave the block edges they start on**:
+  1,480 blocks at $`t = 0`$, 1,620 to 1,650 after the first re-mesh (a cube 64 cells wide
+  takes four blocks along an axis when it sits on their edges and five when it does not), and
+  the time with it: 4.3 s for a unit of time, the 4.4 of the run.
+- **Beside the steps, 5%**: for a unit of time the mesh formed four times on the CPU 100 to
+  190 ms, the wave read twice 50, the holes' places 10 to 25, the constraints 6. A re-mesh
+  itself is 17 ms.
+
+What that says to do, largest first: the ghost cells (fill the two layers only and read a
+block's own cells from the state, or a short path for a ghost under a leaf of the same level:
+up to a quarter of the time); the half-turn symmetry of equal holes (half the blocks); the
+second-finest level at its own pace (2,688 of the 21,760 block-steps, 12%); the neighbors
+brought only where they border the bin stepped (up to 10%); blocks of 8 cells or cubes held to
+the block edges (the ninth above). The right side itself is half the time and not looked into.
+
 ## 10. Stage 7: what a person sees
 
 - **Setup.** `physics.metric.evolve`, the gauge and damping parameters with defaults, the

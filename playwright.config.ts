@@ -22,8 +22,8 @@ export default defineConfig({
     headless: !process.env.PW_HEADED,
     launchOptions: {
       // Direct3D on Windows only (tools/headless/session.mjs does the same): elsewhere it leaves
-      // Chrome without a WebGPU adapter.
-      args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])],
+      // Chrome without a WebGPU adapter. PW_GPU_TIMING: timestamps not rounded to 100 microseconds.
+      args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', ...(process.env.PW_GPU_TIMING ? ['--enable-webgpu-developer-features'] : []), ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])],
     },
   },
   webServer: {

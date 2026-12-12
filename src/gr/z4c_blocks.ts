@@ -5,6 +5,7 @@
 // comes from), so the generated arithmetic of a cell is the uniform grid's unchanged.
 //
 // Memory: four sets of six textures of 16^3 texels a block and one of 20^3, 571 bytes a cell.
+import type { PassProfile } from './profile';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource } from '../gpu/shaders';
@@ -77,6 +78,12 @@ export class MetricBlocks {
   private dt = NaN;
   private rMin = 0;
   private order = [0, 1, 2, 3];
+  /** While set, step() and stepBins() record each dispatch as a timed pass of its own (gr/profile.ts). */
+  profile: PassProfile | null = null;
+  /** The name of the next dispatch for the profile, and the texels it covers. */
+  private tag(label: string, span: [number, number, number]) {
+    this.profile?.tag(label, 64 * span[0] * span[1] * span[2]);
+  }
   /** With `cfg.matter`: (rho, S_i), (S_xx, S_xy, S_xz, S_yy), (S_yz, S_zz) of every leaf's cells, laid out as the state. */
   matter: GPUTexture[] = [];
   /** Called before each rate is formed, and before the constraints are, with the set it is formed from: fills `matter`. */
@@ -204,6 +211,11 @@ const PADW = ${PAD};
     return Object.fromEntries(set.map((t, q) => [first + q, t.createView()]));
   }
 
+  /** Bind groups made so far (they are kept by what they bind). */
+  get bindGroups(): number {
+    return this.groups.size;
+  }
+
   private group(key: string, make: () => GPUBindGroup): GPUBindGroup {
     let g = this.groups.get(key);
     if (!g) this.groups.set(key, (g = make()));
@@ -219,6 +231,7 @@ const PADW = ${PAD};
   /** The cells of set `a` with their ghost layers, into the ghosted textures. */
   private ghosts(pass: GPUComputePassEncoder, a: number) {
     const t = this.tables[this.now];
+    this.tag('ghosts', this.dispatch(this.pad));
     pass.setPipeline(this.fill);
     pass.setBindGroup(0, this.group(`g${this.now}${a}`, () => bindGroupUsed(this.device, this.fill, { 0: t.uniform, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, 9: t.leaf, ...this.views(this.ghosted, 13) }, 'metric blocks ghosts')));
     pass.dispatchWorkgroups(...this.dispatch(this.pad));
@@ -226,9 +239,11 @@ const PADW = ${PAD};
 
   /** out = rate(a). */
   private rate(pass: GPUComputePassEncoder, a: number, out: number) {
+    this.profile?.tag('matter', 0);
     this.onRate?.(pass, a);
     this.ghosts(pass, a);
     const t = this.tables[this.now];
+    this.tag('rate', this.dispatch(this.block));
     pass.setPipeline(this.rhs);
     pass.setBindGroup(0, this.group(`r${this.now}${out}`, () => bindGroupUsed(this.device, this.rhs, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(this.sets[out], 13), ...this.matterViews() }, 'metric blocks rate')));
     pass.dispatchWorkgroups(...this.dispatch(this.block));
@@ -236,6 +251,7 @@ const PADW = ${PAD};
 
   /** out = a + s b (the coefficient and whether to enforce the algebraic constraints from sums[sum]). */
   private sum(pass: GPUComputePassEncoder, a: number, b: number, sum: number, out: number) {
+    this.tag('sums', this.dispatch(this.block));
     pass.setPipeline(this.combine);
     pass.setBindGroup(0, this.group(`s${a}${b}${sum}${out}`, () => bindGroup(this.device, this.combine, { 0: this.sumUniform, ...this.views(this.sets[a], 1), ...this.views(this.sets[b], 7), ...this.views(this.sets[out], 13), 19: this.sums[sum] }, 'metric blocks sum')));
     pass.dispatchWorkgroups(...this.dispatch(this.block));
@@ -275,7 +291,7 @@ const PADW = ${PAD};
     this.writeSums(dt);
     const HALF = 0, FULL = 1, SIXTH = 2, TWO = 3, ONE = 4;
     const enc = this.device.createCommandEncoder();
-    const pass = enc.beginComputePass();
+    const pass = this.profile ? this.profile.begin(enc) : enc.beginComputePass();
     for (let q = 0; q < count; q++) {
       const [U, P, Q, R] = this.order;
       this.rate(pass, U, P);
@@ -292,7 +308,9 @@ const PADW = ${PAD};
       this.order = [P, U, Q, R];
     }
     pass.end();
+    this.profile?.resolve();
     this.device.queue.submit([enc.finish()]);
+    this.profile?.submitted();
     this.t += dt * count;
     this.steps += count;
     if (this.bins) this.bins.fresh = false;
@@ -463,10 +481,13 @@ const PADW = ${PAD};
     const all = layout.reduce((m, l) => m | l.mask, 0);
     const span = (width: number, bin: { layers: number }): [number, number, number] => [Math.ceil((this.atlas * width) / 4), Math.ceil((this.atlas * width) / 4), Math.ceil((bin.layers * width) / 4)];
     let pass!: GPUComputePassEncoder;
+    // For the profile: the bin being stepped and what a sum is for.
+    let who = 'all bins', what = 'sums';
     // out = ca a + cb b over the leaves of `bin` (or of all bins).
     const sum = (bin: number, a: number, bb: number, out: number, ca: number, cb: number, enforce = 0) => {
       const L = bin < 0 ? { mask: all, layer0: 0, layers: Math.ceil(this.mesh.leaves.length / this.atlas ** 2) } : layout[bin];
       const ctl = this.control(L.mask, L.layer0, enforce, Math.fround(ca), Math.fround(cb));
+      this.tag(`${who}: ${what}`, span(this.block, L));
       pass.setPipeline(b.combine);
       pass.setBindGroup(0, this.group(`bc${this.now},${a},${bb},${out},${id(ctl)}`, () => bindGroupUsed(this.device, b.combine, { 0: t.uniform, ...this.views(S[a], 1), 7: t.leaf, ...this.views(S[out], 13), 19: ctl, ...this.views(S[bb], 20) }, 'metric blocks sum (bins)')));
       pass.dispatchWorkgroups(...span(this.block, L));
@@ -475,9 +496,11 @@ const PADW = ${PAD};
     const rate = (bin: number, x: number, out: number, w = W) => {
       const L = bin < 0 ? { mask: all, layer0: 0, layers: Math.ceil(this.mesh.leaves.length / this.atlas ** 2) } : layout[bin];
       const ctl = this.control(L.mask, L.layer0, 0, 0, 0);
+      this.tag(`${who}: ghosts`, span(this.pad, L));
       pass.setPipeline(b.fill);
       pass.setBindGroup(0, this.group(`bf${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.fill, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(S[w], 20) }, 'metric blocks ghosts (bins)')));
       pass.dispatchWorkgroups(...span(this.pad, L));
+      this.tag(`${who}: rate`, span(this.block, L));
       pass.setPipeline(b.rhs);
       pass.setBindGroup(0, this.group(`br${this.now},${out},${id(ctl)}`, () => bindGroupUsed(this.device, b.rhs, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(S[out], 13), 19: ctl }, 'metric blocks rate (bins)')));
       pass.dispatchWorkgroups(...span(this.block, L));
@@ -500,7 +523,12 @@ const PADW = ${PAD};
       const h = dt * 2 ** q;
       const a = b.home[q], o = 1 - a, Q = 2, R = 3;
       const others = [q - 1, q + 1].filter((n) => n >= 0 && n < nb);
-      const stage = (s: number) => others.forEach((n) => bring(n, b.time[q], h, s));
+      who = `bin ${q}`;
+      const stage = (s: number) => {
+        what = 'neighbors brought to the stage';
+        others.forEach((n) => bring(n, b.time[q], h, s));
+        what = 'sums';
+      };
       stage(0);
       rate(q, a, o);
       sum(q, a, o, Q, 1, h / 2, 1);
@@ -517,8 +545,10 @@ const PADW = ${PAD};
       sum(q, o, R, Q, 1, 1);
       sum(q, a, Q, o, 1, h / 6, 1);
       // The curvature of the step, c = (u' - sum / 6) / h, in place of the sum (by way of the old state's set).
+      what = 'history kept';
       sum(q, R, Q, a, 1 / h, -1 / (6 * h));
       sum(q, a, a, Q, 1, 0);
+      what = 'sums';
       b.home[q] = o;
       b.time[q] += 2 ** q;
       this.binSteps += layout[q].leaves;
@@ -532,7 +562,8 @@ const PADW = ${PAD};
     };
     for (let c = 0; c < count; c++) {
       const enc = this.device.createCommandEncoder();
-      pass = enc.beginComputePass();
+      pass = this.profile ? this.profile.begin(enc) : enc.beginComputePass();
+      who = 'all bins';
       if (!b.fresh || b.home.length !== nb) {
         // No history: the rate of the state as it is, and no curvature.
         const home = this.order[0];
@@ -545,13 +576,18 @@ const PADW = ${PAD};
       advance(nb - 1);
       // Every bin's state into the same set, for all that reads the state.
       const home = b.home[nb - 1];
+      who = 'all bins';
+      what = 'states gathered';
       for (let q = 0; q < nb; q++) {
         if (b.home[q] === home) continue;
         sum(q, b.home[q], b.home[q], home, 1, 0);
         b.home[q] = home;
       }
+      what = 'sums';
       pass.end();
+      this.profile?.resolve();
       this.device.queue.submit([enc.finish()]);
+      this.profile?.submitted();
       this.order = [home, 1 - home, 2, 3];
       this.t += dt * 2 ** (nb - 1);
       this.steps += 2 ** (nb - 1);

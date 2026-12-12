@@ -5,6 +5,7 @@
 import type { Gpu } from '../gpu/device';
 import { MetricGpu, type MetricConfig, type MetricNorms } from '../gr/z4c';
 import { MetricBlocks } from '../gr/z4c_blocks';
+import { PassProfile, type ProfileRow } from '../gr/profile';
 import { Holes, angularMomentum, geometry, horizon, psi4, radiated, ringdown } from '../gr/z4c_holes';
 import { BLOCK, ball, buildMesh, nestedCubes } from '../gr/z4c_mesh';
 import { AL, AXX, BX, CHI, HXX, KH, NF, TH, Z4c, brillLindquist, conformal, gaugeWave, linearWave, noise, puncture, type Data, type Edge } from '../reference/z4c';
@@ -540,6 +541,103 @@ export const NR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'nr-profile',
+    name: 'Evolving metric on blocks: where the time of a step goes',
+    criterion: 'A measurement, not a check (it passes when the passes were timed and their times add up to between 0.5 and 2 times the time of the same steps untimed). GPU time by pass, each dispatch a timestamped pass of its own (gr/profile.ts), for: the hole of nr-blocks-hole with one timestep and with a pace for each level, and the start of nr-orbit (eight levels, a pace for each); for the orbit also what one unit of time costs beside the steps (the holes followed and the mesh rebuilt, the wave read, the constraints)',
+    async run(gpu) {
+      if (!gpu.device.features.has('timestamp-query')) return { pass: false, metrics: { note: 'this device has no timestamp queries' } };
+      const metrics: Record<string, number | string> = {};
+      let ok = true;
+      const dx0 = 4;
+      for (const bins of [false, true]) {
+        const mesh = buildMesh([2, 2, 2], 5, nestedCubes([[0, 0, 0]], 32, dx0, [0, 0, 0]));
+        const m = await MetricBlocks.create(gpu.device, { dx0, origin: [0, 0, 0], edges: OCTANT, params: { sigma: 0.2 }, capacity: mesh.leaves.length }, mesh);
+        m.set(puncture(1));
+        const dt = 0.5 * m.dxFinest;
+        if (bins) await m.enableBins(0.5);
+        const r = await profiled(gpu, m, () => (bins ? m.stepBins(dt, 8) : m.step(dt, 64)), 4);
+        ok &&= r.ok;
+        Object.assign(metrics, named(bins ? 'hole, a pace for each level' : 'hole, one timestep', r.metrics));
+        m.destroy();
+      }
+      {
+        const holes: Puncture[] = [
+          { m: 0.483, at: [0, 3.257, 0], p: [-0.133, 0, 0] },
+          { m: 0.483, at: [0, -3.257, 0], p: [0.133, 0, 0] },
+        ];
+        const by = bowenYork(holes);
+        const side = 48 * dx0;
+        const origin: [number, number, number] = [-side, -side, 0];
+        const zone = ball([0, 0, 0], 48, 3, dx0, origin);
+        const start: [number, number, number][] = holes.map((q) => [q.at[0], q.at[1], q.at[2]]);
+        const mesh = Holes.mesh([6, 6, 3], start, 7, 32, dx0, origin, zone);
+        const m = await MetricBlocks.create(gpu.device, { dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity: Math.ceil(1.25 * mesh.leaves.length) }, mesh);
+        m.set(by.data);
+        const track = new Holes(m, start, 7, 32, zone);
+        const dt = 0.5 * m.dxFinest;
+        await m.enableBins(0.25);
+        track.bins = true;
+        const perLevel: Record<number, number> = {};
+        for (const l of mesh.leaves) perLevel[l.level] = (perLevel[l.level] ?? 0) + 1;
+        const r = await profiled(gpu, m, () => m.stepBins(dt, 4), 1);
+        ok &&= r.ok;
+        Object.assign(metrics, named('orbit', r.metrics));
+        metrics['orbit: blocks by level'] = Object.entries(perLevel).map(([l, c]) => `${l}: ${c}`).join(', ');
+        // One unit of time as nr-orbit spends it: four advances of 1/4, the wave read twice, the lapse at the center twice.
+        const done = () => gpu.device.queue.onSubmittedWorkDone();
+        const wall = async (f: () => Promise<unknown>) => {
+          await done();
+          const t0 = performance.now();
+          await f();
+          await done();
+          return performance.now() - t0;
+        };
+        const steps = await wall(async () => m.stepBins(dt, 4));
+        const singly = await wall(async () => {
+          for (let q = 0; q < 4; q++) {
+            m.stepBins(dt, 1);
+            await done();
+          }
+        });
+        const advances = await wall(async () => {
+          for (let q = 0; q < 4; q++) await track.advance(dt, Math.round(0.25 / dt));
+        });
+        const places = await wall(async () => {
+          for (let q = 0; q < 8; q++) await geometry(m, track.at);
+        });
+        const rebuilt = await wall(async () => {
+          for (let q = 0; q < 4; q++) Holes.mesh(m.mesh.root, track.at, 7, 32, dx0, origin, zone);
+        });
+        const wave = await wall(async () => {
+          for (let q = 0; q < 2; q++) await psi4(m, 40);
+        });
+        const lapse = await wall(async () => {
+          for (let q = 0; q < 2; q++) await geometry(m, [[0, 0, 0]]);
+        });
+        // A new mesh (the holes half a finest block on, and back), each with the step after it.
+        const meshes = [0.5, 0, 0.5, 0].map((d) => Holes.mesh(m.mesh.root, track.at.map((q) => [q[0] + d, q[1], q[2]] as [number, number, number]), 7, 32, dx0, origin, zone));
+        const moved: string[] = [];
+        for (const next of meshes) {
+          const g0 = m.bindGroups;
+          const a = await wall(async () => m.remesh(next));
+          const t0 = performance.now();
+          m.stepBins(dt, 1);
+          const encode = performance.now() - t0;
+          await done();
+          const b = performance.now() - t0;
+          const c = await wall(async () => m.stepBins(dt, 1));
+          moved.push(`${a.toFixed(0)} then a step of ${b.toFixed(0)} (${encode.toFixed(0)} to record it, ${m.bindGroups - g0} bind groups made, ${next.leaves.length} blocks) and one of ${c.toFixed(0)}`);
+        }
+        metrics['orbit, a new mesh four times (ms of wall time)'] = moved.join('; ');
+        const norms = await wall(() => m.norms(0));
+        const hz = await wall(() => horizon(m, track.at[0], 0.1, 1, m.dxFinest));
+        metrics['orbit, a unit of time (ms of wall time)'] = `the steps alone ${steps.toFixed(0)} (${singly.toFixed(0)} waited for one at a time); the four advances ${advances.toFixed(0)} with ${track.remeshes} new meshes (${m.mesh.leaves.length} blocks after them), of which the holes' places read eight times ${places.toFixed(0)} and the mesh formed four times on the CPU ${rebuilt.toFixed(0)}; the wave read twice ${wave.toFixed(0)}; the lapse at the center twice ${lapse.toFixed(0)}; the constraints once (every ten) ${norms.toFixed(0)}; a horizon once (rarely) ${hz.toFixed(0)}`;
+        m.destroy();
+      }
+      return { pass: ok, metrics };
+    },
+  },
+  {
     id: 'nr-orbit',
     name: 'Evolving metric on blocks: two black holes orbit and merge',
     criterion: 'Two equal holes without spin in orbit, run R1 of Bruegmann et al. (2008): punctures of mass parameter 0.483 at y = +-3.257 with momenta -+0.133 along x (Bowen-York data from reference/bowen_york.ts: each hole 0.505, total mass 0.996 as published), the half z > 0 of a box of side 384, eight levels that follow the holes (cells of 1/32 at them) and cells of 1/2 out to 48, each level at its own pace, to t = 300: every field finite and the Hamiltonian constraint below 1e-4 throughout; each hole has its mass within 0.5% at t = 20; the holes turn between 1.7 and 2.2 times before the lapse at the center falls below 0.3 (published: about 1.8 orbits); the energy radiated in l = 2 through the sphere of radius 40 within 5% of the published 3.52% of the mass; the angular momentum left inside radius 8 within 2% of the published 0.634, and with the mass less the energy radiated a spin within 2% of the published 0.688; the spin the frequency of the ring-down gives within 4% of it. The merger is late: |psi4_22| at 40 peaks no more than 16% after the published 203.9 (it peaks at 232.5 at this resolution: reported, and bounded, not matched)',
@@ -570,6 +668,61 @@ export const NR_TESTS: TestDef[] = [
     },
   },
 ];
+
+const named = (name: string, m: Record<string, number | string>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [`${name}: ${k}`, v]));
+
+/**
+ * `run` (steps over `time` of the simulation) three times: to warm up, timed from the page,
+ * and with each dispatch a timed pass of its own. The times by pass, by what the pass does
+ * and by the bin stepped, in ms for a unit of the simulation's time.
+ */
+async function profiled(gpu: Gpu, m: MetricBlocks, run: () => void, time: number) {
+  const done = () => gpu.device.queue.onSubmittedWorkDone();
+  run();
+  await done();
+  const s0 = m.binSteps, n0 = m.steps;
+  const t0 = performance.now();
+  run();
+  await done();
+  const wall = performance.now() - t0;
+  const blockSteps = m.binSteps > s0 ? m.binSteps - s0 : (m.steps - n0) * m.mesh.leaves.length;
+  const prof = new PassProfile(gpu.device);
+  m.profile = prof;
+  const t1 = performance.now();
+  run();
+  await done();
+  const split = performance.now() - t1;
+  const r = await prof.report();
+  m.profile = null;
+  prof.destroy();
+  const line = (x: { ms: number; passes: number; texels: number }) => `${(x.ms / time).toFixed(1)} ms (${((100 * x.ms) / r.ms).toFixed(1)}%), ${Math.round(x.passes / time)} passes, ${(x.texels ? (1e6 * x.ms) / x.texels : 0).toFixed(2)} ns a texel`;
+  const group = (key: (row: ProfileRow) => string) => {
+    const g = new Map<string, { ms: number; passes: number; texels: number }>();
+    for (const row of r.rows) {
+      const k = key(row);
+      const e = g.get(k) ?? { ms: 0, passes: 0, texels: 0 };
+      e.ms += row.ms;
+      e.passes += row.passes;
+      e.texels += row.texels;
+      g.set(k, e);
+    }
+    return [...g.entries()].sort((a, b) => b[1].ms - a[1].ms).map(([k, e]) => `${k}: ${line(e)}`).join('; ');
+  };
+  const metrics: Record<string, number | string> = {
+    blocks: m.mesh.leaves.length,
+    'block-steps for a unit of time': blockSteps / time,
+    'wall ms for a unit of time, untimed': wall / time,
+    'wall ms for a unit of time, each dispatch its own pass': split / time,
+    'GPU ms for a unit of time, the passes added': r.ms / time,
+    'million cell updates a second (untimed)': (blockSteps * m.block ** 3) / wall / 1e3,
+    'by what the pass does': group((row) => row.label.replace(/^.*: /, '')),
+  };
+  if (r.rows.some((row) => row.label.includes(': '))) {
+    metrics['by the bin stepped'] = group((row) => row.label.replace(/: .*$/, ''));
+    metrics['by pass'] = r.rows.map((row) => `${row.label}: ${line(row)}`).join('; ');
+  }
+  return { ok: r.ms > 0.5 * wall && r.ms < 2 * wall, metrics };
+}
 
 /**
  * The hole of nr-blocks-hole: M = 1 in an octant of side 128 on six levels, for 200. With
