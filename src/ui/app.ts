@@ -7213,6 +7213,8 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['a hole 1', 'An evolving metric: the first hole’s spin J / M² along z, from its horizon (the merged hole’s once there is one)', 'metric_spin_1'],
   ['sep', 'An evolving metric: the coordinate distance between the two punctures', 'metric_separation'],
   ['r |ψ4|', 'An evolving metric: the size of the l = 2, m = 2 part of the outgoing wave ψ4 on the sphere where it is read (5/6 of the wave zone’s radius), times that radius', 'metric_psi4_22'],
+  ['r Re ψ4', 'An evolving metric: the waveform, the real part of the l = 2, m = 2 part of ψ4 on the sphere where it is read, times that radius. Its graph is the wave as a detector on that sphere would record it (at the time it passes the sphere, not the retarded time)', 'metric_psi4_22_re'],
+  ['r Im ψ4', 'An evolving metric: the imaginary part of the same mode, the other polarization, a quarter of a cycle behind the real part for an orbit', 'metric_psi4_22_im'],
   ['E gw', 'An evolving metric: the energy the wave’s l = 2 parts have carried through that sphere so far, as a fraction of the mass at the start', 'metric_radiated'],
   ['E mag', 'Magnetic energy, the sum of B² / 2 over the cells (code units: B_Gauss = √(4π) B)', 'e_mag'],
   ['|B| max', 'Largest field strength at a cell center (code units: B_Gauss = √(4π) B)', 'b_max'],
@@ -7258,9 +7260,9 @@ const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0
 const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null, null, null, null, null, null];
 /** An evolving metric's rows (SimConfig.spacetime), after the stars'. */
 const ST_COL = STAR_COL + STAR_ROWS;
-const ST_ROWS = 10;
+const ST_ROWS = 12;
 const stCol = (c: number) => c >= ST_COL && c < ST_COL + ST_ROWS;
-DIAG_SIDE.splice(ST_COL, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1);
+DIAG_SIDE.splice(ST_COL, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1);
 DIAG_MEASURES.splice(ST_COL, 0, ...new Array<Measure>(ST_ROWS).fill(null));
 /** Such a run's rows, NaN without one. */
 const spacetimeValues = (d: Diagnostics): number[] => {
@@ -7269,7 +7271,7 @@ const spacetimeValues = (d: Diagnostics): number[] => {
   const h = m.horizons;
   const p = m.holes;
   return [m.ham, m.mom, m.lapseMin, m.blocks, h[0]?.mass ?? NaN, h[0]?.common ? NaN : (h[1]?.mass ?? NaN), h[0]?.spin ?? NaN,
-    p.length > 1 ? Math.hypot(...p[0].map((x, i) => x - p[1][i])) : NaN, m.psi4, m.radiated];
+    p.length > 1 ? Math.hypot(...p[0].map((x, i) => x - p[1][i])) : NaN, m.psi4, m.psi4Re, m.psi4Im, m.radiated];
 };
 /** A liquid's largest |rho / rho0 - 1|, from the density's range (NaN for any other gas). */
 const liquidDeviation = (d: Diagnostics): number => {

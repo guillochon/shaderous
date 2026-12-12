@@ -66,6 +66,9 @@ export interface MetricTallies {
   /** The wave: where it is read, |psi4| of l = 2, m = 2 there times that radius, and the energy carried off in l = 2 so far as a fraction of the mass. */
   waveRadius: number;
   psi4: number;
+  /** The real and imaginary parts of that mode, times the radius: the waveform. */
+  psi4Re: number;
+  psi4Im: number;
   radiated: number;
   /** The total mass of the data. */
   mass: number;
@@ -162,7 +165,7 @@ export class MetricRun {
   private blank(): MetricTallies {
     return {
       t: 0, steps: 0, blocks: this.m.mesh.leaves.length, capacity: this.m.capacity, finestCell: this.m.dxFinest, ham: 0, mom: 0, lapseMin: 1, finite: true,
-      holes: this.start.map((p) => [p[0], p[1], p[2]] as V3), horizons: [], mergedAt: null, waveRadius: this.waveRadius, psi4: 0, radiated: 0, mass: this.adm, full: false, secondsPerM: 0,
+      holes: this.start.map((p) => [p[0], p[1], p[2]] as V3), horizons: [], mergedAt: null, waveRadius: this.waveRadius, psi4: 0, psi4Re: 0, psi4Im: 0, radiated: 0, mass: this.adm, full: false, secondsPerM: 0,
     };
   }
 
@@ -286,6 +289,8 @@ export class MetricRun {
       this.history.t.push(this.t);
       this.history.psi.push(modes);
       y.psi4 = this.waveRadius * Math.hypot(modes[4][0], modes[4][1]);
+      y.psi4Re = this.waveRadius * modes[4][0];
+      y.psi4Im = this.waveRadius * modes[4][1];
       let E = 0;
       for (let mm = 0; mm < 5; mm++) {
         const e = radiated(this.history.t, this.history.psi.map((v) => v[mm]), this.waveRadius);

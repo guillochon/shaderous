@@ -975,7 +975,7 @@ whole face, so it is not done.
   (every 2 M): its section in a slice, three great circles in perspective.
 - **Tallies** (`Diagnostics.spacetime`, so the panel's rows and graphs, the CSV, the API and
   the MCP `diagnostics`): the constraints' norms, the least lapse, blocks, each hole's mass
-  and the first's spin from its horizon, the separation, $`r|\psi_4|`$ of $`l = m = 2`$ and
+  and the first's spin from its horizon, the separation, $`r|\psi_4|`$ of $`l = m = 2`$ with its real and imaginary parts (the waveform), and
   the energy radiated in $`l = 2`$. The status line says when the constraint has grown
   thirtyfold past 0.01, when the mesh is full, and when a field is no longer finite (the
   run then stops).
