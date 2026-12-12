@@ -107,7 +107,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let tau = (u2.x - f4.z * u1.x + dot(beta, u1.yzw)) / (max(alpha, 1.0e-6) * root);
   let p = (GAMMA - 1.0) * max(u2.y, 0.0);
   let rho = max(tau + D, 0.0);
-  let Q = max(rho + p, 1.0e-30);
+  // A gas's momentum density is at most its energy density and pressure together (it moves
+  // slower than light): S_i S_j / (rho + p) is then at most |S|. Thin gas does not keep to that
+  // in float32, where tau + D can cancel to nothing with the momentum left over, and one such
+  // cell of the air about a star then weighed as much as the star's own (momentum of 1e-12
+  // squared over a pressure of 1e-20). So the divisor is no less than |S| (its length in the
+  // conformally flat part of the metric, which is all that thin gas far from a star needs).
+  let Q = max(max(rho + p, sqrt(chi * dot(S, S))), 1.0e-30);
   var a = vec4f(rho, S);
   var b = vec4f(S.x * S.x, S.x * S.y, S.x * S.z, S.y * S.y) / Q + (p / chi) * vec4f(1.0 + f0.y, f0.z, f0.w, 1.0 + f1.x);
   var d = vec4f(S.y * S.z / Q + (p / chi) * f1.y, S.z * S.z / Q + (p / chi) * (1.0 + f1.z), 0.0, 0.0);

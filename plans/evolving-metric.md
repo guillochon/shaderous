@@ -909,7 +909,11 @@ whole face, so it is not done.
   at a time. `nr-puncture-worker`: the same numbers as the solve on the page, exactly; over
   the 39 s of the orbit's solve and sampling and the upload a 20 ms timer on the page was
   never more than 31 ms late.
-- **Not done.** The time of the first common horizon closer than the samples (every 10); the
+- **Not done.** (The time of the first common horizon: since 2026-12-12 a horizon about
+  both holes is looked for every 0.5 while the two are within 2.5 of their mass of each
+  other and none has been found, `MetricRun.near`; on the page the head-on preset reports
+  40.0, which the old samples would also have given, so the finer time is not shown by a
+  run yet.) Then: the
   surface about a center the finder moves to the surface's own; a horizon in the star's
   collapse found this way (it is, the function being the same, but those tests were not run
   again). Nothing calls the worker but its test: stage 7's presets will.
@@ -990,7 +994,73 @@ whole face, so it is not done.
   `nr-star-moving` non-finite at $`t = 70`$; formed the direct way it runs to 200 as before.
   It was not rerun when the two steps went in. With gas the direct way is now the default
   (`BlocksConfig.directGhosts`); why the two steps fail there is not found (the star at
-  rest and every vacuum test pass either way).
+  rest and every vacuum test pass either way). **Found since: section "The moving star's
+  air" below. The two steps were not at fault.**
+
+### The moving star's air (2026-12-12)
+
+Why `nr-star-moving` failed with ghost cells in two steps was looked for in the ghost cells
+first, and they are right: in the failing run the ghost cells of the state equal those formed
+the direct way from the same state to 2e-7, none is left unwritten (the textures filled with
+a mark first), and the two runs agree to 1e-5 until 63 time units in. Then the star was
+started a little elsewhere, and both ways failed or ran by chance: of x0 = -10.001, -9.99
+and -10.3 (the test has -10), the direct way failed for the first at t = 41 and ran the other
+two to 90; the two steps failed for the first two and ran the third.
+
+The cause is the thin gas about the star (1e-8 of its central density, at rest, the star
+moving through it at 0.1 c). At the star's surface it is driven to the speed limit (a Lorentz
+factor of 50): cells whose momentum is 100 to 8,000 times their density D are there in every
+run from t = 30 on, the ones that pass included. Float32 does not hold such a state (tau + D
+cancels), and two things then go wrong:
+
+- **The gas's weight in the metric** (`gr/z4c_blocks_stress.wgsl`) divided S_i S_j by
+  rho + p as recovered, which for such a cell is nothing: one cell of air weighed as much as
+  the star (a stress of 2.5e3 where the star's center has 1.4e-3), and the metric went
+  non-finite within a step. The divisor is now no less than |S|, which is all a gas slower
+  than light can have. With that alone the two-step run at -9.99 passed; -10.001 still
+  failed both ways, in the gas itself: a cell's momentum went from 7e-9 to 1e-5 to 3e3 in
+  two steps, the metric finite until the gas was not.
+- **The gas itself**, which is not cured. Tried and not kept: gas thinner than a limit
+  made air at rest after every update, as codes for neutron stars do (an option
+  `metric.air`, in `amr/update.wgsl`). With the limit at 1e-6 of the central density all
+  six runs (three places, both ways of forming ghost cells) were finite at 90, but the test
+  itself (to 200) then failed at 131, where without it it passes; with the limit at 1e-5
+  and 1e-4 the three places failed at 127, 7 and 19, and at 45, 127 and 45. Gas denser than
+  the limit reaches the speed limit as well, and the limit's edge is one more jump.
+
+So: `nr-star-moving` passes as it is written (x0 = -10, either way of forming ghost cells
+to 90, the direct way to 200, rerun with the change above), and whether a star started
+elsewhere crosses the box is chance. What would cure it is not known. The likely source is
+float32 at the star's edge: the last cell of the star has 5% of the central density and the
+next 1e-8 of it, so the rounding of the star's fluxes (1e-7 of them) is many times the
+air's own energy, and its tau says it is fast and hot. Candidates not tried: a floor on
+tau from the gas's own internal energy (the dual energy the Newtonian solver has), air much
+denser than 1e-8, the limit made part of the recovery of primitives and not a reset after.
+
+Rerun with this in (2026-12-12): `nr-head-on`, `nr-spin`, `nr-orbit`, `nr-star`,
+`nr-star-collapse`, `nr-star-moving`, all passing (`nr-star-blocks` passed with the air
+option set, and was not run again without it).
+
+Not done: the direct way is still the default with gas. The uniform grid's tests
+(`nr-star`, the collapses) have the same air and were not tried with the star started
+elsewhere.
+
+### The order of the two holes' wave, looked at again (2026-12-12)
+
+Two suspects for the order of about 2.8 (section 6) were tried on `nr-wave-convergence` and
+neither is the cause:
+
+- **Dissipation** (Kreiss-Oliger, third order on blocks). At a quarter of its strength
+  (0.05 for 0.2) the ratio is 3.77 for 3.80 and the differences are larger (7.9% and 2.1%
+  for 5.5% and 1.45%).
+- **Where the punctures sit in their cells.** With the holes placed so that each puncture
+  is on a cell corner at all three resolutions (z = 1.125 for 1.1515) the ratio is 3.91 and
+  the differences 5.5% and 1.42%. The radiated energy does then converge cleanly: 0.07035,
+  0.07158 and 0.07183% (differences in the ratio 4.9, order about 3.5), where the default
+  place gives 0.0747, 0.0738, 0.0740, not even in order.
+
+Still not found. Not tried: the ratio by time window (the burst of junk radiation against
+the wave after it), and a fourth, finer resolution.
 
 ### Done (2026-12-12): files
 

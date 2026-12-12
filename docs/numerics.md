@@ -6012,6 +6012,14 @@ orbit and merger of two holes (cells of $`M/32`$, box $`192M`$ away) takes 2.2 G
 at about 2 s per $`M`$ on an RTX A5000. Gas with an evolving metric is in the tests only
 (`nr-star-*`).
 
+Thin gas about a star that moves is driven to the speed limit at the star's surface, where
+float32 no longer holds its state (momentum thousands of times the density). What the gas
+weighs in the metric therefore divides $`S_i S_j`$ by no less than $`|S|`$
+(`gr/z4c_blocks_stress.wgsl`): a gas slower than light has no more, and one such cell
+otherwise weighed as much as the star. The gas itself is not cured: `nr-star-moving` passes
+as written, and a star started $`10^{-3}`$ of a unit elsewhere may not cross the box
+(`plans/evolving-metric.md`, the moving star's air).
+
 A saved state or checkpoint of such a run (`.athdf`) holds the metric's own run beside the
 picture's cells: every leaf's fields (`ShaderousMetric`, a row a leaf), the leaves' levels and
 places (`ShaderousMetricBlocks`), and the holes followed, the wave's history and the time

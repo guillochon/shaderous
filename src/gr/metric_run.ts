@@ -167,6 +167,7 @@ export class MetricRun {
   private guesses = new Map<string, Float64Array>();
   private lastTally = -Infinity;
   private lastHorizon = -Infinity;
+  private lastCommon = -Infinity;
   private busy = false;
   private destroyed = false;
   private readonly waveRadius: number;
@@ -247,7 +248,7 @@ export class MetricRun {
     this.t = 0;
     this.history = { t: [], psi: [] };
     this.guesses.clear();
-    this.lastTally = this.lastHorizon = -Infinity;
+    this.lastTally = this.lastHorizon = this.lastCommon = -Infinity;
     this.tallies = this.blank();
     await this.tally(true);
   }
@@ -320,7 +321,7 @@ export class MetricRun {
     this.adm = info.mass;
     this.history = { t: [...info.wave.t], psi: info.wave.psi.map((v) => v.map((c) => [c[0], c[1]] as [number, number])) };
     this.guesses.clear();
-    this.lastTally = this.lastHorizon = -Infinity;
+    this.lastTally = this.lastHorizon = this.lastCommon = -Infinity;
     this.tallies = this.blank();
     this.tallies.mergedAt = info.mergedAt;
     await this.tally(true);
@@ -413,13 +414,29 @@ export class MetricRun {
       y.finite = n.finite;
     }
     if (y.finite && (all || this.t - this.lastHorizon >= 2 - 1e-9)) {
-      this.lastHorizon = this.t;
+      this.lastHorizon = this.lastCommon = this.t;
       y.horizons = await this.horizons();
+    } else if (y.finite && this.near() && this.tallies.mergedAt === null && this.t - this.lastCommon >= 0.5 - 1e-9) {
+      // Two holes near each other and no horizon about both yet: that one is looked for four
+      // times as often as the others are found again, so that the time it first appears
+      // (mergedAt) is known to half a unit of time.
+      this.lastCommon = this.t;
+      const both = await this.horizons(true);
+      if (both.length) y.horizons = both;
     }
   }
 
+  /** Two holes, within 2.5 of their mass of each other: a horizon about both is looked for. */
+  private near(): boolean {
+    const { cfg } = this;
+    if (cfg.holes.length !== 2) return false;
+    const at = this.track.at;
+    const sep = this.lay.turn >= 0 ? 2 * Math.hypot(at[0][0], at[0][1]) : Math.hypot(at[0][0] - at[1][0], at[0][1] - at[1][1]);
+    return sep < 2.5 * cfg.holes.reduce((s, q) => s + q.m, 0);
+  }
+
   /** The horizons there are: one about both holes once there is one, else one about each. */
-  private async horizons(): Promise<ShownHorizon[]> {
+  private async horizons(commonOnly = false): Promise<ShownHorizon[]> {
     const { m, cfg } = this;
     const h = m.dxFinest;
     const total = cfg.holes.reduce((s, q) => s + q.m, 0);
@@ -444,15 +461,14 @@ export class MetricRun {
     // Both holes: looked for once they are near, about the origin (their center).
     const twin = this.lay.turn >= 0;
     const at = this.track.at;
-    const sep = cfg.holes.length < 2 ? Infinity : twin ? 2 * Math.hypot(at[0][0], at[0][1]) : Math.hypot(at[0][0] - at[1][0], at[0][1] - at[1][1]);
-    if (cfg.holes.length === 2 && sep < 2.5 * total) {
+    if (this.near()) {
       const c = await find('common', [0, 0, 0], 0.2 * total, 2.5 * total, 8, 16);
       if (c) {
         if (this.tallies.mergedAt === null) this.tallies.mergedAt = this.t;
         return [{ center: [0, 0, 0], shape: c.shape!, ...spinOf(c), common: true }];
       }
     }
-    if (this.tallies.mergedAt !== null) return [];
+    if (this.tallies.mergedAt !== null || commonOnly) return [];
     for (let q = 0; q < at.length; q++) {
       const mass = cfg.holes[q].m;
       // (The search's center moves with the hole: the last surface is no start for it.)
