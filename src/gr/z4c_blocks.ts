@@ -8,7 +8,7 @@
 import type { PassProfile } from './profile';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
-import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource } from '../gpu/shaders';
+import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource, metricSpan } from '../gpu/shaders';
 import { DEFAULTS, NF, type Data, type Edge, type Params } from '../reference/z4c';
 import type { MetricNorms } from './z4c';
 import { BLOCK, sameMesh, type MetricMesh } from './z4c_mesh';
@@ -30,6 +30,8 @@ export interface BlocksConfig {
   block?: number;
   /** With gas (plans/evolving-metric.md stage 5): the rates and the constraints take what it weighs from `matter`. */
   matter?: boolean;
+  /** Ghost cells under a coarser leaf formed the direct way, from 6^3 coarse cells each (gr/z4c_blocks_pro.wgsl says how otherwise): to compare with. */
+  directGhosts?: boolean;
 }
 
 /** The gas's mesh as a metric beside it reads it (amr/amr_sim.ts meshTables). */
@@ -50,6 +52,9 @@ interface Tables {
   uniform: GPUBuffer;
 }
 
+/** The ghost columns' sheets (gr/z4c_blocks_pro.wgsl): 12 a leaf, each block / 2 + 12 columns a side. */
+const PRO_D = 12;
+
 export class MetricBlocks {
   readonly params: Params;
   t = 0;
@@ -68,6 +73,10 @@ export class MetricBlocks {
   private sumUniform!: GPUBuffer;
   private sums: GPUBuffer[] = [];
   private fill!: GPUComputePipeline;
+  /** Ghost cells under a coarser leaf in two steps (gr/z4c_blocks_pro.wgsl): the first step's sums, and the two passes. */
+  private scratch!: TexSet;
+  private prolong!: GPUComputePipeline;
+  private finish!: GPUComputePipeline;
   private move!: GPUComputePipeline;
   private rhs!: GPUComputePipeline;
   private combine!: GPUComputePipeline;
@@ -112,6 +121,7 @@ const PADW = ${PAD};
     m.slots = slots;
     for (let s = 0; s < 4; s++) m.sets.push(Array.from({ length: TEX }, (_, q) => tex3d(device, A * BLOCK, 'rgba32float', `metric blocks set ${s} texture ${q}`, Lz * BLOCK, A * BLOCK)));
     m.ghosted = Array.from({ length: TEX }, (_, q) => tex3d(device, A * PAD, 'rgba32float', `metric blocks with ghosts, texture ${q}`, Lz * PAD, A * PAD));
+    m.scratch = Array.from({ length: TEX }, (_, q) => tex3d(device, A * (BLOCK / 2 + 12), 'rgba32float', `metric blocks ghost columns, texture ${q}`, Lz * PRO_D, A * (BLOCK / 2 + 12)));
     if (cfg.matter) m.matter = [0, 1, 2].map((q) => tex3d(device, A * BLOCK, 'rgba32float', `metric blocks matter ${q}`, Lz * BLOCK, A * BLOCK));
     const matterViews = m.matterViews();
     const buffer = (label: string, size: number, usage: number) => device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
@@ -136,8 +146,10 @@ const PADW = ${PAD};
       device.queue.writeBuffer(m.sumUniform, 0, b);
     }
     m.writeMesh(mesh, 0);
-    const fill = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl', slots), 'metric blocks ghosts', { GHOSTS: 2 });
-    const move = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl', slots), 'metric blocks re-mesh', { GHOSTS: 0 });
+    const fill = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl', slots), 'metric blocks ghosts', { GHOSTS: 2, TWO_STEP: cfg.directGhosts ? 0 : 1 });
+    const move = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl', slots), 'metric blocks re-mesh', { GHOSTS: 0, TWO_STEP: 0 });
+    const prolong = computePipeline(device, assemble('gr/z4c_blocks_prolong.wgsl', slots), 'metric blocks ghost columns');
+    const finish = computePipeline(device, assemble('gr/z4c_blocks_finish.wgsl', slots), 'metric blocks ghosts from columns');
     const rhs = computePipeline(device, assemble('gr/z4c_blocks_rhs.wgsl', slots), 'metric blocks rate');
     const combine = computePipeline(device, assemble('gr/z4c_combine.wgsl'), 'metric sum');
     const views = Object.fromEntries(m.ghosted.map((t, q) => [1 + q, t.createView()]));
@@ -147,7 +159,7 @@ const PADW = ${PAD};
     );
     const prober = computePipeline(device, assemble('gr/z4c_blocks_probe.wgsl', slots), 'metric blocks probe');
     const weyl = computePipeline(device, assemble('gr/z4c_blocks_weyl.wgsl', slots), 'metric blocks Weyl tensor');
-    [m.fill, m.move, m.rhs, m.combine, m.reducer, m.prober, m.weylPass] = await Promise.all([fill, move, rhs, combine, reducer, prober, weyl]);
+    [m.fill, m.move, m.rhs, m.combine, m.reducer, m.prober, m.weylPass, m.prolong, m.finish] = await Promise.all([fill, move, rhs, combine, reducer, prober, weyl, prolong, finish]);
     return m;
   }
 
@@ -231,9 +243,24 @@ const PADW = ${PAD};
   /** The cells of set `a` with their ghost layers, into the ghosted textures. */
   private ghosts(pass: GPUComputePassEncoder, a: number) {
     const t = this.tables[this.now];
+    // (Ghost cells under a coarser leaf: the columns first, and the cells from them last.)
+    const used = Math.ceil(this.mesh.leaves.length / this.atlas ** 2);
+    const columns: [number, number, number] = [Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((used * PRO_D) / 4)];
+    const two = !this.cfg.directGhosts;
+    if (two) {
+      this.tag('ghosts: columns', columns);
+      pass.setPipeline(this.prolong);
+      pass.setBindGroup(0, this.group(`gp${this.now}${a}`, () => bindGroupUsed(this.device, this.prolong, { 0: t.uniform, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.scratch, 13) }, 'metric blocks ghost columns')));
+      pass.dispatchWorkgroups(...columns);
+    }
     this.tag('ghosts', this.dispatch(this.pad));
     pass.setPipeline(this.fill);
-    pass.setBindGroup(0, this.group(`g${this.now}${a}`, () => bindGroupUsed(this.device, this.fill, { 0: t.uniform, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, 9: t.leaf, ...this.views(this.ghosted, 13) }, 'metric blocks ghosts')));
+    pass.setBindGroup(0, this.group(`g${this.now}${a}`, () => bindGroupUsed(this.device, this.fill, { 0: t.uniform, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, 9: t.leaf, ...this.views(this.ghosted, 13), 26: this.scratch[0].createView() }, 'metric blocks ghosts')));
+    pass.dispatchWorkgroups(...this.dispatch(this.pad));
+    if (!two) return;
+    this.tag('ghosts: from columns', this.dispatch(this.pad));
+    pass.setPipeline(this.finish);
+    pass.setBindGroup(0, this.group(`gf${this.now}`, () => bindGroupUsed(this.device, this.finish, { 0: t.uniform, 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), ...this.views(this.scratch, 26) }, 'metric blocks ghosts from columns')));
     pass.dispatchWorkgroups(...this.dispatch(this.pad));
   }
 
@@ -330,7 +357,7 @@ const PADW = ${PAD};
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass();
     pass.setPipeline(this.move);
-    pass.setBindGroup(0, this.group(`m${this.now}${U}${P}`, () => bindGroupUsed(this.device, this.move, { 0: this.moveUniform, ...this.views(this.sets[U], 1), 7: old.leaf, 8: old.nodes, 9: this.tables[this.now].leaf, ...this.views(this.sets[P], 13) }, 'metric blocks re-mesh')));
+    pass.setBindGroup(0, this.group(`m${this.now}${U}${P}`, () => bindGroupUsed(this.device, this.move, { 0: this.moveUniform, ...this.views(this.sets[U], 1), 7: old.leaf, 8: old.nodes, 9: this.tables[this.now].leaf, ...this.views(this.sets[P], 13), 26: this.scratch[0].createView() }, 'metric blocks re-mesh')));
     pass.dispatchWorkgroups(...this.dispatch(this.block, mesh.leaves.length));
     const b = this.bins;
     if (b?.fresh) {
@@ -340,7 +367,7 @@ const PADW = ${PAD};
       const tables = this.tables[this.now];
       const moved = (from: TexSet, to: TexSet, key: string) => {
         pass.setPipeline(this.move);
-        pass.setBindGroup(0, this.group(`m${this.now}${key}`, () => bindGroupUsed(this.device, this.move, { 0: this.moveUniform, ...this.views(from, 1), 7: old.leaf, 8: old.nodes, 9: tables.leaf, ...this.views(to, 13) }, 'metric blocks re-mesh')));
+        pass.setBindGroup(0, this.group(`m${this.now}${key}`, () => bindGroupUsed(this.device, this.move, { 0: this.moveUniform, ...this.views(from, 1), 7: old.leaf, 8: old.nodes, 9: tables.leaf, ...this.views(to, 13), 26: this.scratch[0].createView() }, 'metric blocks re-mesh')));
         pass.dispatchWorkgroups(...this.dispatch(this.block, mesh.leaves.length));
       };
       const ctl = this.control(0xffffffff, 0, 0, 1, 0);
@@ -388,6 +415,8 @@ const PADW = ${PAD};
   // disturbance there.
   private bins?: {
     fill: GPUComputePipeline;
+    prolong: GPUComputePipeline;
+    finish: GPUComputePipeline;
     rhs: GPUComputePipeline;
     combine: GPUComputePipeline;
     W: TexSet;
@@ -413,14 +442,16 @@ const PADW = ${PAD};
   async enableBins(dtMax: number, together = 2): Promise<void> {
     if (this.cfg.matter) throw new Error('MetricBlocks: per-block timesteps are for vacuum');
     const { atlas: A, layers: Lz, block: B } = this;
-    const slots = { ...this.slots, metric_source: metricSource(true), metric_bins_control: METRIC_BINS_CONTROL };
-    const [fill, rhs, combine] = await Promise.all([
-      computePipeline(this.device, assemble('gr/z4c_blocks_fill_bins.wgsl', slots), 'metric blocks ghosts (bins)'),
+    const slots = { ...this.slots, metric_source: metricSource(true), metric_span: metricSpan(true), metric_bins_control: METRIC_BINS_CONTROL };
+    const [fill, rhs, combine, prolong, finish] = await Promise.all([
+      computePipeline(this.device, assemble('gr/z4c_blocks_fill_bins.wgsl', slots), 'metric blocks ghosts (bins)', { TWO_STEP: this.cfg.directGhosts ? 0 : 1 }),
       computePipeline(this.device, assemble('gr/z4c_blocks_rhs_bins.wgsl', slots), 'metric blocks rate (bins)'),
       computePipeline(this.device, assemble('gr/z4c_blocks_combine.wgsl', slots), 'metric blocks sum (bins)'),
+      computePipeline(this.device, assemble('gr/z4c_blocks_prolong.wgsl', slots), 'metric blocks ghost columns (bins)'),
+      computePipeline(this.device, assemble('gr/z4c_blocks_finish.wgsl', slots), 'metric blocks ghosts from columns (bins)'),
     ]);
     const W = Array.from({ length: TEX }, (_, q) => tex3d(this.device, A * B, 'rgba32float', `metric blocks at a stage's time, texture ${q}`, Lz * B, A * B));
-    this.bins = { fill, rhs, combine, W, controls: new Map(), ids: new Map(), dtMax, together, fresh: false, home: [], time: [] };
+    this.bins = { fill, prolong, finish, rhs, combine, W, controls: new Map(), ids: new Map(), dtMax, together, fresh: false, home: [], time: [] };
   }
 
   /** The bins of the mesh for a finest step dt: each bin's levels (a bit each), its slots' atlas layers, and its leaves. */
@@ -496,10 +527,24 @@ const PADW = ${PAD};
     const rate = (bin: number, x: number, out: number, w = W) => {
       const L = bin < 0 ? { mask: all, layer0: 0, layers: Math.ceil(this.mesh.leaves.length / this.atlas ** 2) } : layout[bin];
       const ctl = this.control(L.mask, L.layer0, 0, 0, 0);
+      const columns: [number, number, number] = [Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((L.layers * PRO_D) / 4)];
+      const two = !this.cfg.directGhosts;
+      if (two) {
+        this.tag(`${who}: ghosts: columns`, columns);
+        pass.setPipeline(b.prolong);
+        pass.setBindGroup(0, this.group(`bp${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.prolong, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.scratch, 13), 19: ctl, ...this.views(S[w], 20) }, 'metric blocks ghost columns (bins)')));
+        pass.dispatchWorkgroups(...columns);
+      }
       this.tag(`${who}: ghosts`, span(this.pad, L));
       pass.setPipeline(b.fill);
-      pass.setBindGroup(0, this.group(`bf${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.fill, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(S[w], 20) }, 'metric blocks ghosts (bins)')));
+      pass.setBindGroup(0, this.group(`bf${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.fill, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(S[w], 20), 26: this.scratch[0].createView() }, 'metric blocks ghosts (bins)')));
       pass.dispatchWorkgroups(...span(this.pad, L));
+      if (two) {
+        this.tag(`${who}: ghosts: from columns`, span(this.pad, L));
+        pass.setPipeline(b.finish);
+        pass.setBindGroup(0, this.group(`bg${this.now},${id(ctl)}`, () => bindGroupUsed(this.device, b.finish, { 0: t.uniform, 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(this.scratch, 26) }, 'metric blocks ghosts from columns (bins)')));
+        pass.dispatchWorkgroups(...span(this.pad, L));
+      }
       this.tag(`${who}: rate`, span(this.block, L));
       pass.setPipeline(b.rhs);
       pass.setBindGroup(0, this.group(`br${this.now},${out},${id(ctl)}`, () => bindGroupUsed(this.device, b.rhs, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(S[out], 13), 19: ctl }, 'metric blocks rate (bins)')));
@@ -662,6 +707,17 @@ const PADW = ${PAD};
     this.device.queue.submit([enc.finish()]);
   }
 
+  /** Every leaf's cells with their ghost layers, as the rates read them: the six textures whole, one after another (to compare two ways of filling them). */
+  async readGhosted(): Promise<Float32Array[]> {
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.ghosts(pass, this.order[0]);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    const nx = this.atlas * this.pad;
+    return Promise.all(this.ghosted.map((t) => readTexture(this.device, t, nx, 4, this.layers * this.pad, nx)));
+  }
+
   /** The fields of every leaf's cells: for the leaf in slot s, field f, cell (i, j, k), at ((s * NF + f) * 16^3 + i + 16 (j + 16 k)). */
   async read(): Promise<Float32Array> {
     const { atlas: A, layers: Lz } = this;
@@ -785,7 +841,7 @@ const PADW = ${PAD};
   }
 
   destroy(): void {
-    for (const s of [...this.sets, this.ghosted, this.matter, this.bins?.W ?? []]) for (const t of s) t.destroy();
+    for (const s of [...this.sets, this.ghosted, this.scratch, this.matter, this.bins?.W ?? []]) for (const t of s) t.destroy();
     for (const c of this.bins?.controls.values() ?? []) c.destroy();
     this.gasUniform?.destroy();
     for (const t of this.tables) for (const b of [t.leaf, t.nodes, t.uniform]) b.destroy();

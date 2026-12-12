@@ -833,12 +833,50 @@ On the desktop GPU:
   190 ms, the wave read twice 50, the holes' places 10 to 25, the constraints 6. A re-mesh
   itself is 17 ms.
 
-What that says to do, largest first: the ghost cells (fill the two layers only and read a
-block's own cells from the state, or a short path for a ghost under a leaf of the same level:
-up to a quarter of the time); the half-turn symmetry of equal holes (half the blocks); the
+What that says to do, largest first: the ghost cells (done in part, below: it was the
+cells under a coarser leaf that cost, not the copies); the half-turn symmetry of equal holes (half the blocks); the
 second-finest level at its own pace (2,688 of the 21,760 block-steps, 12%); the neighbors
 brought only where they border the bin stepped (up to 10%); blocks of 8 cells or cubes held to
 the block edges (the ninth above). The right side itself is half the time and not looked into.
+
+### Ghost cells under a coarser block, in two steps (2026-12-12)
+
+Of the 45 ms the ghost cells took for a unit of time of the one hole, 34 were the ghost cells
+of a leaf that lie under a coarser one: each the quintic through $`6^3`$ coarse cells, 216
+cells read, as much work as the right side of the equations for a cell. (The block's own
+cells copied: 3 ms. Ghost cells under a leaf of the same level: 1. Under finer leaves: about
+12, measured after.) Those ghost cells are now formed in two steps (`gr/z4c_blocks_pro.wgsl`):
+
+- A leaf's ghost cells beyond one face all take the same six coarse cells along that face's
+  normal (the six on the far side of the leaf). A pass (`z4c_blocks_prolong.wgsl`) sums those
+  six, for each face with a coarser leaf across it or across one of its edges or corners, each
+  of the two layers and each column of coarse cells the face's ghost cells can reach
+  ($`(8 + 12)^2`$ for a block of 16), into scratch textures: 12 sheets a leaf.
+- The pass that writes the ghost layers leaves those cells out, and a last pass
+  (`z4c_blocks_finish.wgsl`) forms each from $`6 \times 6`$ columns. 6 + 36 cells read for
+  216.
+- A column that would need a coarse value which is itself interpolated (the coarse cell lies
+  under finer leaves) is marked instead, and a ghost cell that reaches a marked column is
+  formed the direct way, as before. So the numbers are those of the direct way but for the
+  order of the sums: `nr-ghost-columns` compares the two on a periodic box with a split block,
+  the hole's six levels in an octant and two holes off the block edges with a ball of finer
+  cells about them, with one timestep and with a pace for each level: every texel within
+  $`1.1\times10^{-6}`$ of $`1 +`$ its size, the states after two steps within
+  $`2.5\times10^{-6}`$.
+
+| for a unit of time | before | after |
+| --- | --- | --- |
+| one hole, one timestep | 104 ms, ghost cells 45 | 84 ms, ghost cells 26 (17 + 5.4 + 3.5) |
+| one hole, a pace for each level | 77 ms, ghost cells 37 | 71 ms, ghost cells 31 |
+| the orbit at its start | 3,308 ms, ghost cells 1,097 | 2,871 ms, ghost cells 651 (410 + 123 + 118) |
+
+The orbit is 13% faster (31 million cell updates a second for 27), the one hole 19%. The
+scratch adds 4,800 texels a leaf to the 24,400 there were (28,500 with a pace for each level), in six textures each. **What is
+left of the ghost cells**: in the pass that writes the layers, mostly the ghost cells of a
+leaf under *finer* leaves, each still the quintic through $`6^3`$ fine cells (about 12 of
+the 17 ms for the one hole). The same two steps would serve, but its columns are fine cells
+($`48^2`$ a sheet for a block of 16) and the stencil along the normal is not one for a
+whole face, so it is not done.
 
 ## 10. Stage 7: what a person sees
 

@@ -4,6 +4,10 @@
 // stepped is read from that leaf's state brought to this stage's time (the slot
 // <metric_source> with bins: W). The pass starts at the atlas layer MB.layer0 of slots.
 #include "gr/z4c_blocks.wgsl"
+#include "gr/z4c_blocks_pro.wgsl"
+
+// 0: a ghost cell under a coarser leaf formed here, the direct way (to compare with).
+override TWO_STEP: i32 = 1;
 
 @group(0) @binding(13) var OUT0: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(14) var OUT1: texture_storage_3d<rgba32float, write>;
@@ -31,6 +35,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let n = (ZP.root * BS) << vec3u(u32(leaf.x));
     var away = vec3i(l >= vec3i(BS)) - vec3i(l < vec3i(0));
     away = select(away, vec3i(0), ((g < vec3i(0)) & (ZP.lo != vec3i(0))) | ((g >= n) & (ZP.hi != vec3i(0))));
+    if (TWO_STEP > 0 && leaf.x > 0) {
+      // Under a coarser leaf: left to gr/z4c_blocks_finish.wgsl where its columns are whole.
+      let f = mb_find(leaf.x, src.q / BS);
+      if (f.x < 0 && f.y < leaf.x) {
+        let p = mb_pro_plan(slot, leaf, g, src, away);
+        if (p.ok && mb_pro_whole(p)) { return; }
+      }
+    }
     v = mb_ghost(mb_value(leaf.x, src.q, away), src);
   }
   textureStore(OUT0, c, v.t0);

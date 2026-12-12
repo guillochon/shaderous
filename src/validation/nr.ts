@@ -541,6 +541,61 @@ export const NR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'nr-ghost-columns',
+    name: 'Evolving metric on blocks: ghost cells under a coarser block, in two steps as directly',
+    criterion: 'A ghost cell under a coarser leaf is formed in two steps (six coarse cells along the normal of the face summed for each column, then 6 x 6 columns: gr/z4c_blocks_pro.wgsl) and is the same number as formed from its 6^3 coarse cells directly, to rounding. On a periodic box with one block split (blocks of 8 and of 16 cells; a gauge wave), on the six levels about a hole in an octant, and on five levels about two holes off the block edges with a ball of finer cells around both (mirror below): every texel of every leaf with its ghost layers differs by less than 2e-5 of 1 + its size; after two steps the states differ by less than 1e-4 so measured; and the same for the two holes with a pace for each level',
+    async run(gpu) {
+      const metrics: Record<string, number | string> = {};
+      let worst = 0, worstStepped = 0;
+      const differ = (a: Float32Array, b: Float32Array) => {
+        let d = 0;
+        for (let q = 0; q < a.length; q++) {
+          const e = Math.abs(a[q] - b[q]) / (1 + Math.max(Math.abs(a[q]), Math.abs(b[q])));
+          if (!(e <= d)) d = e;
+        }
+        return d;
+      };
+      const cases: { name: string; cfg: Omit<Parameters<typeof MetricBlocks.create>[1], 'capacity'>; mesh: ReturnType<typeof buildMesh>; data: Data; dt: number; bins?: number }[] = [];
+      for (const block of [8, 16]) {
+        const dx0 = 1 / (2 * block);
+        cases.push({ name: `periodic, blocks of ${block}`, cfg: { dx0, origin: [0, 0, 0], edges: PERIODIC, params: { slicing: 1, shift: 0 }, block }, mesh: buildMesh([2, 2, 2], 1, ball([0.25, 0.25, 0.25], 0.1, 1, dx0, [0, 0, 0], block), [true, true, true]), data: gaugeWave(0.1, 1, 0), dt: 0.125 * dx0 });
+      }
+      cases.push({ name: 'a hole in an octant', cfg: { dx0: 4, origin: [0, 0, 0], edges: OCTANT, params: { sigma: 0.2 } }, mesh: buildMesh([2, 2, 2], 5, nestedCubes([[0, 0, 0]], 32, 4, [0, 0, 0])), data: puncture(1), dt: 1 / 16 });
+      {
+        const at: [number, number, number][] = [[0.7, 3.3, 0], [-0.4, -3.1, 0]];
+        const origin: [number, number, number] = [-96, -96, 0];
+        const mesh = Holes.mesh([3, 3, 2], at, 5, 32, 4, origin, ball([1, 0, 0], 21, 3, 4, origin));
+        const two = { cfg: { dx0: 4, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'mirror', 'outgoing'] as MetricConfig['edges'], params: { sigma: 0.2 } }, mesh, data: brillLindquist([{ m: 0.5, at: at[0] }, { m: 0.5, at: at[1] }]), dt: 1 / 16 };
+        cases.push({ name: 'two holes', ...two }, { name: 'two holes, a pace for each level', ...two, bins: 0.25 });
+      }
+      for (const c of cases) {
+        const made: MetricBlocks[] = [];
+        for (const directGhosts of [false, true]) {
+          const m = await MetricBlocks.create(gpu.device, { ...c.cfg, capacity: c.mesh.leaves.length, directGhosts }, c.mesh);
+          m.set(c.data);
+          if (c.bins) await m.enableBins(c.bins);
+          made.push(m);
+        }
+        const [a, b] = made;
+        let d = 0;
+        if (!c.bins) {
+          const ga = await a.readGhosted(), gb = await b.readGhosted();
+          ga.forEach((t, q) => (d = Math.max(d, differ(t, gb[q]))));
+          worst = Math.max(worst, d);
+        }
+        for (const m of made) {
+          if (c.bins) m.stepBins(c.dt, 1);
+          else m.step(c.dt, 2);
+        }
+        const e = differ(await a.read(), await b.read());
+        worstStepped = Math.max(worstStepped, e);
+        metrics[c.name] = `${c.mesh.leaves.length} blocks; ghost layers differ by ${c.bins ? 'not compared' : d.toExponential(2)}; states after the steps by ${e.toExponential(2)}`;
+        for (const m of made) m.destroy();
+      }
+      return { pass: worst < 2e-5 && worstStepped < 1e-4, metrics: { ...metrics, worst, worst_after_steps: worstStepped } };
+    },
+  },
+  {
     id: 'nr-profile',
     name: 'Evolving metric on blocks: where the time of a step goes',
     criterion: 'A measurement, not a check (it passes when the passes were timed and their times add up to between 0.5 and 2 times the time of the same steps untimed). GPU time by pass, each dispatch a timestamped pass of its own (gr/profile.ts), for: the hole of nr-blocks-hole with one timestep and with a pace for each level, and the start of nr-orbit (eight levels, a pace for each); for the orbit also what one unit of time costs beside the steps (the holes followed and the mesh rebuilt, the wave read, the constraints)',

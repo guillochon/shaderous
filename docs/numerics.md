@@ -6008,7 +6008,10 @@ pace, so that only the level at a hole, where the lapse is small, steps by half 
 the others by a quarter: with every level at half its cell, noise at the scale of the grid
 grew where the lapse is near 1. The head-on collision gives the same numbers as with one
 timestep (`nr-bins-head-on`), and a gauge wave across the boundary between two paces
-converges at order 3.6 (`nr-blocks-convergence`).
+converges at order 3.6 (`nr-blocks-convergence`). A ghost cell under a coarser block, the
+quintic through $`6^3`$ coarse cells, is formed in two steps, six cells along the face's
+normal summed for each column and then $`6 \times 6`$ columns, which gives the same number
+to rounding for a fifth of the cells read (`nr-ghost-columns`).
 
 Black holes with momentum and spin start from Bowen-York punctures
 (`src/reference/bowen_york.ts`): the one nonlinear elliptic equation is solved on the CPU in

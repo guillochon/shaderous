@@ -98,6 +98,15 @@ fn mb_direct(slot: i32, l: vec3i) -> Z4cSet {
 `;
 }
 
+/**
+ * The <metric_span> slot: the atlas layer a pass over the leaves starts at and whether a level
+ * is being stepped. Every leaf, or with per-block timesteps those of MB.
+ */
+export function metricSpan(bins: boolean): string {
+  if (!bins) return 'fn mb_layer0() -> i32 { return 0; }\nfn mb_stepped(level: i32) -> bool { return true; }\n';
+  return 'fn mb_layer0() -> i32 { return MB.layer0; }\nfn mb_stepped(level: i32) -> bool { return ((MB.mask >> u32(level)) & 1u) == 1u; }\n';
+}
+
 /** The <metric_matter> slot of an evolving metric's shaders: with gas or without. */
 export function matterSlot(on: boolean): string {
   const head = `const Z4C_MATTER = ${on};\nstruct Z4cT { a: vec4f, b: vec4f, c: vec4f }\n`;
@@ -135,6 +144,7 @@ const DEFAULT_SLOTS: Slots = {
   metric_matter: matterSlot(false),
   metric_block: 'const BS = 16;\nconst PADW = 20;\n',
   metric_source: metricSource(false),
+  metric_span: metricSpan(false),
   metric_bins_control: METRIC_BINS_CONTROL,
   comp: 'eos/comp_off.wgsl',
   // The gas stored as it is, unless hydroSlots says as its deviation from a reference (hydro/ref_on.wgsl).
