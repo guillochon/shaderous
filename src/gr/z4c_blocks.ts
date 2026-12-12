@@ -13,7 +13,6 @@ import type { MetricNorms } from './z4c';
 import { BLOCK, sameMesh, type MetricMesh } from './z4c_mesh';
 
 const TEX = 6;
-const PAD = BLOCK + 4;
 const EDGE: Record<Edge, number> = { periodic: 0, mirror: 1, outgoing: 2 };
 
 export interface BlocksConfig {
@@ -26,6 +25,8 @@ export interface BlocksConfig {
   params?: Partial<Params>;
   /** The most blocks the textures hold. */
   capacity: number;
+  /** The cells along a block's side: a multiple of 4, at least 8. 16 unless given (a convergence study changes it and keeps the tree). */
+  block?: number;
 }
 
 type TexSet = GPUTexture[];
@@ -41,7 +42,10 @@ export class MetricBlocks {
   readonly params: Params;
   t = 0;
   steps = 0;
-  static readonly bytesPerCell = (4 * BLOCK ** 3 + PAD ** 3) * TEX * 16 / BLOCK ** 3;
+  static readonly bytesPerCell = (4 * BLOCK ** 3 + (BLOCK + 4) ** 3) * TEX * 16 / BLOCK ** 3;
+  /** The cells along a block's side, and with its ghost layers. */
+  readonly block: number;
+  private readonly pad: number;
   mesh!: MetricMesh;
 
   private sets: TexSet[] = [];
@@ -70,13 +74,19 @@ export class MetricBlocks {
     this.params = { ...DEFAULTS, ...cfg.params, order: 4, upwind: 0, koOrder: 4 };
     this.atlas = Math.ceil(Math.cbrt(cfg.capacity));
     this.layers = Math.ceil(cfg.capacity / this.atlas ** 2);
+    this.block = cfg.block ?? BLOCK;
+    if (this.block % 4 !== 0 || this.block < 8) throw new Error('A block of the metric has a multiple of 4 cells a side, at least 8.');
+    this.pad = this.block + 4;
   }
 
   static async create(device: GPUDevice, cfg: BlocksConfig, mesh: MetricMesh): Promise<MetricBlocks> {
     if (device.limits.maxStorageTexturesPerShaderStage < TEX) throw new Error(`An evolving metric writes ${TEX} textures in a pass; this GPU allows ${device.limits.maxStorageTexturesPerShaderStage}.`);
     const m = new MetricBlocks(device, cfg);
-    const { atlas: A, layers: Lz } = m;
+    const { atlas: A, layers: Lz, block: BLOCK, pad: PAD } = m;
     const capacity = A * A * Lz;
+    const slots = { metric_block: `const BS = ${BLOCK};
+const PADW = ${PAD};
+` };
     for (let s = 0; s < 4; s++) m.sets.push(Array.from({ length: TEX }, (_, q) => tex3d(device, A * BLOCK, 'rgba32float', `metric blocks set ${s} texture ${q}`, Lz * BLOCK, A * BLOCK)));
     m.ghosted = Array.from({ length: TEX }, (_, q) => tex3d(device, A * PAD, 'rgba32float', `metric blocks with ghosts, texture ${q}`, Lz * PAD, A * PAD));
     const buffer = (label: string, size: number, usage: number) => device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
@@ -101,17 +111,17 @@ export class MetricBlocks {
       device.queue.writeBuffer(m.sumUniform, 0, b);
     }
     m.writeMesh(mesh, 0);
-    const fill = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl'), 'metric blocks ghosts', { GHOSTS: 2 });
-    const move = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl'), 'metric blocks re-mesh', { GHOSTS: 0 });
-    const rhs = computePipeline(device, assemble('gr/z4c_blocks_rhs.wgsl'), 'metric blocks rate');
+    const fill = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl', slots), 'metric blocks ghosts', { GHOSTS: 2 });
+    const move = computePipeline(device, assemble('gr/z4c_blocks_fill.wgsl', slots), 'metric blocks re-mesh', { GHOSTS: 0 });
+    const rhs = computePipeline(device, assemble('gr/z4c_blocks_rhs.wgsl', slots), 'metric blocks rate');
     const combine = computePipeline(device, assemble('gr/z4c_combine.wgsl'), 'metric sum');
     const views = Object.fromEntries(m.ghosted.map((t, q) => [1 + q, t.createView()]));
     const reducer = Reducer.create(
-      device, [A * BLOCK, A * BLOCK, Lz * BLOCK], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_blocks_norms.wgsl', {},
+      device, [A * BLOCK, A * BLOCK, Lz * BLOCK], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_blocks_norms.wgsl', slots,
       m.tables.map((t) => ({ 0: t.uniform, ...views, 7: t.leaf })), 'metric blocks norms',
     );
-    const prober = computePipeline(device, assemble('gr/z4c_blocks_probe.wgsl'), 'metric blocks probe');
-    const weyl = computePipeline(device, assemble('gr/z4c_blocks_weyl.wgsl'), 'metric blocks Weyl tensor');
+    const prober = computePipeline(device, assemble('gr/z4c_blocks_probe.wgsl', slots), 'metric blocks probe');
+    const weyl = computePipeline(device, assemble('gr/z4c_blocks_weyl.wgsl', slots), 'metric blocks Weyl tensor');
     [m.fill, m.move, m.rhs, m.combine, m.reducer, m.prober, m.weylPass] = await Promise.all([fill, move, rhs, combine, reducer, prober, weyl]);
     return m;
   }
@@ -152,7 +162,7 @@ export class MetricBlocks {
   }
 
   get cells(): number {
-    return this.mesh.leaves.length * BLOCK ** 3;
+    return this.mesh.leaves.length * this.block ** 3;
   }
 
   private writeSums(dt: number) {
@@ -187,7 +197,7 @@ export class MetricBlocks {
     const t = this.tables[this.now];
     pass.setPipeline(this.fill);
     pass.setBindGroup(0, this.group(`g${this.now}${a}`, () => bindGroupUsed(this.device, this.fill, { 0: t.uniform, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, 9: t.leaf, ...this.views(this.ghosted, 13) }, 'metric blocks ghosts')));
-    pass.dispatchWorkgroups(...this.dispatch(PAD));
+    pass.dispatchWorkgroups(...this.dispatch(this.pad));
   }
 
   /** out = rate(a). */
@@ -196,35 +206,35 @@ export class MetricBlocks {
     const t = this.tables[this.now];
     pass.setPipeline(this.rhs);
     pass.setBindGroup(0, this.group(`r${this.now}${out}`, () => bindGroupUsed(this.device, this.rhs, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(this.sets[out], 13) }, 'metric blocks rate')));
-    pass.dispatchWorkgroups(...this.dispatch(BLOCK));
+    pass.dispatchWorkgroups(...this.dispatch(this.block));
   }
 
   /** out = a + s b (the coefficient and whether to enforce the algebraic constraints from sums[sum]). */
   private sum(pass: GPUComputePassEncoder, a: number, b: number, sum: number, out: number) {
     pass.setPipeline(this.combine);
     pass.setBindGroup(0, this.group(`s${a}${b}${sum}${out}`, () => bindGroup(this.device, this.combine, { 0: this.sumUniform, ...this.views(this.sets[a], 1), ...this.views(this.sets[b], 7), ...this.views(this.sets[out], 13), 19: this.sums[sum] }, 'metric blocks sum')));
-    pass.dispatchWorkgroups(...this.dispatch(BLOCK));
+    pass.dispatchWorkgroups(...this.dispatch(this.block));
   }
 
   /** Sets every cell of every leaf from `data` (rounded to float32) and enforces the algebraic constraints. */
   set(data: Data): void {
     const { atlas: A, layers: Lz } = this;
     const { dx0, origin } = this.cfg;
-    const nx = A * BLOCK;
-    const tex = Array.from({ length: TEX }, () => new Float32Array(4 * nx * nx * Lz * BLOCK));
+    const nx = A * this.block;
+    const tex = Array.from({ length: TEX }, () => new Float32Array(4 * nx * nx * Lz * this.block));
     const out = new Float64Array(NF);
     this.mesh.leaves.forEach((leaf, slot) => {
       const dx = dx0 / 2 ** leaf.level;
       const sx = slot % A, sy = Math.floor(slot / A) % A, sz = Math.floor(slot / (A * A));
-      for (let k = 0; k < BLOCK; k++) for (let j = 0; j < BLOCK; j++) for (let i = 0; i < BLOCK; i++) {
+      for (let k = 0; k < this.block; k++) for (let j = 0; j < this.block; j++) for (let i = 0; i < this.block; i++) {
         out.fill(0);
-        data(origin[0] + (leaf.x * BLOCK + i + 0.5) * dx, origin[1] + (leaf.y * BLOCK + j + 0.5) * dx, origin[2] + (leaf.z * BLOCK + k + 0.5) * dx, out);
-        const c = sx * BLOCK + i + nx * (sy * BLOCK + j + nx * (sz * BLOCK + k));
+        data(origin[0] + (leaf.x * this.block + i + 0.5) * dx, origin[1] + (leaf.y * this.block + j + 0.5) * dx, origin[2] + (leaf.z * this.block + k + 0.5) * dx, out);
+        const c = sx * this.block + i + nx * (sy * this.block + j + nx * (sz * this.block + k));
         for (let f = 0; f < NF; f++) tex[f >> 2][4 * c + (f & 3)] = out[f];
       }
     });
     const [U, P] = this.order;
-    tex.forEach((d, q) => writeTexture(this.device, this.sets[P][q], nx, 4, d, Lz * BLOCK, nx));
+    tex.forEach((d, q) => writeTexture(this.device, this.sets[P][q], nx, 4, d, Lz * this.block, nx));
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass();
     this.sum(pass, P, P, 5, U);
@@ -276,7 +286,7 @@ export class MetricBlocks {
     const pass = enc.beginComputePass();
     pass.setPipeline(this.move);
     pass.setBindGroup(0, this.group(`m${this.now}${U}${P}`, () => bindGroupUsed(this.device, this.move, { 0: this.moveUniform, ...this.views(this.sets[U], 1), 7: old.leaf, 8: old.nodes, 9: this.tables[this.now].leaf, ...this.views(this.sets[P], 13) }, 'metric blocks re-mesh')));
-    pass.dispatchWorkgroups(...this.dispatch(BLOCK, mesh.leaves.length));
+    pass.dispatchWorkgroups(...this.dispatch(this.block, mesh.leaves.length));
     pass.end();
     this.device.queue.submit([enc.finish()]);
     this.order = [P, U, Q, R];
@@ -285,15 +295,15 @@ export class MetricBlocks {
   /** The fields of every leaf's cells: for the leaf in slot s, field f, cell (i, j, k), at ((s * NF + f) * 16^3 + i + 16 (j + 16 k)). */
   async read(): Promise<Float32Array> {
     const { atlas: A, layers: Lz } = this;
-    const nx = A * BLOCK;
-    const B3 = BLOCK ** 3;
+    const nx = A * this.block;
+    const B3 = this.block ** 3;
     const out = new Float32Array(this.mesh.leaves.length * NF * B3);
-    const tex = await Promise.all(this.sets[this.order[0]].map((t) => readTexture(this.device, t, nx, 4, Lz * BLOCK, nx)));
+    const tex = await Promise.all(this.sets[this.order[0]].map((t) => readTexture(this.device, t, nx, 4, Lz * this.block, nx)));
     this.mesh.leaves.forEach((_, slot) => {
       const sx = slot % A, sy = Math.floor(slot / A) % A, sz = Math.floor(slot / (A * A));
-      for (let k = 0; k < BLOCK; k++) for (let j = 0; j < BLOCK; j++) for (let i = 0; i < BLOCK; i++) {
-        const c = sx * BLOCK + i + nx * (sy * BLOCK + j + nx * (sz * BLOCK + k));
-        const o = i + BLOCK * (j + BLOCK * k);
+      for (let k = 0; k < this.block; k++) for (let j = 0; j < this.block; j++) for (let i = 0; i < this.block; i++) {
+        const c = sx * this.block + i + nx * (sy * this.block + j + nx * (sz * this.block + k));
+        const o = i + this.block * (j + this.block * k);
         for (let f = 0; f < NF; f++) out[(slot * NF + f) * B3 + o] = tex[f >> 2][4 * c + (f & 3)];
       }
     });
@@ -329,6 +339,13 @@ export class MetricBlocks {
       largest: r[10],
       finite: r.every(Number.isFinite),
     };
+  }
+
+  /** The box's corners and its faces (gr/z4c_holes.ts Sampled). */
+  get extent(): { lo: [number, number, number]; hi: [number, number, number]; edges: readonly string[] } {
+    const { origin, edges, dx0 } = this.cfg;
+    const side = (a: number) => origin[a] + this.mesh.root[a] * this.block * dx0;
+    return { lo: [origin[0], origin[1], origin[2]], hi: [side(0), side(1), side(2)], edges };
   }
 
   /**
@@ -379,7 +396,7 @@ export class MetricBlocks {
     this.ghosts(pass, U);
     pass.setPipeline(this.weylPass);
     pass.setBindGroup(0, this.group(`w${this.now}${R}`, () => bindGroupUsed(this.device, this.weylPass, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(this.sets[R].slice(0, 3), 13) }, 'metric blocks Weyl tensor')));
-    pass.dispatchWorkgroups(...this.dispatch(BLOCK));
+    pass.dispatchWorkgroups(...this.dispatch(this.block));
     pass.end();
     this.device.queue.submit([enc.finish()]);
     const raw = await this.probe(points, this.sets[R]);

@@ -418,9 +418,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   net.ei += cyl_heat;
   if (spherical()) { net.mom.y += src_t; }
   // A metric (gr/metric.wgsl): its momentum source, from the half step's state at the cell's
-  // center (the energy at infinity has none). It leaves the cell's metric as that of here, for
+  // center (the energy at infinity has one only where the metric changes in time). It leaves the cell's metric as that of here, for
   // the recovery in advance.
-  if (GR) { net.mom += P.dx * gr_source(gr_cell_x(c), p0.a.x, p0.a.yzw, p0.b.x, sr_gamma()); }
+  if (GR) {
+    net.mom += P.dx * gr_source(gr_cell_x(c), p0.a.x, p0.a.yzw, p0.b.x, sr_gamma());
+    net.e += P.dx * gr_source_e(gr_cell_x(c), p0.a.x, p0.a.yzw, p0.b.x, sr_gamma());
+  }
   // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
   if (SR) {
     g_sr_sigma = sr_entropy(w0.a.x, w0.b.x);
@@ -429,6 +432,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl).
   if (COMP) { comp_use(comp_after(c, vec3<f32>(fx.lo.m, fy.lo.m, fz.lo.m), vec3<f32>(fx.hi.m, fy.hi.m, fz.hi.m), u1.x + g_aref.x, select(1.0, 1.0 / cut_at(c).x, CUT))); }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
+  // A metric that evolves (gr/coupled.ts): gas where the lapse has fallen below the run's least
+  // is inside a black hole, whose mass the metric already carries. It is replaced by gas at
+  // the floors, at rest, so that nothing there grows without bound as the slices stretch.
+  if (GR_EVOLVING && GR_LAPSE_MIN > 0.0 && gr_held(gr_cell_x(c))) {
+    gr_at(gr_cell_x(c));
+    let fs = sr_state(gr_rho_floor(), vec3<f32>(0.0), gr_p_floor());
+    nw = NewState(vec4<f32>(fs.D, fs.S), vec4<f32>(fs.tau, fs.e, fs.D * sr_entropy(gr_rho_floor(), gr_p_floor()), nw.u2.w));
+  }
   if (has_sources()) { nw = apply_sources(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt); }
   nw = apply_damping(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt, clock.t);
   if (GR && COOLING) { gr_at(gr_cell_x(c)); }

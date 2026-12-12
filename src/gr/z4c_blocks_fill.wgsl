@@ -31,7 +31,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     v = mb_direct(slot, l);
   } else {
     let src = mb_src(leaf.x, g);
-    v = mb_ghost(mb_value(leaf.x, src.q), src);
+    // Which side of the leaf a ghost cell lies on, along each axis (0: within its span, or
+    // folded back by a mirror or an outgoing edge), for the interpolation from a coarser leaf.
+    let n = (ZP.root * BS) << vec3u(u32(leaf.x));
+    var away = vec3i(l >= vec3i(BS)) - vec3i(l < vec3i(0));
+    away = select(away, vec3i(0), ((g < vec3i(0)) & (ZP.lo != vec3i(0))) | ((g >= n) & (ZP.hi != vec3i(0))));
+    v = mb_ghost(mb_value(leaf.x, src.q, away), src);
   }
   textureStore(OUT0, c, v.t0);
   textureStore(OUT1, c, v.t1);

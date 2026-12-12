@@ -17,7 +17,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let p = z4c_pos(c);
   // The outermost layer of an outgoing edge takes the outgoing-wave condition.
   let edge = any((ZP.lo == vec3i(2)) & (c == vec3i(0))) || any((ZP.hi == vec3i(2)) & (c == ZP.n - 1));
-  let r = z4c_rate(c, ZP.dx, p.x, p.y, p.z, edge);
+  var r = z4c_rate(c, ZP.dx, p.x, p.y, p.z, edge);
+  // (No gas in the outgoing-wave condition: there is none to speak of at the box's edge.)
+  if (Z4C_MATTER && !edge) { r = z4c_matter_rate(r, c); }
   textureStore(OUT0, c, r.t0);
   textureStore(OUT1, c, r.t1);
   textureStore(OUT2, c, r.t2);

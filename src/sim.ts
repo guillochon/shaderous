@@ -265,7 +265,14 @@ export interface SimConfig {
     stored?: MetricField | 'kerr-schild';
     /** With a stored metric: cells whose lapse is below this are held as they are. */
     lapseFloor?: number;
+    /**
+     * The stored metric changes in time (plans/evolving-metric.md stage 5; gr/coupled.ts writes
+     * it and its rate of change each step): the gas's energy takes the source that gives.
+     */
+    evolving?: boolean;
   };
+  /** No step longer than this (a metric that evolves steps the gas at its own fixed step). */
+  dtMax?: number;
   /**
    * The density reconstructed along the adiabat (hydro/q.wgsl isen_on, P.flags bit 7): what is
    * limited is each neighbor's density brought to the cell's pressure adiabatically, so that a
@@ -1088,21 +1095,21 @@ export const relativistic = (c: SimConfig): boolean => c.relativity === 'special
 /** The gas moves on a black hole's metric (SimConfig.relativity 'general', gr/metric.wgsl). */
 export const generalRelativity = (c: SimConfig): boolean => c.relativity === 'general';
 /** A run's black hole with its defaults filled in (SimConfig.metric), or null without general relativity. */
-export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number; stored: MetricField | null; lapseFloor: number } | null {
+export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number; stored: MetricField | null; lapseFloor: number; evolving: boolean } | null {
   if (!generalRelativity(c)) return null;
   const m = c.metric ?? { mass: 1 };
   const spin = m.spin ?? 0;
   const pos = m.pos ?? [0, 0, 0];
   const excise = m.excise ?? 0.6 * horizon({ mass: m.mass, spin });
   const stored = m.stored === 'kerr-schild' ? kerrSchildStored({ mass: m.mass, spin }, Math.max(0.25 * excise, 0.05 * m.mass)) : m.stored ?? null;
-  return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise, outer: m.outer ?? Infinity, stored, lapseFloor: m.lapseFloor ?? 0 };
+  return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise, outer: m.outer ?? Infinity, stored, lapseFloor: m.lapseFloor ?? 0, evolving: !!m.evolving && !!stored };
 }
 /** The hole as the shaders take it: its place from the grid's lower corner. */
 const metricSlot = (c: SimConfig) => {
   const m = metricOf(c);
   if (!m) return null;
   const lo = domainLo(c);
-  return { mass: m.mass, spin: m.spin, x0: [m.pos[0] - lo[0], m.pos[1] - lo[1], m.pos[2] - lo[2]] as [number, number, number], excise: m.excise, outer: m.outer, stored: !!m.stored, lapseMin: m.lapseFloor };
+  return { mass: m.mass, spin: m.spin, x0: [m.pos[0] - lo[0], m.pos[1] - lo[1], m.pos[2] - lo[2]] as [number, number, number], excise: m.excise, outer: m.outer, stored: !!m.stored, lapseMin: m.lapseFloor, evolving: m.evolving, mirror: c.symmetry ?? [false, false, false] };
 };
 
 /**
@@ -1138,7 +1145,8 @@ export function relativityUnsupported(c: SimConfig): string | null {
       // A stored metric (gr/stored.ts): the uniform 3D grid without a field, so far.
       if (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian' || c.amrLevels > 0 || c.problem.mhd) return 'on a stored metric: the uniform 3D Cartesian grid without a magnetic field, so far';
       if (!(m.mass >= 0) || (m.mass > 0 && !(Math.abs(m.spin) < m.mass))) return 'the mass must not be negative and the spin below it';
-      if (speciesGroups(c.problem) > 0 || c.symmetry?.some((v) => v)) return 'not with species or mirror symmetry, so far';
+      // (Mirror symmetry: the stored metric is mirrored with the gas, gpu/shaders.ts storedSlot. A hole's own metric is not.)
+      if (speciesGroups(c.problem) > 0 || (c.symmetry?.some((v) => v) && c.metric?.stored === 'kerr-schild')) return 'not with species, or mirror symmetry about a black hole, so far';
       if (m.mass > 0 && !(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
       return null;
     }
@@ -2118,7 +2126,7 @@ export function packParams(
       c.eos === 'liquid' ? -1e30 : c.pFloor,
       c.etaDual,
       Math.min(Number.isFinite(c.tEnd) ? c.tEnd : 1e30, c.tStop ?? 1e30),
-      1e30,
+      c.dtMax ?? 1e30,
       c.shockThresh,
       c.jeansFloor ? (c.jeansCells / 4) ** 2 : 0, // scales the 4-cell floor pressure
       c.problem.box,
@@ -2464,7 +2472,8 @@ export class Sim implements Simulation {
   /** Partly filled cells (hydro/cut.ts): the geometry, made once for the run. */
   private cut?: CutTextures;
   /** A stored metric's textures (gr/stored.ts). */
-  private storedMetric?: StoredMetricTextures;
+  /** A stored metric's textures (gr/stored.ts). */
+  storedMetric?: StoredMetricTextures;
   private cutGeo?: CutGeometry;
   private cutPasses?: { pShear: GPUComputePipeline; pMeans: GPUComputePipeline; pFinal: GPUComputePipeline; textures: GPUTexture[]; gShear: GPUBindGroup[]; gMeans: GPUBindGroup[]; gMeansBare: GPUBindGroup[]; gFinal: GPUBindGroup[] };
 
@@ -2880,7 +2889,7 @@ export class Sim implements Simulation {
     const sm = metricOf(c);
     if (sm?.stored) {
       const lo = domainLo(c);
-      this.storedMetric ??= new StoredMetricTextures(d, sm.stored, [this.nx, this.ny, this.nz], this.dx, [lo[0] - sm.pos[0], lo[1] - sm.pos[1], lo[2] - sm.pos[2]]);
+      this.storedMetric ??= new StoredMetricTextures(d, sm.stored, [this.nx, this.ny, this.nz], this.dx, [lo[0] - sm.pos[0], lo[1] - sm.pos[1], lo[2] - sm.pos[2]], sm.evolving);
       this.storedMetric.share();
     }
     // Stored primitives come and go with the equation of state (primStored).

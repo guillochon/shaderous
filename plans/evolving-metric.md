@@ -1,14 +1,15 @@
 # Plan: a metric that evolves (numerical relativity)
 
-Status: stages 1 to 4 done, 2026-12-11. The reference and its float32 twin exist
-(`src/reference/z4c.ts`); the vacuum equations run on the GPU on a uniform grid
-(`src/gr/z4c.ts`, section 5) and on refined blocks that follow black holes
-(`src/gr/z4c_blocks.ts`, section 6), where two holes fall together, merge and ring down with
-the radiated energy and the ring-down within 5% of the published ones; and the gas runs on a
-metric read from stored fields (`src/gr/stored.ts`, section 7), where a star holds in its own
-frozen metric and rings at the published frequency. Open: the wave does not converge at
-fourth order (section 6); no magnetic field on a stored metric (section 7). The evolved
-metric and the gas are not yet joined (stage 5), and nothing is offered as an option.
+Status: stages 1 to 5 done, 2026-12-11, stage 5 on the uniform grid only. The reference and its
+float32 twin exist (`src/reference/z4c.ts`); the vacuum equations run on the GPU on a uniform
+grid (`src/gr/z4c.ts`, section 5) and on refined blocks that follow black holes
+(`src/gr/z4c_blocks.ts`, section 6); the gas runs on a metric read from textures (section 7);
+and gas and metric run together on a uniform grid (`src/gr/coupled.ts`, section 8): a star
+holds itself up and rings at the published frequency, and one on the unstable branch collapses
+to a black hole of its mass. Open: the wave of two holes converges at about order 2.8, though
+refinement boundaries are now fourth order (section 6); no magnetic field on a stored metric
+(section 7); gas and metric together are not on refined blocks, and no star has been moved
+(section 8). Nothing is offered as an option or a preset yet (stage 7).
 
 ## 1. Goal
 
@@ -22,9 +23,9 @@ docs/numerics.md section 31 stays as it is, for runs whose gas is too light to m
 |---|---|---|
 | 1 | Done. Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decided that the plan goes on | Medium |
 | 2 | Done. Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
-| 3 | Done, but for fourth-order convergence of the wave. Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
+| 3 | Done; refinement boundaries are fourth order, the wave of two holes converges at about order 2.8. Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
 | 4 | Done, without a magnetic field. Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
-| 5 | Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
+| 5 | Done on the uniform grid; not on refined blocks, no moving star. Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
 | 6 | Orbiting black holes: initial data with spin and momentum, the metric on per-block timesteps, a few orbits and a merger | Large |
 | 7 | What a person sees: setup options, presets, view fields, tallies, docs, the paper | Medium |
 | 8 | Neutron-star binaries, with a field; axisymmetric (R, z) runs. On a pod | Open |
@@ -342,7 +343,8 @@ Results (2026-12-11, RTX 3080, Chrome):
 ## 6. Stage 3: vacuum on blocks, and waves
 
 - The metric's textures in the atlas; corner and edge neighbors for its stencils;
-  fourth-order prolongation, mean restriction; the fields carried through a re-mesh.
+  prolongation and restriction (fourth order and the mean as first built; one order above
+  the scheme's since, see the results); the fields carried through a re-mesh.
 - The tracked position of each hole, and the nested refinement around it.
 - Brill-Lindquist data, which is in closed form: any number of holes at rest,
   $`\psi = 1 + \sum m_a/2|x - x_a|`$.
@@ -366,15 +368,15 @@ Results (2026-12-11, RTX 3080, Chrome):
   faces and carries the gas's ghost layout, and the metric needs neighbors across edges and
   corners too. Joining the two is stage 5's. Each Runge-Kutta stage is three passes: fill (the
   state with two ghost layers, a ghost read by lookup in the tree: the same level copied, a
-  finer leaf by the mean of its eight cells, a coarser one by the cubic through
-  $`4^3`$ coarse cells; the box's edges as on the uniform grid), rate, and sums. One timestep
+  finer or a coarser leaf by the fifth-degree polynomial through $`6^3`$ of its cells, see
+  "Refinement boundaries" below; the box's edges as on the uniform grid), rate, and sums. One timestep
   for all blocks, half the finest cell. A re-mesh is the fill pass reading the old tree and
   writing the new leaves. 571 bytes a cell (four state sets and the ghosted one).
 - **One level is the uniform grid** (`nr-blocks-uniform`): the same bits after 20 steps.
 - **One hole on six levels** (`nr-blocks-hole`, an octant of side $`128M`$, cells of $`4M`$ at
   the edge and $`M/8`$ at the hole, 43 blocks, $`200M`$ in 20 s): the Hamiltonian constraint
-  beyond $`2M`$ at most $`9.7\times10^{-6}`$, the horizon's mass within 0.93% of 1 throughout.
-  29 million cells stepped a second.
+  beyond $`2M`$ at most $`10.8\times10^{-6}`$, the horizon's mass within 0.88% of 1 throughout.
+  27 million cells stepped a second.
 - **The hole's place and mass** (`src/gr/z4c_holes.ts`). The place follows
   $`dx/dt = -\beta`$, read by a probe pass (cubic interpolation in the finest leaf) twice a
   step of the tracker; the mesh is nested cubes about it and is built again when the set of
@@ -385,10 +387,10 @@ Results (2026-12-11, RTX 3080, Chrome):
   $`M/8`$ 0.991, at $`M/16`$ of a hole of half the mass 0.990 of the true value.
 - **A hole pushed across the mesh** (`nr-blocks-push`): a hole $`0.03M`$ off the plane where
   blocks of all levels meet, pushed through it by a shift of 0.4 that falls off within a few
-  $`M`$, against the same hole not pushed. It crosses, the mesh is rebuilt three times; its
-  Hamiltonian constraint ends at $`7.09\times10^{-5}`$ against $`7.07\times10^{-5}`$, its
-  largest from $`10M`$ on is $`1.15\times10^{-4}`$ against $`9.2\times10^{-5}`$, and the two
-  masses agree to 0.012%. This is a push by the gauge, with re-meshes under the hole; it is
+  $`M`$, against the same hole not pushed. It crosses, the mesh is rebuilt twice; its
+  Hamiltonian constraint ends at $`7.07\times10^{-5}`$ against $`7.09\times10^{-5}`$, its
+  largest from $`10M`$ on is $`9.1\times10^{-5}`$ against $`9.3\times10^{-5}`$, and the two
+  masses agree to 0.007%. This is a push by the gauge, with re-meshes under the hole; it is
   not a hole with momentum, which needs Bowen-York data (stage 6).
 - **A floor on $`\chi`$** ($`10^{-5}`$, with the algebraic constraints) was needed: a
   puncture at some offsets from the cells (0.03 of a cell of $`M/8`$) undershot
@@ -403,26 +405,43 @@ Results (2026-12-11, RTX 3080, Chrome):
 
   | | here | published |
   |---|---|---|
-  | Energy radiated, $`l = 2, m = 0`$, at $`40M`$ | 0.0529% of $`M`$ | $`0.0553 \pm 0.0008`$% (0.0522% without the initial burst) |
-  | Ring-down $`M\omega`$ | $`0.378 - 0.0896\,i`$ | $`0.3737 - 0.0890\,i`$ |
-  | Each hole's horizon mass at $`10M`$ | 0.5093 | 0.5145 |
+  | Energy radiated, $`l = 2, m = 0`$, at $`40M`$ | 0.0546% of $`M`$ | $`0.0553 \pm 0.0008`$% (0.0522% without the initial burst) |
+  | Ring-down $`M\omega`$ | $`0.376 - 0.0881\,i`$ | $`0.3737 - 0.0890\,i`$ |
+  | Each hole's horizon mass at $`10M`$ | 0.5095 | 0.5145 |
   | Common horizon first found | $`50M`$ | |
-  | Final horizon mass | 0.977 | 0.9994 (what is left) |
+  | Final horizon mass | 0.985 | 0.9994 (what is left) |
 
   The parts of $`\psi_4`$ that the symmetry forbids are $`10^{-21}`$ (imaginary) and
   $`10^{-7}`$ ($`m \ne 0`$) against a peak of $`3.8\times10^{-4}`$. The final horizon mass
   drifts down from 0.984 at $`60M`$: the horizon is found on cells of $`M/16`$ with the
   simple finder, and its error is the largest of the table.
-- **Convergence of the wave: not fourth order** (`nr-wave-convergence`; holes $`2.303M`$
-  apart, cells in the ratio $`1 : 2/3 : 1/2`$, $`\psi_4`$ at $`20M`$ for $`70M`$). The three
-  waves differ by 4.1% and 1.7% (root mean square): a ratio of 2.38, where fourth order gives
-  5.94 and second 2.86, so about order 1.5. The radiated energies are 0.0751, 0.0727 and
-  0.0739%, not in order. The test holds the differences at these sizes; it does not show the
-  plan's fourth order. Not investigated; the suspects are the mean of eight cells that fills a
-  coarse ghost from a finer leaf (second order for values at cell centers; fourth order needs
-  the $`4^3`$ fine cells about it), the first-order tracking of the mesh to the hole (levels
-  change under the wave at different times on the three meshes), and the puncture itself.
-  This has to be settled before stage 6, whose phase errors over orbits depend on it.
+- **Refinement boundaries: fourth order, after a correction** (2026-12-11). The first
+  version filled a ghost cell from a finer leaf with the mean of the eight cells over it and
+  from a coarser leaf with a cubic. The mean is second order for values at cell centers, and
+  the cubic's error, $`O(h^4)`$ in a ghost cell and zero in the cell beside it, is divided by
+  $`h^2`$ in the second derivatives the equations take: a gauge wave crossing one split block
+  (`nr-blocks-convergence`) converged at order 3.07. Both are now the polynomial of degree five
+  through six cells along each axis: centered where six cells of the other level are there,
+  and taken on the side that has them where they are not (a coarse cell under finer leaves is
+  never used to fill a fine ghost, which would cost $`6^3`$ reads for each of $`6^3`$; a
+  ghost beside its own leaf takes the six cells on the far side). The same wave now converges
+  at order 3.70 and 3.61 between blocks of 8, 12 and 16 cells, as the same blocks unsplit do
+  (3.79, 3.78; the dissipation's own error is third order and small), with an error 6% below
+  theirs. The single hole runs at 27 million cells a second, against 29 million before (a
+  ghost reads 216 cells where it read 64 or 8, and looks its leaf up once a block, not once a
+  cell).
+- **Convergence of the wave of two holes: about order 2.8** (`nr-wave-convergence`; holes
+  $`2.303M`$ apart, $`\psi_4`$ at $`20M`$ for $`70M`$). The test as first written compared
+  three meshes that were not the same shape: with blocks of 16 cells and 2, 3 and 4 root
+  blocks, each mesh refined different regions, and the ratio of the differences was 2.38. It
+  now runs one tree with blocks of 8, 12 and 16 cells a side (cells in the ratio
+  $`1 : 2/3 : 1/2`$), the mesh held still. On that mesh the old ghost cells gave a ratio of
+  2.92, and the new ones 3.80: the waves differ by 5.5% and 1.45% (root mean square), where
+  fourth order gives 5.94, third 4.11 and second 2.86. The radiated energies are 0.0747,
+  0.0738 and 0.0740%. What is left is not the refinement boundaries (above). Not found; the
+  suspects are the punctures, where the fields are not smooth and $`\chi`$ sits on its floor,
+  and the coarsest of the three, whose holes are 8 cells across. Stage 6's phase errors over
+  orbits depend on it: to be measured there with the finer pair of a triple.
 - **Not done or not checked.** The magnetic part of the Weyl tensor is tested only to vanish
   where it should (a hole at rest, the head-on collision): its sign has no test yet and needs
   a spinning hole or an orbit. No spin measure. The outgoing-wave edges are the uniform
@@ -533,6 +552,80 @@ Independent of stages 2 and 3: the fields are filled once from a closed form and
   collapsing: the lapse falls, a horizon appears with the star's mass, the gas inside is held
   at the floor and the run goes on; a star moving across the grid at 0.1 through refinement
   boundaries.
+
+### Results (2026-12-11)
+
+Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/coupled.ts`,
+`GasAndMetric`); reached from `SimConfig` and the tests only.
+
+- **The step: each held in turn, not interleaved.** Section 2's interleaving puts the metric's
+  stages between the gas's predictor and corrector, inside the gas's passes. What was built
+  instead is Strang splitting, second order as well, with the two solvers left whole: the
+  metric half a step with the gas's conserved state held, the gas a whole step on the metric
+  of mid-step, the metric half a step (two halves that meet are one step). What the gas weighs
+  is found again before each Runge-Kutta rate from the held conserved state and that stage's
+  own metric (`gr/z4c_stress.wgsl`): $`\rho = (\tau + D)/\sqrt\gamma`$, $`S_i`$ the momentum
+  over $`\sqrt\gamma`$, $`S_{ij} = S_i S_j/(\rho + p) + p\,\gamma_{ij}`$, with
+  $`\sqrt\gamma = \chi^{-3/2}`$. Both take one fixed step, a quarter of a cell
+  (`SimConfig.dtMax` holds the gas to it; its own limit must not be the smaller one, so its
+  Courant number is 0.8).
+- **Matter in the metric's equations**, added to the generated kernel's rates by hand
+  (`gr/z4c.wgsl`, `z4c_matter_rate`), which leaves the kernel the vacuum one:
+  $`\partial_t \hat K \mathrel{+}= 4\pi\alpha(S + \rho)`$,
+  $`\partial_t \Theta \mathrel{-}= 8\pi\alpha\rho`$,
+  $`\partial_t \tilde A_{ij} \mathrel{-}= 8\pi\alpha\,(\chi S_{ij})^\text{TF}`$,
+  $`\partial_t \tilde\Gamma^i \mathrel{-}= 16\pi\alpha\,\tilde\gamma^{ij} S_j`$, and
+  $`16\pi\rho`$ and $`8\pi S_i`$ off the constraints. Without gas the shader is as it was
+  (a constant switches the terms out).
+- **The gas's energy stays section 31's**, the energy at infinity times $`\sqrt{-g}`$, not the
+  Valencia $`\tau`$ this plan first named. In a metric that changes it has a source,
+  $`-\tfrac12\sqrt{-g}\,T^{\mu\nu}\partial_t g_{\mu\nu}`$ (`gr/metric.wgsl`, `gst_source_t`),
+  read from three more textures that hold the rates of the lapse, the shift and the spatial
+  metric: the metric's own right-hand side at mid-step, exported with the fields
+  (`gr/z4c_export.wgsl`). The fluxes and the other sources are stage 4's, unchanged.
+- **A plane of symmetry.** The stored metric is mirrored with the gas (the shift's component
+  along the axis and the metric's mixed components change sign below the plane), so a star
+  can be run as one octant, at an eighth of the cost.
+- **A star at rest, and its radial mode** (`nr-star`; 1.4 solar masses, $`p = 100\rho^2`$,
+  central density $`1.28\times10^{-3}`$; one octant of side 24, three radii, at $`64^3`$,
+  21.7 cells a radius; to $`t = 1200`$, 5.9 ms; 5 minutes a run). At rest the central density
+  stays within 3.5% (it settles 2% low and rings at 1% about that), the rest mass within
+  0.010%, the Hamiltonian constraint falls from $`2.1\times10^{-4}`$ to
+  $`3.1\times10^{-5}`$ and stays, and the least lapse stays within 0.004 of the star's 0.670.
+  What it rings at, unpushed, is the first overtone, 3.81 kHz against the published 3.958.
+  With the pressure lowered by 1% the fundamental mode is the largest line, at **1.441 kHz
+  against the published 1.450** ([Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024),
+  table II; the same star in a fixed metric, stage 4, rings at 2.66 kHz, so this tests the
+  coupling).
+- **The box must be large.** The same star in a box that ends 1.5 radii from the center, at
+  either resolution tried (21.7 and 43 cells a radius, whole or as an octant), rings louder
+  and louder: the fundamental mode grows from 6% to 12% in $`t = 1000`$ and the run then
+  fails. Halving the step changed nothing. With the edge at three radii it does not grow. So
+  it is the outgoing-wave edge so near the star (the fields there are not yet $`1/r`$ falling
+  to a constant, which the edge assumes), not the splitting. Not studied further; refinement
+  (below) is what puts the edge far away at an affordable cost.
+- **Collapse to a black hole** (`nr-star-collapse`; the star of central density
+  $`8\times10^{-3}`$ on the unstable branch, mass 1.447, with its pressure lowered by 2%; one
+  octant of side 8 at $`64^3`$, 34 cells a radius; to $`t = 100`$ in 100 s). The central
+  density rises ninefold by $`t = 45`$ as the lapse falls from 0.274 to 0.1; a horizon is
+  first found at $`t = 51.9`$ (0.26 ms) with mass 1.32 and has **1.452 at its largest, 0.33%
+  from the star's mass**; the run goes on, the central lapse falling to 0.011, and at
+  $`t = 100`$ the horizon's mass is 1.424 (1.6% low and falling slowly, as a single hole's
+  does at 34 cells across) and the Hamiltonian constraint is 0.028. Gas where the lapse is
+  below 0.1 is replaced by gas at the floors (`hydro/update.wgsl`): without that the run
+  failed at $`t = 71`$ (at 17 cells a radius), the density inside having grown 112-fold as the slices stretched.
+  The lapse reaches 0.1 at $`t = 46`$, before a horizon is found (it is looked for only once
+  the lapse is below 0.15, every 20 steps), so some gas is removed before it is known to be
+  inside; the mass the horizon then has says little was lost. Published: a horizon at 0.21 ms
+  for a 1% push of a different kind, so the times are not compared.
+- **The same star left alone** also collapsed here (at 17 cells a radius, some 12 later than the pushed one),
+  where the published run migrates to the stable branch: which way it goes is set by the
+  sign of the discretization's own push, and ours is inward. Not a test.
+- **Not done.** Gas and metric together on refined blocks: the metric's tree and the gas's
+  are still two trees, so there is no star moving at 0.1 through refinement boundaries, no
+  star with its edge far away at high resolution, and no two stars. A magnetic field. The
+  Valencia $`\tau`$ (see above). Superposed stars. The collapse at a second resolution.
+  The step is fixed, and the same everywhere.
 
 ## 9. Stage 6: orbiting black holes
 

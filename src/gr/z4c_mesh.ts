@@ -7,6 +7,7 @@
 // carries much that the metric does not need; stage 5 gives the gas's leaves to the metric in
 // this form (leaves and the tree's table are all the shaders read).
 
+/** The cells along a block's side, unless a run says (BlocksConfig.block). */
 export const BLOCK = 16;
 
 export interface Leaf {
@@ -112,9 +113,9 @@ export function buildMesh(root: [number, number, number], maxLevel: number, want
  * `reach` cells of level l + 1 from the point along each axis (so a hole's surroundings are
  * resolved alike at every level). dx0 is the root level's cell, origin the box's low corner.
  */
-export function nestedCubes(points: readonly (readonly [number, number, number])[], reach: number, dx0: number, origin: readonly [number, number, number]): Wants {
+export function nestedCubes(points: readonly (readonly [number, number, number])[], reach: number, dx0: number, origin: readonly [number, number, number], block = BLOCK): Wants {
   return (level, x, y, z) => {
-    const size = BLOCK * dx0 / 2 ** level;
+    const size = block * dx0 / 2 ** level;
     const half = reach * dx0 / 2 ** (level + 1);
     const lo = [origin[0] + x * size, origin[1] + y * size, origin[2] + z * size];
     return points.some((p) => [0, 1, 2].every((a) => p[a] + half > lo[a] && p[a] - half < lo[a] + size));
@@ -122,10 +123,10 @@ export function nestedCubes(points: readonly (readonly [number, number, number])
 }
 
 /** The rule for a wave zone: cells of dx0 / 2^level or finer everywhere within `radius` of `center`. */
-export function ball(center: readonly [number, number, number], radius: number, level: number, dx0: number, origin: readonly [number, number, number]): Wants {
+export function ball(center: readonly [number, number, number], radius: number, level: number, dx0: number, origin: readonly [number, number, number], block = BLOCK): Wants {
   return (l, x, y, z) => {
     if (l >= level) return false;
-    const size = BLOCK * dx0 / 2 ** l;
+    const size = block * dx0 / 2 ** l;
     const b = [x, y, z];
     let d2 = 0;
     for (let a = 0; a < 3; a++) {

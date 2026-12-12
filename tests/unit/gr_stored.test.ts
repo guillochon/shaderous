@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { conformallyFlat, kerrSchildStored, rootGamma, storedCons } from '../../src/gr/stored';
 import { metricAt } from '../../src/reference/gr_metric';
 import { primToCons } from '../../src/reference/grmhd';
-import { storedSlot } from '../../src/gpu/shaders';
+import { matterSlot, storedSlot } from '../../src/gpu/shaders';
 
 describe('a stored metric', () => {
   const bh = { mass: 1, spin: 0.7 };
@@ -51,5 +51,20 @@ describe('a stored metric', () => {
     expect(storedSlot(false, 0)).toContain('const GR_STORED = false;');
     expect(storedSlot(false, 0)).not.toContain('@binding');
     expect(storedSlot(true, 0.3)).toContain('@binding(90)');
+  });
+
+  it('has its rate of change in the slot only where the metric evolves, and its mirrors only where asked', () => {
+    expect(storedSlot(true, 0)).toContain('const GR_EVOLVING = false;');
+    expect(storedSlot(true, 0)).not.toContain('@binding(93)');
+    expect(storedSlot(true, 0.1, true)).toContain('const GR_EVOLVING = true;');
+    expect(storedSlot(true, 0.1, true)).toContain('@binding(93)');
+    expect(storedSlot(true, 0)).toContain('vec3<bool>(false, false, false)');
+    expect(storedSlot(true, 0, false, [true, false, true])).toContain('vec3<bool>(true, false, true)');
+  });
+
+  it('weighs nothing in the metric unless a run has gas', () => {
+    expect(matterSlot(false)).toContain('const Z4C_MATTER = false;');
+    expect(matterSlot(false)).not.toContain('@binding');
+    expect(matterSlot(true)).toContain('@binding(30)');
   });
 });

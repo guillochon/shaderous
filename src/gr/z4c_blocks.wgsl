@@ -7,16 +7,16 @@
 // the rates are formed from. A cell is named by its level and its global index on that level.
 //
 // Ghost cells are computed as they are loaded, as the gas's are: from the leaf that covers
-// them if it is of the same level; the mean of the eight cells that cover them if that leaf
-// is one level finer; by cubic interpolation, fourth-order accurate and without limiting, if
+// them if it is of the same level; the quintic through the 6^3 finer cells about them if that
+// leaf is one level finer; by the quintic through 6^3 coarser cells, without limiting, if
 // it is one level coarser. The tree keeps every pair of blocks that touch, at a face, an edge
 // or a corner, within one level of each other, which is what lets this be written without
 // recursion. Past the box's edges a cell is folded back by the edge's rule first, as on the
 // uniform grid (gr/z4c.wgsl).
 
-const BS = 16;
+// BS, the cells along a block's side, and PADW = BS + 4 (the slot <metric_block>, gr/z4c_blocks.ts).
+#include <metric_block>
 const NGH = 2;
-const PADW = 20;
 
 struct Z4cSet { t0: vec4f, t1: vec4f, t2: vec4f, t3: vec4f, t4: vec4f, t5: vec4f }
 
@@ -108,22 +108,86 @@ fn mb_find(level: i32, b: vec3i) -> vec2i {
   return vec2i(e, at);
 }
 
+/** The slot of the leaf of `level` itself that holds cell h of that level, or -1 (past the box, or covered by a leaf of another level). */
+fn mb_leaf_of(level: i32, h: vec3i) -> i32 {
+  let n = (ZP.root * BS) << vec3u(u32(level));
+  if (any(h < vec3i(0)) || any(h >= n)) { return -1; }
+  let f = mb_find(level, h / BS);
+  if (f.x < 0 && f.y == level) { return -1 - f.x; }
+  return -1;
+}
+
+// The quintic through the centers of cells 0 to 5, at x (in cells from the first): its weights.
+struct MbW6 { a: vec3f, b: vec3f }
+fn mb_w6(x: f32) -> MbW6 {
+  let d0 = x;
+  let d1 = x - 1.0;
+  let d2 = x - 2.0;
+  let d3 = x - 3.0;
+  let d4 = x - 4.0;
+  let d5 = x - 5.0;
+  return MbW6(
+    vec3f(-d1 * d2 * d3 * d4 * d5 / 120.0, d0 * d2 * d3 * d4 * d5 / 24.0, -d0 * d1 * d3 * d4 * d5 / 12.0),
+    vec3f(d0 * d1 * d2 * d4 * d5 / 12.0, -d0 * d1 * d2 * d3 * d5 / 24.0, d0 * d1 * d2 * d3 * d4 / 120.0),
+  );
+}
+fn mb_w6_at(w: MbW6, i: i32) -> f32 {
+  if (i < 3) { return w.a[i]; }
+  return w.b[i - 3];
+}
+
 /** Cell g of `level`, inside the box, where the leaf over it is of that level or one finer. */
 fn mb_cell(level: i32, g: vec3i) -> Z4cSet {
-  let f = mb_find(level, g >> vec3u(4u));
+  let f = mb_find(level, g / BS);
   if (f.x < 0) {
     // (A leaf coarser than asked is not met where the tree is balanced; its cell stands in.)
     let d = u32(level - f.y);
-    return mb_direct(-1 - f.x, (g >> vec3u(d)) & vec3i(BS - 1));
+    return mb_direct(-1 - f.x, (g >> vec3u(d)) % BS);
   }
+  // One level finer. The coarse cell's center lies between the fine cells' centers: the quintic
+  // through six of them along each axis, three on each side where those are cells of that
+  // level, and the six on one side where they are not (the fine leaves end there, or the box
+  // does). One order above the scheme's fourth, as its second derivatives need (they divide the
+  // error of a ghost cell by the square of the cell's size); the mean of the eight cells that
+  // cover it would be second order (it is the cell's average; the fields are values at centers).
+  let h0 = 2 * g;
+  var sh = vec3i(-2);
+  var at = vec3f(2.5);
+  if (mb_leaf_of(level + 1, h0 - vec3i(1, 0, 0)) < 0) { sh.x = 0; at.x = 0.5; } else if (mb_leaf_of(level + 1, h0 + vec3i(2, 0, 0)) < 0) { sh.x = -4; at.x = 4.5; }
+  if (mb_leaf_of(level + 1, h0 - vec3i(0, 1, 0)) < 0) { sh.y = 0; at.y = 0.5; } else if (mb_leaf_of(level + 1, h0 + vec3i(0, 2, 0)) < 0) { sh.y = -4; at.y = 4.5; }
+  if (mb_leaf_of(level + 1, h0 - vec3i(0, 0, 1)) < 0) { sh.z = 0; at.z = 0.5; } else if (mb_leaf_of(level + 1, h0 + vec3i(0, 0, 2)) < 0) { sh.z = -4; at.z = 4.5; }
+  let wx = mb_w6(at.x);
+  let wy = mb_w6(at.y);
+  let wz = mb_w6(at.z);
+  var fit = mb_zero();
+  var whole = true;
+  var block = vec3i(-1);
+  var slot = -1;
+  for (var k = 0; k < 6; k++) {
+    let wk = mb_w6_at(wz, k);
+    for (var j = 0; j < 6; j++) {
+      let wjk = mb_w6_at(wy, j) * wk;
+      for (var i = 0; i < 6; i++) {
+        let h = h0 + sh + vec3i(i, j, k);
+        let b = h / BS;
+        if (any(b != block)) {
+          block = b;
+          slot = mb_leaf_of(level + 1, h);
+        }
+        if (slot < 0) { whole = false; } else { fit = mb_add(fit, mb_scale(mb_direct(slot, h % BS), mb_w6_at(wx, i) * wjk)); }
+      }
+    }
+  }
+  if (whole) { return fit; }
+  // (A corner where the fine leaves do not fill the stencil: the mean of the eight cells.)
   let roots = ZP.root.x * ZP.root.y * ZP.root.z;
   var sum = mb_zero();
   for (var o = 0; o < 8; o++) {
     let h = 2 * g + vec3i(o & 1, (o >> 1) & 1, o >> 2);
-    let bit = (h >> vec3u(4u)) & vec3i(1);
+    let bit = (h / BS) & vec3i(1);
     let e = NODES[roots + 8 * f.x + bit.x + 2 * bit.y + 4 * bit.z];
     // (Finer still is not met either; such a cell is left out of the mean's sum.)
-    if (e < 0) { sum = mb_add(sum, mb_direct(-1 - e, h & vec3i(BS - 1))); }
+    if (e < 0) { sum = mb_add(sum, mb_direct(-1 - e, h % BS)); }
   }
   return mb_scale(sum, 0.125);
 }
@@ -191,25 +255,77 @@ fn mb_read(level: i32, g: vec3i) -> Z4cSet {
   return mb_ghost(mb_cell(level, s.q), s);
 }
 
-// The cubic through four cell centers, at a quarter of a cell past the second: a fine cell's
-// center among the coarse ones.
-const MB_W = vec4f(-0.0546875, 0.8203125, 0.2734375, -0.0390625);
+/** Whether cell g of `level` (anywhere; the box's edges folded in) lies under leaves finer than that level. */
+fn mb_under_finer(level: i32, g: vec3i) -> bool {
+  let s = mb_src(level, g);
+  return mb_find(level, s.q / BS).x >= 0;
+}
+
+// Along one axis (unit vector e), for a fine cell whose coarse cell is c and which lies in its
+// upper half (up = 1) or its lower: where the six coarse cells of the quintic start, from c, and
+// their weights. The six about the fine cell (three on each side), unless some of those lie
+// under finer leaves, whose values are themselves interpolated, each from 6^3 cells: then the
+// six nearest on the side that has them. (`away`: -1 or 1 for a ghost cell below or above the
+// leaf it is a ghost of, along this axis.)
+struct MbStencil { start: i32, w: MbW6 }
+fn mb_stencil(level: i32, c: vec3i, e: vec3i, up: i32, away: i32) -> MbStencil {
+  // A ghost cell beside its own leaf along this axis: the six on the far side of the leaf, so
+  // that no cell of the stencil, on this axis or off it, lies under that leaf.
+  if (away != 0) {
+    let b = select(0, 5, away < 0);
+    return MbStencil(-b, mb_w6(f32(b) + select(-0.25, 0.25, up == 1)));
+  }
+  // (c itself is the fine cell's own coarse cell and is never under finer leaves.)
+  var below = 0;
+  for (var q = 1; q <= 3 - up; q++) {
+    if (mb_under_finer(level, c - q * e)) { break; }
+    below = q;
+  }
+  var above = 0;
+  for (var q = 1; q <= 2 + up; q++) {
+    if (mb_under_finer(level, c + q * e)) { break; }
+    above = q;
+  }
+  // (Short above: the rest below. Short below: as many as there are, the rest above.)
+  if (above < 2 + up) { below = 5 - above; }
+  return MbStencil(-below, mb_w6(f32(below) + select(-0.25, 0.25, up == 1)));
+}
 
 /** Cell g of `level`, inside the box, whatever covers it: the same level, one finer, or one coarser. */
-fn mb_value(level: i32, g: vec3i) -> Z4cSet {
-  let f = mb_find(level, g >> vec3u(4u));
+fn mb_value(level: i32, g: vec3i, away: vec3i) -> Z4cSet {
+  let f = mb_find(level, g / BS);
   if (f.x >= 0 || f.y == level || level == 0) { return mb_cell(level, g); }
-  // One level coarser: the coarse cell over g and three more along each axis, on the side g lies.
+  // One level coarser: the quintic through six coarse cells along each axis.
   let up = g & vec3i(1);
-  let base = (g >> vec3u(1u)) - vec3i(2) + up;
+  let c = g >> vec3u(1u);
+  let sx = mb_stencil(level - 1, c, vec3i(1, 0, 0), up.x, away.x);
+  let sy = mb_stencil(level - 1, c, vec3i(0, 1, 0), up.y, away.y);
+  let sz = mb_stencil(level - 1, c, vec3i(0, 0, 1), up.z, away.z);
+  let base = c + vec3i(sx.start, sy.start, sz.start);
   var sum = mb_zero();
-  for (var k = 0; k < 4; k++) {
-    let wz = MB_W[select(3 - k, k, up.z == 1)];
-    for (var j = 0; j < 4; j++) {
-      let wy = MB_W[select(3 - j, j, up.y == 1)];
-      for (var i = 0; i < 4; i++) {
-        let wx = MB_W[select(3 - i, i, up.x == 1)];
-        sum = mb_add(sum, mb_scale(mb_read(level - 1, base + vec3i(i, j, k)), wx * wy * wz));
+  // (Most of the cells are a coarse leaf's own, inside the box: the leaf is looked up once a block.)
+  let n = (ZP.root * BS) << vec3u(u32(level - 1));
+  var block = vec3i(-1);
+  var slot = -1;
+  for (var k = 0; k < 6; k++) {
+    let wk = mb_w6_at(sz.w, k);
+    for (var j = 0; j < 6; j++) {
+      let wjk = mb_w6_at(sy.w, j) * wk;
+      for (var i = 0; i < 6; i++) {
+        let q = base + vec3i(i, j, k);
+        var own = false;
+        if (all(q >= vec3i(0)) && all(q < n)) {
+          let b = q / BS;
+          if (any(b != block)) {
+            block = b;
+            let cf = mb_find(level - 1, b);
+            slot = select(-1, -1 - cf.x, cf.x < 0 && cf.y == level - 1);
+          }
+          own = slot >= 0;
+        }
+        var v: Z4cSet;
+        if (own) { v = mb_direct(slot, q % BS); } else { v = mb_read(level - 1, q); }
+        sum = mb_add(sum, mb_scale(v, mb_w6_at(sx.w, i) * wjk));
       }
     }
   }

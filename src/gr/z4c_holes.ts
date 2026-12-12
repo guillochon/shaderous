@@ -8,19 +8,27 @@ import type { MetricBlocks } from './z4c_blocks';
 import { BLOCK, anyOf, buildMesh, nestedCubes, type MetricMesh, type Wants } from './z4c_mesh';
 
 export type V3 = [number, number, number];
+
+/** Fields that can be sampled at points: an evolving metric on blocks, or a snapshot of one on the uniform grid (MetricGpu.snapshot). */
+export interface Sampled {
+  /** NF numbers a point. */
+  probe(points: readonly (readonly [number, number, number])[]): Promise<Float32Array>;
+  /** The box's corners and its six faces. */
+  readonly extent: { lo: Readonly<V3>; hi: Readonly<V3>; edges: readonly string[] };
+}
 const SYM = [0, 1, 2, 1, 3, 4, 2, 4, 5];
 
 /** Points brought inside the box through its mirrors, and for each the sign a vector's component along each axis takes there. */
-function fold(m: MetricBlocks, points: readonly Readonly<V3>[]): { inside: V3[]; sign: V3[] } {
-  const { origin, edges, dx0 } = m.cfg;
+function fold(m: Sampled, points: readonly Readonly<V3>[]): { inside: V3[]; sign: V3[] } {
+  const { lo: low, hi: high, edges } = m.extent;
   const inside: V3[] = [];
   const sign: V3[] = [];
   for (const p of points) {
     const q: V3 = [p[0], p[1], p[2]];
     const s: V3 = [1, 1, 1];
     for (let a = 0; a < 3; a++) {
-      const lo = origin[a];
-      const hi = lo + m.mesh.root[a] * BLOCK * dx0;
+      const lo = low[a];
+      const hi = high[a];
       if (q[a] < lo && edges[2 * a] === 'mirror') {
         q[a] = 2 * lo - q[a];
         s[a] = -1;
@@ -44,7 +52,7 @@ export interface Geometry {
 }
 
 /** The geometry at points anywhere, the box's mirrors included: 6, 6, 1 and 3 numbers a point. */
-export async function geometry(m: MetricBlocks, points: readonly Readonly<V3>[]): Promise<Geometry> {
+export async function geometry(m: Sampled, points: readonly Readonly<V3>[]): Promise<Geometry> {
   const { inside, sign } = fold(m, points);
   const u = await m.probe(inside);
   const n = points.length;
@@ -193,7 +201,7 @@ export interface Horizon {
  * as a hole at rest in this gauge has), and the mass its area gives. The expansion is
  * D_i s^i + K_ij s^i s^j - K with s the unit normal of the sphere, differenced over `h`.
  */
-export async function horizon(m: MetricBlocks, center: Readonly<V3>, rMin: number, rMax: number, h: number, nr = 40, nTheta = 6, nPhi = 12): Promise<Horizon> {
+export async function horizon(m: Sampled, center: Readonly<V3>, rMin: number, rMax: number, h: number, nr = 40, nTheta = 6, nPhi = 12): Promise<Horizon> {
   const dirs = sphere(nTheta, nPhi);
   const points: V3[] = [];
   const OFF: V3[] = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -254,6 +262,8 @@ export async function horizon(m: MetricBlocks, center: Readonly<V3>, rMin: numbe
 export class Holes {
   readonly at: V3[];
   remeshes = 0;
+  /** The mesh is left as it is (a convergence study): the holes are still followed. */
+  fixed = false;
   /** Which coordinates of each hole lie on a mirror and stay there. */
   private readonly held: boolean[][];
 
@@ -263,8 +273,8 @@ export class Holes {
   }
 
   /** The mesh for holes at `at`: nested cubes about each, and whatever `also` asks for (a wave zone). */
-  static mesh(root: V3, at: readonly Readonly<V3>[], maxLevel: number, reach: number, dx0: number, origin: Readonly<V3>, also: Wants = () => false): MetricMesh {
-    return buildMesh(root, maxLevel, anyOf(nestedCubes(at, reach, dx0, origin), also));
+  static mesh(root: V3, at: readonly Readonly<V3>[], maxLevel: number, reach: number, dx0: number, origin: Readonly<V3>, also: Wants = () => false, block = BLOCK): MetricMesh {
+    return buildMesh(root, maxLevel, anyOf(nestedCubes(at, reach, dx0, origin, block), also));
   }
 
   /** `steps` steps of dt, then each hole moved by what the shift was over them, and the mesh rebuilt if it changes. */
@@ -275,7 +285,8 @@ export class Holes {
     this.at.forEach((p, q) => {
       for (let a = 0; a < 3; a++) if (!this.held[q][a]) p[a] -= 0.5 * (before.beta[3 * q + a] + after.beta[3 * q + a]) * dt * steps;
     });
-    const mesh = Holes.mesh(this.m.mesh.root, this.at, this.maxLevel, this.reach, this.m.cfg.dx0, this.m.cfg.origin, this.also);
+    if (this.fixed) return;
+    const mesh = Holes.mesh(this.m.mesh.root, this.at, this.maxLevel, this.reach, this.m.cfg.dx0, this.m.cfg.origin, this.also, this.m.block);
     const old = this.m.mesh;
     this.m.remesh(mesh);
     if (this.m.mesh !== old) this.remeshes++;

@@ -12,36 +12,73 @@ for (const [k, v] of Object.entries(raw)) shaderFiles[k.replace(/^\.\.\//, '').r
 
 const f32s = (v: number): string => (Number.isFinite(v) ? Math.fround(v).toExponential(9) : '1.0e30');
 /** A hole's metric as the shaders take it (gr/metric.wgsl): its mass and spin, its place from the grid's lower corner, and the radii inside and beyond which cells are held. */
-export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number; stored?: boolean; lapseMin?: number }
+export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number; stored?: boolean; lapseMin?: number; evolving?: boolean; mirror?: readonly boolean[] }
 /** Where a stored metric's three textures are bound (gr/stored.ts; shared bindings, gpu/device.ts). */
 export const GR_STORED_BINDING = 90;
+/** And the three that hold how fast those change, where the metric evolves (gr/coupled.ts). */
+export const GR_RATE_BINDING = 93;
 /**
  * The stored metric's part of the <relativity> slot (gr/metric.wgsl): whether the run has one,
  * and its cell c: (alpha - 1, beta^i), (gamma_xx - 1, gamma_yy - 1, gamma_zz - 1) and
  * (gamma_xy, gamma_xz, gamma_yz). Cells whose lapse is below lapseMin are held.
  */
-export function storedSlot(on: boolean, lapseMin: number): string {
+export function storedSlot(on: boolean, lapseMin: number, evolving = false, mirror: readonly boolean[] = [false, false, false]): string {
   const head = `const GR_STORED = ${on};
+const GR_EVOLVING = ${on && evolving};
 const GR_LAPSE_MIN: f32 = ${f32s(lapseMin)};
 struct GrSt { a: vec4<f32>, d: vec3<f32>, o: vec3<f32> }
 `;
   if (!on) return `${head}fn gr_st(c: vec3<i32>) -> GrSt { return GrSt(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0)); }
+fn gr_st_rate(c: vec3<i32>) -> GrSt { return GrSt(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0)); }
 `;
   const b = GR_STORED_BINDING;
-  return `${head}@group(0) @binding(${b}) var GRS0: texture_3d<f32>;
+  const r = GR_RATE_BINDING;
+  // A cell below a plane of symmetry (the low face of a mirrored axis) is its image above it:
+  // the shift's component along the axis and the metric's mixed components change sign.
+  const read = (t: string) => `  var q = c;
+  var s = vec3<f32>(1.0);
+  let m = vec3<bool>(${mirror.map((v) => !!v).join(', ')});
+  if (m.x && q.x < 0) { q.x = -1 - q.x; s.x = -1.0; }
+  if (m.y && q.y < 0) { q.y = -1 - q.y; s.y = -1.0; }
+  if (m.z && q.z < 0) { q.z = -1 - q.z; s.z = -1.0; }
+  q = clamp(q, vec3<i32>(0), vec3<i32>(textureDimensions(${t}0)) - vec3<i32>(1));
+  let a = textureLoad(${t}0, q, 0);
+  return GrSt(vec4<f32>(a.x, a.yzw * s), textureLoad(${t}1, q, 0).xyz, textureLoad(${t}2, q, 0).xyz * vec3<f32>(s.x * s.y, s.x * s.z, s.y * s.z));
+`;
+  const rate = evolving
+    ? `@group(0) @binding(${r}) var GRR0: texture_3d<f32>;
+@group(0) @binding(${r + 1}) var GRR1: texture_3d<f32>;
+@group(0) @binding(${r + 2}) var GRR2: texture_3d<f32>;
+fn gr_st_rate(c: vec3<i32>) -> GrSt {
+${read('GRR')}}
+`
+    : `fn gr_st_rate(c: vec3<i32>) -> GrSt { return GrSt(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0)); }
+`;
+  return `${head}${rate}@group(0) @binding(${b}) var GRS0: texture_3d<f32>;
 @group(0) @binding(${b + 1}) var GRS1: texture_3d<f32>;
 @group(0) @binding(${b + 2}) var GRS2: texture_3d<f32>;
 fn gr_st(c: vec3<i32>) -> GrSt {
-  let q = clamp(c, vec3<i32>(0), vec3<i32>(textureDimensions(GRS0)) - vec3<i32>(1));
-  return GrSt(textureLoad(GRS0, q, 0), textureLoad(GRS1, q, 0).xyz, textureLoad(GRS2, q, 0).xyz);
+${read('GRS')}}
+`;
 }
+/** Where an evolving metric reads what gas weighs in its equations (gr/z4c.wgsl; three textures). */
+export const METRIC_MATTER_BINDING = 30;
+/** The <metric_matter> slot of an evolving metric's shaders: with gas or without. */
+export function matterSlot(on: boolean): string {
+  const head = `const Z4C_MATTER = ${on};\nstruct Z4cT { a: vec4f, b: vec4f, c: vec4f }\n`;
+  if (!on) return `${head}fn z4c_t(c: vec3i) -> Z4cT { return Z4cT(vec4f(0.0), vec4f(0.0), vec4f(0.0)); }\n`;
+  const b = METRIC_MATTER_BINDING;
+  return `${head}@group(0) @binding(${b}) var ZT0: texture_3d<f32>;
+@group(0) @binding(${b + 1}) var ZT1: texture_3d<f32>;
+@group(0) @binding(${b + 2}) var ZT2: texture_3d<f32>;
+fn z4c_t(c: vec3i) -> Z4cT { return Z4cT(textureLoad(ZT0, c, 0), textureLoad(ZT1, c, 0), textureLoad(ZT2, c, 0)); }
 `;
 }
 /** The <relativity> slot: Newtonian gas, special-relativistic (hydro/sr.wgsl), or that on a fixed Kerr-Schild metric (gr/metric.wgsl). */
 /** `field`: relativity with a magnetic field (mhd/rel.wgsl), whose stored energy holds the field's. */
 export function relativitySlot(sr: boolean, gr?: MetricSlot | null, field = false): string {
   const g = gr ?? { mass: 0, spin: 0, x0: [0, 0, 0], excise: 0, outer: Infinity };
-  return `${storedSlot(!!gr?.stored, gr?.lapseMin ?? 0)}const SR = ${sr};\nconst REL_B = ${sr && field};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
+  return `${storedSlot(!!gr?.stored, gr?.lapseMin ?? 0, !!gr?.evolving, gr?.mirror)}const SR = ${sr};\nconst REL_B = ${sr && field};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
 }
 
 // Slots most shaders never set: the composition (species/mixture.ts) is uniform unless a run's
@@ -59,6 +96,9 @@ const DEFAULT_SLOTS: Slots = {
   pself: 'fn particle_mg() -> vec4<f32> { return vec4<f32>(0.0); }\n',
   // No sink particles in the second kick (particles/sinks_on.wgsl) unless a run has them.
   psink: 'struct SinkLeft { u1: vec4<f32>, u2: vec4<f32>, }\nfn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft { return SinkLeft(u1, u2); }\n',
+  // An evolving metric's blocks (gr/z4c_blocks.ts): 16 cells a side unless a run says.
+  metric_matter: matterSlot(false),
+  metric_block: 'const BS = 16;\nconst PADW = 20;\n',
   comp: 'eos/comp_off.wgsl',
   // The gas stored as it is, unless hydroSlots says as its deviation from a reference (hydro/ref_on.wgsl).
   refdev: 'hydro/ref_off.wgsl',

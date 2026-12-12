@@ -7,10 +7,11 @@
 // Four sets of six rgba32float textures (384 bytes a cell): the state U and three that take
 // turns as a stage's state, its rate and the sum of rates. A storage texture of this format
 // can only be written, never read and written in one pass, which is what sets the count.
-// Nothing here touches the gas: Sim does not know this class yet (stage 4).
-import { bindGroup, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
+// With `matter` (stage 5; gr/coupled.ts), three more textures hold what gas weighs in the
+// equations, which a caller fills before each rate through `onRate`.
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
-import { assemble } from '../gpu/shaders';
+import { METRIC_MATTER_BINDING, assemble, matterSlot } from '../gpu/shaders';
 import { DEFAULTS, NF, type Data, type Edge, type Params } from '../reference/z4c';
 
 const TEX = 6;
@@ -26,6 +27,8 @@ export interface MetricConfig {
   edges: [Edge, Edge, Edge, Edge, Edge, Edge];
   /** As the reference's; order, upwind and koOrder are fixed at 4, 0 and 4 in the shaders. */
   params?: Partial<Params>;
+  /** Gas weighs in the equations: its energy, momentum and stress are read from `MetricGpu.matter`. */
+  matter?: boolean;
 }
 
 export interface MetricNorms {
@@ -50,6 +53,11 @@ export class MetricGpu {
   static readonly bytesPerCell = 4 * TEX * 16;
 
   private sets: TexSet[] = [];
+  /** With `cfg.matter`: (rho_ADM, S_i), (S_xx, S_xy, S_xz, S_yy), (S_yz, S_zz) of every cell (gr/z4c_stress.wgsl). */
+  matter: GPUTexture[] = [];
+  /** Called before each rate is taken, with the set whose rate it is: fills `matter` for that state. */
+  onRate?: (pass: GPUComputePassEncoder, set: number) => void;
+  private exporter?: GPUComputePipeline;
   private uniform!: GPUBuffer;
   private sums: GPUBuffer[] = [];
   private rhs!: GPUComputePipeline;
@@ -77,12 +85,14 @@ export class MetricGpu {
     m.uniform = device.createBuffer({ label: 'metric parameters', size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     for (let q = 0; q < 6; q++) m.sums.push(device.createBuffer({ label: `metric sum ${q}`, size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
     m.writeParams(0);
-    const rhs = computePipeline(device, assemble('gr/z4c_rhs.wgsl'), 'metric rate');
+    const slots = { metric_matter: matterSlot(!!cfg.matter) };
+    if (cfg.matter) m.matter = [0, 1, 2].map((q) => tex3d(device, nx, 'rgba32float', `metric matter ${q}`, nz, ny));
+    const rhs = computePipeline(device, assemble('gr/z4c_rhs.wgsl', slots), `metric rate${cfg.matter ? ' with gas' : ''}`);
     const combine = computePipeline(device, assemble('gr/z4c_combine.wgsl'), 'metric sum');
     const views = (s: TexSet) => Object.fromEntries(s.map((t, q) => [1 + q, t.createView()]));
     const reducer = Reducer.create(
-      device, [nx, ny, nz], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_norms.wgsl', {},
-      m.sets.map((s) => ({ 0: m.uniform, ...views(s) })), 'metric norms',
+      device, [nx, ny, nz], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_norms.wgsl', slots,
+      m.sets.map((s) => ({ 0: m.uniform, ...views(s), ...m.matterViews() })), `metric norms${cfg.matter ? ' with gas' : ''}`,
     );
     [m.rhs, m.combine, m.reducer] = await Promise.all([rhs, combine, reducer]);
     // The sum whose coefficient is 0 serves `set` (enforce what was uploaded).
@@ -126,11 +136,24 @@ export class MetricGpu {
     return Object.fromEntries(this.sets[set].map((t, q) => [first + q, t.createView()]));
   }
 
+  private matterViews(): Record<number, GPUTextureView> {
+    return Object.fromEntries(this.matter.map((t, q) => [METRIC_MATTER_BINDING + q, t.createView()]));
+  }
+
+  /** The textures of a set (0 to 3), and which set holds the state. */
+  textures(set: number): readonly GPUTexture[] {
+    return this.sets[set];
+  }
+  get current(): number {
+    return this.order[0];
+  }
+
   /** out = rate(a). */
   private rate(pass: GPUComputePassEncoder, a: number, out: number) {
+    this.onRate?.(pass, a);
     const key = `r${a}${out}`;
     let g = this.groups.get(key);
-    if (!g) this.groups.set(key, (g = bindGroup(this.device, this.rhs, { 0: this.uniform, ...this.views(a, 1), ...this.views(out, 13) }, `metric rate ${key}`)));
+    if (!g) this.groups.set(key, (g = bindGroup(this.device, this.rhs, { 0: this.uniform, ...this.views(a, 1), ...this.views(out, 13), ...this.matterViews() }, `metric rate ${key}`)));
     pass.setPipeline(this.rhs);
     pass.setBindGroup(0, g);
     pass.dispatchWorkgroups(...this.dispatch);
@@ -205,6 +228,56 @@ export class MetricGpu {
     this.steps += count;
   }
 
+  /**
+   * The metric as the gas reads it, and how fast it changes (gr/z4c_export.wgsl), into six
+   * textures: the stored metric's three and its rate's three (gr/stored.ts).
+   */
+  async prepareGas(gamma: number): Promise<void> {
+    this.exporter ??= await computePipeline(this.device, assemble('gr/z4c_export.wgsl'), 'metric export');
+    this.stress ??= await computePipeline(this.device, assemble('gr/z4c_stress.wgsl'), 'metric stress', { GAMMA: gamma });
+  }
+  private stress?: GPUComputePipeline;
+  private gasIds = new WeakMap<GPUTexture, number>();
+  private gasCount = 0;
+  /** Fill `matter` from the gas's state (u1, u2: hydro/sr.wgsl on a stored metric) and the fields of `set`. */
+  encodeStress(pass: GPUComputePassEncoder, set: number, u1: GPUTexture, u2: GPUTexture): void {
+    if (!this.stress) throw new Error('MetricGpu: prepareGas first');
+    let id = this.gasIds.get(u1);
+    if (id === undefined) this.gasIds.set(u1, (id = this.gasCount++));
+    const key = `t${set}g${id}`;
+    let g = this.groups.get(key);
+    if (!g) {
+      const v = this.views(set, 1);
+      this.groups.set(key, (g = bindGroupUsed(this.device, this.stress, { 0: this.uniform, ...v, 7: u1.createView(), 8: u2.createView(), ...Object.fromEntries(this.matter.map((t, q) => [13 + q, t.createView()])) }, `metric stress ${key}`)));
+    }
+    pass.setPipeline(this.stress);
+    pass.setBindGroup(0, g);
+    pass.dispatchWorkgroups(...this.dispatch);
+  }
+  exportTo(out: readonly GPUTexture[]): void {
+    if (!this.exporter) throw new Error('MetricGpu: prepareGas first');
+    this.writeParams(this.rMin);
+    const [U, , , R] = this.order;
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.rate(pass, U, R);
+    const key = `x${U}${R}`;
+    let g = this.groups.get(key);
+    if (!g || this.exported !== out) {
+      const b = this.views(R, 7);
+      g = bindGroupUsed(this.device, this.exporter, { 0: this.uniform, ...this.views(U, 1), ...b, ...Object.fromEntries(out.map((t, q) => [13 + q, t.createView()])) }, `metric export ${key}`);
+      if (this.exported !== out) for (const k of [...this.groups.keys()]) if (k.startsWith('x')) this.groups.delete(k);
+      this.exported = out;
+      this.groups.set(key, g);
+    }
+    pass.setPipeline(this.exporter);
+    pass.setBindGroup(0, g);
+    pass.dispatchWorkgroups(...this.dispatch);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+  }
+  private exported?: readonly GPUTexture[];
+
   /** The fields of every cell, field by field (as the reference's arrays without their ghost layers). */
   async read(): Promise<Float32Array> {
     const [nx, ny, nz] = this.cfg.n;
@@ -218,12 +291,43 @@ export class MetricGpu {
     return out;
   }
 
+  /**
+   * The fields as they stand, to sample at points on the CPU (gr/z4c_holes.ts Sampled): the
+   * cubic through the four cell centers about a point along each axis, the box's last cells
+   * standing in beyond its edges.
+   */
+  async snapshot(): Promise<{ probe(points: readonly (readonly [number, number, number])[]): Promise<Float32Array>; extent: { lo: [number, number, number]; hi: [number, number, number]; edges: readonly string[] } }> {
+    const u = await this.read();
+    const { n, dx, origin, edges } = this.cfg;
+    const cells = n[0] * n[1] * n[2];
+    const w = (x: number) => [(-x * (x - 1) * (x - 2)) / 6, ((x + 1) * (x - 1) * (x - 2)) / 2, (-(x + 1) * x * (x - 2)) / 2, ((x + 1) * x * (x - 1)) / 6];
+    const clamp = (i: number, m: number) => Math.min(Math.max(i, 0), m - 1);
+    return {
+      extent: { lo: [origin[0], origin[1], origin[2]], hi: [origin[0] + n[0] * dx, origin[1] + n[1] * dx, origin[2] + n[2] * dx], edges },
+      probe: async (points) => {
+        const out = new Float32Array(NF * points.length);
+        points.forEach((p, q) => {
+          const f = [0, 1, 2].map((a) => (p[a] - origin[a]) / dx - 0.5);
+          const i0 = f.map(Math.floor);
+          const ws = f.map((v, a) => w(v - i0[a]));
+          for (let c = 0; c < 4; c++) for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) {
+            const wt = ws[0][a] * ws[1][b] * ws[2][c];
+            const at = clamp(i0[0] - 1 + a, n[0]) + n[0] * (clamp(i0[1] - 1 + b, n[1]) + n[1] * clamp(i0[2] - 1 + c, n[2]));
+            for (let k = 0; k < NF; k++) out[NF * q + k] += wt * u[k * cells + at];
+          }
+        });
+        return out;
+      },
+    };
+  }
+
   /** The constraints' norms beyond rMin from the origin, and the state's extremes. */
   async norms(rMin = 0): Promise<MetricNorms> {
     this.writeParams(rMin);
     const d = this.device;
     const enc = d.createCommandEncoder();
     const pass = enc.beginComputePass();
+    this.onRate?.(pass, this.order[0]);
     this.reducer.encode(pass, this.order[0]);
     pass.end();
     const buf = d.createBuffer({ size: 64, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -252,6 +356,7 @@ export class MetricGpu {
 
   destroy(): void {
     for (const s of this.sets) for (const t of s) t.destroy();
+    for (const t of this.matter) t.destroy();
     this.uniform.destroy();
     for (const b of this.sums) b.destroy();
   }

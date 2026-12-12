@@ -221,6 +221,22 @@ fn gst_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<
   return s / P.dx;
 }
 
+// The energy's source where the metric changes in time (GR_EVOLVING; gr/coupled.ts), of the gas
+// (rho, u~, p) in the cell at x: the energy at infinity, -T^t_t, is conserved only by a metric
+// that stands still, and otherwise d_mu (sqrt(-g) T^mu_t) = sqrt(-g) (1/2) T^{mu nu} d_t g_{mu nu},
+// the momentum source above with the time in place of x^i. This is minus that. The metric of
+// here must be the cell's (gst_source leaves it so).
+fn gst_source_t(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> f32 {
+  let c = vec3<i32>(round((x + GR_X0) / P.dx - 0.5));
+  let d = gr_st_rate(c);
+  let k = gr_kin(u);
+  let w = rho + gamma / (gamma - 1.0) * p;
+  let gg = 0.5 * dot3(u, gst_sym(d.d, d.o, u));
+  // d_t sqrt(-g) = sqrt(-g) (d_t alpha / alpha + (1/2) gamma^jk d_t gamma_jk).
+  let dsg = g_m_sg * (d.a.x / g_m_al + 0.5 * (dot3(g_m_ud, d.d) + 2.0 * dot3(g_m_uo, d.o)));
+  return -(g_m_sg * (-w * k.W * k.W * d.a.x / g_m_al + (w * k.W / g_m_al) * dot3(k.ul, d.a.yzw) + w * gg) + p * dsg);
+}
+
 // The size of the metric's acceleration at x, |grad alpha| / alpha, for the timestep.
 fn gst_accel(x: vec3<f32>) -> f32 {
   let c = vec3<i32>(round((x + GR_X0) / P.dx - 0.5));
@@ -324,6 +340,12 @@ fn gr_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<f
   let w = rho + gamma / (gamma - 1.0) * p;
   let ul = k.ut + dot3(k.ui, g_gr_l);
   return gr_source_of(x, w * ul * ul, (w * ul) * k.ui);
+}
+// The energy's source, which only a metric that changes in time has (gst_source_t): call it
+// after gr_source, which leaves the cell's metric as that of here.
+fn gr_source_e(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> f32 {
+  if (GR_EVOLVING) { return gst_source_t(x, rho, u, p, gamma); }
+  return 0.0;
 }
 // The same from its two contractions with the stress-energy tensor, for any matter (with a field,
 // mhd/rel.wgsl rel_source): s_i = d_i H A + 2H V^j d_i l_j, A = T^{mu nu} l_mu l_nu less the

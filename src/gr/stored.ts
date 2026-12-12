@@ -2,7 +2,7 @@
 // shift and the spatial metric at the cell centers of the uniform grid, as their departures
 // from flat space, in three textures every pass of the run reads. Filled once here from a
 // function of position; stage 5 fills them from the evolved fields instead.
-import { GR_STORED_BINDING } from '../gpu/shaders';
+import { GR_RATE_BINDING, GR_STORED_BINDING } from '../gpu/shaders';
 import { setSharedBinding, tex3d, writeTexture } from '../gpu/device';
 import { ksRadius, type BlackHole, type V3 } from '../reference/gr_metric';
 
@@ -80,11 +80,13 @@ export function storedCons(rho: number, v: V3, p: number, m: StoredMetric, gamma
 /** The textures of a run's stored metric, shared with every pass that reads the slot. */
 export class StoredMetricTextures {
   private tex: GPUTexture[];
+  /** With `evolving`: how fast each stored field changes (the same three layouts), zero until a metric that evolves writes them (gr/coupled.ts). */
+  private rate: GPUTexture[] = [];
   /**
    * `field` at the centers of the nx * ny * nz cells of size dx whose lower corner is `lo`
    * from the metric's center.
    */
-  constructor(private device: GPUDevice, field: MetricField, dims: [number, number, number], dx: number, lo: readonly [number, number, number]) {
+  constructor(private device: GPUDevice, field: MetricField, dims: [number, number, number], dx: number, lo: readonly [number, number, number], evolving = false) {
     const [nx, ny, nz] = dims;
     const data = [0, 1, 2].map(() => new Float32Array(4 * nx * ny * nz));
     let o = 0;
@@ -108,13 +110,26 @@ export class StoredMetricTextures {
       writeTexture(device, t, nx, 4, d, nz, ny);
       return t;
     });
+    if (evolving) {
+      this.rate = [0, 1, 2].map((q) => {
+        const t = tex3d(device, nx, 'rgba32float', `stored metric rate ${q}`, nz, ny);
+        writeTexture(device, t, nx, 4, new Float32Array(4 * nx * ny * nz), nz, ny);
+        return t;
+      });
+    }
     this.share();
   }
+  /** The six textures a metric that evolves writes: the fields' three, their rates' three. */
+  get targets(): readonly GPUTexture[] {
+    return (this.all ??= [...this.tex, ...this.rate]);
+  }
+  private all?: GPUTexture[];
   /** Make these the textures the passes built from now on bind. */
   share() {
     this.tex.forEach((t, q) => setSharedBinding(this.device, GR_STORED_BINDING + q, t.createView()));
+    this.rate.forEach((t, q) => setSharedBinding(this.device, GR_RATE_BINDING + q, t.createView()));
   }
   destroy() {
-    for (const t of this.tex) t.destroy();
+    for (const t of [...this.tex, ...this.rate]) t.destroy();
   }
 }

@@ -75,10 +75,11 @@ fn sr_predictor(q: Q, sx: Q, sy: Q, sz: Q, shock: f32, fall: f32, big: f32) -> Q
   var Sh = s0.S - h * (dx.S + dy.S + dz.S);
   var Th = s0.tau - h * (dx.tau + dy.tau + dz.tau);
   var v = q.a.yzw / sqrt(1.0 + dot3(q.a.yzw, q.a.yzw));
-  // A metric: half a step of its momentum source (the energy has none), and the coordinate
+  // A metric: half a step of its momentum source (the energy has none unless the metric changes in time), and the coordinate
   // velocity for what the flow carries. The metric of the cell's center is here again after it.
   if (GR) {
     Sh += (0.5 * g_dt) * gr_source(g_gr_x, q.a.x, q.a.yzw, q.b.x, sr_gamma());
+    Th += (0.5 * g_dt) * gr_source_e(g_gr_x, q.a.x, q.a.yzw, q.b.x, sr_gamma());
     v = gr_vcoord(q.a.yzw);
   }
   // A spherical run: the divergence's geometric terms, with k = dt/2 times the cell's average of

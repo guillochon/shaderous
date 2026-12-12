@@ -5993,9 +5993,12 @@ fields stored as departures from flat space) run on the GPU on a uniform grid
 (`src/gr/z4c.ts`) and on refined blocks that follow black holes (`src/gr/z4c_blocks.ts`),
 their shaders generated from the reference `src/reference/z4c.ts`. The tests `nr-*` follow
 the float32 reference to rounding, hold a black hole for $`1000M`$, and collide two from rest:
-the energy radiated (0.0529% of the mass against the published 0.0553%) and the ring-down
-($`M\omega = 0.378 - 0.0896\,i`$ against $`0.3737 - 0.0890\,i`$). The wave converges at about
-order 1.5, not the scheme's fourth; that is open. They are not connected to the gas, the gas's
+the energy radiated (0.0546% of the mass against the published 0.0553%) and the ring-down
+($`M\omega = 0.376 - 0.0881\,i`$ against $`0.3737 - 0.0890\,i`$). Ghost cells at a refinement
+boundary are filled by a fifth-degree polynomial through $`6^3`$ cells of the other level, one
+order above the scheme's, which the second derivatives need: a smooth wave crossing a
+boundary converges at the fourth order of the uniform grid. The wave of two holes converges
+at about order 2.8; what holds it there is not found. They are not connected to the gas, the gas's
 adaptive mesh or the page.
 
 **The gas on a stored metric** (stage 4 of that plan; `src/gr/stored.ts`,
@@ -6010,6 +6013,21 @@ against 0.0387%, and 4.44% against 4.42%: `gr-stored-bondi`, `gr-stored-torus`).
 and rings at 2.66 kHz, where [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024)
 find 2.696 kHz for the same star in a fixed spacetime. Without a magnetic field, and from
 `SimConfig` only, so far.
+
+**Gas and metric together** (`src/gr/coupled.ts`; uniform grid, from `SimConfig` only, so far).
+The two are stepped in turn, each with the other held: the metric half a step, the gas a whole
+step on the metric of mid-step, the metric half a step, which is second order. The metric's
+equations take the gas's energy density, momentum and stress, found from the conserved state
+and the metric of each Runge-Kutta stage, with $`8\pi`$ in units $`G = c = 1`$. The gas's
+energy, still the energy at infinity, gains the source
+$`-\tfrac12\sqrt{-g}\,T^{\mu\nu}\partial_t g_{\mu\nu}`$, the metric's rate of change being read
+from textures beside the metric's. A star of 1.4 solar masses holds its central density within
+3.5% for 5.9 ms and, pushed, rings at 1.441 kHz, where
+[Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024) find 1.450 kHz in full general
+relativity (`nr-star`); a star on the unstable branch, pushed inward, collapses, and the
+horizon that forms has the star's mass to 0.33% (`nr-star-collapse`). Gas where the lapse has
+fallen below a floor is inside the hole and is replaced by gas at the floors. The box's edge
+must be some three radii from a star: nearer, the star's oscillation grows.
 
 ## References
 

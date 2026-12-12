@@ -2,9 +2,9 @@
 // layers share (the rates, the constraints). The six textures bound here are the ghosted ones
 // (20^3 texels a leaf, gr/z4c_blocks_fill.wgsl), and the generated arithmetic (gr/z4c_rate.wgsl,
 // gr/z4c_con.wgsl) reads its neighbours from them directly: nothing is left to fold.
-const BS = 16;
+// BS, the cells along a block's side, and PADW = BS + 4 (the slot <metric_block>, gr/z4c_blocks.ts).
+#include <metric_block>
 const NGH = 2;
-const PADW = 20;
 
 struct Z4cSet { t0: vec4f, t1: vec4f, t2: vec4f, t3: vec4f, t4: vec4f, t5: vec4f }
 
