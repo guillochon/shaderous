@@ -4,6 +4,7 @@
 // every cell the least lapse and the greatest size of any field.
 #include "gr/z4c_blocks_cells.wgsl"
 #include "gr/z4c_con.wgsl"
+#include "gr/z4c_matter.wgsl"
 
 fn red_cell(c: vec3i) -> Red {
   var r: Red;
@@ -20,7 +21,8 @@ fn red_cell(c: vec3i) -> Red {
   r[10] = 0.0;
   let m = mb_at(c);
   if (m.slot < 0) { return r; }
-  let k = z4c_con(m.ghosted, m.dx);
+  var k = z4c_con(m.ghosted, m.dx);
+  if (Z4C_MATTER) { k = z4c_matter_con(k, c); }
   let inside = sqrt(dot(m.pos, m.pos)) < ZP.rmin;
   let vol = m.dx * m.dx * m.dx;
   let a = select(k[0] * k[0] * vol, vec4f(0.0), inside);

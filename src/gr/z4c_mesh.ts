@@ -21,7 +21,7 @@ export interface Leaf {
 export interface MetricMesh {
   root: [number, number, number];
   maxLevel: number;
-  /** In slot order. */
+  /** In slot order: the finest level first. */
   leaves: Leaf[];
   /** An entry a root block, then eight a split block: below zero the leaf of slot -1 - entry, else a split block's number (gr/z4c_blocks.wgsl). */
   nodes: Int32Array;
@@ -89,7 +89,9 @@ export function buildMesh(root: [number, number, number], maxLevel: number, want
     }
   }
 
-  const list = leaves();
+  // Finest first: the leaves of one level are then slots in a row, and a pass over one level's
+  // leaves (the metric's per-block timesteps, gr/z4c_blocks.ts) covers few others.
+  const list = leaves().map((l, i) => ({ l, i })).sort((a, b) => b.l.level - a.l.level || a.i - b.i).map((v) => v.l);
   const slot = new Map<string, number>();
   list.forEach((l, s) => slot.set(key(l.level, l.x, l.y, l.z), s));
   const number = new Map<string, number>();

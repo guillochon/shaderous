@@ -84,3 +84,71 @@ export function tov(rhoC: number, K: number, gamma: number, h = 1e-3): TovStar {
     },
   };
 }
+
+/**
+ * A star moving along x at speed v, at the moment its center passes the origin: the star at
+ * rest in coordinates (t', x') = gamma (t - v x, x - v t), a Lorentz boost of the isotropic
+ * ones, which far from the star is the boost of flat space. In the coordinates (t, x):
+ *   ds^2 = -alpha^2 gamma^2 (dt - v dx)^2 + psi^4 gamma^2 (dx - v dt)^2 + psi^4 (dy^2 + dz^2),
+ * so the slice t = 0 has
+ *   gamma_xx = gamma^2 (psi^4 - alpha^2 v^2),   beta_x = gamma^2 v (alpha^2 - psi^4),
+ *   lapse^2 = alpha^2 psi^4 / gamma_xx,
+ * and, every field being a function of x - v t, the extrinsic curvature
+ *   K_ij = ((beta^k + v delta^k_x) d_k gamma_ij + gamma_kj d_i beta^k + gamma_ik d_j beta^k) / (2 lapse).
+ * `slice` is what reference/z4c.ts conformal() takes; `field` what the gas reads (gr/stored.ts);
+ * `gas` the density, the pressure's factor aside, and the velocity the observers of the slice
+ * see, v^i = (u^i / u^t + beta^i) / lapse.
+ */
+export function boostedStar(star: TovStar, v: number) {
+  const g2 = 1 / (1 - v * v);
+  const g = Math.sqrt(g2);
+  const base = (x: readonly number[]) => {
+    const q = star.at(Math.hypot(g * x[0], x[1], x[2]));
+    const p4 = q.psi ** 4;
+    const a2 = q.alpha * q.alpha;
+    const gxx = g2 * (p4 - a2 * v * v);
+    const bx = (g2 * v * (a2 - p4)) / gxx;
+    return { q, p4, gxx, bx, lapse: Math.sqrt((a2 * p4) / gxx) };
+  };
+  // (gamma_ij, row by row; beta^i.)
+  const fields = (x: readonly number[]) => {
+    const b = base(x);
+    return [b.gxx, 0, 0, 0, b.p4, 0, 0, 0, b.p4, b.bx, 0, 0];
+  };
+  const d1 = (x: readonly number[], k: number, h = 2e-3) => {
+    const at = (s: number) => {
+      const y = [x[0], x[1], x[2]];
+      y[k] += s * h;
+      return fields(y);
+    };
+    const p1 = at(1), m1 = at(-1), p2 = at(2), m2 = at(-2);
+    return p1.map((_, i) => (8 * (p1[i] - m1[i]) - (p2[i] - m2[i])) / (12 * h));
+  };
+  const slice = (x: readonly number[]) => {
+    const b = base(x);
+    const f = fields(x);
+    const gam = f.slice(0, 9);
+    const beta = f.slice(9, 12);
+    const d = [d1(x, 0), d1(x, 1), d1(x, 2)];
+    const K: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        let s = 0;
+        for (let k = 0; k < 3; k++) s += (beta[k] + (k === 0 ? v : 0)) * d[k][i * 3 + j] + gam[k * 3 + j] * d[i][9 + k] + gam[i * 3 + k] * d[j][9 + k];
+        K.push(s / (2 * b.lapse));
+      }
+    }
+    return { gam, K, alpha: b.lapse, beta };
+  };
+  return {
+    slice,
+    field: (x: number, y: number, z: number) => {
+      const b = base([x, y, z]);
+      return { alpha1: b.lapse - 1, beta: [b.bx, 0, 0] as [number, number, number], gamma: [b.gxx - 1, 0, 0, b.p4 - 1, 0, b.p4 - 1] as [number, number, number, number, number, number] };
+    },
+    gas: (x: number, y: number, z: number) => {
+      const b = base([x, y, z]);
+      return { rho: b.q.rho, vx: (v + b.bx) / b.lapse };
+    },
+  };
+}

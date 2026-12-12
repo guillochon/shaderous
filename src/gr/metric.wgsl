@@ -138,11 +138,20 @@ fn gst_root(m: GrSt) -> f32 {
 }
 fn gst_sg(m: GrSt) -> f32 { return (1.0 + m.a.x) * gst_root(m); }
 
+// The texel of the stored fields at x (from the hole), as a real number: a cell's center is a
+// whole one. On refined blocks the texels are the named block's (amr/gr.wgsl gr_block_at),
+// which holds the stored fields of its cells and two ghost layers; a stencil that reaches
+// beyond those takes the last (gpu/shaders.ts storedSlot, g_st_lo).
+fn gst_f(x: vec3<f32>) -> vec3<f32> {
+  if (g_gr_blk) { return (x - g_gr_o) / g_gr_h - 0.5; }
+  return (x + GR_X0) / P.dx - 0.5;
+}
+
 // The metric at x (from the hole): a cell's center, or the center of a face, where it is the
 // fourth-order mean of two cells on each side along the normal, (-1, 9, 9, -1) / 16; the two
 // cells that share a face form the same sum. Past the box's edge the last cell stands in.
 fn gst_at(x: vec3<f32>) -> GrSt {
-  let f = (x + GR_X0) / P.dx - 0.5;
+  let f = gst_f(x);
   let r = round(f);
   let off = abs(f - r);
   let c = vec3<i32>(r);
@@ -202,7 +211,7 @@ fn gst_dsg(c: vec3<i32>, e: vec3<i32>) -> f32 {
 // w = rho h, the derivatives fourth-order differences of the stored fields. Leaves the metric
 // of x as that of here.
 fn gst_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<f32> {
-  let c = vec3<i32>(round((x + GR_X0) / P.dx - 0.5));
+  let c = vec3<i32>(round(gst_f(x)));
   gst_here(gr_st(c));
   let k = gr_kin(u);
   let w = rho + gamma / (gamma - 1.0) * p;
@@ -218,7 +227,7 @@ fn gst_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<
     if (a == 1) { s.y = v; }
     if (a == 2) { s.z = v; }
   }
-  return s / P.dx;
+  return s / gr_dx();
 }
 
 // The energy's source where the metric changes in time (GR_EVOLVING; gr/coupled.ts), of the gas
@@ -227,7 +236,7 @@ fn gst_source(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> vec3<
 // the momentum source above with the time in place of x^i. This is minus that. The metric of
 // here must be the cell's (gst_source leaves it so).
 fn gst_source_t(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> f32 {
-  let c = vec3<i32>(round((x + GR_X0) / P.dx - 0.5));
+  let c = vec3<i32>(round(gst_f(x)));
   let d = gr_st_rate(c);
   let k = gr_kin(u);
   let w = rho + gamma / (gamma - 1.0) * p;
@@ -239,9 +248,9 @@ fn gst_source_t(x: vec3<f32>, rho: f32, u: vec3<f32>, p: f32, gamma: f32) -> f32
 
 // The size of the metric's acceleration at x, |grad alpha| / alpha, for the timestep.
 fn gst_accel(x: vec3<f32>) -> f32 {
-  let c = vec3<i32>(round((x + GR_X0) / P.dx - 0.5));
+  let c = vec3<i32>(round(gst_f(x)));
   let g = vec3<f32>(gr_st(c + vec3<i32>(1, 0, 0)).a.x - gr_st(c - vec3<i32>(1, 0, 0)).a.x, gr_st(c + vec3<i32>(0, 1, 0)).a.x - gr_st(c - vec3<i32>(0, 1, 0)).a.x, gr_st(c + vec3<i32>(0, 0, 1)).a.x - gr_st(c - vec3<i32>(0, 0, 1)).a.x);
-  return length(g) / (2.0 * P.dx * (1.0 + gr_st(c).a.x));
+  return length(g) / (2.0 * gr_dx() * (1.0 + gr_st(c).a.x));
 }
 
 // The metric of the point x becomes the metric of "here".

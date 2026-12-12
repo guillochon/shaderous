@@ -45,7 +45,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -192,6 +192,7 @@ export const VIEW_ONLY_REFUSAL = 'this checkpoint is open for viewing only: load
 
 export type { StreamPackPlan, StreamPackPlanner, StreamPacked } from '../stream/gpu_encode';
 
+import { StoredMetricTextures } from '../gr/stored';
 export class AmrSim implements Simulation {
   /** The damping zone's probe for the query readout, made on first use. */
   private dampProbe?: Promise<DampProbe>;
@@ -277,6 +278,12 @@ export class AmrSim implements Simulation {
   private gSpecies: GPUBindGroup[][][] = [];
   /** Burning of fuel to ash (burn/burn.ts), over the whole atlas after the species pass; none without. */
   private burn?: Burner;
+  /** A stored metric's textures, of the atlas's shape (gr/stored.ts). */
+  storedMetric?: StoredMetricTextures;
+  /** For a metric that evolves beside this gas (gr/coupled.ts): the tables its passes read. */
+  get meshTables(): { blockTable: GPUBuffer; leafIndex: GPUTexture; slotsPerSide: number; roots: number; levels: number; dx0: number } {
+    return { blockTable: this.bt, leafIndex: this.idx, slotsPerSide: this.slotsPerSide, roots: this.n0 / BS, levels: this.levels, dx0: this.dx0 };
+  }
   private idx: GPUTexture;
   private params: GPUBuffer;
   private clock: GPUBuffer;
@@ -701,6 +708,9 @@ export class AmrSim implements Simulation {
     const bk = (label: string) => (cfg.viewBaked ? st(label) : t(label));
     for (let p = 0; p < 2; p++) this.state.push(p === 0 ? [bk(`U1 ${p}`), bk(`U2 ${p}`)] : [st(`U1 ${p}`), st(`U2 ${p}`)]);
     this.prim = [bk('W1'), st('W2')];
+    // A stored metric (gr/stored.ts): its fields and their rates at every texel of the atlas,
+    // filled by the metric that evolves beside this gas (gr/coupled.ts) before every step.
+    if (metricOf(cfg)?.stored) this.storedMetric = StoredMetricTextures.blank(d, [side, side, this.layers * PAD]);
     if (cfg.viewBaked) {
       const a = this.slotsPerSide;
       this.bakedTex = d.createTexture({
@@ -5114,6 +5124,7 @@ export class AmrSim implements Simulation {
   }
 
   destroy() {
+    this.storedMetric?.destroy();
     this.walls?.destroy();
     this.li?.destroy();
     this.particles?.destroy();

@@ -5998,8 +5998,26 @@ the energy radiated (0.0546% of the mass against the published 0.0553%) and the 
 boundary are filled by a fifth-degree polynomial through $`6^3`$ cells of the other level, one
 order above the scheme's, which the second derivatives need: a smooth wave crossing a
 boundary converges at the fourth order of the uniform grid. The wave of two holes converges
-at about order 2.8; what holds it there is not found. They are not connected to the gas, the gas's
-adaptive mesh or the page.
+at about order 2.8; what holds it there is not found. They are not connected to the page.
+
+On blocks each level can step at its own pace (`MetricBlocks.stepBins`): a ghost cell under a
+leaf of another pace is read from that leaf's state brought to the stage's time by the
+quadratic through its last step, in the form a Runge-Kutta stage would hold
+([Mongwane 2015](https://doi.org/10.1007/s10714-015-1903-7)). The finest two levels share a
+pace, so that only the level at a hole, where the lapse is small, steps by half its cell and
+the others by a quarter: with every level at half its cell, noise at the scale of the grid
+grew where the lapse is near 1. The head-on collision gives the same numbers as with one
+timestep (`nr-bins-head-on`), and a gauge wave across the boundary between two paces
+converges at order 3.6 (`nr-blocks-convergence`).
+
+Black holes with momentum and spin start from Bowen-York punctures
+(`src/reference/bowen_york.ts`): the one nonlinear elliptic equation is solved on the CPU in
+float64 on a stretched lattice whose Laplacian is diagonalized axis by axis. A hole of spin 0.4
+keeps it to 1% at cells of 1/32 and loses 16% at cells of 1/8 (`nr-spin`). Two equal holes from
+the data of run R1 of [Brügmann et al. 2008](https://doi.org/10.1103/PhysRevD.77.024027)
+(`nr-orbit`, cells of $`M/32`$ at the holes) turn 2.0 times and merge; they radiate 3.59% of
+the mass in $`l = 2`$ (published 3.52%) and leave a hole of spin 0.681 (published 0.688). The
+merger is late: the wave peaks at $`t = 232.5`$ at $`r = 40`$ against the published 203.9.
 
 **The gas on a stored metric** (stage 4 of that plan; `src/gr/stored.ts`,
 `SimConfig.metric.stored`) is the step toward joining them: in place of the closed form, the
@@ -6014,7 +6032,7 @@ and rings at 2.66 kHz, where [Font et al. 2002](https://doi.org/10.1103/PhysRevD
 find 2.696 kHz for the same star in a fixed spacetime. Without a magnetic field, and from
 `SimConfig` only, so far.
 
-**Gas and metric together** (`src/gr/coupled.ts`; uniform grid, from `SimConfig` only, so far).
+**Gas and metric together** (`src/gr/coupled.ts`; from `SimConfig` only, so far).
 The two are stepped in turn, each with the other held: the metric half a step, the gas a whole
 step on the metric of mid-step, the metric half a step, which is second order. The metric's
 equations take the gas's energy density, momentum and stress, found from the conserved state
@@ -6028,6 +6046,15 @@ relativity (`nr-star`); a star on the unstable branch, pushed inward, collapses,
 horizon that forms has the star's mass to 0.33% (`nr-star-collapse`). Gas where the lapse has
 fallen below a floor is inside the hole and is replaced by gas at the floors. The box's edge
 must be some three radii from a star: nearer, the star's oscillation grows.
+
+On refined blocks (`GasAndMetricBlocks`) the gas keeps its tree and the metric its own, over
+the same root blocks, the metric's nowhere coarser. Each reads the other where its own cells
+are: the gas's stress is sampled at the metric's cells, and the metric and its rate are
+sampled at every texel of the gas's atlas, which the gas reads as the stored metric above. The
+star with the box's edge six radii away rings at 1.454 kHz (`nr-star-blocks`), and the same
+star boosted to 0.1 moves across the mesh, which follows it, keeping its rest mass to 0.001%
+and its density to 5% (`nr-star-moving`). Whole stars only (no plane of symmetry on blocks),
+every block on one timestep, no magnetic field.
 
 ## References
 

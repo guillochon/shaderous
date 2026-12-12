@@ -165,7 +165,7 @@ export class Z4c {
 const SYM = [0, 1, 2, 1, 3, 4, 2, 4, 5];
 
 /** d/dx_k of a function of position, by fourth-order central differences in float64. */
-function grad(fn: (x: V3) => number[], x: V3, k: number, h = 2e-3): number[] {
+export function grad(fn: (x: V3) => number[], x: V3, k: number, h = 2e-3): number[] {
   const at = (s: number) => {
     const y: V3 = [x[0], x[1], x[2]];
     y[k] += s * h;

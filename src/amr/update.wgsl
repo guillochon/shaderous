@@ -573,7 +573,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   // (A deposit half way through the step adds no source, only the cell's metric.)
   if (GR) {
     let gs = g_dx * gr_source(gr_cell_x(c), p0.a.x, p0.a.yzw, p0.b.x, sr_gamma());
-    if (!g_deposit) { net.mom += gs; }
+    // (The energy at infinity has a source where the metric changes in time: gr/coupled.ts.)
+    let ge = g_dx * gr_source_e(gr_cell_x(c), p0.a.x, p0.a.yzw, p0.b.x, sr_gamma());
+    if (!g_deposit) {
+      net.mom += gs;
+      net.e += ge;
+    }
   }
   // Special relativity, stage 3: the cell's entropy and its shock flag (hydro/advance.wgsl).
   if (SR) {
@@ -583,6 +588,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl).
   if (COMP) { comp_use(comp_after(c, vec3<f32>(fx.lo.m, fy.lo.m, fz.lo.m), vec3<f32>(fx.hi.m, fy.hi.m, fz.hi.m), u1.x + g_aref.x, 1.0)); }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
+  // A metric that evolves: gas where the lapse has fallen below the run's least is inside a
+  // black hole and is replaced by gas at the floors, as on the uniform grid (hydro/update.wgsl).
+  if (GR_EVOLVING && GR_LAPSE_MIN > 0.0 && gr_held(gr_cell_x(c))) {
+    gr_at(gr_cell_x(c));
+    let fs = sr_state(gr_rho_floor(), vec3<f32>(0.0), gr_p_floor());
+    nw = NewState(vec4<f32>(fs.D, fs.S), vec4<f32>(fs.tau, fs.e, fs.D * sr_entropy(gr_rho_floor(), gr_p_floor()), nw.u2.w));
+  }
   if (g_deposit) {
     // The kicks, sources and cooling of this step were applied when it started.
     textureStore(O1, c, nw.u1);

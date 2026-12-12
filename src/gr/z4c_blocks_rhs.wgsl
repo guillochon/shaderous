@@ -2,6 +2,7 @@
 // cells with their ghost layers (gr/z4c_blocks_fill.wgsl); the arithmetic is gr/z4c_rate.wgsl.
 #include "gr/z4c_blocks_cells.wgsl"
 #include "gr/z4c_rate.wgsl"
+#include "gr/z4c_matter.wgsl"
 
 @group(0) @binding(13) var OUT0: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(14) var OUT1: texture_storage_3d<rgba32float, write>;
@@ -18,7 +19,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // The outermost layer of an outgoing edge takes the outgoing-wave condition.
   let n = (ZP.root * BS) << vec3u(u32(m.level));
   let edge = any((ZP.lo == vec3i(2)) & (m.g == vec3i(0))) || any((ZP.hi == vec3i(2)) & (m.g == n - 1));
-  let r = z4c_rate(m.ghosted, m.dx, m.pos.x, m.pos.y, m.pos.z, edge);
+  var r = z4c_rate(m.ghosted, m.dx, m.pos.x, m.pos.y, m.pos.z, edge);
+  // (Gas: its texel is the cell's own, without ghost layers. None in the outgoing-wave condition.)
+  if (Z4C_MATTER && !edge) { r = z4c_matter_rate(r, m.ghosted, c); }
   textureStore(OUT0, c, r.t0);
   textureStore(OUT1, c, r.t1);
   textureStore(OUT2, c, r.t2);

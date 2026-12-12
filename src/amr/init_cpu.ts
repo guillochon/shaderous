@@ -13,6 +13,7 @@ import { cellMark, type Prim } from '../problems/types';
 import { burnSpec, implicitPressure, metricOf, type SimConfig } from '../sim';
 import { primToCons } from '../reference/sr';
 import { FLAT, metricAt } from '../reference/gr_metric';
+import { storedCons } from '../gr/stored';
 import { primToCons as grPrimToCons } from '../reference/grmhd';
 import { packSpecies, SPECIES_JUMP_SCALE } from '../species/species';
 import { hydrogenParticles, mixMoments, type Moments } from '../species/mixture';
@@ -325,7 +326,9 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
         let mark = cellMark(w);
         // Its place from the hole, and the cells held inside the excised sphere and beyond the
         // outer one. (An (R, z) run is the plane y = 0, its vectors along (R, z, phi).)
-        let gm = hole ? metricAt({ mass: hole.mass, spin: hole.spin }, cyl ? [px - hole.pos[0], 0, py - hole.pos[1]] : [px - hole.pos[0], py - hole.pos[1], pz - hole.pos[2]]) : null;
+        // (A stored metric, gr/stored.ts: the metric of this cell's center.)
+        const sm = hole?.stored ? hole.stored(px - hole.pos[0], py - hole.pos[1], pz - hole.pos[2]) : null;
+        let gm = hole && !sm ? metricAt({ mass: hole.mass, spin: hole.spin }, cyl ? [px - hole.pos[0], 0, py - hole.pos[1]] : [px - hole.pos[0], py - hole.pos[1], pz - hole.pos[2]]) : null;
         if (gm && cyl) gm = { ...gm, l: [gm.l[0], gm.l[2], gm.l[1]] };
         if (gm && !mark && (gm.r < hole!.excise || gm.r > hole!.outer)) mark = -1;
         if (mark) solids = true;
@@ -365,7 +368,10 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
           const Wl = 1 / Math.sqrt(1 - v2);
           let st = primToCons({ rho: w.rho, u: [Wl * vx, Wl * vy, Wl * vz], p }, c.eosParams.gamma);
           // (On a metric the setup's velocity is the normal observer's, v = u~ / W with the metric's W.)
-          if (gm) {
+          if (sm) {
+            const gc = storedCons(w.rho, [vx, vy, vz], p, sm, c.eosParams.gamma);
+            st = { D: gc.D, S: gc.S, tau: gc.E, e: p / (c.eosParams.gamma - 1) };
+          } else if (gm) {
             const vl = gm.l[0] * vx + gm.l[1] * vy + gm.l[2] * vz;
             const g2 = v2 + 2 * gm.H * vl * vl;
             if (!(g2 < 1)) throw new Error(`General relativity: gas moves at ${Math.sqrt(g2).toPrecision(4)} to the observers of the slicing, not below the speed of light`);

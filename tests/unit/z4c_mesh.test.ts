@@ -55,4 +55,10 @@ describe('the metric mesh', () => {
     }
     expect(changes).toBeGreaterThan(1);
   });
+
+  it('numbers the leaves finest first', () => {
+    const mesh = buildMesh([2, 2, 2], 4, nestedCubes([[5, 3, 1]], 32, 1, [0, 0, 0]));
+    for (let s = 1; s < mesh.leaves.length; s++) expect(mesh.leaves[s].level).toBeLessThanOrEqual(mesh.leaves[s - 1].level);
+    expect(mesh.leaves[0].level).toBe(4);
+  });
 });

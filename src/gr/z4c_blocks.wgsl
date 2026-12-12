@@ -84,11 +84,10 @@ fn mb_zero() -> Z4cSet {
   return Z4cSet(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));
 }
 
-/** Cell l (0 to 15 along each axis) of the leaf in `slot`. */
-fn mb_direct(slot: i32, l: vec3i) -> Z4cSet {
-  let c = mb_slot_origin(slot) * BS + l;
-  return Z4cSet(textureLoad(IN0, c, 0), textureLoad(IN1, c, 0), textureLoad(IN2, c, 0), textureLoad(IN3, c, 0), textureLoad(IN4, c, 0), textureLoad(IN5, c, 0));
-}
+// mb_direct(slot, l): cell l (0 to 15 along each axis) of the leaf in `slot`. From the state;
+// or, with per-block timesteps, from the state if the leaf is being stepped and from its
+// values brought to the stage's time if it is not (the slot <metric_source>, gpu/shaders.ts).
+#include <metric_source>
 
 /**
  * What covers block b of `level`: (entry, level found). A leaf (entry below zero) of that level

@@ -27,6 +27,10 @@ export function storedSlot(on: boolean, lapseMin: number, evolving = false, mirr
 const GR_EVOLVING = ${on && evolving};
 const GR_LAPSE_MIN: f32 = ${f32s(lapseMin)};
 struct GrSt { a: vec4<f32>, d: vec3<f32>, o: vec3<f32> }
+// On refined blocks (amr/gr.wgsl gr_block_at): the texels that hold the stored fields of the
+// block a pass works on, its lowest one and how many a side. None: the whole texture, a grid.
+var<private> g_st_lo: vec3<i32> = vec3<i32>(0);
+var<private> g_st_n: vec3<i32> = vec3<i32>(0);
 `;
   if (!on) return `${head}fn gr_st(c: vec3<i32>) -> GrSt { return GrSt(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0)); }
 fn gr_st_rate(c: vec3<i32>) -> GrSt { return GrSt(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0)); }
@@ -38,10 +42,14 @@ fn gr_st_rate(c: vec3<i32>) -> GrSt { return GrSt(vec4<f32>(0.0), vec3<f32>(0.0)
   const read = (t: string) => `  var q = c;
   var s = vec3<f32>(1.0);
   let m = vec3<bool>(${mirror.map((v) => !!v).join(', ')});
-  if (m.x && q.x < 0) { q.x = -1 - q.x; s.x = -1.0; }
-  if (m.y && q.y < 0) { q.y = -1 - q.y; s.y = -1.0; }
-  if (m.z && q.z < 0) { q.z = -1 - q.z; s.z = -1.0; }
-  q = clamp(q, vec3<i32>(0), vec3<i32>(textureDimensions(${t}0)) - vec3<i32>(1));
+  if (g_st_n.x == 0) {
+    if (m.x && q.x < 0) { q.x = -1 - q.x; s.x = -1.0; }
+    if (m.y && q.y < 0) { q.y = -1 - q.y; s.y = -1.0; }
+    if (m.z && q.z < 0) { q.z = -1 - q.z; s.z = -1.0; }
+    q = clamp(q, vec3<i32>(0), vec3<i32>(textureDimensions(${t}0)) - vec3<i32>(1));
+  } else {
+    q = clamp(q, g_st_lo, g_st_lo + g_st_n - vec3<i32>(1));
+  }
   let a = textureLoad(${t}0, q, 0);
   return GrSt(vec4<f32>(a.x, a.yzw * s), textureLoad(${t}1, q, 0).xyz, textureLoad(${t}2, q, 0).xyz * vec3<f32>(s.x * s.y, s.x * s.z, s.y * s.z));
 `;
@@ -63,6 +71,33 @@ ${read('GRS')}}
 }
 /** Where an evolving metric reads what gas weighs in its equations (gr/z4c.wgsl; three textures). */
 export const METRIC_MATTER_BINDING = 30;
+/** What a pass over some levels' leaves is told: which levels (a bit each), the atlas layer of slots it starts at, and a sum's coefficients. */
+export const METRIC_BINS_CONTROL = `struct MbBins { mask: u32, layer0: i32, enforce: u32, pad: u32, ca: f32, cb: f32, p0: f32, p1: f32 }
+@group(0) @binding(19) var<uniform> MB: MbBins;`;
+
+/**
+ * The <metric_source> slot of an evolving metric on blocks (gr/z4c_blocks.wgsl): where a leaf's
+ * cells are read from. With per-block timesteps (`bins`), a leaf whose level is being stepped
+ * (a bit of MB.mask) is read from the stage's own textures and any other from W, which holds its
+ * state brought to the stage's time (gr/z4c_blocks.ts stepBins).
+ */
+export function metricSource(bins: boolean): string {
+  const read = (t: string) => `Z4cSet(${[0, 1, 2, 3, 4, 5].map((q) => `textureLoad(${t}${q}, c, 0)`).join(', ')})`;
+  if (!bins) return `fn mb_direct(slot: i32, l: vec3i) -> Z4cSet {
+  let c = mb_slot_origin(slot) * BS + l;
+  return ${read('IN')};
+}
+`;
+  return `${METRIC_BINS_CONTROL}
+${[0, 1, 2, 3, 4, 5].map((q) => `@group(0) @binding(${20 + q}) var W${q}: texture_3d<f32>;`).join('\n')}
+fn mb_direct(slot: i32, l: vec3i) -> Z4cSet {
+  let c = mb_slot_origin(slot) * BS + l;
+  if (((MB.mask >> u32(LEAF[slot].x)) & 1u) == 1u) { return ${read('IN')}; }
+  return ${read('W')};
+}
+`;
+}
+
 /** The <metric_matter> slot of an evolving metric's shaders: with gas or without. */
 export function matterSlot(on: boolean): string {
   const head = `const Z4C_MATTER = ${on};\nstruct Z4cT { a: vec4f, b: vec4f, c: vec4f }\n`;
@@ -99,6 +134,8 @@ const DEFAULT_SLOTS: Slots = {
   // An evolving metric's blocks (gr/z4c_blocks.ts): 16 cells a side unless a run says.
   metric_matter: matterSlot(false),
   metric_block: 'const BS = 16;\nconst PADW = 20;\n',
+  metric_source: metricSource(false),
+  metric_bins_control: METRIC_BINS_CONTROL,
   comp: 'eos/comp_off.wgsl',
   // The gas stored as it is, unless hydroSlots says as its deviation from a reference (hydro/ref_on.wgsl).
   refdev: 'hydro/ref_off.wgsl',

@@ -13,8 +13,12 @@
 //
 // Both take the same fixed step: the metric's stencils set it (a fraction of a cell, at the
 // speed of light), and no gas is faster, so SimConfig.dtMax holds the gas to it.
+import type { AmrSim } from '../amr/amr_sim';
+import type { BlockTree } from '../amr/tree';
 import type { Sim } from '../sim';
 import type { MetricGpu } from './z4c';
+import type { MetricBlocks } from './z4c_blocks';
+import { buildMesh, type MetricMesh, type Wants } from './z4c_mesh';
 
 export class GasAndMetric {
   /** Steps taken, and the time they reach. */
@@ -54,5 +58,86 @@ export class GasAndMetric {
     // (What the gas's diagnostics and held cells read between calls: the metric of this time.)
     metric.exportTo(sim.storedMetric!.targets);
     this.steps += count;
+  }
+}
+
+/**
+ * The mesh of a metric beside gas on refined blocks: every block the gas's tree splits is split
+ * (so the metric is nowhere coarser than the gas), and so is any block `also` asks for, down to
+ * maxLevel. The metric's own balance, across edges and corners too, may split a few more.
+ */
+export function meshForGas(tree: BlockTree, roots: number, maxLevel: number, also?: Wants): MetricMesh {
+  const split = new Set<string>();
+  for (const b of tree.all()) if (b.children) split.add(`${b.level},${b.c[0]},${b.c[1]},${b.c[2]}`);
+  return buildMesh([roots, roots, roots], maxLevel, (level, x, y, z) => split.has(`${level},${x},${y},${z}`) || !!also?.(level, x, y, z));
+}
+
+/**
+ * Gas on its refined blocks (amr/amr_sim.ts) and the metric on its own (gr/z4c_blocks.ts), over
+ * the same box and root blocks, stepped as GasAndMetric steps a uniform grid: the metric half a
+ * step, the gas a whole one, the metric half a step, every block of both on the one timestep.
+ * The trees are two. Each reads the other where its own cells are: what the gas weighs is
+ * sampled from the gas's leaves at the metric's cells (gr/z4c_blocks_stress.wgsl), and the
+ * metric and its rate are sampled from the metric's leaves at every texel of the gas's atlas
+ * (gr/z4c_blocks_export.wgsl). When the gas re-meshes, the metric's mesh follows it.
+ */
+export class GasAndMetricBlocks {
+  steps = 0;
+  t = 0;
+  /** The times the metric's mesh was rebuilt after the gas's. */
+  remeshes = 0;
+  private seen = 0;
+  /** Blocks of the metric to split whatever the gas's tree (about a black hole, say). */
+  also?: Wants;
+
+  private constructor(readonly sim: AmrSim, readonly metric: MetricBlocks, public dt: number, readonly maxLevel: number) {}
+
+  /**
+   * `sim`: general relativity on a stored metric with `metric.evolving`, `dtMax` this `dt`, no
+   * per-block timesteps. `metric`: on the mesh `meshForGas` gives for `sim.tree`, with `matter`.
+   */
+  static async create(sim: AmrSim, metric: MetricBlocks, dt: number, gamma: number, maxLevel: number, also?: Wants): Promise<GasAndMetricBlocks> {
+    if (!sim.storedMetric) throw new Error('GasAndMetricBlocks: the gas needs a stored metric that evolves (SimConfig.metric.evolving)');
+    await sim.compiled;
+    await sim.settled;
+    sim.flush();
+    const tables = sim.meshTables;
+    await metric.prepareGas(tables, gamma);
+    const g = new GasAndMetricBlocks(sim, metric, Math.fround(dt), maxLevel);
+    g.also = also;
+    g.seen = sim.regrids;
+    metric.onRate = (pass, set) => metric.encodeStress(pass, set, sim.state[sim.cur][0], sim.state[sim.cur][1]);
+    metric.exportTo(sim.storedMetric.targets);
+    return g;
+  }
+
+  /** The metric's mesh after the gas's, if the gas's changed. */
+  private follow() {
+    const { sim, metric } = this;
+    sim.flush();
+    if (sim.regrids === this.seen) return;
+    this.seen = sim.regrids;
+    const mesh = meshForGas(sim.tree, sim.meshTables.roots, this.maxLevel, this.also);
+    const before = metric.mesh;
+    metric.remesh(mesh);
+    if (metric.mesh !== before) this.remeshes++;
+  }
+
+  /** `count` steps of the gas, the metric with it. */
+  async step(count = 1): Promise<void> {
+    const { sim, metric, dt } = this;
+    for (let q = 0; q < count; q++) {
+      const wait = sim.stepsResume();
+      if (wait) await wait;
+      this.follow();
+      metric.step(0.5 * dt);
+      metric.exportTo(sim.storedMetric!.targets);
+      sim.step(1);
+      metric.step(0.5 * dt);
+      this.steps++;
+      this.t += dt;
+    }
+    // (What the gas's diagnostics read between calls: the metric of this time.)
+    metric.exportTo(sim.storedMetric!.targets);
   }
 }

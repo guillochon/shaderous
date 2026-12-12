@@ -193,6 +193,12 @@ export interface Horizon {
   radius: number;
   /** The fraction of directions in which the surface was found. */
   found: number;
+  /**
+   * The surface's angular momentum about `center`, (1 / 8 pi) times the integral over it of
+   * K_ij phi^i s^j for the rotations phi of the coordinates about each axis (the spin, where
+   * those are near enough symmetries of the surface: a hole at rest, or the one left by a merger).
+   */
+  spin: V3;
 }
 
 /**
@@ -221,17 +227,23 @@ export async function horizon(m: Sampled, center: Readonly<V3>, rMin: number, rM
     const norm = Math.sqrt(up[0] * n[0] + up[1] * n[1] + up[2] * n[2]);
     const s = up.map((v) => v / norm);
     let kss = 0, tr = 0;
+    const ks = [0, 0, 0];
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
       kss += geo.k[6 * p + SYM[3 * i + j]] * s[i] * s[j];
+      ks[i] += geo.k[6 * p + SYM[3 * i + j]] * s[j];
       tr += gu[SYM[3 * i + j]] * geo.k[6 * p + SYM[3 * i + j]];
     }
     const root = Math.sqrt(det);
-    return { flux: s.map((v) => root * v), root, area: root * norm, curv: kss - tr };
+    // (x cross K_ij s^j: its component along an axis is K_ij phi^i s^j for the rotation about that axis.)
+    const twist = [x[1] * ks[2] - x[2] * ks[1], x[2] * ks[0] - x[0] * ks[2], x[0] * ks[1] - x[1] * ks[0]];
+    return { flux: s.map((v) => root * v), root, area: root * norm, curv: kss - tr, twist };
   };
   let area = 0, weight = 0, radius = 0;
+  const spin: V3 = [0, 0, 0];
   dirs.forEach((d, a) => {
     const theta: number[] = [];
     const el: number[] = [];
+    const tw: number[][] = [];
     for (let q = 0; q < nr; q++) {
       const p = 7 * (a * nr + q);
       const c = at(p);
@@ -239,20 +251,23 @@ export async function horizon(m: Sampled, center: Readonly<V3>, rMin: number, rM
       for (let i = 0; i < 3; i++) div += (at(p + 1 + 2 * i).flux[i] - at(p + 2 + 2 * i).flux[i]) / (2 * h);
       theta.push(div / c.root + c.curv);
       el.push(c.area);
+      tw.push(c.twist);
     }
     for (let q = nr - 2; q >= 0; q--) {
       if (!(theta[q] < 0 && theta[q + 1] >= 0)) continue;
       const f = -theta[q] / (theta[q + 1] - theta[q]);
       const r = rMin + ((rMax - rMin) * (q + f)) / (nr - 1);
-      area += d.w * r * r * (el[q] + f * (el[q + 1] - el[q]));
+      const dA = d.w * r * r * (el[q] + f * (el[q + 1] - el[q]));
+      area += dA;
+      for (let i = 0; i < 3; i++) spin[i] += (dA * (tw[q][i] + f * (tw[q + 1][i] - tw[q][i]))) / (8 * Math.PI);
       radius += d.w * r;
       weight += d.w;
       break;
     }
   });
-  if (weight === 0) return { mass: NaN, radius: NaN, found: 0 };
+  if (weight === 0) return { mass: NaN, radius: NaN, found: 0, spin: [NaN, NaN, NaN] };
   // (Directions that missed are given the mean of those that did not.)
-  return { mass: Math.sqrt(((area / weight) * 4 * Math.PI) / (16 * Math.PI)), radius: radius / weight, found: weight / (4 * Math.PI) };
+  return { mass: Math.sqrt(((area / weight) * 4 * Math.PI) / (16 * Math.PI)), radius: radius / weight, found: weight / (4 * Math.PI), spin: [(spin[0] * 4 * Math.PI) / weight, (spin[1] * 4 * Math.PI) / weight, (spin[2] * 4 * Math.PI) / weight] };
 }
 
 /**
@@ -264,6 +279,8 @@ export class Holes {
   remeshes = 0;
   /** The mesh is left as it is (a convergence study): the holes are still followed. */
   fixed = false;
+  /** Per-block timesteps (MetricBlocks.enableBins first). */
+  bins = false;
   /** Which coordinates of each hole lie on a mirror and stay there. */
   private readonly held: boolean[][];
 
@@ -280,7 +297,12 @@ export class Holes {
   /** `steps` steps of dt, then each hole moved by what the shift was over them, and the mesh rebuilt if it changes. */
   async advance(dt: number, steps: number): Promise<void> {
     const before = await geometry(this.m, this.at);
-    this.m.step(dt, steps);
+    if (this.bins) {
+      // (Per-block timesteps: whole steps of the slowest leaves.)
+      const count = (dt * steps) / this.m.binsDt(dt);
+      if (Math.abs(count - Math.round(count)) > 1e-6 || count < 0.5) throw new Error(`Holes: ${steps} steps of ${dt} are not whole steps of the slowest blocks (${this.m.binsDt(dt)})`);
+      this.m.stepBins(dt, Math.round(count));
+    } else this.m.step(dt, steps);
     const after = await geometry(this.m, this.at);
     this.at.forEach((p, q) => {
       for (let a = 0; a < 3; a++) if (!this.held[q][a]) p[a] -= 0.5 * (before.beta[3 * q + a] + after.beta[3 * q + a]) * dt * steps;
@@ -345,4 +367,31 @@ export function ringdown(t: readonly number[], y: readonly number[], t0: number,
     }
   }
   return { omega, decay, residual: best };
+}
+
+/**
+ * The angular momentum inside the coordinate sphere of radius r about `center`:
+ * (1 / 8 pi) times the integral over it of K_ij phi^i s^j for the rotations phi about each axis.
+ * Where space has that symmetry and is empty between two such spheres they agree, whatever
+ * the radius: a measure that does not need the horizon found.
+ */
+export async function angularMomentum(m: Sampled, center: Readonly<V3>, r: number, nTheta = 12, nPhi = 24): Promise<V3> {
+  const dirs = sphere(nTheta, nPhi);
+  const geo = await geometry(m, dirs.map((d) => [center[0] + r * d.dir[0], center[1] + r * d.dir[1], center[2] + r * d.dir[2]] as V3));
+  const gu = [0, 0, 0, 0, 0, 0];
+  const J: V3 = [0, 0, 0];
+  dirs.forEach((d, p) => {
+    const det = inverse(geo.g, 6 * p, gu);
+    const n = d.dir;
+    const up = [0, 1, 2].map((i) => gu[SYM[3 * i]] * n[0] + gu[SYM[3 * i + 1]] * n[1] + gu[SYM[3 * i + 2]] * n[2]);
+    const norm = Math.sqrt(up[0] * n[0] + up[1] * n[1] + up[2] * n[2]);
+    const ks = [0, 0, 0];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) ks[i] += (geo.k[6 * p + SYM[3 * i + j]] * up[j]) / norm;
+    const x = [r * n[0], r * n[1], r * n[2]];
+    const dA = d.w * r * r * Math.sqrt(det) * norm;
+    J[0] += (dA * (x[1] * ks[2] - x[2] * ks[1])) / (8 * Math.PI);
+    J[1] += (dA * (x[2] * ks[0] - x[0] * ks[2])) / (8 * Math.PI);
+    J[2] += (dA * (x[0] * ks[1] - x[1] * ks[0])) / (8 * Math.PI);
+  });
+  return J;
 }

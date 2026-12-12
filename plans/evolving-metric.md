@@ -1,15 +1,18 @@
 # Plan: a metric that evolves (numerical relativity)
 
-Status: stages 1 to 5 done, 2026-12-11, stage 5 on the uniform grid only. The reference and its
-float32 twin exist (`src/reference/z4c.ts`); the vacuum equations run on the GPU on a uniform
-grid (`src/gr/z4c.ts`, section 5) and on refined blocks that follow black holes
-(`src/gr/z4c_blocks.ts`, section 6); the gas runs on a metric read from textures (section 7);
-and gas and metric run together on a uniform grid (`src/gr/coupled.ts`, section 8): a star
-holds itself up and rings at the published frequency, and one on the unstable branch collapses
-to a black hole of its mass. Open: the wave of two holes converges at about order 2.8, though
-refinement boundaries are now fourth order (section 6); no magnetic field on a stored metric
-(section 7); gas and metric together are not on refined blocks, and no star has been moved
-(section 8). Nothing is offered as an option or a preset yet (stage 7).
+Status: stages 1 to 6 done, 2026-12-11, with what each left open listed in its section. The
+reference and its float32 twin exist (`src/reference/z4c.ts`); the vacuum equations run on the
+GPU on a uniform grid (`src/gr/z4c.ts`, section 5) and on refined blocks that follow black
+holes (`src/gr/z4c_blocks.ts`, section 6), each level at its own timestep (section 9); the gas
+runs on a metric read from textures (section 7); gas and metric run together on a uniform grid
+and on refined blocks (`src/gr/coupled.ts`, section 8): a star holds itself up and rings at
+the published frequency, moves across the mesh, and one on the unstable branch collapses to a
+black hole of its mass. Two black holes with momentum (Bowen-York data,
+`src/reference/bowen_york.ts`) orbit twice and merge: the energy radiated and the final spin
+are within 2% of the published run, the merger 14% late at cells of $`M/32`$ (section 9).
+Open: the wave of two holes converges at about order 2.8 (section 6); no magnetic field on a
+stored or evolving metric (sections 7, 8); no horizon finder for a hole that moves or spins
+fast (section 9). Nothing is offered as an option or a preset yet (stage 7).
 
 ## 1. Goal
 
@@ -621,11 +624,64 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
 - **The same star left alone** also collapsed here (at 17 cells a radius, some 12 later than the pushed one),
   where the published run migrates to the stable branch: which way it goes is set by the
   sign of the discretization's own push, and ours is inward. Not a test.
-- **Not done.** Gas and metric together on refined blocks: the metric's tree and the gas's
-  are still two trees, so there is no star moving at 0.1 through refinement boundaries, no
-  star with its edge far away at high resolution, and no two stars. A magnetic field. The
-  Valencia $`\tau`$ (see above). Superposed stars. The collapse at a second resolution.
-  The step is fixed, and the same everywhere.
+- **Gas and metric together on refined blocks** (2026-12-11; `GasAndMetricBlocks` in
+  `src/gr/coupled.ts`). The trees stay two: the gas on its blocks (`amr/amr_sim.ts`), the
+  metric on its own (`gr/z4c_blocks.ts`), over the same box and the same root blocks, and each
+  reads the other where its own cells are. The metric's mesh is built from the gas's (every
+  block the gas splits is split, so the metric is nowhere coarser; its own balance across edges
+  and corners may split a few more) and is rebuilt when the gas re-meshes. What the gas weighs
+  is sampled at the metric's cells from the gas's leaves (`gr/z4c_blocks_stress.wgsl`: the
+  cell itself at the same level, the cell and its slopes where the gas is coarser, the mean
+  of the cells over it where the gas is finer). The metric and its rate are sampled from the
+  metric's leaves at every texel of the gas's atlas, ghost cells included
+  (`gr/z4c_blocks_export.wgsl`: copied where a metric cell sits there, a cubic through
+  $`4^3`$ of the leaf's cells where the metric is finer), into textures laid out as the gas's
+  state, which the gas reads as stage 4's stored metric, its stencils held inside the block's
+  own texels. The step is the uniform grid's: the metric half a step, the gas a whole one, the
+  metric half a step, every block of both on one timestep, a quarter of the finest cell. No
+  plane of symmetry on blocks yet, so these runs are whole stars.
+- **Two things the block passes lacked**, found by the star not holding: the energy's source
+  where the metric changes (it was in the uniform grid's update only), without which the
+  star's first overtone grew until the lapse swung by 0.1 at $`t = 130`$; and, for passes that
+  find the metric by place alone, the block the place is in, which a stored metric needs.
+- **A star at rest on blocks, and its radial mode** (`nr-star-blocks`; the star of `nr-star`
+  with its pressure lowered by 1%, a box of side 96 with the edge six radii away, cells of
+  0.375 where the gas is denser than a thousandth of the central density and 0.75 and 1.5
+  beyond, 176 blocks each of gas and metric; to $`t = 700`$ in 8 minutes). The central density
+  stays within 6.7% (the 1% push rings at 3%), the rest mass within 0.0044%, the Hamiltonian
+  constraint falls from $`9.9\times10^{-6}`$ to $`1.5\times10^{-6}`$, and the fundamental
+  mode is at **1.454 kHz against the published 1.450**. The uniform octant found 1.441 kHz
+  with the edge at three radii and the same cells at the star.
+- **A star moving at 0.1** (`nr-star-moving`; the same star boosted along $`x`$:
+  `boostedStar` in `src/reference/tov.ts` gives the boost of the star's metric as a slice,
+  with the shift and the extrinsic curvature that has, and the gas's velocity for the slice's
+  observers; started at $`x = -10`$ on the mesh above, which follows it, to $`t = 200`$).
+  Its center moves forward at every sample, 12.0 in all, across one re-mesh of the gas that
+  the metric follows (204 blocks, then 232); the rest mass stays within 0.0009%, the largest
+  density within 5.3%; the Hamiltonian constraint, $`4.1\times10^{-5}`$ in the data, rises to
+  $`6.8\times10^{-4}`$ in the first steps and falls to $`9.8\times10^{-5}`$. The speed in the
+  coordinates is not 0.1: the shift of the boost relaxes in a time $`1/\eta`$ to the one the
+  Gamma driver wants, and the center then moves at 0.044 rising to 0.067. The gas's momentum
+  along $`x`$ over its rest mass falls from 0.0846 to 0.0760 over the run; that number is not
+  conserved in coordinates that change, and no test here says how much of the fall is error.
+  The refined region is carried with the star (the gas refines where it is dense), so the star
+  crosses block faces and the mesh changes under it, but it does not cross a fixed boundary
+  between levels.
+- **The collapse at half and twice the resolution** (`nr-star-collapse-resolutions`; $`32^3`$
+  and $`128^3`$, 17 and 68 cells a radius, the second 42 minutes beside another run). A
+  horizon is first found at $`t = 58.8`$, 51.9 and 50.6 at the three resolutions (looked for
+  every 1.25, 0.6 and 0.3): the differences, 6.9 and 1.3, fall by 5.5 for a halving of the
+  cell. Its mass at its largest is 1.460, 1.452 and 1.456 against the star's 1.447 (0.88%,
+  0.33%, 0.59%: not falling with the cell, so what is left is not resolution alone), and at
+  $`t = 100`$ 1.429, 1.424, 1.425. The largest Hamiltonian constraint, at the center where
+  the slices stretch, rises with resolution (0.021, 0.028, 0.038).
+- **Not done.** A magnetic field with an evolving metric (none on a stored metric yet:
+  section 7). The Valencia $`\tau`$ (see above). The migration of an unstable star to the
+  stable branch. Two stars, or stars superposed. A star crossing a fixed boundary between
+  levels (the refined region here moves with it). On blocks: a plane of symmetry, per-block
+  timesteps for the gas with the metric (the metric alone has them: section 9), and a
+  collapse (the lapse floor's rule is in the block update but no test runs it there). The
+  gas's refinement in these tests is by density alone.
 
 ## 9. Stage 6: orbiting black holes
 
@@ -643,6 +699,99 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
 - Tests: an equal-mass binary without spin from a few orbits out: the number of orbits, the
   merger time and the wave against a published run from the same data; the final hole's spin
   against 0.69 and the energy radiated; a hole with spin held, its spin measured.
+
+### Results (2026-12-11; vacuum)
+
+- **Holes with momentum and spin** (`src/reference/bowen_york.ts`, `bowenYork`). The
+  conformal factor is $`\psi = 1 + \sum m/2r + u`$ with $`\Delta u = -\tfrac18 \bar A^2
+  \psi^{-7}`$, $`\bar A_{ij}`$ the Bowen-York curvature of the holes' momenta and spins. $`u`$
+  is solved for in float64 on a lattice that is even (spacing 1/16 by default) about the holes
+  and stretches by a constant ratio to an edge near 500, where $`u`$ is set to its monopole
+  $`Q/r`$, $`Q`$ found with the solution. The second-order Laplacian of such a lattice is a
+  sum of three tridiagonal matrices; each is diagonalized once, and each pass of the iteration
+  ($`u`$ from the right side formed with the last $`u`$) is then three transforms each way.
+  Seven passes and a minute for two holes on $`148\times252\times148`$ points. $`u`$ and its
+  first derivatives are continuous at a puncture and no more, so the lattice's error there is
+  what bounds the data: a sixth-degree interpolation carries $`u`$ to the blocks' cells, and
+  $`\chi = \psi^{-4}`$, the lapse $`\psi^{-2}`$ and $`\tilde A_{ij} = \psi^{-6}\bar A_{ij}`$ are
+  formed there. For the published run R1 it gives each hole 0.505 and the total 0.996, as
+  published (`tests/unit/bowen_york.test.ts`). **Not in a worker**: it is a function that
+  returns when done, and a page would have to call it from one.
+- **The metric on per-block timesteps** (`MetricBlocks.enableBins`, `stepBins`). The levels
+  are put in bins, bin $`b`$ stepping by $`2^b`$ of the finest step, the coarsest levels
+  sharing the last (no step longer than `dtMax`: the shift's damping bounds it). A bin is
+  stepped, then the bin below it twice, and so down. A ghost cell under a leaf of another bin
+  is read from that leaf's state brought to the stage's time by the quadratic in time through
+  its last step, $`u + \tau u' + \tau^2 c`$, and turned into what a Runge-Kutta stage of the
+  stepping leaf would itself hold there ([Mongwane 2015][Mongwane15]): inside the last step
+  of a slower leaf, ahead of the last state of a faster one. A fifth set of textures holds
+  those; the leaves are numbered finest first, so a bin's slots are whole layers of the atlas
+  and a pass covers only them. A re-mesh carries $`u'`$ and $`c`$ to the new mesh with the
+  state. Vacuum only.
+- **The finest two levels share a pace.** Half a cell a step holds at a hole, where the lapse
+  is small and the gauge's waves slow. Where the lapse is near 1 it is at this scheme's limit
+  (speed $`\sqrt{2\alpha}`$, the shortest wave along a diagonal). With every level at half its
+  cell, the level six cells from a moving hole grew what a re-mesh had left at the scale of the
+  grid by 3.5% a step until the run failed; with one timestep that level steps by a quarter
+  of its cell and the same noise is gone in $`4M`$. So every level but the finest steps by a
+  quarter of its cell. (Three false leads first: the curvature term of a faster bin read
+  ahead, the history lost at a re-mesh, the place of the old refinement boundary. The last
+  was where the noise sat, not why it grew.)
+- **Against one timestep.** The gauge wave across a split block stepped twice for each step
+  of the rest converges at orders 3.70 and 3.57, as with one timestep (`nr-blocks-convergence`).
+  One hole for $`200M`$ on six levels at four paces (`nr-bins-hole`): the constraint and the
+  horizon's mass are those of the run with one timestep to three digits, in 1.95 times fewer
+  block-steps and 1.35 times less time. The head-on collision at four paces on seven levels
+  (`nr-bins-head-on`): 0.0546% of the mass radiated and $`M\omega = 0.376 - 0.0882\,i`$, the
+  numbers of `nr-head-on`, in 116 s against its 380 s (beside other runs).
+- **A hole with spin, held** (`nr-spin`; mass parameter 0.8, spin 0.4 along $`z`$, total mass
+  0.8985; eight levels, cells of 1/32, for $`100M`$ in 100 s). The horizon's angular
+  momentum, $`(1/8\pi)\oint K_{ij}\phi^i s^j\,dA`$ over the surface found, is 0.3964 to
+  0.3971 throughout (0.9% low at worst), $`-0.3965`$ for the opposite spin; the same integral
+  over spheres of radius 1 to 8 is within 0.5% of 0.4; the hole's mass from its area and spin
+  is 0.893, 0.6% under the total. **At cells of 1/8 the hole keeps 0.336 of the 0.4**: the
+  spin is lost at the puncture in the first $`20M`$ and then holds, so it is the resolution of
+  the hole that sets it.
+- **A hole with momentum** (`nr-boost`; mass parameter 1, momentum 0.3, total 1.055; six
+  levels at their paces, $`120M`$). It moves forward across eight re-meshes; its coordinate
+  speed starts at zero with the shift and is 0.234 over the last 20, still rising toward
+  momentum over mass, 0.284. The horizon finder is not used here: it takes the surface
+  direction by direction along radii from a center, with the sphere's normal for the
+  surface's, which a hole at rest satisfies and a moving or fast-spinning one does not.
+- **Two holes in orbit, to merger** (`nr-orbit`; run R1 of [Brügmann et al. 2008][Bruegmann08]:
+  punctures at $`y = \pm3.257`$, momenta $`\mp0.133`$, mass parameters 0.483; the half
+  $`z > 0`$ of a box of side 384, eight levels with cells of $`M/32`$ at the holes, cells of
+  1/2 out to 48; each level at its pace; $`300M`$ in about 4.4 s of wall time per $`M`$ alone on the desktop GPU, 1,650 blocks). Against the published numbers:
+
+  | | here, $`M/32`$ | published |
+  | --- | --- | --- |
+  | orbits before the lapse at the center is below 0.3 | 2.00 | about 1.8 |
+  | that time | 176.5 | (merger at roughly 160) |
+  | peak of $`\lvert\psi_4^{22}\rvert`$ at $`r = 40`$ | 232.5 | $`203.9 \pm 0.2`$ |
+  | energy radiated ($`l = 2`$, through $`r = 40`$) | 3.59% | 3.52% |
+  | angular momentum left (inside $`r = 8`$ at the end) | 0.627 | 0.634 |
+  | final spin $`J/M^2`$, $`M`$ the total less the energy radiated | 0.681 | 0.688 |
+  | final spin from the ring-down's frequency | 0.673 | 0.688 |
+
+  The Hamiltonian constraint stays below $`3.5\times10^{-5}`$ and each hole's mass is 0.5054
+  at $`t = 20`$. **The merger is 29 late (14%)**: the published run is the limit of a
+  fourth-order series to cells of $`M/58`$ and finds its own merger times moving by tens of
+  $`M`$ at low resolution; one resolution here cannot say how much of the 29 is resolution.
+  The energy, the angular momentum and the spin, which do not depend on when the holes
+  merge, are within 1 to 2%. The angular momentum inside spheres from 1.5 to 16 agrees to
+  four digits at the end (0.6273 to 0.6275). **The horizon of the final hole is not found**
+  by the finder above (0.68 of the directions), and the mass and spin it then gives (0.94,
+  0.83) are wrong; the spin is taken from the angular momentum instead. No common horizon
+  time is reported for the same reason.
+- **Not done.** The solver in a worker. Per-block timesteps with gas (the metric alone). A
+  horizon finder for a surface that is not near a coordinate sphere (so: no horizon mass or
+  spin for the final hole of an orbit, no time of the common horizon). The wave
+  extrapolated to infinity, or modes above $`l = 2`$. A second published case (unequal
+  masses, spins). The orbit at a second resolution, which would say how much of the lateness
+  is resolution.
+  Leaves beside another bin are third order in time, not fourth. Nothing is offered as an
+  option or a preset (stage 7).
+
 
 ## 10. Stage 7: what a person sees
 
@@ -708,6 +857,8 @@ in the docs or the paper are to be read from the papers, not from this plan.
 [AwA2]: https://doi.org/10.1088/0264-9381/25/12/125012
 [Ban97]: https://doi.org/10.1086/303604
 [BB97]: https://doi.org/10.1103/PhysRevLett.78.3606
+[Mongwane15]: https://doi.org/10.1007/s10714-015-1903-7
+[Bruegmann08]: https://doi.org/10.1103/PhysRevD.77.024027
 [F02]: https://doi.org/10.1103/PhysRevD.65.084024
 [D21]: https://doi.org/10.3847/1538-4365/ac157b
 [Z24]: https://arxiv.org/abs/2409.10383
@@ -718,6 +869,8 @@ in the docs or the paper are to be read from the papers, not from this plan.
 - Alcubierre et al. (2004); Babiuc et al. (2008): the standard testbeds.
 - Banyuls et al. (1997): relativistic hydrodynamics in 3+1 conservative form.
 - Brandt & Brügmann (1997): puncture initial data.
+- Brügmann et al. (2008), Phys. Rev. D 77, 024027: the moving-puncture code BAM and its run R1 of two orbiting holes, the comparison of section 9.
+- Mongwane (2015), Gen. Relativ. Gravit. 47, 60: ghost values for a Runge-Kutta stage from a neighbor at another timestep.
 - Font et al. (2002): a relativistic star's modes on a three-dimensional grid.
 - Daszuta et al. (2021): Z4c on block-based refinement (GR-Athena++).
 - Zhu et al. (2024): Z4c on GPUs (AthenaK).

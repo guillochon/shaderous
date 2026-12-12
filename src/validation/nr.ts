@@ -5,16 +5,17 @@
 import type { Gpu } from '../gpu/device';
 import { MetricGpu, type MetricConfig, type MetricNorms } from '../gr/z4c';
 import { MetricBlocks } from '../gr/z4c_blocks';
-import { Holes, horizon, psi4, radiated, ringdown } from '../gr/z4c_holes';
+import { Holes, angularMomentum, geometry, horizon, psi4, radiated, ringdown } from '../gr/z4c_holes';
 import { BLOCK, ball, buildMesh, nestedCubes } from '../gr/z4c_mesh';
-import { AL, AXX, BX, CHI, HXX, KH, NF, TH, Z4c, brillLindquist, gaugeWave, linearWave, noise, puncture, type Data, type Edge } from '../reference/z4c';
-import { GasAndMetric } from '../gr/coupled';
+import { AL, AXX, BX, CHI, HXX, KH, NF, TH, Z4c, brillLindquist, conformal, gaugeWave, linearWave, noise, puncture, type Data, type Edge } from '../reference/z4c';
+import { GasAndMetric, GasAndMetricBlocks, meshForGas } from '../gr/coupled';
 import { conformallyFlat, type MetricField } from '../gr/stored';
 import { OUTFLOW } from '../problems/boundaries';
 import { all, type Problem } from '../problems/types';
-import { tov } from '../reference/tov';
+import { bowenYork, type Puncture } from '../reference/bowen_york';
+import { boostedStar, tov } from '../reference/tov';
 import type { SimConfig } from '../sim';
-import { withSim, type TestDef } from './tests';
+import { withAmr, withSim, type TestDef } from './tests';
 
 const PERIODIC: MetricConfig['edges'] = ['periodic', 'periodic', 'periodic', 'periodic', 'periodic', 'periodic'];
 const OCTANT: MetricConfig['edges'] = ['mirror', 'outgoing', 'mirror', 'outgoing', 'mirror', 'outgoing'];
@@ -293,13 +294,14 @@ export const NR_TESTS: TestDef[] = [
   {
     id: 'nr-blocks-convergence',
     name: 'Evolving metric on blocks: fourth order across a refinement boundary',
-    criterion: 'The gauge wave of amplitude 0.1 along x (harmonic slicing, no shift) for one crossing time on a periodic box of 2^3 blocks, one of them split into eight, with blocks of 8, 12 and 16 cells a side (the same tree at three resolutions): the error of gamma~xx against the exact wave falls with the cell size at an order above 3.4 between each pair, and at 16 cells is no more than 1.5 times that of the same blocks left unsplit',
+    criterion: 'The gauge wave of amplitude 0.1 along x (harmonic slicing, no shift) for one crossing time on a periodic box of 2^3 blocks, one of them split into eight, with blocks of 8, 12 and 16 cells a side (the same tree at three resolutions): the error of gamma~xx against the exact wave falls with the cell size at an order above 3.4 between each pair, and at 16 cells is no more than 1.5 times that of the same blocks left unsplit; the same again with the split block stepped twice for each step of the others (per-block timesteps, every block by a quarter of its cell)',
     async run(gpu) {
       const amp = 0.1;
       const metrics: Record<string, number | string> = {};
       const orders: number[] = [];
+      const binOrders: number[] = [];
       const finest: number[] = [];
-      for (const [name, refine] of [['split', 1], ['unsplit', 0]] as const) {
+      for (const [name, refine, bins] of [['split', 1, false], ['unsplit', 0, false], ['split_bins', 1, true]] as const) {
         const err: number[] = [];
         for (const block of [8, 12, 16]) {
           const dx0 = 1 / (2 * block);
@@ -307,7 +309,10 @@ export const NR_TESTS: TestDef[] = [
           const mesh = buildMesh([2, 2, 2], refine, ball([0.25, 0.25, 0.25], 0.1, 1, dx0, [0, 0, 0], block), [true, true, true]);
           const m = await MetricBlocks.create(gpu.device, { dx0, origin: [0, 0, 0], edges: PERIODIC, params: { slicing: 1, shift: 0 }, capacity: mesh.leaves.length, block }, mesh);
           m.set(gaugeWave(amp, 1, 0));
-          m.step(0.25 * m.dxFinest, 8 * block * (1 + refine));
+          if (bins) {
+            await m.enableBins(1, 1);
+            m.stepBins(0.25 * m.dxFinest, 8 * block);
+          } else m.step(0.25 * m.dxFinest, 8 * block * (1 + refine));
           const u = await m.read();
           const exact = gaugeWave(amp, 1, 1);
           const out = new Float64Array(NF);
@@ -326,12 +331,13 @@ export const NR_TESTS: TestDef[] = [
           m.destroy();
         }
         const o = [Math.log(err[0] / err[1]) / Math.log(1.5), Math.log(err[1] / err[2]) / Math.log(4 / 3)];
-        if (refine) orders.push(...o);
+        if (refine && !bins) orders.push(...o);
+        if (bins) binOrders.push(...o);
         finest.push(err[2]);
         metrics[`order_${name}`] = o.map((v) => v.toFixed(2)).join(', ');
         metrics[`error_${name}`] = err.map((v) => v.toExponential(3)).join(', ');
       }
-      return { pass: orders.every((o) => o > 3.4) && finest[0] <= 1.5 * finest[1], metrics };
+      return { pass: orders.every((o) => o > 3.4) && finest[0] <= 1.5 * finest[1] && binOrders.every((o) => o > 3.4) && finest[2] <= 1.5 * finest[0], metrics };
     },
   },
   {
@@ -339,29 +345,22 @@ export const NR_TESTS: TestDef[] = [
     name: 'Evolving metric on blocks: one black hole on six levels',
     criterion: 'A black hole (M = 1, a puncture with the lapse collapsed in advance) in an octant of side 128 M, on six levels of blocks nested about it (cells of 4 M at the edge, M/8 at the hole), for 200 M: every field stays finite; the Hamiltonian constraint beyond 2 M (weighed by volume) never above 1e-4 and at the end below 1e-5; the mass from the area of its horizon within 2% of 1 from 20 M on',
     async run(gpu) {
-      const dx0 = 4;
-      const mesh = buildMesh([2, 2, 2], 5, nestedCubes([[0, 0, 0]], 32, dx0, [0, 0, 0]));
-      const m = await MetricBlocks.create(gpu.device, { dx0, origin: [0, 0, 0], edges: OCTANT, params: { sigma: 0.2 }, capacity: mesh.leaves.length }, mesh);
-      m.set(puncture(1));
-      const dt = 0.5 * m.dxFinest;
-      let hamMax = 0;
-      let last = await m.norms(2);
-      let massWorst = 0;
-      const series: string[] = [];
-      const t0 = performance.now();
-      for (let t = 20; t <= 200 && last.finite; t += 20) {
-        m.step(dt, Math.round(20 / dt));
-        last = await m.norms(2);
-        hamMax = Math.max(hamMax, last.ham);
-        const h = await horizon(m, [0, 0, 0], 0.3, 2.5, m.dxFinest);
-        massWorst = Math.max(massWorst, Math.abs(h.mass - 1));
-        series.push(`${t}: ${last.ham.toExponential(2)} ${h.mass.toFixed(4)} ${h.radius.toFixed(3)}`);
-      }
-      const seconds = (performance.now() - t0) / 1000;
-      m.destroy();
+      const r = await oneHole(gpu, false);
+      return { pass: r.finite && r.hamMax < 1e-4 && r.ham < 1e-5 && r.massWorst < 0.02, metrics: r.metrics };
+    },
+  },
+  {
+    id: 'nr-bins-hole',
+    name: 'Evolving metric on blocks: one black hole, each level at its own timestep',
+    criterion: 'The hole of nr-blocks-hole with every level stepped at its own pace (the finest by half its cell, the others by a quarter of theirs, none by more than 1/2: four paces on six levels; a ghost cell under a leaf of another pace is read from the state of that leaf brought to the time of the stage), against the same run with one timestep: every field finite, the same bounds on the Hamiltonian constraint and the mass of the horizon, the largest value of the constraint no more than 1.5 times and the final mass within 0.2% of the run with one timestep, and no more than 0.55 of its block-steps',
+    async run(gpu) {
+      const a = await oneHole(gpu, false);
+      const b = await oneHole(gpu, true);
+      const m: Record<string, string | number> = {};
+      for (const [key, v] of Object.entries(a.metrics)) m[`${key} (one timestep)`] = v;
       return {
-        pass: last.finite && hamMax < 1e-4 && last.ham < 1e-5 && massWorst < 0.02,
-        metrics: { blocks: mesh.leaves.length, levels: 6, ham_max: hamMax, ham_end: last.ham, horizon_mass_worst: massWorst, alpha_min: last.alphaMin, 't: ham, horizon mass, horizon radius': series.join('; '), steps: m.steps, cell_updates_per_s: (m.steps * m.cells) / seconds },
+        pass: b.finite && b.hamMax < 1e-4 && b.ham < 1e-5 && b.massWorst < 0.02 && b.hamMax < 1.5 * a.hamMax && Math.abs(b.massEnd / a.massEnd - 1) < 2e-3 && b.blockSteps < 0.55 * a.blockSteps,
+        metrics: { ...b.metrics, ...m, block_steps_ratio: a.blockSteps / b.blockSteps, seconds_ratio: a.seconds / b.seconds },
       };
     },
   },
@@ -413,19 +412,15 @@ export const NR_TESTS: TestDef[] = [
     name: 'Evolving metric on blocks: two black holes fall together from rest',
     criterion: 'Two black holes at rest 8.6 M apart (Brill-Lindquist data, total mass M = 1; model BL1 of Sperhake 2007) in an octant of side 128 M, on seven levels that follow the hole (cells of M/16 at it, M/2 within 44 M for the wave), for 220 M: the energy radiated in the l = 2, m = 0 part of psi4 at 40 M within 10% of the published 0.0553% of M; the ring-down fitted over 40 M from 6 M after the peak within 5% of M omega = 0.3737 and 10% of the decay 0.0890 of a Schwarzschild hole (M the mass left); each hole’s mass from its horizon at 10 M within 3% of 0.5145 and the merged hole’s at the end within 3% of what is left; the parts of psi4 that symmetry forbids (imaginary, m not 0) below 1e-3 and 1e-2 of the peak',
     async run(gpu) {
-      const r = await headOn(gpu, { dx0: 4, root: 2, levels: 6, reach: 32, z: 4.3, zone: 44, zoneLevel: 3, rEx: 40, tEnd: 220 });
-      const energy = radiated(r.t, r.psi, 40);
-      const E = energy[energy.length - 1];
-      // The ring-down starts some 10 M after the peak of the wave.
-      let peak = 0;
-      r.psi.forEach((v, i) => Math.abs(v[0]) > Math.abs(r.psi[peak][0]) && (peak = i));
-      const fit = ringdown(r.t, r.psi.map((v) => v[0]), r.t[peak] + 6, r.t[peak] + 46);
-      const mf = 1 - E;
-      const m = {
-        radiated_percent: 100 * E, published_percent: 0.0553, ringdown_M_omega: fit.omega * mf, ringdown_M_decay: fit.decay * mf, ringdown_misfit: fit.residual, peak_t: r.t[peak], peak_psi4: r.psi[peak][0],
-        hole_mass_start: r.mass0, final_mass: r.massEnd, final_mass_expected: mf, merged_at: r.merged, imaginary_max: r.imMax, m2_max: r.m2Max, ham_max: r.hamMax, ham_end: r.hamEnd, remeshes: r.remeshes, blocks: r.blocks, steps: r.steps, seconds: r.seconds,
-      };
-      return { pass: r.finite && Math.abs(m.radiated_percent / 0.0553 - 1) < 0.1 && Math.abs(m.ringdown_M_omega / 0.3737 - 1) < 0.05 && Math.abs(m.ringdown_M_decay / 0.089 - 1) < 0.1 && Math.abs(m.final_mass / mf - 1) < 0.03 && Math.abs(m.hole_mass_start / 0.5145 - 1) < 0.03 && m.imaginary_max < 1e-3 * Math.abs(m.peak_psi4) && m.m2_max < 1e-2 * Math.abs(m.peak_psi4), metrics: m };
+      return headOnAgainstPublished(await headOn(gpu, { dx0: 4, root: 2, levels: 6, reach: 32, z: 4.3, zone: 44, zoneLevel: 3, rEx: 40, tEnd: 220 }));
+    },
+  },
+  {
+    id: 'nr-bins-head-on',
+    name: 'Evolving metric on blocks: two black holes fall together, each level at its own timestep',
+    criterion: 'The collision of nr-head-on with every level stepped at its own pace (the finest by half its cell, the others by a quarter of theirs, none by more than 1/4; four paces on seven levels): the same criteria against the same published numbers',
+    async run(gpu) {
+      return headOnAgainstPublished(await headOn(gpu, { dx0: 4, root: 2, levels: 6, reach: 32, z: 4.3, zone: 44, zoneLevel: 3, rEx: 40, tEnd: 220, bins: true }));
     },
   },
   {
@@ -448,9 +443,171 @@ export const NR_TESTS: TestDef[] = [
       return { pass: runs.every((r) => r.finite) && ratio > 3.3 && Math.sqrt(ab / size) < 0.07 && Math.sqrt(bc / size) < 0.02, metrics: { ratio, fourth_order: 5.94, third_order: 4.11, second_order: 2.86, difference_coarse: Math.sqrt(ab / size), difference_fine: Math.sqrt(bc / size), radiated_percent: E.join(', '), seconds: runs.map((r) => r.seconds.toFixed(0)).join(', '), blocks: runs.map((r) => r.blocks).join(', ') } };
     },
   },
+  {
+    id: 'nr-spin',
+    name: 'Evolving metric on blocks: a spinning black hole held, its spin measured',
+    criterion: 'A puncture of mass parameter 0.8 with spin 0.4 along z (Bowen-York data, the conformal factor solved for in float64 on the CPU: reference/bowen_york.ts; total mass 0.8985), in the half z > 0 of a box of side 128, on eight levels (cells of 1/32 at the hole), each level at its own pace, for 100: every field finite; the angular momentum of the horizon (the integral of K_ij phi^i s^j over it) within 2% of 0.4 from t = 20 on, and of the opposite sign for the opposite spin; the same integral over the spheres of radius 1, 2, 4 and 8 within 1% of 0.4 at every sample; the mass of the hole, from its area and that angular momentum, within 1% of the total mass of the data; the Hamiltonian constraint beyond 2 at the end below 1e-4. (On six levels, cells of 1/8, the hole keeps only 84% of the spin: reported, not a criterion.)',
+    async run(gpu) {
+      const dx0 = 4;
+      const origin: [number, number, number] = [-64, -64, 0];
+      const run = async (S: number, tEnd: number, levels = 5) => {
+        const by = bowenYork([{ m: 0.8, at: [0, 0, 0], s: [0, 0, S] }]);
+        const mesh = buildMesh([2, 2, 1], levels, nestedCubes([[0, 0, 0]], 32, dx0, origin));
+        const m = await MetricBlocks.create(gpu.device, { dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity: mesh.leaves.length }, mesh);
+        m.set(by.data);
+        await m.enableBins(0.5);
+        const n0 = await m.norms(2);
+        const dt = 0.5 * m.dxFinest;
+        const series: string[] = [];
+        const far: string[] = [];
+        for (const r of [0.5, 1, 2, 4]) far.push(`0 ${r}: ${(await angularMomentum(m, [0, 0, 0], r))[2].toFixed(4)}`);
+        let worstJ = 0, worstM = 0, worstFar = 0;
+        let n = n0;
+        let hamMax = 0;
+        const t0 = performance.now();
+        for (let t = 10; t <= tEnd && n.finite; t += 10) {
+          m.stepBins(dt, Math.round(10 / m.binsDt(dt)));
+          n = await m.norms(2);
+          hamMax = Math.max(hamMax, n.ham);
+          const h = await horizon(m, [0, 0, 0], 0.2, 2, m.dxFinest, 60, 8, 16);
+          const J = h.spin[2];
+          const mass = Math.sqrt(h.mass ** 2 + (J * J) / (4 * h.mass ** 2));
+          if (t >= 20) {
+            worstJ = Math.max(worstJ, Math.abs(J / S - 1));
+            worstM = Math.max(worstM, Math.abs(mass / by.adm - 1));
+          }
+          series.push(`${t}: ${J.toFixed(4)} ${h.mass.toFixed(4)} ${mass.toFixed(4)} ${n.ham.toExponential(2)}`);
+          if (t % 20 === 0) for (const r of [1, 2, 4, 8]) {
+            const Jr = (await angularMomentum(m, [0, 0, 0], r))[2];
+            worstFar = Math.max(worstFar, Math.abs(Jr / S - 1));
+            far.push(`${t} ${r}: ${Jr.toFixed(4)}`);
+          }
+        }
+        const out = { by, n0, n, hamMax, worstJ, worstM, worstFar, series, far, blocks: mesh.leaves.length, seconds: (performance.now() - t0) / 1000, J: Number(series[series.length - 1].split(' ')[1]) };
+        m.destroy();
+        return out;
+      };
+      const a = await run(0.4, 100, 7);
+      const b = await run(-0.4, 20, 7);
+      const c = await run(0.4, 20, 5);
+      return {
+        pass: a.n.finite && b.n.finite && a.worstJ < 0.02 && a.worstFar < 0.01 && a.worstM < 0.01 && Math.abs(b.J / -0.4 - 1) < 0.02 && a.n.ham < 1e-4,
+        metrics: {
+          total_mass: a.by.adm, puncture_mass: a.by.masses[0], solver_passes: a.by.passes, solver_points: a.by.n.join(' x '), blocks: a.blocks, seconds: a.seconds,
+          ham0: a.n0.ham, ham_max: a.hamMax, ham_end: a.n.ham, spin_worst: a.worstJ, mass_worst: a.worstM, spin_given: 0.4, spin_of_the_opposite: b.J, spin_on_spheres_worst: a.worstFar, spin_at_20_cells_of_an_eighth: c.J,
+          't: spin, areal mass, mass, ham': a.series.join('; '),
+          't radius: angular momentum inside': a.far.join('; '),
+        },
+      };
+    },
+  },
+  {
+    id: 'nr-boost',
+    name: 'Evolving metric on blocks: a black hole with momentum moves at the speed its momentum and mass give',
+    criterion: 'A puncture of mass parameter 1 with momentum 0.3 along x (Bowen-York data; total mass 1.055), in a quarter of a box 128 long on six levels that follow it, each level at its own pace, for 120: every field finite; it moves forward throughout, across re-meshes; its speed in these coordinates, which starts at zero with the shift and rises as the shift grows, is over the last 20 within 25% of momentum over total mass, 0.284, and below it; the Hamiltonian constraint at the end no more than at t = 20',
+    async run(gpu) {
+      const dx0 = 4;
+      const P = 0.3;
+      const origin: [number, number, number] = [-64, 0, 0];
+      const by = bowenYork([{ m: 1, at: [0, 0, 0], p: [P, 0, 0] }]);
+      const start: [number, number, number][] = [[0, 0, 0]];
+      const mesh = Holes.mesh([2, 1, 1], start, 5, 32, dx0, origin);
+      const m = await MetricBlocks.create(gpu.device, { dx0, origin, edges: ['outgoing', 'outgoing', 'mirror', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity: 2 * mesh.leaves.length }, mesh);
+      m.set(by.data);
+      await m.enableBins(0.25);
+      const track = new Holes(m, start, 5, 32);
+      track.bins = true;
+      const dt = 0.5 * m.dxFinest;
+      const series: string[] = [];
+      const xs: number[] = [0];
+      const hams: number[] = [];
+      let n = await m.norms(0);
+      for (let t = 5; t <= 120 && n.finite; t += 5) {
+        for (let q = 0; q < 20; q++) await track.advance(dt, Math.round(0.25 / dt));
+        n = await m.norms(0);
+        xs.push(track.at[0][0]);
+        hams.push(n.ham);
+        series.push(`${t}: ${track.at[0][0].toFixed(3)} ${((xs[xs.length - 1] - xs[xs.length - 2]) / 5).toFixed(4)} ${n.ham.toExponential(2)}`);
+      }
+      const v = (xs[xs.length - 1] - xs[xs.length - 5]) / 20;
+      const forward = xs.every((x, i) => i === 0 || x > xs[i - 1]);
+      const expected = P / by.adm;
+      m.destroy();
+      return {
+        pass: n.finite && forward && v < expected && v > 0.75 * expected && track.remeshes >= 4 && hams[hams.length - 1] <= hams[3],
+        metrics: { total_mass: by.adm, puncture_mass: by.masses[0], speed_expected: expected, speed_last_20: v, forward: String(forward), remeshes: track.remeshes, ham_at_20: hams[3], ham_end: hams[hams.length - 1], 't: x, speed, ham': series.join('; ') },
+      };
+    },
+  },
+  {
+    id: 'nr-orbit',
+    name: 'Evolving metric on blocks: two black holes orbit and merge',
+    criterion: 'Two equal holes without spin in orbit, run R1 of Bruegmann et al. (2008): punctures of mass parameter 0.483 at y = +-3.257 with momenta -+0.133 along x (Bowen-York data from reference/bowen_york.ts: each hole 0.505, total mass 0.996 as published), the half z > 0 of a box of side 384, eight levels that follow the holes (cells of 1/32 at them) and cells of 1/2 out to 48, each level at its own pace, to t = 300: every field finite and the Hamiltonian constraint below 1e-4 throughout; each hole has its mass within 0.5% at t = 20; the holes turn between 1.7 and 2.2 times before the lapse at the center falls below 0.3 (published: about 1.8 orbits); the energy radiated in l = 2 through the sphere of radius 40 within 5% of the published 3.52% of the mass; the angular momentum left inside radius 8 within 2% of the published 0.634, and with the mass less the energy radiated a spin within 2% of the published 0.688; the spin the frequency of the ring-down gives within 4% of it. The merger is late: |psi4_22| at 40 peaks no more than 16% after the published 203.9 (it peaks at 232.5 at this resolution: reported, and bounded, not matched)',
+    async run(gpu) {
+      const r = await orbit(gpu, { dx0: 4, levels: 7, tEnd: 300, bins: true });
+      const spin = r.J8 / r.mf ** 2;
+      return {
+        pass: r.finite && r.hamMax < 1e-4 && Math.abs(r.mass0 / r.by.masses[0] - 1) < 5e-3 && r.orbitsAtLapse > 1.7 && r.orbitsAtLapse < 2.2
+          && Math.abs((100 * r.E) / 3.52 - 1) < 0.05 && Math.abs(r.J8 / 0.634 - 1) < 0.02 && Math.abs(spin / 0.688 - 1) < 0.02 && Math.abs(r.jRing / 0.688 - 1) < 0.04
+          && r.peakAt > 203.9 && r.peakAt < 1.16 * 203.9,
+        metrics: { ...r.metrics, final_spin_from_angular_momentum_inside_8: spin, published: 'orbits 1.8, peak of psi4_22 at 40 at 203.9, radiated 3.52%, J 0.634, spin 0.688' },
+      };
+    },
+  },
 ];
 
-interface HeadOn { dx0: number; root: number; levels: number; reach: number; z: number; zone: number; zoneLevel: number; rEx: number; tEnd: number; block?: number; fixed?: boolean }
+/**
+ * The hole of nr-blocks-hole: M = 1 in an octant of side 128 on six levels, for 200. With
+ * `bins` each level steps at its own pace, none by more than 1/2.
+ */
+async function oneHole(gpu: Gpu, bins: boolean, dtMax = 0.5, tEnd = 200) {
+  const dx0 = 4;
+  const mesh = buildMesh([2, 2, 2], 5, nestedCubes([[0, 0, 0]], 32, dx0, [0, 0, 0]));
+  const m = await MetricBlocks.create(gpu.device, { dx0, origin: [0, 0, 0], edges: OCTANT, params: { sigma: 0.2 }, capacity: mesh.leaves.length }, mesh);
+  m.set(puncture(1));
+  const dt = 0.5 * m.dxFinest;
+  if (bins) await m.enableBins(dtMax);
+  let hamMax = 0;
+  let last = await m.norms(2);
+  let massWorst = 0, massEnd = NaN;
+  const series: string[] = [];
+  const t0 = performance.now();
+  for (let t = 20; t <= tEnd && last.finite; t += 20) {
+    if (bins) m.stepBins(dt, Math.round(20 / m.binsDt(dt)));
+    else m.step(dt, Math.round(20 / dt));
+    last = await m.norms(2);
+    hamMax = Math.max(hamMax, last.ham);
+    const h = await horizon(m, [0, 0, 0], 0.3, 2.5, m.dxFinest);
+    massWorst = Math.max(massWorst, Math.abs(h.mass - 1));
+    massEnd = h.mass;
+    series.push(`${t}: ${last.ham.toExponential(2)} ${h.mass.toFixed(4)} ${h.radius.toFixed(3)}`);
+  }
+  const seconds = (performance.now() - t0) / 1000;
+  const out = {
+    finite: last.finite, hamMax, ham: last.ham, massWorst, massEnd, seconds, blockSteps: bins ? m.binSteps : m.steps * mesh.leaves.length,
+    metrics: { blocks: mesh.leaves.length, levels: 6, ham_max: hamMax, ham_end: last.ham, horizon_mass_worst: massWorst, alpha_min: last.alphaMin, 't: ham, horizon mass, horizon radius': series.join('; '), t: m.t, steps: m.steps, seconds, slowest_step: bins ? m.binsDt(dt) : dt, block_steps: bins ? m.binSteps : m.steps * mesh.leaves.length, cell_updates_per_s: ((bins ? m.binSteps : m.steps * mesh.leaves.length) * m.block ** 3) / seconds },
+  };
+  m.destroy();
+  return out;
+}
+
+/** nr-head-on's measures of a run of headOn, against Sperhake (2007) and the ring-down of a hole. */
+function headOnAgainstPublished(r: Awaited<ReturnType<typeof headOn>>) {
+  const energy = radiated(r.t, r.psi, 40);
+  const E = energy[energy.length - 1];
+  // The ring-down starts some 10 M after the peak of the wave.
+  let peak = 0;
+  r.psi.forEach((v, i) => Math.abs(v[0]) > Math.abs(r.psi[peak][0]) && (peak = i));
+  const fit = ringdown(r.t, r.psi.map((v) => v[0]), r.t[peak] + 6, r.t[peak] + 46);
+  const mf = 1 - E;
+  const m = {
+    radiated_percent: 100 * E, published_percent: 0.0553, ringdown_M_omega: fit.omega * mf, ringdown_M_decay: fit.decay * mf, ringdown_misfit: fit.residual, peak_t: r.t[peak], peak_psi4: r.psi[peak][0],
+    hole_mass_start: r.mass0, final_mass: r.massEnd, final_mass_expected: mf, merged_at: r.merged, imaginary_max: r.imMax, m2_max: r.m2Max, ham_max: r.hamMax, ham_end: r.hamEnd, remeshes: r.remeshes, blocks: r.blocks, steps: r.steps, block_steps: r.blockSteps, seconds: r.seconds,
+  };
+  return { pass: r.finite && Math.abs(m.radiated_percent / 0.0553 - 1) < 0.1 && Math.abs(m.ringdown_M_omega / 0.3737 - 1) < 0.05 && Math.abs(m.ringdown_M_decay / 0.089 - 1) < 0.1 && Math.abs(m.final_mass / mf - 1) < 0.03 && Math.abs(m.hole_mass_start / 0.5145 - 1) < 0.03 && m.imaginary_max < 1e-3 * Math.abs(m.peak_psi4) && m.m2_max < 1e-2 * Math.abs(m.peak_psi4), metrics: m };
+}
+
+interface HeadOn { dx0: number; root: number; levels: number; reach: number; z: number; zone: number; zoneLevel: number; rEx: number; tEnd: number; block?: number; fixed?: boolean; bins?: boolean }
 /**
  * Two black holes of mass parameter 1/2 at rest at z = o.z and z = -o.z (Brill-Lindquist data), in
  * the octant x, y, z > 0 of a box whose side is `root` blocks of cells of dx0, the mesh nested
@@ -470,6 +627,10 @@ async function headOn(gpu: Gpu, o: HeadOn) {
   const holes = new Holes(m, start, o.levels, o.reach, zone);
   holes.fixed = !!o.fixed;
   const dt = 0.5 * m.dxFinest;
+  if (o.bins) {
+    await m.enableBins(0.25);
+    holes.bins = true;
+  }
   const t0 = performance.now();
   const t: number[] = [];
   const psi: [number, number][] = [];
@@ -492,9 +653,130 @@ async function headOn(gpu: Gpu, o: HeadOn) {
     }
   }
   const massEnd = (await horizon(m, origin, 0.2, 2.5, m.dxFinest)).mass;
-  const out = { t, psi, imMax, m2Max, hamMax, hamEnd: n.ham, mass0, massEnd, merged, finite: n.finite, remeshes: holes.remeshes, blocks: m.mesh.leaves.length, steps: m.steps, seconds: (performance.now() - t0) / 1000 };
+  const out = { t, psi, imMax, m2Max, hamMax, hamEnd: n.ham, mass0, massEnd, merged, finite: n.finite, remeshes: holes.remeshes, blocks: m.mesh.leaves.length, steps: m.steps, blockSteps: o.bins ? m.binSteps : m.steps * m.mesh.leaves.length, seconds: (performance.now() - t0) / 1000 };
   m.destroy();
   return out;
+}
+
+/**
+ * Run R1 of Baker et al. (2006) as Bruegmann et al. (2008, section VI) ran it: two punctures of
+ * mass parameter 0.483 at y = 3.257 and -3.257 with momenta -0.133 and 0.133 along x (Bowen-York
+ * data; each hole 0.505, the total 0.996), in the half z > 0 of a box of side 96 dx0 about them:
+ * cells of dx0 / 8 within 48 of the origin for the wave, and levels nested about each hole down
+ * to dx0 / 2^levels. psi4's l = 2 parts at 40 every half.
+ */
+async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h?: number; bins?: boolean }) {
+  const holes: Puncture[] = [
+    { m: 0.483, at: [0, 3.257, 0], p: [-0.133, 0, 0] },
+    { m: 0.483, at: [0, -3.257, 0], p: [0.133, 0, 0] },
+  ];
+  const t00 = performance.now();
+  const by = bowenYork(holes, { h: o.h ?? 1 / 16 });
+  const solveSeconds = (performance.now() - t00) / 1000;
+  const side = 48 * o.dx0;
+  const origin: [number, number, number] = [-side, -side, 0];
+  const zone = ball([0, 0, 0], 48, 3, o.dx0, origin);
+  const start: [number, number, number][] = holes.map((q) => [q.at[0], q.at[1], q.at[2]]);
+  const root: [number, number, number] = [6, 6, 3];
+  const mesh = Holes.mesh(root, start, o.levels, 32, o.dx0, origin, zone);
+  const m = await MetricBlocks.create(gpu.device, { dx0: o.dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity: Math.ceil(1.25 * mesh.leaves.length) }, mesh);
+  m.set(by.data);
+  const track = new Holes(m, start, o.levels, 32, zone);
+  const dt = 0.5 * m.dxFinest;
+  if (o.bins) {
+    // Each level at its own pace, none by more than 1/4 (half a cell of the wave's zone).
+    await m.enableBins(0.25);
+    track.bins = true;
+  }
+  const t0 = performance.now();
+  const t: number[] = [];
+  const psi: [number, number][][] = [];
+  const path: string[] = [];
+  const seen: string[] = [];
+  let angle = Math.PI / 2, turned = 0;
+  let merged = NaN, orbitsAtMerger = NaN, tLapse = NaN, orbitsAtLapse = NaN, hamMax = 0, mass0 = NaN;
+  let n = await m.norms(0);
+  const ham0 = n.ham;
+  const center: [number, number, number] = [0, 0, 0];
+  for (let q = 1; q <= 2 * o.tEnd && n.finite; q++) {
+    for (let h = 0; h < 2; h++) await track.advance(dt, Math.round(0.25 / dt));
+    const modes = await psi4(m, 40);
+    t.push(0.5 * q);
+    psi.push(modes);
+    const [x, y] = track.at[0];
+    if (Number.isNaN(tLapse)) {
+      const a = Math.atan2(y, x);
+      let d = a - angle;
+      d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+      turned += d;
+      angle = a;
+    }
+    if (Number.isNaN(tLapse) && (await geometry(m, [center])).alpha[0] < 0.3) {
+      tLapse = 0.5 * q;
+      orbitsAtLapse = turned / (2 * Math.PI);
+    }
+    if (q % 20 === 0) {
+      n = await m.norms(0);
+      hamMax = Math.max(hamMax, n.ham);
+      if (q === 40) mass0 = (await horizon(m, track.at[0], 0.1, 1, m.dxFinest)).mass;
+      const sep = Math.hypot(track.at[0][0] - track.at[1][0], track.at[0][1] - track.at[1][1]);
+      if (sep < 2.5) {
+        const c = await horizon(m, center, 0.2, 2.5, m.dxFinest, 40, 8, 16);
+        seen.push(`${0.5 * q}: ${c.found.toFixed(2)} ${c.radius.toFixed(3)} ${c.mass.toFixed(4)} ${c.spin[2].toFixed(4)}`);
+        if (Number.isNaN(merged) && c.found > 0.99) {
+          merged = 0.5 * q;
+          orbitsAtMerger = turned / (2 * Math.PI);
+        }
+      }
+      path.push(`${0.5 * q}: ${x.toFixed(2)} ${y.toFixed(2)} ${(turned / (2 * Math.PI)).toFixed(2)} ${n.ham.toExponential(1)}`);
+      console.log(`orbit t ${0.5 * q} hole ${x.toFixed(3)} ${y.toFixed(3)} turns ${(turned / (2 * Math.PI)).toFixed(3)} ham ${n.ham.toExponential(2)} blocks ${m.mesh.leaves.length} wall ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+    }
+  }
+  const last = await horizon(m, center, 0.2, 2.5, m.dxFinest, 60, 8, 16);
+  const J = last.spin[2];
+  // The angular momentum inside coordinate spheres, at the end.
+  const inside: string[] = [];
+  let J8 = NaN;
+  for (const r of [1.5, 2, 4, 8, 16, 30]) {
+    const v = (await angularMomentum(m, center, r))[2];
+    if (r === 8) J8 = v;
+    inside.push(`${r}: ${v.toFixed(4)}`);
+  }
+  const massEnd = Math.sqrt(last.mass ** 2 + (J * J) / (4 * last.mass ** 2));
+  // The wave: l = 2, m = 2 at 40.
+  const p22 = psi.map((v) => v[4]);
+  const amp = p22.map((v) => Math.hypot(v[0], v[1]));
+  let peak = 0;
+  // (The burst the data starts with is not the merger's: the peak is looked for after t = 80.)
+  amp.forEach((v, i) => t[i] > 80 && v > amp[peak] && (peak = i));
+  let E = 0;
+  const each: number[] = [];
+  for (let mm = 0; mm < 5; mm++) {
+    const e = radiated(t, psi.map((v) => v[mm]), 40);
+    each.push(e[e.length - 1]);
+    E += e[e.length - 1];
+  }
+  const fit = ringdown(t, p22.map((v) => v[0]), t[peak] + 10, t[peak] + 50, [0.53, 0.08]);
+  // Berti, Cardoso & Will (2006): M omega_22 = 1.5251 - 1.1568 (1 - j)^0.1292.
+  const mf = by.adm - E;
+  const jRing = 1 - ((1.5251 - fit.omega * mf) / 1.1568) ** (1 / 0.1292);
+  const seconds = (performance.now() - t0) / 1000;
+  const k = Math.max(1, Math.floor(t.length / 60));
+  const metrics = {
+    finite: String(n.finite), total_mass: by.adm, hole_mass_data: by.masses[0], solver_seconds: solveSeconds, solver_points: by.n.join(' x '), solver_passes: by.passes,
+    finest_cell: m.dxFinest, blocks: m.mesh.leaves.length, steps: m.steps, seconds, block_steps: o.bins ? m.binSteps : m.steps * m.mesh.leaves.length, remeshes: track.remeshes,
+    hole_mass_at_20: mass0, orbits_at_merger: orbitsAtMerger, common_horizon_at: merged, lapse_below_0_3_at: tLapse, orbits_by_then: orbitsAtLapse, peak_psi4_22_at: t[peak], peak_psi4_22: amp[peak],
+    radiated_percent_l2: (100 * E) / by.adm, radiated_by_m: each.map((v) => ((100 * v) / by.adm).toFixed(4)).join(', '),
+    final_areal_mass: last.mass, final_angular_momentum: J, final_mass: massEnd, final_spin: J / (massEnd * massEnd), final_mass_expected: mf,
+    ringdown_M_omega: fit.omega * mf, ringdown_M_decay: fit.decay * mf, ringdown_misfit: fit.residual, final_spin_from_ringdown: jRing,
+    final_horizon_found: last.found, final_horizon_radius: last.radius, 'radius: angular momentum inside at the end': inside.join('; '), angular_momentum_inside_8: J8,
+    't: horizon about the center: found, radius, areal mass, angular momentum': seen.join('; '),
+    ham0, ham_max: hamMax, ham_end: n.ham,
+    't: x, y of one hole, turns, ham': path.join('; '),
+    't: |psi4_22| at 40': t.map((tt, i) => `${tt}: ${amp[i].toExponential(2)}`).filter((_, i) => i % k === 0).join('; '),
+  };
+  m.destroy();
+  return { metrics, t, psi, merged, orbitsAtMerger, tLapse, peakAt: t[peak], E: E / by.adm, spin: J / (massEnd * massEnd), massEnd, finite: n.finite, jRing, J8, mf, orbitsAtLapse, hamMax, mass0, by };
 }
 
 /** G M_sun / c^3 in seconds: a frequency in the star's units (G = c = M_sun = 1) is this many hertz. */
@@ -656,6 +938,110 @@ async function stable(gpu: Parameters<TestDef['run']>[0], n: number, side: numbe
   };
 }
 
+/**
+ * The star of starRun with the gas on refined blocks (amr/amr_sim.ts) and the metric on its
+ * own (gr/z4c_blocks.ts), the two together (gr/coupled.ts GasAndMetricBlocks): a box of side
+ * `box` about the star, `n` cells a side at the finest of `levels` levels, the gas denser than
+ * a thousandth of the central density kept at the finest.
+ */
+async function starBlocksRun(gpu: Parameters<TestDef['run']>[0], rhoC: number, n: number, levels: number, box: number, t: number, o: { pressure?: number; every?: number; dense?: number; velocity?: number; x0?: number } = {}) {
+  const K = 100;
+  const star = tov(rhoC, K, 2);
+  const air = 1e-8 * rhoC;
+  const dx = box / n;
+  const dt = 0.25 * dx;
+  const dense = (o.dense ?? 1e-3) * rhoC;
+  const pf = o.pressure ?? 1;
+  // (Moving along x at o.velocity from x0: reference/tov.ts boostedStar.)
+  const v = o.velocity ?? 0;
+  const x0 = o.x0 ?? 0;
+  const moving = boostedStar(star, v);
+  const pr = {
+    id: 'nr-star-blocks', label: 'nr-star-blocks', blurb: '', eos: 'ideal', eosParams: { gamma: 2 }, bcLo: all(OUTFLOW), bcHi: all(OUTFLOW), gravity: 'off', G: 0, box, tEnd: 1e30, supports2d: false,
+    refineDense: dense,
+    init: () => (x: number, y: number, z: number) => {
+      const q = moving.gas(x - x0, y, z);
+      const rho = Math.max(q.rho, air);
+      return { rho, vx: q.rho > air ? q.vx : 0, vy: 0, vz: 0, p: pf * K * rho * rho };
+    },
+  } as unknown as Problem;
+  const field: MetricField = (x, y, z) => moving.field(x, y, z);
+  const whole = conformal((x) => moving.slice(x));
+  const data: Data = (x, y, z, out) => whole(x - x0, y, z, out);
+  const cfg: Partial<SimConfig> = {
+    relativity: 'general', metric: { mass: 0, pos: [x0, 0, 0], stored: field, evolving: true }, dtMax: Math.fround(dt), amrLevels: levels, timeBins: 0,
+    // (Only the dense gas asks for refinement: the star, wherever it is.)
+    refineRho: dense, refineDense: dense, refineHi: 2, refineLo: 1,
+    riemann: 'hllc', limiter: 'mc', cfl: 0.8, ndim: 3, rhoFloor: 1e-3 * air, pFloor: 1e-6 * K * air * air,
+  };
+  return withAmr(gpu, pr, n, cfg, async (sim) => {
+    await sim.compiled;
+    await sim.settled;
+    sim.flush();
+    const roots = sim.meshTables.roots;
+    const mesh = meshForGas(sim.tree, roots, levels);
+    const metric = await MetricBlocks.create(gpu.device, { dx0: box / (roots * 16), origin: [-box / 2, -box / 2, -box / 2], edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing'], capacity: Math.max(64, 4 * mesh.leaves.length), matter: true }, mesh);
+    metric.set(data);
+    const run = await GasAndMetricBlocks.create(sim, metric, dt, 2, levels);
+    const psi6 = star.at(0).psi ** 6;
+    const sample = async () => {
+      const c = await sim.readLeaves();
+      let fine = Infinity;
+      for (let q = 0; q < c.count; q++) fine = Math.min(fine, c.dx[q]);
+      let sum = 0, cells = 0, m = 0, bad = 0, mx = 0, peak = 0, px = 0;
+      for (let q = 0; q < c.count; q++) {
+        const d = c.u1[4 * q];
+        if (!Number.isFinite(d)) bad++;
+        m += d * c.dx[q] ** 3;
+        mx += d * c.dx[q] ** 3 * c.x[q];
+        px += c.u1[4 * q + 1] * c.dx[q] ** 3;
+        peak = Math.max(peak, d);
+        if (Math.max(Math.abs(c.x[q]), Math.abs(c.y[q]), Math.abs(c.z[q])) < 0.6 * fine) {
+          sum += d;
+          cells++;
+        }
+      }
+      return { rho: sum / Math.max(cells, 1) / psi6, m, bad, cells, fine, count: c.count, x: mx / m, peak, px };
+    };
+    const first = await sample();
+    const n0 = await metric.norms();
+    const ts: number[] = [];
+    const rc: number[] = [];
+    const lapse: number[] = [];
+    const ham: number[] = [];
+    const blocks: number[] = [];
+    const xs: number[] = [];
+    const peaks: number[] = [];
+    const pxs: number[] = [];
+    let last = first;
+    let finite = true;
+    const every = o.every ?? 40;
+    const t0 = performance.now();
+    while (run.t < t && finite) {
+      await run.step(every);
+      last = await sample();
+      const nn = await metric.norms();
+      finite = nn.finite && last.bad === 0 && Number.isFinite(last.rho);
+      ts.push(run.t);
+      rc.push(last.rho / first.rho - 1);
+      lapse.push(nn.alphaMin);
+      ham.push(nn.ham);
+      blocks.push(last.count / 4096);
+      xs.push(last.x);
+      pxs.push(last.px / last.m);
+      peaks.push(last.peak / first.peak - 1);
+    }
+    const seconds = (performance.now() - t0) / 1000;
+    const d = await sim.diagnostics();
+    const out = {
+      star, ts, rc, lapse, ham, blocks, xs, peaks, pxs, px0: first.px / first.m, x0: first.x, ham0: n0.ham, lapse0: n0.alphaMin, mass: last.m / first.m - 1, finite, seconds, steps: run.steps, tGas: d.t, tRun: run.t, dx: first.fine,
+      central: first.cells, gasCells: last.count, gasBlocks: last.count / 4096, metricBlocks: metric.mesh.leaves.length, regrids: sim.regrids, remeshes: run.remeshes,
+    };
+    metric.destroy();
+    return out;
+  });
+}
+
 export const STAR_TESTS: TestDef[] = [
   {
     id: 'nr-star',
@@ -672,6 +1058,51 @@ export const STAR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'nr-star-blocks',
+    name: 'Gas and metric together on refined blocks: a star in equilibrium, and its radial mode',
+    criterion: 'The star of nr-star with its pressure lowered by 1%, the gas on refined blocks and the metric on its own (two trees, each reading the other where its cells are), in a box of side 96 (the edge six radii away) with cells of 0.375 where the gas is denser than a thousandth of the central density, 0.75 and 1.5 beyond, for 700: every number finite, the central density within 8% of its start, the rest mass within 0.01%, the Hamiltonian constraint never above its starting value, and the fundamental radial mode within 3% of the published 1.450 kHz',
+    async run(gpu) {
+      const r = await starBlocksRun(gpu, 1.28e-3, 256, 2, 96, 700, { every: 40, pressure: 0.99 });
+      const kHz = (w: number) => w / (2 * Math.PI) / SUN_S / 1000;
+      const peaks = spectrumPeaks(r.ts, r.rc, 0.01, 0.25, 0.0002).slice(0, 4);
+      const F = peaks.map((v) => kHz(v[0])).sort((u, v) => Math.abs(u - 1.45) - Math.abs(v - 1.45))[0];
+      const k = Math.max(1, Math.floor(r.ts.length / 30));
+      const drift = Math.max(...r.rc.map(Math.abs));
+      return {
+        pass: r.finite && drift < 0.08 && Math.abs(r.mass) < 1e-4 && Math.max(...r.ham) <= r.ham0 && Math.abs(F / 1.45 - 1) < 0.03,
+        metrics: {
+          finite: String(r.finite), steps: r.steps, seconds: r.seconds, t_gas: r.tGas, t_run: r.tRun, finest_cell: r.dx, central_cells: r.central, gas_blocks: r.gasBlocks, metric_blocks: r.metricBlocks, regrids: r.regrids, remeshes: r.remeshes,
+          ham0: r.ham0, ham_max: Math.max(...r.ham), ham_end: r.ham[r.ham.length - 1], lapse0: r.lapse0, drift_largest: drift, mass: r.mass, F_kHz: F, F_published_kHz: 1.45,
+          peaks_kHz_amplitude: peaks.map((v) => `${kHz(v[0]).toFixed(3)}: ${v[1].toExponential(2)}`).join(', '),
+          't: central density - 1, least lapse, ham, blocks': r.ts.map((tt, i) => `${tt.toFixed(0)}: ${r.rc[i].toExponential(2)} ${r.lapse[i].toFixed(4)} ${r.ham[i].toExponential(2)} ${r.blocks[i]}`).filter((_, i) => i % k === k - 1).join('; '),
+        },
+      };
+    },
+  },
+  {
+    id: 'nr-star-moving',
+    name: 'Gas and metric together on refined blocks: a star moving at 0.1',
+    criterion: 'The star of nr-star boosted to 0.1 along x (the boost of its metric, with the extrinsic curvature that has), on the blocks of nr-star-blocks, which follow it, for 200: every number finite; its center moves forward at every sample and by more than 10 in all, across a re-mesh of the gas that the metric follows; the rest mass within 0.01%; the largest density within 8% of its start; the Hamiltonian constraint, which the boosted data starts at 4e-5 and the first steps raise, below 1e-3 throughout and lower at the end than at t = 20. (The speed in coordinates is 0.1 only at the start: the shift relaxes in a time 1/eta to the one its driver wants, and the coordinates are then not the boost\'s.)',
+    async run(gpu) {
+      const r = await starBlocksRun(gpu, 1.28e-3, 256, 2, 96, 200, { every: 40, velocity: 0.1, x0: -10 });
+      const k = Math.max(1, Math.floor(r.ts.length / 30));
+      const forward = r.xs.every((x, i) => x > (i ? r.xs[i - 1] : r.x0));
+      const moved = r.xs[r.xs.length - 1] - r.x0;
+      const peak = Math.max(...r.peaks.map(Math.abs));
+      const at20 = r.ham[r.ts.findIndex((tt) => tt >= 20)];
+      return {
+        pass: r.finite && forward && moved > 10 && r.regrids >= 1 && r.remeshes >= 1 && Math.abs(r.mass) < 1e-4 && peak < 0.08 && Math.max(...r.ham) < 1e-3 && r.ham[r.ham.length - 1] < at20,
+        metrics: {
+          finite: String(r.finite), steps: r.steps, seconds: r.seconds, t_gas: r.tGas, t_run: r.tRun, finest_cell: r.dx, gas_blocks: r.gasBlocks, metric_blocks: r.metricBlocks, regrids: r.regrids, remeshes: r.remeshes,
+          ham0: r.ham0, ham_max: Math.max(...r.ham), ham_at_20: at20, ham_end: r.ham[r.ham.length - 1], lapse0: r.lapse0, mass: r.mass, largest_density_change: peak, x_start: r.x0, x_end: r.xs[r.xs.length - 1], moved, forward: String(forward),
+          speed_first_sample: (r.xs[0] - r.x0) / r.ts[0], speed_last: (r.xs[r.xs.length - 1] - r.xs[r.xs.length - 2]) / (r.ts[r.ts.length - 1] - r.ts[r.ts.length - 2]), speed_mean: moved / r.tRun,
+          momentum_start: r.px0, momentum_end: r.pxs[r.pxs.length - 1],
+          't: center, momentum over rest mass, largest density - 1, least lapse, ham, blocks': r.ts.map((tt, i) => `${tt.toFixed(0)}: ${r.xs[i].toFixed(3)} ${r.pxs[i].toFixed(4)} ${r.peaks[i].toExponential(2)} ${r.lapse[i].toFixed(4)} ${r.ham[i].toExponential(2)} ${r.blocks[i]}`).filter((_, i) => i % k === k - 1).join('; '),
+        },
+      };
+    },
+  },
+  {
     id: 'nr-star-collapse',
     name: 'Gas and metric together: a star collapses to a black hole',
     criterion: 'A star on the unstable branch (p = 100 rho^2, central density 8e-3, mass 1.447; Font et al. 2002, section IV D) with its pressure lowered by 2%, one octant of side 8 at 64^3 (34 cells a radius), for 100: it collapses, a horizon is found, its largest mass is within 1% of the star\'s, the horizon is still found after 95 with a mass within 3% of the star\'s, the central lapse ends below 0.05 and every number is finite (gas where the lapse is below 0.1 is replaced by gas at the floors)',
@@ -682,6 +1113,24 @@ export const STAR_TESTS: TestDef[] = [
       const last = a.seen[a.seen.length - 1];
       const pass = a.r.finite && a.r.tRun >= 100 && a.seen.length > 0 && Math.abs(largest / M - 1) < 0.01 && last.t > 95 && Math.abs(last.mass / M - 1) < 0.03 && a.r.lapse[a.r.lapse.length - 1] < 0.05;
       return { pass, metrics: a.metrics };
+    },
+  },
+  {
+    id: 'nr-star-collapse-resolutions',
+    name: 'Gas and metric together: the collapse at half and twice the resolution',
+    criterion: 'The collapse of nr-star-collapse at 32^3 and at 128^3 (17 and 68 cells a radius; 64^3 is that test): every field finite to t = 100 at both; a horizon found at both, the finer one within 3 of the 51.9 at which 64^3 first finds it; its mass at its largest within 1% of the mass of the star, 1.447, at both, and within 2% at the end. (The horizon is looked for every 20 steps once the lapse is below 0.15, so the times are known to 1.25, 0.6 and 0.3.)',
+    async run(gpu) {
+      const metrics: Record<string, string | number> = {};
+      let pass = true;
+      for (const n of [32, 128]) {
+        const a = await unstable(gpu, n, 100, 0.98);
+        const mm = a.metrics as Record<string, string | number>;
+        for (const key of ['finite', 'seconds', 'cells_per_radius', 'ham_max', 'lapse_end', 'density_largest', 'horizon_first_at', 'horizon_mass_first', 'horizon_mass_largest', 'horizon_mass_end']) metrics[`${key} (${n}^3)`] = mm[key];
+        const mass = Number(mm.star_mass);
+        pass = pass && a.r.finite && a.seen.length > 0 && Math.abs(Number(mm.horizon_mass_largest) / mass - 1) < 0.01 && Math.abs(Number(mm.horizon_mass_end) / mass - 1) < 0.02;
+        if (n === 128) pass = pass && Math.abs(Number(mm.horizon_first_at) - 51.9) < 3;
+      }
+      return { pass, metrics };
     },
   },
 ];

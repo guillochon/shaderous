@@ -119,6 +119,19 @@ export class StoredMetricTextures {
     }
     this.share();
   }
+  /**
+   * For refined blocks (amr/amr_sim.ts): textures of the state's atlas, which a metric on
+   * blocks fills (gr/coupled.ts), and nothing in them until it does.
+   */
+  static blank(device: GPUDevice, size: [number, number, number]): StoredMetricTextures {
+    const m = Object.create(StoredMetricTextures.prototype) as StoredMetricTextures;
+    m.device = device;
+    const make = (label: string) => tex3d(device, size[0], 'rgba32float', label, size[2], size[1]);
+    m.tex = [0, 1, 2].map((q) => make(`stored metric ${q} (blocks)`));
+    m.rate = [0, 1, 2].map((q) => make(`stored metric rate ${q} (blocks)`));
+    m.share();
+    return m;
+  }
   /** The six textures a metric that evolves writes: the fields' three, their rates' three. */
   get targets(): readonly GPUTexture[] {
     return (this.all ??= [...this.tex, ...this.rate]);

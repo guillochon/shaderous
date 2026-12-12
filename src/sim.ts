@@ -1142,8 +1142,10 @@ export function relativityUnsupported(c: SimConfig): string | null {
   if (generalRelativity(c)) {
     const m = metricOf(c)!;
     if (m.stored) {
-      // A stored metric (gr/stored.ts): the uniform 3D grid without a field, so far.
-      if (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian' || c.amrLevels > 0 || c.problem.mhd) return 'on a stored metric: the uniform 3D Cartesian grid without a magnetic field, so far';
+      // A stored metric (gr/stored.ts): the uniform 3D grid without a field, so far; on refined
+      // blocks only one that evolves there too (gr/coupled.ts), every block on one timestep.
+      if (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian' || c.problem.mhd) return 'on a stored metric: 3D Cartesian coordinates without a magnetic field, so far';
+      if (c.amrLevels > 0 && (!m.evolving || c.timeBins > 0 || c.symmetry?.some((v) => v))) return 'on a stored metric on refined blocks: only a metric that evolves, without per-block timesteps or mirror symmetry, so far';
       if (!(m.mass >= 0) || (m.mass > 0 && !(Math.abs(m.spin) < m.mass))) return 'the mass must not be negative and the spin below it';
       // (Mirror symmetry: the stored metric is mirrored with the gas, gpu/shaders.ts storedSlot. A hole's own metric is not.)
       if (speciesGroups(c.problem) > 0 || (c.symmetry?.some((v) => v) && c.metric?.stored === 'kerr-schild')) return 'not with species, or mirror symmetry about a black hole, so far';
