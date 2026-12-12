@@ -5998,7 +5998,19 @@ the energy radiated (0.0546% of the mass against the published 0.0553%) and the 
 boundary are filled by a fifth-degree polynomial through $`6^3`$ cells of the other level, one
 order above the scheme's, which the second derivatives need: a smooth wave crossing a
 boundary converges at the fourth order of the uniform grid. The wave of two holes converges
-at about order 2.8; what holds it there is not found. They are not connected to the page.
+at about order 2.8; what holds it there is not found.
+
+Black holes in vacuum run on the page (`physics.metric.evolve`, the part `puncture`, the
+presets under Black holes): the metric's run (`src/gr/metric_run.ts`) goes beside a uniform
+grid whose gas is not stepped and whose cells show the metric's fields resampled (lapse,
+$`\chi`$, $`K`$, shift, $`r\,\psi_4`$, the Hamiltonian constraint), with each horizon
+outlined and the constraints, the holes' masses and spin, the wave and the energy it has
+carried off among the diagnostics. Two equal holes that are each other's half turn about z
+are evolved in half of space (the face between the halves is filled from the block's own
+other side, turned). Ghost cells are held for a window of blocks at a time, so that the
+orbit and merger of two holes (cells of $`M/32`$, box $`192M`$ away) takes 2.2 GB and runs
+at about 2 s per $`M`$ on an RTX A5000. Gas with an evolving metric is in the tests only
+(`nr-star-*`), and the metric is not written to saved states.
 
 On blocks each level can step at its own pace (`MetricBlocks.stepBins`): a ghost cell under a
 leaf of another pace is read from that leaf's state brought to the stage's time by the

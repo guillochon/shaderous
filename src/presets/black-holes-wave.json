@@ -1,0 +1,83 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "black-holes-wave",
+  "name": "Black holes",
+  "group": "General relativity",
+  "family": "black-holes",
+  "familyName": "Black holes (evolving metric)",
+  "variant": "Orbit and merger: the wave",
+  "blurb": "The orbit and merger of two black holes seen from far off: the outgoing gravitational wave (the real part of r ψ4 about the origin) in the orbital plane, a two-armed spiral that grows to the merger near t = 180 and fades as the merged hole rings down. The wave is read at 40 M for the tallies (its l = 2 part and the energy it carries). The box shown is 160 M across; the metric’s own cells are M/2 out to 48 M and coarser beyond, where the wave is blurred.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 160,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "gravity": "off",
+    "G": 0,
+    "metric": {
+      "evolve": true,
+      "extent": 192,
+      "levels": 7,
+      "zone": 48,
+      "half": "auto"
+    }
+  },
+  "parts": [
+    {
+      "kind": "puncture",
+      "id": "hole1",
+      "mass": 0.483,
+      "pos": [
+        0,
+        3.257,
+        0
+      ],
+      "momentum": [
+        -0.133,
+        0,
+        0
+      ]
+    },
+    {
+      "kind": "puncture",
+      "id": "hole2",
+      "mass": 0.483,
+      "pos": [
+        0,
+        -3.257,
+        0
+      ],
+      "momentum": [
+        0.133,
+        0,
+        0
+      ]
+    }
+  ],
+  "run": {
+    "tEnd": 300,
+    "checkpointDt": 1
+  },
+  "view": {
+    "field": 47,
+    "log": false,
+    "mode": "slice"
+  }
+}

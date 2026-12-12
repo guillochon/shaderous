@@ -40,7 +40,7 @@ import { buildDisk, checkDiskFormulas, sumDisks, type BuiltDisk } from './parts/
 import { flowValues, type FaceFn, type FlowContext, type FlowDef, type FlowInitContext, type InitFn, type PotentialFn } from './parts/flow';
 import { bodySurfaces, obstacleDistances } from './parts/surfaces';
 import { bodyCenter, obstaclePainter, reachOf, regionPainter, shadowOf, type PaintContext } from './parts/region';
-import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type CompositionSpec, type ClusterPart, type DiskPart, type Featured, type FlowPart, type ObstaclePart, type SetupSpec } from './spec';
+import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type CompositionSpec, type ClusterPart, type DiskPart, type Featured, type FlowPart, type ObstaclePart, type PuncturePart, type SetupSpec } from './spec';
 import { unitSystem, unitsFollowParts } from './units';
 
 export interface Compiled {
@@ -797,6 +797,11 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('relativity', ph.relativity);
   // (General relativity's hole: the document's spin is a / M; 0 for either held radius means its default.)
   if (ph.relativity === 'general') over('metric', { mass: ph.metric?.mass ?? 1, spin: (ph.metric?.spin ?? 0) * (ph.metric?.mass ?? 1), pos: ph.metric?.pos, excise: ph.metric?.excise || undefined, outer: ph.metric?.outer || undefined });
+  // An evolving metric: black holes in vacuum (gr/metric_run.ts). The gas of the box drawn is not stepped.
+  if (ph.metric?.evolve) {
+    const holes = parts.filter((p): p is PuncturePart => p.kind === 'puncture').map((p) => ({ m: p.mass ?? 1, at: p.pos ?? [0, 0, 0], p: p.momentum ?? [0, 0, 0], s: p.spin ?? [0, 0, 0] }));
+    over('spacetime', { holes, extent: ph.metric.extent ?? 192, levels: ph.metric.levels ?? 7, zone: ph.metric.zone ?? 48, half: ph.metric.half ?? 'auto' });
+  }
   over('isentropicRecon', ph.isentropicRecon);
   over('cutCells', ph.cutCells);
   // ('auto' leaves it to the equation of state: primStored in sim.ts.)

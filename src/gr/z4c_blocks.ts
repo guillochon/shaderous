@@ -4,17 +4,30 @@
 // leaves' cells are written out with two ghost layers (gr/z4c_blocks.wgsl says where a ghost
 // comes from), so the generated arithmetic of a cell is the uniform grid's unchanged.
 //
-// Memory: four sets of six textures of 16^3 texels a block and one of 20^3, 571 bytes a cell.
+// Memory: four sets of six textures of 16^3 texels a block (a fifth with per-block timesteps),
+// 384 bytes a cell (480). The textures with ghost layers, and the ghost columns', hold a few
+// layers of the atlas's slots at a time (`window`), not every block: a rate is formed window by
+// window, each one's ghost cells filled and then read.
 import type { PassProfile } from './profile';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource, metricSpan } from '../gpu/shaders';
-import { DEFAULTS, NF, type Data, type Edge, type Params } from '../reference/z4c';
+import { AL, BX, CHI, DEFAULTS, KH, NF, TH, type Data, type Edge, type Params } from '../reference/z4c';
 import type { MetricNorms } from './z4c';
 import { BLOCK, fieldsOnLeaves, sameMesh, type BlockLayout, type MetricMesh } from './z4c_mesh';
 
 const TEX = 6;
-const EDGE: Record<Edge, number> = { periodic: 0, mirror: 1, outgoing: 2 };
+/**
+ * A face of the box. 'halfturn' (a low face of x or y): the space past it is the box turned by
+ * half a turn about the line parallel to z through the middle of that face, so two equal holes
+ * in orbit about that line are one hole in half the space (gr/z4c_blocks.wgsl mb_src).
+ */
+export type BlockEdge = Edge | 'halfturn';
+const EDGE: Record<BlockEdge, number> = { periodic: 0, mirror: 1, outgoing: 2, halfturn: 3 };
+/** Bytes of the mesh's parameters (gr/z4c_blocks.wgsl Z4cBlocks). */
+const UNIFORM = 112;
+/** Blocks whose ghost cells are held at a time, about (whole layers of the atlas). */
+const WINDOW_BLOCKS = 128;
 
 export interface BlocksConfig {
   /** The root level's cell. */
@@ -22,15 +35,17 @@ export interface BlocksConfig {
   /** The coordinates of the box's low corner. */
   origin: [number, number, number];
   /** The faces x-, x+, y-, y+, z-, z+. */
-  edges: [Edge, Edge, Edge, Edge, Edge, Edge];
+  edges: [BlockEdge, BlockEdge, BlockEdge, BlockEdge, BlockEdge, BlockEdge];
   params?: Partial<Params>;
   /** The most blocks the textures hold. */
   capacity: number;
+  /** Layers of the atlas's slots whose ghost cells are held at a time (about 128 blocks' worth unless given). */
+  window?: number;
   /** The cells along a block's side: a multiple of 4, at least 8. 16 unless given (a convergence study changes it and keeps the tree). */
   block?: number;
   /** With gas (plans/evolving-metric.md stage 5): the rates and the constraints take what it weighs from `matter`. */
   matter?: boolean;
-  /** Ghost cells under a coarser leaf formed the direct way, from 6^3 coarse cells each (gr/z4c_blocks_pro.wgsl says how otherwise): to compare with. */
+  /** Ghost cells under a coarser leaf formed the direct way, from 6^3 coarse cells each (gr/z4c_blocks_pro.wgsl says how otherwise): to compare with, and the default with gas. */
   directGhosts?: boolean;
 }
 
@@ -49,7 +64,10 @@ type TexSet = GPUTexture[];
 interface Tables {
   leaf: GPUBuffer;
   nodes: GPUBuffer;
+  /** The parameters, with the ghosted textures starting at layer 0. */
   uniform: GPUBuffer;
+  /** The same for each window of the atlas's layers: window k starts at layer k * window. */
+  windows: GPUBuffer[];
 }
 
 /** The ghost columns' sheets (gr/z4c_blocks_pro.wgsl): 12 a leaf, each block / 2 + 12 columns a side. */
@@ -59,7 +77,17 @@ export class MetricBlocks {
   readonly params: Params;
   t = 0;
   steps = 0;
-  static readonly bytesPerCell = (4 * BLOCK ** 3 + (BLOCK + 4) ** 3) * TEX * 16 / BLOCK ** 3;
+  static readonly bytesPerCell = 4 * TEX * 16;
+  /**
+   * The GPU memory of a metric of `capacity` blocks, in bytes: the state's sets (a fifth with
+   * per-block timesteps) and the window's textures.
+   */
+  static bytes(capacity: number, bins: boolean, block = BLOCK, window?: number): number {
+    const A = Math.ceil(Math.cbrt(capacity));
+    const Lz = Math.ceil(capacity / A ** 2);
+    const win = Math.min(Lz, window ?? Math.max(1, Math.round(WINDOW_BLOCKS / A ** 2)));
+    return TEX * 16 * A * A * ((bins ? 5 : 4) * Lz * block ** 3 + win * ((block + 4) ** 3 + PRO_D * (block / 2 + 12) ** 2));
+  }
   /** The cells along a block's side, and with its ghost layers. */
   readonly block: number;
   private readonly pad: number;
@@ -100,28 +128,39 @@ export class MetricBlocks {
   /** Slots along x and y of the atlas, and layers of slots along z. */
   private readonly atlas: number;
   private readonly layers: number;
+  /** Layers of slots the ghosted textures and the ghost columns' hold. */
+  readonly window: number;
 
   private constructor(private readonly device: GPUDevice, readonly cfg: BlocksConfig) {
     this.params = { ...DEFAULTS, ...cfg.params, order: 4, upwind: 0, koOrder: 4 };
     this.atlas = Math.ceil(Math.cbrt(cfg.capacity));
     this.layers = Math.ceil(cfg.capacity / this.atlas ** 2);
+    this.window = Math.min(this.layers, Math.max(1, cfg.window ?? Math.round(WINDOW_BLOCKS / this.atlas ** 2)));
+    const turn = cfg.edges.map((e, q) => (e === 'halfturn' ? q : -1)).filter((q) => q >= 0);
+    if (turn.length > 1 || (turn.length === 1 && turn[0] !== 0 && turn[0] !== 2)) throw new Error("MetricBlocks: one face is a half turn at most, the low face of x or of y");
+    if (turn.length === 1 && cfg.edges[turn[0] === 0 ? 2 : 0] === 'periodic') throw new Error('MetricBlocks: with a half turn the other axis of its plane is not periodic');
+    if (turn.length === 1 && cfg.matter) throw new Error('MetricBlocks: a half turn is for vacuum');
     this.block = cfg.block ?? BLOCK;
     if (this.block % 4 !== 0 || this.block < 8) throw new Error('A block of the metric has a multiple of 4 cells a side, at least 8.');
     this.pad = this.block + 4;
   }
 
   static async create(device: GPUDevice, cfg: BlocksConfig, mesh: MetricMesh): Promise<MetricBlocks> {
+    // With gas the ghost cells are formed the direct way: in two steps the moving star of
+    // nr-star-moving went non-finite at t = 70 (it runs to 200 the direct way; the star at rest
+    // and every vacuum test pass either way). Not understood (plans/evolving-metric.md).
+    cfg = { ...cfg, directGhosts: cfg.directGhosts ?? !!cfg.matter };
     if (device.limits.maxStorageTexturesPerShaderStage < TEX) throw new Error(`An evolving metric writes ${TEX} textures in a pass; this GPU allows ${device.limits.maxStorageTexturesPerShaderStage}.`);
     const m = new MetricBlocks(device, cfg);
-    const { atlas: A, layers: Lz, block: BLOCK, pad: PAD } = m;
+    const { atlas: A, layers: Lz, block: BLOCK, pad: PAD, window: WIN } = m;
     const capacity = A * A * Lz;
     const slots = { metric_block: `const BS = ${BLOCK};
 const PADW = ${PAD};
 `, metric_matter: matterSlot(!!cfg.matter) };
     m.slots = slots;
     for (let s = 0; s < 4; s++) m.sets.push(Array.from({ length: TEX }, (_, q) => tex3d(device, A * BLOCK, 'rgba32float', `metric blocks set ${s} texture ${q}`, Lz * BLOCK, A * BLOCK)));
-    m.ghosted = Array.from({ length: TEX }, (_, q) => tex3d(device, A * PAD, 'rgba32float', `metric blocks with ghosts, texture ${q}`, Lz * PAD, A * PAD));
-    m.scratch = Array.from({ length: TEX }, (_, q) => tex3d(device, A * (BLOCK / 2 + 12), 'rgba32float', `metric blocks ghost columns, texture ${q}`, Lz * PRO_D, A * (BLOCK / 2 + 12)));
+    m.ghosted = Array.from({ length: TEX }, (_, q) => tex3d(device, A * PAD, 'rgba32float', `metric blocks with ghosts, texture ${q}`, WIN * PAD, A * PAD));
+    m.scratch = Array.from({ length: TEX }, (_, q) => tex3d(device, A * (BLOCK / 2 + 12), 'rgba32float', `metric blocks ghost columns, texture ${q}`, WIN * PRO_D, A * (BLOCK / 2 + 12)));
     if (cfg.matter) m.matter = [0, 1, 2].map((q) => tex3d(device, A * BLOCK, 'rgba32float', `metric blocks matter ${q}`, Lz * BLOCK, A * BLOCK));
     const matterViews = m.matterViews();
     const buffer = (label: string, size: number, usage: number) => device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
@@ -130,10 +169,11 @@ const PADW = ${PAD};
         leaf: buffer(`metric leaves ${q}`, 16 * capacity, GPUBufferUsage.STORAGE),
         // Root blocks, and eight entries for each split block: fewer split blocks than leaves.
         nodes: buffer(`metric tree ${q}`, 4 * (mesh.root[0] * mesh.root[1] * mesh.root[2] + 8 * capacity), GPUBufferUsage.STORAGE),
-        uniform: buffer(`metric blocks parameters ${q}`, 96, GPUBufferUsage.UNIFORM),
+        uniform: buffer(`metric blocks parameters ${q}`, UNIFORM, GPUBufferUsage.UNIFORM),
+        windows: Array.from({ length: Math.ceil(Lz / WIN) }, (_, k) => buffer(`metric blocks parameters ${q}, window ${k}`, UNIFORM, GPUBufferUsage.UNIFORM)),
       });
     }
-    m.moveUniform = buffer('metric blocks parameters (re-mesh)', 96, GPUBufferUsage.UNIFORM);
+    m.moveUniform = buffer('metric blocks parameters (re-mesh)', UNIFORM, GPUBufferUsage.UNIFORM);
     m.sumUniform = buffer('metric blocks parameters (sums)', 96, GPUBufferUsage.UNIFORM);
     for (let q = 0; q < 6; q++) m.sums.push(buffer(`metric blocks sum ${q}`, 16, GPUBufferUsage.UNIFORM));
     device.queue.writeBuffer(m.sums[5], 0, new Float32Array([0]));
@@ -153,9 +193,10 @@ const PADW = ${PAD};
     const rhs = computePipeline(device, assemble('gr/z4c_blocks_rhs.wgsl', slots), 'metric blocks rate');
     const combine = computePipeline(device, assemble('gr/z4c_combine.wgsl'), 'metric sum');
     const views = Object.fromEntries(m.ghosted.map((t, q) => [1 + q, t.createView()]));
+    // (The norms are summed a window at a time: variant table * windows + window.)
     const reducer = Reducer.create(
-      device, [A * BLOCK, A * BLOCK, Lz * BLOCK], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_blocks_norms.wgsl', slots,
-      m.tables.map((t) => ({ 0: t.uniform, ...views, 7: t.leaf, ...matterViews })), 'metric blocks norms',
+      device, [A * BLOCK, A * BLOCK, WIN * BLOCK], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_blocks_norms.wgsl', slots,
+      m.tables.flatMap((t) => t.windows.map((u) => ({ 0: u, ...views, 7: t.leaf, ...matterViews }))), 'metric blocks norms',
     );
     const prober = computePipeline(device, assemble('gr/z4c_blocks_probe.wgsl', slots), 'metric blocks probe');
     const weyl = computePipeline(device, assemble('gr/z4c_blocks_weyl.wgsl', slots), 'metric blocks Weyl tensor');
@@ -168,9 +209,9 @@ const PADW = ${PAD};
     return Object.fromEntries(this.matter.map((t, q) => [METRIC_MATTER_BINDING + q, t.createView()]));
   }
 
-  private uniformData(mesh: MetricMesh, destCount: number): ArrayBuffer {
+  private uniformData(mesh: MetricMesh, destCount: number, layer0 = 0): ArrayBuffer {
     const { cfg, params: p } = this;
-    const b = new ArrayBuffer(96);
+    const b = new ArrayBuffer(UNIFORM);
     const i = new Int32Array(b);
     const f = new Float32Array(b);
     i.set(mesh.root, 0);
@@ -182,6 +223,7 @@ const PADW = ${PAD};
     f.set(cfg.origin, 12);
     f[15] = cfg.dx0;
     f.set([p.sigma, p.kappa1, p.kappa2, p.eta, p.z4, p.slicing, p.shift, this.rMin], 16);
+    i[24] = layer0;
     return b;
   }
 
@@ -195,8 +237,27 @@ const PADW = ${PAD};
     this.device.queue.writeBuffer(t.nodes, 0, mesh.nodes as Int32Array<ArrayBuffer>);
     this.mesh = mesh;
     this.now = into;
-    this.device.queue.writeBuffer(t.uniform, 0, this.uniformData(mesh, mesh.leaves.length));
+    this.writeUniforms(into);
     this.writeGas();
+  }
+
+  private writeUniforms(into = this.now) {
+    const t = this.tables[into];
+    this.device.queue.writeBuffer(t.uniform, 0, this.uniformData(this.mesh, this.mesh.leaves.length));
+    t.windows.forEach((u, k) => this.device.queue.writeBuffer(u, 0, this.uniformData(this.mesh, this.mesh.leaves.length, k * this.window)));
+  }
+
+  /** The windows over the atlas's layers that hold leaves: each one's number, and how many layers of it do. */
+  private windowsUsed(): { k: number; layers: number }[] {
+    const used = Math.ceil(this.mesh.leaves.length / this.atlas ** 2);
+    const out: { k: number; layers: number }[] = [];
+    for (let k = 0; k * this.window < used; k++) out.push({ k, layers: Math.min(this.window, used - k * this.window) });
+    return out;
+  }
+
+  /** Workgroups over `layers` layers of slots, for texels of `width` a block (`depth` along z). */
+  private span(width: number, layers: number, depth = width): [number, number, number] {
+    return [Math.ceil((this.atlas * width) / 4), Math.ceil((this.atlas * width) / 4), Math.ceil((layers * depth) / 4)];
   }
 
   /** The cell size of the finest level in the mesh. */
@@ -240,40 +301,44 @@ const PADW = ${PAD};
     return [Math.ceil((this.atlas * width) / 4), Math.ceil((this.atlas * width) / 4), Math.ceil((used * width) / 4)];
   }
 
-  /** The cells of set `a` with their ghost layers, into the ghosted textures. */
-  private ghosts(pass: GPUComputePassEncoder, a: number) {
+  /** The cells of set `a` in window `w` of the atlas with their ghost layers, into the ghosted textures. */
+  private ghosts(pass: GPUComputePassEncoder, a: number, w: { k: number; layers: number }) {
     const t = this.tables[this.now];
+    const u = t.windows[w.k];
     // (Ghost cells under a coarser leaf: the columns first, and the cells from them last.)
-    const used = Math.ceil(this.mesh.leaves.length / this.atlas ** 2);
-    const columns: [number, number, number] = [Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((used * PRO_D) / 4)];
+    const columns = this.span(this.block / 2 + 12, w.layers, PRO_D);
+    const cells = this.span(this.pad, w.layers);
     const two = !this.cfg.directGhosts;
     if (two) {
       this.tag('ghosts: columns', columns);
       pass.setPipeline(this.prolong);
-      pass.setBindGroup(0, this.group(`gp${this.now}${a}`, () => bindGroupUsed(this.device, this.prolong, { 0: t.uniform, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.scratch, 13) }, 'metric blocks ghost columns')));
+      pass.setBindGroup(0, this.group(`gp${this.now}${a},${w.k}`, () => bindGroupUsed(this.device, this.prolong, { 0: u, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.scratch, 13) }, 'metric blocks ghost columns')));
       pass.dispatchWorkgroups(...columns);
     }
-    this.tag('ghosts', this.dispatch(this.pad));
+    this.tag('ghosts', cells);
     pass.setPipeline(this.fill);
-    pass.setBindGroup(0, this.group(`g${this.now}${a}`, () => bindGroupUsed(this.device, this.fill, { 0: t.uniform, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, 9: t.leaf, ...this.views(this.ghosted, 13), 26: this.scratch[0].createView() }, 'metric blocks ghosts')));
-    pass.dispatchWorkgroups(...this.dispatch(this.pad));
+    pass.setBindGroup(0, this.group(`g${this.now}${a},${w.k}`, () => bindGroupUsed(this.device, this.fill, { 0: u, ...this.views(this.sets[a], 1), 7: t.leaf, 8: t.nodes, 9: t.leaf, ...this.views(this.ghosted, 13), 26: this.scratch[0].createView() }, 'metric blocks ghosts')));
+    pass.dispatchWorkgroups(...cells);
     if (!two) return;
-    this.tag('ghosts: from columns', this.dispatch(this.pad));
+    this.tag('ghosts: from columns', cells);
     pass.setPipeline(this.finish);
-    pass.setBindGroup(0, this.group(`gf${this.now}`, () => bindGroupUsed(this.device, this.finish, { 0: t.uniform, 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), ...this.views(this.scratch, 26) }, 'metric blocks ghosts from columns')));
-    pass.dispatchWorkgroups(...this.dispatch(this.pad));
+    pass.setBindGroup(0, this.group(`gf${this.now},${w.k}`, () => bindGroupUsed(this.device, this.finish, { 0: u, 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), ...this.views(this.scratch, 26) }, 'metric blocks ghosts from columns')));
+    pass.dispatchWorkgroups(...cells);
   }
 
-  /** out = rate(a). */
+  /** out = rate(a): a window of the atlas at a time, its ghost cells filled and then read. */
   private rate(pass: GPUComputePassEncoder, a: number, out: number) {
     this.profile?.tag('matter', 0);
     this.onRate?.(pass, a);
-    this.ghosts(pass, a);
     const t = this.tables[this.now];
-    this.tag('rate', this.dispatch(this.block));
-    pass.setPipeline(this.rhs);
-    pass.setBindGroup(0, this.group(`r${this.now}${out}`, () => bindGroupUsed(this.device, this.rhs, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(this.sets[out], 13), ...this.matterViews() }, 'metric blocks rate')));
-    pass.dispatchWorkgroups(...this.dispatch(this.block));
+    for (const w of this.windowsUsed()) {
+      this.ghosts(pass, a, w);
+      const cells = this.span(this.block, w.layers);
+      this.tag('rate', cells);
+      pass.setPipeline(this.rhs);
+      pass.setBindGroup(0, this.group(`r${this.now}${out},${w.k}`, () => bindGroupUsed(this.device, this.rhs, { 0: t.windows[w.k], ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(this.sets[out], 13), ...this.matterViews() }, 'metric blocks rate')));
+      pass.dispatchWorkgroups(...cells);
+    }
   }
 
   /** out = a + s b (the coefficient and whether to enforce the algebraic constraints from sums[sum]). */
@@ -550,32 +615,36 @@ const PADW = ${PAD};
       pass.setBindGroup(0, this.group(`bc${this.now},${a},${bb},${out},${id(ctl)}`, () => bindGroupUsed(this.device, b.combine, { 0: t.uniform, ...this.views(S[a], 1), 7: t.leaf, ...this.views(S[out], 13), 19: ctl, ...this.views(S[bb], 20) }, 'metric blocks sum (bins)')));
       pass.dispatchWorkgroups(...span(this.block, L));
     };
-    // out = rate(x) over the leaves of `bin`, their ghost cells under other bins' leaves from W.
+    // out = rate(x) over the leaves of `bin`, their ghost cells under other bins' leaves from W:
+    // a window of the atlas's layers at a time (the ghosted textures start at the control's layer).
     const rate = (bin: number, x: number, out: number, w = W) => {
-      const L = bin < 0 ? { mask: all, layer0: 0, layers: Math.ceil(this.mesh.leaves.length / this.atlas ** 2) } : layout[bin];
-      const ctl = this.control(L.mask, L.layer0, 0, 0, 0);
-      const columns: [number, number, number] = [Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((this.atlas * (this.block / 2 + 12)) / 4), Math.ceil((L.layers * PRO_D) / 4)];
+      const whole = bin < 0 ? { mask: all, layer0: 0, layers: Math.ceil(this.mesh.leaves.length / this.atlas ** 2) } : layout[bin];
       const two = !this.cfg.directGhosts;
-      if (two) {
-        this.tag(`${who}: ghosts: columns`, columns);
-        pass.setPipeline(b.prolong);
-        pass.setBindGroup(0, this.group(`bp${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.prolong, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.scratch, 13), 19: ctl, ...this.views(S[w], 20) }, 'metric blocks ghost columns (bins)')));
-        pass.dispatchWorkgroups(...columns);
-      }
-      this.tag(`${who}: ghosts`, span(this.pad, L));
-      pass.setPipeline(b.fill);
-      pass.setBindGroup(0, this.group(`bf${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.fill, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(S[w], 20), 26: this.scratch[0].createView() }, 'metric blocks ghosts (bins)')));
-      pass.dispatchWorkgroups(...span(this.pad, L));
-      if (two) {
-        this.tag(`${who}: ghosts: from columns`, span(this.pad, L));
-        pass.setPipeline(b.finish);
-        pass.setBindGroup(0, this.group(`bg${this.now},${id(ctl)}`, () => bindGroupUsed(this.device, b.finish, { 0: t.uniform, 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(this.scratch, 26) }, 'metric blocks ghosts from columns (bins)')));
+      for (let l0 = whole.layer0; l0 < whole.layer0 + whole.layers; l0 += this.window) {
+        const L = { layers: Math.min(this.window, whole.layer0 + whole.layers - l0) };
+        const ctl = this.control(whole.mask, l0, 0, 0, 0);
+        const columns = this.span(this.block / 2 + 12, L.layers, PRO_D);
+        if (two) {
+          this.tag(`${who}: ghosts: columns`, columns);
+          pass.setPipeline(b.prolong);
+          pass.setBindGroup(0, this.group(`bp${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.prolong, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.scratch, 13), 19: ctl, ...this.views(S[w], 20) }, 'metric blocks ghost columns (bins)')));
+          pass.dispatchWorkgroups(...columns);
+        }
+        this.tag(`${who}: ghosts`, span(this.pad, L));
+        pass.setPipeline(b.fill);
+        pass.setBindGroup(0, this.group(`bf${this.now},${x},${w},${id(ctl)}`, () => bindGroupUsed(this.device, b.fill, { 0: t.uniform, ...this.views(S[x], 1), 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(S[w], 20), 26: this.scratch[0].createView() }, 'metric blocks ghosts (bins)')));
         pass.dispatchWorkgroups(...span(this.pad, L));
+        if (two) {
+          this.tag(`${who}: ghosts: from columns`, span(this.pad, L));
+          pass.setPipeline(b.finish);
+          pass.setBindGroup(0, this.group(`bg${this.now},${id(ctl)}`, () => bindGroupUsed(this.device, b.finish, { 0: t.uniform, 7: t.leaf, 8: t.nodes, ...this.views(this.ghosted, 13), 19: ctl, ...this.views(this.scratch, 26) }, 'metric blocks ghosts from columns (bins)')));
+          pass.dispatchWorkgroups(...span(this.pad, L));
+        }
+        this.tag(`${who}: rate`, span(this.block, L));
+        pass.setPipeline(b.rhs);
+        pass.setBindGroup(0, this.group(`br${this.now},${out},${id(ctl)}`, () => bindGroupUsed(this.device, b.rhs, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(S[out], 13), 19: ctl }, 'metric blocks rate (bins)')));
+        pass.dispatchWorkgroups(...span(this.block, L));
       }
-      this.tag(`${who}: rate`, span(this.block, L));
-      pass.setPipeline(b.rhs);
-      pass.setBindGroup(0, this.group(`br${this.now},${out},${id(ctl)}`, () => bindGroupUsed(this.device, b.rhs, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(S[out], 13), 19: ctl }, 'metric blocks rate (bins)')));
-      pass.dispatchWorkgroups(...span(this.block, L));
     };
     // The state of bin n, as a stage of a step of h from time `at` (in finest steps) would hold it, into W.
     const bring = (n: number, at: number, h: number, stage: number) => {
@@ -734,15 +803,21 @@ const PADW = ${PAD};
     this.device.queue.submit([enc.finish()]);
   }
 
-  /** Every leaf's cells with their ghost layers, as the rates read them: the six textures whole, one after another (to compare two ways of filling them). */
+  /** Every leaf's cells with their ghost layers, as the rates read them: the six textures as if they held every layer of slots, one after another (to compare two ways of filling them). */
   async readGhosted(): Promise<Float32Array[]> {
-    const enc = this.device.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    this.ghosts(pass, this.order[0]);
-    pass.end();
-    this.device.queue.submit([enc.finish()]);
     const nx = this.atlas * this.pad;
-    return Promise.all(this.ghosted.map((t) => readTexture(this.device, t, nx, 4, this.layers * this.pad, nx)));
+    const layer = 4 * nx * nx * this.pad;
+    const out = Array.from({ length: TEX }, () => new Float32Array(layer * this.layers));
+    for (const w of this.windowsUsed()) {
+      const enc = this.device.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      this.ghosts(pass, this.order[0], w);
+      pass.end();
+      this.device.queue.submit([enc.finish()]);
+      const part = await Promise.all(this.ghosted.map((t) => readTexture(this.device, t, nx, 4, this.window * this.pad, nx)));
+      part.forEach((d, q) => out[q].set(d.subarray(0, layer * w.layers), layer * w.k * this.window));
+    }
+    return out;
   }
 
   /** The fields of every leaf's cells: for the leaf in slot s, field f, cell (i, j, k), at ((s * NF + f) * 16^3 + i + 16 (j + 16 k)). */
@@ -767,20 +842,33 @@ const PADW = ${PAD};
   async norms(rMin = 0): Promise<MetricNorms> {
     if (rMin !== this.rMin) {
       this.rMin = rMin;
-      this.device.queue.writeBuffer(this.tables[this.now].uniform, 0, this.uniformData(this.mesh, this.mesh.leaves.length));
+      this.writeUniforms();
     }
     const d = this.device;
+    const wins = this.windowsUsed();
     const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    this.onRate?.(pass, this.order[0]);
-    this.ghosts(pass, this.order[0]);
-    this.reducer.encode(pass, this.now);
-    pass.end();
-    const buf = d.createBuffer({ size: 64, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.reducer.result, 0, buf, 0, 44);
+    const buf = d.createBuffer({ size: 64 * wins.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    wins.forEach((w, q) => {
+      const pass = enc.beginComputePass();
+      if (q === 0) this.onRate?.(pass, this.order[0]);
+      this.ghosts(pass, this.order[0], w);
+      this.reducer.encode(pass, this.now * this.tables[0].windows.length + w.k);
+      pass.end();
+      enc.copyBufferToBuffer(this.reducer.result, 0, buf, 64 * q, 44);
+    });
     d.queue.submit([enc.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
-    const r = Array.from(new Float32Array(buf.getMappedRange(), 0, 11));
+    const all = new Float32Array(buf.getMappedRange());
+    // (Sums, then the least lapse and the largest field: each window's put together.)
+    const r = new Array<number>(11).fill(0);
+    r[9] = Infinity;
+    r[10] = -Infinity;
+    wins.forEach((_, q) => {
+      for (let f = 0; f < 9; f++) r[f] += all[16 * q + f];
+      r[9] = Math.min(r[9], all[16 * q + 9]);
+      r[10] = Math.max(r[10], all[16 * q + 10]);
+      if (!Number.isFinite(all[16 * q + 9]) || !Number.isFinite(all[16 * q + 10])) r[10] = NaN;
+    });
     buf.unmap();
     buf.destroy();
     const n = r[8] > 0 ? r[8] : 1;
@@ -851,16 +939,77 @@ const PADW = ${PAD};
     const t = this.tables[this.now];
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass();
-    this.ghosts(pass, U);
-    pass.setPipeline(this.weylPass);
-    pass.setBindGroup(0, this.group(`w${this.now}${R}`, () => bindGroupUsed(this.device, this.weylPass, { 0: t.uniform, ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(scratch.slice(0, 3), 13) }, 'metric blocks Weyl tensor')));
-    pass.dispatchWorkgroups(...this.dispatch(this.block));
+    for (const w of this.windowsUsed()) {
+      this.ghosts(pass, U, w);
+      pass.setPipeline(this.weylPass);
+      pass.setBindGroup(0, this.group(`w${this.now}${R},${w.k}`, () => bindGroupUsed(this.device, this.weylPass, { 0: t.windows[w.k], ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(scratch.slice(0, 3), 13) }, 'metric blocks Weyl tensor')));
+      pass.dispatchWorkgroups(...this.span(this.block, w.layers));
+    }
     pass.end();
     this.device.queue.submit([enc.finish()]);
     const raw = await this.probe(points, scratch);
     const out = new Float32Array(12 * points.length);
     for (let i = 0; i < points.length; i++) out.set(raw.subarray(24 * i, 24 * i + 12), 12 * i);
     return out;
+  }
+
+  private shower?: { show: GPUComputePipeline; conf: GPUComputePipeline; uniform: GPUBuffer };
+
+  /** Compiles what `show` runs. */
+  async prepareShow(): Promise<void> {
+    if (this.shower) return;
+    const slots = this.slots;
+    const at = { F_CHI: CHI, F_KH: KH, F_TH: TH, F_AL: AL, F_BX: BX };
+    const [show, conf] = await Promise.all([
+      computePipeline(this.device, assemble('gr/z4c_blocks_show.wgsl', slots), 'metric blocks shown', at),
+      computePipeline(this.device, assemble('gr/z4c_blocks_conf.wgsl', slots), 'metric blocks constraints'),
+    ]);
+    this.shower = { show, conf, uniform: this.device.createBuffer({ label: 'metric blocks shown: the box', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) };
+  }
+
+  /**
+   * The fields on a uniform box, to look at (gr/z4c_blocks_show.wgsl): into two rgba32float
+   * textures of n cells, the first cell's center at `lo` and cells of `cell`. `derived`: the
+   * Weyl tensor and the constraints are formed first, on every leaf (about what a rate costs);
+   * without it psi4 and the constraint are written as zero.
+   */
+  show(out: readonly [GPUTexture, GPUTexture], lo: readonly [number, number, number], cell: number, n: readonly [number, number, number], derived: boolean): void {
+    const sh = this.shower;
+    if (!sh) throw new Error('MetricBlocks: prepareShow first');
+    const [U] = this.order;
+    const scratch = this.bins ? this.bins.W : this.sets[this.order[3]];
+    const R = this.bins ? 'W' : this.order[3];
+    const t = this.tables[this.now];
+    const b = new ArrayBuffer(48);
+    new Float32Array(b, 0, 4).set([lo[0], lo[1], lo[2], cell]);
+    new Int32Array(b, 16, 5).set([n[0], n[1], n[2], this.mesh.leaves.reduce((m, l) => Math.max(m, l.level), 0), derived ? 1 : 0]);
+    this.device.queue.writeBuffer(sh.uniform, 0, b);
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    if (derived) {
+      for (const w of this.windowsUsed()) {
+        this.ghosts(pass, U, w);
+        pass.setPipeline(this.weylPass);
+        pass.setBindGroup(0, this.group(`w${this.now}${R},${w.k}`, () => bindGroupUsed(this.device, this.weylPass, { 0: t.windows[w.k], ...this.views(this.ghosted, 1), 7: t.leaf, ...this.views(scratch.slice(0, 3), 13) }, 'metric blocks Weyl tensor')));
+        pass.dispatchWorkgroups(...this.span(this.block, w.layers));
+        pass.setPipeline(sh.conf);
+        pass.setBindGroup(0, this.group(`c${this.now}${R},${w.k}`, () => bindGroupUsed(this.device, sh.conf, { 0: t.windows[w.k], ...this.views(this.ghosted, 1), 7: t.leaf, 13: scratch[3].createView() }, 'metric blocks constraints')));
+        pass.dispatchWorkgroups(...this.span(this.block, w.layers));
+      }
+    }
+    pass.setPipeline(sh.show);
+    pass.setBindGroup(0, bindGroupUsed(this.device, sh.show, {
+      0: t.uniform, ...this.views(this.sets[U], 1), 7: t.leaf, 8: t.nodes, 13: out[0].createView(), 14: out[1].createView(), 19: sh.uniform,
+      ...Object.fromEntries(scratch.slice(0, 4).map((x, q) => [20 + q, x.createView()])),
+    }, 'metric blocks shown'));
+    pass.dispatchWorkgroups(Math.ceil(n[0] / 4), Math.ceil(n[1] / 4), Math.ceil(n[2] / 4));
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  /** The most blocks the textures hold. */
+  get capacity(): number {
+    return this.atlas ** 2 * this.layers;
   }
 
   async flush(): Promise<void> {
@@ -871,7 +1020,8 @@ const PADW = ${PAD};
     for (const s of [...this.sets, this.ghosted, this.scratch, this.matter, this.bins?.W ?? []]) for (const t of s) t.destroy();
     for (const c of this.bins?.controls.values() ?? []) c.destroy();
     this.gasUniform?.destroy();
-    for (const t of this.tables) for (const b of [t.leaf, t.nodes, t.uniform]) b.destroy();
+    for (const t of this.tables) for (const b of [t.leaf, t.nodes, t.uniform, ...t.windows]) b.destroy();
     for (const b of [this.moveUniform, this.sumUniform, ...this.sums]) b.destroy();
+    this.shower?.uniform.destroy();
   }
 }

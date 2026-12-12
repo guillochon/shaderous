@@ -158,7 +158,19 @@ export interface PhysicsSpec {
    * General relativity's black hole (SimConfig.metric): its mass and spin (a / M, along +z, between -1 and 1), its place (the origin unless given), and the Kerr-Schild radii within and beyond which
    * cells are held at their initial state (0 or absent: 0.6 of the horizon's, and none).
    */
-  metric?: { mass?: number; spin?: number; pos?: [number, number, number]; excise?: number; outer?: number };
+  metric?: {
+    mass?: number; spin?: number; pos?: [number, number, number]; excise?: number; outer?: number;
+    /**
+     * The metric itself evolves (SimConfig.spacetime; plans/evolving-metric.md): black holes in
+     * vacuum, the setup's `puncture` parts, with G = c = 1 and the holes' center at the origin.
+     * The box drawn is `domain.box` across; the metric has a box and a mesh of its own, of half
+     * side `extent`, with `levels` of refinement about each hole below cells of 4 and cells of
+     * 1/2 out to the radius `zone`, where the wave is read. `half`: two equal holes, each the
+     * other turned half way about z, are run as one hole in half the space ('auto', the
+     * default, where the holes allow it; 'off' never).
+     */
+    evolve?: boolean; extent?: number; levels?: number; zone?: number; half?: 'auto' | 'off';
+  };
   /** the density reconstructed along the adiabat, bounded where the gas is not smooth (SimConfig.isentropicRecon); on by default */
   isentropicRecon?: boolean;
   /** obstacles cut the cells they cross (SimConfig.cutCells): the liquid with implicit pressure */
@@ -580,6 +592,19 @@ export interface GalaxyPart {
   live?: { count: number; bulgeCount?: number; toomre?: number; rMax?: number; zMax?: number; seed?: number };
 }
 
+/** A black hole of an evolving metric (physics.metric.evolve): a puncture, with G = c = 1 and lengths from the origin. */
+export interface PuncturePart {
+  kind: 'puncture';
+  id?: string;
+  /** the puncture's mass parameter: the hole's mass is a little more with momentum, spin or company */
+  mass?: number;
+  pos?: Vec3;
+  /** linear momentum */
+  momentum?: Vec3;
+  /** spin angular momentum, J (not J / M^2) */
+  spin?: Vec3;
+}
+
 export interface FieldPart {
   kind: 'field';
   id?: string;
@@ -654,7 +679,7 @@ export interface TunnelPart {
   rotor?: number;
 }
 
-export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart | ClusterPart | GalaxyPart;
+export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart | ClusterPart | GalaxyPart | PuncturePart;
 export type PartKind = Part['kind'];
 
 /** An option shown with the preset: a path into the document, and how the side bar presents it. */

@@ -391,6 +391,27 @@ interface PartOpts {
   flow?: string;
 }
 
+/** Makes the document black holes in vacuum with the metric evolved (or takes that away). */
+function vacuum(doc: SetupSpec, want: boolean, ctx: Ctx): boolean {
+  const ph = (doc.physics ??= {});
+  if (!want) {
+    removeWhere(doc, (p) => p.kind === 'puncture');
+    if (ph.metric) for (const k of ['evolve', 'extent', 'levels', 'zone', 'half'] as const) delete ph.metric[k];
+    return true;
+  }
+  setGeometry(doc, 'cartesian', ctx.g);
+  if (!setNdim(doc, 3, ctx)) return false;
+  setGrid(doc, ctx.g, 0);
+  setEos(doc, 'ideal', ctx.g);
+  for (const k of ['gravity', 'burn', 'radiation', 'cooling', 'coolParams', 'driving', 'shear', 'cosmology', 'cutCells', 'species', 'relativity', 'rotation', 'frame', 'startDamping'] as const) delete (ph as Record<string, unknown>)[k];
+  removeWhere(doc, (p) => p.kind !== 'puncture');
+  if (doc.background) delete doc.background.X;
+  ph.metric = { half: 'auto', ...ph.metric, evolve: true, extent: 64, levels: 3, zone: 8 };
+  if (!(doc.parts ?? []).some((p) => p.kind === 'puncture')) (doc.parts ??= []).push({ kind: 'puncture', id: newId(doc, 'puncture'), mass: 1, pos: [0, 0, 0] });
+  doc.domain = { ...doc.domain, box: 16 };
+  return true;
+}
+
 /** A new part of a kind, placed and sized so that it does something in the box. */
 function makePart(doc: SetupSpec, kind: PartKind, ctx: Ctx, opts: PartOpts = {}): Part {
   const { g } = ctx;
@@ -447,6 +468,9 @@ function makePart(doc: SetupSpec, kind: PartKind, ctx: Ctx, opts: PartOpts = {})
       };
     case 'cluster':
       return { kind, id, count: g.pick([64, 1000, 20000]), mass: g.pick([0, r3(g.L(0.01, 0.2))]), radius: r3(g.U(0.05, 0.15)), pos: centre(doc, g, 0.15), profile: g.pick(['plummer', 'uniform']) };
+    case 'puncture':
+      // (One hole at rest at the center: the data are then closed-form, and the run is small.)
+      return { kind, id, mass: 1, pos: [0, 0, 0] };
   }
 }
 
@@ -728,6 +752,10 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
     return true;
   },
   'physics.eos': (doc, want, value, ctx) => (setEos(doc, want ? String(value) : 'ideal', ctx.g), true),
+  // An evolving metric: one black hole at rest in vacuum, small (three levels, the box 64 M from it), and nothing else.
+  'metric.evolve': (doc, want, _v, ctx) => vacuum(doc, want, ctx),
+  'parts.puncture': (doc, want, _v, ctx) => vacuum(doc, want, ctx),
+  'metric.blocked': (doc, want) => !want && !doc.physics?.metric?.evolve,
   // Special relativity, with what it needs itself: the ideal gas with gamma at most 2, and no gravity.
   'physics.relativity': (doc, want, value, ctx) => {
     const ph = (doc.physics ??= {});

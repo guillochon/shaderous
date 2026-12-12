@@ -103,7 +103,7 @@ fn mb_direct(slot: i32, l: vec3i) -> Z4cSet {
  * is being stepped. Every leaf, or with per-block timesteps those of MB.
  */
 export function metricSpan(bins: boolean): string {
-  if (!bins) return 'fn mb_layer0() -> i32 { return 0; }\nfn mb_stepped(level: i32) -> bool { return true; }\n';
+  if (!bins) return 'fn mb_layer0() -> i32 { return ZP.win; }\nfn mb_stepped(level: i32) -> bool { return true; }\n';
   return 'fn mb_layer0() -> i32 { return MB.layer0; }\nfn mb_stepped(level: i32) -> bool { return ((MB.mask >> u32(level)) & 1u) == 1u; }\n';
 }
 

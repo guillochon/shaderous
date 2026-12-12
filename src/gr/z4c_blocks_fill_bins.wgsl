@@ -2,8 +2,10 @@
 // cells with their ghost layers of the leaves being stepped (the levels of MB.mask), as
 // gr/z4c_blocks_fill.wgsl fills every leaf's. A ghost cell under a leaf that is not being
 // stepped is read from that leaf's state brought to this stage's time (the slot
-// <metric_source> with bins: W). The pass starts at the atlas layer MB.layer0 of slots.
+// <metric_source> with bins: W). The pass starts at the atlas layer MB.layer0 of slots, and so
+// do the textures written.
 #include "gr/z4c_blocks.wgsl"
+#include <metric_span>
 #include "gr/z4c_blocks_pro.wgsl"
 
 // 0: a ghost cell under a coarser leaf formed here, the direct way (to compare with).
@@ -32,9 +34,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     v = mb_direct(slot, l);
   } else {
     let src = mb_src(leaf.x, g);
-    let n = (ZP.root * BS) << vec3u(u32(leaf.x));
-    var away = vec3i(l >= vec3i(BS)) - vec3i(l < vec3i(0));
-    away = select(away, vec3i(0), ((g < vec3i(0)) & (ZP.lo != vec3i(0))) | ((g >= n) & (ZP.hi != vec3i(0))));
+    let away = mb_away(leaf.x, l, g, src);
     if (TWO_STEP > 0 && leaf.x > 0) {
       // Under a coarser leaf: left to gr/z4c_blocks_finish.wgsl where its columns are whole.
       let f = mb_find(leaf.x, src.q / BS);
@@ -45,10 +45,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     v = mb_ghost(mb_value(leaf.x, src.q, away), src);
   }
-  textureStore(OUT0, c, v.t0);
-  textureStore(OUT1, c, v.t1);
-  textureStore(OUT2, c, v.t2);
-  textureStore(OUT3, c, v.t3);
-  textureStore(OUT4, c, v.t4);
-  textureStore(OUT5, c, v.t5);
+  textureStore(OUT0, vec3i(gid), v.t0);
+  textureStore(OUT1, vec3i(gid), v.t1);
+  textureStore(OUT2, vec3i(gid), v.t2);
+  textureStore(OUT3, vec3i(gid), v.t3);
+  textureStore(OUT4, vec3i(gid), v.t4);
+  textureStore(OUT5, vec3i(gid), v.t5);
 }

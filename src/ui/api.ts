@@ -736,7 +736,14 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
           left -= taken;
         }
         if (inFlight.length) await settle();
-        else if (resume !== undefined) await (resume ?? sleep(5));
+        else if (resume !== undefined) {
+          await (resume ?? sleep(5));
+          // Black holes (Sim.spacetime): the metric steps on its own and no batch is counted; its clock says where it is.
+          if (s.spacetime) {
+            d = await readClock(s);
+            rounds++;
+          }
+        }
       }
     } finally {
       if ((until !== undefined || frameAt !== undefined) && app.sim() === s) {

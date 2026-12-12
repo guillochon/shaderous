@@ -1,0 +1,73 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "black-holes-head-on",
+  "name": "Black holes",
+  "group": "General relativity",
+  "family": "black-holes",
+  "familyName": "Black holes (evolving metric)",
+  "variant": "Head-on collision",
+  "blurb": "Two black holes fall together from rest 8.6 M apart (Brill-Lindquist data, total mass 1), merge near t = 20 and ring down: 0.055% of the mass leaves as gravitational waves. Shown: the lapse in the plane of the fall, with the horizons outlined.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 32,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "gravity": "off",
+    "G": 0,
+    "metric": {
+      "evolve": true,
+      "extent": 128,
+      "levels": 6,
+      "zone": 44,
+      "half": "auto"
+    }
+  },
+  "parts": [
+    {
+      "kind": "puncture",
+      "id": "hole1",
+      "mass": 0.5,
+      "pos": [
+        4.3,
+        0,
+        0
+      ]
+    },
+    {
+      "kind": "puncture",
+      "id": "hole2",
+      "mass": 0.5,
+      "pos": [
+        -4.3,
+        0,
+        0
+      ]
+    }
+  ],
+  "run": {
+    "tEnd": 220,
+    "checkpointDt": 1
+  },
+  "view": {
+    "field": 43,
+    "log": false,
+    "mode": "slice"
+  }
+}

@@ -81,6 +81,7 @@ const PART_SCHEMAS: Record<string, Record<string, Schema>> = {
   obstacle: { shape: SHAPE, motion: MOTION, parent: 'string', refine: partChoice('obstacle', 'refine'), refineBand: 'number', refineLevel: 'int' },
   inflow: { shape: SHAPE },
   field: { b: 'vec3', up: 'number' },
+  puncture: { mass: 'number', pos: 'vec3', momentum: 'vec3', spin: 'vec3' },
   tunnel: { speed: 'number', axis: partChoice('tunnel', 'axis'), floor: partChoice('tunnel', 'floor'), sides: partChoice('tunnel', 'sides'), sponge: 'number', mach: 'number', rho: 'number', inlet: 'int', area: 'number', length: 'number', rotor: 'number' },
 };
 
@@ -100,7 +101,7 @@ const DOCUMENT: Record<string, Schema> = {
     cooling: choice('physics.cooling'), coolParams: { object: {}, open: 'number' },
     radiation: choice('physics.radiation'), opacity: choice('physics.opacity'), opacityParams: { object: {}, open: 'number' }, radC: 'number', radChat: 'number', radLocalC: 'boolean', radSolver: choice('physics.radSolver'), radSweeps: 'int',
     viscosity: 'number', conductivity: 'number', resistivity: 'number', driving: obj({ accel: 'number', tau: 'number', kMin: 'number', kMax: 'number', zeta: 'number', seed: 'number' }),
-    riemann: choice('physics.riemann'), limiter: choice('physics.limiter'), cfl: 'number', pressure: choice('physics.pressure'), reference: choice('physics.reference'), relativity: choice('physics.relativity'), metric: obj({ mass: 'number', spin: 'number', pos: 'vec3', excise: 'number', outer: 'number' }), isentropicRecon: 'boolean', cutCells: 'boolean', storedPrims: choice('physics.storedPrims'), pressureCycles: 'int', pressureTol: 'number', acousticCfl: 'number',
+    riemann: choice('physics.riemann'), limiter: choice('physics.limiter'), cfl: 'number', pressure: choice('physics.pressure'), reference: choice('physics.reference'), relativity: choice('physics.relativity'), metric: obj({ mass: 'number', spin: 'number', pos: 'vec3', excise: 'number', outer: 'number', evolve: 'boolean', extent: 'number', levels: 'int', zone: 'number', half: choice('physics.metric.half') }), isentropicRecon: 'boolean', cutCells: 'boolean', storedPrims: choice('physics.storedPrims'), pressureCycles: 'int', pressureTol: 'number', acousticCfl: 'number',
     floors: obj({ rho: 'number', p: 'number' }), fluff: obj({ rho: 'number', u: 'number', v: 'number', va: 'number' }), startDamping: obj({ rate: 'number', time: 'number' }),
     frame: choice('physics.frame'), rotation: obj({ omega: 'vec3', centrifugal: 'boolean' }), cosmology: obj({ omegaM: 'number', omegaL: 'number', zStart: 'number', zEnd: 'number', h: 'number', boxMpc: 'number' }), shear: obj({ omega: 'number', q: 'number', stratified: 'boolean' }), jeansFloor: 'boolean', jeansCells: 'int', sinks: obj({ on: 'boolean', density: 'number', radius: 'number', max: 'int', luminosity: 'number', starRadius: 'number' }), stars: obj({ on: 'boolean', density: 'number', temperature: 'number', efficiency: 'number', mass: 'number', snEnergy: 'number', snHeat: 'number', snStart: 'number', snEnd: 'number', snReturn: 'number', capacity: 'int' }), vcycles: 'int', gravEnergyFlux: 'boolean',
     composition: { any: [choice('physics.composition'), obj({ name: 'string', X: 'fractions', ionization: { enum: ['full', 'neutral'] } })] },

@@ -99,6 +99,7 @@ export const FIELDS = [
   'Lorentz factor',
   'Specific entropy', 'Vapor fraction',
   'Magnetization σ', 'Energy at infinity −u_t', 'Angular momentum u_φ',
+  'Lapse α', 'Conformal factor χ', 'Mean curvature K', 'Shift |β|', 'Gravitational wave r Re ψ4', 'Gravitational wave r Im ψ4', 'Hamiltonian constraint',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -120,6 +121,14 @@ export const LORENTZ_FIELD = 37;
  */
 export const SIGMA_FIELD = 40;
 export const HOLE_FIELDS: readonly number[] = [41, 42];
+/**
+ * An evolving metric (SimConfig.spacetime; gr/z4c_blocks_show.wgsl): the lapse, chi, K, the size
+ * of the shift, r psi4 (real, imaginary), and the Hamiltonian constraint. Shown only for such a run, which shows no others.
+ */
+export const SPACETIME_FIELDS: readonly number[] = [43, 44, 45, 46, 47, 48, 49];
+/** Those of them made from the Weyl tensor or the constraints, which are formed only while one is shown. */
+export const SPACETIME_DERIVED: readonly number[] = [47, 48, 49];
+export const SPACETIME_GROUP = 'Spacetime';
 /** ANEOS materials (eos/aneos_diag.ts): the specific entropy in J/(kg K) and the mass fraction in vapor. Shown only for an ANEOS run. */
 export const ANEOS_FIELDS: readonly number[] = [38, 39];
 /**
@@ -134,6 +143,7 @@ export const FIELD_MENU: { group: string; fields: number[] }[] = [
   { group: 'Mesh and timestep', fields: [14, 21, 18] },
   { group: 'Magnetic field', fields: [25, 22, 23, 24, 26, 40, 27, 28, 29] },
   { group: 'Radiation', fields: [31, 32, 33, 34, 35, 36] },
+  { group: SPACETIME_GROUP, fields: [43, 44, 45, 46, 47, 48, 49] },
 ];
 /** What each field shows, for its tooltip. */
 export const FIELD_TIPS = [
@@ -180,11 +190,18 @@ export const FIELD_TIPS = [
   'The magnetization σ = b² / ρ of a relativistic run with a field: the magnetic energy density of the gas’s own frame over its rest-mass energy density. Above 1 the field outweighs the gas, as in the funnel over a black hole; the solver adds gas where it would pass 100',
   'With a black hole: −u_t, the energy of the gas per unit rest mass as seen from far away, which it keeps as it falls or flies out freely. Below 1 the gas is bound to the hole; above 1 it has the speed to escape. Without a metric it is the Lorentz factor',
   'With a black hole: u_φ, the angular momentum of the gas about the hole’s axis per unit rest mass, which it keeps in free fall. A circular orbit in the equatorial plane has the Keplerian value for its radius',
+  'An evolving metric: the lapse, the rate at which a clock at rest in the coordinates runs against the time coordinate. 1 far from the holes, falling toward 0 inside them (0.3 is near a horizon)',
+  'An evolving metric: χ, the conformal factor of the spatial metric (its determinant to the −1/3): 1 in flat space, falling to 0 at a puncture. It is what the mesh follows the holes by',
+  'An evolving metric: the trace of the extrinsic curvature, the rate at which the volume of the slice’s own observers shrinks',
+  'An evolving metric: the size of the shift, the speed at which the coordinates move across the slice. It grows about a moving hole and carries the puncture with it',
+  'An evolving metric: the outgoing gravitational wave, the real part of the Weyl scalar ψ4 on the sphere about the origin through each point, times the radius (so that it holds its size as it leaves). It means the wave only far from the holes',
+  'An evolving metric: the imaginary part of r ψ4, the wave’s other polarization',
+  'An evolving metric: what is left of the Hamiltonian constraint, which the true metric keeps at zero: the error of the run, largest at the punctures and at jumps of the mesh',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
-export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42]);
+export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49]);
 /** Fields always shown on a linear scale: the signed ones, refinement levels, the potential and the shock flag. */
-export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41]);
+export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41, 43, 44, 46]);
 
 export interface ProblemParam {
   id: string;

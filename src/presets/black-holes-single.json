@@ -1,0 +1,63 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "black-holes-single",
+  "name": "Black holes",
+  "group": "General relativity",
+  "family": "black-holes",
+  "familyName": "Black holes (evolving metric)",
+  "variant": "One hole",
+  "blurb": "One black hole at rest, as a puncture: the lapse collapses at it and the slices settle within some 30 M to the trumpet shape that moving punctures keep, the horizon staying where it is at a mass of 1. The simplest run of the evolving metric, and a small one.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 16,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "gravity": "off",
+    "G": 0,
+    "metric": {
+      "evolve": true,
+      "extent": 64,
+      "levels": 6,
+      "zone": 16,
+      "half": "off"
+    }
+  },
+  "parts": [
+    {
+      "kind": "puncture",
+      "id": "hole",
+      "mass": 1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "run": {
+    "tEnd": 100,
+    "checkpointDt": 1
+  },
+  "view": {
+    "field": 43,
+    "log": false,
+    "mode": "slice"
+  }
+}

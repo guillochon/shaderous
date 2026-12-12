@@ -13,7 +13,7 @@
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  let c = vec3i(gid);
+  let c = vec3i(gid) + vec3i(0, 0, mb_layer0() * BS);
   let m = mb_at(c);
   if (m.slot < 0) { return; }
   // The outermost layer of an outgoing edge takes the outgoing-wave condition.

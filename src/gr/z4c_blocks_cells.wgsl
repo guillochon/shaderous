@@ -4,6 +4,8 @@
 // gr/z4c_con.wgsl) reads its neighbours from them directly: nothing is left to fold.
 // BS, the cells along a block's side, and PADW = BS + 4 (the slot <metric_block>, gr/z4c_blocks.ts).
 #include <metric_block>
+// mb_layer0(): the atlas layer of slots the ghosted textures start at (the slot <metric_span>, gpu/shaders.ts).
+#include <metric_span>
 const NGH = 2;
 
 struct Z4cSet { t0: vec4f, t1: vec4f, t2: vec4f, t3: vec4f, t4: vec4f, t5: vec4f }
@@ -26,6 +28,7 @@ struct Z4cBlocks {
   slicing: f32,
   shift: f32,
   rmin: f32,
+  win: i32,
 }
 @group(0) @binding(0) var<uniform> ZP: Z4cBlocks;
 @group(0) @binding(1) var IN0: texture_3d<f32>;
@@ -50,7 +53,7 @@ struct MbCell {
   slot: i32,
   level: i32,
   g: vec3i,      // its global index on its level
-  ghosted: vec3i, // its texel in the ghosted textures
+  ghosted: vec3i, // its texel in the ghosted textures (which start at the layer mb_layer0() of slots)
   dx: f32,
   pos: vec3f,
 }
@@ -67,7 +70,7 @@ fn mb_at(c: vec3i) -> MbCell {
   let l = c - s * BS;
   m.level = leaf.x;
   m.g = leaf.yzw * BS + l;
-  m.ghosted = s * PADW + l + NGH;
+  m.ghosted = (s - vec3i(0, 0, mb_layer0())) * PADW + l + NGH;
   m.dx = ZP.dx0 / f32(1u << u32(leaf.x));
   m.pos = ZP.origin + (vec3f(m.g) + 0.5) * m.dx;
   return m;

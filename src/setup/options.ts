@@ -235,6 +235,18 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
   'parts.star.planet': { label: 'A planet', of: (s) => count(s, (p) => p.kind === 'star' && p.type === 'planet') > 0 },
   'eos.aneos': { label: 'The ANEOS equation of state (rock, iron and water)', of: (s) => eosKind(s) === 'aneos' },
   'parts.disk': { label: 'A disk', of: (s) => count(s, (p) => p.kind === 'disk') > 0 },
+  'metric.evolve': { label: 'An evolving metric', of: (s) => !!s.physics?.metric?.evolve },
+  'parts.puncture': { label: 'A black hole (puncture)', of: (s) => count(s, (p) => p.kind === 'puncture') > 0 },
+  // What a run of black holes in vacuum does not take: the gas is not there (the box drawn only shows the metric).
+  'metric.blocked': {
+    label: 'Gas physics, gravity, a magnetic field, radiation, species, an adaptive mesh or parts other than black holes',
+    of: (s) => {
+      const ph = s.physics ?? {};
+      return (ph.gravity ?? 'off') !== 'off' || !!ph.burn || !!ph.radiation || !!ph.cooling || !!ph.driving?.accel || !!ph.shear || !!ph.cosmology || !!ph.cutCells ||
+        (!!ph.species && (ph.species === 'aprox13' || (Array.isArray(ph.species) && ph.species.length > 0))) ||
+        (s.domain?.amr ?? 0) > 0 || parts(s).some((p) => p.kind !== 'puncture');
+    },
+  },
   'parts.galaxy': { label: 'A galaxy\u2019s potential', of: (s) => count(s, (p) => p.kind === 'galaxy') > 0 },
   'parts.body': { label: 'A point mass or a star', of: (s) => count(s, (p) => p.kind === 'mass' || p.kind === 'star') > 0 },
   'parts.moving': { label: 'An obstacle that moves', of: (s) => parts(s).some((p) => p.kind === 'obstacle' && !!p.motion) },
@@ -629,6 +641,17 @@ export const OPTIONS: Option[] = [
     requires: [{ fact: 'physics.relativity', is: 'general' }] },
   { path: 'physics.metric.outer', label: 'Outer held radius', tip: 'Cells beyond this radius are held at their initial state too, which feeds a steady inflow from outside. 0: none (the box faces decide)', page: 'gravity', control: num(0, 1e9, { factor: 1.25 }), apply: 'restart', default: 0,
     requires: [{ fact: 'physics.relativity', is: 'general' }] },
+  { path: 'physics.metric.evolve', label: 'Evolving metric (black holes)', tip: 'Black holes in vacuum, with the metric itself evolved (the Z4c equations with moving punctures, G = c = 1): the setup\u2019s black holes move, merge and ring, and the wave is read far out. There is no gas: the box drawn shows the metric\u2019s fields, which live on a mesh of their own that follows the holes', page: 'gravity', control: check, apply: 'restart', default: false,
+    requires: [{ fact: 'domain.ndim', is: 3, reason: 'In 3D' }, { fact: 'domain.geometry', is: 'cartesian', reason: 'In Cartesian coordinates' }, { fact: 'physics.relativity', is: 'off', reason: 'In vacuum, so far: not with relativistic gas' }, { fact: 'physics.eos', is: 'ideal', reason: 'In vacuum: with the default gas' }, { fact: 'parts.puncture', reason: 'Needs a black hole (a puncture) among the parts' }],
+    excludes: [{ fact: 'metric.blocked', reason: 'In vacuum: no gas physics, gravity, field, radiation, species, adaptive mesh (the metric has its own) or other parts' }] },
+  { path: 'physics.metric.extent', label: 'Metric box half-width', tip: 'An evolving metric: how far its own box reaches from the holes\u2019 center, in units of M (a multiple of 64). The waves leave through its faces; farther is cleaner and costs few blocks', page: 'gravity', control: num(64, 1024, { step: 64 }), apply: 'restart', default: 192,
+    requires: [{ fact: 'metric.evolve', reason: 'For an evolving metric' }] },
+  { path: 'physics.metric.levels', label: 'Refinement about the holes', tip: 'An evolving metric: levels of refinement about each hole below the coarsest cells of 4 M: 5 gives cells of M/8 at the holes, 7 of M/32 (a hole of mass 1/2 needs M/32 to keep its orbit)', page: 'gravity', control: num(3, 9, { integer: true, step: 1 }), apply: 'restart', default: 7,
+    requires: [{ fact: 'metric.evolve', reason: 'For an evolving metric' }] },
+  { path: 'physics.metric.zone', label: 'Wave zone radius', tip: 'An evolving metric: cells are of M/2 at least out to this radius, and the gravitational wave is read on the sphere at 5/6 of it', page: 'gravity', control: num(8, 256, { factor: 1.25 }), apply: 'restart', default: 48,
+    requires: [{ fact: 'metric.evolve', reason: 'For an evolving metric' }] },
+  { path: 'physics.metric.half', label: 'Half the space', tip: 'An evolving metric: two equal holes, each the other turned half way about the z axis, are the same after half a turn, and only half of space need be evolved (half the memory and the time). Automatic: where the holes have that symmetry', page: 'gravity', control: pick({ value: 'auto', label: 'Automatic' }, { value: 'off', label: 'Off' }), apply: 'restart', default: 'auto',
+    requires: [{ fact: 'metric.evolve', reason: 'For an evolving metric' }] },
   { path: 'physics.isentropicRecon', label: 'Density along the adiabat', tip: 'Reconstruct the density from each neighbor brought to the cell’s pressure along the adiabat, as the balanced reconstruction does the pressure along hydrostatic balance. Where the gas is not smooth (across shocks, in reaction zones, in fast infall) its change to the face density is bounded to a quarter of the density step. Then a layer at the adiabat keeps its entropy at the faces of its cells: with the density reconstructed as it is, a layer stable by a part in 100,000 of the adiabatic gradient convected at Mach 0.008 on 128 cells. For the ideal gas', page: 'solver', control: check, apply: 'shaders', default: true, linkKey: 'isen', cfg: 'isentropicRecon',
     requires: [{ fact: 'physics.eos', is: 'ideal', reason: 'For the ideal gas' }] },
   { path: 'physics.storedPrims', label: 'Stored primitives', tip: 'Uniform grid: convert each cell from its conserved state to density, velocity and pressure once a step and keep the result, instead of converting it again at every one of the some twenty loads of the cell in a step. The results are the same. It costs 32 bytes of GPU memory per cell, and saves most where the equation of state solves for its temperature or reads a table (Helmholtz or ANEOS: steps about three times faster on an A100). Automatic: on for every equation of state but the ideal gas, the barotropic gas and the liquid', page: 'solver', control: pick({ value: 'auto', label: 'Automatic' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }), apply: 'restart', default: 'auto', linkKey: 'sprim', excludes: [{ fact: 'mesh.adaptive', reason: 'The adaptive mesh stores its primitives anyway' }, { fact: 'magnetic', reason: 'Not with a magnetic field' }] },
@@ -901,6 +924,17 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
           P({ path: 'zMax', label: 'Height', tip: 'The disk is drawn out to this height above and below the plane (default: 0.2 of the box’s half-width)', control: num(1e-6, undefined, { factor: 1.25, quantity: 'length' }) }),
           P({ path: 'seed', label: 'Random seed', tip: 'Which draw of the particles', control: num(1, 4294967295, { integer: true, step: 1 }), default: 1 }),
         ] } }),
+    ],
+  },
+  puncture: {
+    kind: 'puncture', label: 'Black hole', tip: 'A black hole of an evolving metric: a puncture with a mass, a momentum and a spin (Bowen-York data), in units with G = c = 1 and lengths from the holes\u2019 center, the origin. The holes, their momenta lie in the plane z = 0 and the spins along z, so far',
+    requires: [{ fact: 'metric.evolve', reason: 'Needs an evolving metric (Gravity: Evolving metric)' }], max: 2,
+    make: () => ({ kind: 'puncture', mass: 1, pos: [0, 0, 0] }),
+    fields: [
+      P({ path: 'mass', label: 'Mass parameter', tip: 'The puncture\u2019s mass parameter. The hole\u2019s own mass is a little more with momentum, spin or another hole near (0.483 gives 0.505 in the orbit preset)', control: num(1e-3, 1e3, { factor: 2 }), default: 1 }),
+      P({ path: 'pos', label: 'Position', tip: 'Where the hole starts, from the origin, in the plane z = 0', control: { type: 'vec3' }, default: [0, 0, 0] }),
+      P({ path: 'momentum', label: 'Momentum', tip: 'The hole\u2019s linear momentum, in the plane z = 0. Two holes\u2019 momenta are to sum to zero, or the pair drifts off', control: { type: 'vec3' }, default: [0, 0, 0] }),
+      P({ path: 'spin', label: 'Spin', tip: 'The hole\u2019s spin angular momentum J, along z (J / M\u00b2 is below 0.93 for these data)', control: { type: 'vec3' }, default: [0, 0, 0] }),
     ],
   },
   field: {

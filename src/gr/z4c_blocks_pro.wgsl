@@ -8,7 +8,7 @@
 // ghost cells and each column of coarse cells the face's ghost cells can reach, into a
 // scratch texture; a ghost cell is then the 6 x 6 sum over columns (gr/z4c_blocks_finish.wgsl).
 //
-// The scratch holds, for a leaf, 12 sheets of (BS / 2 + 12)^2 columns: sheet 2 (2 a + high) + up for
+// The scratch (which starts at the atlas layer mb_layer0() of slots) holds, for a leaf, 12 sheets of (BS / 2 + 12)^2 columns: sheet 2 (2 a + high) + up for
 // the face of axis a (high: the upper one) and the layer whose cells are the upper halves of
 // their coarse cells (up) or the lower; a column by the coarse cell's coordinates along the
 // other two axes, from six below the leaf's first. A column that would need a coarse value
@@ -42,7 +42,8 @@ struct MbPro {
 fn mb_pro_plan(slot: i32, leaf: vec4i, g: vec3i, src: Z4cSrc, away: vec3i) -> MbPro {
   var p: MbPro;
   p.ok = false;
-  if (all(away == vec3i(0))) { return p; }
+  // (A cell a half turn carried back is formed the direct way: its columns are another leaf's.)
+  if (all(away == vec3i(0)) || src.turn > 0.5) { return p; }
   let a = select(select(2, 1, away.y != 0), 0, away.x != 0);
   let ea = vec3i(i32(a == 0), i32(a == 1), i32(a == 2));
   let e1 = mb_pro_e1(a);
@@ -61,7 +62,7 @@ fn mb_pro_plan(slot: i32, leaf: vec4i, g: vec3i, src: Z4cSrc, away: vec3i) -> Mb
   let v = mb_pro_dot(c - first, e2) + s2.start;
   if (u < 0 || v < 0 || u + 5 >= PRW || v + 5 >= PRW) { return p; }
   let sheet = 2 * (2 * a + i32(mb_pro_dot(away, ea) > 0)) + mb_pro_dot(up, ea);
-  p.at = mb_slot_origin(slot) * vec3i(PRW, PRW, PRD) + vec3i(u, v, sheet);
+  p.at = (mb_slot_origin(slot) - vec3i(0, 0, mb_layer0())) * vec3i(PRW, PRW, PRD) + vec3i(u, v, sheet);
   p.w1 = s1.w;
   p.w2 = s2.w;
   p.ok = true;

@@ -549,6 +549,67 @@ export const NR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'nr-half-turn',
+    name: 'Evolving metric on blocks: two equal holes as one hole in half the space',
+    criterion: "Two equal holes with opposite momenta are the same after half a turn about the axis between them, so the half y > 0 of the box holds all of it: its face y = 0 takes its ghost cells from the box itself, turned (gr/z4c_blocks.wgsl mb_src; the edge 'halfturn'). Holes of 0.5 at y = +-2 with momenta -+0.1 along x, five levels and a ball of finer cells, the half z > 0; run on the whole of x and y and on the half y > 0, to t = 3, with one timestep and with a pace for each level. The half has half the blocks; its mesh is the whole one's upper half; the fields at 300 points (the metric, the extrinsic curvature, the lapse and the shift; a third of the points below y = 0, where the half's are its own turned) agree within 2e-4 of 1 + their size; the Weyl tensor's psi4 on the sphere of radius 12 within 2% of its largest mode; the hole is at the same place within 1e-3; and the Hamiltonian constraint within 5%",
+    async run(gpu) {
+      const holes: Puncture[] = [
+        { m: 0.5, at: [0, 2, 0], p: [-0.1, 0, 0] },
+        { m: 0.5, at: [0, -2, 0], p: [0.1, 0, 0] },
+      ];
+      const by = bowenYork(holes, { h: 1 / 8 });
+      const dx0 = 2, side = 32 * dx0, levels = 4;
+      const zone = ball([0, 0, 0], 20, 2, dx0, [-side, -side, 0]);
+      const zoneHalf = ball([0, 0, 0], 20, 2, dx0, [-side, 0, 0]);
+      const metrics: Record<string, number | string> = {};
+      let pass = true;
+      for (const bins of [false, true]) {
+        const runs: { m: MetricBlocks; track: Holes }[] = [];
+        for (const half of [false, true]) {
+          const origin: [number, number, number] = [-side, half ? 0 : -side, 0];
+          const root: [number, number, number] = [4, half ? 2 : 4, 2];
+          const at = (half ? [holes[0]] : holes).map((q) => [q.at[0], q.at[1], q.at[2]] as [number, number, number]);
+          const mesh = Holes.mesh(root, at, levels, 16, dx0, origin, half ? zoneHalf : zone, 16, half ? 1 : -1);
+          const m = await MetricBlocks.create(gpu.device, { dx0, origin, edges: ['outgoing', 'outgoing', half ? 'halfturn' : 'outgoing', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity: mesh.leaves.length + 40 }, mesh);
+          m.set(by.data);
+          const track = new Holes(m, at, levels, 16, half ? zoneHalf : zone);
+          if (bins) {
+            await m.enableBins(0.25);
+            track.bins = true;
+          }
+          runs.push({ m, track });
+        }
+        const [whole, half] = runs;
+        const blocks = `${whole.m.mesh.leaves.length} and ${half.m.mesh.leaves.length}`;
+        // The half's mesh is the whole one's upper half.
+        const shift = (l: number) => 2 << l;
+        const key = (l: { level: number; x: number; y: number; z: number }, dy: number) => `${l.level},${l.x},${l.y + dy},${l.z}`;
+        const upper = new Set(whole.m.mesh.leaves.filter((l) => l.y >= shift(l.level)).map((l) => key(l, 0)));
+        const sameMeshes = upper.size === half.m.mesh.leaves.length && half.m.mesh.leaves.every((l) => upper.has(key(l, shift(l.level))));
+        const dt = 0.5 * whole.m.dxFinest;
+        for (const r of runs) for (let q = 0; q < 12; q++) await r.track.advance(dt, Math.round(0.25 / dt));
+        const points: [number, number, number][] = [];
+        for (let q = 0; q < 300; q++) {
+          const r = q % 3 === 0 ? 3 : q % 3 === 1 ? 12 : 40;
+          points.push([r * Math.sin(7.1 * q + 1), (q % 3 === 2 ? -1 : 1) * r * Math.abs(Math.sin(11.3 * q + 2)), r * Math.abs(Math.sin(13.7 * q + 3))]);
+        }
+        const [ga, gb] = await Promise.all(runs.map((r) => geometry(r.m, points)));
+        let d = 0;
+        for (const f of ['g', 'k', 'alpha', 'beta'] as const) for (let q = 0; q < ga[f].length; q++) d = Math.max(d, Math.abs(ga[f][q] - gb[f][q]) / (1 + Math.abs(ga[f][q])));
+        const [pa, pb] = await Promise.all(runs.map((r) => psi4(r.m, 12)));
+        const big = Math.max(...pa.map((c) => Math.hypot(c[0], c[1])));
+        const dpsi = Math.max(...pa.map((c, q) => Math.hypot(c[0] - pb[q][0], c[1] - pb[q][1]))) / big;
+        const [na, nb] = await Promise.all(runs.map((r) => r.m.norms(0)));
+        const moved = Math.hypot(...[0, 1, 2].map((a) => whole.track.at[0][a] - half.track.at[0][a]));
+        const name = bins ? 'a pace for each level' : 'one timestep';
+        metrics[name] = `blocks ${blocks}; the half's mesh the whole's upper half: ${sameMeshes}; fields differ by ${d.toExponential(2)}; psi4 by ${dpsi.toExponential(2)} of ${big.toExponential(2)}; the hole at ${whole.track.at[0].map((v) => v.toFixed(4)).join(' ')} and ${half.track.at[0].map((v) => v.toFixed(4)).join(' ')}; Hamiltonian constraint ${na.ham.toExponential(3)} and ${nb.ham.toExponential(3)}`;
+        pass &&= sameMeshes && d < 2e-4 && dpsi < 0.02 && moved < 1e-3 && Math.abs(nb.ham / na.ham - 1) < 0.05 && na.finite && nb.finite;
+        for (const r of runs) r.m.destroy();
+      }
+      return { pass, metrics };
+    },
+  },
+  {
     id: 'nr-puncture-worker',
     name: 'Evolving metric: black-hole data solved without holding the page',
     criterion: 'The conformal factor of punctures with momentum and spin is solved in a worker (gr/puncture_solve.ts). For one spinning hole the worker gives the numbers of the solve on the page exactly (the total mass, the mass of the hole, and the conformal factor at 50 points). For the two holes of nr-orbit, a minute of solving, the worker also samples the fields on the 1,480 blocks of nr-orbit: a timer of 20 ms on the page is never more than 250 ms late from the request until the blocks hold the data, the masses are the published 0.505 and 0.996 within 0.2%, and the Hamiltonian constraint on the blocks is below 1e-4',
@@ -596,10 +657,10 @@ export const NR_TESTS: TestDef[] = [
   {
     id: 'nr-ghost-columns',
     name: 'Evolving metric on blocks: ghost cells under a coarser block, in two steps as directly',
-    criterion: 'A ghost cell under a coarser leaf is formed in two steps (six coarse cells along the normal of the face summed for each column, then 6 x 6 columns: gr/z4c_blocks_pro.wgsl) and is the same number as formed from its 6^3 coarse cells directly, to rounding. On a periodic box with one block split (blocks of 8 and of 16 cells; a gauge wave), on the six levels about a hole in an octant, and on five levels about two holes off the block edges with a ball of finer cells around both (mirror below): every texel of every leaf with its ghost layers differs by less than 2e-5 of 1 + its size; after two steps the states differ by less than 1e-4 so measured; and the same for the two holes with a pace for each level',
+    criterion: 'A ghost cell under a coarser leaf is formed in two steps (six coarse cells along the normal of the face summed for each column, then 6 x 6 columns: gr/z4c_blocks_pro.wgsl) and is the same number as formed from its 6^3 coarse cells directly, to rounding. On a periodic box with one block split (blocks of 8 and of 16 cells; a gauge wave), on the six levels about a hole in an octant, and on five levels about two holes off the block edges with a ball of finer cells around both (mirror below): every texel of every leaf with its ghost layers differs by less than 2e-5 of 1 + its size; after two steps the states differ by less than 1e-4 so measured; and the same for the two holes with a pace for each level. The ghost cells are held for a few layers of the atlas of blocks at a time (gr/z4c_blocks.ts window): with one layer at a time the states after the steps are the same numbers exactly as with every layer at once',
     async run(gpu) {
       const metrics: Record<string, number | string> = {};
-      let worst = 0, worstStepped = 0;
+      let worst = 0, worstStepped = 0, worstWindow = 0;
       const differ = (a: Float32Array, b: Float32Array) => {
         let d = 0;
         for (let q = 0; q < a.length; q++) {
@@ -623,13 +684,14 @@ export const NR_TESTS: TestDef[] = [
       }
       for (const c of cases) {
         const made: MetricBlocks[] = [];
-        for (const directGhosts of [false, true]) {
-          const m = await MetricBlocks.create(gpu.device, { ...c.cfg, capacity: c.mesh.leaves.length, directGhosts }, c.mesh);
+        // (The third: ghost cells held for one layer of the atlas's slots at a time, where the others hold every layer.)
+        for (const [directGhosts, window] of [[false, 1000], [true, 1000], [false, 1]] as const) {
+          const m = await MetricBlocks.create(gpu.device, { ...c.cfg, capacity: c.mesh.leaves.length, directGhosts, window }, c.mesh);
           m.set(c.data);
           if (c.bins) await m.enableBins(c.bins);
           made.push(m);
         }
-        const [a, b] = made;
+        const [a, b, w] = made;
         let d = 0;
         if (!c.bins) {
           const ga = await a.readGhosted(), gb = await b.readGhosted();
@@ -641,11 +703,13 @@ export const NR_TESTS: TestDef[] = [
           else m.step(c.dt, 2);
         }
         const e = differ(await a.read(), await b.read());
+        const ew = differ(await a.read(), await w.read());
+        worstWindow = Math.max(worstWindow, ew);
         worstStepped = Math.max(worstStepped, e);
-        metrics[c.name] = `${c.mesh.leaves.length} blocks; ghost layers differ by ${c.bins ? 'not compared' : d.toExponential(2)}; states after the steps by ${e.toExponential(2)}`;
+        metrics[c.name] = `${c.mesh.leaves.length} blocks; ghost layers differ by ${c.bins ? 'not compared' : d.toExponential(2)}; states after the steps by ${e.toExponential(2)}; a window of one layer of ${w.window === a.window ? 'one' : a.window} differs by ${ew}`;
         for (const m of made) m.destroy();
       }
-      return { pass: worst < 2e-5 && worstStepped < 1e-4, metrics: { ...metrics, worst, worst_after_steps: worstStepped } };
+      return { pass: worst < 2e-5 && worstStepped < 1e-4 && worstWindow === 0, metrics: { ...metrics, worst, worst_after_steps: worstStepped, worst_between_windows: worstWindow } };
     },
   },
   {
@@ -757,6 +821,19 @@ export const NR_TESTS: TestDef[] = [
           && Math.abs((100 * r.E) / 3.52 - 1) < 0.05 && Math.abs(r.J8 / 0.634 - 1) < 0.02 && Math.abs(spin / 0.688 - 1) < 0.02 && Math.abs(r.jRing / 0.688 - 1) < 0.04
           && r.peakAt > 203.9 && r.peakAt < 1.16 * 203.9 && r.horizonFound && Math.abs(r.massEnd / r.mf - 1) < 0.01 && Math.abs(r.spin / 0.688 - 1) < 0.01,
         metrics: { ...r.metrics, final_spin_from_angular_momentum_inside_8: spin, published: 'orbits 1.8, peak of psi4_22 at 40 at 203.9, radiated 3.52%, J 0.634, spin 0.688' },
+      };
+    },
+  },
+  {
+    id: 'nr-orbit-half',
+    name: 'Evolving metric on blocks: the orbit and merger in half the space',
+    criterion: "The run of nr-orbit on the half y > 0 of its box, the face y = 0 a half turn (nr-half-turn): half the blocks, and GPU memory below 2.5 GB (reported). Every field finite and the Hamiltonian constraint below 1e-4; and what nr-orbit measures the same as there, within its own bounds: between 1.7 and 2.2 orbits before the lapse at the center falls below 0.3, the energy radiated in l = 2 within 5% of 3.52% of the mass, the angular momentum inside radius 8 within 2% of 0.634, |psi4_22| at 40 peaking no more than 16% after 203.9, and the horizon of the hole left found, its spin within 1% of 0.688",
+    async run(gpu) {
+      const r = await orbit(gpu, { dx0: 4, levels: 7, tEnd: 300, bins: true, half: true });
+      return {
+        pass: r.finite && r.hamMax < 1e-4 && r.orbitsAtLapse > 1.7 && r.orbitsAtLapse < 2.2 && Math.abs(r.E / 0.0352 - 1) < 0.05 && Math.abs(r.J8 / 0.634 - 1) < 0.02
+          && r.peakAt > 203.9 && r.peakAt < 1.16 * 203.9 && r.horizonFound && Math.abs(r.spin / 0.688 - 1) < 0.01 && (r.metrics.gpu_memory_gb as number) < 2.5,
+        metrics: r.metrics,
       };
     },
   },
@@ -941,7 +1018,8 @@ async function headOn(gpu: Gpu, o: HeadOn) {
  * cells of dx0 / 8 within 48 of the origin for the wave, and levels nested about each hole down
  * to dx0 / 2^levels. psi4's l = 2 parts at 40 every half.
  */
-async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h?: number; bins?: boolean }) {
+/** `half`: the half y > 0 of the box, its face y = 0 a half turn (the holes are equal). */
+async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h?: number; bins?: boolean; half?: boolean }) {
   const holes: Puncture[] = [
     { m: 0.483, at: [0, 3.257, 0], p: [-0.133, 0, 0] },
     { m: 0.483, at: [0, -3.257, 0], p: [0.133, 0, 0] },
@@ -950,12 +1028,14 @@ async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h
   const by = bowenYork(holes, { h: o.h ?? 1 / 16 });
   const solveSeconds = (performance.now() - t00) / 1000;
   const side = 48 * o.dx0;
-  const origin: [number, number, number] = [-side, -side, 0];
+  const origin: [number, number, number] = [-side, o.half ? 0 : -side, 0];
   const zone = ball([0, 0, 0], 48, 3, o.dx0, origin);
-  const start: [number, number, number][] = holes.map((q) => [q.at[0], q.at[1], q.at[2]]);
-  const root: [number, number, number] = [6, 6, 3];
-  const mesh = Holes.mesh(root, start, o.levels, 32, o.dx0, origin, zone);
-  const m = await MetricBlocks.create(gpu.device, { dx0: o.dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity: Math.ceil(1.25 * mesh.leaves.length) }, mesh);
+  const start: [number, number, number][] = (o.half ? [holes[0]] : holes).map((q) => [q.at[0], q.at[1], q.at[2]]);
+  const root: [number, number, number] = [6, o.half ? 3 : 6, 3];
+  const mesh = Holes.mesh(root, start, o.levels, 32, o.dx0, origin, zone, 16, o.half ? 1 : -1);
+  // (The mesh grows by a ninth when the holes first move, and little after.)
+  const capacity = Math.ceil(1.2 * mesh.leaves.length);
+  const m = await MetricBlocks.create(gpu.device, { dx0: o.dx0, origin, edges: ['outgoing', 'outgoing', o.half ? 'halfturn' : 'outgoing', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity }, mesh);
   m.set(by.data);
   const track = new Holes(m, start, o.levels, 32, zone);
   const dt = 0.5 * m.dxFinest;
@@ -972,6 +1052,7 @@ async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h
   let angle = Math.PI / 2, turned = 0;
   let merged = NaN, orbitsAtMerger = NaN, tLapse = NaN, orbitsAtLapse = NaN, hamMax = 0, mass0 = NaN;
   let n = await m.norms(0);
+  let blocksMost = m.mesh.leaves.length;
   const ham0 = n.ham;
   const center: [number, number, number] = [0, 0, 0];
   for (let q = 1; q <= 2 * o.tEnd && n.finite; q++) {
@@ -983,7 +1064,9 @@ async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h
     if (Number.isNaN(tLapse)) {
       const a = Math.atan2(y, x);
       let d = a - angle;
-      d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+      // (In half the space the hole followed is whichever of the two is in it: half a turn apart.)
+      const whole = o.half ? Math.PI : 2 * Math.PI;
+      d -= whole * Math.round(d / whole);
       turned += d;
       angle = a;
     }
@@ -994,8 +1077,9 @@ async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h
     if (q % 20 === 0) {
       n = await m.norms(0);
       hamMax = Math.max(hamMax, n.ham);
+      blocksMost = Math.max(blocksMost, m.mesh.leaves.length);
       if (q === 40) mass0 = (await horizon(m, track.at[0], 0.1, 1, m.dxFinest)).mass;
-      const sep = Math.hypot(track.at[0][0] - track.at[1][0], track.at[0][1] - track.at[1][1]);
+      const sep = o.half ? 2 * Math.hypot(track.at[0][0], track.at[0][1]) : Math.hypot(track.at[0][0] - track.at[1][0], track.at[0][1] - track.at[1][1]);
       if (sep < 2.5) {
         const c = await horizon(m, center, 0.2, 2.5, m.dxFinest, 40, 8, 16);
         seen.push(`${0.5 * q}: ${c.found.toFixed(2)} ${c.radius.toFixed(3)} ${c.mass.toFixed(4)} ${c.spin[2].toFixed(4)}`);
@@ -1040,7 +1124,7 @@ async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h
   const k = Math.max(1, Math.floor(t.length / 60));
   const metrics = {
     finite: String(n.finite), total_mass: by.adm, hole_mass_data: by.masses[0], solver_seconds: solveSeconds, solver_points: by.n.join(' x '), solver_passes: by.passes,
-    finest_cell: m.dxFinest, blocks: m.mesh.leaves.length, steps: m.steps, seconds, block_steps: o.bins ? m.binSteps : m.steps * m.mesh.leaves.length, remeshes: track.remeshes,
+    finest_cell: m.dxFinest, blocks: m.mesh.leaves.length, blocks_most: blocksMost, capacity, gpu_memory_gb: MetricBlocks.bytes(capacity, !!o.bins) / 2 ** 30, steps: m.steps, seconds, block_steps: o.bins ? m.binSteps : m.steps * m.mesh.leaves.length, remeshes: track.remeshes,
     hole_mass_at_20: mass0, orbits_at_merger: orbitsAtMerger, common_horizon_at: merged, lapse_below_0_3_at: tLapse, orbits_by_then: orbitsAtLapse, peak_psi4_22_at: t[peak], peak_psi4_22: amp[peak],
     radiated_percent_l2: (100 * E) / by.adm, radiated_by_m: each.map((v) => ((100 * v) / by.adm).toFixed(4)).join(', '),
     final_areal_mass: last.mass, final_angular_momentum: J, final_mass: massEnd, final_spin: J / (massEnd * massEnd), final_mass_expected: mf,

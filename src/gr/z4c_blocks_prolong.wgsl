@@ -73,10 +73,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
   if (!whole) { sum.t0.x = PR_MARK; }
-  textureStore(OUT0, c, sum.t0);
-  textureStore(OUT1, c, sum.t1);
-  textureStore(OUT2, c, sum.t2);
-  textureStore(OUT3, c, sum.t3);
-  textureStore(OUT4, c, sum.t4);
-  textureStore(OUT5, c, sum.t5);
+  textureStore(OUT0, vec3i(gid), sum.t0);
+  textureStore(OUT1, vec3i(gid), sum.t1);
+  textureStore(OUT2, vec3i(gid), sum.t2);
+  textureStore(OUT3, vec3i(gid), sum.t3);
+  textureStore(OUT4, vec3i(gid), sum.t4);
+  textureStore(OUT5, vec3i(gid), sum.t5);
 }

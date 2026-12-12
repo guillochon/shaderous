@@ -23,7 +23,7 @@ struct Z4cSet { t0: vec4f, t1: vec4f, t2: vec4f, t3: vec4f, t4: vec4f, t5: vec4f
 struct Z4cBlocks {
   root: vec3i,     // root blocks along each axis
   count: i32,      // leaves
-  lo: vec3i,       // each low face: 0 periodic, 1 a mirror, 2 outgoing waves
+  lo: vec3i,       // each low face: 0 periodic, 1 a mirror, 2 outgoing waves, 3 a half turn (x or y)
   atlas: i32,      // slots along x and along y of the atlas
   hi: vec3i,
   dest_count: i32, // the leaves written (a re-mesh writes the new mesh's from the old one's)
@@ -37,6 +37,9 @@ struct Z4cBlocks {
   slicing: f32,
   shift: f32,
   rmin: f32,
+  // The atlas layer of slots at which the textures with ghost layers start: they hold a few
+  // layers of slots at a time (gr/z4c_blocks.ts).
+  win: i32,
 }
 @group(0) @binding(0) var<uniform> ZP: Z4cBlocks;
 // The state: 16^3 texels a leaf.
@@ -196,6 +199,8 @@ struct Z4cSrc {
   q: vec3i,
   fall: vec3f,
   mirror: vec3f,
+  // 1 where the cell was carried back by a half turn.
+  turn: f32,
 }
 
 fn mb_fold(i: i32, n: i32, lo: i32, hi: i32) -> vec2i {
@@ -211,6 +216,18 @@ fn mb_src(level: i32, c: vec3i) -> Z4cSrc {
   var q = c;
   var fall = vec3f(1.0);
   var mirror = vec3f(0.0);
+  // A low face of x or y that is a half turn: the space past it is the box turned by half a
+  // turn about the line parallel to z through the middle of that face, (x, y) -> (-x, -y)
+  // from that line. Two equal holes orbiting about it are then one hole in half the space.
+  // The cell is carried back first (which may put it past another face: folded next).
+  var turn = 0.0;
+  if (ZP.lo.y == 3 && q.y < 0) {
+    q = vec3i(n.x - 1 - q.x, -1 - q.y, q.z);
+    turn = 1.0;
+  } else if (ZP.lo.x == 3 && q.x < 0) {
+    q = vec3i(-1 - q.x, n.y - 1 - q.y, q.z);
+    turn = 1.0;
+  }
   let fz = mb_fold(q.z, n.z, ZP.lo.z, ZP.hi.z);
   if (fz.y == 2) {
     let rg = mb_radius(level, q);
@@ -235,17 +252,33 @@ fn mb_src(level: i32, c: vec3i) -> Z4cSrc {
   }
   q.x = fx.x;
   mirror.x = f32(fx.y == 1);
-  return Z4cSrc(q, fall, mirror);
+  return Z4cSrc(q, fall, mirror, turn);
 }
 
 fn mb_ghost1(v: vec4f, s: Z4cSrc, par: mat3x4f) -> vec4f {
   let a = v * select(vec4f(s.fall.x), par[0], s.mirror.x > 0.5);
   let b = a * select(vec4f(s.fall.y), par[1], s.mirror.y > 0.5);
-  return b * select(vec4f(s.fall.z), par[2], s.mirror.z > 0.5);
+  // (Half a turn about z is a mirror in x and one in y.)
+  let t = b * select(vec4f(1.0), par[0] * par[1], s.turn > 0.5);
+  return t * select(vec4f(s.fall.z), par[2], s.mirror.z > 0.5);
 }
 
 fn mb_ghost(v: Z4cSet, s: Z4cSrc) -> Z4cSet {
   return Z4cSet(mb_ghost1(v.t0, s, Z4C_PAR0), mb_ghost1(v.t1, s, Z4C_PAR1), mb_ghost1(v.t2, s, Z4C_PAR2), mb_ghost1(v.t3, s, Z4C_PAR3), mb_ghost1(v.t4, s, Z4C_PAR4), mb_ghost1(v.t5, s, Z4C_PAR5));
+}
+
+/**
+ * Which side of its leaf a ghost cell lies on along each axis (l: its cell in the leaf, from
+ * -2; g: on the leaf's level), for the interpolation from a coarser leaf: 0 within the leaf's
+ * span, or where a mirror, an outgoing edge or a half turn carried the cell back into the box.
+ * A half turn reverses the side along the other axis of its plane.
+ */
+fn mb_away(level: i32, l: vec3i, g: vec3i, src: Z4cSrc) -> vec3i {
+  let n = (ZP.root * BS) << vec3u(u32(level));
+  var away = vec3i(l >= vec3i(BS)) - vec3i(l < vec3i(0));
+  away = select(away, vec3i(0), ((g < vec3i(0)) & (ZP.lo != vec3i(0))) | ((g >= n) & (ZP.hi != vec3i(0))));
+  if (src.turn > 0.5) { away = vec3i(-away.x, -away.y, away.z); }
+  return away;
 }
 
 /** Cell g of `level`, anywhere (the box's edges folded in), where the leaf over it is of that level or one finer. */

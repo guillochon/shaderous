@@ -33,9 +33,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let src = mb_src(leaf.x, g);
   let f = mb_find(leaf.x, src.q / BS);
   if (f.x >= 0 || f.y >= leaf.x) { return; }
-  let n = (ZP.root * BS) << vec3u(u32(leaf.x));
-  var away = vec3i(l >= vec3i(BS)) - vec3i(l < vec3i(0));
-  away = select(away, vec3i(0), ((g < vec3i(0)) & (ZP.lo != vec3i(0))) | ((g >= n) & (ZP.hi != vec3i(0))));
+  let away = mb_away(leaf.x, l, g, src);
   let p = mb_pro_plan(slot, leaf, g, src, away);
   if (!p.ok) { return; }
   var sum = mb_zero();
@@ -51,10 +49,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   if (!whole) { return; }
   let v = mb_ghost(sum, src);
-  textureStore(OUT0, c, v.t0);
-  textureStore(OUT1, c, v.t1);
-  textureStore(OUT2, c, v.t2);
-  textureStore(OUT3, c, v.t3);
-  textureStore(OUT4, c, v.t4);
-  textureStore(OUT5, c, v.t5);
+  textureStore(OUT0, vec3i(gid), v.t0);
+  textureStore(OUT1, vec3i(gid), v.t1);
+  textureStore(OUT2, vec3i(gid), v.t2);
+  textureStore(OUT3, vec3i(gid), v.t3);
+  textureStore(OUT4, vec3i(gid), v.t4);
+  textureStore(OUT5, vec3i(gid), v.t5);
 }

@@ -18,14 +18,29 @@ export interface Sampled {
 }
 const SYM = [0, 1, 2, 1, 3, 4, 2, 4, 5];
 
-/** Points brought inside the box through its mirrors, and for each the sign a vector's component along each axis takes there. */
+/** Where a half turn (a low face of x or y of a box, gr/z4c_blocks.ts BlockEdge) carries a point past that face: back inside, turned about the line through the face's middle. Null with no such face, or for a point inside. */
+export function turned(extent: { lo: Readonly<V3>; hi: Readonly<V3>; edges: readonly string[] }, p: Readonly<V3>): V3 | null {
+  for (const a of [0, 1]) {
+    if (extent.edges[2 * a] !== 'halfturn' || p[a] >= extent.lo[a]) continue;
+    const b = 1 - a;
+    const q: V3 = [p[0], p[1], p[2]];
+    q[a] = 2 * extent.lo[a] - p[a];
+    q[b] = extent.lo[b] + extent.hi[b] - p[b];
+    return q;
+  }
+  return null;
+}
+
+/** Points brought inside the box through its mirrors and its half turn, and for each the sign a vector's component along each axis takes there. */
 function fold(m: Sampled, points: readonly Readonly<V3>[]): { inside: V3[]; sign: V3[] } {
   const { lo: low, hi: high, edges } = m.extent;
   const inside: V3[] = [];
   const sign: V3[] = [];
   for (const p of points) {
-    const q: V3 = [p[0], p[1], p[2]];
-    const s: V3 = [1, 1, 1];
+    const t = turned(m.extent, p);
+    const q: V3 = t ?? [p[0], p[1], p[2]];
+    // (Half a turn about z: a vector's x and y change sign.)
+    const s: V3 = t ? [-1, -1, 1] : [1, 1, 1];
     for (let a = 0; a < 3; a++) {
       const lo = low[a];
       const hi = high[a];
@@ -465,6 +480,8 @@ export class Holes {
   remeshes = 0;
   /** The mesh is left as it is (a convergence study): the holes are still followed. */
   fixed = false;
+  /** The last mesh asked for had more blocks than the metric's textures hold, and was not taken. */
+  full = false;
   /** Per-block timesteps (MetricBlocks.enableBins first). */
   bins = false;
   /** Which coordinates of each hole lie on a mirror and stay there. */
@@ -475,9 +492,25 @@ export class Holes {
     this.held = this.at.map((p) => [0, 1, 2].map((a) => m.cfg.edges[2 * a] === 'mirror' && Math.abs(p[a] - m.cfg.origin[a]) < 1e-9));
   }
 
-  /** The mesh for holes at `at`: nested cubes about each, and whatever `also` asks for (a wave zone). */
-  static mesh(root: V3, at: readonly Readonly<V3>[], maxLevel: number, reach: number, dx0: number, origin: Readonly<V3>, also: Wants = () => false, block = BLOCK): MetricMesh {
-    return buildMesh(root, maxLevel, anyOf(nestedCubes(at, reach, dx0, origin, block), also));
+  /**
+   * The mesh for holes at `at`: nested cubes about each, and whatever `also` asks for (a wave
+   * zone). `turn`: the axis (0 or 1) whose low face is a half turn; each hole's image past it
+   * then has its cubes too, so the mesh is the same on the two sides of that face's middle (as
+   * the ghost cells past it need; `also` is to have that symmetry itself).
+   */
+  static mesh(root: V3, at: readonly Readonly<V3>[], maxLevel: number, reach: number, dx0: number, origin: Readonly<V3>, also: Wants = () => false, block = BLOCK, turn = -1): MetricMesh {
+    let points = at;
+    if (turn >= 0) {
+      const b = 1 - turn;
+      const mid = 2 * origin[b] + root[b] * block * dx0;
+      points = [...at, ...at.map((p) => { const q: V3 = [p[0], p[1], p[2]]; q[turn] = 2 * origin[turn] - p[turn]; q[b] = mid - p[b]; return q; })];
+    }
+    return buildMesh(root, maxLevel, anyOf(nestedCubes(points, reach, dx0, origin, block), also));
+  }
+
+  /** The axis whose low face is a half turn, or -1. */
+  private get turn(): number {
+    return this.m.cfg.edges[0] === 'halfturn' ? 0 : this.m.cfg.edges[2] === 'halfturn' ? 1 : -1;
   }
 
   /** `steps` steps of dt, then each hole moved by what the shift was over them, and the mesh rebuilt if it changes. */
@@ -492,9 +525,15 @@ export class Holes {
     const after = await geometry(this.m, this.at);
     this.at.forEach((p, q) => {
       for (let a = 0; a < 3; a++) if (!this.held[q][a]) p[a] -= 0.5 * (before.beta[3 * q + a] + after.beta[3 * q + a]) * dt * steps;
+      // (A hole that leaves through a half turn: its twin comes in, and is the one followed.)
+      const t = turned(this.m.extent, p);
+      if (t) p.splice(0, 3, ...t);
     });
     if (this.fixed) return;
-    const mesh = Holes.mesh(this.m.mesh.root, this.at, this.maxLevel, this.reach, this.m.cfg.dx0, this.m.cfg.origin, this.also, this.m.block);
+    const mesh = Holes.mesh(this.m.mesh.root, this.at, this.maxLevel, this.reach, this.m.cfg.dx0, this.m.cfg.origin, this.also, this.m.block, this.turn);
+    // (A mesh of more blocks than the textures hold is not taken: the holes go on in the one there is.)
+    this.full = mesh.leaves.length > this.m.capacity;
+    if (this.full) return;
     const old = this.m.mesh;
     this.m.remesh(mesh);
     if (this.m.mesh !== old) this.remeshes++;

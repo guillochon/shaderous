@@ -39,7 +39,8 @@ import { laneEmdenCached, polytropeMass } from '../problems/lane_emden';
 import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
-import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { horizonRadius } from '../gr/metric_run';
+import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
@@ -5998,6 +5999,39 @@ function holeOutlines(): string {
   return out ? `<g class="hole">${out}</g>` : '';
 }
 
+/**
+ * The horizons of an evolving metric's black holes, as last found (gr/metric_run.ts; every 2 M):
+ * each surface's section along the slice's plane through its center, or in perspective its
+ * equator and two meridians. One around both holes, once there is one, is drawn alone.
+ */
+function spacetimeOutlines(): string {
+  const run = sim?.spacetime;
+  if (!run || !cfg) return '';
+  const at = projector();
+  const N = 96;
+  const flat = flatView();
+  let out = '';
+  for (const h of run.tallies.horizons) {
+    // The surface along the unit vectors e1, e2 from its center.
+    const curve = (e1: number[], e2: number[]) => {
+      let d = '';
+      for (let i = 0; i <= N; i++) {
+        const t = (2 * Math.PI * i) / N;
+        const dir = e1.map((v, k) => v * Math.cos(t) + e2[k] * Math.sin(t)) as [number, number, number];
+        const r = horizonRadius(h, dir);
+        const c = at(dir.map((v, ax) => boxFrac(cfg, h.center[ax] + r * v, ax)));
+        if (!(c.w > 0) || !Number.isFinite(r)) return '';
+        d += `${i ? 'L' : 'M'}${c.x.toFixed(1)} ${c.y.toFixed(1)}`;
+      }
+      return `<path class="horizon" d="${d}" />`;
+    };
+    const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
+    if (flat) out += view.sliceAxis === 2 ? curve(X, Y) : view.sliceAxis === 1 ? curve(X, Z) : curve(Y, Z);
+    else out += curve(X, Y) + curve(X, Z) + curve(Y, Z);
+  }
+  return out ? `<g class="hole">${out}</g>` : '';
+}
+
 /** Draw the markers of the sources and sinks where they are in the current view. */
 let marksDrawn = '';
 function drawSources() {
@@ -6068,7 +6102,7 @@ function drawSources() {
       html += `<g class="sink point">${ring}${edge}${arrow}<circle class="dot" cx="${c.x}" cy="${c.y}" r="${Math.min(2.5, Math.max(1, r / 2))}" /></g>`;
     }
   }
-  html += holeOutlines();
+  html += holeOutlines() + spacetimeOutlines();
   if (html !== marksDrawn) $('marks').innerHTML = marksDrawn = html;
 }
 
@@ -7027,6 +7061,14 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
   const rad = cfg.radiation === 'm1';
   const radGroup = [...sel.querySelectorAll('optgroup')].find((g) => g.label === 'Radiation');
   if (radGroup) radGroup.hidden = !rad;
+  // An evolving metric shows its own fields, and no gas.
+  const st = !!cfg.spacetime;
+  for (const g of sel.querySelectorAll('optgroup')) {
+    if (g.label === SPACETIME_GROUP) g.hidden = !st;
+    else if (st) g.hidden = true;
+    else if (g !== radGroup && g.label !== 'Magnetic field') g.hidden = false;
+  }
+  if (st !== SPACETIME_FIELDS.includes(view.field)) view.field = st ? SPACETIME_FIELDS[0] : 0;
   if (!rad && RADIATION_FIELDS.includes(view.field)) view.field = 0;
   // The Lorentz factor, only for a relativistic run.
   const sr = cfg.relativity === 'special' || cfg.relativity === 'general';
@@ -7162,6 +7204,16 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['Ṁ★', 'Rate the stars gain mass, all together, averaged over the time since the readout before: with stellar populations, the star formation rate', 'star_mdot'],
   ['L★', 'The stars’ accretion luminosity, all together: f_acc G Σ M Ṁ / R_*, averaged over the time since the readout before', 'star_lum'],
   ['★ max', 'Mass of the most massive star', 'star_mass_max'],
+  ['H', 'An evolving metric: the Hamiltonian constraint left over, as a norm over the metric’s cells (read every 1 M). The true metric keeps it at zero; it is the error of the run, and one that grows without end is a run going wrong', 'metric_ham'],
+  ['M', 'An evolving metric: the momentum constraint left over, as a norm over the metric’s cells', 'metric_mom'],
+  ['α min', 'An evolving metric: the least lapse, at a puncture: it falls from its start to about 0.02 to 0.1 and stays there', 'metric_lapse_min'],
+  ['blocks', 'An evolving metric: blocks of 16³ cells in its mesh now', 'metric_blocks', true],
+  ['M hole 1', 'An evolving metric: the mass of the first hole, from its horizon’s area and spin (found every 2 M); once the two are within one horizon, that one’s', 'metric_mass_1'],
+  ['M hole 2', 'An evolving metric: the mass of the second hole, from its horizon', 'metric_mass_2'],
+  ['a hole 1', 'An evolving metric: the first hole’s spin J / M² along z, from its horizon (the merged hole’s once there is one)', 'metric_spin_1'],
+  ['sep', 'An evolving metric: the coordinate distance between the two punctures', 'metric_separation'],
+  ['r |ψ4|', 'An evolving metric: the size of the l = 2, m = 2 part of the outgoing wave ψ4 on the sphere where it is read (5/6 of the wave zone’s radius), times that radius', 'metric_psi4_22'],
+  ['E gw', 'An evolving metric: the energy the wave’s l = 2 parts have carried through that sphere so far, as a fraction of the mass at the start', 'metric_radiated'],
   ['E mag', 'Magnetic energy, the sum of B² / 2 over the cells (code units: B_Gauss = √(4π) B)', 'e_mag'],
   ['|B| max', 'Largest field strength at a cell center (code units: B_Gauss = √(4π) B)', 'b_max'],
   ['β min', 'Least plasma beta, 2p / B², of any cell: below 1 the field’s pressure dominates the gas’s', 'beta_min'],
@@ -7204,6 +7256,21 @@ const STAR_LUM_COL = STAR_COL + 4;
 const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1];
 /** What each diagnostic measures, in DIAG_ROWS order (the field's in code units). */
 const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null, null, null, null, null, null];
+/** An evolving metric's rows (SimConfig.spacetime), after the stars'. */
+const ST_COL = STAR_COL + STAR_ROWS;
+const ST_ROWS = 10;
+const stCol = (c: number) => c >= ST_COL && c < ST_COL + ST_ROWS;
+DIAG_SIDE.splice(ST_COL, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1);
+DIAG_MEASURES.splice(ST_COL, 0, ...new Array<Measure>(ST_ROWS).fill(null));
+/** Such a run's rows, NaN without one. */
+const spacetimeValues = (d: Diagnostics): number[] => {
+  const m = d.spacetime;
+  if (!m) return new Array<number>(ST_ROWS).fill(NaN);
+  const h = m.horizons;
+  const p = m.holes;
+  return [m.ham, m.mom, m.lapseMin, m.blocks, h[0]?.mass ?? NaN, h[0]?.common ? NaN : (h[1]?.mass ?? NaN), h[0]?.spin ?? NaN,
+    p.length > 1 ? Math.hypot(...p[0].map((x, i) => x - p[1][i])) : NaN, m.psi4, m.radiated];
+};
 /** A liquid's largest |rho / rho0 - 1|, from the density's range (NaN for any other gas). */
 const liquidDeviation = (d: Diagnostics): number => {
   if (cfg?.eos !== 'liquid') return NaN;
@@ -7259,6 +7326,7 @@ const diagValues = (d: Diagnostics): number[] => {
     d.t, d.dt, d.steps, d.mass, d.maxMach, d.floored, d.jeansUnresolved, ...d.momentum, d.eKin, d.eInt, d.eGrav, d.eTot, d.nuclearHeating, liquidDeviation(d), d.layzerIrvine?.relative ?? NaN,
     ...radValues(d),
     ...starValues(d),
+    ...spacetimeValues(d),
     ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(MAG_ROWS - HOLE_ROWS - DISK_ROWS).fill(NaN)),
     ...(d.hole ? [d.hole.mdot, d.hole.flux, d.hole.phi, d.hole.edot, d.hole.ldot] : new Array<number>(HOLE_ROWS).fill(NaN)),
     ...(k ? [k.alphaMaxwell, k.alphaReynolds, k.qz, k.qphi] : new Array<number>(DISK_ROWS).fill(NaN)),
@@ -7436,6 +7504,9 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     else if (radCol(c.col)) show = rad;
     else if (starCol(c.col)) show = hasStars() && (c.col !== STAR_LUM_COL || starLight() > 0);
     else if (holeCol(c.col)) show = cfg?.relativity === 'general';
+    else if (stCol(c.col)) show = !!cfg?.spacetime;
+    // (An evolving metric has no gas: its tallies are not shown.)
+    else if (c.col >= 3 && c.col < BURN_COL) show = !cfg?.spacetime;
     else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
     else continue;
     for (const el of [c.dt, c.dd, c.spark]) el.style.display = show ? '' : 'none';
@@ -7590,7 +7661,7 @@ function exportDiagnostics() {
   const burns = !!burnSpec(cfg);
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || holeCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || holeCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (!stCol(i) || cfg.spacetime) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');
@@ -8012,6 +8083,7 @@ function tick(now: number) {
     refreshContourHover();
     renderer.densityCut = densityCut();
     renderer.slice = sliceLayout();
+    s.spacetimeNeeds?.(SPACETIME_DERIVED.includes(view.field));
     // A range the user fixed is not found anew (updateRange reads it only with Auto on).
     renderer.wantRange = autoEl.checked;
     syncFrameTurn();

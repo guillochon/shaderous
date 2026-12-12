@@ -618,6 +618,11 @@ default, and what it does. A number out of its range is held to it when the file
 | `physics.metric.pos` | Black hole position | `[x, y, z]`. Default `[0,0,0]` | Where the hole is, in the run’s coordinates (the box is centered on the origin) |
 | `physics.metric.excise` | Excised radius | a number, 0 to 1000000. Default `0` | Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.6 of the horizon’s radius |
 | `physics.metric.outer` | Outer held radius | a number, 0 to 1000000000. Default `0` | Cells beyond this radius are held at their initial state too, which feeds a steady inflow from outside. 0: none (the box faces decide) |
+| `physics.metric.evolve` | Evolving metric (black holes) | `true` or `false`. Default `false` | Black holes in vacuum, with the metric itself evolved (the Z4c equations with moving punctures, G = c = 1): the setup’s black holes move, merge and ring, and the wave is read far out. There is no gas: the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes |
+| `physics.metric.extent` | Metric box half-width | a number, 64 to 1024. Default `192` | An evolving metric: how far its own box reaches from the holes’ center, in units of M (a multiple of 64). The waves leave through its faces; farther is cleaner and costs few blocks |
+| `physics.metric.levels` | Refinement about the holes | a whole number, 3 to 9. Default `7` | An evolving metric: levels of refinement about each hole below the coarsest cells of 4 M: 5 gives cells of M/8 at the holes, 7 of M/32 (a hole of mass 1/2 needs M/32 to keep its orbit) |
+| `physics.metric.zone` | Wave zone radius | a number, 8 to 256. Default `48` | An evolving metric: cells are of M/2 at least out to this radius, and the gravitational wave is read on the sphere at 5/6 of it |
+| `physics.metric.half` | Half the space | `auto`, `off`. Default `auto` | An evolving metric: two equal holes, each the other turned half way about the z axis, are the same after half a turn, and only half of space need be evolved (half the memory and the time). Automatic: where the holes have that symmetry |
 | `physics.isentropicRecon` | Density along the adiabat | `true` or `false`. Default `true` | Reconstruct the density from each neighbor brought to the cell’s pressure along the adiabat, as the balanced reconstruction does the pressure along hydrostatic balance. Where the gas is not smooth (across shocks, in reaction zones, in fast infall) its change to the face density is bounded to a quarter of the density step. Then a layer at the adiabat keeps its entropy at the faces of its cells: with the density reconstructed as it is, a layer stable by a part in 100,000 of the adiabatic gradient convected at Mach 0.008 on 128 cells. For the ideal gas |
 | `physics.storedPrims` | Stored primitives | `auto`, `on`, `off`. Default `auto` | Uniform grid: convert each cell from its conserved state to density, velocity and pressure once a step and keep the result, instead of converting it again at every one of the some twenty loads of the cell in a step. The results are the same. It costs 32 bytes of GPU memory per cell, and saves most where the equation of state solves for its temperature or reads a table (Helmholtz or ANEOS: steps about three times faster on an A100). Automatic: on for every equation of state but the ideal gas, the barotropic gas and the liquid |
 | `physics.cutCells` | Partly filled cells | `true` or `false`. Default `false` | Obstacles cut the cells their surfaces cross: each cell holds gas in a share of its volume and each face is open in a share of its area, so a body keeps its true shape below a cell (a thin blade, its pitch), where the plain grid makes it a staircase of whole cells. For the liquid with implicit pressure, on the uniform grid, with obstacles at rest |
@@ -663,7 +668,7 @@ default, and what it does. A number out of its range is held to it when the file
 | Key | In the dialog | Values | Meaning |
 | --- | --- | --- | --- |
 | `view.mode` | Opening view | `volume`, `slice`, `projection`. Default `volume` | How the gas is drawn when the setup opens in 3D |
-| `view.field` | Opening field | a whole number, 0 to 42. Default `0` | The quantity shown when the setup opens (the View panel’s Field, by its number) |
+| `view.field` | Opening field | a whole number, 0 to 49. Default `0` | The quantity shown when the setup opens (the View panel’s Field, by its number) |
 | `view.log` | Logarithmic colors | `true` or `false`. Default `true` | The color scale the setup opens with |
 | `view.axis` | Slice normal | `2`, `1`, `0`. Default `2` | The axis the opening slice is perpendicular to (0 x, 1 y, 2 z) |
 | `view.colormap` | Color ramp | `inferno`, `magma`, `plasma`, `viridis`, `cividis`, `turbo`, `cubehelix`, `hot`, `coolwarm`, `blue-red`, `spectral`, `twilight`, `jet`, `rainbow`, `bone`, `copper`, `rdbu`, `rdylbu`, `blues`, `ylgnbu`, `ylorrd`, `greens`, `puor`, `seismic`, `piyg`, `gray`. Default `inferno` | The color ramp the setup opens with |
@@ -894,6 +899,15 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `live.rMax` | Outer radius | a number, at least 0.000001 | The disk and bulge are drawn out to this radius (default: 0.9 of the box’s half-width) |
 | `live.zMax` | Height | a number, at least 0.000001 | The disk is drawn out to this height above and below the plane (default: 0.2 of the box’s half-width) |
 | `live.seed` | Random seed | a whole number, 1 to 4294967295. Default `1` | Which draw of the particles |
+
+**`puncture`** (Black hole). A black hole of an evolving metric: a puncture with a mass, a momentum and a spin (Bowen-York data), in units with G = c = 1 and lengths from the holes’ center, the origin. The holes, their momenta lie in the plane z = 0 and the spins along z, so far. At most 2
+
+| Key | In the dialog | Values | Meaning |
+| --- | --- | --- | --- |
+| `mass` | Mass parameter | a number, 0.001 to 1000. Default `1` | The puncture’s mass parameter. The hole’s own mass is a little more with momentum, spin or another hole near (0.483 gives 0.505 in the orbit preset) |
+| `pos` | Position | `[x, y, z]`. Default `[0,0,0]` | Where the hole starts, from the origin, in the plane z = 0 |
+| `momentum` | Momentum | `[x, y, z]`. Default `[0,0,0]` | The hole’s linear momentum, in the plane z = 0. Two holes’ momenta are to sum to zero, or the pair drifts off |
+| `spin` | Spin | `[x, y, z]`. Default `[0,0,0]` | The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data) |
 
 **`field`** (Uniform magnetic field). A uniform field through the whole box, in units where the magnetic pressure is B² / 2
 

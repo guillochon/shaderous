@@ -11,7 +11,8 @@ import { assemble, relativitySlot, shaderFiles } from './gpu/shaders';
 import { RegionPass, type RegionGroups } from './hydro/region_pass';
 import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, type Bindable, type Gpu } from './gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from './gpu/progress';
-import { noteAllocation } from './gpu/memory';
+import { memoryBudget, noteAllocation } from './gpu/memory';
+import { MetricRun, halfTurnSymmetric, type MetricTallies } from './gr/metric_run';
 import { MAX, MIN, Reducer, SUM } from './gpu/reduce';
 import { bodyForcesFrom, FORCE_CHANNELS, forcesOn, WallForces, wallSlots, type BodyForce } from './hydro/forces';
 import { cutGeometry, cutSlot, CutTextures, type CutGeometry } from './hydro/cut';
@@ -274,6 +275,15 @@ export interface SimConfig {
   /** No step longer than this (a metric that evolves steps the gas at its own fixed step). */
   dtMax?: number;
   /**
+   * Black holes in vacuum with the metric evolved (plans/evolving-metric.md stage 7;
+   * gr/metric_run.ts), G = c = 1 and the holes' center at the middle of the box. The run's gas
+   * is then not stepped: its grid is the box the metric's fields are drawn on, `box` across
+   * (render/field_value.wgsl names the channels). The metric has its own box of half side
+   * `extent`, `levels` of refinement about each hole and cells of 1/2 out to `zone`; `half`
+   * as SetupSpec's physics.metric.half.
+   */
+  spacetime?: { holes: { m: number; at: [number, number, number]; p: [number, number, number]; s: [number, number, number] }[]; extent: number; levels: number; zone: number; half: 'auto' | 'off' };
+  /**
    * The density reconstructed along the adiabat (hydro/q.wgsl isen_on, P.flags bit 7): what is
    * limited is each neighbor's density brought to the cell's pressure adiabatically, so that a
    * stratified layer's face states keep its entropy (docs/numerics.md section 8). For the ideal
@@ -532,6 +542,10 @@ export interface Simulation {
   readonly paramBuffer: GPUBuffer;
   /** The clock on the GPU: (dt, t, Kahan term, steps), as float32. */
   readonly clockBuffer: GPUBuffer;
+  /** Black holes in vacuum (SimConfig.spacetime): the metric's run, whose fields this run's grid shows (Sim). */
+  readonly spacetime?: MetricRun;
+  /** Such a run: whether the field shown is one made from the Weyl tensor or the constraints. */
+  spacetimeNeeds?(derived: boolean): void;
   /**
    * Encode up to `count` steps; returns how many were encoded. `mayHold`: the clock may hold
    * within them (a movie's frame time or a stop is near), and the caller will say with held() how
@@ -2175,6 +2189,8 @@ export function packParams(
 export const DIAG_OPS = [SUM, SUM, SUM, SUM, SUM, SUM, SUM, MAX, SUM, SUM, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, MIN, MAX, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM];
 
 export interface Diagnostics {
+  /** Black holes in vacuum (SimConfig.spacetime): the metric's tallies (gr/metric_run.ts), its horizons without their shapes. The gas's tallies are then all zero. */
+  spacetime?: Omit<MetricTallies, 'horizons'> & { horizons: { center: [number, number, number]; mass: number; spin: number; common: boolean }[] };
   t: number;
   dt: number;
   steps: number;
@@ -2809,7 +2825,72 @@ export class Sim implements Simulation {
     sim.reset();
     endLoadStage(INIT_STAGE);
     await sim.settled;
+    if (cfg.spacetime) {
+      // Black holes in vacuum: the metric's own run; this grid is where its fields are drawn.
+      const st = cfg.spacetime;
+      const host = 8 * 16 * sim.nx * sim.ny * sim.nz; // (about what this grid's own textures take)
+      try {
+        sim.spacetime = await MetricRun.create(d, {
+          holes: st.holes, extent: st.extent, dx0: 4, levels: st.levels, reach: 32, zone: st.zone,
+          symmetry: st.half === 'auto' && halfTurnSymmetric(st.holes) ? 'halfturn' : 'none',
+          budget: Math.max(0.2 * 2 ** 30, memoryBudget() - host - 0.2 * 2 ** 30),
+        }, (text) => setLoadStage(text));
+      } catch (e) {
+        sim.destroy();
+        throw e;
+      } finally {
+        setLoadStage('');
+      }
+      sim.showSpacetime();
+    }
     return sim;
+  }
+
+  /** Black holes in vacuum (cfg.spacetime): the metric's run. The gas of this grid is then not stepped; its two textures hold the metric's fields, to draw. */
+  spacetime?: MetricRun;
+  private spacetimeWork: Promise<void> | null = null;
+  private spacetimeDerived = false;
+  /** The page shows a field that needs the Weyl tensor or the constraints formed (the wave, the Hamiltonian constraint): they are, at each picture, while this is set. */
+  spacetimeNeeds(on: boolean): void {
+    if (on === this.spacetimeDerived) return;
+    this.spacetimeDerived = on;
+    if (on && this.spacetime && !this.spacetimeWork) this.showSpacetime();
+  }
+
+  /** The metric's fields onto this grid, and its time onto the clock. */
+  showSpacetime(): void {
+    const run = this.spacetime;
+    if (!run || this.destroyed) return;
+    const lo = domainLo(this.cfg);
+    const dx = this.dx;
+    run.show([this.state[this.cur][0], this.state[this.cur][1]], [lo[0] + 0.5 * dx, lo[1] + 0.5 * dx, lo[2] + 0.5 * dx], dx, [this.nx, this.ny, this.nz], this.spacetimeDerived);
+    this.device.queue.writeBuffer(this.clock, 0, new Float32Array([this.spacetimeHeld() ? 0 : run.stepTime, run.t, 0, run.tallies.steps]));
+  }
+
+  /** Where the metric's run next stops: the end time, a stop (a checkpoint, a run to a time) or a movie's frame time. */
+  private spacetimeStop(): number {
+    return Math.min(this.cfg.tEnd, this.cfg.tStop ?? Infinity, this.cfg.tFrame ?? Infinity);
+  }
+  /** Whether it is held there, or stopped on a field no longer finite (the clock then reads dt = 0). */
+  private spacetimeHeld(): boolean {
+    const run = this.spacetime!;
+    return run.t >= this.spacetimeStop() - 1e-9 || !run.tallies.finite;
+  }
+
+  /** The metric forward by `count` of its steps, off the frame: stepsResume() says when it is done. */
+  private advanceSpacetime(count: number): void {
+    const run = this.spacetime!;
+    if (this.spacetimeWork || !run.tallies.finite) return;
+    // (Not past the end time by more than a step.)
+    const left = Math.max(1, Math.ceil((this.spacetimeStop() - run.t) / run.stepTime - 1e-6));
+    // (As many as take about a third of a second, so that the picture keeps up.)
+    const each = run.tallies.secondsPerM * run.stepTime;
+    const fit = each > 0 ? Math.max(1, Math.round(0.3 / each)) : 1;
+    const work = run.advance(Math.min(count, left, fit, 16) * run.stepTime).catch((e) => console.error('black holes:', e)).then(() => {
+      if (this.spacetimeWork === work) this.spacetimeWork = null;
+      this.showSpacetime();
+    });
+    this.spacetimeWork = work;
   }
 
   /**
@@ -3171,6 +3252,19 @@ export class Sim implements Simulation {
 
   /** Load the problem's initial conditions and solve for the initial potential. */
   reset() {
+    if (this.spacetime) {
+      // Black holes: the metric back to its data (kept from the first solve).
+      const run = this.spacetime;
+      this.spacetimeResetting = true;
+      const wait = this.spacetimeWork ?? Promise.resolve();
+      const work = wait.then(() => run.reset()).catch((e) => console.error('black holes:', e)).then(() => {
+        this.spacetimeResetting = false;
+        if (this.spacetimeWork === work) this.spacetimeWork = null;
+        this.showSpacetime();
+      });
+      this.spacetimeWork = work;
+      return work;
+    }
     this.prsFresh = true;
     const c = this.cfg;
     const n = this.n;
@@ -3390,8 +3484,9 @@ export class Sim implements Simulation {
   }
   private settling = false;
   get preparing(): boolean {
-    return this.settling;
+    return this.settling || this.spacetimeResetting;
   }
+  private spacetimeResetting = false;
   /** largest relative change of density in each round of the last settling, and how long it took (inspection) */
   settleLog: number[] = [];
   settleMs = 0;
@@ -3736,6 +3831,12 @@ export class Sim implements Simulation {
   /** Encode `count` full steps: primitives, timestep, predictor, update, then gravity if enabled. */
   encodeSteps(enc: GPUCommandEncoder, count: number): number {
     if (this.settling) return 0; // a star is still being settled
+    if (this.spacetime) {
+      // (Its steps read the holes back between them: they run on their own, and none is counted here.)
+      if (!this.spacetimeHeld()) this.advanceSpacetime(count);
+      else this.showSpacetime();
+      return 0;
+    }
     const selfGravity = this.selfGravity;
     // (A rotating frame needs the correction pass for its centrifugal kick and closing turn, and
     // comoving coordinates for the second half of the expansion drag.)
@@ -3916,7 +4017,7 @@ export class Sim implements Simulation {
   }
 
   stepsResume(): Promise<void> | null {
-    return null;
+    return this.spacetimeWork;
   }
 
   encodeBrush(enc: GPUCommandEncoder, op: BrushOp) {
@@ -4142,8 +4243,24 @@ export class Sim implements Simulation {
     this.mhd?.encodeMagnetic(pass, parity);
   }
   status(): string {
-    return '';
+    const run = this.spacetime;
+    if (!run) return '';
+    const m = run.tallies;
+    const parts = [`metric: ${m.blocks} blocks, cells of M/${Math.round(1 / m.finestCell)} at the holes`];
+    if (m.mergedAt !== null) parts.push(`merged at t = ${m.mergedAt.toFixed(0)}`);
+    if (run.advancing && m.secondsPerM > 0) parts.push(`${m.secondsPerM.toFixed(1)} s per M`);
+    if (m.full) parts.push('its mesh is full (more GPU memory would let it follow the holes)');
+    if (!m.finite) parts.push('stopped: a field is no longer finite');
+    else if (m.ham > this.spacetimeHam0 * 30 && m.ham > 1e-2) parts.push('the constraints have grown: the run is going wrong (finer cells at the holes, or a larger box)');
+    return parts.join(', ');
   }
+  /** The Hamiltonian constraint's norm when the metric's run started. */
+  private get spacetimeHam0(): number {
+    const run = this.spacetime!;
+    if (run.tallies.steps === 0 || !(this.ham0 > 0)) this.ham0 = run.tallies.ham;
+    return this.ham0;
+  }
+  private ham0 = 0;
 
   /**
    * Time each pass in isolation: milliseconds per execution, measured with a readback so the
@@ -4258,7 +4375,7 @@ export class Sim implements Simulation {
         // times the whole potential, theirs half their mass times it: together the whole).
         if (diag.particles && diag.particles.mass > 0) diag.eTot += diag.particles.eKin + diag.particles.eGrav;
       }
-      return unfoldDiagnostics(diag, this.cfg.symmetry, cylindrical(this.cfg) || spherical(this.cfg));
+      return this.withSpacetime(unfoldDiagnostics(diag, this.cfg.symmetry, cylindrical(this.cfg) || spherical(this.cfg)));
     } finally {
       this.stagingBusy = false;
     }
@@ -4306,6 +4423,23 @@ export class Sim implements Simulation {
     }
   }
 
+  /** Black holes in vacuum: the metric's tallies, and the gas's (there is no gas) as nothing. */
+  withSpacetime(d: Diagnostics): Diagnostics {
+    const run = this.spacetime;
+    if (!run) return d;
+    const o = d as unknown as Record<string, unknown>;
+    for (const k of Object.keys(o)) {
+      if (typeof o[k] === 'number') o[k] = 0;
+      else if (Array.isArray(o[k]) && k !== 'ranges') o[k] = (o[k] as unknown[]).map((v) => (typeof v === 'number' ? 0 : v));
+    }
+    d.t = run.t;
+    // (dt = 0 says the run has stopped: at its end time, or on a field no longer finite.)
+    d.dt = this.spacetimeHeld() ? 0 : run.stepTime;
+    d.steps = run.tallies.steps;
+    d.spacetime = { ...run.tallies, horizons: run.tallies.horizons.map((h) => ({ center: h.center, mass: h.mass, spin: h.spin, common: h.common })) };
+    return d;
+  }
+
   /**
    * Step until the clock reaches cfg.tEnd. Returns the number of steps taken.
    *
@@ -4317,6 +4451,16 @@ export class Sim implements Simulation {
   async runToEnd(batch = 16, maxSteps = 1e6): Promise<number> {
     if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');
     await this.settled;
+    if (this.spacetime) {
+      // Black holes: the metric's own steps, to the end time.
+      const run = this.spacetime;
+      const from = run.tallies.steps;
+      while (!this.spacetimeHeld() && !this.destroyed) {
+        this.advanceSpacetime(16);
+        await this.spacetimeWork;
+      }
+      return run.tallies.steps - from;
+    }
     const buf = this.device.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     let steps = 0;
     let size = batch;
@@ -4483,6 +4627,7 @@ export class Sim implements Simulation {
 
   destroy() {
     this.destroyed = true;
+    this.spacetime?.destroy();
     this.cut?.destroy();
     this.storedMetric?.destroy();
     for (const t of this.cutPasses?.textures ?? []) t.destroy();

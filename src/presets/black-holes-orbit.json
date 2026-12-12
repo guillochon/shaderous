@@ -1,0 +1,83 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "black-holes-orbit",
+  "name": "Black holes",
+  "group": "General relativity",
+  "family": "black-holes",
+  "familyName": "Black holes (evolving metric)",
+  "variant": "Orbit and merger",
+  "blurb": "Two equal black holes without spin on a nearly circular orbit, in vacuum, with the metric itself evolved (the Z4c equations with moving punctures; G = c = 1 and the total mass about 1). They go round about twice, merge near t = 180 and the hole they make rings down, with some 3.5% of the mass carried off in gravitational waves and a spin of 0.69 left. Shown: the lapse, the rate of clocks, which falls toward zero in the holes, with each horizon outlined as it is found. The picture is the metric resampled onto this box from a mesh of its own that follows the holes (cells of M/32 at them, the box 192 M away); only half of space is evolved, the other half being the same turned half way about z. Start-up solves the constraint for the data, which takes some seconds.",
+  "domain": {
+    "ndim": 3,
+    "n": 128,
+    "amr": 0,
+    "box": 24,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "gravity": "off",
+    "G": 0,
+    "metric": {
+      "evolve": true,
+      "extent": 192,
+      "levels": 7,
+      "zone": 48,
+      "half": "auto"
+    }
+  },
+  "parts": [
+    {
+      "kind": "puncture",
+      "id": "hole1",
+      "mass": 0.483,
+      "pos": [
+        0,
+        3.257,
+        0
+      ],
+      "momentum": [
+        -0.133,
+        0,
+        0
+      ]
+    },
+    {
+      "kind": "puncture",
+      "id": "hole2",
+      "mass": 0.483,
+      "pos": [
+        0,
+        -3.257,
+        0
+      ],
+      "momentum": [
+        0.133,
+        0,
+        0
+      ]
+    }
+  ],
+  "run": {
+    "tEnd": 300,
+    "checkpointDt": 1
+  },
+  "view": {
+    "field": 43,
+    "log": false,
+    "mode": "slice"
+  }
+}

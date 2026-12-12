@@ -914,22 +914,98 @@ whole face, so it is not done.
   collapse found this way (it is, the function being the same, but those tests were not run
   again). Nothing calls the worker but its test: stage 7's presets will.
 
+### Ghost cells a window at a time; half the space by a half turn (2026-12-12)
+
+- **Ghost windows.** The padded copy of every block (22³ cells for a block of 16³, 2.6 times
+  the block) and the ghost-column scratch were held for all blocks at once, and were most of
+  the memory. They now hold `window` layers of the atlas of blocks (by default about 128
+  blocks), and a rate is taken window by window: prolong, fill, finish, right-hand side for
+  the blocks of one window, then the next. The states are whole as before, so a ghost read
+  from another block is the same number: `nr-ghost-columns` runs a mesh with a window of one
+  layer and of all, and the states are identical to the bit. Memory is now
+  $`96 A^2 (5 L_z B^3 + w (P^3 + 12 (B/2 + 12)^2))`$ bytes with per-level paces (`A` the
+  atlas's side, `L_z` its layers, `w` the window): 1.97 MB a block for the states plus the window's share, where the padded copy and the
+  columns of every block made it 3.45 MB. (`MetricBlocks.bytes`.)
+- **Half turn.** Two equal holes, each the other turned by $`\pi`$ about the z axis (equal
+  masses, opposite momenta, equal spins along z), make a metric that is the same after that
+  turn. Only $`y > 0`$ is then evolved: the face $`y = 0`$ is an edge of kind `halfturn`,
+  whose ghost at $`(x, -y, z)`$ is the cell at $`(-x, y, z)`$ with each component's sign for
+  the turn (x and y components change sign, z ones do not: `mb_ghost1`). Ghosts there are
+  read directly (no column plan); the mesh is built with each hole's twin (`Holes.mesh` with
+  `turn`), and a hole that crosses $`y = 0`$ is replaced by its twin coming the other way.
+  It is an option: any other pair, or `physics.metric.half = off`, runs the whole space.
+  `nr-half-turn`: a boosted pair for 10 M in the half and the whole space, 156 blocks against
+  312, fields apart by 4e-6 (rounding), $`\psi_4`$ by 0.25%.
+- **The orbit in half the space** (`nr-orbit-half`, RTX A5000): 824 blocks at most in
+  textures for 888, **1.76 GB**, 643 s for 300 M where the whole space took 1085 s. Radiated 3.59% (whole space 3.52%), angular momentum inside
+  radius 8 0.627, two orbits, common horizon at 180, final mass 0.9561 and spin 0.6860
+  (0.9560 and 0.6865), Hamiltonian constraint at most 3.5e-5.
+- **Not measured.** The cost of the windows in time on its own (the half-space orbit takes
+  0.59 of the whole one's time for half its blocks, so it is not large).
+
 ## 10. Stage 7: what a person sees
 
-- **Setup.** `physics.metric.evolve`, the gauge and damping parameters with defaults, the
-  parts `puncture` (mass, position, momentum, spin) and `tov` (central density, polytrope,
-  velocity), the refusals as option rules with their reasons, the option table and the random
-  tests' draws.
-- **Presets.** One black hole; two head-on; a star ringing; a star collapsing; an orbiting
-  pair if stage 6 is built.
-- **Fields.** The lapse, $`\chi`$, $`K`$, the two constraints, $`\psi_4`$; the horizon drawn
-  as an outline.
-- **Tallies.** Constraint norms, each hole's position, mass and spin, the wave's $`l = 2`$
-  modes at a chosen radius and the energy it has carried off, as time series in the diagnostics
-  graphs and the MCP `diagnostics` tool. A run whose constraints grow past a bound says so.
-- **Files.** The metric's fields in saved states and `.athdf` outputs.
-- **Docs and paper.** A section of docs/numerics.md with the measured tables; docs/setups.md;
-  a subsection of the paper after `sec:grmhd`. This plan is deleted when it is done.
+### Done (2026-12-12): black holes in vacuum on the page
+
+- **How it sits in the page.** The metric's run (`src/gr/metric_run.ts`, `MetricRun`: the
+  blocks, the holes followed, per-level paces, the tallies) is a companion of an ordinary
+  uniform run, whose gas is never stepped: its two state textures are the picture.
+  `gr/z4c_blocks_show.wgsl` resamples the metric onto that grid (the finest leaf over each
+  cell's center, linear within the leaf; a point past a mirror or the half turn is read at
+  its image, so the whole of space is shown where half of it is evolved), and
+  `render/field_value.wgsl` names the channels. `Sim.encodeSteps` starts the metric's
+  advance and returns no steps; `stepsResume` is its promise, so the page's loop, its pause,
+  restart, end time and movie recording work as for any run. An advance is as many of the
+  slowest blocks' steps (1/4 M) as take about a third of a second.
+- **Setup.** `physics.metric.evolve`, with `extent` (the metric's own box), `levels`,
+  `zone` (cells of M/2 to that radius; the wave is read at 5/6 of it) and `half`
+  (`auto`: half the space where the holes are each other's half turn; `off`). The part
+  `puncture` (mass parameter, position, momentum, spin), at most two. Refusals as option
+  rules: 3D Cartesian, no gas physics, gravity, field, radiation, species, adaptive mesh or
+  other parts; at run time, holes off the plane $`z = 0`$ or spins not along z (the half
+  $`z > 0`$ is evolved), and a mesh larger than the GPU memory allowed. The random tests
+  draw one hole at rest.
+- **Presets** (group General relativity, family Black holes): the orbit and merger (the
+  default; half the space), the same seen from far in $`r\,\psi_4`$, the head-on collision,
+  one hole.
+- **Fields.** Lapse, $`\chi`$, $`K`$, the size of the shift, $`r\,\mathrm{Re}\,\psi_4`$,
+  $`r\,\mathrm{Im}\,\psi_4`$ (the Weyl tensor in the flat frame of the sphere about the
+  origin through each point), the Hamiltonian constraint. The last three are formed only
+  while one is shown (a rate's worth of work a picture). Each horizon is drawn as found
+  (every 2 M): its section in a slice, three great circles in perspective.
+- **Tallies** (`Diagnostics.spacetime`, so the panel's rows and graphs, the CSV, the API and
+  the MCP `diagnostics`): the constraints' norms, the least lapse, blocks, each hole's mass
+  and the first's spin from its horizon, the separation, $`r|\psi_4|`$ of $`l = m = 2`$ and
+  the energy radiated in $`l = 2`$. The status line says when the constraint has grown
+  thirtyfold past 0.01, when the mesh is full, and when a field is no longer finite (the
+  run then stops).
+- **Memory.** The metric gets the page's GPU budget less the picture's grid; its textures
+  hold a quarter more blocks than the first mesh with the holes moved off their block
+  corners. The orbit preset: 740 blocks at the start, 824 at most, textures for 1089,
+  2.15 GB, with the $`128^3`$ picture about 2.4 GB, inside the default 2.5 GB.
+- **Measured on the page** (RTX A5000): the orbit loads in 38 s (the constraint solve in a
+  worker) and runs at 2.1 s per M, 300 M in about 11 minutes; one hole (347 blocks once it
+  has moved off the corner) at 0.9 s per M, its horizon's mass 1.000 at $`t = 7`$.
+- **A bug found on the way.** With gas, ghost cells formed in two steps (section 9) sent
+  `nr-star-moving` non-finite at $`t = 70`$; formed the direct way it runs to 200 as before.
+  It was not rerun when the two steps went in. With gas the direct way is now the default
+  (`BlocksConfig.directGhosts`); why the two steps fail there is not found (the star at
+  rest and every vacuum test pass either way).
+
+### Not done
+
+- **Gas with the evolving metric on the page**: the `tov` part and the star presets
+  (ringing, collapsing). `coupled.ts` runs them in the tests only; the page's adaptive mesh
+  would have to be the one the metric follows.
+- **Files.** The metric is not in saved states, checkpoints or `.athdf` outputs: a saved
+  state of these presets holds the picture only, and loading one does not resume the run.
+- **The picture is a resample** on a uniform grid of the box drawn (128 cells across by
+  default): the fine cells at a hole are not seen, and the blocks of the metric's mesh are
+  not drawn. Probes, profiles and statistics read that grid.
+- **Holes off the plane $`z = 0`$, spins not along z, more than two holes, the gauge and
+  damping parameters as options.**
+- **The paper's subsection**, and the measured tables in docs/numerics.md beyond its
+  summary. This plan stays until those are done.
 
 ## 11. Stage 8: open
 

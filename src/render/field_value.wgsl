@@ -37,6 +37,7 @@ const F_VAPOR = 39u;     // the mass fraction of an ANEOS material in vapor
 const F_SIGMA = 40u;       // relativity with a field: the magnetization b^2 / rho of the gas's frame
 const F_ENERGY = 41u;      // relativity: -u_t, the energy per unit rest mass as seen from far away (W without a metric)
 const F_ANGMOM = 42u;      // general relativity: u_phi about the hole's axis, per unit rest mass
+const F_SPACETIME = 43u;   // an evolving metric (gr/z4c_blocks_show.wgsl wrote the state): lapse, chi, K, |shift|, r Re psi4, r Im psi4, the Hamiltonian constraint
 const F_LORENTZ = 37u;     // special relativity (hydro/sr.wgsl): the Lorentz factor; 1 in a Newtonian run
 
 // Mass fraction of species V.sp.x at texel c of the state: its rho X over the sum of all of
@@ -62,6 +63,17 @@ fn field_needs_grad(f: u32) -> bool {
 // gravitational potential phi (self-gravity, point masses, an accelerating frame and a uniform
 // field together). g_dx is the cell size.
 fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f32) -> f32 {
+  if (f >= F_SPACETIME) {
+    switch (f - F_SPACETIME) {
+      case 0u { return u1.x; }
+      case 1u { return u1.y; }
+      case 2u { return u1.z; }
+      case 3u { return u2.z; }
+      case 4u { return u2.x; }
+      case 5u { return u2.y; }
+      default { return u1.w; }
+    }
+  }
   var rho = max(u1.x, P.rho_floor);
   var v = u1.yzw / rho;
   var eint = u2.y;

@@ -3,6 +3,7 @@
 // the state to a new mesh: each cell of each new leaf (DEST) is read from the old mesh, copied,
 // averaged or interpolated as the old leaf over it is of the same level, finer or coarser.
 #include "gr/z4c_blocks.wgsl"
+#include <metric_span>
 #include "gr/z4c_blocks_pro.wgsl"
 
 override GHOSTS: i32 = 2;
@@ -21,7 +22,8 @@ override TWO_STEP: i32 = 1;
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let w = BS + 2 * GHOSTS;
-  let c = vec3i(gid);
+  // (The textures written start at the layer mb_layer0() of slots: a few layers at a time.)
+  let c = vec3i(gid) + vec3i(0, 0, mb_layer0() * w);
   let s = c / w;
   if (s.x >= ZP.atlas || s.y >= ZP.atlas) { return; }
   let slot = s.x + ZP.atlas * (s.y + ZP.atlas * s.z);
@@ -34,11 +36,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     v = mb_direct(slot, l);
   } else {
     let src = mb_src(leaf.x, g);
-    // Which side of the leaf a ghost cell lies on, along each axis (0: within its span, or
-    // folded back by a mirror or an outgoing edge), for the interpolation from a coarser leaf.
-    let n = (ZP.root * BS) << vec3u(u32(leaf.x));
-    var away = vec3i(l >= vec3i(BS)) - vec3i(l < vec3i(0));
-    away = select(away, vec3i(0), ((g < vec3i(0)) & (ZP.lo != vec3i(0))) | ((g >= n) & (ZP.hi != vec3i(0))));
+    let away = mb_away(leaf.x, l, g, src);
     if (GHOSTS > 0 && TWO_STEP > 0 && leaf.x > 0) {
       // Under a coarser leaf: left to gr/z4c_blocks_finish.wgsl where its columns are whole.
       let f = mb_find(leaf.x, src.q / BS);
@@ -49,10 +47,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     v = mb_ghost(mb_value(leaf.x, src.q, away), src);
   }
-  textureStore(OUT0, c, v.t0);
-  textureStore(OUT1, c, v.t1);
-  textureStore(OUT2, c, v.t2);
-  textureStore(OUT3, c, v.t3);
-  textureStore(OUT4, c, v.t4);
-  textureStore(OUT5, c, v.t5);
+  textureStore(OUT0, vec3i(gid), v.t0);
+  textureStore(OUT1, vec3i(gid), v.t1);
+  textureStore(OUT2, vec3i(gid), v.t2);
+  textureStore(OUT3, vec3i(gid), v.t3);
+  textureStore(OUT4, vec3i(gid), v.t4);
+  textureStore(OUT5, vec3i(gid), v.t5);
 }

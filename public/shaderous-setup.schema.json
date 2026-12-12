@@ -820,6 +820,40 @@
        "description": "Cells beyond this radius are held at their initial state too, which feeds a steady inflow from outside. 0: none (the box faces decide)",
        "minimum": 0,
        "maximum": 1000000000
+      },
+      "evolve": {
+       "type": "boolean",
+       "title": "Evolving metric (black holes)",
+       "description": "Black holes in vacuum, with the metric itself evolved (the Z4c equations with moving punctures, G = c = 1): the setup’s black holes move, merge and ring, and the wave is read far out. There is no gas: the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes"
+      },
+      "extent": {
+       "type": "number",
+       "title": "Metric box half-width",
+       "description": "An evolving metric: how far its own box reaches from the holes’ center, in units of M (a multiple of 64). The waves leave through its faces; farther is cleaner and costs few blocks",
+       "minimum": 64,
+       "maximum": 1024
+      },
+      "levels": {
+       "type": "integer",
+       "title": "Refinement about the holes",
+       "description": "An evolving metric: levels of refinement about each hole below the coarsest cells of 4 M: 5 gives cells of M/8 at the holes, 7 of M/32 (a hole of mass 1/2 needs M/32 to keep its orbit)",
+       "minimum": 3,
+       "maximum": 9
+      },
+      "zone": {
+       "type": "number",
+       "title": "Wave zone radius",
+       "description": "An evolving metric: cells are of M/2 at least out to this radius, and the gravitational wave is read on the sphere at 5/6 of it",
+       "minimum": 8,
+       "maximum": 256
+      },
+      "half": {
+       "enum": [
+        "auto",
+        "off"
+       ],
+       "title": "Half the space",
+       "description": "An evolving metric: two equal holes, each the other turned half way about the z axis, are the same after half a turn, and only half of space need be evolved (half the memory and the time). Automatic: where the holes have that symmetry"
       }
      },
      "additionalProperties": false
@@ -1581,7 +1615,7 @@
      "title": "Opening field",
      "description": "The quantity shown when the setup opens (the View panel’s Field, by its number)",
      "minimum": 0,
-     "maximum": 42
+     "maximum": 49
     },
     "log": {
      "type": "boolean",
@@ -3311,6 +3345,60 @@
         "type": "number",
         "title": "Strength, upward",
         "description": "Instead of a vector: a strength along the axis drawn upward (y in 2D, z in 3D)"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "object",
+      "title": "Black hole",
+      "properties": {
+       "kind": {
+        "const": "puncture"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "mass": {
+        "type": "number",
+        "title": "Mass parameter",
+        "description": "The puncture’s mass parameter. The hole’s own mass is a little more with momentum, spin or another hole near (0.483 gives 0.505 in the orbit preset)",
+        "minimum": 0.001,
+        "maximum": 1000
+       },
+       "pos": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "title": "Position",
+        "description": "Where the hole starts, from the origin, in the plane z = 0"
+       },
+       "momentum": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "title": "Momentum",
+        "description": "The hole’s linear momentum, in the plane z = 0. Two holes’ momenta are to sum to zero, or the pair drifts off"
+       },
+       "spin": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "title": "Spin",
+        "description": "The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data)"
        }
       },
       "required": [

@@ -19,10 +19,12 @@ fn red_cell(c: vec3i) -> Red {
   r[8] = 0.0;
   r[9] = 3.0e38;
   r[10] = 0.0;
-  let m = mb_at(c);
+  // (The reduction runs over the layers of slots the ghosted textures hold.)
+  let ct = c + vec3i(0, 0, mb_layer0() * BS);
+  let m = mb_at(ct);
   if (m.slot < 0) { return r; }
   var k = z4c_con(m.ghosted, m.dx);
-  if (Z4C_MATTER) { k = z4c_matter_con(k, c); }
+  if (Z4C_MATTER) { k = z4c_matter_con(k, ct); }
   let inside = sqrt(dot(m.pos, m.pos)) < ZP.rmin;
   let vol = m.dx * m.dx * m.dx;
   let a = select(k[0] * k[0] * vol, vec4f(0.0), inside);
