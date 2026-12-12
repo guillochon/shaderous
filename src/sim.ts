@@ -2834,7 +2834,7 @@ export class Sim implements Simulation {
           holes: st.holes, extent: st.extent, dx0: 4, levels: st.levels, reach: 32, zone: st.zone,
           symmetry: st.half === 'auto' && halfTurnSymmetric(st.holes) ? 'halfturn' : 'none',
           budget: Math.max(0.2 * 2 ** 30, memoryBudget() - host - 0.2 * 2 ** 30),
-        }, (text) => setLoadStage(text));
+        }, (text) => setLoadStage(text), cfg.restart?.spacetime);
       } catch (e) {
         sim.destroy();
         throw e;

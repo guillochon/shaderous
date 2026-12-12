@@ -50,6 +50,7 @@ export function snapshotReader(s: Snapshot): AthdfReader {
     },
     readFaces: () => new Float32Array(0),
     readParticles: () => null,
+    readSpacetime: () => null,
     finish: (t) => t,
     close: () => {},
   };

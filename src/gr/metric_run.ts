@@ -16,7 +16,8 @@ import type { Puncture } from '../reference/bowen_york';
 import { solvePuncturesOffThread } from './puncture_solve';
 import { MetricBlocks, type BlockEdge } from './z4c_blocks';
 import { Holes, geometry, harmonics, horizon, psi4, radiated, type Horizon, type V3 } from './z4c_holes';
-import { ball, fieldsOnLeaves, type MetricMesh } from './z4c_mesh';
+import { ball, buildMesh, fieldsOnLeaves, type MetricMesh } from './z4c_mesh';
+import type { SnapshotSpacetime } from '../io/snapshot';
 
 export interface MetricRunConfig {
   holes: Puncture[];
@@ -131,6 +132,22 @@ function layoutOf(c: MetricRunConfig): Layout {
   return { origin, root, edges, turn, start, mesh };
 }
 
+/** The mesh a saved run had: the tree whose leaves are the file's. */
+function savedMesh(saved: SnapshotSpacetime, root: V3): MetricMesh {
+  const info = saved.info as { root?: number[] };
+  if (!info.root || info.root.some((r, a) => r !== root[a])) throw new Error('The file’s black holes were run in another box (its size, or half the space where this run takes the whole): load it with the setup it was saved from');
+  const split = new Set<string>();
+  let deep = 0;
+  for (let b = 0; b < saved.levels.length; b++) {
+    const l = saved.levels[b];
+    deep = Math.max(deep, l);
+    for (let s = 1; s <= l; s++) split.add(`${l - s},${saved.locations[3 * b] >> s},${saved.locations[3 * b + 1] >> s},${saved.locations[3 * b + 2] >> s}`);
+  }
+  const mesh = buildMesh(root, deep, (l, x, y, z) => split.has(`${l},${x},${y},${z}`));
+  if (mesh.leaves.length !== saved.levels.length) throw new Error('The file’s metric does not hold a whole mesh');
+  return mesh;
+}
+
 /** The blocks the first mesh of a run has, and the GPU memory a metric of that many takes with a fifth to spare: to refuse a run before making it. */
 export function metricRunSize(c: MetricRunConfig): { blocks: number; bytes: number } {
   const blocks = layoutOf(c).mesh.leaves.length;
@@ -173,7 +190,7 @@ export class MetricRun {
    * The run made and its data loaded. `onStage` is told what is being done (the solve takes
    * most of a minute for holes with momentum or spin).
    */
-  static async create(device: GPUDevice, cfg: MetricRunConfig, onStage: (text: string) => void = () => {}): Promise<MetricRun> {
+  static async create(device: GPUDevice, cfg: MetricRunConfig, onStage: (text: string) => void = () => {}, saved?: SnapshotSpacetime): Promise<MetricRun> {
     const refusal = mirrorRefusal(cfg.holes);
     if (refusal) throw new Error(refusal);
     if (cfg.symmetry === 'halfturn' && !halfTurnSymmetric(cfg.holes)) throw new Error('Half the space is enough only for two equal holes, each the other turned half way about z');
@@ -182,17 +199,23 @@ export class MetricRun {
     // (A hole on a corner of its blocks, as one at the origin is, has the fewest blocks about it
     // that it can: once it has moved at all it has more. Room is made for that.)
     const moved = Holes.mesh(lay.root, lay.start.map((p) => [p[0] + 1e-3, p[1] + 1e-3, p[2]] as V3), cfg.levels, cfg.reach, cfg.dx0, lay.origin, ball([0, 0, 0], cfg.zone, 3, cfg.dx0, lay.origin), 16, lay.turn).leaves.length;
-    const wanted = Math.max(lay.mesh.leaves.length, moved);
+    // A run saved: its mesh, in place of the first one (which a restart goes back to).
+    const first = saved ? savedMesh(saved, lay.root) : lay.mesh;
+    const wanted = Math.max(lay.mesh.leaves.length, moved, first.leaves.length);
     const capacity = Math.max(lay.mesh.leaves.length, Math.min(Math.ceil(1.25 * wanted), Math.floor(cfg.budget / per)));
     if (MetricBlocks.bytes(lay.mesh.leaves.length, true) > cfg.budget) {
       throw new Error(`These holes need ${lay.mesh.leaves.length} blocks, ${(MetricBlocks.bytes(lay.mesh.leaves.length, true) / 2 ** 30).toFixed(1)} GB of GPU memory, more than the ${(cfg.budget / 2 ** 30).toFixed(1)} GB allowed: fewer levels, a smaller box or wave zone, or half the space where the holes allow it`);
     }
     onStage('Compiling the equations');
     const params = { sigma: cfg.sigma ?? 0.2, ...(cfg.eta !== undefined ? { eta: cfg.eta } : {}) };
-    const m = await MetricBlocks.create(device, { dx0: cfg.dx0, origin: lay.origin, edges: lay.edges, params, capacity }, lay.mesh);
+    const m = await MetricBlocks.create(device, { dx0: cfg.dx0, origin: lay.origin, edges: lay.edges, params, capacity }, first);
     const run = new MetricRun(m, cfg, lay);
     await Promise.all([m.enableBins(0.25), m.prepareShow()]);
-    await run.load(onStage);
+    if (saved) {
+      run.saved = { from: saved, mesh: first };
+      await run.resume(saved, onStage);
+    }
+    else await run.load(onStage);
     return run;
   }
 
@@ -229,13 +252,91 @@ export class MetricRun {
     await this.tally(true);
   }
 
+  /**
+   * The run as it stands, to save: the mesh's leaves, their fields, and the holes followed, the
+   * wave's history (for the energy carried off) and the time. A run that goes on from it takes
+   * its first step as a run's first (the per-level paces start anew), so it is the same run to
+   * the scheme's accuracy, not to the bit.
+   */
+  async save(): Promise<SnapshotSpacetime> {
+    while (this.busy) await new Promise((r) => setTimeout(r, 5));
+    this.busy = true;
+    try {
+      const { m } = this;
+      const leaves = m.mesh.leaves;
+      const fields = await m.read();
+      return {
+        levels: Int32Array.from(leaves.map((l) => l.level)),
+        locations: Int32Array.from(leaves.flatMap((l) => [l.x, l.y, l.z])),
+        perBlock: fields.length / leaves.length,
+        fields,
+        info: {
+          t: this.t, steps: m.steps, root: this.lay.root, holes: this.track.at.map((p) => [...p]), mass: this.adm, mergedAt: this.tallies.mergedAt,
+          wave: { t: this.history.t, psi: this.history.psi }, levelsMax: this.cfg.levels, extent: this.cfg.extent, symmetry: this.cfg.symmetry,
+        },
+      };
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Goes on from a run saved (save()): this metric's mesh is already that one's (create). */
+  private async resume(saved: SnapshotSpacetime, onStage: (text: string) => void): Promise<void> {
+    const { cfg, m } = this;
+    const info = saved.info as { t: number; steps: number; holes: V3[]; mass: number; mergedAt: number | null; wave: { t: number[]; psi: [number, number][][] } };
+    onStage('Loading the black holes’ saved state');
+    await new Promise((r) => setTimeout(r));
+    // Each leaf's fields to where the textures hold them (as fieldsOnLeaves lays them out).
+    const { atlas: A, layers: Lz, block: B } = m.layout;
+    const nx = A * B;
+    const B3 = B ** 3;
+    if (saved.perBlock !== NF * B3) throw new Error('The file’s metric is not one this version reads (its fields or its blocks differ)');
+    const where = new Map<string, number>();
+    for (let b = 0; b < saved.levels.length; b++) where.set(`${saved.levels[b]},${saved.locations[3 * b]},${saved.locations[3 * b + 1]},${saved.locations[3 * b + 2]}`, b);
+    const tex = Array.from({ length: Math.ceil(NF / 4) }, () => new Float32Array(4 * nx * nx * Lz * B));
+    m.mesh.leaves.forEach((l, slot) => {
+      const b = where.get(`${l.level},${l.x},${l.y},${l.z}`);
+      if (b === undefined) throw new Error('The file’s metric does not hold the mesh its own list of blocks gives');
+      const sx = slot % A, sy = Math.floor(slot / A) % A, sz = Math.floor(slot / (A * A));
+      for (let f = 0; f < NF; f++) {
+        const src = saved.fields.subarray((b * NF + f) * B3, (b * NF + f + 1) * B3);
+        const t = tex[f >> 2];
+        for (let k = 0; k < B; k++) for (let j = 0; j < B; j++) {
+          const row = 4 * (sx * B + nx * (sy * B + j + nx * (sz * B + k))) + (f & 3);
+          const o = B * (j + B * k);
+          for (let i = 0; i < B; i++) t[row + 4 * i] = src[o + i];
+        }
+      }
+    });
+    if (this.destroyed) return;
+    await m.setTexturesInParts(tex);
+    m.t = info.t;
+    m.steps = info.steps;
+    this.track = new Holes(m, info.holes, cfg.levels, cfg.reach, ball([0, 0, 0], cfg.zone, 3, cfg.dx0, this.lay.origin));
+    this.track.bins = true;
+    this.dt = 0.5 * Math.min(m.dxFinest, cfg.dx0 / 2 ** cfg.levels);
+    this.chunk = m.binsDt(this.dt);
+    this.t = info.t;
+    this.adm = info.mass;
+    this.history = { t: [...info.wave.t], psi: info.wave.psi.map((v) => v.map((c) => [c[0], c[1]] as [number, number])) };
+    this.guesses.clear();
+    this.lastTally = this.lastHorizon = -Infinity;
+    this.tallies = this.blank();
+    this.tallies.mergedAt = info.mergedAt;
+    await this.tally(true);
+  }
+
+  private saved?: { from: SnapshotSpacetime; mesh: MetricMesh };
+
   /** Back to the start: the first mesh and the data again. */
   async reset(): Promise<void> {
     while (this.busy) await new Promise((r) => setTimeout(r, 5));
     this.busy = true;
     try {
-      this.m.remesh(this.lay.mesh);
-      await this.load(() => {});
+      // (A run that went on from a file goes back to the file's state.)
+      this.m.remesh(this.saved?.mesh ?? this.lay.mesh);
+      if (this.saved) await this.resume(this.saved.from, () => {});
+      else await this.load(() => {});
     } finally {
       this.busy = false;
     }
@@ -286,6 +387,11 @@ export class MetricRun {
     // The wave, every half M (its energy is an integral over time).
     if (all || this.t - (this.history.t[this.history.t.length - 1] ?? -Infinity) >= 0.5 - 1e-9) {
       const modes = await psi4(m, this.waveRadius);
+      // (A run gone on from a file reads the wave again at the time its history ends.)
+      if (this.history.t[this.history.t.length - 1] === this.t) {
+        this.history.t.pop();
+        this.history.psi.pop();
+      }
       this.history.t.push(this.t);
       this.history.psi.push(modes);
       y.psi4 = this.waveRadius * Math.hypot(modes[4][0], modes[4][1]);

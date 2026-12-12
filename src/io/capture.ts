@@ -202,6 +202,8 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
   // solved for the temperature cell by cell takes microseconds a cell, half a minute on a mesh of
   // 6 million cells, all that time on the page's one thread, which drives the run too.
   const defer = !!opts.deferPressure && cfg.relativity !== 'special' && eosSolves(cfg.eos);
+  // Black holes with the metric evolved: the metric's own run (the cells above are its picture).
+  const spacetime = sim instanceof Sim && sim.spacetime ? await sim.spacetime.save() : undefined;
   const prim = primitivesFrom(cfg, u1, u2, X, opts.lazyPressure || defer, rel);
   if (defer) delete (prim as Partial<typeof prim>).press;
   return {
@@ -209,6 +211,7 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
     data: { ...prim, ...Object.fromEntries((cfg.problem.species ?? []).map((k, i) => [k, X[i]])), ...mag, ...rad },
     ...(faces ? { faces } : {}),
     ...(particles ? { particles } : {}),
+    ...(spacetime ? { spacetime } : {}),
     ...(opts.lazyPressure ? { pressureAt: pressureOf(cfg, u1, u2, X) } : {}),
     ...(defer ? { eint: eintOf(u2), pressureSource: pressureSourceOf(cfg) } : {}),
   };
@@ -356,7 +359,7 @@ export function restartFrom(snap: Snapshot, problem: Problem, adaptive: boolean,
   // (A spherical run's setup takes (r, theta, phi), its mesh code positions: sphericalMatch.)
   const frac = sph ? sph.code : (x: number, a: number) => (Math.abs(side[a] - box) < 1e-9 * box ? x / box - flo[a] / box : (x - flo[a]) / side[a]);
   const cellFrac = sph ? sph.coords : frac;
-  const restart: Restart = { time: snap.time, steps: snap.steps, masses: snap.meta?.masses ?? (snap.meta?.perturber ? [snap.meta.perturber] : undefined), debris: snap.meta?.debris, ...(snap.meta?.frame ? { frame: snap.meta.frame } : {}), ...(snap.meta?.orbitOmega !== undefined ? { orbitOmega: snap.meta.orbitOmega } : {}), ...(snap.particles ? { particles: snap.particles } : {}) };
+  const restart: Restart = { ...(snap.spacetime ? { spacetime: snap.spacetime } : {}), time: snap.time, steps: snap.steps, masses: snap.meta?.masses ?? (snap.meta?.perturber ? [snap.meta.perturber] : undefined), debris: snap.meta?.debris, ...(snap.meta?.frame ? { frame: snap.meta.frame } : {}), ...(snap.meta?.orbitOmega !== undefined ? { orbitOmega: snap.meta.orbitOmega } : {}), ...(snap.particles ? { particles: snap.particles } : {}) };
   if (adaptive) {
     // Levels count from the root grid, and the file's root may not be the run's.
     const shift = Math.round(Math.log2(snap.rootSize[0] / rootCells));

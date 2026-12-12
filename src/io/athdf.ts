@@ -226,6 +226,32 @@ function writeInto(lib: Library, name: string, s0: Snapshot, gzip: number): void
     }
   }
 
+  if (s.spacetime) {
+    // An evolving metric's own run (Snapshot.spacetime), for a restart: a few leaves at a time.
+    const m = s.spacetime;
+    const nl = m.levels.length;
+    const slab = Math.max(1, Math.floor((64 << 20) / (4 * m.perBlock)));
+    const first = Math.min(nl, slab);
+    const set = f.create_dataset({
+      name: 'ShaderousMetric',
+      data: m.fields.subarray(0, first * m.perBlock),
+      shape: [first, m.perBlock],
+      maxshape: [nl, m.perBlock],
+      chunks: [1, m.perBlock],
+      dtype: '<f4',
+      ...(gzip > 0 ? { compression: 'gzip', compression_opts: gzip } : {}),
+    });
+    if (nl > first) set.resize([nl, m.perBlock]);
+    for (let b = first; b < nl; b += slab) {
+      const e = Math.min(nl, b + slab);
+      set.write_slice([[b, e], []], m.fields.subarray(b * m.perBlock, e * m.perBlock));
+    }
+    const where = new Int32Array(4 * nl);
+    for (let b = 0; b < nl; b++) where.set([m.levels[b], m.locations[3 * b], m.locations[3 * b + 1], m.locations[3 * b + 2]], 4 * b);
+    f.create_dataset({ name: 'ShaderousMetricBlocks', data: where, shape: [nl, 4], dtype: '<i4' });
+    f.create_attribute('ShaderousMetricInfo', JSON.stringify(m.info));
+  }
+
   if (s.particles && s.particles.mass.length > 0) {
     // Light particles (Snapshot.particles): position, velocity and mass a row, and their flags.
     const p = s.particles;
@@ -272,6 +298,8 @@ function readFrom(lib: Library, name: string): Snapshot {
     if (r.hasFaces) snap.faces = r.readFaces(0, r.blocks);
     const particles = r.readParticles();
     if (particles) snap.particles = particles;
+    const spacetime = r.readSpacetime();
+    if (spacetime) snap.spacetime = spacetime;
     return r.finish(snap);
   } finally {
     r.close();
@@ -303,6 +331,8 @@ export interface AthdfReader {
   readFaces(b0: number, b1: number): Float32Array;
   /** the light particles, if the file has any (ShaderousParticles) */
   readParticles(): Snapshot['particles'] | null;
+  /** an evolving metric's run, if the file has one (ShaderousMetric) */
+  readSpacetime(): Snapshot['spacetime'] | null;
   /** turn a snapshot read from this file into the program's axis order (a cylindrical file's) */
   finish(s: Snapshot): Snapshot;
   close(): void;
@@ -465,6 +495,27 @@ export function openAthdf(lib: Library, name: string): AthdfReader {
           out.mass[i] = r[7 * i + 6];
         }
         return out;
+      },
+      readSpacetime() {
+        const set = f.get('ShaderousMetric') as H5Dataset | null;
+        const blocks = f.get('ShaderousMetricBlocks') as H5Dataset | null;
+        const info = f.attrs.ShaderousMetricInfo?.value;
+        if (!set?.shape || !blocks?.shape || typeof info !== 'string') return null;
+        const [nl, perBlock] = set.shape;
+        const where = Int32Array.from(blocks.value as ArrayLike<number>);
+        const levels = new Int32Array(nl);
+        const locations = new Int32Array(3 * nl);
+        for (let b = 0; b < nl; b++) {
+          levels[b] = where[4 * b];
+          locations.set(where.subarray(4 * b + 1, 4 * b + 4), 3 * b);
+        }
+        const fields = new Float32Array(nl * perBlock);
+        const slab = Math.max(1, Math.floor((64 << 20) / (4 * perBlock)));
+        for (let b = 0; b < nl; b += slab) {
+          const e = Math.min(nl, b + slab);
+          fields.set(set.slice([[b, e], []]) as ArrayLike<number>, b * perBlock);
+        }
+        return { levels, locations, perBlock, fields, info: JSON.parse(info) as Record<string, unknown> };
       },
       finish: (s) => (cyl ? { ...swapAxes23(s, false), ndim: 2, geometry: 'cylindrical' } : s),
       close: () => void f.close(),

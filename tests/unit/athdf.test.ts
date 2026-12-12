@@ -232,6 +232,28 @@ describe('Athena++ HDF5 snapshots', () => {
     expect(Array.from(back.particles!.flags.subarray(0, 9))).toEqual([32, 0, 0, 32, 0, 0, 32, 0, 0]);
   });
 
+  it('keeps an evolving metric’s run, compressed or not', async () => {
+    for (const gzip of [0, 1]) {
+      const s = sample();
+      const perBlock = 24 * 8;
+      const leaves = [[1, 0, 0, 0], [1, 1, 0, 0], [0, 1, 0, 0]];
+      s.spacetime = {
+        levels: Int32Array.from(leaves.map((l) => l[0])),
+        locations: Int32Array.from(leaves.flatMap((l) => l.slice(1))),
+        perBlock,
+        fields: Float32Array.from({ length: leaves.length * perBlock }, (_, i) => Math.sin(i)),
+        info: { t: 1.5, holes: [[1, 0, 0]], wave: { t: [0, 0.5], psi: [[[1, 2]], [[3, 4]]] } },
+      };
+      const back = await readAthdf(await writeAthdf(s, h5, gzip), h5);
+      expect(Array.from(back.spacetime!.levels)).toEqual([1, 1, 0]);
+      expect(Array.from(back.spacetime!.locations)).toEqual(Array.from(s.spacetime.locations));
+      expect(back.spacetime!.perBlock).toBe(perBlock);
+      expect(Array.from(back.spacetime!.fields)).toEqual(Array.from(s.spacetime.fields));
+      expect(back.spacetime!.info).toEqual(s.spacetime.info);
+    }
+    expect((await readAthdf(await writeAthdf(sample(), h5), h5)).spacetime).toBeUndefined();
+  });
+
   it('rejects files that are not snapshots', async () => {
     await expect(readAthdf(new Uint8Array([1, 2, 3, 4]), h5)).rejects.toThrow(/not an HDF5 file/);
   });

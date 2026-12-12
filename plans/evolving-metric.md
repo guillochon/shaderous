@@ -992,13 +992,21 @@ whole face, so it is not done.
   (`BlocksConfig.directGhosts`); why the two steps fail there is not found (the star at
   rest and every vacuum test pass either way).
 
+### Done (2026-12-12): files
+
+The metric's run is in saved states and checkpoints (`Snapshot.spacetime`,
+`MetricRun.save` and `resume`; datasets `ShaderousMetric`, `ShaderousMetricBlocks`, attribute
+`ShaderousMetricInfo`), and a run goes on from one (docs/numerics.md). Measured on the page:
+one hole (347 blocks) 140 MB written in 4.8 s; the head-on pair (681 blocks) 246 MB, saved
+at 20, loaded, run to 30: constraint 1.13484e-4 against 1.13484e-4 never stopped, wave
+1.7228e-4 against 1.7223e-4. Not tested: the orbit preset's file (about 320 MB), a file
+written compressed from the page, the headless runner.
+
 ### Not done
 
 - **Gas with the evolving metric on the page**: the `tov` part and the star presets
   (ringing, collapsing). `coupled.ts` runs them in the tests only; the page's adaptive mesh
   would have to be the one the metric follows.
-- **Files.** The metric is not in saved states, checkpoints or `.athdf` outputs: a saved
-  state of these presets holds the picture only, and loading one does not resume the run.
 - **The picture is a resample** on a uniform grid of the box drawn (128 cells across by
   default): the fine cells at a hole are not seen, and the blocks of the metric's mesh are
   not drawn. Probes, profiles and statistics read that grid.

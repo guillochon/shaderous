@@ -54,6 +54,8 @@ export interface Snapshot {
   faces?: Float32Array;
   /** light particles, if the run has any (ShaderousParticles in an .athdf file) */
   particles?: SnapshotParticles;
+  /** black holes with the metric evolved (SimConfig.spacetime): the metric's own run, to go on from (ShaderousMetric in an .athdf file) */
+  spacetime?: SnapshotSpacetime;
   /** written by this program: enough to set the run up again exactly */
   meta?: SnapshotMeta;
   /**
@@ -353,7 +355,23 @@ export class SnapshotSampler {
 }
 
 /** How a run is started from a snapshot instead of from its preset's initial conditions. */
+/**
+ * The run of an evolving metric (gr/metric_run.ts), as saved: the leaves of its mesh (level
+ * and block coordinates on that level), each leaf's fields (`perBlock` numbers a leaf: every
+ * field over the block's cells as [z][y][x], the fields in the order of reference/z4c.ts), and
+ * what the run keeps beside them, as plain numbers (`info`: MetricRun.save).
+ */
+export interface SnapshotSpacetime {
+  levels: Int32Array;
+  locations: Int32Array; // 3 per leaf
+  perBlock: number;
+  fields: Float32Array;
+  info: Record<string, unknown>;
+}
+
 export interface Restart {
+  /** black holes with the metric evolved: the metric's run as saved, in place of new data */
+  spacetime?: SnapshotSpacetime;
   time: number;
   steps: number;
   /** the point masses' state, laid over the preset's */

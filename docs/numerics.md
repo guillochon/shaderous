@@ -6010,7 +6010,17 @@ are evolved in half of space (the face between the halves is filled from the blo
 other side, turned). Ghost cells are held for a window of blocks at a time, so that the
 orbit and merger of two holes (cells of $`M/32`$, box $`192M`$ away) takes 2.2 GB and runs
 at about 2 s per $`M`$ on an RTX A5000. Gas with an evolving metric is in the tests only
-(`nr-star-*`), and the metric is not written to saved states.
+(`nr-star-*`).
+
+A saved state or checkpoint of such a run (`.athdf`) holds the metric's own run beside the
+picture's cells: every leaf's fields (`ShaderousMetric`, a row a leaf), the leaves' levels and
+places (`ShaderousMetricBlocks`), and the holes followed, the wave's history and the time
+(the attribute `ShaderousMetricInfo`); 0.39 MB a block uncompressed. Loaded, the run goes on
+from there on the file's mesh, and Restart returns to the file's state. The first step after
+is taken as a run's first (the per-level paces start anew), so the run that goes on agrees
+with the one never stopped to rounding's growth, not to the bit: the head-on collision saved
+at $`t = 20`$ and both read at $`t = 30`$ agree to 5e-6 in the constraint and the least
+lapse, 3e-4 in the wave. A file is read only into the box and symmetry it was saved with.
 
 On blocks each level can step at its own pace (`MetricBlocks.stepBins`): a ghost cell under a
 leaf of another pace is read from that leaf's state brought to the stage's time by the
