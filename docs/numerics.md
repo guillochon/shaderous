@@ -6015,9 +6015,11 @@ Black holes with momentum and spin start from Bowen-York punctures
 float64 on a stretched lattice whose Laplacian is diagonalized axis by axis. A hole of spin 0.4
 keeps it to 1% at cells of 1/32 and loses 16% at cells of 1/8 (`nr-spin`). Two equal holes from
 the data of run R1 of [Brügmann et al. 2008](https://doi.org/10.1103/PhysRevD.77.024027)
-(`nr-orbit`, cells of $`M/32`$ at the holes) turn 2.0 times and merge; they radiate 3.59% of
-the mass in $`l = 2`$ (published 3.52%) and leave a hole of spin 0.681 (published 0.688). The
-merger is late: the wave peaks at $`t = 232.5`$ at $`r = 40`$ against the published 203.9.
+(`nr-orbit` and `nr-orbit-fine`, cells of $`M/32`$ and $`M/64`$ at the holes) turn 2.0 and
+1.84 times and merge (published: about 1.8); they radiate 3.59% and 3.54% of the mass in
+$`l = 2`$ (published 3.52%) and leave a hole of spin 0.681 and 0.686 (published 0.688). The
+merger is late, by an amount that halves with the cell: the wave peaks at $`t = 232.5`$ and
+217.0 at $`r = 40`$ against the published 203.9.
 
 **The gas on a stored metric** (stage 4 of that plan; `src/gr/stored.ts`,
 `SimConfig.metric.stored`) is the step toward joining them: in place of the closed form, the

@@ -554,6 +554,21 @@ export const NR_TESTS: TestDef[] = [
       };
     },
   },
+  {
+    id: 'nr-orbit-fine',
+    name: 'Evolving metric on blocks: the orbit of nr-orbit with cells half the size at the holes',
+    criterion: 'The run of nr-orbit on nine levels (cells of 1/64 at the holes), to t = 280: every field finite, the Hamiltonian constraint (the punctures included) below 2e-3 throughout and below 1e-4 at the end; the holes turn between 1.7 and 2.0 times before the lapse at the center falls below 0.3, which it does within 10 of t = 160 (published: about 1.8 orbits, merger at roughly 160); |psi4_22| at 40 peaks after the published 203.9 by no more than 8% (at 217: 232.5 with cells twice the size, so the lateness of nr-orbit is resolution, and halves with the cell); the energy radiated in l = 2 within 2% of the published 3.52%; the angular momentum left inside radius 8 within 1% of the published 0.634, and the spin it gives with the mass less the energy radiated within 1% of 0.688; the spin from the frequency of the ring-down within 4%',
+    async run(gpu) {
+      const r = await orbit(gpu, { dx0: 4, levels: 8, tEnd: 280, bins: true });
+      const spin = r.J8 / r.mf ** 2;
+      return {
+        pass: r.finite && r.hamMax < 2e-3 && Number(r.metrics.ham_end) < 1e-4 && r.orbitsAtLapse > 1.7 && r.orbitsAtLapse < 2.0 && Math.abs(r.tLapse - 160) < 10
+          && r.peakAt > 203.9 && r.peakAt < 1.08 * 203.9 && Math.abs((100 * r.E) / 3.52 - 1) < 0.02 && Math.abs(r.J8 / 0.634 - 1) < 0.01 && Math.abs(spin / 0.688 - 1) < 0.01
+          && Math.abs(r.jRing / 0.688 - 1) < 0.04,
+        metrics: { ...r.metrics, final_spin_from_angular_momentum_inside_8: spin, published: 'orbits 1.8, merger at roughly 160, peak of psi4_22 at 40 at 203.9, radiated 3.52%, J 0.634, spin 0.688' },
+      };
+    },
+  },
 ];
 
 /**

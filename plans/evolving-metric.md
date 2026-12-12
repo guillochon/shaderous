@@ -9,7 +9,8 @@ and on refined blocks (`src/gr/coupled.ts`, section 8): a star holds itself up a
 the published frequency, moves across the mesh, and one on the unstable branch collapses to a
 black hole of its mass. Two black holes with momentum (Bowen-York data,
 `src/reference/bowen_york.ts`) orbit twice and merge: the energy radiated and the final spin
-are within 2% of the published run, the merger 14% late at cells of $`M/32`$ (section 9).
+are within 2% of the published run at cells of $`M/32`$ and within 0.6% at $`M/64`$, the
+merger 14% and 6% late (section 9).
 Open: the wave of two holes converges at about order 2.8 (section 6); no magnetic field on a
 stored or evolving metric (sections 7, 8); no horizon finder for a hole that moves or spins
 fast (section 9). Nothing is offered as an option or a preset yet (stage 7).
@@ -763,32 +764,37 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
   $`z > 0`$ of a box of side 384, eight levels with cells of $`M/32`$ at the holes, cells of
   1/2 out to 48; each level at its pace; $`300M`$ in about 4.4 s of wall time per $`M`$ alone on the desktop GPU, 1,650 blocks). Against the published numbers:
 
-  | | here, $`M/32`$ | published |
-  | --- | --- | --- |
-  | orbits before the lapse at the center is below 0.3 | 2.00 | about 1.8 |
-  | that time | 176.5 | (merger at roughly 160) |
-  | peak of $`\lvert\psi_4^{22}\rvert`$ at $`r = 40`$ | 232.5 | $`203.9 \pm 0.2`$ |
-  | energy radiated ($`l = 2`$, through $`r = 40`$) | 3.59% | 3.52% |
-  | angular momentum left (inside $`r = 8`$ at the end) | 0.627 | 0.634 |
-  | final spin $`J/M^2`$, $`M`$ the total less the energy radiated | 0.681 | 0.688 |
-  | final spin from the ring-down's frequency | 0.673 | 0.688 |
+  | | here, $`M/32`$ | here, $`M/64`$ | published |
+  | --- | --- | --- | --- |
+  | orbits before the lapse at the center is below 0.3 | 2.00 | 1.84 | about 1.8 |
+  | that time | 176.5 | 160.5 | (merger at roughly 160) |
+  | peak of $`\lvert\psi_4^{22}\rvert`$ at $`r = 40`$ | 232.5 | 217.0 | $`203.9 \pm 0.2`$ |
+  | energy radiated ($`l = 2`$, through $`r = 40`$) | 3.59% | 3.54% | 3.52% |
+  | angular momentum left (inside $`r = 8`$ at the end) | 0.627 | 0.633 | 0.634 |
+  | final spin $`J/M^2`$, $`M`$ the total less the energy radiated | 0.681 | 0.686 | 0.688 |
+  | final spin from the ring-down's frequency | 0.673 | 0.669 | 0.688 |
 
-  The Hamiltonian constraint stays below $`3.5\times10^{-5}`$ and each hole's mass is 0.5054
-  at $`t = 20`$. **The merger is 29 late (14%)**: the published run is the limit of a
-  fourth-order series to cells of $`M/58`$ and finds its own merger times moving by tens of
-  $`M`$ at low resolution; one resolution here cannot say how much of the 29 is resolution.
-  The energy, the angular momentum and the spin, which do not depend on when the holes
-  merge, are within 1 to 2%. The angular momentum inside spheres from 1.5 to 16 agrees to
-  four digits at the end (0.6273 to 0.6275). **The horizon of the final hole is not found**
-  by the finder above (0.68 of the directions), and the mass and spin it then gives (0.94,
-  0.83) are wrong; the spin is taken from the angular momentum instead. No common horizon
-  time is reported for the same reason.
+  The second column is `nr-orbit-fine`: nine levels, 1,770 blocks, $`280M`$ in 35 minutes.
+  **The merger is late, and less so with finer cells**: the peak is 28.6 after the published
+  one at $`M/32`$ and 13.1 at $`M/64`$, so the lateness is resolution, falling by 2.2 for a
+  halving of the cell (first order, where the scheme is fourth; the published series reaches
+  fourth order only at its finest cells, $`M/58`$ and finer, and second below). The energy,
+  the angular momentum and the spin from it, which do not depend on when the holes merge, are
+  within 1 to 2% at $`M/32`$ and within 0.6% at $`M/64`$. The spin from the ring-down's
+  frequency stays 2 to 3% low at both (a fit over $`40M`$ of a wave at $`r = 40`$). The
+  Hamiltonian constraint stays below $`3.5\times10^{-5}`$ at $`M/32`$; at $`M/64`$ one sample
+  (the punctures included) reads $`1.2\times10^{-3}`$ at $`t = 30`$ and $`1.3\times10^{-5}`$
+  ten later. Each hole's mass at $`t = 20`$ is 0.5054 and 0.5062 (0.505 in the data). The
+  angular momentum inside spheres from 1.5 to 8 agrees to four digits at the end. **The
+  horizon of the final hole is not found** by the finder above (0.68 and 0.60 of the
+  directions), and the mass and spin it then gives (0.94, 0.83) are wrong; the spin is taken
+  from the angular momentum instead. No common horizon time is reported for the same reason.
 - **Not done.** The solver in a worker. Per-block timesteps with gas (the metric alone). A
   horizon finder for a surface that is not near a coordinate sphere (so: no horizon mass or
   spin for the final hole of an orbit, no time of the common horizon). The wave
   extrapolated to infinity, or modes above $`l = 2`$. A second published case (unequal
-  masses, spins). The orbit at a second resolution, which would say how much of the lateness
-  is resolution.
+  masses, spins). The orbit at a third resolution, and so an order of convergence for the
+  merger's time.
   Leaves beside another bin are third order in time, not fourth. Nothing is offered as an
   option or a preset (stage 7).
 
