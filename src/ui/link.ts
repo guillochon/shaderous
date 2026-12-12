@@ -92,6 +92,13 @@ export function viewDefaults(problem: Problem, ndim: 1 | 2 | 3): ViewState {
   v.mode = ndim < 3 && !(ndim === 2 && problem.geometry === 'cylindrical') ? 'slice' : (problem.view?.mode ?? (ndim < 3 ? 'slice' : 'volume'));
   v.sliceAxis = ndim < 3 ? 2 : (problem.view?.axis ?? 2);
   v.pitch = problem.view?.pitch ?? 0.45;
+  // The volume view's camera, cut, fog and isosurfaces, where the setup sets them.
+  const pv = problem.view;
+  if (pv) {
+    for (const k of ['dist', 'minRho', 'opacity', 'contours', 'nContours', 'surfaceOpacity', 'fog'] as const) {
+      if (pv[k] !== undefined) (v as unknown as Record<string, unknown>)[k] = pv[k];
+    }
+  }
   // A magnetized run shows its field lines.
   v.fieldLines = !!problem.mhd;
   // 2D: contours of the flux function, fewer than the tubes of 3D.

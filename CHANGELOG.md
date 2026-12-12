@@ -21,6 +21,11 @@ What changed in each release of Shaderous. A release's section here is the body 
   mass, core radius, separation and phase). A float64 CPU reference (`src/reference/fdm.ts`) with
   unit tests, and three validation tests: free plane waves against the exact solution, the GPU
   against the reference, and a lone soliton.
+- **A setup's opening volume view.** A setup document's `view` takes the volume view's camera
+  distance (`dist`), density cut (`minRho`), fog opacity (`opacity`) and fog (`fog`), and its
+  isosurfaces (`contours`, `nContours`, `surfaceOpacity`), as the View panel and links name them.
+  A preset opens with what its document sets and the page's defaults for the rest. The soliton
+  merger opens on three isosurfaces over the fog, with the camera close in.
 
 ## 0.5.2 (2026-12-09)
 

@@ -674,6 +674,13 @@ default, and what it does. A number out of its range is held to it when the file
 | `view.colormap` | Color ramp | `inferno`, `magma`, `plasma`, `viridis`, `cividis`, `turbo`, `cubehelix`, `hot`, `coolwarm`, `blue-red`, `spectral`, `twilight`, `jet`, `rainbow`, `bone`, `copper`, `rdbu`, `rdylbu`, `blues`, `ylgnbu`, `ylorrd`, `greens`, `puor`, `seismic`, `piyg`, `gray`. Default `inferno` | The color ramp the setup opens with |
 | `view.invert` | Invert the ramp | `true` or `false`. Default `false` | The color ramp runs from its top to its bottom |
 | `view.pitch` | Camera elevation | a number, -1.5 to 1.5. Default `0.45` | Elevation of the volume view’s camera when the setup opens, in radians |
+| `view.dist` | Camera distance | a number, 0.05625 to 6. Default `2.6` | Distance of the volume view’s camera from the point it orbits when the setup opens, in box lengths |
+| `view.minRho` | Least density drawn | a number, 0 to 1. Default `0` | The volume view’s cut when the setup opens: density below this fraction of the way up the log range is not drawn |
+| `view.opacity` | Fog opacity | a number, 1 to 300. Default `100` | Opacity of the volume view’s fog when the setup opens |
+| `view.fog` | Fog | `true` or `false`. Default `true` | The volume view draws the gas as fog when the setup opens (off leaves the isosurfaces alone) |
+| `view.contours` | Contours | `true` or `false`. Default `false` | Contour lines, isosurfaces in the volume view, when the setup opens |
+| `view.nContours` | How many contours | a whole number, 1 to 40. Default `8` | The number of contours (isosurfaces in the volume view) when the setup opens |
+| `view.surfaceOpacity` | Isosurface opacity | a number, 0.01 to 1. Default `0.5` | How opaque the volume view’s isosurfaces are when the setup opens |
 <!-- /gen:setup-options -->
 
 ### Parts

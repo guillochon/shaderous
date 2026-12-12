@@ -91,6 +91,15 @@
   "view": {
     "field": 0,
     "log": true,
-    "mode": "slice"
+    "mode": "volume",
+    "colormap": "inferno",
+    "pitch": 0.45,
+    "dist": 1.6,
+    "minRho": 0.4,
+    "opacity": 60,
+    "fog": true,
+    "contours": true,
+    "nContours": 3,
+    "surfaceOpacity": 0.25
   }
 }

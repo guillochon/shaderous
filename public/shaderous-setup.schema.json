@@ -1683,6 +1683,51 @@
      "type": "boolean",
      "title": "Invert the ramp",
      "description": "The color ramp runs from its top to its bottom"
+    },
+    "dist": {
+     "type": "number",
+     "title": "Camera distance",
+     "description": "Distance of the volume view’s camera from the point it orbits when the setup opens, in box lengths",
+     "minimum": 0.05625,
+     "maximum": 6
+    },
+    "minRho": {
+     "type": "number",
+     "title": "Least density drawn",
+     "description": "The volume view’s cut when the setup opens: density below this fraction of the way up the log range is not drawn",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "opacity": {
+     "type": "number",
+     "title": "Fog opacity",
+     "description": "Opacity of the volume view’s fog when the setup opens",
+     "minimum": 1,
+     "maximum": 300
+    },
+    "contours": {
+     "type": "boolean",
+     "title": "Contours",
+     "description": "Contour lines, isosurfaces in the volume view, when the setup opens"
+    },
+    "nContours": {
+     "type": "integer",
+     "title": "How many contours",
+     "description": "The number of contours (isosurfaces in the volume view) when the setup opens",
+     "minimum": 1,
+     "maximum": 40
+    },
+    "surfaceOpacity": {
+     "type": "number",
+     "title": "Isosurface opacity",
+     "description": "How opaque the volume view’s isosurfaces are when the setup opens",
+     "minimum": 0.01,
+     "maximum": 1
+    },
+    "fog": {
+     "type": "boolean",
+     "title": "Fog",
+     "description": "The volume view draws the gas as fog when the setup opens (off leaves the isosurfaces alone)"
     }
    },
    "additionalProperties": false

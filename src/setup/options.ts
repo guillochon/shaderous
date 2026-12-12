@@ -14,7 +14,7 @@ import { EOS_LABELS, eosHasEnergy } from '../eos/eos';
 import { FUNCTIONS } from './expr';
 import { FLOWS } from './parts/flow';
 import { FIELDS, GRAVITY_MODES, LIMITER_KINDS, RIEMANN_KINDS } from '../problems/types';
-import { VIEW_MODES } from '../render/view_options';
+import { MAX_CONTOURS, MAX_DIST, MIN_DIST, VIEW_MODES } from '../render/view_options';
 import { COLORMAPS } from '../render/transfer';
 import { COMPOSITIONS } from '../units/composition';
 import { ANEOS_CODE_CREDIT, ANEOS_CREDITS, ANEOS_LABELS, ANEOS_MATERIALS } from '../eos/aneos';
@@ -388,6 +388,13 @@ export const OPTIONS: Option[] = [
   { path: 'view.colormap', label: 'Color ramp', tip: 'The color ramp the setup opens with', page: 'run', control: pick(...Object.keys(COLORMAPS).map((c): [string, string] => [c, c])), apply: 'live', default: 'inferno' },
   { path: 'view.invert', label: 'Invert the ramp', tip: 'The color ramp runs from its top to its bottom', page: 'run', control: check, apply: 'live', default: false },
   { path: 'view.pitch', label: 'Camera elevation', tip: 'Elevation of the volume view’s camera when the setup opens, in radians', page: 'run', control: num(-1.5, 1.5, { step: 0.05 }), apply: 'live', default: 0.45 },
+  { path: 'view.dist', label: 'Camera distance', tip: 'Distance of the volume view’s camera from the point it orbits when the setup opens, in box lengths', page: 'run', control: num(MIN_DIST, MAX_DIST, { step: 0.1 }), apply: 'live', default: 2.6 },
+  { path: 'view.minRho', label: 'Least density drawn', tip: 'The volume view’s cut when the setup opens: density below this fraction of the way up the log range is not drawn', page: 'run', control: num(0, 1, { step: 0.05 }), apply: 'live', default: 0 },
+  { path: 'view.opacity', label: 'Fog opacity', tip: 'Opacity of the volume view’s fog when the setup opens', page: 'run', control: num(1, 300, { step: 5 }), apply: 'live', default: 100 },
+  { path: 'view.fog', label: 'Fog', tip: 'The volume view draws the gas as fog when the setup opens (off leaves the isosurfaces alone)', page: 'run', control: check, apply: 'live', default: true },
+  { path: 'view.contours', label: 'Contours', tip: 'Contour lines, isosurfaces in the volume view, when the setup opens', page: 'run', control: check, apply: 'live', default: false },
+  { path: 'view.nContours', label: 'How many contours', tip: 'The number of contours (isosurfaces in the volume view) when the setup opens', page: 'run', control: num(1, MAX_CONTOURS, { integer: true, step: 1 }), apply: 'live', default: 8 },
+  { path: 'view.surfaceOpacity', label: 'Isosurface opacity', tip: 'How opaque the volume view’s isosurfaces are when the setup opens', page: 'run', control: num(0.01, 1, { step: 0.05 }), apply: 'live', default: 0.5 },
 
   // ---- domain and grid ----
   { path: 'domain.ndim', label: 'Dimensions', tip: 'One, two or three dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve', page: 'domain', control: pick({ value: 3, label: '3D', excludes: [{ fact: 'domain.geometry', is: ['cylindrical'] }] }, { value: 2, label: '2D', requires: [{ fact: 'domain.supports2d', reason: 'This setup is three-dimensional (its file says it does not make sense in 2D)' }], excludes: [{ fact: 'gravity.selfFlat', reason: 'Not available with self-gravity (but an axisymmetric (R, z) or spherical run has it)' }, { fact: 'parts.starFlat', reason: 'Not available with a star (but an axisymmetric (R, z) run takes one on its axis)' }] }, { value: 1, label: '1D', requires: [{ fact: 'domain.supports1d', reason: 'This setup is not one-dimensional (its file does not say it makes sense in 1D)' }], excludes: [{ fact: 'oneD.blocked', reason: 'Not available in 1D (docs/numerics.md section 30)' }, { fact: 'oneD.blocksOnly', reason: 'In 1D a magnetic field (up to 1024 cells), implicit pressure and the liquid (up to 2048) are on the uniform grid only, so far' }, { fact: 'parts.starLine', reason: 'Not available with a star, or with a point mass anywhere but a spherical run’s center' }] }), apply: 'restart', linkKey: 'dim' },

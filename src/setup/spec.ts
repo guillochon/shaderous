@@ -312,6 +312,18 @@ export interface ViewSpec {
   colormap?: string;
   /** the ramp run backwards */
   invert?: boolean;
+  /** the volume view's camera distance, in box lengths */
+  dist?: number;
+  /** the volume view's least density drawn, a fraction of the way up the log range */
+  minRho?: number;
+  /** the volume view's fog opacity */
+  opacity?: number;
+  /** contours (isosurfaces in the volume view), how many, and how opaque the isosurfaces are */
+  contours?: boolean;
+  nContours?: number;
+  surfaceOpacity?: number;
+  /** the volume view's fog (off leaves the isosurfaces alone) */
+  fog?: boolean;
 }
 
 // ---- parts ----

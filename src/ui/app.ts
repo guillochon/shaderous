@@ -1989,7 +1989,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       const dv = viewDefaults(problem, ndim);
       // A setup that names a color ramp opens with it (the user's choice stands where it does not).
       if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
-      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: 0, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
+      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
     }
     if (params && !(keepPhysics && cfg && cfg.problem.id === problem.id)) {
       // Parameters set while the preset waited for Run (Autoload off).

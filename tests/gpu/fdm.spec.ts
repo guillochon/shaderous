@@ -11,6 +11,8 @@ test('the soliton merger steps to a time, keeps its mass and hides the gas tools
   await page.evaluate(() => (window as any).shaderous.ready);
   const s0 = await call(page, 'load', { problem: 'soliton-merger', n: 64 });
   expect(s0).toMatchObject({ problem: 'soliton-merger', ndim: 3, n: 64, t: 0, steps: 0 });
+  // It opens on its own view: isosurfaces over fog, the camera close in.
+  expect(await call(page, 'view')).toMatchObject({ mode: 'volume', contours: true, nContours: 3, fog: true, dist: 1.6, minRho: 0.4, opacity: 60, surfaceOpacity: 0.25 });
   const d0 = await call(page, 'diagnostics');
 
   expect(await call(page, 'step', 20)).toMatchObject({ steps: 20, taken: 20 });
