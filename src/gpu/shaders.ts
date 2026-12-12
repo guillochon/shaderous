@@ -10,14 +10,38 @@ export const shaderFiles: Record<string, string> = {};
 // Glob keys are relative to this file: "../hydro/x.wgsl", but "./x.wgsl" for files in gpu/.
 for (const [k, v] of Object.entries(raw)) shaderFiles[k.replace(/^\.\.\//, '').replace(/^\.\//, 'gpu/')] = v;
 
-/** A hole's metric as the shaders take it (gr/metric.wgsl): its mass and spin, its place from the grid's lower corner, and the radii inside and beyond which cells are held. */
-export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number }
 const f32s = (v: number): string => (Number.isFinite(v) ? Math.fround(v).toExponential(9) : '1.0e30');
+/** A hole's metric as the shaders take it (gr/metric.wgsl): its mass and spin, its place from the grid's lower corner, and the radii inside and beyond which cells are held. */
+export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number; stored?: boolean; lapseMin?: number }
+/** Where a stored metric's three textures are bound (gr/stored.ts; shared bindings, gpu/device.ts). */
+export const GR_STORED_BINDING = 90;
+/**
+ * The stored metric's part of the <relativity> slot (gr/metric.wgsl): whether the run has one,
+ * and its cell c: (alpha - 1, beta^i), (gamma_xx - 1, gamma_yy - 1, gamma_zz - 1) and
+ * (gamma_xy, gamma_xz, gamma_yz). Cells whose lapse is below lapseMin are held.
+ */
+export function storedSlot(on: boolean, lapseMin: number): string {
+  const head = `const GR_STORED = ${on};
+const GR_LAPSE_MIN: f32 = ${f32s(lapseMin)};
+struct GrSt { a: vec4<f32>, d: vec3<f32>, o: vec3<f32> }
+`;
+  if (!on) return `${head}fn gr_st(c: vec3<i32>) -> GrSt { return GrSt(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0)); }
+`;
+  const b = GR_STORED_BINDING;
+  return `${head}@group(0) @binding(${b}) var GRS0: texture_3d<f32>;
+@group(0) @binding(${b + 1}) var GRS1: texture_3d<f32>;
+@group(0) @binding(${b + 2}) var GRS2: texture_3d<f32>;
+fn gr_st(c: vec3<i32>) -> GrSt {
+  let q = clamp(c, vec3<i32>(0), vec3<i32>(textureDimensions(GRS0)) - vec3<i32>(1));
+  return GrSt(textureLoad(GRS0, q, 0), textureLoad(GRS1, q, 0).xyz, textureLoad(GRS2, q, 0).xyz);
+}
+`;
+}
 /** The <relativity> slot: Newtonian gas, special-relativistic (hydro/sr.wgsl), or that on a fixed Kerr-Schild metric (gr/metric.wgsl). */
 /** `field`: relativity with a magnetic field (mhd/rel.wgsl), whose stored energy holds the field's. */
 export function relativitySlot(sr: boolean, gr?: MetricSlot | null, field = false): string {
   const g = gr ?? { mass: 0, spin: 0, x0: [0, 0, 0], excise: 0, outer: Infinity };
-  return `const SR = ${sr};\nconst REL_B = ${sr && field};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
+  return `${storedSlot(!!gr?.stored, gr?.lapseMin ?? 0)}const SR = ${sr};\nconst REL_B = ${sr && field};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
 }
 
 // Slots most shaders never set: the composition (species/mixture.ts) is uniform unless a run's

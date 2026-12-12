@@ -1,11 +1,14 @@
 # Plan: a metric that evolves (numerical relativity)
 
-Status: stages 1 to 3 done, 2026-12-11. The reference and its float32 twin exist
+Status: stages 1 to 4 done, 2026-12-11. The reference and its float32 twin exist
 (`src/reference/z4c.ts`); the vacuum equations run on the GPU on a uniform grid
 (`src/gr/z4c.ts`, section 5) and on refined blocks that follow black holes
 (`src/gr/z4c_blocks.ts`, section 6), where two holes fall together, merge and ring down with
-the radiated energy and the ring-down within 5% of the published ones. The wave does not yet
-converge at fourth order (section 6). It is not yet connected to the gas or offered as an option.
+the radiated energy and the ring-down within 5% of the published ones; and the gas runs on a
+metric read from stored fields (`src/gr/stored.ts`, section 7), where a star holds in its own
+frozen metric and rings at the published frequency. Open: the wave does not converge at
+fourth order (section 6); no magnetic field on a stored metric (section 7). The evolved
+metric and the gas are not yet joined (stage 5), and nothing is offered as an option.
 
 ## 1. Goal
 
@@ -20,7 +23,7 @@ docs/numerics.md section 31 stays as it is, for runs whose gas is too light to m
 | 1 | Done. Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decided that the plan goes on | Medium |
 | 2 | Done. Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
 | 3 | Done, but for fourth-order convergence of the wave. Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
-| 4 | Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
+| 4 | Done, without a magnetic field. Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
 | 5 | Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
 | 6 | Orbiting black holes: initial data with spin and momentum, the metric on per-block timesteps, a few orbits and a merger | Large |
 | 7 | What a person sees: setup options, presets, view fields, tallies, docs, the paper | Medium |
@@ -442,6 +445,78 @@ Independent of stages 2 and 3: the fields are filled once from a closed form and
 - A cold polytrope with a thermal part, $`p = K\rho^\Gamma + (\Gamma_\text{th} - 1)\rho
   \varepsilon_\text{th}`$, if the ideal gas alone cannot hold the star's surface; the floors of
   section 31 with a density that follows the star, not $`r^{-3/2}`$.
+
+### Results (done 2026-12-11, without a magnetic field)
+
+- **What was built.** A second implementation of the metric's interface inside
+  `gr/metric.wgsl`: with `GR_STORED` (the `<relativity>` slot), "here" is a lapse, a shift, a
+  spatial metric, its inverse and $`\sqrt{-g}`$, read from three textures that hold
+  $`\alpha - 1`$, $`\beta^i`$ and $`\gamma_{ij} - \delta_{ij}`$ at the cell centers
+  (`src/gr/stored.ts`; shared bindings 90 to 92). `gr_at`, `gr_face`, the products with the
+  metric, `gr_kin`, the source, the timestep's acceleration and the held cells each take the
+  branch of the run's metric; the closed-form Kerr-Schild branch is untouched, and section
+  31's tests give the numbers they gave. In `hydro/sr.wgsl` the state and the fluxes are
+  section 31's times $`\sqrt{-g}`$ (the "densitized" state: the grid's own divergence then
+  conserves them), the conversion to the normal observer's quantities divides by it, and the
+  wave speeds are $`\alpha\lambda - \beta^n`$ with $`\gamma^{nn}`$. The HLLC solver
+  (`hydro/riemann/gr_hllc.wgsl`) builds its orthonormal frame at a face from any metric.
+  `SimConfig.metric.stored` takes a function of position, or `'kerr-schild'` to sample the
+  hole's own metric.
+- **The face metric** is the mean of two cells on each side along the normal, weights
+  $`(-1, 9, 9, -1)/16`$, formed from the stored departures, the same sum from both cells that
+  share the face. **The source** is
+  $`\sqrt{-g}\,[-wW^2\partial_i\alpha/\alpha + (wW/\alpha)u_k\partial_i\beta^k + \tfrac12 w\tilde u^j\tilde u^k\partial_i\gamma_{jk}] + p\,\partial_i\sqrt{-g}`$
+  with fourth-order centered differences of the stored fields.
+- **The energy** kept is section 31's, $`\sqrt{-g}\,(-T^t{}_t - \rho u^t)`$, the energy at
+  infinity, which a metric that does not change in time conserves exactly and which has no
+  source. The plan's Valencia $`\tau`$ with its source in $`K_{ij}`$ and $`\partial_i\alpha`$
+  is not built: it is needed only once the metric evolves, and is stage 5's first step (the
+  two are related by $`\tilde E = \alpha\tilde\tau + (\alpha - 1)\tilde D - \beta^i\tilde S_i`$).
+- **Section 31 again on stored Kerr-Schild** (`gr-stored-bondi`, `gr-stored-torus`):
+
+  | | stored | closed form |
+  |---|---|---|
+  | Bondi, mean density error at $`64^3`$, HLLE | 0.03879% | 0.03866% |
+  | the same, HLLC | 0.03901% | 0.03888% |
+  | Bondi, error at $`32^3`$ over $`64^3`$ | 5.27 | |
+  | Bondi, rest mass through the horizon | +0.382% | +0.381% |
+  | Torus, density change at $`128^3`$ after one turn | 4.441% | 4.422% |
+  | Torus, rest mass | $`-1.34\times10^{-4}`$ | $`-1.40\times10^{-4}`$ |
+  | Torus, cells on a floor | 2 | 0 |
+
+  The Bondi run with its inner cells held where the stored lapse is below 0.612 (its value at
+  $`1.2M`$), in place of a radius, gives the same error.
+- **A star in its own frozen metric** (`gr-tov`; `src/reference/tov.ts` integrates the star
+  and gives it in isotropic coordinates; $`p = 100\rho^2`$, central density
+  $`1.28\times10^{-3}`$, $`1.4\,M_\odot`$, the model of
+  [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024); the ideal gas with
+  $`\gamma = 2`$ and its energy equation, started on the polytrope; air at $`10^{-8}`$ of the
+  central density; floors constant in space):
+
+  | | $`64^3`$, 1200 (16 periods) | $`128^3`$, 600 | published (their Table I, fixed spacetime) |
+  |---|---|---|---|
+  | Cells per radius | 21.7 | 43.3 | |
+  | Central density, largest departure | 1.9% | 1.05% | |
+  | Central density at the end | $`-0.14`$% | $`+0.01`$% | |
+  | Rest mass | $`+1.2\times10^{-4}`$ | $`+2.1\times10^{-5}`$ | |
+  | Fundamental mode | 2.663 kHz | 2.663 kHz | 2.696 kHz |
+  | First overtone | (4.36 and 4.65) | 4.504 kHz | 4.534 kHz |
+  | Second overtone | 6.20 kHz | 6.165 kHz | 6.346 kHz |
+
+  No perturbation is put in: the oscillation is the one the truncation error at the center and
+  the surface starts, as in that paper. The frequencies are the peaks of a least-squares
+  spectrum of the central density; a run of 600 resolves 0.34 kHz, so the 1.2% difference of
+  the fundamental is within what the run's length can tell.
+- **Not done.** A magnetic field on a stored metric (`mhd/rel.wgsl`, the HLLD frame and the
+  field's source are written on Kerr-Schild's $`H`$ and $`l`$): `grmhd-bondi` and
+  `grmhd-torus` were not run again, and `Sim` refuses a field with a stored metric. Blocks: the
+  stored metric is on the uniform 3D grid only. The stress-energy textures
+  ($`\rho_{\rm ADM}`$, $`S_i`$, $`S_{ij}`$): nothing reads them until stage 5, where they can
+  be tested against the constraints of the star, so they are left to it. The setup option
+  `physics.metric.evolve` and anything in the page (stage 7): a stored metric is reached from
+  `SimConfig` only. A thermal part for a cold star was not needed for this one. Cells whose stored lapse is
+  below `metric.lapseFloor` are held as they are, like the excised sphere's; the gas is not
+  brought to a floor there, which is what an evolving lapse will want (stage 5).
 
 ## 8. Stage 5: gas and metric together
 

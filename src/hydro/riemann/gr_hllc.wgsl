@@ -45,14 +45,32 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
   let L = g_gr_l;
   let s = sqrt(1.0 + h2);
   let g = sqrt(1.0 - h2 * L.x * L.x / (1.0 + h2));
-  let xi = h2 * L.x / (s * g);
+  var xi = h2 * L.x / (s * g);
   let q = sqrt(L.y * L.y + L.z * L.z);
   var m = vec3<f32>(0.0, 1.0, 0.0);
   if (q > 1.0e-6) { m = vec3<f32>(0.0, L.y / q, L.z / q); }
   let kk = vec3<f32>(0.0, -m.z, m.y);
   let ny = sqrt(1.0 + h2 * q * q);
-  let va = vec3<f32>(l.v.x / g, (dot3(m, l.v) + h2 * q * dot3(L, l.v)) / ny, dot3(kk, l.v));
-  let vb = vec3<f32>(r.v.x / g, (dot3(m, r.v) + h2 * q * dot3(L, r.v)) / ny, dot3(kk, r.v));
+  var va = vec3<f32>(l.v.x / g, (dot3(m, l.v) + h2 * q * dot3(L, l.v)) / ny, dot3(kk, l.v));
+  var vb = vec3<f32>(r.v.x / g, (dot3(m, r.v) + h2 * q * dot3(L, r.v)) / ny, dot3(kk, r.v));
+  // A stored metric (gr/metric.wgsl): the same frame from any metric. Its legs along the face
+  // are d_y over its length and what of d_z is orthogonal to it; the third is dx over
+  // sqrt(gamma^xx), in which the face moves at beta^x / (alpha sqrt(gamma^xx)).
+  var sG = 0.0;
+  var sy = 1.0;
+  var sz = 1.0;
+  var syz = 0.0;
+  if (GR_STORED) {
+    sG = sqrt(g_m_ud.x);
+    sy = sqrt(g_m_gd.y);
+    syz = g_m_go.z / g_m_gd.y;
+    sz = sqrt(max(g_m_gd.z - g_m_go.z * syz, 1.0e-30));
+    xi = g_m_b.x / (g_m_al * sG);
+    let la = gr_lower(l.v);
+    let lb = gr_lower(r.v);
+    va = vec3<f32>(l.v.x / sG, la.y / sy, (la.z - syz * la.y) / sz);
+    vb = vec3<f32>(r.v.x / sG, lb.y / sy, (lb.z - syz * lb.y) / sz);
+  }
 
   let wl = fr_speeds(l.rho, va, l.p);
   let wr = fr_speeds(r.rho, vb, r.p);
@@ -129,6 +147,17 @@ fn riemann_flux(l: Side, r: Side, w_hll: f32) -> Flux {
   out.e = g * (fT / s - (h2 / (s * (s + 1.0))) * fD) - (h2 / (1.0 + h2)) * dot3(L, out.mom);
   // The coordinate velocity of what crosses the face: alpha g (v - xi).
   out.vn = (g / s) * (vs - xi);
+  if (GR_STORED) {
+    // Back: the covariant momentum's legs are (dx / sqrt(gamma^xx), gamma_iy / |d_y|, (gamma_iz - (gamma_yz / gamma_yy) gamma_iy) / |e_z|),
+    // every flux times sqrt(-g) sqrt(gamma^xx), and the energy alpha tau - (1 - alpha) D - beta^i S_i.
+    let k = g_m_sg * sG;
+    let gy = vec3<f32>(g_m_go.x, g_m_gd.y, g_m_go.z);
+    let gz = vec3<f32>(g_m_go.y, g_m_go.z, g_m_gd.z);
+    out.m = k * fD;
+    out.mom = k * (vec3<f32>(fS.x / sG, 0.0, 0.0) + (fS.y / sy) * gy + (fS.z / sz) * (gz - syz * gy));
+    out.e = k * (g_m_al * fT + g_m_a1 * fD) - dot3(g_m_b, out.mom);
+    out.vn = g_m_al * sG * (vs - xi);
+  }
   out.ei = out.m * select(sr_entropy(r.rho, r.p), sr_entropy(l.rho, l.p), out.m >= 0.0);
   out.s = out.m * select(r.s, l.s, out.m >= 0.0);
   out.d = vec4<f32>(0.0);

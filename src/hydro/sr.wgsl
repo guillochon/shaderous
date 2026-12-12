@@ -41,6 +41,8 @@ fn sr_state(rho: f32, u: vec3<f32>, p: f32) -> SrState {
     let k = gr_kin(u);
     let D = rho * k.ut;
     let e = p / (g - 1.0);
+    // (A stored metric: times sqrt(-g), gr/metric.wgsl. The internal energy beside it is the gas's own.)
+    if (GR_STORED) { return SrState(g_m_sg * D, (g_m_sg * (rho + e + p) * k.ut) * k.ul, g_m_sg * (D * k.en1 + (e + p) * k.ut * k.en - p), e); }
     return SrState(D, ((rho + e + p) * k.ut) * k.ul, D * k.en1 + (e + p) * k.ut * k.en - p, e);
   }
   let u2 = dot3(u, u);
@@ -56,6 +58,12 @@ fn sr_state(rho: f32, u: vec3<f32>, p: f32) -> SrState {
 // gamma^ij in |S|^2 and the velocity along gamma^ij S_j. `up` is that raised momentum, `sn` its length.
 struct GrNormal { D: f32, up: vec3<f32>, sn: f32, tau: f32 }
 fn gr_normal(D: f32, S: vec3<f32>, E: f32) -> GrNormal {
+  if (GR_STORED) {
+    // Over sqrt(-g), then: D_n = alpha D, S_n = alpha S, tau_n = E + (1 - alpha) D + beta^i S_i.
+    let i = 1.0 / g_m_sg;
+    let Sm = (g_m_al * i) * S;
+    return GrNormal(g_m_al * i * D, gr_raise(Sm), sqrt(max(gr_dot_up(Sm, Sm), 0.0)), i * (E - g_m_a1 * D + dot3(g_m_b, S)));
+  }
   let h2 = g_gr_h2;
   let s = sqrt(1.0 + h2);
   let Sn = S / s;
@@ -68,7 +76,8 @@ fn gr_normal(D: f32, S: vec3<f32>, E: f32) -> GrNormal {
 struct SrPrim { rho: f32, u: vec3<f32>, p: f32, cs: f32, e: f32 }
 fn sr_prim(u1: vec4<f32>, u2: vec4<f32>) -> SrPrim {
   let g = sr_gamma();
-  let D = max(u1.x, gr_rho_floor());
+  var D = max(u1.x, gr_rho_floor());
+  if (GR_STORED) { D = max(u1.x, gr_rho_floor() * g_m_sg / g_m_al); }
   let e = max(u2.y, gr_p_floor() / (g - 1.0));
   let p = (g - 1.0) * e;
   if (GR) {
@@ -103,6 +112,7 @@ fn sr_flux(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> SrFlux {
     let k = gr_kin(u);
     let un = dot3(k.ui, n);
     let hot = g / (g - 1.0) * p;
+    if (GR_STORED) { return SrFlux(g_m_sg * rho * un, g_m_sg * (((rho + hot) * un) * k.ul + p * n), g_m_sg * (rho * un * k.en1 + hot * un * k.en)); }
     return SrFlux(rho * un, ((rho + hot) * un) * k.ul + p * n, rho * un * k.en1 + hot * un * k.en);
   }
   let s = sr_state(rho, u, p);
@@ -124,6 +134,13 @@ fn sr_speeds(rho: f32, u: vec3<f32>, p: f32, n: vec3<f32>) -> vec2<f32> {
     let cg = sr_cs(rho, p);
     let c2 = min(cg * cg, 0.999999);
     let a = c2 / (W2g * (1.0 - c2));
+    if (GR_STORED) {
+      // alpha (v^n -+ root) / (1 + a) - beta^n, the root with gamma^nn.
+      let rs = sqrt(max(a * (gr_dot_up(n, n) * (1.0 + a) - vg * vg), 0.0));
+      let ks = g_m_al / (1.0 + a);
+      let bn = dot3(g_m_b, n);
+      return vec2<f32>((vg - rs) * ks - bn, (vg + rs) * ks - bn);
+    }
     let gnn = 1.0 - h2 * ln * ln / (1.0 + h2);
     let rt = sqrt(max(a * (gnn * (1.0 + a) - vg * vg), 0.0));
     let kg = 1.0 / ((1.0 + a) * sqrt(1.0 + h2));

@@ -5998,6 +5998,19 @@ the energy radiated (0.0529% of the mass against the published 0.0553%) and the 
 order 1.5, not the scheme's fourth; that is open. They are not connected to the gas, the gas's
 adaptive mesh or the page.
 
+**The gas on a stored metric** (stage 4 of that plan; `src/gr/stored.ts`,
+`SimConfig.metric.stored`) is the step toward joining them: in place of the closed form, the
+lapse, the shift and the spatial metric are read from textures holding their departures from
+flat space at the cell centers of the uniform 3D grid, a face's metric being the fourth-order
+mean of two cells on each side and the source fourth-order differences of the fields. The
+state and the fluxes are this section's times $`\sqrt{-g}`$, which is no longer 1. Sampled from
+Kerr-Schild, the Bondi inflow and the torus come out as on the closed form (errors 0.0388%
+against 0.0387%, and 4.44% against 4.42%: `gr-stored-bondi`, `gr-stored-torus`). A star of
+1.4 solar masses in its own metric (`gr-tov`) keeps its central density within 1% at $`128^3`$
+and rings at 2.66 kHz, where [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024)
+find 2.696 kHz for the same star in a fixed spacetime. Without a magnetic field, and from
+`SimConfig` only, so far.
+
 ## References
 
 [Hernquist1993]: https://doi.org/10.1086/191784

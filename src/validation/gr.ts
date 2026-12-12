@@ -9,6 +9,8 @@ import { all, type Problem } from '../problems/types';
 import { keplerOmega, metricAt, type BlackHole, type MetricAt } from '../reference/gr_metric';
 import { bondi, fmTorus } from '../reference/gr_solutions';
 import { kinematics, recover, recoverHydro, type GrPrim } from '../reference/grmhd';
+import { tov } from '../reference/tov';
+import { conformallyFlat, type MetricField } from '../gr/stored';
 import { grCell as cellOf } from '../setup/parts/flows/gr';
 import type { Sim, SimConfig } from '../sim';
 import { withAmr, withSim, type TestDef } from './tests';
@@ -31,6 +33,9 @@ let RIEMANN: SimConfig['riemann'] = 'hll';
 const GR = (bh: BlackHole, excise: number, outer?: number): Partial<SimConfig> => ({
   relativity: 'general', metric: { mass: bh.mass, spin: bh.spin, excise, outer }, riemann: RIEMANN, limiter: 'mc', cfl: 0.4, ndim: 3, rhoFloor: 1e-12, pFloor: 1e-16,
 });
+
+/** The same on the stored metric (gr/stored.ts) sampled from the hole's own: what a run's `over` takes. */
+const STORED = (bh: BlackHole, excise: number, outer?: number): Partial<SimConfig> => ({ metric: { mass: bh.mass, spin: bh.spin, excise, outer, stored: 'kerr-schild' } });
 
 interface GrCell { x: V3; r: number; q: GrPrim; held: boolean }
 /** Every cell of a run: its place from the hole, its Kerr-Schild radius, and its gas recovered in float64. */
@@ -439,14 +444,14 @@ async function bondiRzRun(gpu: Parameters<TestDef['run']>[0], n: number, t: numb
  * which falls in. After `orbits` turns of the pressure maximum: the density's change summed over
  * the grid as a share of the torus's mass, the largest density, and the change of the mass.
  */
-async function torusRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: number) {
+async function torusRun(gpu: Parameters<TestDef['run']>[0], n: number, orbits: number, over: Partial<SimConfig> = {}) {
   const bh = { mass: 1, spin: 0.9375 };
   const gamma = 4 / 3;
   const torus = fmTorus(bh, { rIn: 5, rMax: 9, gamma });
   const period = (2 * Math.PI) / keplerOmega(bh, 9);
   const air = (m: MetricAt): GrPrim => ({ rho: 1e-6 * m.r ** -1.5, u: [0, 0, 0], p: 1e-9 * m.r ** -2.5, B: [0, 0, 0] });
   const pr = grProblem('gr-torus', orbits * period, 48, gamma, bh, (x, m) => torus.at(x) ?? air(m));
-  return withSim(gpu, pr, n, GR(bh, 1.0), async (sim) => {
+  return withSim(gpu, pr, n, { ...GR(bh, 1.0), ...over }, async (sim) => {
     const a = await cellsOf(sim, bh);
     const steps = await sim.runToEnd();
     const d = await sim.diagnostics();
@@ -1026,4 +1031,138 @@ export const GR_TESTS: TestDef[] = [
       };
     },
   },
+  {
+    id: 'gr-stored-bondi',
+    name: 'General relativity on a stored metric: Bondi-Michel inflow',
+    criterion: 'The inflow of gr-bondi with the metric read from stored fields (lapse, shift and spatial metric sampled from Kerr-Schild at the cell centers; faces by the fourth-order mean, the source by fourth-order differences) in place of the closed form, at 32 and 64 cells: gr-bondi’s own bounds (mean density error below 0.1%, falling at least 3 times, the rest mass through the horizon within 5%, no cell on a floor), and the error at 64 within 2% of the closed form’s, with HLLE and with HLLC; and the same again with the cells held where the stored lapse is below 0.612 (its value at 1.2 M) in place of a radius',
+    async run(gpu) {
+      const bh = { mass: 1, spin: 0 };
+      const S = STORED(bh, 1.2, 7.4);
+      const lo = await bondiRun(gpu, 32, 30, S);
+      const hi = await bondiRun(gpu, 64, 30, S);
+      const ks = await bondiRun(gpu, 64, 30);
+      const hc = await bondiRun(gpu, 64, 30, { ...S, riemann: 'hllc' });
+      const kc = await bondiRun(gpu, 64, 30, { riemann: 'hllc' });
+      // Held by the lapse: alpha = 1 / sqrt(1 + 2 M / r) is 0.612 at r = 1.2 M.
+      const lf = await bondiRun(gpu, 64, 30, { metric: { mass: 1, spin: 0, excise: 0.3, outer: 7.4, stored: 'kerr-schild', lapseFloor: 1 / Math.sqrt(1 + 2 / 1.2) } });
+      const ratio = lo.l1 / hi.l1;
+      const ok = (r: typeof hi, k: typeof hi) => r.l1 < 0.001 && r.floored === 0 && Math.abs(r.mdot) < 0.05 && Math.abs(r.l1 / k.l1 - 1) < 0.02;
+      return {
+        pass: ok(hi, ks) && ok(hc, kc) && ok(lf, ks) && ratio > 3 && lo.floored === 0 && Math.abs(hi.edot) < 0.01,
+        metrics: {
+          l1_64: hi.l1, l1_32: lo.l1, ratio, l1_64_closed_form: ks.l1, worst_64: hi.worst, worst_64_closed_form: ks.worst, near_horizon_64: hi.inner, near_horizon_64_closed_form: ks.inner,
+          horizon_mdot_64: hi.mdot, horizon_mdot_64_closed_form: ks.mdot, horizon_energy_per_mass_64: hi.edot, hllc_l1_64: hc.l1, hllc_l1_64_closed_form: kc.l1, hllc_worst_64: hc.worst, hllc_mdot_64: hc.mdot,
+          lapse_held_l1_64: lf.l1, lapse_held_mdot_64: lf.mdot, steps_64: hi.steps, steps_64_closed_form: ks.steps, floored: hi.floored + lo.floored + hc.floored + lf.floored,
+        },
+      };
+    },
+  },
+  {
+    id: 'gr-stored-torus',
+    name: 'General relativity on a stored metric: a torus about a spinning hole',
+    criterion: 'The torus of gr-torus (spin 0.9375, one turn of its pressure maximum) with the metric read from stored fields sampled from Kerr-Schild: gr-torus’s own bounds at 64^3 and 128^3 (the density’s change below 7% of the torus’s mass and more than 2.5 times less than at 64^3, the peak within 5%, the rest mass within 0.1%), the change at 128^3 within 2% of the closed form’s, and no more than 4 cells on a floor (the closed form has none; 2 measured)',
+    async run(gpu) {
+      const S = STORED({ mass: 1, spin: 0.9375 }, 1.0);
+      const lo = await torusRun(gpu, 64, 1, S);
+      const hi = await torusRun(gpu, 128, 1, S);
+      const ks = await torusRun(gpu, 128, 1);
+      return {
+        pass: hi.l1 < 0.07 && lo.l1 / hi.l1 > 2.5 && Math.abs(hi.peak / hi.peak0 - 1) < 0.05 && Math.abs(hi.mass) < 1e-3 && Math.abs(hi.l1 / ks.l1 - 1) < 0.02 && hi.floored <= 4 && lo.floored <= 4,
+        metrics: { l1_128: hi.l1, l1_64: lo.l1, ratio: lo.l1 / hi.l1, l1_128_closed_form: ks.l1, peak_128: hi.peak / hi.peak0, peak_128_closed_form: ks.peak / ks.peak0, mass_128: hi.mass, mass_128_closed_form: ks.mass, steps_128: hi.steps, steps_128_closed_form: ks.steps, umax: hi.umax, floored_128: hi.floored, floored_64: lo.floored },
+      };
+    },
+  },
+  {
+    id: 'gr-tov',
+    name: 'General relativity on a stored metric: a star in its own frozen metric',
+    criterion: 'A star in equilibrium (Tolman-Oppenheimer-Volkoff; p = 100 rho^2, central density 1.28e-3, 1.4 solar masses: the model of Font et al. 2002) in isotropic coordinates, its own metric stored and not evolved, in thin gas (1e-8 of the central density) in a box of side 24 (the star’s radius 8.12), at 64^3 for 1200 and at 128^3 for 600 (16 and 8 periods of its fundamental radial mode): the central density never more than 2.5% and 1.5% from its start and within 0.5% at the end, the rest mass within 0.1%, no cell on a floor; the oscillation the truncation error starts has the fundamental mode within 3% of the published 2.696 kHz at both, and at 128^3 the first overtone within 3% of 4.534 kHz',
+    async run(gpu) {
+      const a = await tovRun(gpu, 64, 1200);
+      const b = await tovRun(gpu, 128, 600);
+      const m: Record<string, string | number> = {};
+      for (const [k, v] of Object.entries(a)) m[`${k}_64`] = v;
+      for (const [k, v] of Object.entries(b)) m[`${k}_128`] = v;
+      const f = (r: typeof a, lim: number) => r.drift_largest < lim && Math.abs(r.drift) < 0.005 && Math.abs(r.mass) < 1e-3 && r.floored === 0 && Math.abs(r.F_kHz / 2.696 - 1) < 0.03;
+      return { pass: f(a, 0.025) && f(b, 0.015) && Math.abs(b.H1_kHz / 4.534 - 1) < 0.03, metrics: m };
+    },
+  },
 ];
+
+/**
+ * A star in equilibrium (reference/tov.ts: K = 100, Gamma = 2, central density 1.28e-3, the model
+ * of Font et al. 2002) in its own metric, stored and not evolved (the Cowling approximation), in
+ * isotropic coordinates in a box of side 24 with n cells, to time t: the central density's
+ * history and the frequency of its largest oscillation.
+ */
+async function tovRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number) {
+  const K = 100;
+  const rhoC = 1.28e-3;
+  const star = tov(rhoC, K, 2);
+  const air = 1e-8 * rhoC;
+  const box = 24;
+  const pr = {
+    id: 'gr-tov', label: 'gr-tov', blurb: '', eos: 'ideal', eosParams: { gamma: 2 }, bcLo: all(OUTFLOW), bcHi: all(OUTFLOW), gravity: 'off', G: 0, box, tEnd: t, supports2d: false,
+    init: () => (x: number, y: number, z: number) => {
+      const q = star.at(Math.hypot(x, y, z));
+      const rho = Math.max(q.rho, air);
+      return { rho, vx: 0, vy: 0, vz: 0, p: K * rho * rho };
+    },
+  } as unknown as Problem;
+  const field: MetricField = (x, y, z) => {
+    const q = star.at(Math.hypot(x, y, z));
+    return conformallyFlat(q.alpha, q.psi);
+  };
+  const cfg: Partial<SimConfig> = { relativity: 'general', metric: { mass: 0, stored: field }, riemann: 'hllc', limiter: 'mc', cfl: 0.4, ndim: 3, rhoFloor: 1e-3 * air, pFloor: 1e-6 * K * air * air };
+  return withSim(gpu, pr, n, cfg, async (sim) => {
+    const psi6 = star.at(0).psi ** 6;
+    const ts: number[] = [];
+    const rc: number[] = [];
+    let mass0 = 0, mass = 0;
+    const h = n / 2;
+    const sample = async () => {
+      const { u1 } = await sim.readState();
+      // The eight cells about the center: D = sqrt(gamma) rho W there, the gas almost at rest.
+      let c = 0;
+      for (let q = 0; q < 8; q++) c += u1[4 * (h - 1 + (q & 1) + n * (h - 1 + ((q >> 1) & 1) + n * (h - 1 + (q >> 2))))];
+      let m = 0;
+      for (let q = 0; q < n * n * n; q++) m += u1[4 * q];
+      return { rho: c / 8 / psi6, m };
+    };
+    const first = await sample();
+    mass0 = first.m;
+    let steps = 0;
+    let d = await sim.diagnostics();
+    while (d.t < t && steps < 200000) {
+      sim.step(20);
+      steps += 20;
+      d = await sim.diagnostics();
+      const q = await sample();
+      ts.push(d.t);
+      rc.push(q.rho / first.rho - 1);
+      mass = q.m;
+    }
+    // The frequency: the largest of the least-squares power of the detrended history.
+    const mean = rc.reduce((a, b) => a + b, 0) / rc.length;
+    let slope = 0, den = 0;
+    const tm = ts.reduce((a, b) => a + b, 0) / ts.length;
+    ts.forEach((tt, i) => { slope += (tt - tm) * (rc[i] - mean); den += (tt - tm) ** 2; });
+    slope /= den;
+    const y = rc.map((v, i) => v - mean - slope * (ts[i] - tm));
+    const kHz = (w: number) => w / (2 * Math.PI) / 4.925491e-6 / 1000;
+    const pw: [number, number][] = [];
+    for (let w = 0.02; w < 0.25; w += 0.0002) {
+      let cs = 0, sn = 0;
+      y.forEach((v, i) => { cs += v * Math.cos(w * ts[i]); sn += v * Math.sin(w * ts[i]); });
+      pw.push([w, (2 * Math.hypot(cs, sn)) / y.length]);
+    }
+    // The peaks of the spectrum, largest first.
+    const peaks = pw.filter((v, i) => i > 0 && i < pw.length - 1 && v[1] > pw[i - 1][1] && v[1] >= pw[i + 1][1]).sort((u, v) => v[1] - u[1]).slice(0, 4);
+    const near = (f0: number) => peaks.map((v) => kHz(v[0])).sort((u, v) => Math.abs(u - f0) - Math.abs(v - f0))[0];
+    // (G M_sun / c^3 = 4.925491e-6 s.)
+    return {
+      F_kHz: near(2.696), F_published_kHz: 2.696, H1_kHz: near(4.534), H1_published_kHz: 4.534, peaks_kHz_amplitude: peaks.map((v) => `${kHz(v[0]).toFixed(3)}: ${v[1].toExponential(2)}`).join(', '),
+      drift: rc[rc.length - 1], drift_largest: Math.max(...rc.map(Math.abs)), mass: mass / mass0 - 1,
+      star_mass: star.mass, star_radius: star.radiusIso, cells_per_radius: star.radiusIso / (box / n), steps, floored: d.floored, t: d.t, history: rc.filter((_, i) => i % 20 === 19).map((v) => v.toExponential(2)).join(' '),
+    };
+  });
+}

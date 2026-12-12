@@ -1,7 +1,8 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
 import { packGalaxy } from './gravity/galaxy';
 import { primToCons } from './reference/sr';
-import { FLAT, horizon, metricAt } from './reference/gr_metric';
+import { FLAT, horizon, ksRadius, metricAt } from './reference/gr_metric';
+import { kerrSchildStored, storedCons, StoredMetricTextures, type MetricField, type StoredMetric } from './gr/stored';
 import { primToCons as grPrimToCons } from './reference/grmhd';
 import { FACE_KEYS, noWallVelocity, OUTFLOW, OUTFLOW_ONLY, PERIODIC, REFLECT, type WallVelocity } from './problems/boundaries';
 import { defaultDrive, type DriveParams, writeDrive } from './hydro/drive';
@@ -252,7 +253,19 @@ export interface SimConfig {
    * initial state. The setup's velocity is that of the observers at rest in the slicing,
    * v = u~ / W, which far from the hole is the ordinary one.
    */
-  metric?: { mass: number; spin?: number; pos?: readonly [number, number, number]; excise?: number; outer?: number };
+  metric?: {
+    mass: number; spin?: number; pos?: readonly [number, number, number]; excise?: number; outer?: number;
+    /**
+     * A stored metric in place of the closed form (plans/evolving-metric.md stage 4; gr/stored.ts):
+     * the lapse, shift and spatial metric held at the cell centers, filled once from this function
+     * of the place from `pos`, or from the Kerr-Schild metric of `mass` and `spin` itself
+     * ('kerr-schild'). With a function, `mass` only sets the floors' fall with radius and the
+     * default excised sphere, and may be 0 (no hole: a star). The uniform 3D grid, no field.
+     */
+    stored?: MetricField | 'kerr-schild';
+    /** With a stored metric: cells whose lapse is below this are held as they are. */
+    lapseFloor?: number;
+  };
   /**
    * The density reconstructed along the adiabat (hydro/q.wgsl isen_on, P.flags bit 7): what is
    * limited is each neighbor's density brought to the cell's pressure adiabatically, so that a
@@ -1075,19 +1088,21 @@ export const relativistic = (c: SimConfig): boolean => c.relativity === 'special
 /** The gas moves on a black hole's metric (SimConfig.relativity 'general', gr/metric.wgsl). */
 export const generalRelativity = (c: SimConfig): boolean => c.relativity === 'general';
 /** A run's black hole with its defaults filled in (SimConfig.metric), or null without general relativity. */
-export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number } | null {
+export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number; stored: MetricField | null; lapseFloor: number } | null {
   if (!generalRelativity(c)) return null;
   const m = c.metric ?? { mass: 1 };
   const spin = m.spin ?? 0;
   const pos = m.pos ?? [0, 0, 0];
-  return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise: m.excise ?? 0.6 * horizon({ mass: m.mass, spin }), outer: m.outer ?? Infinity };
+  const excise = m.excise ?? 0.6 * horizon({ mass: m.mass, spin });
+  const stored = m.stored === 'kerr-schild' ? kerrSchildStored({ mass: m.mass, spin }, Math.max(0.25 * excise, 0.05 * m.mass)) : m.stored ?? null;
+  return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise, outer: m.outer ?? Infinity, stored, lapseFloor: m.lapseFloor ?? 0 };
 }
 /** The hole as the shaders take it: its place from the grid's lower corner. */
 const metricSlot = (c: SimConfig) => {
   const m = metricOf(c);
   if (!m) return null;
   const lo = domainLo(c);
-  return { mass: m.mass, spin: m.spin, x0: [m.pos[0] - lo[0], m.pos[1] - lo[1], m.pos[2] - lo[2]] as [number, number, number], excise: m.excise, outer: m.outer };
+  return { mass: m.mass, spin: m.spin, x0: [m.pos[0] - lo[0], m.pos[1] - lo[1], m.pos[2] - lo[2]] as [number, number, number], excise: m.excise, outer: m.outer, stored: !!m.stored, lapseMin: m.lapseFloor };
 };
 
 /**
@@ -1119,6 +1134,14 @@ export function relativityUnsupported(c: SimConfig): string | null {
   // On a metric (docs/numerics.md section 31): the uniform 3D Cartesian grid so far.
   if (generalRelativity(c)) {
     const m = metricOf(c)!;
+    if (m.stored) {
+      // A stored metric (gr/stored.ts): the uniform 3D grid without a field, so far.
+      if (c.ndim !== 3 || (c.problem.geometry ?? 'cartesian') !== 'cartesian' || c.amrLevels > 0 || c.problem.mhd) return 'on a stored metric: the uniform 3D Cartesian grid without a magnetic field, so far';
+      if (!(m.mass >= 0) || (m.mass > 0 && !(Math.abs(m.spin) < m.mass))) return 'the mass must not be negative and the spin below it';
+      if (speciesGroups(c.problem) > 0 || c.symmetry?.some((v) => v)) return 'not with species or mirror symmetry, so far';
+      if (m.mass > 0 && !(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
+      return null;
+    }
     if (!(m.mass > 0) || !(Math.abs(m.spin) < m.mass)) return 'the hole\u2019s mass must be positive and its spin below its mass';
     // (Stage 5, without a field: an axisymmetric (R, z) run with the hole on its axis.)
     const rz = c.ndim === 2 && c.problem.geometry === 'cylindrical';
@@ -2440,6 +2463,8 @@ export class Sim implements Simulation {
 
   /** Partly filled cells (hydro/cut.ts): the geometry, made once for the run. */
   private cut?: CutTextures;
+  /** A stored metric's textures (gr/stored.ts). */
+  private storedMetric?: StoredMetricTextures;
   private cutGeo?: CutGeometry;
   private cutPasses?: { pShear: GPUComputePipeline; pMeans: GPUComputePipeline; pFinal: GPUComputePipeline; textures: GPUTexture[]; gShear: GPUBindGroup[]; gMeans: GPUBindGroup[]; gMeansBare: GPUBindGroup[]; gFinal: GPUBindGroup[] };
 
@@ -2851,6 +2876,13 @@ export class Sim implements Simulation {
       this.cut ??= new CutTextures(d, this.cutGeometry(), [this.nx, this.ny, this.nz]);
       this.cut.share();
     }
+    // A stored metric (gr/stored.ts): its textures first, likewise.
+    const sm = metricOf(c);
+    if (sm?.stored) {
+      const lo = domainLo(c);
+      this.storedMetric ??= new StoredMetricTextures(d, sm.stored, [this.nx, this.ny, this.nz], this.dx, [lo[0] - sm.pos[0], lo[1] - sm.pos[1], lo[2] - sm.pos[2]]);
+      this.storedMetric.share();
+    }
     // Stored primitives come and go with the equation of state (primStored).
     if (primStored(c) !== this.prim.length > 0) {
       for (const t of this.prim) t.destroy();
@@ -3225,9 +3257,15 @@ export class Sim implements Simulation {
           // On a hole's metric: its place from the hole, and the cells held inside the excised
           // sphere and beyond the outer one (as fixed cells are: gr/metric.wgsl gr_held).
           // (An (R, z) run is the plane y = 0, its vectors along (R, z, phi): gr/metric.wgsl gr_xc.)
-          let gm = hole ? metricAt({ mass: hole.mass, spin: hole.spin }, cylindrical(c) ? [x - hole.pos[0], 0, y - hole.pos[1]] : [x - hole.pos[0], y - hole.pos[1], z - hole.pos[2]]) : null;
+          // (A stored metric, gr/stored.ts: the metric of this cell's center.)
+          const sm: StoredMetric | null = hole?.stored ? hole.stored(x - hole.pos[0], y - hole.pos[1], z - hole.pos[2]) : null;
+          let gm = hole && !sm ? metricAt({ mass: hole.mass, spin: hole.spin }, cylindrical(c) ? [x - hole.pos[0], 0, y - hole.pos[1]] : [x - hole.pos[0], y - hole.pos[1], z - hole.pos[2]]) : null;
           if (gm && cylindrical(c)) gm = { ...gm, l: [gm.l[0], gm.l[2], gm.l[1]] };
           if (gm && !mark && (gm.r < hole!.excise || gm.r > hole!.outer)) mark = -1;
+          if (sm && !mark) {
+            const rk = ksRadius({ mass: hole!.mass, spin: hole!.spin }, [x - hole!.pos[0], y - hole!.pos[1], z - hole!.pos[2]]);
+            if (rk < hole!.excise || rk > hole!.outer || 1 + sm.alpha1 < hole!.lapseFloor) mark = -1;
+          }
           if (mark) this.solids = true;
           const go = mark > 0 ? 0 : 1; // the gas kept inside an obstacle is at rest
           u1[o] = w.rho;
@@ -3254,7 +3292,10 @@ export class Sim implements Simulation {
             // (On a metric the setup's velocity is the normal observer's, v = u~ / W with the
             // metric's W: gamma_ij v^i v^j < 1.)
             let s = primToCons({ rho: w.rho, u: [W * vx, W * vy, W * vz], p }, c.eosParams.gamma);
-            if (gm) {
+            if (sm) {
+              const gc = storedCons(w.rho, [vx, vy, vz], p, sm, c.eosParams.gamma);
+              s = { D: gc.D, S: gc.S, tau: gc.E, e: p / (c.eosParams.gamma - 1) };
+            } else if (gm) {
               const vl = gm.l[0] * vx + gm.l[1] * vy + gm.l[2] * vz;
               const g2 = v2 + 2 * gm.H * vl * vl;
               if (!(g2 < 1)) throw new Error(`General relativity: the gas at (${x.toPrecision(3)}, ${y.toPrecision(3)}, ${z.toPrecision(3)}) moves at ${Math.sqrt(g2).toPrecision(4)} to the observers of the slicing, not below the speed of light (1 in code units)`);
@@ -4432,6 +4473,7 @@ export class Sim implements Simulation {
   destroy() {
     this.destroyed = true;
     this.cut?.destroy();
+    this.storedMetric?.destroy();
     for (const t of this.cutPasses?.textures ?? []) t.destroy();
     this.lumpReader?.destroy();
     this.lumpGrid?.destroy();
