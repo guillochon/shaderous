@@ -186,12 +186,50 @@ export async function psi4(m: MetricBlocks, r: number, nTheta = 12, nPhi = 24): 
   return modes;
 }
 
+/** Where the geometry is read: sampled fields, or a function of points (a known metric, for a test). */
+export type GeometryOf = (points: readonly Readonly<V3>[]) => Promise<Geometry>;
+
+/**
+ * The real spherical harmonics up to degree L at a unit vector, orthonormal over the sphere:
+ * out[l^2 + l + m], with cos(m phi) for m > 0 and sin(|m| phi) for m < 0.
+ */
+export function harmonics(L: number, n: Readonly<V3>, out: Float64Array): void {
+  const x = Math.max(-1, Math.min(1, n[2]));
+  const st = Math.sqrt(Math.max(0, 1 - x * x));
+  const phi = Math.atan2(n[1], n[0]);
+  let pmm = 1; // P_m^m
+  for (let m = 0; m <= L; m++) {
+    if (m > 0) pmm *= -(2 * m - 1) * st;
+    let p0 = pmm, p1 = 0;
+    for (let l = m; l <= L; l++) {
+      let pl: number;
+      if (l === m) pl = pmm;
+      else if (l === m + 1) pl = x * (2 * m + 1) * pmm;
+      else pl = ((2 * l - 1) * x * p0 - (l + m - 1) * p1) / (l - m);
+      if (l > m) [p1, p0] = [p0, pl];
+      // sqrt((2l + 1) / 4 pi * (l - m)! / (l + m)!)
+      let ratio = 1;
+      for (let q = l - m + 1; q <= l + m; q++) ratio /= q;
+      const norm = Math.sqrt(((2 * l + 1) / (4 * Math.PI)) * ratio);
+      if (m === 0) out[l * l + l] = norm * pl;
+      else {
+        out[l * l + l + m] = Math.SQRT2 * norm * pl * Math.cos(m * phi);
+        out[l * l + l - m] = Math.SQRT2 * norm * pl * Math.sin(m * phi);
+      }
+    }
+  }
+}
+
 export interface Horizon {
   /** sqrt(area / 16 pi), or NaN if no direction found the surface. */
   mass: number;
   /** The mean coordinate radius of the surface. */
   radius: number;
-  /** The fraction of directions in which the surface was found. */
+  /**
+   * 1 where a surface of vanishing expansion was converged on. Otherwise the fraction of
+   * directions in which the first look along radii saw one, and the mass and spin are that
+   * look's (a surface near a coordinate sphere is then all it can measure).
+   */
   found: number;
   /**
    * The surface's angular momentum about `center`, (1 / 8 pi) times the integral over it of
@@ -199,23 +237,170 @@ export interface Horizon {
    * those are near enough symmetries of the surface: a hole at rest, or the one left by a merger).
    */
   spin: V3;
+  /** Whether the surface was converged on. */
+  converged: boolean;
+  /** The surface r = sum of shape[k] Y_k(direction) about `center` (harmonics()), when converged: to draw it, or to start the next search from. */
+  shape?: Float64Array;
+  /** The largest |expansion| left on the surface, times its radius; and the passes taken. */
+  residual?: number;
+  passes?: number;
 }
 
+export interface HorizonOptions {
+  /** The degree of the surface's harmonics (default 8). */
+  degree?: number;
+  /** A surface to start from (an earlier Horizon.shape about the same center): the look along radii is skipped. */
+  guess?: Float64Array;
+}
+
+const OFF7: V3[] = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
 /**
- * The surface about `center` where the light leaving coordinate spheres stops spreading, taken
- * direction by direction between rMin and rMax (so: a surface near enough a coordinate sphere,
- * as a hole at rest in this gauge has), and the mass its area gives. The expansion is
- * D_i s^i + K_ij s^i s^j - K with s the unit normal of the sphere, differenced over `h`.
+ * A black hole's apparent horizon about `center`: the surface r = h(direction), of any shape a
+ * ray from the center meets once, on which outgoing light stops spreading, and the mass its
+ * area gives. The expansion of the surfaces r - h = const is D_i s^i + K_ij s^i s^j - K, with s
+ * their unit normal (the divergence differenced over `h`). First a look along radii between
+ * rMin and rMax with the normal of coordinate spheres (which is the answer for a hole at rest
+ * in this gauge, and a start otherwise); then h, as harmonics up to `degree`, is moved by the
+ * expansion on it until that vanishes ([Gundlach 1998][Gundlach98]'s flow: each harmonic of
+ * rho times the expansion taken off h, divided by 1 + l (l + 1) / 2).
  */
-export async function horizon(m: Sampled, center: Readonly<V3>, rMin: number, rMax: number, h: number, nr = 40, nTheta = 6, nPhi = 12): Promise<Horizon> {
+export async function horizon(m: Sampled | GeometryOf, center: Readonly<V3>, rMin: number, rMax: number, h: number, nr = 40, nTheta = 6, nPhi = 12, options: HorizonOptions = {}): Promise<Horizon> {
+  const geoOf: GeometryOf = typeof m === 'function' ? m : (points) => geometry(m, points);
+  const L = options.degree ?? 8;
+  const nk = (L + 1) ** 2;
+  const gu = [0, 0, 0, 0, 0, 0];
+  const first = options.guess && options.guess.length === nk ? null : await look(geoOf, center, rMin, rMax, h, nr, nTheta, nPhi);
+  if (first && first.weight === 0) return { mass: NaN, radius: NaN, found: 0, spin: [NaN, NaN, NaN], converged: false };
+  const rough: Horizon | null = first && {
+    mass: Math.sqrt(((first.area / first.weight) * 4 * Math.PI) / (16 * Math.PI)), radius: first.radius / first.weight, found: first.weight / (4 * Math.PI),
+    spin: [0, 1, 2].map((i) => (first.spin[i] * 4 * Math.PI) / first.weight) as V3, converged: false,
+  };
+  // The flow.
+  const dirs = sphere(L + 2, 2 * L + 4);
+  const Y = dirs.map((d) => {
+    const y = new Float64Array(nk);
+    harmonics(L, d.dir, y);
+    return y;
+  });
+  const c = new Float64Array(nk);
+  if (first) {
+    // (Directions that missed take the mean of those that did not.)
+    const mean = first.radius / first.weight;
+    const fd = sphere(nTheta, nPhi);
+    const y = new Float64Array(nk);
+    // The look's radii as harmonics no finer than its directions can hold.
+    const Lf = Math.min(L, nTheta - 1, Math.floor((nPhi - 1) / 2));
+    fd.forEach((d, a) => {
+      harmonics(L, d.dir, y);
+      const r = Number.isNaN(first.r[a]) ? mean : first.r[a];
+      for (let k = 0; k < (Lf + 1) ** 2; k++) c[k] += d.w * r * y[k];
+    });
+  } else c.set(options.guess!);
+  const yb = new Float64Array(nk);
+  const hAt = (x: number, y: number, z: number) => {
+    const r = Math.hypot(x, y, z);
+    harmonics(L, [x / r, y / r, z / r], yb);
+    let v = 0;
+    for (let k = 0; k < nk; k++) v += c[k] * yb[k];
+    return v;
+  };
+  const A = 1 / (L * (L + 1)) + 0.5, B = 0.5;
+  const res = new Float64Array(nk);
+  let converged = false, residual = Infinity, passes = 0;
+  let area = 0, radius = 0;
+  const spin: V3 = [0, 0, 0];
+  for (; passes < 200; passes++) {
+    const rs = dirs.map((d, a) => {
+      let v = 0;
+      for (let k = 0; k < nk; k++) v += c[k] * Y[a][k];
+      return v;
+    });
+    if (rs.some((r) => !(r > 0.25 * rMin && r < 2 * rMax))) break;
+    const points: V3[] = [];
+    dirs.forEach((d, a) => {
+      for (const o of OFF7) points.push([center[0] + rs[a] * d.dir[0] + h * o[0], center[1] + rs[a] * d.dir[1] + h * o[1], center[2] + rs[a] * d.dir[2] + h * o[2]]);
+    });
+    const geo = await geoOf(points);
+    /** At sample p, for the surfaces r - h = const: sqrt(gamma) s^i, and more at a ray's own point. */
+    const at = (p: number) => {
+      const det = inverse(geo.g, 6 * p, gu);
+      const x = [points[p][0] - center[0], points[p][1] - center[1], points[p][2] - center[2]];
+      const r = Math.hypot(x[0], x[1], x[2]);
+      const n = x.map((v) => v / r);
+      const e = 1e-4 * r;
+      // The gradient of r - h: the radius's, less h's (which lies along the sphere).
+      const F = [
+        n[0] - (hAt(x[0] + e, x[1], x[2]) - hAt(x[0] - e, x[1], x[2])) / (2 * e),
+        n[1] - (hAt(x[0], x[1] + e, x[2]) - hAt(x[0], x[1] - e, x[2])) / (2 * e),
+        n[2] - (hAt(x[0], x[1], x[2] + e) - hAt(x[0], x[1], x[2] - e)) / (2 * e),
+      ];
+      const up = [0, 1, 2].map((i) => gu[SYM[3 * i]] * F[0] + gu[SYM[3 * i + 1]] * F[1] + gu[SYM[3 * i + 2]] * F[2]);
+      const norm = Math.sqrt(up[0] * F[0] + up[1] * F[1] + up[2] * F[2]);
+      const sv = up.map((v) => v / norm);
+      const root = Math.sqrt(det);
+      return { flux: sv.map((v) => root * v), root, norm, s: sv, n, x, r, gu: [gu[0], gu[3], gu[5]], gnn: [0, 1, 2].reduce((t, i) => t + [0, 1, 2].reduce((u, j) => u + gu[SYM[3 * i + j]] * n[i] * n[j], 0), 0) };
+    };
+    res.fill(0);
+    residual = 0;
+    area = 0;
+    radius = 0;
+    spin.fill(0);
+    let bad = false;
+    dirs.forEach((d, a) => {
+      const p = 7 * a;
+      const q = at(p);
+      let div = 0;
+      for (let i = 0; i < 3; i++) div += (at(p + 1 + 2 * i).flux[i] - at(p + 2 + 2 * i).flux[i]) / (2 * h);
+      let kss = 0, tr = 0;
+      const ks = [0, 0, 0];
+      inverse(geo.g, 6 * p, gu);
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+        kss += geo.k[6 * p + SYM[3 * i + j]] * q.s[i] * q.s[j];
+        ks[i] += geo.k[6 * p + SYM[3 * i + j]] * q.s[j];
+        tr += gu[SYM[3 * i + j]] * geo.k[6 * p + SYM[3 * i + j]];
+      }
+      const theta = div / q.root + kss - tr;
+      // rho = 2 r^2 |grad F| / ((g^ij - s^i s^j) (delta_ij - n_i n_j)).
+      const sn = q.s[0] * q.n[0] + q.s[1] * q.n[1] + q.s[2] * q.n[2];
+      const rho = (2 * q.r * q.r * q.norm) / (q.gu[0] + q.gu[1] + q.gu[2] - (q.s[0] ** 2 + q.s[1] ** 2 + q.s[2] ** 2) - q.gnn + sn * sn);
+      if (!Number.isFinite(theta) || !Number.isFinite(rho)) bad = true;
+      residual = Math.max(residual, Math.abs(theta) * q.r);
+      for (let k = 0; k < nk; k++) res[k] += d.w * rho * theta * Y[a][k];
+      // (The area of r = h in a solid angle: sqrt(gamma) |grad F| r^2, the radius's part of grad F being 1.)
+      const dA = d.w * q.r * q.r * q.root * q.norm;
+      area += dA;
+      radius += (d.w * q.r) / (4 * Math.PI);
+      const twist = [q.x[1] * ks[2] - q.x[2] * ks[1], q.x[2] * ks[0] - q.x[0] * ks[2], q.x[0] * ks[1] - q.x[1] * ks[0]];
+      for (let i = 0; i < 3; i++) spin[i] += (dA * twist[i]) / (8 * Math.PI);
+    });
+    if (bad) break;
+    let moved = 0;
+    for (let l = 0; l <= L; l++) for (let k = l * l; k < (l + 1) ** 2; k++) {
+      const dc = (A / (1 + B * l * (l + 1))) * res[k];
+      c[k] -= dc;
+      moved += dc * dc;
+    }
+    // (The root mean square of the change in r over the sphere.)
+    if (Math.sqrt(moved / (4 * Math.PI)) < 1e-5 * radius) {
+      converged = true;
+      passes++;
+      break;
+    }
+  }
+  if (!converged) return rough ?? { mass: NaN, radius: NaN, found: 0, spin: [NaN, NaN, NaN], converged: false };
+  return { mass: Math.sqrt(area / (16 * Math.PI)), radius, found: 1, spin, converged: true, shape: c, residual, passes };
+}
+
+/** The look along radii, with the normal of coordinate spheres: each direction's radius (NaN where none), and the sums over those found. */
+async function look(geoOf: GeometryOf, center: Readonly<V3>, rMin: number, rMax: number, h: number, nr: number, nTheta: number, nPhi: number) {
   const dirs = sphere(nTheta, nPhi);
   const points: V3[] = [];
-  const OFF: V3[] = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   for (const d of dirs) for (let q = 0; q < nr; q++) {
     const r = rMin + ((rMax - rMin) * q) / (nr - 1);
-    for (const o of OFF) points.push([center[0] + r * d.dir[0] + h * o[0], center[1] + r * d.dir[1] + h * o[1], center[2] + r * d.dir[2] + h * o[2]]);
+    for (const o of OFF7) points.push([center[0] + r * d.dir[0] + h * o[0], center[1] + r * d.dir[1] + h * o[1], center[2] + r * d.dir[2] + h * o[2]]);
   }
-  const geo = await geometry(m, points);
+  const geo = await geoOf(points);
   const gu = [0, 0, 0, 0, 0, 0];
   /** At sample p: sqrt(gamma) s^i, the sphere's area element over r^2, and K_ij s^i s^j - K. */
   const at = (p: number) => {
@@ -240,6 +425,7 @@ export async function horizon(m: Sampled, center: Readonly<V3>, rMin: number, rM
   };
   let area = 0, weight = 0, radius = 0;
   const spin: V3 = [0, 0, 0];
+  const found: number[] = [];
   dirs.forEach((d, a) => {
     const theta: number[] = [];
     const el: number[] = [];
@@ -253,6 +439,7 @@ export async function horizon(m: Sampled, center: Readonly<V3>, rMin: number, rM
       el.push(c.area);
       tw.push(c.twist);
     }
+    found.push(NaN);
     for (let q = nr - 2; q >= 0; q--) {
       if (!(theta[q] < 0 && theta[q + 1] >= 0)) continue;
       const f = -theta[q] / (theta[q + 1] - theta[q]);
@@ -262,12 +449,11 @@ export async function horizon(m: Sampled, center: Readonly<V3>, rMin: number, rM
       for (let i = 0; i < 3; i++) spin[i] += (dA * (tw[q][i] + f * (tw[q + 1][i] - tw[q][i]))) / (8 * Math.PI);
       radius += d.w * r;
       weight += d.w;
+      found[a] = r;
       break;
     }
   });
-  if (weight === 0) return { mass: NaN, radius: NaN, found: 0, spin: [NaN, NaN, NaN] };
-  // (Directions that missed are given the mean of those that did not.)
-  return { mass: Math.sqrt(((area / weight) * 4 * Math.PI) / (16 * Math.PI)), radius: radius / weight, found: weight / (4 * Math.PI), spin: [(spin[0] * 4 * Math.PI) / weight, (spin[1] * 4 * Math.PI) / weight, (spin[2] * 4 * Math.PI) / weight] };
+  return { area, weight, radius, spin, r: found };
 }
 
 /**

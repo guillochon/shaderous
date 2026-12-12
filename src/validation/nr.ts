@@ -14,6 +14,7 @@ import { conformallyFlat, type MetricField } from '../gr/stored';
 import { OUTFLOW } from '../problems/boundaries';
 import { all, type Problem } from '../problems/types';
 import { bowenYork, type Puncture } from '../reference/bowen_york';
+import { solvePuncturesOffThread } from '../gr/puncture_solve';
 import { boostedStar, tov } from '../reference/tov';
 import type { SimConfig } from '../sim';
 import { withAmr, withSim, type TestDef } from './tests';
@@ -505,7 +506,7 @@ export const NR_TESTS: TestDef[] = [
   {
     id: 'nr-boost',
     name: 'Evolving metric on blocks: a black hole with momentum moves at the speed its momentum and mass give',
-    criterion: 'A puncture of mass parameter 1 with momentum 0.3 along x (Bowen-York data; total mass 1.055), in a quarter of a box 128 long on six levels that follow it, each level at its own pace, for 120: every field finite; it moves forward throughout, across re-meshes; its speed in these coordinates, which starts at zero with the shift and rises as the shift grows, is over the last 20 within 25% of momentum over total mass, 0.284, and below it; the Hamiltonian constraint at the end no more than at t = 20',
+    criterion: 'A puncture of mass parameter 1 with momentum 0.3 along x (Bowen-York data; total mass 1.055), in a quarter of a box 128 long on six levels that follow it, each level at its own pace, for 120: every field finite; it moves forward throughout, across re-meshes; its speed in these coordinates, which starts at zero with the shift and rises as the shift grows, is over the last 20 within 25% of momentum over total mass, 0.284, and below it; the Hamiltonian constraint at the end no more than at t = 20; its horizon, found about the puncture as a surface of free shape every 5 from t = 20, has a mass constant within 1% and within 2% of the mass of the puncture in the data',
     async run(gpu) {
       const dx0 = 4;
       const P = 0.3;
@@ -522,21 +523,73 @@ export const NR_TESTS: TestDef[] = [
       const series: string[] = [];
       const xs: number[] = [0];
       const hams: number[] = [];
+      const masses: number[] = [];
+      let guess: Float64Array | undefined;
       let n = await m.norms(0);
       for (let t = 5; t <= 120 && n.finite; t += 5) {
         for (let q = 0; q < 20; q++) await track.advance(dt, Math.round(0.25 / dt));
         n = await m.norms(0);
         xs.push(track.at[0][0]);
         hams.push(n.ham);
-        series.push(`${t}: ${track.at[0][0].toFixed(3)} ${((xs[xs.length - 1] - xs[xs.length - 2]) / 5).toFixed(4)} ${n.ham.toExponential(2)}`);
+        // The horizon of a hole that moves is not a coordinate sphere about its puncture: its shape is found.
+        const hz = await horizon(m, track.at[0], 0.2, 1.5, m.dxFinest, 40, 6, 12, guess ? { guess } : {});
+        guess = hz.shape;
+        if (t >= 20) masses.push(hz.converged ? hz.mass : NaN);
+        series.push(`${t}: ${track.at[0][0].toFixed(3)} ${((xs[xs.length - 1] - xs[xs.length - 2]) / 5).toFixed(4)} ${n.ham.toExponential(2)} ${hz.mass.toFixed(4)} ${hz.converged ? hz.passes : 'no'}`);
       }
+      const massLow = Math.min(...masses), massHigh = Math.max(...masses);
       const v = (xs[xs.length - 1] - xs[xs.length - 5]) / 20;
       const forward = xs.every((x, i) => i === 0 || x > xs[i - 1]);
       const expected = P / by.adm;
       m.destroy();
       return {
-        pass: n.finite && forward && v < expected && v > 0.75 * expected && track.remeshes >= 4 && hams[hams.length - 1] <= hams[3],
-        metrics: { total_mass: by.adm, puncture_mass: by.masses[0], speed_expected: expected, speed_last_20: v, forward: String(forward), remeshes: track.remeshes, ham_at_20: hams[3], ham_end: hams[hams.length - 1], 't: x, speed, ham': series.join('; ') },
+        pass: n.finite && forward && v < expected && v > 0.75 * expected && track.remeshes >= 4 && hams[hams.length - 1] <= hams[3] && massHigh - massLow < 0.01 * massLow && Math.abs(massLow / by.masses[0] - 1) < 0.02,
+        metrics: { total_mass: by.adm, puncture_mass: by.masses[0], speed_expected: expected, speed_last_20: v, forward: String(forward), remeshes: track.remeshes, ham_at_20: hams[3], ham_end: hams[hams.length - 1], horizon_mass_least: massLow, horizon_mass_most: massHigh, 't: x, speed, ham, horizon mass, passes of the search': series.join('; ') },
+      };
+    },
+  },
+  {
+    id: 'nr-puncture-worker',
+    name: 'Evolving metric: black-hole data solved without holding the page',
+    criterion: 'The conformal factor of punctures with momentum and spin is solved in a worker (gr/puncture_solve.ts). For one spinning hole the worker gives the numbers of the solve on the page exactly (the total mass, the mass of the hole, and the conformal factor at 50 points). For the two holes of nr-orbit, a minute of solving, the worker also samples the fields on the 1,480 blocks of nr-orbit: a timer of 20 ms on the page is never more than 250 ms late from the request until the blocks hold the data, the masses are the published 0.505 and 0.996 within 0.2%, and the Hamiltonian constraint on the blocks is below 1e-4',
+    async run(gpu) {
+      const one: Puncture[] = [{ m: 0.8, at: [0, 0, 0], s: [0, 0, 0.4] }];
+      const here = bowenYork(one, { h: 1 / 8 });
+      const there = await solvePuncturesOffThread(one, { h: 1 / 8 });
+      let same = here.adm === there.adm && here.masses[0] === there.masses[0];
+      for (let q = 0; q < 50; q++) {
+        const x = 3 * Math.sin(7 * q + 1), y = 3 * Math.sin(11 * q + 2), z = 3 * Math.sin(13 * q + 3);
+        same &&= here.psi(x, y, z) === there.psi(x, y, z);
+      }
+      const holes: Puncture[] = [
+        { m: 0.483, at: [0, 3.257, 0], p: [-0.133, 0, 0] },
+        { m: 0.483, at: [0, -3.257, 0], p: [0.133, 0, 0] },
+      ];
+      let last = performance.now(), late = 0, ticks = 0;
+      const timer = setInterval(() => {
+        const now = performance.now();
+        late = Math.max(late, now - last - 20);
+        last = now;
+        ticks++;
+      }, 20);
+      const dx0 = 4, side = 48 * dx0;
+      const origin: [number, number, number] = [-side, -side, 0];
+      const mesh = Holes.mesh([6, 6, 3], holes.map((q) => [q.at[0], q.at[1], q.at[2]] as [number, number, number]), 7, 32, dx0, origin, ball([0, 0, 0], 48, 3, dx0, origin));
+      const m = await MetricBlocks.create(gpu.device, { dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'mirror', 'outgoing'], params: { sigma: 0.2 }, capacity: mesh.leaves.length }, mesh);
+      const t0 = performance.now();
+      const by = await solvePuncturesOffThread(holes, {}, m.layout);
+      const solve = performance.now() - t0;
+      const t1 = performance.now();
+      const lateSolving = late;
+      await m.setTexturesInParts(by.textures!);
+      const written = performance.now() - t1;
+      late = Math.max(late, performance.now() - last - 20);
+      clearInterval(timer);
+      const ham = (await m.norms(0)).ham;
+      m.destroy();
+      return {
+        pass: same && late < 250 && ticks > 100 && ham < 1e-4 && Math.abs(by.masses[0] / 0.505 - 1) < 2e-3 && Math.abs(by.adm / 0.996 - 1) < 2e-3,
+        metrics: { same_numbers_as_on_the_page: String(same), solve_and_sample_seconds: solve / 1000, hamiltonian_constraint_on_the_blocks: ham, timer_ticks: ticks, timer_latest_ms: late, timer_latest_before_the_data_came_back_ms: lateSolving, hole_mass: by.masses[0], total_mass: by.adm, blocks: mesh.leaves.length, data_handed_to_the_gpu_seconds: written / 1000 },
       };
     },
   },
@@ -695,14 +748,14 @@ export const NR_TESTS: TestDef[] = [
   {
     id: 'nr-orbit',
     name: 'Evolving metric on blocks: two black holes orbit and merge',
-    criterion: 'Two equal holes without spin in orbit, run R1 of Bruegmann et al. (2008): punctures of mass parameter 0.483 at y = +-3.257 with momenta -+0.133 along x (Bowen-York data from reference/bowen_york.ts: each hole 0.505, total mass 0.996 as published), the half z > 0 of a box of side 384, eight levels that follow the holes (cells of 1/32 at them) and cells of 1/2 out to 48, each level at its own pace, to t = 300: every field finite and the Hamiltonian constraint below 1e-4 throughout; each hole has its mass within 0.5% at t = 20; the holes turn between 1.7 and 2.2 times before the lapse at the center falls below 0.3 (published: about 1.8 orbits); the energy radiated in l = 2 through the sphere of radius 40 within 5% of the published 3.52% of the mass; the angular momentum left inside radius 8 within 2% of the published 0.634, and with the mass less the energy radiated a spin within 2% of the published 0.688; the spin the frequency of the ring-down gives within 4% of it. The merger is late: |psi4_22| at 40 peaks no more than 16% after the published 203.9 (it peaks at 232.5 at this resolution: reported, and bounded, not matched)',
+    criterion: 'Two equal holes without spin in orbit, run R1 of Bruegmann et al. (2008): punctures of mass parameter 0.483 at y = +-3.257 with momenta -+0.133 along x (Bowen-York data from reference/bowen_york.ts: each hole 0.505, total mass 0.996 as published), the half z > 0 of a box of side 384, eight levels that follow the holes (cells of 1/32 at them) and cells of 1/2 out to 48, each level at its own pace, to t = 300: every field finite and the Hamiltonian constraint below 1e-4 throughout; each hole has its mass within 0.5% at t = 20; the holes turn between 1.7 and 2.2 times before the lapse at the center falls below 0.3 (published: about 1.8 orbits); the energy radiated in l = 2 through the sphere of radius 40 within 5% of the published 3.52% of the mass; the angular momentum left inside radius 8 within 2% of the published 0.634, and with the mass less the energy radiated a spin within 2% of the published 0.688; the spin the frequency of the ring-down gives within 4% of it; the horizon of the hole left is found at the end (a surface of free shape: gr/z4c_holes.ts horizon), its mass from area and angular momentum within 1% of the mass less the energy radiated and its spin within 1% of 0.688. The merger is late: |psi4_22| at 40 peaks no more than 16% after the published 203.9 (it peaks at 232.5 at this resolution: reported, and bounded, not matched)',
     async run(gpu) {
       const r = await orbit(gpu, { dx0: 4, levels: 7, tEnd: 300, bins: true });
       const spin = r.J8 / r.mf ** 2;
       return {
         pass: r.finite && r.hamMax < 1e-4 && Math.abs(r.mass0 / r.by.masses[0] - 1) < 5e-3 && r.orbitsAtLapse > 1.7 && r.orbitsAtLapse < 2.2
           && Math.abs((100 * r.E) / 3.52 - 1) < 0.05 && Math.abs(r.J8 / 0.634 - 1) < 0.02 && Math.abs(spin / 0.688 - 1) < 0.02 && Math.abs(r.jRing / 0.688 - 1) < 0.04
-          && r.peakAt > 203.9 && r.peakAt < 1.16 * 203.9,
+          && r.peakAt > 203.9 && r.peakAt < 1.16 * 203.9 && r.horizonFound && Math.abs(r.massEnd / r.mf - 1) < 0.01 && Math.abs(r.spin / 0.688 - 1) < 0.01,
         metrics: { ...r.metrics, final_spin_from_angular_momentum_inside_8: spin, published: 'orbits 1.8, peak of psi4_22 at 40 at 203.9, radiated 3.52%, J 0.634, spin 0.688' },
       };
     },
@@ -999,7 +1052,7 @@ async function orbit(gpu: Gpu, o: { dx0: number; levels: number; tEnd: number; h
     't: |psi4_22| at 40': t.map((tt, i) => `${tt}: ${amp[i].toExponential(2)}`).filter((_, i) => i % k === 0).join('; '),
   };
   m.destroy();
-  return { metrics, t, psi, merged, orbitsAtMerger, tLapse, peakAt: t[peak], E: E / by.adm, spin: J / (massEnd * massEnd), massEnd, finite: n.finite, jRing, J8, mf, orbitsAtLapse, hamMax, mass0, by };
+  return { metrics, t, psi, merged, orbitsAtMerger, tLapse, peakAt: t[peak], E: E / by.adm, spin: J / (massEnd * massEnd), massEnd, horizonFound: last.converged, finite: n.finite, jRing, J8, mf, orbitsAtLapse, hamMax, mass0, by };
 }
 
 /** G M_sun / c^3 in seconds: a frequency in the star's units (G = c = M_sun = 1) is this many hertz. */

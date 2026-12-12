@@ -247,8 +247,31 @@ function weights(xs: Float64Array, x: number, out: Float64Array): number {
   return i0;
 }
 
+/**
+ * The solve's result as plain numbers, which cross from a worker (gr/puncture_solve.ts) where
+ * PunctureData's functions do not: u at the lattice's inner points and those points.
+ */
+export interface PunctureSolution {
+  holes: Puncture[];
+  /** The inner points along each axis. */
+  x: Float64Array;
+  y: Float64Array;
+  z: Float64Array;
+  /** u at (i, j, k): index (i * ny + j) * nz + k. */
+  u: Float64Array;
+  /** u's 1 / r coefficient. */
+  q: number;
+  passes: number;
+  change: number;
+}
+
 /** Punctures with momentum and spin: the conformal factor solved for, and the slice's fields. */
 export function bowenYork(holes: readonly Puncture[], o: PunctureOptions = {}): PunctureData {
+  return punctureData(solvePunctures(holes, o));
+}
+
+/** The solve alone: a minute for two holes at the default spacing. */
+export function solvePunctures(holes: readonly Puncture[], o: PunctureOptions = {}): PunctureSolution {
   const h = o.h ?? 1 / 16;
   const pad = o.pad ?? 1.5;
   const stretch = o.stretch ?? 1.15;
@@ -279,7 +302,7 @@ export function bowenYork(holes: readonly Puncture[], o: PunctureOptions = {}): 
       }
     }
   }
-  let u = new Float64Array(N);
+  const u = new Float64Array(N);
   const f = new Float64Array(N);
   let Q = 0;
   let passes = 0;
@@ -360,9 +383,17 @@ export function bowenYork(holes: readonly Puncture[], o: PunctureOptions = {}): 
     u.set(f);
     passes++;
   }
-  const wx = new Float64Array(6), wy = new Float64Array(6), wz = new Float64Array(6);
   // (The axes' points include the edge's: inner point i is x[i + 1]. Reads stay on inner points.)
-  const xi = X.x.subarray(1, nx + 1), yi = Y.x.subarray(1, ny + 1), zi = Z.x.subarray(1, nz + 1);
+  return { holes: holes.map((p) => ({ ...p })), x: X.x.slice(1, nx + 1), y: Y.x.slice(1, ny + 1), z: Z.x.slice(1, nz + 1), u, q: Q, passes, change: delta };
+}
+
+/** The slice's fields from a solve: u between the lattice's points by the quintic through six along each axis. */
+export function punctureData(sol: PunctureSolution): PunctureData {
+  const { holes, x: xi, y: yi, z: zi, u } = sol;
+  const nx = xi.length, ny = yi.length, nz = zi.length;
+  const sx = ny * nz, sy = nz;
+  const mt = holes.reduce((s, p) => s + p.m, 0);
+  const wx = new Float64Array(6), wy = new Float64Array(6), wz = new Float64Array(6);
   const uAt = (x: number, y: number, z: number): number => {
     const i0 = weights(xi, x, wx), j0 = weights(yi, y, wy), k0 = weights(zi, z, wz);
     let s = 0;
@@ -396,5 +427,5 @@ export function bowenYork(holes: readonly Puncture[], o: PunctureOptions = {}): 
     holes.forEach((q, b) => b !== a && (s += q.m / (2 * Math.hypot(p.at[0] - q.at[0], p.at[1] - q.at[1], p.at[2] - q.at[2]))));
     return p.m * s;
   });
-  return { data, u: uAt, psi: psiAt, adm: mt + 2 * Q, masses, passes, change: delta, n: [nx, ny, nz] };
+  return { data, u: uAt, psi: psiAt, adm: mt + 2 * sol.q, masses, passes: sol.passes, change: sol.change, n: [nx, ny, nz] };
 }

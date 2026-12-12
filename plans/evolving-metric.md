@@ -12,8 +12,7 @@ black hole of its mass. Two black holes with momentum (Bowen-York data,
 are within 2% of the published run at cells of $`M/32`$ and within 0.6% at $`M/64`$, the
 merger 14% and 6% late (section 9).
 Open: the wave of two holes converges at about order 2.8 (section 6); no magnetic field on a
-stored or evolving metric (sections 7, 8); no horizon finder for a hole that moves or spins
-fast (section 9). Nothing is offered as an option or a preset yet (stage 7).
+stored or evolving metric (sections 7, 8). Nothing is offered as an option or a preset yet (stage 7).
 
 ## 1. Goal
 
@@ -878,6 +877,43 @@ the 17 ms for the one hole). The same two steps would serve, but its columns are
 ($`48^2`$ a sheet for a block of 16) and the stencil along the normal is not one for a
 whole face, so it is not done.
 
+### The horizon as a surface of free shape; data without holding the page (2026-12-12)
+
+- **The horizon finder** (`gr/z4c_holes.ts` `horizon`). The surface is $`r = h(\theta, \phi)`$
+  about a center, $`h`$ a sum of real spherical harmonics to degree 8. The expansion of the
+  surfaces $`r - h = \text{const}`$, $`D_i s^i + K_{ij} s^i s^j - K`$ with $`s`$ their unit
+  normal, is formed on the surface at $`10 \times 20`$ directions (the divergence differenced
+  over a cell), and each harmonic of $`\rho\,\Theta`$ is taken off $`h`$ divided by
+  $`1 + l(l+1)/2`$ ([Gundlach 1998][Gundlach98]'s flow), until $`h`$ moves by less than
+  $`10^{-5}`$ of itself. The look along radii with a sphere's normal, which was the whole
+  finder, is the start (or an earlier surface is). About ten passes, each one readback of
+  1,400 points.
+- **Against known surfaces** (`tests/unit/horizon.test.ts`; a Kerr hole in Kerr-Schild
+  coordinates, the metric and $`K_{ij}`$ from `reference/gr_metric.ts`): a hole without spin
+  from a center 0.37 off its own, mass within $`10^{-3}`$; spin 0.7, whose surface is an
+  ellipsoid, the area's mass $`\sqrt{M r_+/2}`$ within $`10^{-3}`$ and the angular momentum
+  $`aM`$ within $`2\times10^{-3}`$.
+- **In runs.** The hole with momentum (`nr-boost`): found at every sample from $`t = 5`$,
+  mass 1.0002 to 1.0027 over $`t = 20`$ to 120 (the puncture's in the data: 1.011). The
+  spinning hole (`nr-spin`): spin within 0.19% of 0.4 where the look along radii gave 0.9%,
+  mass within 0.04% where it gave 0.6%. **The hole left by the orbit** (`nr-orbit`, $`M/32`$):
+  found at every sample from $`t = 180`$ (the first taken once the punctures are within 2.5),
+  angular momentum 0.6274 at the end (0.6273 inside the sphere of radius 8), mass from area
+  and spin 0.9560 (the total less the energy radiated: 0.9600, 0.4% more), spin 0.6865
+  (published 0.688). `nr-orbit-fine` was not run again.
+- **The data solved and sampled in a worker** (`gr/puncture_solve.ts`, `puncture_worker.ts`).
+  The solve returns plain numbers ($`u`$ on its lattice: `solvePunctures`), which cross from
+  a worker; the functions of the slice are made from them on the page (`punctureData`). Given
+  a mesh's layout the worker also samples the fields on its blocks (8 s for the orbit's 1,480,
+  which was on the page), and `MetricBlocks.setTexturesInParts` hands them to the GPU 16 MB
+  at a time. `nr-puncture-worker`: the same numbers as the solve on the page, exactly; over
+  the 39 s of the orbit's solve and sampling and the upload a 20 ms timer on the page was
+  never more than 31 ms late.
+- **Not done.** The time of the first common horizon closer than the samples (every 10); the
+  surface about a center the finder moves to the surface's own; a horizon in the star's
+  collapse found this way (it is, the function being the same, but those tests were not run
+  again). Nothing calls the worker but its test: stage 7's presets will.
+
 ## 10. Stage 7: what a person sees
 
 - **Setup.** `physics.metric.evolve`, the gauge and damping parameters with defaults, the
@@ -943,6 +979,7 @@ in the docs or the paper are to be read from the papers, not from this plan.
 [Ban97]: https://doi.org/10.1086/303604
 [BB97]: https://doi.org/10.1103/PhysRevLett.78.3606
 [Mongwane15]: https://doi.org/10.1007/s10714-015-1903-7
+[Gundlach98]: https://doi.org/10.1103/PhysRevD.57.863
 [Bruegmann08]: https://doi.org/10.1103/PhysRevD.77.024027
 [F02]: https://doi.org/10.1103/PhysRevD.65.084024
 [D21]: https://doi.org/10.3847/1538-4365/ac157b

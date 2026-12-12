@@ -149,3 +149,39 @@ export function anyOf(...rules: Wants[]): Wants {
 export function sameMesh(a: MetricMesh, b: MetricMesh): boolean {
   return a.leaves.length === b.leaves.length && a.leaves.every((l, s) => l.level === b.leaves[s].level && l.x === b.leaves[s].x && l.y === b.leaves[s].y && l.z === b.leaves[s].z);
 }
+
+/** Where the leaves' cells are and how their fields are stored: all that sampling fields onto them needs, and plain (it crosses to a worker). */
+export interface BlockLayout {
+  leaves: Leaf[];
+  /** Cells along a block's side. */
+  block: number;
+  /** Slots along x and y of the atlas, and layers of slots along z. */
+  atlas: number;
+  layers: number;
+  dx0: number;
+  origin: [number, number, number];
+}
+
+/**
+ * A slice's fields (`fields` numbers a point, written by `data` into its last argument) at
+ * every leaf's cell centers, as the state's textures hold them: field f of the cell in texture
+ * f >> 2, channel f & 3, the leaf of slot s at (s % atlas, (s / atlas) % atlas, s / atlas^2)
+ * blocks. Rounded to float32.
+ */
+export function fieldsOnLeaves(layout: BlockLayout, fields: number, data: (x: number, y: number, z: number, out: Float64Array) => void): Float32Array[] {
+  const { atlas: A, layers: Lz, block: B, dx0, origin } = layout;
+  const nx = A * B;
+  const tex = Array.from({ length: Math.ceil(fields / 4) }, () => new Float32Array(4 * nx * nx * Lz * B));
+  const out = new Float64Array(fields);
+  layout.leaves.forEach((leaf, slot) => {
+    const dx = dx0 / 2 ** leaf.level;
+    const sx = slot % A, sy = Math.floor(slot / A) % A, sz = Math.floor(slot / (A * A));
+    for (let k = 0; k < B; k++) for (let j = 0; j < B; j++) for (let i = 0; i < B; i++) {
+      out.fill(0);
+      data(origin[0] + (leaf.x * B + i + 0.5) * dx, origin[1] + (leaf.y * B + j + 0.5) * dx, origin[2] + (leaf.z * B + k + 0.5) * dx, out);
+      const c = sx * B + i + nx * (sy * B + j + nx * (sz * B + k));
+      for (let f = 0; f < fields; f++) tex[f >> 2][4 * c + (f & 3)] = out[f];
+    }
+  });
+  return tex;
+}

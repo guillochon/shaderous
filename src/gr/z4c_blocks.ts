@@ -11,7 +11,7 @@ import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource, metricSpan } from '../gpu/shaders';
 import { DEFAULTS, NF, type Data, type Edge, type Params } from '../reference/z4c';
 import type { MetricNorms } from './z4c';
-import { BLOCK, sameMesh, type MetricMesh } from './z4c_mesh';
+import { BLOCK, fieldsOnLeaves, sameMesh, type BlockLayout, type MetricMesh } from './z4c_mesh';
 
 const TEX = 6;
 const EDGE: Record<Edge, number> = { periodic: 0, mirror: 1, outgoing: 2 };
@@ -284,25 +284,52 @@ const PADW = ${PAD};
     pass.dispatchWorkgroups(...this.dispatch(this.block));
   }
 
+  /** What sampling fields onto the leaves needs (gr/z4c_mesh.ts fieldsOnLeaves), plain: it crosses to a worker. */
+  get layout(): BlockLayout {
+    return { leaves: this.mesh.leaves.map((l) => ({ ...l })), block: this.block, atlas: this.atlas, layers: this.layers, dx0: this.cfg.dx0, origin: [...this.cfg.origin] };
+  }
+
   /** Sets every cell of every leaf from `data` (rounded to float32) and enforces the algebraic constraints. */
   set(data: Data): void {
+    this.setTextures(fieldsOnLeaves(this.layout, NF, data));
+  }
+
+  /** As set(), from fields already sampled on this mesh's leaves (fieldsOnLeaves of `layout`, in a worker say). */
+  setTextures(tex: Float32Array[]): void {
     const { atlas: A, layers: Lz } = this;
-    const { dx0, origin } = this.cfg;
     const nx = A * this.block;
-    const tex = Array.from({ length: TEX }, () => new Float32Array(4 * nx * nx * Lz * this.block));
-    const out = new Float64Array(NF);
-    this.mesh.leaves.forEach((leaf, slot) => {
-      const dx = dx0 / 2 ** leaf.level;
-      const sx = slot % A, sy = Math.floor(slot / A) % A, sz = Math.floor(slot / (A * A));
-      for (let k = 0; k < this.block; k++) for (let j = 0; j < this.block; j++) for (let i = 0; i < this.block; i++) {
-        out.fill(0);
-        data(origin[0] + (leaf.x * this.block + i + 0.5) * dx, origin[1] + (leaf.y * this.block + j + 0.5) * dx, origin[2] + (leaf.z * this.block + k + 0.5) * dx, out);
-        const c = sx * this.block + i + nx * (sy * this.block + j + nx * (sz * this.block + k));
-        for (let f = 0; f < NF; f++) tex[f >> 2][4 * c + (f & 3)] = out[f];
-      }
-    });
-    const [U, P] = this.order;
+    if (tex.length !== TEX || tex[0].length !== 4 * nx * nx * Lz * this.block) throw new Error('MetricBlocks.setTextures: not the textures of this mesh');
+    const P = this.order[1];
     tex.forEach((d, q) => writeTexture(this.device, this.sets[P][q], nx, 4, d, Lz * this.block, nx));
+    this.wasSet();
+  }
+
+  /**
+   * As setTextures(), handing the GPU a few layers of slots at a time and letting the page
+   * breathe between: the textures of 1,480 blocks are 730 MB, and one call with them all held
+   * the page for a second.
+   */
+  async setTexturesInParts(tex: Float32Array[]): Promise<void> {
+    const { atlas: A, layers: Lz } = this;
+    const nx = A * this.block;
+    if (tex.length !== TEX || tex[0].length !== 4 * nx * nx * Lz * this.block) throw new Error('MetricBlocks.setTextures: not the textures of this mesh');
+    const P = this.order[1];
+    // (Only the layers that hold leaves; about 16 MB a part.)
+    const used = Math.ceil(this.mesh.leaves.length / A ** 2) * this.block;
+    const slab = Math.max(1, Math.floor((16 << 20) / (16 * nx * nx)));
+    for (let q = 0; q < TEX; q++) {
+      for (let z = 0; z < used; z += slab) {
+        const nz = Math.min(slab, used - z);
+        this.device.queue.writeTexture({ texture: this.sets[P][q], origin: [0, 0, z] }, tex[q].subarray(4 * nx * nx * z, 4 * nx * nx * (z + nz)) as Float32Array<ArrayBuffer>, { bytesPerRow: 16 * nx, rowsPerImage: nx }, [nx, nx, nz]);
+        await new Promise((r) => setTimeout(r));
+      }
+    }
+    this.wasSet();
+  }
+
+  /** After the state's textures were written to set P: the algebraic constraints enforced, into the state's set. */
+  private wasSet(): void {
+    const [U, P] = this.order;
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass();
     this.sum(pass, P, P, 5, U);
