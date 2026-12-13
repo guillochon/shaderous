@@ -113,14 +113,23 @@ function viewChip(): { tag: string; text: string; title: string } | null {
   if (one) return { tag: '1D', ...one };
   const kind = cfg && view.lensed ? lensKind(cfg, view) : null;
   if (!kind) return null;
-  const common = 'Each frame is one moment of the run, as if nothing moved while the light crossed it. Brightness and color are the color scale’s, with no Doppler or gravitational shift. The camera’s directions are those of flat space';
-  return {
-    tag: 'Lensed',
-    text: 'approximate',
-    title: kind === 'kerr'
-      ? `The rays of this picture follow the paths of light, with approximations. ${common}, right only far from the hole`
-      : `The rays of this picture follow the paths of light, with approximations. The metric is read from a copy of at most ${LENS_MAX} cells across the box, coarser than the run’s own near a star, and near a black hole but for a finer copy about each of up to two holes, so a hole’s shadow is uncertain in size by a cell of the copy. Space is taken as flat outside the box. ${common}`,
-  };
+  // (Paragraphs: the browser's tip keeps a title's line breaks.)
+  const paras = ['The rays of this picture follow the paths light takes, bent by gravity, with approximations.'];
+  if (view.sky === 1) {
+    paras.push(
+      'The colors behind the gas are the sky, not the data: a ray that leaves the box lands on a far sphere painted to show how the picture is bent. Each quarter of longitude in each hemisphere has its own tint (the northern ones brighter), so you can tell which part of the sky an image is of and whether it is turned or mirrored. The curves are lines of latitude and longitude 15° apart, not blocks: they are thick where the sky is magnified, thin and dotted where it is squeezed, and speckle next to a shadow, where their images crowd together. The color scale colors only the gas.',
+    );
+  } else if (view.sky === 2) {
+    paras.push('The points of light behind the gas are a painted sky of stars, not data: a ray that leaves the box lands on it, so the stars show how the picture is bent. They crowd into arcs and rings near a shadow.');
+  }
+  paras.push('Black is where light’s path ends in a hole: its shadow. A hole behind another can show as a black ring around the nearer one’s shadow, with sky between them.');
+  paras.push(
+    kind === 'kerr'
+      ? 'Approximate in this: each frame is one moment of the run, as if nothing moved while the light crossed it. Brightness and color are the color scale’s, with no Doppler or gravitational shift. The camera’s directions are those of flat space, right only far from the hole.'
+      : `Approximate in this: the metric is read from a copy of at most ${LENS_MAX} cells across the box, coarser than the run’s own near a star, and near a black hole but for a finer copy about each of up to two holes, so a shadow’s size is uncertain by a cell of the copy. Outside the box space is taken as one mass’s at the box’s middle. Each frame is one moment of the run, as if nothing moved while the light crossed it. Brightness and color are the color scale’s, with no Doppler or gravitational shift. The camera’s directions are those of flat space.`,
+  );
+  if (view.sky !== 0) paras.push('Sky, in the View panel, changes or removes the painted sky.');
+  return { tag: 'Lensed', text: 'approximate', title: paras.join('\n\n') };
 }
 /** The deepest the slice view zooms: a 1D run's down to some 4 cells across (MAX_ZOOM_1D). */
 function maxZoom(): number {
@@ -3379,7 +3388,10 @@ function bind() {
     view.lensed = el.checked;
     syncControls();
   });
-  on('sky', (el) => (view.sky = +el.value));
+  on('sky', (el) => {
+    view.sky = +el.value;
+    syncControls();
+  });
   on('isoa', (el) => (view.surfaceOpacity = logAt(+el.value, SURFACE_RANGE)), 'input');
   // The lines follow the count as it is typed or stepped; leaving the field tidies what it shows.
   const contourCount = (el: HTMLInputElement) => Math.min(MAX_CONTOURS, Math.max(1, Math.round(numOr(el, view.nContours))));
