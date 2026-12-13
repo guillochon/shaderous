@@ -1,0 +1,248 @@
+# Plan: a lensed view (light bent by the metric, in the 3D viewer)
+
+Status (2026-12-13): not started. Written after the evolving metric reached two stars in
+orbit (`plans/evolving-metric.md` section 10) and with gas on a fixed Kerr metric long in
+place (`docs/numerics.md` section 31). Neither is drawn as it would be seen: the volume
+view's rays are straight lines through the box.
+
+## 1. Goal
+
+An option of the volume view, `lensed`, for any run with a metric: the rays of the picture
+are the paths light takes. A black hole shows its shadow and the ring of light about it, a
+disk its far side lifted over the hole, two holes their two shadows and what each does to the
+other's, a neutron star more than half of its surface. It applies to
+
+- gas on the fixed Kerr metric, with or without a magnetic field (section 31: closed form),
+- gas on a stored metric (`gr/stored.ts`),
+- an evolving metric, on the uniform grid and on blocks, in vacuum or with gas
+  (`gr/z4c.ts`, `gr/z4c_blocks.ts`, `gr/coupled.ts`).
+
+| Stage | Result | Size |
+|---|---|---|
+| 1 | Float64 reference of the rays, its float32 twin, and the tests of section 6 | Small |
+| 2 | The fixed Kerr metric in the ray-marcher: fog, a sky to see the bending against, the shadow. Cost measured | Medium |
+| 3 | A metric read from textures: stored metrics, and gas with a metric on the uniform grid | Medium |
+| 4 | The evolving metric on blocks: two holes, a star on the adaptive mesh | Medium |
+| 5 | The rest of the volume view along bent rays: isosurfaces, picking, tubes and overlays | Medium |
+| 6 | Open: brightness as seen (Doppler and gravitational shift), the metric beyond the box, a camera near the hole | Open |
+
+Stages 2 and 3 do not depend on each other beyond the shared ray step. Stage 2 alone is
+worth shipping: it covers every GRMHD preset.
+
+### Non-goals
+
+- **Light's travel time.** A picture is made from one moment of the run: the gas and the
+  metric are taken as they are on the slice being drawn, as if frozen while the light
+  crosses. For an evolving metric this is not what a far observer sees (light crosses a box
+  of 100 M in half an orbit of two holes about to merge), and it depends on the slicing. It
+  is the picture every frame can afford, and is said to be so in the docs.
+- **Radiative transfer.** The colors stay the transfer function's: a visualization of a
+  field, not a spectrum. Stage 6 may scale brightness by the shift; synchrotron images of a
+  disk are another plan (`plans/radiation-light-curves.md` is the nearest).
+- **The slice and projection views**, which are maps of the grid, not pictures.
+- **Polarization, a moving camera's aberration.**
+
+## 2. What there is
+
+- `render/raymarch.wgsl`: one fragment shader, front to back, the ray `ro + rd t` clipped to
+  the unit box; samples from the `<volume>` slot (`vol_look(p)`, any point of the box: the
+  uniform display volume or an adaptive mesh's leaves, `render/volume_uniform.wgsl`,
+  `render/volume_atlas.wgsl`); step `vol_step` (two thirds of a cell); up to 1024 samples
+  uniform, 4096 on blocks. Isosurfaces are found and shaded in the same loop.
+  `render/pick.wgsl` marches the same ray to say what is under the pointer.
+- Field lines as tubes, particles, paths and overlays are rasterized with the camera's
+  straight projection and composited by depth along the ray (`TUBE`, `TUBE_T`).
+- The camera: an eye outside or inside the box, in the box's units ([-0.5, 0.5]^3).
+- The fixed Kerr metric in closed form, with the derivatives the gas's source needs
+  ($`\partial_i H`$, $`\partial_i l_j`$: `gr/metric.wgsl`).
+- A stored metric: lapse, shift and $`\gamma_{ij}`$ at cell centers in three textures, with
+  fourth-order differences (`gr/metric.wgsl`, "A stored metric").
+- An evolving metric on blocks is drawn through a resample onto a uniform box, 128 cells
+  across by default (`gr/z4c_blocks_show.wgsl`: lapse, $`\chi`$, K, the constraint, the
+  wave, the shift's size). The fine cells at a hole are not in it.
+- Horizons found by the run (center, radius or a surface of free shape:
+  `gr/metric_run.ts`), drawn as outlines; for Kerr, the horizon's radius in closed form.
+
+## 3. The rays
+
+**Equations.** Light in 3+1 form, with coordinate time as the parameter and the covariant
+spatial momentum $`p_i`$ as the unknown beside the position:
+
+```math
+\frac{dx^i}{dt} = \alpha\,\frac{\gamma^{ij} p_j}{|p|} - \beta^i,\qquad
+\frac{dp_i}{dt} = -|p|\,\partial_i\alpha + p_j\,\partial_i\beta^j
+  - \frac{\alpha}{2|p|}\,p_j p_k\,\partial_i\gamma^{jk},\qquad |p| = \sqrt{\gamma^{jk}p_j p_k}.
+```
+
+The null condition is built in (the energy is $`\alpha|p| - \beta^i p_i`$, never solved
+for), so single precision cannot drift off the light cone; only the direction carries
+error. The equations do not care about the size of $`p`$: it is renormalized every step,
+which keeps float32 in range near a horizon. Rays are followed backward from the eye (the
+sign of $`t`$).
+
+For Kerr in Kerr-Schild form everything is flat space plus a term in $`H`$, as for the gas:
+$`\gamma^{ij} = \delta_{ij} - 2H l_i l_j / s^2`$, and the right side is written with
+$`\partial_i H`$ and $`\partial_i l_j`$, which `gr/metric.wgsl` already has. Far from the
+hole the right side goes to zero by itself and the ray is straight to rounding.
+
+**Stepping.** Second-order midpoint to begin with (two evaluations a step); the reference
+decides whether the ring of light needs fourth order. The step is the smaller of the gas's
+(`vol_step`) and a limit on how far the direction may turn in one step (a few hundredths of
+a radian: about $`0.02\,r^2/M`$ far away). Where the turn limit is the larger by far
+(most of the box), the metric is evaluated once per several gas samples and the samples are
+placed along the chord: the bending costs little where there is little.
+
+**Where a ray ends.**
+
+- In a hole: inside the Kerr horizon (closed form), inside a horizon the run has found
+  (spheres about their centers at the smallest radius of the surface: up to two), or where
+  the lapse is below a floor (0.1: a hole not yet found, a star collapsing). Black.
+- On the sky: beyond a sphere about the box (section 4), in the direction it then has.
+- At the sample limit (a ray circling near the ring of light): black, and counted in the
+  tests so the limit is known to be enough.
+
+A ray may leave the box and come back; the march tests the box per sample instead of
+clipping once.
+
+**The camera.** The eye is a point of the slice and the pixel's direction is taken as
+$`p_i`$ in the flat frame of the box. That is right to $`M/r`$ at the eye: fine from
+outside the box, wrong for an eye close to a hole (stage 6: the frame of the slice's
+observer there, $`p_i = e^{\hat a}{}_i n_{\hat a}`$ from $`\gamma_{ij}`$).
+
+## 4. Where the metric comes from
+
+| Run | Source for the rays | Stage |
+|---|---|---|
+| Fixed Kerr (GRMHD): 3D, (R, z), uniform or adaptive mesh | Closed form, any point, also beyond the box | 2 |
+| Stored metric, uniform | The stored textures | 3 |
+| Gas and metric together, uniform grid | The metric's own state textures | 3 |
+| Evolving metric on blocks (vacuum, or with gas on the adaptive mesh) | A resample onto a uniform box, as the picture's fields are | 4 |
+
+**The lens box (stages 3, 4).** Ten numbers a cell: $`\alpha - 1`$, $`\beta^i`$,
+$`\gamma_{ij} - \delta_{ij}`$, in three `rgba16float` or `rgba32float` textures the size of
+the display volume, written when the display volume is. For an evolving metric they are
+formed from $`\chi`$, $`\tilde\gamma_{ij}`$, $`\alpha`$, $`\beta^i`$ by a second output of the
+pass that already resamples the blocks (`z4c_blocks_show.wgsl`); mirrors and the half turn
+are unfolded there, as now. The rays read them trilinearly; the derivatives are the exact
+gradient of the trilinear field from the same eight texels (no second lookup), which is
+continuous along a ray within a cell and first-order across faces. Whether that is smooth
+enough is stage 3's first measurement; the fallback is the cubic B-spline of eight lookups
+the isosurfaces use (`lin_smooth`).
+
+Tensors are written out as scalars: no arrays indexed at run time in WGSL (Firefox).
+
+**What the lens box cannot hold.** At 128 to 256 cells across a box of 96, a cell is 0.4 to
+0.75: a hole of mass 1 is two or three cells. The shadow's edge comes from rays that pass
+at 1.5 to 3 horizon radii, so it will be soft and its size off by a cell. Two remedies, in
+order: a second, small lens box about each hole the run tracks (the same pass, another
+origin and cell size; the ray reads the finest box that holds the point); then, if wanted,
+reading the metric's blocks directly as `volume_atlas.wgsl` reads the gas's, which costs
+a block search per evaluation.
+
+**Beyond the box.** Kerr's closed form holds everywhere, so stage 2 bends rays between the
+eye and the box too. A box of textures ends at its faces; what is left out is a turn of
+about $`2M/R`$ for a box of half-width $`R`$ (a quarter of the whole for a ray at
+$`b = R/2`$). Stage 3 takes space as flat outside; stage 6 continues with one mass's far
+field, the mass from the run (the total at the faces), matched at a sphere inside the box.
+
+**(R, z) runs.** The display volume is already revolved about the axis for the picture
+(`vol_revolved`); the Kerr closed form is three-dimensional. Nothing special.
+
+## 5. What is drawn
+
+- **Fog.** The existing emission and absorption, sample by sample along the bent path. The
+  length a sample stands for is the coordinate length of its piece of the path.
+- **A sky.** With nothing behind a hole there is no bending to see, and a vacuum run has
+  nothing else. A view option `sky`: `none` (the background color, as now), `grid` (lines
+  of latitude and longitude on the far sphere, each quadrant its own tint, which is what
+  shows which way an image is turned), `stars` (points from a hash of the direction).
+  Procedural, no texture to load. Drawn only where the ray ends on the sky.
+- **Isosurfaces (stage 5).** Found along the bent path as now along the straight one; lit
+  with the direction of the ray where it meets them.
+- **Picking (stage 5).** `pick.wgsl` takes the shared ray step, so the pointer picks what
+  is seen there.
+- **Tubes, particles, paths, overlays (stage 5).** Rasterized geometry cannot be bent by
+  the fragment shader. First: with `lensed` on they are not drawn in the volume, and the
+  panel says so. Then, for field lines only (the one that matters for GRMHD): tubes as
+  capsules tested along the ray in the march, a few hundred segments from a buffer, if the
+  cost allows. The horizon's outline becomes unnecessary: the shadow is the picture of it.
+- **The option.** `lensed` and `sky` in `render/view_options.ts`, so the link, the API,
+  the setup document's `view`, the headless runner and movies have them without more
+  (`node tools/gen.mjs`). Shown in the View panel only for a run with a metric; default off.
+  On for the black-hole presets once stage 2's cost is known.
+
+**Cost.** Today a sample is one to eight lookups. A lensed sample adds a metric evaluation:
+arithmetic only for Kerr, 24 texel loads for a lens box. Budget: no worse than half the
+frame rate of the unlensed view at the same size on the desktop GPU, and the view drops to
+half resolution while the camera moves if it is. The lensed march is its own pipeline
+(a `<rays>` slot beside `<volume>`: straight, Kerr, lens box), compiled when first asked
+for, so the unlensed view costs what it does now. Measured in stage 2 before anything else
+is built on it.
+
+## 6. Tests
+
+**Reference (`src/reference/lensing.ts`, float64, and the same in float32).** The equations
+of section 3 as the shader will write them, on the closed-form Kerr metric and on a metric
+given as a function.
+
+- Weak field: the turn of a ray passing at $`b = 100M`$ is $`4M/b`$ to its second-order
+  term.
+- Schwarzschild: rays at $`b`$ just above and below $`3\sqrt3\,M`$ escape and are caught.
+- Kerr, $`a = 0.9`$, an eye in the equatorial plane: the shadow's left and right edges
+  against their closed forms.
+- Kept along every ray: the energy, the angular momentum about the spin, Carter's constant.
+  In float32 these say how many turns about the ring of light can be trusted.
+- The same rays with the metric sampled on a lattice and interpolated as the lens box is:
+  the error in the direction a ray leaves in, against cell size. This sets the lens box's
+  size and says whether the trilinear gradient is enough.
+
+**GPU.**
+
+- A small picture of the `grid` sky behind a Schwarzschild hole: the shadow's radius within
+  a pixel of $`3\sqrt3\,M`$ as seen from the eye's distance.
+- Kerr through the closed form against Kerr written into stored textures
+  (`kerrSchildStored`): the two pictures differ by less than a set amount outside a band
+  about the shadow's edge.
+- The fixed Kerr metric in an evolving run's gauge is not the same picture (other
+  coordinates); the test there is a single hole's shadow being round and of the size its
+  horizon mass gives, to the lens box's cell.
+- `lensed` off: the picture is bit for bit what it was.
+
+## 7. Stages
+
+1. **Reference and tests** (section 6, first list). Decides: midpoint or fourth order; the
+   turn limit per step; the sample limit; whether float32 needs anything beyond
+   renormalizing $`p`$.
+2. **Kerr in the ray-marcher.** The `<rays>` slot; `gr_ray_rhs` in `gr/metric.wgsl` beside
+   the gas's source; the march's loop taking its point and direction from the ray step;
+   ends in the hole and on the sky; `sky`; the option, panel, link and docs. Fog only. The
+   GRMHD presets looked at one by one (torus, the tilted disk, Bondi flow), cost measured
+   on the desktop GPU and on a laptop's.
+3. **Lens box.** The three textures and their fill from a stored metric and from the
+   uniform metric's state; trilinear value and gradient; flat beyond the box. A star's
+   picture (one star: more than half its surface seen, its limb brighter in fog).
+4. **Blocks.** The second output of the blocks' resample; a small lens box about each
+   tracked hole; rays ending in found horizons and at the lapse floor. Two holes in orbit
+   and through merger; two stars to collapse.
+5. **The rest of the view.** Isosurfaces, picking, field lines; what is hidden and said so.
+6. **Open** (below).
+
+## 8. Open questions and risks
+
+1. **Cost on blocks.** The atlas march is already the expensive view (4096 samples). If the
+   lensed one is too slow there, it renders at half resolution always, or only on pause.
+2. **The lens box's resolution** near a puncture, where $`\chi \to 0`$ and
+   $`\gamma_{ij} = \tilde\gamma_{ij}/\chi`$ is huge and badly interpolated. Rays stop at
+   the horizon before that matters only if the horizon is resolved by the box; hence the
+   small box per hole, and the lapse floor as the backstop.
+3. **Frozen light and the gauge** (non-goals). In the moving-puncture gauge the slice near
+   a hole is far from any observer's "now"; pictures of two holes will look right in their
+   shapes and wrong in their timing. If that matters, the fix is to keep a short history of
+   lens boxes and read them at the ray's own time, which is memory, not method.
+4. **Brightness as seen** (stage 6). Scaling emission by the cube or fourth power of the
+   shift needs the gas's velocity at each sample (three more channels in the display
+   volume) and a decision on what the transfer function's color then means.
+5. **Beyond the box, and an eye near a hole** (stage 6; sections 3, 4).
+6. **Mirrors and octants.** The display volume is unfolded for the picture; the lens box
+   must be unfolded the same way, including the sign of the shift's and the metric's
+   off-diagonal parts across each mirror.
