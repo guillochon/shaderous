@@ -655,7 +655,7 @@ export class Renderer {
   }
 
   /** The lensed ray-marcher bound to the volume view's resources (ViewState.lensed), once it is compiled. */
-  private lens: { res: Renderer['volumeRes']; kind: string; box: GPUTexture | null; pipe: GPURenderPipeline; group: GPUBindGroup } | null = null;
+  private lens: { res: Renderer['volumeRes']; kind: string; box: LensBox | null; pipe: GPURenderPipeline; group: GPUBindGroup } | null = null;
   /** The metric of a run whose metric is stored or evolves, for the lensed view's rays. */
   private lensBox: LensBox | null = null;
   private lensVersion = 0;
@@ -668,9 +668,10 @@ export class Renderer {
     if (!src) return null;
     const mirrored = !!src.stored && mirrorShown(sim.cfg, v).every((m) => m);
     const { stride, n } = src.stored ? lensStride(src.stored.dims[0], mirrored) : { stride: 1, n: LENS_MAX };
-    if (this.lensBox?.n !== n || this.lensBox.stride !== stride || this.lensBox.mirrored !== mirrored) {
+    const holes = !!src.fill && !!src.holes?.length;
+    if (this.lensBox?.n !== n || this.lensBox.stride !== stride || this.lensBox.mirrored !== mirrored || this.lensBox.holes !== holes) {
       this.lensBox?.destroy();
-      this.lensBox = new LensBox(this.device, n, stride, mirrored);
+      this.lensBox = new LensBox(this.device, n, stride, mirrored, holes);
     }
     this.lensVersion = src.version;
     return this.lensBox.fill(sim, src) ? this.lensBox : null;
@@ -681,7 +682,7 @@ export class Renderer {
    * null while it compiles, which the first lensed frame of a kind of run starts: until then
    * the straight picture is drawn, and the frame after it is ready is drawn anew.
    */
-  private lensVolume(kind: 'kerr' | 'box', box: GPUTexture | null = null): { pipe: GPURenderPipeline; group: GPUBindGroup } | null {
+  private lensVolume(kind: 'kerr' | 'box', box: LensBox | null = null): { pipe: GPURenderPipeline; group: GPUBindGroup } | null {
     if (this.lens?.res === this.volumeRes && this.lens.kind === kind && this.lens.box === box) return this.lens;
     if (!this.lensWait) {
       const res = this.volumeRes;
@@ -689,7 +690,7 @@ export class Renderer {
         .then((pipe) => {
           if (res !== this.volumeRes) return;
           const none = this.noTube.createView();
-          this.lens = { res, kind, box, pipe, group: bindGroup(this.device, pipe, box ? { ...res, 9: none, 10: none, 11: box.createView() } : { ...res, 9: none, 10: none }) };
+          this.lens = { res, kind, box, pipe, group: bindGroup(this.device, pipe, box ? { ...res, 9: none, 10: none, 11: box.texture.createView(), 12: box.fine.createView(), 13: box.fineAt } : { ...res, 9: none, 10: none }) };
         })
         .catch((e) => console.warn('lensed view:', e))
         .finally(() => {
@@ -1310,7 +1311,7 @@ export class Renderer {
     const kind = marched && v.lensed ? lensKind(sim.cfg, v) : null;
     const hole = kind === 'kerr' ? lensOf(sim.cfg, v) : null;
     const box = kind === 'box' ? this.lensBoxOf(sim, v) : null;
-    const lens = hole ? this.lensVolume('kerr') : box ? this.lensVolume('box', box.texture) : null;
+    const lens = hole ? this.lensVolume('kerr') : box ? this.lensVolume('box', box) : null;
     // With isosurfaces on, the block grid's pass smooths log10 |field| across coarse cells.
     // With mirror images shown, the slice's position along a mirrored axis is a fraction of the
     // whole configuration: the plane of the computed part it shows is its fold.

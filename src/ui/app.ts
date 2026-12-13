@@ -119,7 +119,7 @@ function viewChip(): { tag: string; text: string; title: string } | null {
     text: 'approximate',
     title: kind === 'kerr'
       ? `The rays of this picture follow the paths of light, with approximations. ${common}, right only far from the hole`
-      : `The rays of this picture follow the paths of light, with approximations. The metric is read from a copy of at most ${LENS_MAX} cells across the box, coarser than the run’s own near a hole or a star, so a hole’s shadow is soft and its size uncertain by a cell. Space is taken as flat outside the box. ${common}`,
+      : `The rays of this picture follow the paths of light, with approximations. The metric is read from a copy of at most ${LENS_MAX} cells across the box, coarser than the run’s own near a star, and near a black hole but for a finer copy about each of up to two holes, so a hole’s shadow is uncertain in size by a cell of the copy. Space is taken as flat outside the box. ${common}`,
   };
 }
 /** The deepest the slice view zooms: a 1D run's down to some 4 cells across (MAX_ZOOM_1D). */

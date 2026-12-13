@@ -1,6 +1,6 @@
 # Plan: a lensed view (light bent by the metric, in the 3D viewer)
 
-Status (2026-12-13): stages 1 to 4 done (sections 9 and 10), but for the small boxes about holes. Written after the evolving metric reached two stars in
+Status (2026-12-13): stages 1 to 4 done (sections 9 and 10). Written after the evolving metric reached two stars in
 orbit (`plans/evolving-metric.md` section 10) and with gas on a fixed Kerr metric long in
 place (`docs/numerics.md` section 31). Neither is drawn as it would be seen: the volume
 view's rays are straight lines through the box.
@@ -351,7 +351,9 @@ given as a function.
 - **Looked at:** one hole (box 16, cells M / 8) at the start and at t = 20, in the trumpet
   gauge: shadow, ring, the sky's grid continuous across the faces. Cost 10 ms per million
   pixels on the RTX A5000.
-- **Not done:** the small box about each tracked hole (section 4): two holes in a box of 24
-  have horizons a few cells of the lens box across. Rays ending in found horizons (the
+- **The small box about each tracked hole** (section 4): 64 cells, three masses to a side,
+  for up to two holes of a run of black holes in vacuum (`LensSource.holes`), in a second
+  texture; the two holes' cells go from 0.19 to 0.05. Not for a hole a star collapses to.
+- **Not done:** rays ending in found horizons (the
   lapse and the stall end them). GPU tests. The far field's mass is at the middle and at
   rest whatever the run has.

@@ -26,6 +26,9 @@
 
 override STRIDE: i32 = 1;
 override MIRROR: bool = false;
+// `gradients`: the quantities written are these many boxes along z into the texture (the
+// second of two finer boxes: 10).
+override OFFSET: i32 = 0;
 
 @compute @workgroup_size(4, 4, 4)
 fn values(@builtin(global_invocation_id) gid: vec3u) {
@@ -99,5 +102,5 @@ fn gradients(@builtin(global_invocation_id) gid: vec3u) {
     lens_value(q, c + vec3i(0, 1, 0), n) - lens_value(q, c - vec3i(0, 1, 0), n),
     lens_value(q, c + vec3i(0, 0, 1), n) - lens_value(q, c - vec3i(0, 0, 1), n),
   ) / max(span, vec3f(1.0));
-  textureStore(OUT, t, vec4f(lens_value(q, c, n), g));
+  textureStore(OUT, t + vec3i(0, 0, OFFSET * n.z), vec4f(lens_value(q, c, n), g));
 }

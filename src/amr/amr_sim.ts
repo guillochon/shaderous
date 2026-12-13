@@ -15,7 +15,7 @@
 //
 // With self-gravity (3D, or 2D in (R, z)), the potential is solved on every tree level after the update
 // (src/amr/gravity.ts), and the second half of the gravity kick runs as its own pass.
-import type { LensSource } from '../render/lens_box';
+import { lensCells, type LensSource } from '../render/lens_box';
 import { domainSide, domainLo } from '../domain';
 import { ParticleSet, particleMassMax, particleMassSum, type ParticleHost } from '../particles/particles';
 import { prepareEosTable } from '../eos/tables';
@@ -4234,9 +4234,9 @@ export class AmrSim implements Simulation {
     const pos = c.metric?.pos ?? [0, 0, 0];
     return {
       version: g.steps + 1e-3 * g.remeshes,
-      fill: (out, n) => {
-        const cell = side / n;
-        return g.metric.lens(out, [lo[0] - pos[0] + 0.5 * cell, lo[1] - pos[1] + 0.5 * cell, lo[2] - pos[2] + 0.5 * cell], cell, [n, n, n]);
+      fill: (out, n, at) => {
+        const { first, cell } = lensCells([lo[0] - pos[0], lo[1] - pos[1], lo[2] - pos[2]], side, n, at);
+        return g.metric.lens(out, first, cell, [n, n, n]);
       },
     };
   }

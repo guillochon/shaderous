@@ -1,5 +1,5 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
-import type { LensSource } from './render/lens_box';
+import { lensCells, type LensSource } from './render/lens_box';
 import { packGalaxy } from './gravity/galaxy';
 import { primToCons } from './reference/sr';
 import { FLAT, horizon, ksRadius, metricAt } from './reference/gr_metric';
@@ -3004,12 +3004,15 @@ export class Sim implements Simulation {
     const run = this.spacetime;
     if (run) {
       const lo = domainLo(c);
+      const side = c.problem.box;
       return {
         version: run.t,
-        fill: (out, n) => {
-          const cell = c.problem.box / n;
-          return run.lens(out, [lo[0] + 0.5 * cell, lo[1] + 0.5 * cell, lo[2] + 0.5 * cell], cell, [n, n, n]);
+        fill: (out, n, at) => {
+          const { first, cell } = lensCells(lo, side, n, at);
+          return run.lens(out, first, cell, [n, n, n]);
         },
+        // (The holes as tracked, each with the mass it started with.)
+        holes: run.tallies.holes.map((p, i) => ({ center: [0, 1, 2].map((a) => (p[a] - lo[a]) / side - 0.5) as [number, number, number], mass: (c.spacetime?.holes[i]?.m ?? 1) / side })),
       };
     }
     if (!this.storedMetric) return null;

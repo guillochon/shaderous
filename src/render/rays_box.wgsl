@@ -23,9 +23,19 @@
 const LENSED = true;
 #include "render/rays_march.wgsl"
 @group(0) @binding(11) var LENS: texture_3d<f32>;
+// About each of up to two holes the run tracks, a finer box laid out the same (the second's
+// ten quantities after the first's along z): its middle in the view's box and half its side
+// (0: none), and its cells along a side. A point inside one is read from it.
+struct FineBoxes {
+  a: vec4<f32>,
+  b: vec4<f32>,
+  n: vec4<f32>,
+}
+@group(0) @binding(12) var FINE: texture_3d<f32>;
+@group(0) @binding(13) var<uniform> FB: FineBoxes;
 
-// The longest step: in cells of the lens box inside it, and as a share of the distance from
-// its middle outside.
+// The longest step: in cells of the lens box inside it (of the finer box a point lies in),
+// and as a share of the distance from its middle outside.
 const RAY_CELLS = 4.0;
 const RAY_FAR = 0.3;
 // A ray is on the sky beyond this distance from the box's middle, in box lengths, going out.
@@ -40,11 +50,22 @@ struct BoxRate {
   dx: vec3<f32>,
   dp: vec3<f32>,
   lapse: f32,
+  cell: f32,   // the side of a cell of the box read, in the view's lengths
 }
 
 // Quantity q of the lens box at u (the box is [0, 1]^3): its value and its gradient per cell.
 fn lens_q(u: vec3<f32>, q: f32) -> vec4<f32> {
   return textureSampleLevel(LENS, S, vec3<f32>(u.xy, (q + u.z) * 0.1), 0.0);
+}
+// ... and of a box read at u: `which` 0 the lens box, 1 and 2 the finer ones.
+fn lens_w(u: vec3<f32>, q: f32, which: i32) -> vec4<f32> {
+  if (which == 0) { return lens_q(u, q); }
+  return textureSampleLevel(FINE, S, vec3<f32>(u.xy, (f32(which - 1) * 10.0 + q + u.z) * 0.05), 0.0);
+}
+// Where x lies in a finer box (its middle and half side in f), or outside [0, 1]^3.
+fn fine_at(x: vec3<f32>, f: vec4<f32>) -> vec3<f32> {
+  if (f.w <= 0.0) { return vec3<f32>(-1.0); }
+  return (x - f.xyz) / (2.0 * f.w) + 0.5;
 }
 
 // The mass the far field is one mass's with (in box lengths): from the lapse at the middles of
@@ -69,22 +90,39 @@ fn box_rate(x: vec3<f32>, p: vec3<f32>, M: f32) -> BoxRate {
     let al = (1.0 - hm) / psi;
     let pf = length(p);
     let i2 = 1.0 / (psi * psi);
-    return BoxRate(al * i2 * p / pf, -pf * (M / (r * r * r)) * (i2 * i2 + al * i2 / psi) * x, al);
+    return BoxRate(al * i2 * p / pf, -pf * (M / (r * r * r)) * (i2 * i2 + al * i2 / psi) * x, al, 0.0);
   }
-  let n = f32(textureDimensions(LENS).x);
+  var n = f32(textureDimensions(LENS).x);
   var u = x + 0.5;
-  // (Kept half a texel inside its own box along z, where the next quantity's begins.)
-  u.z = clamp(u.z, 0.5 / n, 1.0 - 0.5 / n);
-  let a = lens_q(u, 0.0);
-  let bx = lens_q(u, 1.0);
-  let by = lens_q(u, 2.0);
-  let bz = lens_q(u, 3.0);
-  let gxx = lens_q(u, 4.0);
-  let gyy = lens_q(u, 5.0);
-  let gzz = lens_q(u, 6.0);
-  let gxy = lens_q(u, 7.0);
-  let gxz = lens_q(u, 8.0);
-  let gyz = lens_q(u, 9.0);
+  var cell = 1.0 / n;
+  var which = 0;
+  // (A finer box is read where all eight texels about the point are its own.)
+  let e = 0.5 / FB.n.x;
+  let ua = fine_at(x, FB.a);
+  let ub = fine_at(x, FB.b);
+  if (all(ua > vec3<f32>(e)) && all(ua < vec3<f32>(1.0 - e))) {
+    which = 1;
+    u = ua;
+    cell = 2.0 * FB.a.w / FB.n.x;
+  } else if (all(ub > vec3<f32>(e)) && all(ub < vec3<f32>(1.0 - e))) {
+    which = 2;
+    u = ub;
+    cell = 2.0 * FB.b.w / FB.n.x;
+  } else {
+    // (Kept half a texel inside its own box along z, where the next quantity's begins.)
+    u.z = clamp(u.z, 0.5 / n, 1.0 - 0.5 / n);
+  }
+  n = 1.0 / cell;
+  let a = lens_w(u, 0.0, which);
+  let bx = lens_w(u, 1.0, which);
+  let by = lens_w(u, 2.0, which);
+  let bz = lens_w(u, 3.0, which);
+  let gxx = lens_w(u, 4.0, which);
+  let gyy = lens_w(u, 5.0, which);
+  let gzz = lens_w(u, 6.0, which);
+  let gxy = lens_w(u, 7.0, which);
+  let gxz = lens_w(u, 8.0, which);
+  let gyz = lens_w(u, 9.0, which);
   let al = 1.0 + a.x;
   // gamma^ij p_j, and |p|.
   let pu = p + vec3<f32>(
@@ -96,8 +134,8 @@ fn box_rate(x: vec3<f32>, p: vec3<f32>, M: f32) -> BoxRate {
   let pb = p.x * bx.yzw + p.y * by.yzw + p.z * bz.yzw;
   let pg = p.x * p.x * gxx.yzw + p.y * p.y * gyy.yzw + p.z * p.z * gzz.yzw
     + 2.0 * (p.x * p.y * gxy.yzw + p.x * p.z * gxz.yzw + p.y * p.z * gyz.yzw);
-  // (The gradients are per cell: n cells to the box.)
-  return BoxRate(al * pu / pn - vec3<f32>(bx.x, by.x, bz.x), n * (-pn * a.yzw + pb - 0.5 * al / pn * pg), al);
+  // (The gradients are per cell: n cells to the view's box.)
+  return BoxRate(al * pu / pn - vec3<f32>(bx.x, by.x, bz.x), n * (-pn * a.yzw + pb - 0.5 * al / pn * pg), al, cell);
 }
 
 // The lensed picture: fog along light's path, black where it ends in a hole, the sky where it
@@ -118,7 +156,7 @@ fn fs_lensed(in: VOut) -> vec4<f32> {
   for (var i = 0; i < RAY_STEPS; i++) {
     // The longest step: a few cells inside the box; outside, a share of the distance from its
     // middle, and no further than just into the box where the ray is about to enter it.
-    var lim = RAY_CELLS / n;
+    var lim = RAY_CELLS * k.cell;
     if (any(abs(x) > vec3<f32>(0.5))) {
       lim = RAY_FAR * length(x);
       let inv = 1.0 / dir;

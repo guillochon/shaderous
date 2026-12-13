@@ -5868,8 +5868,13 @@ The reference (`latticeSlice`) follows rays through exact Kerr read this way: of
 order in the cell, a ray passing at $`8\,M`$ leaves $`1.4\times10^{-3}`$ radians off at
 cells of $`M/2`$ and $`5\times10^{-4}`$ at $`M/4`$; one at $`6.5\,M`$, $`10^{-2}`$ and
 $`3\times10^{-3}`$. What this picture is not, beyond the list above: the box is coarser
-than the run near a hole or a star (the two holes' box of 24 has cells of 0.19, their
-horizons a few cells across), so a shadow's edge is soft and its size uncertain by a cell;
+than the run near a star, and near a hole but for a finer box about each of up to two holes
+the run tracks (black holes in vacuum: 64 cells across three of the hole's masses to a side,
+no less than eight cells of the lens box and no more than a quarter of it, in a second
+texture laid out the same; a point inside one is read from it, and steps there are of four
+of its cells; the two holes' box of 24 has cells of 0.19, the finer boxes of 0.05), so a
+shadow's size is uncertain by a cell of what is read there, and the metric steps a little
+where a ray passes from one box to the other;
 the far field is one mass's, at rest at the middle, whatever the run has there (two bodies,
 a moving one, a gauge other than the isotropic one, so the metric steps a little at the
 faces); and the lapse at which a ray is ended is a choice, not a horizon found. On an RTX
