@@ -11,8 +11,7 @@ const RAY_STEPS = 256;
 // A ray's picture so far: the color and opacity gathered; how far into the next chord its
 // first sample lies (negative while the ray is outside the box: the first sample after it
 // enters is placed a random part of a step in, against banding); the samples taken; the box's
-// outline, where the ray enters or leaves at an edge; and whether the last sample lay on a
-// block's edge (a line is drawn once where it is entered).
+// outline, where the ray enters or leaves at an edge. (on_edge: not used.)
 struct RayMarch {
   col: vec3<f32>,
   alpha: f32,
@@ -48,14 +47,11 @@ let len = length(x1 - x);
       let s = look.s;
       let ds = vol_step(look);
       if (blocks) {
-        // (As wide as a pixel and a half there, and no thinner than the samples catch: a step either side.)
+        // (From this sample to the next: a line a pixel or two wide where the path passes an edge.)
         let q = x + d * t;
-        let e = vol_edge(q, max(1.5 * C.o.y * length(q - C.eye.xyz), ds)) > 0.5;
-        if (e && !(*m).on_edge) {
-          (*m).col += (1.0 - (*m).alpha) * 0.3 * vec3<f32>(0.75, 0.8, 0.9);
-          (*m).alpha += (1.0 - (*m).alpha) * 0.3;
-        }
-        (*m).on_edge = e;
+        let e = 0.5 * vol_edge_seg(q, q + d * ds, C.o.y * length(q - C.eye.xyz));
+        (*m).col += (1.0 - (*m).alpha) * e * vec3<f32>(0.75, 0.8, 0.9);
+        (*m).alpha += (1.0 - (*m).alpha) * e;
       }
       if (s.r < -0.5) {
         // The surface of an obstacle: opaque.

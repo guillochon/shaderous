@@ -5832,7 +5832,8 @@ What it is not: each frame is one moment of the run, as if the gas stood still w
 light crossed it; and the colors are the transfer function's, with no Doppler or
 gravitational shift. Isosurfaces, field lines, particles, the picking of a point and the
 outline of the horizon are not drawn bent, and are left out; the blocks of an adaptive mesh
-are outlined by the march itself, where a ray's sample lies on a block's edge. A chip over
+are outlined by the march itself: from each sample to the next, a line a pixel or two wide
+where that piece of the path holds its nearest point to an edge of the block there. A chip over
 the view, and on screenshots and movies, says that a lensed picture is approximate.
 
 **Lensed, with a metric that is stored or evolves** (`render/lens_box.ts`,
