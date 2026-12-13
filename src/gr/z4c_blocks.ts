@@ -1029,6 +1029,43 @@ const PADW = ${PAD};
     this.device.queue.submit([enc.finish()]);
   }
 
+  private lenser?: { pipe: GPUComputePipeline; uniform: GPUBuffer };
+  private lenserWait?: Promise<void>;
+
+  /**
+   * The metric as a lensed view's rays need it (gr/z4c_blocks_lens.wgsl; render/lens_box.ts),
+   * at the centers of the n cells of a uniform box, the first at `lo` and cells of `cell`, into
+   * three rgba32float textures. False, and nothing written, while its pass compiles (the
+   * first call starts that).
+   */
+  lens(out: readonly [GPUTexture, GPUTexture, GPUTexture], lo: readonly [number, number, number], cell: number, n: readonly [number, number, number]): boolean {
+    const ls = this.lenser;
+    if (!ls) {
+      this.lenserWait ??= computePipeline(this.device, assemble('gr/z4c_blocks_lens.wgsl', this.slots), 'metric blocks for a lensed view')
+        .then((pipe) => {
+          this.lenser = { pipe, uniform: this.device.createBuffer({ label: 'metric blocks for a lensed view: the box', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) };
+        })
+        .catch((e) => console.warn('lensed view:', e));
+      return false;
+    }
+    const [U] = this.order;
+    const t = this.tables[this.now];
+    const b = new ArrayBuffer(32);
+    new Float32Array(b, 0, 4).set([lo[0], lo[1], lo[2], cell]);
+    new Int32Array(b, 16, 4).set([n[0], n[1], n[2], this.mesh.leaves.reduce((m, l) => Math.max(m, l.level), 0)]);
+    this.device.queue.writeBuffer(ls.uniform, 0, b);
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(ls.pipe);
+    pass.setBindGroup(0, bindGroupUsed(this.device, ls.pipe, {
+      0: t.uniform, ...this.views(this.sets[U], 1), 7: t.leaf, 8: t.nodes, 13: out[0].createView(), 14: out[1].createView(), 15: out[2].createView(), 19: ls.uniform,
+    }, 'metric blocks for a lensed view'));
+    pass.dispatchWorkgroups(Math.ceil(n[0] / 4), Math.ceil(n[1] / 4), Math.ceil(n[2] / 4));
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    return true;
+  }
+
   /** The most blocks the textures hold. */
   get capacity(): number {
     return this.atlas ** 2 * this.layers;
@@ -1045,5 +1082,6 @@ const PADW = ${PAD};
     for (const t of this.tables) for (const b of [t.leaf, t.nodes, t.uniform, ...t.windows]) b.destroy();
     for (const b of [this.moveUniform, this.sumUniform, ...this.sums]) b.destroy();
     this.shower?.uniform.destroy();
+    this.lenser?.uniform.destroy();
   }
 }

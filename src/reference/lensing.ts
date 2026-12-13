@@ -208,38 +208,54 @@ export function traceRay(bh: BlackHole, x0: V3, dir: V3, o: TraceOptions = {}): 
 }
 
 /**
- * A metric as a lens box holds it (plans/lensed-view.md section 4): alpha - 1, beta^i and
- * gamma_ij - delta_ij at the points of a lattice of spacing h, read trilinearly, the
- * derivatives the exact gradient of the trilinear field from the same eight points.
+ * A metric as a lens box holds it (plans/lensed-view.md section 4; render/lens_box.wgsl,
+ * render/rays_box.wgsl): alpha, beta^i and the inverse metric gamma^ij at the points of a
+ * lattice of spacing h, each with its gradient there by central differences, and between the
+ * points both the values and the gradients trilinear.
  */
 export function latticeSlice(exact: SliceFn, h: number): SliceFn {
-  const pack = (m: SliceAt) => [m.alpha, ...m.beta, m.g[0][0], m.g[0][1], m.g[0][2], m.g[1][1], m.g[1][2], m.g[2][2]];
+  const pack = (m: SliceAt) => {
+    const u = inverse3(m.g);
+    return [m.alpha, ...m.beta, u[0][0], u[0][1], u[0][2], u[1][1], u[1][2], u[2][2]];
+  };
+  const values = new Map<string, number[]>();
+  const value = (i: number, j: number, k: number) => {
+    const key = i + ',' + j + ',' + k;
+    let v = values.get(key);
+    if (!v) values.set(key, (v = pack(exact([i * h, j * h, k * h]))));
+    return v;
+  };
+  const sym = (q: number[]): [V3, V3, V3] => [[q[4], q[5], q[6]], [q[5], q[7], q[8]], [q[6], q[8], q[9]]];
   return (x) => {
-    const c = x.map((v) => Math.floor(v / h));
-    const f = x.map((v, i) => v / h - c[i]);
     const val = new Array<number>(10).fill(0);
     const grad = [0, 1, 2].map(() => new Array<number>(10).fill(0));
-    for (let n = 0; n < 8; n++) {
-      const o = [n & 1, (n >> 1) & 1, (n >> 2) & 1];
-      const q = pack(exact([(c[0] + o[0]) * h, (c[1] + o[1]) * h, (c[2] + o[2]) * h]));
-      const w = o.map((b, i) => (b ? f[i] : 1 - f[i]));
-      const dw = o.map((b) => (b ? 1 : -1) / h);
-      for (let m = 0; m < 10; m++) {
-        val[m] += w[0] * w[1] * w[2] * q[m];
-        grad[0][m] += dw[0] * w[1] * w[2] * q[m];
-        grad[1][m] += w[0] * dw[1] * w[2] * q[m];
-        grad[2][m] += w[0] * w[1] * dw[2] * q[m];
+    const c = x.map((v) => Math.floor(v / h));
+    const f = x.map((v, i) => v / h - c[i]);
+    for (let q = 0; q < 8; q++) {
+      const e = [q & 1, (q >> 1) & 1, q >> 2];
+      const w = (e[0] ? f[0] : 1 - f[0]) * (e[1] ? f[1] : 1 - f[1]) * (e[2] ? f[2] : 1 - f[2]);
+      const at = [c[0] + e[0], c[1] + e[1], c[2] + e[2]];
+      const v = value(at[0], at[1], at[2]);
+      for (let a = 0; a < 3; a++) {
+        const d = [0, 0, 0];
+        d[a] = 1;
+        const hi = value(at[0] + d[0], at[1] + d[1], at[2] + d[2]);
+        const lo = value(at[0] - d[0], at[1] - d[1], at[2] - d[2]);
+        for (let m = 0; m < 10; m++) grad[a][m] += (w * (hi[m] - lo[m])) / (2 * h);
       }
+      for (let m = 0; m < 10; m++) val[m] += w * v[m];
     }
-    const sym = (q: number[]): [V3, V3, V3] => [[q[4], q[5], q[6]], [q[5], q[7], q[8]], [q[6], q[8], q[9]]];
-    return {
-      alpha: val[0],
-      beta: [val[1], val[2], val[3]],
-      g: sym(val),
-      dAlpha: [grad[0][0], grad[1][0], grad[2][0]],
-      dBeta: grad.map((g) => [g[1], g[2], g[3]]) as [V3, V3, V3],
-      dG: grad.map(sym),
-    };
+    // (SliceAt holds the metric with its indices down: d gamma_ij = -gamma_ia d gamma^ab gamma_bj.)
+    const g = inverse3(sym(val));
+    const dG = grad.map((d) => {
+      const du = sym(d);
+      return [0, 1, 2].map((i) => [0, 1, 2].map((j) => {
+        let t = 0;
+        for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) t -= g[i][a] * du[a][b] * g[b][j];
+        return t;
+      })) as [V3, V3, V3];
+    });
+    return { alpha: val[0], beta: [val[1], val[2], val[3]], g, dAlpha: [grad[0][0], grad[1][0], grad[2][0]], dBeta: grad.map((d) => [d[1], d[2], d[3]]) as [V3, V3, V3], dG };
   };
 }
 

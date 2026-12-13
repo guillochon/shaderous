@@ -1,6 +1,6 @@
 # Plan: a lensed view (light bent by the metric, in the 3D viewer)
 
-Status (2026-12-13): stages 1 and 2 done (section 9). Written after the evolving metric reached two stars in
+Status (2026-12-13): stages 1 to 4 done (sections 9 and 10), but for the small boxes about holes. Written after the evolving metric reached two stars in
 orbit (`plans/evolving-metric.md` section 10) and with gas on a fixed Kerr metric long in
 place (`docs/numerics.md` section 31). Neither is drawn as it would be seen: the volume
 view's rays are straight lines through the box.
@@ -326,3 +326,32 @@ given as a function.
   measured by hand in the page; `lensed` off is the same shader text as before but for one
   branch on a constant, not compared bit for bit); the Bondi preset was not looked at; the
   presets are not switched to `lensed`. Rays that run out of steps are black, uncounted.
+
+## 10. Done (2026-12-13): stages 3 and 4, and the far field of stage 7
+
+- **The lens box** (`render/lens_box.ts`, `render/lens_box.wgsl`): not three textures read
+  by `textureLoad` as section 4 had it (ten quantities, eight texels each, four evaluations
+  a step: seconds a frame), but one `rgba16float` texture of ten boxes stacked along z, a
+  texel a quantity's value and its gradient by central differences, sampled with the linear
+  filter: ten lookups an evaluation. The inverse metric is what is stored, so the rays
+  invert nothing. Half-floats are enough because the gradient is stored, not differenced
+  from them. At most 128 cells a side (168 MB).
+- **Sources** (`Simulation.lensSource`): the gas's stored metric on a uniform grid (fixed, or
+  evolved beside the gas), an octant with three mirrors unfolded when its images are shown;
+  a metric on blocks (holes in vacuum; stars on the adaptive mesh) by
+  `gr/z4c_blocks_lens.wgsl`, a sibling of the display's resample. Filled again when the
+  metric has stepped. `lensKind` says which runs: a cubic box, in 3D.
+- **The rays** (`render/rays_box.wgsl`; the march along a chord and the sky are shared with
+  Kerr's in `render/rays_march.wgsl`). Reference: `latticeSlice`, second order in the cell.
+- **The far field** (stage 7's first item, brought forward: with boxes of 16 to 24 M the
+  kink at the faces was plain in the sky's grid). One mass at the box's middle in isotropic
+  coordinates, its mass read from the lapse at the middles of the faces, in the shader.
+- **The chip.** "Lensed · approximate" over the view and on screenshots and movies, for Kerr
+  too; its tip says in what.
+- **Looked at:** one hole (box 16, cells M / 8) at the start and at t = 20, in the trumpet
+  gauge: shadow, ring, the sky's grid continuous across the faces. Cost 10 ms per million
+  pixels on the RTX A5000.
+- **Not done:** the small box about each tracked hole (section 4): two holes in a box of 24
+  have horizons a few cells of the lens box across. Rays ending in found horizons (the
+  lapse and the stall end them). GPU tests. The far field's mass is at the middle and at
+  rest whatever the run has.

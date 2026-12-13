@@ -5832,8 +5832,48 @@ What it is not: each frame is one moment of the run, as if the gas stood still w
 light crossed it; and the colors are the transfer function's, with no Doppler or
 gravitational shift. Isosurfaces, field lines, particles, the picking of a point and the
 outline of the horizon are not drawn bent, and are left out; the blocks of an adaptive mesh
-are outlined by the march itself, where a ray's sample lies on a block's edge. Runs on a stored
-or evolving metric are not lensed yet.
+are outlined by the march itself, where a ray's sample lies on a block's edge. A chip over
+the view, and on screenshots and movies, says that a lensed picture is approximate.
+
+**Lensed, with a metric that is stored or evolves** (`render/lens_box.ts`,
+`render/lens_box.wgsl`, `render/rays_box.wgsl`; `gr/z4c_blocks_lens.wgsl`). Stars with their
+metric and black holes in vacuum have no closed form: the rays read the metric from a *lens
+box*, a copy over the view's box of at most 128 cells a side. It holds $`\alpha - 1`$,
+$`\beta^i`$ and the inverse metric $`\gamma^{ij} - \delta^{ij}`$ at cell centers, each with
+its gradient there by central differences, ten quantities of four half-floats in one
+texture; the rays sample values and gradients with the GPU's linear filter (ten lookups an
+evaluation, forty a step). It is filled from the gas's stored metric on a uniform grid (the
+mean of the grid's cells where the grid is finer; an octant above three planes of symmetry
+is unfolded into the whole), or from the metric's own blocks, the finest leaf over each
+point read linearly with $`\gamma^{ij} = \chi\,\tilde\gamma^{ij}`$ and the mirrors and
+the half turn unfolded; again whenever the metric has stepped. Steps are of fourth order as
+on Kerr, limited by the same turn of $`p`$ and to four cells of the box. A ray ends in a
+hole where the lapse is below 0.3 or where light all but stands still (speed under 0.05:
+followed backward it stalls at a horizon).
+
+Outside the box the metric is taken as one mass's at the box's middle, in isotropic
+coordinates with no shift ($`\psi = 1 + M/2r`$, $`\alpha = (1 - M/2r)/\psi`$), where
+
+```math
+\frac{dx}{dt} = \frac{\alpha}{\psi^2}\frac{p}{|p|},\qquad
+\frac{dp}{dt} = -|p|\,\frac{M x}{r^3}\left(\frac{1}{\psi^4} + \frac{\alpha}{\psi^3}\right)
+```
+
+($`|p|`$ the flat size), the mass the one that gives the lapse the box has at the middles of
+its faces. So light is bent on its way to the box and after it, as it is by Kerr's closed
+form; without this a box of half-width $`R`$ leaves out a turn of about $`2M/R`$, a quarter
+of the whole for a ray passing at $`R/2`$.
+
+The reference (`latticeSlice`) follows rays through exact Kerr read this way: of second
+order in the cell, a ray passing at $`8\,M`$ leaves $`1.4\times10^{-3}`$ radians off at
+cells of $`M/2`$ and $`5\times10^{-4}`$ at $`M/4`$; one at $`6.5\,M`$, $`10^{-2}`$ and
+$`3\times10^{-3}`$. What this picture is not, beyond the list above: the box is coarser
+than the run near a hole or a star (the two holes' box of 24 has cells of 0.19, their
+horizons a few cells across), so a shadow's edge is soft and its size uncertain by a cell;
+the far field is one mass's, at rest at the middle, whatever the run has there (two bodies,
+a moving one, a gauge other than the isotropic one, so the metric steps a little at the
+faces); and the lapse at which a ray is ended is a choice, not a horizon found. On an RTX
+A5000 the picture costs some 10 ms more per million pixels than the straight one.
 
 **Axisymmetric (R, z)** (`gr/metric.wgsl` `gr_xc`). An (R, z) run is the
 plane $`y = 0`$ of the Cartesian Kerr-Schild coordinates: there the components of a vector

@@ -15,7 +15,8 @@
 //
 // With self-gravity (3D, or 2D in (R, z)), the potential is solved on every tree level after the update
 // (src/amr/gravity.ts), and the second half of the gravity kick runs as its own pass.
-import { domainLo } from '../domain';
+import type { LensSource } from '../render/lens_box';
+import { domainSide, domainLo } from '../domain';
 import { ParticleSet, particleMassMax, particleMassSum, type ParticleHost } from '../particles/particles';
 import { prepareEosTable } from '../eos/tables';
 import { assemble } from '../gpu/shaders';
@@ -4222,6 +4223,23 @@ export class AmrSim implements Simulation {
 
   /** A star (cfg.metric.together): the metric on blocks of its own, evolved beside the gas (gr/coupled.ts). */
   together?: GasAndMetricBlocks;
+  /** The metric a lensed volume view bends its rays through: the star's, resampled from its blocks (Simulation.lensSource). */
+  lensSource(): LensSource | null {
+    const g = this.together;
+    const c = this.cfg;
+    if (!g || c.ndim !== 3 || c.symmetry.some((s) => s)) return null;
+    const side = c.problem.box;
+    if (Math.abs(domainSide(c, 1) - side) > 1e-9 * side || Math.abs(domainSide(c, 2) - side) > 1e-9 * side) return null;
+    const lo = domainLo(c);
+    const pos = c.metric?.pos ?? [0, 0, 0];
+    return {
+      version: g.steps + 1e-3 * g.remeshes,
+      fill: (out, n) => {
+        const cell = side / n;
+        return g.metric.lens(out, [lo[0] - pos[0] + 0.5 * cell, lo[1] - pos[1] + 0.5 * cell, lo[2] - pos[2] + 0.5 * cell], cell, [n, n, n]);
+      },
+    };
+  }
   private togetherInside = false;
   private togetherTallies: { ham: number; mom: number; lapseMin: number; finite: boolean; ham0: number; horizon: { mass: number; shape: Float64Array; center: [number, number, number] } | null; horizonAt: number; guess: Float64Array | null } =
     { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };

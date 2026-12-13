@@ -95,21 +95,26 @@ describe('light on the Kerr metric', () => {
     }
   });
 
-  it('leaves in nearly the same direction with the metric read from a lattice, away from the hole', () => {
-    // What a lens box will do (stage 3): trilinear values, their exact gradient. Rays passing
-    // at 12 M or more leave within 1e-4 radians at cells of M / 2; closer (8 M: 7e-3; 5.5 M,
-    // where a ray nearly circles: 0.1) the error does not fall steadily with the cell, the
-    // gradient being of first order and uneven along a ray.
+  it('leaves in nearly the same direction with the metric read from a lens box', () => {
+    // What render/rays_box.wgsl does: the metric and its inverse at the points of a lattice,
+    // each with its gradient by central differences, both trilinear between; fourth-order
+    // steps of up to four cells. Of second order in the cell: a ray passing at 8 M is off by
+    // 1.4e-3 radians at cells of M / 2 and 5e-4 at M / 4, one at 6.5 M by 1e-2 and 3e-3 (at
+    // 5.5 M, where a ray nearly circles the hole, by 0.5 and 0.16).
     const bh = { mass: 1, spin: 0.5 };
     const x0: V3 = [40.3, 3.1, 10.7];
-    for (const aim of [[0, -12, 5], [0, 20, -6]] as V3[]) {
+    const off = (aim: V3, h: number) => {
       const dir: V3 = [aim[0] - x0[0], aim[1] - x0[1], aim[2] - x0[2]];
-      const o: TraceOptions = { ds: 0.07, sky: 60, rk4: false };
-      const exact = traceRay(bh, x0, dir, o);
-      const lat = traceRay(bh, x0, dir, { ...o, slice: latticeSlice(kerrSlice(bh), 0.5) });
+      const exact = traceRay(bh, x0, dir, { ds: 0.02, sky: 60 });
+      const lat = traceRay(bh, x0, dir, { sky: 60, far: 1e9, ds: 4 * h, slice: latticeSlice(kerrSlice(bh), h) });
       expect(lat.end).toBe('sky');
-      expect(angle(exact.dir, lat.dir)).toBeLessThan(3e-4);
-    }
+      return angle(exact.dir, lat.dir);
+    };
+    expect(off([0, -12, 5], 0.5)).toBeLessThan(5e-4);
+    expect(off([0, 20, -6], 0.5)).toBeLessThan(1e-4);
+    expect(off([0, 8, 2], 0.5)).toBeLessThan(3e-3);
+    expect(off([0, 8, 2], 0.25)).toBeLessThan(1e-3);
+    expect(off([0, 6.5, 1], 0.25)).toBeLessThan(6e-3);
   });
 
   it('ends every ray within the limit of steps', () => {

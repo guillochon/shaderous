@@ -1,4 +1,5 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
+import type { LensSource } from './render/lens_box';
 import { packGalaxy } from './gravity/galaxy';
 import { primToCons } from './reference/sr';
 import { FLAT, horizon, ksRadius, metricAt } from './reference/gr_metric';
@@ -570,6 +571,8 @@ export interface Simulation {
   readonly clockBuffer: GPUBuffer;
   /** Black holes in vacuum (SimConfig.spacetime): the metric's run, whose fields this run's grid shows (Sim). */
   readonly spacetime?: MetricRun;
+  /** The metric a lensed volume view bends its rays through (render/lens_box.ts), of a run whose metric is stored or evolves; null where there is none over the view's box. */
+  lensSource?(): LensSource | null;
   /** A star whose metric evolves beside it (SimConfig.metric.together), collapsed: its horizon, to draw. */
   readonly starHorizon?: { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null;
   /** Such a run: whether the field shown is one made from the Weyl tensor or the constraints. */
@@ -2993,6 +2996,24 @@ export class Sim implements Simulation {
     if (on === this.spacetimeDerived) return;
     this.spacetimeDerived = on;
     if (on && this.spacetime && !this.spacetimeWork) this.showSpacetime();
+  }
+
+  lensSource(): LensSource | null {
+    const c = this.cfg;
+    if (c.ndim !== 3 || this.nx !== this.ny || this.nx !== this.nz) return null;
+    const run = this.spacetime;
+    if (run) {
+      const lo = domainLo(c);
+      return {
+        version: run.t,
+        fill: (out, n) => {
+          const cell = c.problem.box / n;
+          return run.lens(out, [lo[0] + 0.5 * cell, lo[1] + 0.5 * cell, lo[2] + 0.5 * cell], cell, [n, n, n]);
+        },
+      };
+    }
+    if (!this.storedMetric) return null;
+    return { version: this.together?.steps ?? 0, stored: { fields: this.storedMetric.fields, dims: [this.nx, this.ny, this.nz] } };
   }
 
   /** The metric's fields onto this grid, and its time onto the clock. */

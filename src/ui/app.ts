@@ -1,4 +1,5 @@
 // Interactive front end: controls, frame loop with adaptive substepping, diagnostics panel.
+import { LENS_MAX } from '../render/lens_box';
 import { BUILD, reportError, setAdapterInfo } from './errors';
 import { decodeLink, DEFAULT_SETUP, encodeLink, snapshotSettings, viewDefaults, MAX_CONTOURS, MAX_DIST, MAX_ZOOM, MAX_ZOOM_1D, MIN_DIST, type LinkOverrides, type LinkProfiles } from './link';
 import { initGpu, type Gpu } from '../gpu/device';
@@ -43,7 +44,7 @@ import { horizonRadius } from '../gr/metric_run';
 import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
-import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, lensOf, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
+import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, lensKind, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
 import type { MhdSpec, PointMass } from '../problems/types';
@@ -102,6 +103,24 @@ function oneDChip(c: SimConfig | undefined): { text: string; title: string } | n
   if (g === 'spherical') return { text: 'spherically symmetric', title: 'A 1D run: only r is simulated. The view repeats each radius around the polar angle, as rings' };
   if (g === 'cylindrical') return { text: 'cylindrically symmetric', title: 'A 1D run: only R is simulated. The view repeats each radius around the polar angle, as rings' };
   return { text: 'repeated along y', title: 'A 1D run: only x is simulated. The view repeats the row of cells along y, which is not part of the run' };
+}
+/**
+ * The chip over the view, and on screenshots and movies: a 1D run's, or a lensed view's, which
+ * says that its picture is approximate and (in its tip) in what.
+ */
+function viewChip(): { tag: string; text: string; title: string } | null {
+  const one = oneDChip(cfg);
+  if (one) return { tag: '1D', ...one };
+  const kind = cfg && view.lensed ? lensKind(cfg, view) : null;
+  if (!kind) return null;
+  const common = 'Each frame is one moment of the run, as if nothing moved while the light crossed it. Brightness and color are the color scale’s, with no Doppler or gravitational shift. The camera’s directions are those of flat space';
+  return {
+    tag: 'Lensed',
+    text: 'approximate',
+    title: kind === 'kerr'
+      ? `The rays of this picture follow the paths of light, with approximations. ${common}, right only far from the hole`
+      : `The rays of this picture follow the paths of light, with approximations. The metric is read from a copy of at most ${LENS_MAX} cells across the box, coarser than the run’s own near a hole or a star, so a hole’s shadow is soft and its size uncertain by a cell. Space is taken as flat outside the box. ${common}`,
+  };
 }
 /** The deepest the slice view zooms: a 1D run's down to some 4 cells across (MAX_ZOOM_1D). */
 function maxZoom(): number {
@@ -204,7 +223,7 @@ side.innerHTML = `
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
       ${field('Contours', number('ncont', `min="1" max="${MAX_CONTOURS}" step="1"`), 'row-ncont', 'How many contour lines the slice and projection views draw, or isosurfaces the volume view draws, when Contours is on (beside the color bar): evenly spaced in log |value| between the ends of the displayed range, the ends themselves left out. A range reaching zero or below is contoured in |value| over the four decades under its largest magnitude')}
       ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)')}
-      ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of gas around a black hole: follow the paths light takes, bent by the hole, in place of straight lines. The hole shows its shadow, and the far side of a disk is seen over and under it. The gas is drawn as fog only: isosurfaces, field lines, particles and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it')}
+      ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of a run in general relativity (gas around a black hole, or a metric that evolves: stars, black holes in orbit): follow the paths light takes, bent by gravity, in place of straight lines. A hole shows its shadow, and the far side of a disk is seen over and under it. The picture is approximate, and a chip over the view says so. The gas is drawn as fog only: isosurfaces, field lines, particles and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it')}
       ${field('Sky', select('sky', opt(1, 'Grid') + opt(2, 'Stars') + opt(0, 'None')), 'row-sky', 'Lensed view: what is seen where a ray leaves the box. Grid: lines of latitude and longitude 15° apart, each quadrant of each hemisphere in its own tint, which shows how the hole turns and mirrors what lies behind it. Stars: points of light. None: the background')}
       ${field('Surface opacity', '<input id="isoa" type="range" min="0" max="1" step="0.005" />', 'row-isoa', 'Volume view, with Contours on: how opaque each isosurface is. Below 1 the surfaces behind show through')}
       ${field('Field lines', number('nflines', `min="1" max="${MAX_FIELD_LINES}" step="1"`), 'row-nflines', 'A run with a magnetic field, with Field lines on (beside the color bar): how many lines. In 2D they are contours of the flux function, this many levels: the same magnetic flux passes between any two, so they crowd where the field is strong. In 3D, this many lines traced from seeds that move with the gas, so each stays the same line as the field evolves: thin tubes in the volume view, lines along the field in the plane in the slice view. Colored by the magnetic pressure B^2/2 on a log scale over up to six decades below the strongest, as Guillochon & McCourt (2017) drew theirs: red weak, then yellow, green, cyan, blue, magenta strong')}
@@ -1543,11 +1562,11 @@ function bindRecord() {
 function syncControls() {
   const two = cfg.ndim < 3;
   // A 1D run says so over the view.
-  const chip = oneDChip(cfg);
+  const chip = viewChip();
   const chipEl = $('oned-chip');
   chipEl.hidden = !chip;
   if (chip) {
-    chipEl.innerHTML = `<b>1D</b> · ${chip.text}`;
+    chipEl.innerHTML = `<b>${chip.tag}</b> · ${chip.text}`;
     chipEl.title = chip.title;
   }
   // A screenshot of the volume is of the view as it is: no region to choose.
@@ -1582,7 +1601,7 @@ function syncControls() {
   $<HTMLInputElement>('turnframe').checked = view.turnWithFrame;
   $<HTMLInputElement>('turnframe').disabled = !marching;
   // Lensed: a run on the fixed Kerr metric, in the volume view.
-  const lensable = lensOf(cfg, { mode: 'volume', mirrorImages: view.mirrorImages }) !== null;
+  const lensable = lensKind(cfg, { mode: 'volume', mirrorImages: view.mirrorImages }) !== null;
   $('row-lensed').hidden = !lensable;
   $('row-sky').hidden = !lensable || !view.lensed;
   $<HTMLInputElement>('lensed').checked = view.lensed;
@@ -5960,7 +5979,7 @@ function holeOutlines(): string {
   const m = cfg ? metricOf(cfg) : null;
   if (!m) return '';
   // (A lensed view shows the hole's shadow: the outline, drawn straight, would be in the wrong place.)
-  if (view.lensed && lensOf(cfg, view)) return '';
+  if (view.lensed && lensKind(cfg, view)) return '';
   const at = projector();
   const a = m.spin;
   const rH = horizon(m);
@@ -6024,6 +6043,8 @@ function spacetimeOutlines(): string {
   const star = sim?.starHorizon;
   const horizons = sim?.spacetime?.tallies.horizons ?? (star ? [star] : []);
   if (!horizons.length || !cfg) return '';
+  // (A lensed view shows a hole's shadow: the horizon, drawn straight, would be in the wrong place.)
+  if (view.lensed && lensKind(cfg, view)) return '';
   const at = projector();
   const N = 96;
   const flat = flatView();
@@ -8500,7 +8521,8 @@ const api = installApi(
         twoD: cfg.ndim < 3,
         light: view.light,
         status: sim ? statusLine(sim, false) : '',
-        oneD: oneDChip(cfg)?.text,
+        oneD: viewChip()?.text,
+        chipTag: viewChip()?.tag,
       };
     },
     setRecording(size) {

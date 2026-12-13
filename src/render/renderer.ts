@@ -8,6 +8,7 @@ import { COOLING_MODULES } from '../cooling/cooling';
 import { LINEAR_FIELDS, MAGNETIC_FIELDS } from '../problems/types';
 import { hydroSlots, metricOf, type DisplayAtlas, type SimConfig, type Simulation } from '../sim';
 import { FieldLines } from './fieldlines';
+import { LENS_MAX, LensBox, lensStride } from './lens_box';
 import type { ViewFromOptions, ViewMode } from './view_options';
 import { PathTube } from './pathtube';
 import { padded3d } from '../amr/dispatch';
@@ -103,8 +104,10 @@ export interface ViewState {
    */
   turnWithFrame: boolean;
   /**
-   * Volume view of gas on the fixed Kerr metric: the rays are light's paths (render/rays_kerr.wgsl,
-   * plans/lensed-view.md), and what one that leaves shows: 0 the background, 1 a grid, 2 stars.
+   * Volume view of a run in general relativity: the rays are light's paths (lensKind:
+   * render/rays_kerr.wgsl about a fixed Kerr hole, render/rays_box.wgsl through a metric that is
+   * stored or evolves; plans/lensed-view.md), and what one that leaves shows: 0 the background,
+   * 1 a grid, 2 stars.
    */
   lensed: boolean;
   sky: number;
@@ -401,6 +404,29 @@ export function lensOf(cfg: SimConfig, v: Pick<ViewState, 'mode' | 'mirrorImages
 }
 
 /**
+ * How a lensed volume view (ViewState.lensed) gets light's paths in a run: 'kerr', the closed
+ * form about the run's fixed hole (lensOf; render/rays_kerr.wgsl); 'box', through a metric
+ * that is stored or evolves, resampled over the view's box (render/lens_box.ts,
+ * render/rays_box.wgsl); or null where the view cannot be lensed.
+ */
+export function lensKind(cfg: SimConfig, v: Pick<ViewState, 'mode' | 'mirrorImages'>): 'kerr' | 'box' | null {
+  if (!marchedView(cfg, v)) return null;
+  if (lensOf(cfg, v)) return 'kerr';
+  // A cube: the whole of a run, or the octant of a uniform grid above three planes of symmetry
+  // with its images shown (the box is then the whole configuration).
+  if (cfg.ndim !== 3) return null;
+  const side = domainSide(cfg, 0);
+  if (Math.abs(domainSide(cfg, 1) - side) > 1e-9 * side || Math.abs(domainSide(cfg, 2) - side) > 1e-9 * side) return null;
+  if (cfg.spacetime) return 'box';
+  if (!metricOf(cfg)?.stored) return null;
+  // (An adaptive mesh's is lensed where a metric evolves beside the gas, on blocks of its own.)
+  if (cfg.amrLevels > 0 && !cfg.metric?.together) return null;
+  const sym = cfg.symmetry ?? [false, false, false];
+  if (!sym.some((s) => s)) return 'box';
+  return cfg.amrLevels === 0 && sym.every((s) => s) && mirrorShown(cfg, v).every((m) => m) ? 'box' : null;
+}
+
+/**
  * The color scale as the shaders take it: logarithmic or not (a field of either sign is always
  * shown on a linear scale), and its ends, in log10 when logarithmic.
  */
@@ -616,11 +642,11 @@ export class Renderer {
    * 0.5 s for the grid's and 1.2 s for the atlas's), which a 2D run never draws. Asked for at the
    * start of a load, it compiles alongside the run's own pipelines.
    */
-  volumePipeline(atlas: boolean, lensed = false): Promise<GPURenderPipeline> {
+  volumePipeline(atlas: boolean, lensed: false | 'kerr' | 'box' = false): Promise<GPURenderPipeline> {
     const key = `${atlas}|${lensed}`;
     let p = this.volumePipes.get(key);
     if (!p) {
-      p = this.fullScreen('render/raymarch.wgsl', { ...(atlas ? { volume: 'render/volume_atlas.wgsl' } : {}), ...(lensed ? { rays: 'render/rays_kerr.wgsl' } : {}) }, true);
+      p = this.fullScreen('render/raymarch.wgsl', { ...(atlas ? { volume: 'render/volume_atlas.wgsl' } : {}), ...(lensed ? { rays: `render/rays_${lensed}.wgsl` } : {}) }, true);
       this.volumePipes.set(key, p);
       p.catch(() => this.volumePipes.delete(key));
     }
@@ -629,22 +655,41 @@ export class Renderer {
   }
 
   /** The lensed ray-marcher bound to the volume view's resources (ViewState.lensed), once it is compiled. */
-  private lens: { res: Renderer['volumeRes']; pipe: GPURenderPipeline; group: GPUBindGroup } | null = null;
+  private lens: { res: Renderer['volumeRes']; kind: string; box: GPUTexture | null; pipe: GPURenderPipeline; group: GPUBindGroup } | null = null;
+  /** The metric of a run whose metric is stored or evolves, for the lensed view's rays. */
+  private lensBox: LensBox | null = null;
+  private lensVersion = 0;
+  /**
+   * The lens box filled from `sim`'s metric as it is now, or null where it has none or while
+   * the passes that fill it compile (the frame is then owed again).
+   */
+  private lensBoxOf(sim: Simulation, v: ViewState): LensBox | null {
+    const src = sim.lensSource?.();
+    if (!src) return null;
+    const mirrored = !!src.stored && mirrorShown(sim.cfg, v).every((m) => m);
+    const { stride, n } = src.stored ? lensStride(src.stored.dims[0], mirrored) : { stride: 1, n: LENS_MAX };
+    if (this.lensBox?.n !== n || this.lensBox.stride !== stride || this.lensBox.mirrored !== mirrored) {
+      this.lensBox?.destroy();
+      this.lensBox = new LensBox(this.device, n, stride, mirrored);
+    }
+    this.lensVersion = src.version;
+    return this.lensBox.fill(sim, src) ? this.lensBox : null;
+  }
   private lensWait: Promise<void> | null = null;
   /**
    * The lensed volume view's pipeline and bind group (no tubes: they are not drawn bent), or
    * null while it compiles, which the first lensed frame of a kind of run starts: until then
    * the straight picture is drawn, and the frame after it is ready is drawn anew.
    */
-  private lensVolume(): { pipe: GPURenderPipeline; group: GPUBindGroup } | null {
-    if (this.lens?.res === this.volumeRes) return this.lens;
+  private lensVolume(kind: 'kerr' | 'box', box: GPUTexture | null = null): { pipe: GPURenderPipeline; group: GPUBindGroup } | null {
+    if (this.lens?.res === this.volumeRes && this.lens.kind === kind && this.lens.box === box) return this.lens;
     if (!this.lensWait) {
       const res = this.volumeRes;
-      this.lensWait = this.volumePipeline(this.atlas !== null, true)
+      this.lensWait = this.volumePipeline(this.atlas !== null, kind)
         .then((pipe) => {
           if (res !== this.volumeRes) return;
           const none = this.noTube.createView();
-          this.lens = { res, pipe, group: bindGroup(this.device, pipe, { ...res, 9: none, 10: none }) };
+          this.lens = { res, kind, box, pipe, group: bindGroup(this.device, pipe, box ? { ...res, 9: none, 10: none, 11: box.createView() } : { ...res, 9: none, 10: none }) };
         })
         .catch((e) => console.warn('lensed view:', e))
         .finally(() => {
@@ -1262,8 +1307,10 @@ export class Renderer {
     // Volume view: gas thinner than densityCut is not drawn, whatever the field (0: all of it).
     const marched = marchedView(sim.cfg, v) && !!this.volumePipe;
     // Light's paths for rays (lensOf), once their ray-marcher is compiled.
-    const hole = marched && v.lensed ? lensOf(sim.cfg, v) : null;
-    const lens = hole ? this.lensVolume() : null;
+    const kind = marched && v.lensed ? lensKind(sim.cfg, v) : null;
+    const hole = kind === 'kerr' ? lensOf(sim.cfg, v) : null;
+    const box = kind === 'box' ? this.lensBoxOf(sim, v) : null;
+    const lens = hole ? this.lensVolume('kerr') : box ? this.lensVolume('box', box.texture) : null;
     // With isosurfaces on, the block grid's pass smooths log10 |field| across coarse cells.
     // With mirror images shown, the slice's position along a mirrored axis is a fraction of the
     // whole configuration: the plane of the computed part it shows is its fold.
@@ -1309,7 +1356,7 @@ export class Renderer {
         // An (R, z) run: mirrored across the axis, or revolved about it.
         ...cylCam(sim.cfg, v),
         // The hole a lensed view bends its rays about, and the sky behind.
-        ...(hole && lens ? [...hole.center, hole.mass, hole.spin, v.sky, 1, 0] : [0, 0, 0, 0, 0, 0, 0, 0]),
+        ...(lens ? (hole ? [...hole.center, hole.mass, hole.spin, v.sky, 1, 0] : [0, 0, 0, 0, 0, v.sky, 1, 0]) : [0, 0, 0, 0, 0, 0, 0, 0]),
     ]);
     const parity = 4 * (sim.radCur ?? 0) + 2 * sim.cur + sim.speciesCur;
 
@@ -1319,11 +1366,12 @@ export class Renderer {
     // (Not drawn in a lensed view, with the particles: straight geometry. The blocks' outline is the march's own there.)
     const vl = lens ? { ...v, fieldLines: false } : v;
     const lines = this.fieldLines.active(sim, vl) ? v.fieldLineCount : 0;
-    const inputs = [new Uint32Array(vb).join(), cam.join(), this.canvas.width, this.canvas.height, parity, this.capture, this.guides?.join(), this.orbit?.version, lines].join('|');
+    const inputs = [new Uint32Array(vb).join(), cam.join(), this.canvas.width, this.canvas.height, parity, this.capture, this.guides?.join(), this.orbit?.version, lines, box ? this.lensVersion : ''].join('|');
     const same = this.drawn?.sim === sim && this.drawn.inputs === inputs;
     if (!force && same && !this.stale && !this.rangeOwed) return false;
     this.drawn = { sim, inputs };
-    this.stale = false;
+    // (A lensed view whose box or ray-marcher is not ready yet: drawn straight, and owed again.)
+    this.stale = kind !== null && !lens;
     d.queue.writeBuffer(this.viewBuf, 0, vb);
     d.queue.writeBuffer(this.cam, 0, cam);
 

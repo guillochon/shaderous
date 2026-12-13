@@ -497,6 +497,11 @@ export class MetricRun {
     this.m.show(out, lo, cell, n, derived);
   }
 
+  /** The metric for a lensed view's rays, on a uniform box (MetricBlocks.lens). False while its pass compiles. */
+  lens(out: readonly [GPUTexture, GPUTexture, GPUTexture], lo: Readonly<V3>, cell: number, n: Readonly<V3>): boolean {
+    return !this.destroyed && this.m.lens(out, lo, cell, n);
+  }
+
   /** GPU memory of the metric, in bytes. */
   get bytes(): number {
     return MetricBlocks.bytes(this.m.capacity, true);

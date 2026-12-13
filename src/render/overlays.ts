@@ -44,6 +44,8 @@ export interface OverlayInfo {
    * so a picture of a 1D run cannot pass for a 2D one.
    */
   oneD?: string;
+  /** The chip's bold word, where it is not "1D": a lensed view's "Lensed" (its text then says it is approximate). */
+  chipTag?: string;
 }
 
 /** One axis of the triad, in pixels from its origin, y down. */
@@ -218,20 +220,20 @@ export function paintOverlays(g: CanvasRenderingContext2D, w: number, h: number,
   }
   if (info.oneD) {
     const m = Math.round(0.03 * s);
-    paintChip(g, info.oneD, m, m + (opts.status && info.status ? Math.round(1.8 * px) : 0), px);
+    paintChip(g, info.oneD, m, m + (opts.status && info.status ? Math.round(1.8 * px) : 0), px, info.chipTag);
   }
   g.restore();
 }
 
 /** The 1D chip (OverlayInfo.oneD) from (x, y), its top left: a bold "1D" and what the view repeats, on a dark rounded tag. */
-export function paintChip(g: CanvasRenderingContext2D, text: string, x: number, y: number, px: number) {
+export function paintChip(g: CanvasRenderingContext2D, text: string, x: number, y: number, px: number, tag = '1D') {
   g.save();
   g.textAlign = 'left';
   g.textBaseline = 'middle';
   const bold = `700 ${px}px ${FONT}`;
   const plain = `${px}px ${FONT}`;
   g.font = bold;
-  const w1 = g.measureText('1D').width;
+  const w1 = g.measureText(tag).width;
   g.font = plain;
   const rest = ` · ${text}`;
   const w2 = g.measureText(rest).width;
@@ -247,7 +249,7 @@ export function paintChip(g: CanvasRenderingContext2D, text: string, x: number, 
   g.stroke();
   g.font = bold;
   g.fillStyle = '#ffffff';
-  g.fillText('1D', x + pad, y + h / 2);
+  g.fillText(tag, x + pad, y + h / 2);
   g.font = plain;
   g.fillStyle = '#cfe2ff';
   g.fillText(rest, x + pad + w1, y + h / 2);
@@ -399,7 +401,7 @@ export function composeBeside(map: CanvasImageSource, mapW: number, mapH: number
   if (L.triad) paintTriad(g, L.triad.x, L.triad.y, L.triad.len, L.px, Math.max(2, L.s / 360), info, ink, edge);
   if (L.status && info.status) paintStatus(g, info.status, L.status.x, L.status.y, L.status.maxWidth, L.px, ink, edge);
   // (On the map itself, in its corner: nothing of the map is hidden that the repeat does not show again.)
-  if (info.oneD) paintChip(g, info.oneD, L.map.x + Math.round(0.6 * L.px), L.map.y + Math.round(0.6 * L.px), L.px);
+  if (info.oneD) paintChip(g, info.oneD, L.map.x + Math.round(0.6 * L.px), L.map.y + Math.round(0.6 * L.px), L.px, info.chipTag);
   g.restore();
   return { canvas, layout: L };
 }

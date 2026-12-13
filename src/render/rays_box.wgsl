@@ -1,0 +1,158 @@
+// The <rays> slot of the ray-marcher (render/raymarch.wgsl) for the lensed view of a run whose
+// metric is stored or evolves (plans/lensed-view.md stages 3 and 4; docs/numerics.md section
+// 31): light's paths through the metric as a lens box holds it (render/lens_box.ts), which
+// covers the view's box. Light is followed as in render/rays_kerr.wgsl,
+//
+//   dx^i/dt = alpha gamma^ij p_j / |p| - beta^i,
+//   dp_i/dt = -|p| d_i alpha + p_j d_i beta^j - (alpha / 2|p|) p_j p_k d_i gamma^jk,
+//
+// with alpha - 1, beta^i and gamma^ij - delta^ij and the gradient of each read from one
+// texture: ten boxes of n^3 texels stacked along z, a quantity each, a texel its value and
+// its gradient per cell, read with the sampler's linear filter (src/reference/lensing.ts
+// latticeSlice is the float64 mirror).
+//
+// Outside the box the metric is taken as one mass's at the box's middle, in isotropic
+// coordinates (psi = 1 + M / 2r, alpha = (1 - M / 2r) / psi, gamma_ij = psi^4 delta_ij, no
+// shift), the mass the one that gives the lapse the box has at the middles of its faces:
+//
+//   dx/dt = alpha p / (psi^2 |p|),   dp/dt = -|p| (M x / r^3) (1 / psi^4 + alpha / psi^3),
+//
+// with |p| the flat size of p here. So a ray is bent on its way to the box and after it, and
+// the metric is continuous at the faces as far as one mass's is what the run has there.
+// Requires what render/rays_march.wgsl does.
+const LENSED = true;
+#include "render/rays_march.wgsl"
+@group(0) @binding(11) var LENS: texture_3d<f32>;
+
+// The longest step: in cells of the lens box inside it, and as a share of the distance from
+// its middle outside.
+const RAY_CELLS = 4.0;
+const RAY_FAR = 0.3;
+// A ray is on the sky beyond this distance from the box's middle, in box lengths, going out.
+const RAY_SKY = 30.0;
+// A ray ends where the lapse is below this (inside a hole of an evolved metric, where the
+// lapse has collapsed), or where light all but stands still (followed backward it stalls at a
+// horizon and never crosses).
+const RAY_LAPSE = 0.3;
+const RAY_STALL = 0.05;
+
+struct BoxRate {
+  dx: vec3<f32>,
+  dp: vec3<f32>,
+  lapse: f32,
+}
+
+// Quantity q of the lens box at u (the box is [0, 1]^3): its value and its gradient per cell.
+fn lens_q(u: vec3<f32>, q: f32) -> vec4<f32> {
+  return textureSampleLevel(LENS, S, vec3<f32>(u.xy, (q + u.z) * 0.1), 0.0);
+}
+
+// The mass the far field is one mass's with (in box lengths): from the lapse at the middles of
+// the box's faces, half a box from its middle.
+fn lens_mass() -> f32 {
+  let n = f32(textureDimensions(LENS).x);
+  let e = 0.5 / n;
+  let a = (lens_q(vec3<f32>(e, 0.5, 0.5), 0.0).x + lens_q(vec3<f32>(1.0 - e, 0.5, 0.5), 0.0).x
+    + lens_q(vec3<f32>(0.5, e, 0.5), 0.0).x + lens_q(vec3<f32>(0.5, 1.0 - e, 0.5), 0.0).x
+    + lens_q(vec3<f32>(0.5, 0.5, e), 0.0).x + lens_q(vec3<f32>(0.5, 0.5, 1.0 - e), 0.0).x) / 6.0;
+  // alpha = (1 - m) / (1 + m), m = M / 2r, at r = 0.5 - e.
+  return max(-a / (2.0 + a), 0.0) * 2.0 * (0.5 - e);
+}
+
+// The rates of the position x (in the view's box, its middle the origin) and the momentum p
+// of light; M: the far field's mass.
+fn box_rate(x: vec3<f32>, p: vec3<f32>, M: f32) -> BoxRate {
+  if (any(abs(x) > vec3<f32>(0.5))) {
+    let r = length(x);
+    let hm = 0.5 * M / r;
+    let psi = 1.0 + hm;
+    let al = (1.0 - hm) / psi;
+    let pf = length(p);
+    let i2 = 1.0 / (psi * psi);
+    return BoxRate(al * i2 * p / pf, -pf * (M / (r * r * r)) * (i2 * i2 + al * i2 / psi) * x, al);
+  }
+  let n = f32(textureDimensions(LENS).x);
+  var u = x + 0.5;
+  // (Kept half a texel inside its own box along z, where the next quantity's begins.)
+  u.z = clamp(u.z, 0.5 / n, 1.0 - 0.5 / n);
+  let a = lens_q(u, 0.0);
+  let bx = lens_q(u, 1.0);
+  let by = lens_q(u, 2.0);
+  let bz = lens_q(u, 3.0);
+  let gxx = lens_q(u, 4.0);
+  let gyy = lens_q(u, 5.0);
+  let gzz = lens_q(u, 6.0);
+  let gxy = lens_q(u, 7.0);
+  let gxz = lens_q(u, 8.0);
+  let gyz = lens_q(u, 9.0);
+  let al = 1.0 + a.x;
+  // gamma^ij p_j, and |p|.
+  let pu = p + vec3<f32>(
+    gxx.x * p.x + gxy.x * p.y + gxz.x * p.z,
+    gxy.x * p.x + gyy.x * p.y + gyz.x * p.z,
+    gxz.x * p.x + gyz.x * p.y + gzz.x * p.z,
+  );
+  let pn = sqrt(max(dot(p, pu), 1.0e-30));
+  let pb = p.x * bx.yzw + p.y * by.yzw + p.z * bz.yzw;
+  let pg = p.x * p.x * gxx.yzw + p.y * p.y * gyy.yzw + p.z * p.z * gzz.yzw
+    + 2.0 * (p.x * p.y * gxy.yzw + p.x * p.z * gxz.yzw + p.y * p.z * gyz.yzw);
+  // (The gradients are per cell: n cells to the box.)
+  return BoxRate(al * pu / pn - vec3<f32>(bx.x, by.x, bz.x), n * (-pn * a.yzw + pb - 0.5 * al / pn * pg), al);
+}
+
+// The lensed picture: fog along light's path, black where it ends in a hole, the sky where it
+// leaves.
+fn fs_lensed(in: VOut) -> vec4<f32> {
+  let rd = normalize(C.fwd.xyz + in.uv.x * C.p.y * C.p.x * C.right.xyz + in.uv.y * C.p.x * C.up.xyz);
+  var m = RayMarch(vec3<f32>(0.0), 0.0, -1.0, 0, 0.0, false);
+  let n = f32(textureDimensions(LENS).x);
+  let M = lens_mass();
+  var x = C.eye.xyz;
+  // The eye's pixel direction is taken as p in the flat frame: right to M / r at the eye.
+  var p = -rd;
+  var end = 0;      // 1: on the sky, 2: in a hole
+  let jitter = hash(in.pos.xy);
+  var k = box_rate(x, p, M);
+  var dir = rd;
+  var turned = 0.0;
+  for (var i = 0; i < RAY_STEPS; i++) {
+    // The longest step: a few cells inside the box; outside, a share of the distance from its
+    // middle, and no further than just into the box where the ray is about to enter it.
+    var lim = RAY_CELLS / n;
+    if (any(abs(x) > vec3<f32>(0.5))) {
+      lim = RAY_FAR * length(x);
+      let inv = 1.0 / dir;
+      let ta = (vec3<f32>(-0.5) - x) * inv;
+      let tb = (vec3<f32>(0.5) - x) * inv;
+      let tlo = min(ta, tb);
+      let thi = max(ta, tb);
+      let t0 = max(tlo.x, max(tlo.y, tlo.z));
+      let t1 = min(thi.x, min(thi.y, thi.z));
+      if (t1 > max(t0, 0.0)) {
+        lim = min(lim, max(t0, 0.0) + 0.5 / n);
+      } else if (M == 0.0) {
+        // (Flat space and no box ahead: the ray is on the sky.)
+        end = 1;
+        break;
+      }
+    }
+    let dt = -min(RAY_TURN * length(p) / max(length(k.dp), 1.0e-30), lim / max(length(k.dx), 1.0e-30));
+    turned += abs(dt) * length(k.dp) / length(p);
+    let k2 = box_rate(x + 0.5 * dt * k.dx, p + 0.5 * dt * k.dp, M);
+    let k3 = box_rate(x + 0.5 * dt * k2.dx, p + 0.5 * dt * k2.dp, M);
+    let k4 = box_rate(x + dt * k3.dx, p + dt * k3.dp, M);
+    let x1 = x + (dt / 6.0) * (k.dx + 2.0 * k2.dx + 2.0 * k3.dx + k4.dx);
+    let p1 = normalize(p + (dt / 6.0) * (k.dp + 2.0 * k2.dp + 2.0 * k3.dp + k4.dp));
+    ray_chord(x, x1, jitter, &m);
+    if (m.alpha > 0.995) { break; }
+    x = x1;
+    p = p1;
+    k = box_rate(x, p, M);
+    dir = -normalize(k.dx);
+    if (k.lapse < RAY_LAPSE || length(k.dx) < RAY_STALL) { end = 2; break; }
+    if (length(x) > RAY_SKY && dot(x, dir) > 0.0) { end = 1; break; }
+  }
+  // (A ray that ends in a hole, or runs out of steps circling one, adds nothing: black.)
+  if (end == 1) { m.col += (1.0 - m.alpha) * sky_color(dir, turned); }
+  return ray_done(m);
+}
