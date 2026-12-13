@@ -1197,18 +1197,22 @@ written compressed from the page, the headless runner.
   of 30 MB), run to 40; loaded, the diagnostics at 30 are the same numbers, and at 40 the
   energy is -0.72493963 against -0.72493970 never stopped, the constraint 2.23982e-3
   against 2.23984e-3, the least lapse the same to every digit shown.
-- **Not looked at:** the primitives a file of any stored metric holds are converted as in
-  flat space (`io/capture.ts` gives `metricAt` a hole of mass 0), so its density is the
-  conserved one, and `stats`, `slice` and `probe` say the same; the panel's ranges and the
-  picture are right (the shaders convert). A star run does not go on from them, but they
-  are what another program would read.
+- **The primitives of a file, `stats`, `slice` and `probe`** (fixed 2026-12-12). They were
+  converted as in flat space (`io/capture.ts` gave `metricAt` a hole of mass 0), so the
+  density was the conserved one: 3.7e-3 at the center of the star of 1.28e-3. Now
+  `capture.ts` reads the stored metric's three textures (`StoredMetricTextures.read`) and
+  `primitivesFrom` recovers each cell with its own (`storedPrim`: the normal observers'
+  state from the densitized one, then the recovery of `reference/sr.ts`; a unit test takes
+  `storedCons` there and back). On the page: `stats` gives a largest density of 1.2799e-3
+  at t = 20 and `probe` 1.2746e-3 at the center cell at t = 0, with the pressure
+  1.608e-4 = 0.99 * 100 rho^2. A run with a magnetic field on a stored metric (none is
+  offered) keeps the old route.
 
 ### Not done
 
 - **The adaptive mesh with gas on the page** (`GasAndMetricBlocks`, in the tests only), and
   with it a star off the origin, a moving star, two stars.
 - **K, the constraint and the wave as pictures** for a star run.
-- **The primitives in a stored metric's file** (above).
 - **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.
 - **The random GPU tests** were not run with the new part (the unit test that every feature
   can be placed passes).

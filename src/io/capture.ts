@@ -171,6 +171,8 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
       return cyl ? { ...m, l: [m.l[0], m.l[2], m.l[1]] } : m;
     };
   }
+  // A stored metric (a star's, evolving beside the gas): each cell's as the textures hold it now.
+  if (sim instanceof Sim && sim.storedMetric) rel.stored = await sim.storedMetric.read([sim.n, sim.ny, sim.nz]);
   // Radiation (radiation/passes.ts): its energy and flux, in the gas's frame, as Er and Fr1-3.
   const rad: Record<string, Float32Array> = {};
   if ((sim instanceof Sim || sim instanceof AmrSim) && sim.rad) {

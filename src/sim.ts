@@ -2905,7 +2905,7 @@ export class Sim implements Simulation {
    * A star's run to go on from (Snapshot.spacetime, in the layout of the black holes' so that
    * files hold it the same way: one "block" of the whole grid): the metric's fields, then the
    * gas's conserved state as the textures hold it. The file's primitives are not what the run
-   * goes on from: they are converted without the metric (io/capture.ts).
+   * goes on from: single-precision primitives turned back into a state would not be the same run.
    */
   async saveTogether(): Promise<SnapshotSpacetime> {
     const g = this.together!;

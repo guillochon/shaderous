@@ -1,6 +1,6 @@
 // A stored metric for the gas (src/gr/stored.ts; plans/evolving-metric.md stage 4).
 import { describe, expect, it } from 'vitest';
-import { conformallyFlat, kerrSchildStored, rootGamma, storedCons } from '../../src/gr/stored';
+import { conformallyFlat, kerrSchildStored, rootGamma, storedCons, storedPrim } from '../../src/gr/stored';
 import { metricAt } from '../../src/reference/gr_metric';
 import { primToCons } from '../../src/reference/grmhd';
 import { matterSlot, storedSlot } from '../../src/gpu/shaders';
@@ -41,6 +41,20 @@ describe('a stored metric', () => {
     expect(Math.hypot(...c.S)).toBe(0);
     // -T^t_t - rho u^t = (rho + e) - rho / alpha, times sqrt(-g) = alpha psi^6.
     expect(c.E).toBeCloseTo(0.7 * 1.2 ** 6 * (2 + 0.5 - 2 / 0.7), 12);
+  });
+
+  it('gives back the gas its state was made from (storedPrim), on Kerr-Schild and in a star', () => {
+    const gamma = 2;
+    const metrics = [...points.map((x) => field(...x)), conformallyFlat(0.67, 1.19), conformallyFlat(0.16, 1.6)];
+    for (const m of metrics) {
+      for (const v of [[0, 0, 0], [0.1, -0.05, 0.02], [-0.02, 0.15, 0.1]] as [number, number, number][]) {
+        const c = storedCons(1.28e-3, v, 1.6e-4, m, gamma);
+        const w = storedPrim(c, m, gamma);
+        expect(w.rho / 1.28e-3).toBeCloseTo(1, 9);
+        expect(w.p / 1.6e-4).toBeCloseTo(1, 8);
+        for (let i = 0; i < 3; i++) expect(w.v[i]).toBeCloseTo(v[i], 9);
+      }
+    }
   });
 
   it('refuses gas at or above the speed of light', () => {

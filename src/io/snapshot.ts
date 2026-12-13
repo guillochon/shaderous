@@ -4,6 +4,8 @@ import { makeEos } from '../eos/eos';
 import { closedForm } from '../reference/sr';
 import { FLAT, type MetricAt } from '../reference/gr_metric';
 import { recover } from '../reference/grmhd';
+import { storedPrim } from '../gr/stored_prim';
+import type { StoredMetric } from '../gr/stored';
 import { hydrogenParticles, mixMoments, problemCoefficients } from '../species/mixture';
 import type { PointMass, Prim } from '../problems';
 import type { SimConfig } from '../sim';
@@ -147,6 +149,8 @@ export const maxLevel = (s: Snapshot) => s.levels.reduce((m, l) => Math.max(m, l
  */
 export interface RelCells {
   metric?: (i: number) => MetricAt;
+  /** The metric of a run whose gas is on a stored one (gr/stored.ts), in place of `metric`; with the run's floors. */
+  stored?: (i: number) => StoredMetric;
   B?: (i: number) => [number, number, number];
 }
 
@@ -159,6 +163,21 @@ export function primitivesFrom(cfg: SimConfig, u1: Float32Array, u2: Float32Arra
   // On a metric or with a field (reference/grmhd.ts recover): the proper density and pressure of
   // the gas recovered with them, and the velocity u~ / W of the slicing's observers, as a setup
   // gives it. (A cell held inside the excised sphere stores its gas without a field.)
+  // On a stored metric (a star's, evolving beside it): gr/stored.ts storedPrim.
+  if (cfg.relativity === 'general' && rel?.stored && !rel.B) {
+    const floors = { rhoFloor: cfg.problem.rhoFloor, pFloor: cfg.problem.pFloor };
+    for (let i = 0; i < count; i++) {
+      const D = u1[4 * i];
+      const c = storedPrim({ D, S: [u1[4 * i + 1], u1[4 * i + 2], u1[4 * i + 3]], E: u2[4 * i] }, rel.stored(i), cfg.eosParams.gamma, floors);
+      out.rho[i] = c.rho;
+      out.vel1[i] = c.v[0];
+      out.vel2[i] = c.v[1];
+      out.vel3[i] = c.v[2];
+      out.press[i] = c.p;
+      out.r0[i] = u2[4 * i + 2] / D;
+    }
+    return out;
+  }
   if ((cfg.relativity === 'special' || cfg.relativity === 'general') && rel && (rel.metric || rel.B)) {
     for (let i = 0; i < count; i++) {
       const D = u1[4 * i];

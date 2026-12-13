@@ -6040,9 +6040,10 @@ the constraint and the wave are not formed for a star. A saved state or checkpoi
 the metric's fields and the gas's conserved state as the textures have them
 (`Sim.saveTogether`, in the file's `ShaderousMetric` dataset as one block of the whole
 grid), and a run goes on from those: the collapse saved at 30 and run to 40 has the energy
-of the run never stopped to $`10^{-7}`$ and the constraint to $`10^{-5}`$. The primitives in
-such a file are converted without the metric (the density there is the conserved one), as
-they are for every stored metric.
+of the run never stopped to $`10^{-7}`$ and the constraint to $`10^{-5}`$. The primitives of
+such a file, and of `stats`, `slice` and `probe`, are the gas's proper density and
+pressure and its velocity to the slicing's observers, recovered with each cell's stored
+metric as the textures hold it (`gr/stored.ts` `storedPrim`).
 
 Thin gas about a star needs three guards, without which whether the star of
 `nr-star-moving` crossed its box depended on where it started to one part in $`10^4`$. The
