@@ -152,3 +152,106 @@ export function boostedStar(star: TovStar, v: number) {
     },
   };
 }
+
+/**
+ * Several stars, each moving at its own constant velocity `v` (any direction) from `at`, on
+ * one slice: the metric of flat space plus each star's own departure from it (boostedStar's,
+ * about the direction n of its motion:
+ *   gamma_ij = psi^4 delta_ij + (g_par - psi^4) n_i n_j,  g_par = (psi^4 - alpha^2 v^2) / (1 - v^2),
+ *   beta^i = v (alpha^2 - psi^4) n_i / ((1 - v^2) g_par),  lapse^2 = alpha^2 psi^4 / g_par),
+ * the lapse 1 plus each star's lapse less 1. Each star's fields being functions of
+ * x - at - v t, the extrinsic curvature is
+ *   K_ij = (sum over stars of v^k d_k gamma_ij(star) + beta^k d_k gamma_ij + gamma_kj d_i beta^k + gamma_ik d_j beta^k) / (2 lapse).
+ * One star gives boostedStar's slice. Two are not a solution of the constraints: each star
+ * sits in the other's field unanswered, an error of the order of the other's mass over the
+ * distance between them, which the evolution damps (as its own differencing error).
+ * `gas(k, ...)` is star k's density and the velocity the slice's observers see it at.
+ */
+export function boostedStars(list: readonly { star: TovStar; v: readonly number[]; at: readonly number[] }[]) {
+  const stars = list.map(({ star, v, at }) => {
+    const v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    const sp = Math.sqrt(v2);
+    const n = sp > 0 ? [v[0] / sp, v[1] / sp, v[2] / sp] : [1, 0, 0];
+    const g2 = 1 / (1 - v2);
+    // (gamma_ij - delta_ij row by row, beta^i, the lapse less 1; and the density.)
+    const fields = (x: readonly number[], out: number[]): number => {
+      const r0 = x[0] - at[0], r1 = x[1] - at[1], r2 = x[2] - at[2];
+      const par = r0 * n[0] + r1 * n[1] + r2 * n[2];
+      const q = star.at(Math.sqrt(r0 * r0 + r1 * r1 + r2 * r2 + (g2 - 1) * par * par));
+      const p4 = q.psi ** 4;
+      const a2 = q.alpha * q.alpha;
+      const gpar = g2 * (p4 - a2 * v2);
+      const b = (g2 * sp * (a2 - p4)) / gpar;
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) out[i * 3 + j] = (i === j ? p4 - 1 : 0) + (gpar - p4) * n[i] * n[j];
+        out[9 + i] = b * n[i];
+      }
+      out[12] = Math.sqrt((a2 * p4) / gpar) - 1;
+      return q.rho;
+    };
+    return { v, fields };
+  });
+  const NQ = 13;
+  /** The sum of the stars' fields at x. */
+  const total = (x: readonly number[]): number[] => {
+    const sum = new Array<number>(NQ).fill(0);
+    const f = new Array<number>(NQ);
+    for (const st of stars) {
+      st.fields(x, f);
+      for (let q = 0; q < NQ; q++) sum[q] += f[q];
+    }
+    return sum;
+  };
+  const gamOf = (t: number[]) => [1 + t[0], t[1], t[2], t[3], 1 + t[4], t[5], t[6], t[7], 1 + t[8]];
+  const slice = (x: readonly number[], h = 2e-3) => {
+    const t = total(x);
+    const gam = gamOf(t);
+    const beta = [t[9], t[10], t[11]];
+    const alpha = 1 + t[12];
+    // d[k][q]: the derivative along k of the summed fields; adv[q]: sum over stars of v^k d_k of the star's own.
+    const d = [new Array<number>(NQ).fill(0), new Array<number>(NQ).fill(0), new Array<number>(NQ).fill(0)];
+    const adv = new Array<number>(9).fill(0);
+    const p1 = new Array<number>(NQ), m1 = new Array<number>(NQ), p2 = new Array<number>(NQ), m2 = new Array<number>(NQ);
+    const y = [x[0], x[1], x[2]];
+    for (const st of stars) {
+      for (let k = 0; k < 3; k++) {
+        y[k] = x[k] + h; st.fields(y, p1);
+        y[k] = x[k] - h; st.fields(y, m1);
+        y[k] = x[k] + 2 * h; st.fields(y, p2);
+        y[k] = x[k] - 2 * h; st.fields(y, m2);
+        y[k] = x[k];
+        for (let q = 0; q < 12; q++) {
+          const dq = (8 * (p1[q] - m1[q]) - (p2[q] - m2[q])) / (12 * h);
+          d[k][q] += dq;
+          if (q < 9) adv[q] += st.v[k] * dq;
+        }
+      }
+    }
+    const K: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        let s = adv[i * 3 + j];
+        for (let k = 0; k < 3; k++) s += beta[k] * d[k][i * 3 + j] + gam[k * 3 + j] * d[i][9 + k] + gam[i * 3 + k] * d[j][9 + k];
+        K.push(s / (2 * alpha));
+      }
+    }
+    return { gam, K, alpha, beta };
+  };
+  return {
+    slice,
+    /** The metric alone (what conformal() differences). */
+    gam: (x: readonly number[]) => gamOf(total(x)),
+    field: (x: number, y: number, z: number) => {
+      const t = total([x, y, z]);
+      return { alpha1: t[12], beta: [t[9], t[10], t[11]] as [number, number, number], gamma: [t[0], t[1], t[2], t[4], t[5], t[8]] as [number, number, number, number, number, number] };
+    },
+    gas: (k: number, x: number, y: number, z: number) => {
+      const p = [x, y, z];
+      const t = total(p);
+      const rho = stars[k].fields(p, new Array<number>(NQ));
+      const v = stars[k].v;
+      const a = 1 + t[12];
+      return { rho, v: [(v[0] + t[9]) / a, (v[1] + t[10]) / a, (v[2] + t[11]) / a] as [number, number, number] };
+    },
+  };
+}

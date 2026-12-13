@@ -2281,6 +2281,7 @@ export class AmrSim implements Simulation {
           this.together.resume(saved.steps, saved.t);
         } else this.together.restart(this.cfg.metric!.together!.data);
         this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
+        this.holeAt = null;
       }
     } finally {
       this.resetting = false;
@@ -4228,8 +4229,30 @@ export class AmrSim implements Simulation {
     const h = this.togetherTallies.horizon;
     return h ? { center: h.center, shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
   }
+  /**
+   * Several stars (together.track): where the lapse is least, once it has collapsed (read with
+   * the tallies, from the metric the gas's leaves hold). Until then nowhere: the dense gas
+   * keeps both meshes fine where the stars are.
+   */
+  private holeAt: [number, number, number] | null = null;
+  private async leastLapseAt(): Promise<[number, number, number]> {
+    this.flush();
+    const leaves = this.tree.leaves();
+    const a = await this.readBoxes(this.storedMetric!.fields[0], leaves, 4);
+    let best = Infinity, at = 0;
+    for (let q = 0; q < a.length; q += 4) if (a[q] < best) { best = a[q]; at = q / 4; }
+    const cell = BS ** 3;
+    const b = leaves[Math.floor(at / cell)];
+    const i = at % cell;
+    const ijk = [i % BS, Math.floor(i / BS) % BS, Math.floor(i / (BS * BS))];
+    const dx = this.meshTables.dx0 / 2 ** b.level;
+    const lo = domainLo(this.cfg);
+    const pos = this.cfg.metric?.pos ?? [0, 0, 0];
+    return [0, 1, 2].map((k) => lo[k] - pos[k] + (b.c[k] * BS + ijk[k] + 0.5) * dx) as [number, number, number];
+  }
   /** Where the star is now, from the metric's center: it moves as it started. */
   private starAt(): [number, number, number] {
+    if (this.cfg.metric?.together?.track) return this.holeAt ?? [NaN, NaN, NaN];
     const v = this.cfg.metric?.together?.velocity ?? [0, 0, 0];
     const t = this.together?.t ?? 0;
     return [v[0] * t, v[1] * t, v[2] * t];
@@ -4371,13 +4394,26 @@ export class AmrSim implements Simulation {
     if (n.finite && n.alphaMin < 0.15 && Math.abs(g.t - m.horizonAt) >= 0.5) {
       m.horizonAt = g.t;
       const h = g.metric.dxFinest;
+      if (this.cfg.metric?.together?.track) {
+        // The center is kept while the least lapse is within two cells of it, or half the
+        // horizon's radius once there is one: the least lapse is read off the gas's cells, which
+        // coarsen over a hole, and a surface is about its center. Moved, the last surface is no start.
+        const at = await this.leastLapseAt();
+        if (this.destroyed || g !== this.together) return;
+        const near = Math.max(2 * h, m.horizon ? (0.5 * m.horizon.shape[0]) / Math.sqrt(4 * Math.PI) : 0);
+        if (!this.holeAt || Math.hypot(at[0] - this.holeAt[0], at[1] - this.holeAt[1], at[2] - this.holeAt[2]) > near) {
+          this.holeAt = at;
+          m.guess = null;
+        }
+      }
       const center = this.starAt();
       const reach = 0.2 * this.cfg.problem.box;
       let hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12, m.guess ? { guess: m.guess } : {});
       if (!hz.converged && m.guess) hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12);
       if (this.destroyed || g !== this.together) return;
       const pos = this.cfg.metric?.pos ?? [0, 0, 0];
-      const ok = hz.found > 0.5 && hz.mass > 0;
+      // (Several stars: only a surface converged on. Two stars just met are far from round, and the look along radii alone misjudges the area.)
+      const ok = hz.found > 0.5 && hz.mass > 0 && (hz.converged || !this.cfg.metric?.together?.track);
       m.guess = hz.converged && hz.shape ? hz.shape : null;
       m.horizon = ok ? { mass: hz.mass, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]), center: [pos[0] + center[0], pos[1] + center[1], pos[2] + center[2]] } : null;
     }

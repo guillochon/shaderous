@@ -290,7 +290,11 @@ export interface SimConfig {
      * function of the place from `pos` as `stored` is, at a fixed step of `courant` cells. `gamma`:
      * the gas's adiabatic index. A star that rings, or collapses to a black hole.
      */
-    together?: { data: Data; gamma: number; courant: number; velocity?: [number, number, number]; keep?: number };
+    together?: {
+      data: Data; gamma: number; courant: number; velocity?: [number, number, number]; keep?: number;
+      /** Several stars (adaptive mesh): a hole is looked for where the lapse is least, and the metric kept fine there, not where one star would have moved to. */
+      track?: boolean;
+    };
   };
   /** No step longer than this (a metric that evolves steps the gas at its own fixed step). */
   dtMax?: number;

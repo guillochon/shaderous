@@ -322,12 +322,13 @@ function initOf(spec: SetupSpec, n: number, eos: Eos, ndim: 1 | 2 | 3, levels = 
 
   const pctx: PaintContext = { box, n, ndim, eos, fractions, levels };
   let body = 0;
+  const tovParts = (spec.parts ?? []).filter((p): p is TovPart => p.kind === 'tov');
   for (const p of spec.parts ?? []) {
     const paint =
       p.kind === 'region' ? regionPainter(p, pctx)
       : p.kind === 'obstacle' || p.kind === 'inflow' ? obstaclePainter(p, pctx, p.kind === 'obstacle' ? body++ : 0)
       : p.kind === 'tunnel' ? tunnelPainter(p, pctx)
-      : p.kind === 'tov' ? ((t) => (w: Prim, x: number, y: number, z: number) => t.prim(x, y, z, w))(tovSetup(p, eos.params.gamma))
+      : p.kind === 'tov' ? ((paintStar) => (w: Prim, x: number, y: number, z: number) => paintStar(x, y, z, w))(tovSetup(tovParts, eos.params.gamma).prims[tovParts.indexOf(p)])
       : null;
     if (!paint) continue;
     const under = at;
@@ -801,16 +802,17 @@ export function compileSetup(input: SetupSpec): Compiled {
   if (ph.relativity === 'general') over('metric', { mass: ph.metric?.mass ?? 1, spin: (ph.metric?.spin ?? 0) * (ph.metric?.mass ?? 1), pos: ph.metric?.pos, excise: ph.metric?.excise || undefined, outer: ph.metric?.outer || undefined });
   // An evolving metric with a star (parts/tov.ts): the gas on the metric the star starts with,
   // which is evolved beside it on the same grid (gr/coupled.ts), a quarter of a cell a step.
-  const star = parts.find((p): p is TovPart => p.kind === 'tov');
+  const stars = parts.filter((p): p is TovPart => p.kind === 'tov');
+  const star = stars[0];
   if (ph.metric?.evolve && star) {
     const gamma = ph.eosParams?.gamma ?? defaultEosParams().gamma;
-    const t = tovSetup(star, gamma);
+    const t = tovSetup(stars, gamma);
     over('relativity', 'general');
     const blocks = (spec.domain?.amr ?? 0) > 0;
     const K = star.K ?? TOV_DEFAULTS.K;
     // (On refined blocks: the air about the star held at rest, as in the test nr-star-blocks.)
     over('metric', {
-      mass: 0, pos: t.pos, stored: t.field, evolving: true, lapseFloor: 0.1, together: { data: t.data, gamma, courant: 0.25, velocity: t.velocity, keep: t.radius },
+      mass: 0, pos: t.pos, stored: t.field, evolving: true, lapseFloor: 0.1, together: { data: t.data, gamma, courant: 0.25, velocity: t.velocity, keep: t.radius, track: t.track || undefined },
       ...(blocks ? { air: { rho: t.air, p: K * t.air ** gamma, under: 100 * t.air } } : {}),
     });
     const pr = problem as unknown as Record<string, unknown>;
@@ -818,7 +820,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     pr.pFloor ??= t.pFloor;
     if (blocks) {
       // Only the dense gas asks for refinement, and all of it is at the finest: the star, wherever it is.
-      const dense = 1e-3 * (star.rhoC ?? TOV_DEFAULTS.rhoC);
+      const dense = 1e-3 * Math.min(...stars.map((q) => q.rhoC ?? TOV_DEFAULTS.rhoC));
       pr.refineRho ??= dense;
       pr.refineDense ??= dense;
       over('refineHi', 2);

@@ -1267,9 +1267,38 @@ written compressed from the page, the headless runner.
   the constraint 3.901325e-3 against 3.901324e-3 never stopped. The same on the uniform
   grid: 9.134545e-5 against 9.134748e-5.
 
+### Done (2026-12-12): two stars, and a star moving any way
+
+- **The data** (`reference/tov.ts` `boostedStars`): gamma_ij - delta_ij, beta^i and the
+  lapse less 1 of each star (boosted along its own velocity, any direction) summed; K_ij from
+  the time derivative of that sum, each star's part carried at its velocity. One star gives
+  `boostedStar`'s slice (unit test), which is how `vy` and `vz` are done. `conformal()` takes
+  the metric alone for its differencing, so the curvature's own differences are not repeated
+  twelve times a cell: two stars on 288 blocks set up in 24 s.
+- **Not a solution of the constraints.** The Hamiltonian constraint starts at 2.5e-4 (norm),
+  no worse than one moving star's. But each star is in the other's psi, and its rest mass
+  with it: 3.376 for two stars of 1.506, 24 apart. Solving the constraints for the pair is
+  what would mend that.
+- **Setup.** Two `tov` parts with `domain.amr` (the rule refuses two on the uniform grid:
+  the hole's place is read off the adaptive mesh's leaves). Each is painted where it is
+  denser than what is under it, its velocity the slice's observers' ((v + beta) / lapse with
+  the summed shift and lapse). The air is the denser star's, K the first's.
+- **Where the hole is** (`together.track`, `AmrSim.holeAt`): nowhere until the least lapse
+  is below 0.15 (the dense gas keeps both meshes fine), then the cell of least lapse among
+  the gas's leaves, kept while the least lapse stays within two cells of it or half the
+  horizon's radius (the gas's cells coarsen over the hole). The metric's fine zone and the
+  horizon search are about it. Only a converged surface is reported: just after the stars
+  meet the look along radii alone gave 3.66 and 3.38 before settling at 3.085.
+- **Measured on the page**: see docs/numerics.md. The gas's mass goes from 3.376 at 66 to
+  3e-4 at 90 (the gas inside the lapse's floor is let go, as in one star's collapse). A
+  single star along y at 0.2 (128 cells, box 48): the constraint at 10 is 5.16e-3, the same
+  as along x.
+- **Not looked at:** stars passing off-center or in orbit, unequal stars, a saved state of
+  two, two holes at once (one place is tracked: the least lapse's).
+
 ### Not done
 
-- **Mirrors with the adaptive mesh, two stars, a boost not along x.**
+- **Mirrors with the adaptive mesh. Two stars' data solved for** (see above).
 - **K, the constraint and the wave as pictures** for a star run.
 - **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.
 - **The random GPU tests** were not run with the new part (the unit test that every feature

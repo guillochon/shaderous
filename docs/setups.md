@@ -909,7 +909,7 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `momentum` | Momentum | `[x, y, z]`. Default `[0,0,0]` | The hole’s linear momentum, in the plane z = 0. Two holes’ momenta are to sum to zero, or the pair drifts off |
 | `spin` | Spin | `[x, y, z]`. Default `[0,0,0]` | The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data) |
 
-**`tov`** (Relativistic star). A star in equilibrium in general relativity, of the gas p = K ρ^γ (γ the ideal gas’s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 µs). Its gas and the metric are evolved together on the run’s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. At most 1
+**`tov`** (Relativistic star). A star in equilibrium in general relativity, of the gas p = K ρ^γ (γ the ideal gas’s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 µs). Its gas and the metric are evolved together on the run’s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. Two stars (with an adaptive mesh) start on the sum of their two metrics, and may collide. At most 2
 
 | Key | In the dialog | Values | Meaning |
 | --- | --- | --- | --- |
@@ -917,6 +917,8 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `K` | K | a number, 0.001 to 1000000. Default `100` | The constant of p = K ρ^γ |
 | `pos` | Position | `[x, y, z]`. Default `[0,0,0]` | Where the star’s center starts |
 | `vx` | Speed along x | a number, -0.5 to 0.5. Default `0` | The star moving along x at this fraction of the speed of light: the star and its metric boosted. An adaptive mesh follows it |
+| `vy` | Speed along y | a number, -0.5 to 0.5. Default `0` | Its speed along y, as a fraction of light’s |
+| `vz` | Speed along z | a number, -0.5 to 0.5. Default `0` | Its speed along z, as a fraction of light’s |
 | `pressure` | Starting pressure | a number, 0.5 to 1.5. Default `1` | The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse |
 
 **`field`** (Uniform magnetic field). A uniform field through the whole box, in units where the magnetic pressure is B² / 2

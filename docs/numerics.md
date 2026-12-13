@@ -6049,8 +6049,20 @@ holds to seven digits; the collapse (box 48, cells of 0.19) has a horizon at $`t
 of mass 1.443 to 1.446 from then to 100. A saved state on blocks holds the
 metric's leaves and the gas's conserved leaves as they are (`AmrSim.saveTogether`), and a run
 goes on from them: a star moving at 0.2 saved at 10 and run to 20 has the constraint of the
-run never stopped to every digit and the energy to $`2\times10^{-7}`$. Not yet on blocks:
-mirrors, two stars. Of the metric the lapse,
+run never stopped to every digit and the energy to $`2\times10^{-7}`$. Two stars
+(with the adaptive mesh; `reference/tov.ts` `boostedStars`) start on the sum of their own
+metrics: flat space plus each star's departure from it, each moving at its own velocity in
+any direction (`vx`, `vy`, `vz`), the extrinsic curvature that of fields each carried at
+its star's velocity. That is not a solution of the constraints (each star sits in the
+other's field unanswered), and the rest mass comes out larger than the two stars' own: two
+of 1.506 that start 24 apart have 3.376, each in the other's $`\psi`$. A hole is looked for
+where the lapse is least (read off the gas's cells once it is below 0.15), and the metric
+is kept fine there; only a surface the search converged on is reported. The preset Two
+stars colliding (1.4 each, 24 apart, at 0.15 toward each other; 288 blocks of each mesh, 8
+steps a second on an RTX A5000): the Hamiltonian constraint starts at $`2.5\times10^{-4}`$
+and stays below $`9\times10^{-4}`$, the stars touch near $`t = 48`$, the lapse is below 0.1
+by 70, and a horizon is converged on by 100, of mass 3.085, 3.087, 3.090 at 100, 110, 120.
+Not yet on blocks: mirrors. Of the metric the lapse,
 $`\chi`$ and the size of the shift are fields to draw (from the metric the gas is on); $`K`$,
 the constraint and the wave are not formed for a star. A saved state or checkpoint holds
 the metric's fields and the gas's conserved state as the textures have them

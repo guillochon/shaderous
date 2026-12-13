@@ -82,7 +82,7 @@ const PART_SCHEMAS: Record<string, Record<string, Schema>> = {
   inflow: { shape: SHAPE },
   field: { b: 'vec3', up: 'number' },
   puncture: { mass: 'number', pos: 'vec3', momentum: 'vec3', spin: 'vec3' },
-  tov: { rhoC: 'number', K: 'number', pressure: 'number', pos: 'vec3', vx: 'number' },
+  tov: { rhoC: 'number', K: 'number', pressure: 'number', pos: 'vec3', vx: 'number', vy: 'number', vz: 'number' },
   tunnel: { speed: 'number', axis: partChoice('tunnel', 'axis'), floor: partChoice('tunnel', 'floor'), sides: partChoice('tunnel', 'sides'), sponge: 'number', mach: 'number', rho: 'number', inlet: 'int', area: 'number', length: 'number', rotor: 'number' },
 };
 

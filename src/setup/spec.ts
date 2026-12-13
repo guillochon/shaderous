@@ -597,6 +597,8 @@ export interface GalaxyPart {
  * p = K rho^gamma (gamma the ideal gas's) in balance with its own gravity, at the origin, with
  * G = c = 1. The gas and the metric are then evolved together (gr/coupled.ts): on the uniform grid, or
  * with an adaptive mesh the gas on its blocks and the metric on blocks of its own that follow them.
+ * Two stars (an adaptive mesh): the metric starts as the sum of each star's own (reference/tov.ts
+ * boostedStars).
  */
 export interface TovPart {
   kind: 'tov';
@@ -611,6 +613,9 @@ export interface TovPart {
   pos?: [number, number, number];
   /** its speed along x, as a fraction of light's (0): the star and its metric boosted */
   vx?: number;
+  /** its speed along y and along z (0) */
+  vy?: number;
+  vz?: number;
 }
 
 /** A black hole of an evolving metric (physics.metric.evolve): a puncture, with G = c = 1 and lengths from the origin. */

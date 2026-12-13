@@ -240,7 +240,7 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
   // What a run with an evolving metric does not take. Black holes in vacuum: the gas is not there
   // (the box drawn only shows the metric). A star: its gas and nothing else, one star, no holes beside it.
   'metric.blocked': {
-    label: 'Gas physics, gravity, a magnetic field, radiation, species, an adaptive mesh or parts other than black holes or one relativistic star',
+    label: 'Gas physics, gravity, a magnetic field, radiation, species, an adaptive mesh or parts other than black holes or relativistic stars (two stars need the adaptive mesh)',
     of: (s) => {
       const ph = s.physics ?? {};
       return (ph.gravity ?? 'off') !== 'off' || !!ph.burn || !!ph.radiation || !!ph.cooling || !!ph.driving?.accel || !!ph.shear || !!ph.cosmology || !!ph.cutCells ||
@@ -248,7 +248,7 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
         // (An adaptive mesh: a star's gas takes one, in a whole box; the holes' metric has its own.)
         ((s.domain?.amr ?? 0) > 0 && (count(s, (p) => p.kind === 'tov') === 0 || !!s.domain?.symmetric || !!s.domain?.mirror || !!s.mesh?.timeBins)) ||
         parts(s).some((p) => p.kind !== 'puncture' && p.kind !== 'tov') ||
-        count(s, (p) => p.kind === 'tov') > 1 || (count(s, (p) => p.kind === 'tov') > 0 && count(s, (p) => p.kind === 'puncture') > 0);
+        (count(s, (p) => p.kind === 'tov') > 1 && !((s.domain?.amr ?? 0) > 0)) || (count(s, (p) => p.kind === 'tov') > 0 && count(s, (p) => p.kind === 'puncture') > 0);
     },
   },
   'parts.galaxy': { label: 'A galaxy\u2019s potential', of: (s) => count(s, (p) => p.kind === 'galaxy') > 0 },
@@ -942,14 +942,16 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
     ],
   },
   tov: {
-    kind: 'tov', label: 'Relativistic star', tip: 'A star in equilibrium in general relativity, of the gas p = K \u03c1^\u03b3 (\u03b3 the ideal gas\u2019s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 \u00b5s). Its gas and the metric are evolved together on the run\u2019s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough',
-    requires: [{ fact: 'metric.evolve', reason: 'Needs an evolving metric (Gravity: Evolving metric)' }], max: 1,
+    kind: 'tov', label: 'Relativistic star', tip: 'A star in equilibrium in general relativity, of the gas p = K \u03c1^\u03b3 (\u03b3 the ideal gas\u2019s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 \u00b5s). Its gas and the metric are evolved together on the run\u2019s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. Two stars (with an adaptive mesh) start on the sum of their two metrics, and may collide',
+    requires: [{ fact: 'metric.evolve', reason: 'Needs an evolving metric (Gravity: Evolving metric)' }], max: 2,
     make: () => ({ kind: 'tov', rhoC: 1.28e-3, K: 100, pressure: 1 }),
     fields: [
       P({ path: 'rhoC', label: 'Central density', tip: 'The rest-mass density at the center. With K = 100 and \u03b3 = 2: 1.28e-3 is a star of 1.4 solar masses and radius 9.6 (14 km); the mass is largest, 1.64, near 3.2e-3, and a star denser than that collapses', control: num(1e-6, 1, { factor: 1.25 }), default: 1.28e-3 }),
       P({ path: 'K', label: 'K', tip: 'The constant of p = K \u03c1^\u03b3', control: num(1e-3, 1e6, { factor: 2 }), default: 100 }),
       P({ path: 'pos', label: 'Position', tip: 'Where the star\u2019s center starts', control: { type: 'vec3' }, default: [0, 0, 0] }),
       P({ path: 'vx', label: 'Speed along x', tip: 'The star moving along x at this fraction of the speed of light: the star and its metric boosted. An adaptive mesh follows it', control: num(-0.5, 0.5, { step: 0.05 }), default: 0 }),
+      P({ path: 'vy', label: 'Speed along y', tip: 'Its speed along y, as a fraction of light\u2019s', control: num(-0.5, 0.5, { step: 0.05 }), default: 0 }),
+      P({ path: 'vz', label: 'Speed along z', tip: 'Its speed along z, as a fraction of light\u2019s', control: num(-0.5, 0.5, { step: 0.05 }), default: 0 }),
       P({ path: 'pressure', label: 'Starting pressure', tip: 'The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse', control: num(0.5, 1.5, { step: 0.01 }), default: 1 }),
     ],
   },
