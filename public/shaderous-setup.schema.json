@@ -1683,6 +1683,16 @@
      "type": "boolean",
      "title": "Invert the ramp",
      "description": "The color ramp runs from its top to its bottom"
+    },
+    "lo": {
+     "type": "number",
+     "title": "Color range from",
+     "description": "The lower end of a color range the setup opens with and holds, instead of one fitted to the data as the run goes (with the upper end; in code units, for the opening field)"
+    },
+    "hi": {
+     "type": "number",
+     "title": "Color range to",
+     "description": "The upper end of that color range: held only when it is above the lower end"
     }
    },
    "additionalProperties": false

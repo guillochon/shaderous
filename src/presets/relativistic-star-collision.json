@@ -76,6 +76,8 @@
   "view": {
     "field": 0,
     "log": true,
-    "mode": "slice"
+    "mode": "slice",
+    "lo": 2.5e-8,
+    "hi": 2.5e-3
   }
 }

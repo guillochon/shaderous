@@ -2026,6 +2026,20 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       // A setup that names a color ramp opens with it (the user's choice stands where it does not).
       if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
       Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: 0, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
+      // A setup's own color range is held (Auto off) while its opening field is shown; the
+      // next setup's is fitted again.
+      const pv = problem.view;
+      // (A link that gives a range of its own keeps it.)
+      if (link?.auto !== false && pv?.lo !== undefined && pv.hi !== undefined && pv.hi > pv.lo) {
+        view.lo = pv.lo;
+        view.hi = pv.hi;
+        $<HTMLInputElement>('auto').checked = false;
+        heldRangeField = view.field;
+        rangeSet();
+      } else if (heldRangeField !== null && !link) {
+        $<HTMLInputElement>('auto').checked = true;
+        heldRangeField = null;
+      }
     }
     if (params && !(keepPhysics && cfg && cfg.problem.id === problem.id)) {
       // Parameters set while the preset waited for Run (Autoload off).
@@ -3569,6 +3583,11 @@ function bind() {
     const [f, sp] = el.value.split(':');
     view.field = +f;
     if (sp !== undefined) view.species = +sp;
+    // (A setup's color range was for its opening field: another's is fitted.)
+    if (heldRangeField !== null && view.field !== heldRangeField) {
+      $<HTMLInputElement>('auto').checked = true;
+      heldRangeField = null;
+    }
     // A density gradient spans decades (shocks against smooth flow), so it reads best on a log
     // scale; refinement levels are a handful of integers.
     if (view.field === 13 || view.field === 18) view.log = true;
@@ -7202,6 +7221,8 @@ function updateRange(d: Diagnostics) {
 
 /** The field and scale the view's lo and hi were last set for (rangeSet), as rangeKeyNow() says it. */
 let rangedFor = '';
+/** The field a setup's own color range (its view.lo and view.hi) is held for, while it is. */
+let heldRangeField: number | null = null;
 const rangeKeyNow = () => `${view.field}|${view.species}|${view.log && !LINEAR_FIELDS.has(view.field)}`;
 /** The view's lo and hi were just set for the field shown. */
 function rangeSet() {

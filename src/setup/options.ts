@@ -391,6 +391,8 @@ export const OPTIONS: Option[] = [
   { path: 'view.axis', label: 'Slice normal', tip: 'The axis the opening slice is perpendicular to (0 x, 1 y, 2 z)', page: 'run', control: pick([2, 'z'], [1, 'y'], [0, 'x']), apply: 'live', default: 2 },
   { path: 'view.colormap', label: 'Color ramp', tip: 'The color ramp the setup opens with', page: 'run', control: pick(...Object.keys(COLORMAPS).map((c): [string, string] => [c, c])), apply: 'live', default: 'inferno' },
   { path: 'view.invert', label: 'Invert the ramp', tip: 'The color ramp runs from its top to its bottom', page: 'run', control: check, apply: 'live', default: false },
+  { path: 'view.lo', label: 'Color range from', tip: 'The lower end of a color range the setup opens with and holds, instead of one fitted to the data as the run goes (with the upper end; in code units, for the opening field)', page: 'run', control: num(), apply: 'live' },
+  { path: 'view.hi', label: 'Color range to', tip: 'The upper end of that color range: held only when it is above the lower end', page: 'run', control: num(), apply: 'live' },
   { path: 'view.pitch', label: 'Camera elevation', tip: 'Elevation of the volume view’s camera when the setup opens, in radians', page: 'run', control: num(-1.5, 1.5, { step: 0.05 }), apply: 'live', default: 0.45 },
 
   // ---- domain and grid ----

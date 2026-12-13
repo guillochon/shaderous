@@ -312,6 +312,9 @@ export interface ViewSpec {
   colormap?: string;
   /** the ramp run backwards */
   invert?: boolean;
+  /** a color range the setup opens with and holds (both ends, hi above lo), not one fitted to the data */
+  lo?: number;
+  hi?: number;
 }
 
 // ---- parts ----
