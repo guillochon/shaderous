@@ -1020,30 +1020,51 @@ cancels), and two things then go wrong:
   than light can have. With that alone the two-step run at -9.99 passed; -10.001 still
   failed both ways, in the gas itself: a cell's momentum went from 7e-9 to 1e-5 to 3e3 in
   two steps, the metric finite until the gas was not.
-- **The gas itself**, which is not cured. Tried and not kept: gas thinner than a limit
-  made air at rest after every update, as codes for neutron stars do (an option
-  `metric.air`, in `amr/update.wgsl`). With the limit at 1e-6 of the central density all
-  six runs (three places, both ways of forming ghost cells) were finite at 90, but the test
-  itself (to 200) then failed at 131, where without it it passes; with the limit at 1e-5
-  and 1e-4 the three places failed at 127, 7 and 19, and at 45, 127 and 45. Gas denser than
-  the limit reaches the speed limit as well, and the limit's edge is one more jump.
+- **The gas itself**: a first reset to air (every thin cell replaced by air of the air's
+  density) was not a cure: at a limit of 1e-6 of the central density six runs were finite
+  at 90 but the test (to 200) failed at 131, and at 1e-5 and 1e-4 runs failed sooner.
 
-So: `nr-star-moving` passes as it is written (x0 = -10, either way of forming ghost cells
-to 90, the direct way to 200, rerun with the change above), and whether a star started
-elsewhere crosses the box is chance. What would cure it is not known. The likely source is
-float32 at the star's edge: the last cell of the star has 5% of the central density and the
-next 1e-8 of it, so the rounding of the star's fluxes (1e-7 of them) is many times the
-air's own energy, and its tau says it is fast and hot. Candidates not tried: a floor on
-tau from the gas's own internal energy (the dual energy the Newtonian solver has), air much
-denser than 1e-8, the limit made part of the recovery of primitives and not a reset after.
+**What the thin gas does** (measured: the largest |S|/D and heat over D of any cell, with
+where, every 40 steps; a star at rest for comparison). The air is at rest and the star's
+gravity is a neutron star's: it falls in, |S|/D rising by 0.017 a unit of time (M/R^2) to
+0.5 at the surface, where it is shocked to a heat of 0.1 to 0.3 of its rest mass. That
+much is physics, and the star at rest has it too, without harm (|S|/D under 2). Behind a
+moving star the hot gas is left as an outflow from the surface (0.4 c in cells of 6e-9),
+it is in pressure balance with air a hundred times thinner, whose heat per mass is then a
+hundred times more, and from t = 30 on tens of thousands of cells have |S| over D of 100 and
+more and heat of 10 D. A cell handed more momentum than its energy has (|S|^2 over
+tau (tau + 2D), which no gas has) is rebuilt by the recovery at the speed limit, where it
+holds 49 D of energy it never had: the last step to a failure. The Riemann solver (HLL for
+HLLC), the limiter (minmod for MC) and denser air (1e-6, 1e-4 for 1e-8) change when, not
+whether: all three have thousands of cells over |S| = D by t = 45.
 
-Rerun with this in (2026-12-12): `nr-head-on`, `nr-spin`, `nr-orbit`, `nr-star`,
-`nr-star-collapse`, `nr-star-moving`, all passing (`nr-star-blocks` passed with the air
-option set, and was not run again without it).
+**Two changes cure it** (2026-12-12):
 
-Not done: the direct way is still the default with gas. The uniform grid's tests
-(`nr-star`, the collapses) have the same air and were not tried with the star started
-elsewhere.
+- `hydro/advance.wgsl`, with an evolving metric: a cell's momentum is cut to what its
+  energy has, |S|^2 <= tau (tau + 2 D) as the slices' observers count them (with margins
+  for float32: 1% and a speed of 1e-3). Alone: two of three starting places ran to 200, the
+  third failed at 67, and the fast hot gas was there as before.
+- `SimConfig.metric.air` (`{ rho, p, under }`; `GR_AIR` in the relativity slot,
+  `amr/update.wgsl` and `hydro/update.wgsl`): gas whose density (rho W) is under `under` is
+  brought to rest after every update **at its own density**, on the air's adiabat. No mass
+  is made or lost, the air no longer falls, and nothing thin is hot. `starBlocksRun` sets
+  it at 1e-6 of the central density (100 times the air's).
+
+With both, seven runs to 200 (x0 = -10.001, -9.99, -10, -10.3, -9.7 the direct way;
+-10.001 and -9.99 with ghost cells in two steps): all finite, the largest constraint
+6.8e-4 and 1.0e-4 at the end in each, the star moved 12.0, its rest mass within 2e-6, and
+|S|/D at 0.5 (the fall of gas just above the limit) but for moments at 1 to 2 in a few
+hundred cells. With the first kind of reset in place of this one (and the cut) three runs
+were finite too, but the star lost 2e-4 of its mass and cells at |S| = 100 D came and went.
+
+Rerun with these in: `nr-star`, `nr-star-blocks`, `nr-star-moving`, `nr-star-collapse`, all
+passing.
+
+Not done: the direct way is still the default with gas (the two steps could be again);
+the reset without the cut was not run; the uniform grid's tests (`nr-star`, the collapses)
+get the cut but set no air, and were not tried with the star started elsewhere; the cut
+applies only with an evolving metric, though special relativity's recovery rebuilds at the
+speed limit the same way.
 
 ### The order of the two holes' wave, looked at again (2026-12-12)
 

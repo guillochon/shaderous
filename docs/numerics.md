@@ -6012,13 +6012,20 @@ orbit and merger of two holes (cells of $`M/32`$, box $`192M`$ away) takes 2.2 G
 at about 2 s per $`M`$ on an RTX A5000. Gas with an evolving metric is in the tests only
 (`nr-star-*`).
 
-Thin gas about a star that moves is driven to the speed limit at the star's surface, where
-float32 no longer holds its state (momentum thousands of times the density). What the gas
-weighs in the metric therefore divides $`S_i S_j`$ by no less than $`|S|`$
-(`gr/z4c_blocks_stress.wgsl`): a gas slower than light has no more, and one such cell
-otherwise weighed as much as the star. The gas itself is not cured: `nr-star-moving` passes
-as written, and a star started $`10^{-3}`$ of a unit elsewhere may not cross the box
-(`plans/evolving-metric.md`, the moving star's air).
+Thin gas about a star needs three guards, without which whether the star of
+`nr-star-moving` crossed its box depended on where it started to one part in $`10^4`$. The
+air falls onto the star at half the speed of light and is shocked; behind a moving star
+the hot gas spreads into air a hundred times thinner, and tens of thousands of cells end
+with momenta of 100 times their density and more. (1) Gas thinner than a limit is brought
+to rest after every update, at its own density and on the air's adiabat
+(`SimConfig.metric.air`: the air's density and pressure and the limit, 100 times the air's
+density unless given), so that no mass is made or lost. (2) A cell's momentum is cut to
+what its energy has, $`|S|^2 \le \tau(\tau + 2D)`$ as the slices' observers count them
+(`hydro/advance.wgsl`): the recovery otherwise rebuilt such a cell at the speed limit, with
+$`49D`$ of energy it never had. (3) What the gas weighs in the metric divides $`S_i S_j`$
+by no less than $`|S|`$ (`gr/z4c_blocks_stress.wgsl`): one cell at the speed limit
+otherwise weighed as much as the star. With them the star crosses from seven starting
+places, its rest mass within $`2\times10^{-6}`$.
 
 A saved state or checkpoint of such a run (`.athdf`) holds the metric's own run beside the
 picture's cells: every leaf's fields (`ShaderousMetric`, a row a leaf), the leaves' levels and

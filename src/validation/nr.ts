@@ -1329,7 +1329,7 @@ async function starBlocksRun(gpu: Parameters<TestDef['run']>[0], rhoC: number, n
   const whole = conformal((x) => moving.slice(x));
   const data: Data = (x, y, z, out) => whole(x - x0, y, z, out);
   const cfg: Partial<SimConfig> = {
-    relativity: 'general', metric: { mass: 0, pos: [x0, 0, 0], stored: field, evolving: true }, dtMax: Math.fround(dt), amrLevels: levels, timeBins: 0,
+    relativity: 'general', metric: { mass: 0, pos: [x0, 0, 0], stored: field, evolving: true, air: { rho: air, p: K * air * air, under: 1e-6 * rhoC } }, dtMax: Math.fround(dt), amrLevels: levels, timeBins: 0,
     // (Only the dense gas asks for refinement: the star, wherever it is.)
     refineRho: dense, refineDense: dense, refineHi: 2, refineLo: 1,
     riemann: 'hllc', limiter: 'mc', cfl: 0.8, ndim: 3, rhoFloor: 1e-3 * air, pFloor: 1e-6 * K * air * air,

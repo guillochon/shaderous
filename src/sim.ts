@@ -267,6 +267,15 @@ export interface SimConfig {
     /** With a stored metric: cells whose lapse is below this are held as they are. */
     lapseFloor?: number;
     /**
+     * With a metric that evolves: the air about a star. Gas whose density (as the slices'
+     * observers count it, rho W) is under `under` (100 `rho` unless given) is brought to rest
+     * after every update, at its own density (no mass is made or lost) and on the adiabat of
+     * gas of density `rho` and pressure `p`. Without it the air falls onto the star at half
+     * the speed of light, is shocked there, and the hot thin gas that makes ends at the speed
+     * limit (plans/evolving-metric.md, the moving star's air).
+     */
+    air?: { rho: number; p: number; under?: number };
+    /**
      * The stored metric changes in time (plans/evolving-metric.md stage 5; gr/coupled.ts writes
      * it and its rate of change each step): the gas's energy takes the source that gives.
      */
@@ -1109,21 +1118,21 @@ export const relativistic = (c: SimConfig): boolean => c.relativity === 'special
 /** The gas moves on a black hole's metric (SimConfig.relativity 'general', gr/metric.wgsl). */
 export const generalRelativity = (c: SimConfig): boolean => c.relativity === 'general';
 /** A run's black hole with its defaults filled in (SimConfig.metric), or null without general relativity. */
-export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number; stored: MetricField | null; lapseFloor: number; evolving: boolean } | null {
+export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number; stored: MetricField | null; lapseFloor: number; evolving: boolean; air: [number, number, number] } | null {
   if (!generalRelativity(c)) return null;
   const m = c.metric ?? { mass: 1 };
   const spin = m.spin ?? 0;
   const pos = m.pos ?? [0, 0, 0];
   const excise = m.excise ?? 0.6 * horizon({ mass: m.mass, spin });
   const stored = m.stored === 'kerr-schild' ? kerrSchildStored({ mass: m.mass, spin }, Math.max(0.25 * excise, 0.05 * m.mass)) : m.stored ?? null;
-  return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise, outer: m.outer ?? Infinity, stored, lapseFloor: m.lapseFloor ?? 0, evolving: !!m.evolving && !!stored };
+  return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise, outer: m.outer ?? Infinity, stored, lapseFloor: m.lapseFloor ?? 0, evolving: !!m.evolving && !!stored, air: m.air ? [m.air.rho, m.air.p, m.air.under ?? 100 * m.air.rho] : [0, 0, 0] };
 }
 /** The hole as the shaders take it: its place from the grid's lower corner. */
 const metricSlot = (c: SimConfig) => {
   const m = metricOf(c);
   if (!m) return null;
   const lo = domainLo(c);
-  return { mass: m.mass, spin: m.spin, x0: [m.pos[0] - lo[0], m.pos[1] - lo[1], m.pos[2] - lo[2]] as [number, number, number], excise: m.excise, outer: m.outer, stored: !!m.stored, lapseMin: m.lapseFloor, evolving: m.evolving, mirror: c.symmetry ?? [false, false, false] };
+  return { mass: m.mass, spin: m.spin, x0: [m.pos[0] - lo[0], m.pos[1] - lo[1], m.pos[2] - lo[2]] as [number, number, number], excise: m.excise, outer: m.outer, stored: !!m.stored, lapseMin: m.lapseFloor, air: m.air, evolving: m.evolving, mirror: c.symmetry ?? [false, false, false] };
 };
 
 /**
