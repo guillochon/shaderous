@@ -24,8 +24,10 @@ export class GasAndMetric {
   /** Steps taken, and the time they reach. */
   steps = 0;
   get t(): number {
-    return this.steps * this.dt;
+    return this.steps * this.dt + this.extra;
   }
+  /** Time taken in steps shorter than dt (stepShort: a run brought to a stop at a time between steps). */
+  private extra = 0;
 
   private constructor(readonly sim: Sim, readonly metric: MetricGpu, readonly dt: number) {}
 
@@ -58,6 +60,24 @@ export class GasAndMetric {
     // (What the gas's diagnostics and held cells read between calls: the metric of this time.)
     metric.exportTo(sim.storedMetric!.targets);
     this.steps += count;
+  }
+
+  /** One step shorter than dt, of `rest`: the gas's clock shortens its own to the stop it nears (hydro/clock.wgsl). */
+  stepShort(rest: number): void {
+    const { sim, metric } = this;
+    metric.step(0.5 * rest);
+    metric.exportTo(sim.storedMetric!.targets);
+    sim.step(1);
+    metric.step(0.5 * rest);
+    metric.exportTo(sim.storedMetric!.targets);
+    this.extra += rest;
+  }
+
+  /** After the metric is given its data again (MetricGpu.set) and the gas its own: the start. */
+  restart(): void {
+    this.steps = 0;
+    this.extra = 0;
+    this.metric.exportTo(this.sim.storedMetric!.targets);
   }
 }
 

@@ -6016,8 +6016,26 @@ carried off among the diagnostics. Two equal holes that are each other's half tu
 are evolved in half of space (the face between the halves is filled from the block's own
 other side, turned). Ghost cells are held for a window of blocks at a time, so that the
 orbit and merger of two holes (cells of $`M/32`$, box $`192M`$ away) takes 2.2 GB and runs
-at about 2 s per $`M`$ on an RTX A5000. Gas with an evolving metric is in the tests only
-(`nr-star-*`).
+at about 2 s per $`M`$ on an RTX A5000.
+
+A star with its gas runs on the page too (the part `tov` with `physics.metric.evolve`, the
+presets under Relativistic star): a star in equilibrium of $`p = K\rho^\gamma`$
+(`reference/tov.ts`, in isotropic coordinates, $`G = c = 1`$) on the run's own uniform grid,
+the gas on a stored metric that the Z4c equations evolve beside it on the same cells
+(`gr/coupled.ts`: the metric half a step, the gas a whole one, the metric half a step, at a
+fixed step of a quarter of a cell). `Sim.encodeSteps` takes those steps itself, to the end
+time, a stop or a movie's frame as the gas's clock holds there, so the page's loop, pause,
+restart and recording work as for any run. With the box's mirrors one octant is computed.
+Cells whose lapse is under 0.1 are held. The diagnostics give the constraints' norms and
+the least lapse, and once the lapse is under 0.15 a horizon is looked for every 0.5 of time,
+outlined where it is found, its mass among the diagnostics. Measured on the page (RTX A5000,
+$`64^3`$, 22 steps a second): the star of 1.4 solar masses with 1% less pressure rings with
+the period of 140 of its radial mode, its rest mass the same to five digits after 140; the
+star of central density $`8\times10^{-3}`$ with 2% less pressure has a horizon by
+$`t = 54`$, of mass 1.43 to 1.45 from then to 100 (the star's is 1.447), in 145 s. Not yet:
+the adaptive mesh on the page (`GasAndMetricBlocks` is in the tests, `nr-star-blocks` and
+`nr-star-moving`), a star off the origin or moving, two stars, a saved state to go on from
+(the metric is not in it, and loading one is refused), and the metric's fields as pictures.
 
 Thin gas about a star needs three guards, without which whether the star of
 `nr-star-moving` crossed its box depended on where it started to one part in $`10^4`$. The

@@ -12,7 +12,7 @@ black hole of its mass. Two black holes with momentum (Bowen-York data,
 are within 2% of the published run at cells of $`M/32`$ and within 0.6% at $`M/64`$, the
 merger 14% and 6% late (section 9).
 The wave of two holes converges (its 2.8 over 70 M was noise trailing the wave: section 10). Open: no magnetic field on a
-stored or evolving metric (sections 7, 8). Nothing is offered as an option or a preset yet (stage 7).
+stored or evolving metric (sections 7, 8). Black holes in vacuum and a star with its gas are options and presets (stage 7, section 10).
 
 ## 1. Goal
 
@@ -1142,11 +1142,53 @@ at 20, loaded, run to 30: constraint 1.13484e-4 against 1.13484e-4 never stopped
 1.7228e-4 against 1.7223e-4. Not tested: the orbit preset's file (about 320 MB), a file
 written compressed from the page, the headless runner.
 
+### Done (2026-12-12): a star with its gas on the page
+
+- **How it sits in the page.** The uniform grid's pair of the tests (`GasAndMetric`: a `Sim`
+  whose gas is on a stored metric, and a `MetricGpu` on the same cells) is made by
+  `Sim.create` when `SimConfig.metric.together` is given (the metric's data, the gas's
+  gamma, the step in cells). `Sim.encodeSteps` then hands the steps to `stepTogether`, which
+  submits them itself: whole steps up to the end time, a stop (`tStop`) or a movie's frame
+  (the nearest step boundary, as `hydro/clock.wgsl` holds there), one shorter step to land on
+  a stop (`GasAndMetric.stepShort`: the metric by the two halves of what is left), and after
+  that the gas's own held step, so the clock reads dt = 0 as for any run. It returns the
+  steps submitted, never 0: the API's `run` reads the clock only after steps it was told of
+  (returning 0 at a stop hung `runTo`). `reset` gives the metric its data again.
+- **Setup.** The part `tov` (central density, K, starting pressure as a fraction of the
+  balanced one; at the origin; `setup/parts/tov.ts`) with `physics.metric.evolve`, at most
+  one, not beside punctures. `physics.relativity` stays off in the document: compiling sets
+  general relativity, the stored metric of the star, a lapse floor of 0.1, the air (1e-8 of
+  the central density) and floors under it. The rules that keep gas physics, gravity,
+  fields, the adaptive mesh and other parts out are the black holes' (`metric.blocked`).
+  The random tests can draw one (a full box of 32).
+- **Presets** (group General relativity, family Relativistic star): the star of 1.4 solar
+  masses ringing (1% less pressure, octant of side 24 at 64^3, to 1200), and the collapse
+  (central density 8e-3, 2% less pressure, octant of side 8 at 64^3, to 100).
+- **Tallies and picture.** `Diagnostics.spacetime` with the constraints, the least lapse and
+  the horizon's mass (the panel shows those four rows beside the gas's own; the hole's
+  accretion rows of a fixed metric are hidden). The horizon is looked for from the page's
+  diagnostics reads once the lapse is under 0.15, every 0.5 of time at most, and outlined
+  like the black holes'. The status line names the hole's mass, a constraint grown
+  thirtyfold past 0.01, and a field no longer finite (the run then stops stepping).
+- **Measured on the page** (RTX A5000, 64^3, 22 steps a second in both). Ringing: rest mass
+  1.50617 at t = 35, 70, 105 and 140; the largest density (as D) 3.755e-3, 3.897e-3,
+  3.759e-3, 3.632e-3 (the mode's period is 140); least lapse 0.669, 0.665, 0.669, 0.673; the
+  Hamiltonian constraint 2.1e-4 at the start, 2.0e-5 at 140; 140 in 64 s. Collapse: least
+  lapse 0.274 at 0, 0.160 at 40, 0.099 at 50; a horizon at the reads of t = 54, 58, 62, 70,
+  85 and 100 of mass 1.426, 1.453, 1.448, 1.436, 1.449, 1.424 (the star's is 1.447; the
+  test `nr-star-collapse`, which looks at every step, first finds it at 51 to 52, and takes 124 s for the same steps: the page adds no cost of its own); 100 in 145 s. A full box (no mirrors,
+  side 40, 64^3) to t = 8: rest mass 1.50612, momentum 1e-6. Restart and play checked.
+
 ### Not done
 
-- **Gas with the evolving metric on the page**: the `tov` part and the star presets
-  (ringing, collapsing). `coupled.ts` runs them in the tests only; the page's adaptive mesh
-  would have to be the one the metric follows.
+- **The adaptive mesh with gas on the page** (`GasAndMetricBlocks`, in the tests only), and
+  with it a star off the origin, a moving star, two stars.
+- **A saved state of a star run** does not hold the metric: loading one is refused.
+- **The metric's fields as pictures** for a star run (lapse, constraint): the gas's fields
+  are what is drawn.
+- **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.
+- **The random GPU tests** were not run with the new part (the unit test that every feature
+  can be placed passes).
 - **The picture is a resample** on a uniform grid of the box drawn (128 cells across by
   default): the fine cells at a hole are not seen, and the blocks of the metric's mesh are
   not drawn. Probes, profiles and statistics read that grid.

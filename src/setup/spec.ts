@@ -592,6 +592,22 @@ export interface GalaxyPart {
   live?: { count: number; bulgeCount?: number; toomre?: number; rMax?: number; zMax?: number; seed?: number };
 }
 
+/**
+ * A relativistic star in equilibrium, of an evolving metric (physics.metric.evolve): the gas
+ * p = K rho^gamma (gamma the ideal gas's) in balance with its own gravity, at the origin, with
+ * G = c = 1. The gas and the metric are then evolved together on the uniform grid (gr/coupled.ts).
+ */
+export interface TovPart {
+  kind: 'tov';
+  id?: string;
+  /** the central rest-mass density (1.28e-3: 1.4 solar masses with K = 100 and gamma = 2, in units of the solar mass) */
+  rhoC?: number;
+  /** the constant of p = K rho^gamma (100) */
+  K?: number;
+  /** the pressure the run starts with, as a fraction of the balanced one: a little less sets the star ringing, or tips one past the largest mass into collapse */
+  pressure?: number;
+}
+
 /** A black hole of an evolving metric (physics.metric.evolve): a puncture, with G = c = 1 and lengths from the origin. */
 export interface PuncturePart {
   kind: 'puncture';
@@ -679,7 +695,7 @@ export interface TunnelPart {
   rotor?: number;
 }
 
-export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart | ClusterPart | GalaxyPart | PuncturePart;
+export type Part = MassPart | OrbitPart | StarPart | DiskPart | RegionPart | ObstaclePart | FieldPart | FlowPart | TunnelPart | ClusterPart | GalaxyPart | PuncturePart | TovPart;
 export type PartKind = Part['kind'];
 
 /** An option shown with the preset: a path into the document, and how the side bar presents it. */

@@ -618,7 +618,7 @@ default, and what it does. A number out of its range is held to it when the file
 | `physics.metric.pos` | Black hole position | `[x, y, z]`. Default `[0,0,0]` | Where the hole is, in the run’s coordinates (the box is centered on the origin) |
 | `physics.metric.excise` | Excised radius | a number, 0 to 1000000. Default `0` | Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.6 of the horizon’s radius |
 | `physics.metric.outer` | Outer held radius | a number, 0 to 1000000000. Default `0` | Cells beyond this radius are held at their initial state too, which feeds a steady inflow from outside. 0: none (the box faces decide) |
-| `physics.metric.evolve` | Evolving metric (black holes) | `true` or `false`. Default `false` | Black holes in vacuum, with the metric itself evolved (the Z4c equations with moving punctures, G = c = 1): the setup’s black holes move, merge and ring, and the wave is read far out. There is no gas: the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes |
+| `physics.metric.evolve` | Evolving metric (black holes, or a star) | `true` or `false`. Default `false` | The metric itself is evolved (the Z4c equations with moving punctures, G = c = 1). With black holes among the parts: holes in vacuum, which move, merge and ring, the wave read far out; there is no gas, and the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes. With a relativistic star among the parts: its gas and the metric together on the run’s own grid; the star holds itself up, rings, or collapses to a black hole |
 | `physics.metric.extent` | Metric box half-width | a number, 64 to 1024. Default `192` | An evolving metric: how far its own box reaches from the holes’ center, in units of M (a multiple of 64). The waves leave through its faces; farther is cleaner and costs few blocks |
 | `physics.metric.levels` | Refinement about the holes | a whole number, 3 to 9. Default `7` | An evolving metric: levels of refinement about each hole below the coarsest cells of 4 M: 5 gives cells of M/8 at the holes, 7 of M/32 (a hole of mass 1/2 needs M/32 to keep its orbit) |
 | `physics.metric.zone` | Wave zone radius | a number, 8 to 256. Default `48` | An evolving metric: cells are of M/2 at least out to this radius, and the gravitational wave is read on the sphere at 5/6 of it |
@@ -908,6 +908,14 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `pos` | Position | `[x, y, z]`. Default `[0,0,0]` | Where the hole starts, from the origin, in the plane z = 0 |
 | `momentum` | Momentum | `[x, y, z]`. Default `[0,0,0]` | The hole’s linear momentum, in the plane z = 0. Two holes’ momenta are to sum to zero, or the pair drifts off |
 | `spin` | Spin | `[x, y, z]`. Default `[0,0,0]` | The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data) |
+
+**`tov`** (Relativistic star). A star in equilibrium in general relativity, of the gas p = K ρ^γ (γ the ideal gas’s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 µs). Its gas and the metric are evolved together on the run’s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. At most 1
+
+| Key | In the dialog | Values | Meaning |
+| --- | --- | --- | --- |
+| `rhoC` | Central density | a number, 0.000001 to 1. Default `0.00128` | The rest-mass density at the center. With K = 100 and γ = 2: 1.28e-3 is a star of 1.4 solar masses and radius 9.6 (14 km); the mass is largest, 1.64, near 3.2e-3, and a star denser than that collapses |
+| `K` | K | a number, 0.001 to 1000000. Default `100` | The constant of p = K ρ^γ |
+| `pressure` | Starting pressure | a number, 0.5 to 1.5. Default `1` | The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse |
 
 **`field`** (Uniform magnetic field). A uniform field through the whole box, in units where the magnetic pressure is B² / 2
 

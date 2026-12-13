@@ -1,0 +1,64 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "relativistic-star",
+  "name": "Relativistic star",
+  "group": "General relativity",
+  "family": "relativistic-star",
+  "familyName": "Relativistic star (evolving metric)",
+  "variant": "Ringing",
+  "blurb": "A neutron star of 1.4 solar masses (p = 100 ρ², G = c = solar mass = 1: lengths of 1.48 km, times of 4.9 µs) holding itself up, its gas and the metric of spacetime evolved together: Einstein's equations with the gas as their source, not a fixed metric. It starts with 1% less pressure than balance and rings in its radial mode, at 1.45 kHz: the central density swings once every 140 time units (0.69 ms). One octant is computed and its mirror images drawn.",
+  "domain": {
+    "ndim": 3,
+    "n": 64,
+    "amr": 0,
+    "box": 24,
+    "supports2d": false,
+    "symmetric": "xyz",
+    "mirror": "xyz",
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off",
+    "G": 0,
+    "riemann": "hllc",
+    "limiter": "mc",
+    "cfl": 0.8,
+    "metric": {
+      "evolve": true
+    }
+  },
+  "parts": [
+    {
+      "kind": "tov",
+      "id": "star",
+      "rhoC": 0.00128,
+      "K": 100,
+      "pressure": 0.99
+    }
+  ],
+  "run": {
+    "tEnd": 1200,
+    "checkpointDt": 10
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

@@ -13,6 +13,10 @@ import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTex
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from './gpu/progress';
 import { memoryBudget, noteAllocation } from './gpu/memory';
 import { MetricRun, halfTurnSymmetric, type MetricTallies } from './gr/metric_run';
+import { GasAndMetric } from './gr/coupled';
+import { MetricGpu } from './gr/z4c';
+import { horizon as apparentHorizon } from './gr/z4c_holes';
+import type { Data, Edge } from './reference/z4c';
 import { MAX, MIN, Reducer, SUM } from './gpu/reduce';
 import { bodyForcesFrom, FORCE_CHANNELS, forcesOn, WallForces, wallSlots, type BodyForce } from './hydro/forces';
 import { cutGeometry, cutSlot, CutTextures, type CutGeometry } from './hydro/cut';
@@ -280,6 +284,13 @@ export interface SimConfig {
      * it and its rate of change each step): the gas's energy takes the source that gives.
      */
     evolving?: boolean;
+    /**
+     * With `evolving` on the uniform grid: the metric is evolved here, beside this gas
+     * (gr/coupled.ts GasAndMetric; plans/evolving-metric.md stage 7), from these data, a
+     * function of the place from `pos` as `stored` is, at a fixed step of `courant` cells. `gamma`:
+     * the gas's adiabatic index. A star that rings, or collapses to a black hole.
+     */
+    together?: { data: Data; gamma: number; courant: number };
   };
   /** No step longer than this (a metric that evolves steps the gas at its own fixed step). */
   dtMax?: number;
@@ -553,6 +564,8 @@ export interface Simulation {
   readonly clockBuffer: GPUBuffer;
   /** Black holes in vacuum (SimConfig.spacetime): the metric's run, whose fields this run's grid shows (Sim). */
   readonly spacetime?: MetricRun;
+  /** A star whose metric evolves beside it (SimConfig.metric.together), collapsed: its horizon, to draw. */
+  readonly starHorizon?: { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null;
   /** Such a run: whether the field shown is one made from the Weyl tensor or the constraints. */
   spacetimeNeeds?(derived: boolean): void;
   /**
@@ -1117,6 +1130,8 @@ export function oneDimUnsupported(c: SimConfig): string | null {
 export const relativistic = (c: SimConfig): boolean => c.relativity === 'special' || c.relativity === 'general';
 /** The gas moves on a black hole's metric (SimConfig.relativity 'general', gr/metric.wgsl). */
 export const generalRelativity = (c: SimConfig): boolean => c.relativity === 'general';
+/** The longest step: SimConfig.dtMax, or with a metric evolved beside the gas (metric.together) its fixed step, `courant` cells. */
+export const fixedStep = (c: SimConfig): number | undefined => (c.metric?.together ? (c.metric.together.courant * c.problem.box) / c.n : c.dtMax);
 /** A run's black hole with its defaults filled in (SimConfig.metric), or null without general relativity. */
 export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [number, number, number]; excise: number; outer: number; stored: MetricField | null; lapseFloor: number; evolving: boolean; air: [number, number, number] } | null {
   if (!generalRelativity(c)) return null;
@@ -1173,6 +1188,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
       // (Mirror symmetry: the stored metric is mirrored with the gas, gpu/shaders.ts storedSlot. A hole's own metric is not.)
       if (speciesGroups(c.problem) > 0 || (c.symmetry?.some((v) => v) && c.metric?.stored === 'kerr-schild')) return 'not with species, or mirror symmetry about a black hole, so far';
       if (m.mass > 0 && !(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
+      if (c.metric?.together && (!m.evolving || c.amrLevels > 0 || !(c.metric.together.courant > 0))) return 'a metric evolved beside the gas: the uniform grid, at a fixed step';
       return null;
     }
     if (!(m.mass > 0) || !(Math.abs(m.spin) < m.mass)) return 'the hole\u2019s mass must be positive and its spin below its mass';
@@ -2151,7 +2167,7 @@ export function packParams(
       c.eos === 'liquid' ? -1e30 : c.pFloor,
       c.etaDual,
       Math.min(Number.isFinite(c.tEnd) ? c.tEnd : 1e30, c.tStop ?? 1e30),
-      c.dtMax ?? 1e30,
+      fixedStep(c) ?? 1e30,
       c.shockThresh,
       c.jeansFloor ? (c.jeansCells / 4) ** 2 : 0, // scales the 4-cell floor pressure
       c.problem.box,
@@ -2852,7 +2868,80 @@ export class Sim implements Simulation {
       }
       sim.showSpacetime();
     }
+    const tg = cfg.metric?.together;
+    if (tg) {
+      // A star: the metric on this grid, evolved beside the gas (gr/coupled.ts).
+      try {
+        if (cfg.restart) throw new Error('A saved state of a star with an evolving metric does not hold the metric yet: the run cannot go on from it');
+        const lo = domainLo(cfg);
+        const pos = cfg.metric?.pos ?? [0, 0, 0];
+        const sym = cfg.symmetry ?? [];
+        const edges = [0, 1, 2].flatMap((a): Edge[] => [sym[a] ? 'mirror' : 'outgoing', 'outgoing']) as [Edge, Edge, Edge, Edge, Edge, Edge];
+        const metric = await MetricGpu.create(d, { n: [sim.nx, sim.ny, sim.nz], dx: sim.dx, origin: [lo[0] - pos[0], lo[1] - pos[1], lo[2] - pos[2]], edges, matter: true });
+        metric.set(tg.data);
+        sim.together = await GasAndMetric.create(sim, metric, fixedStep(cfg)!, tg.gamma);
+      } catch (e) {
+        sim.destroy();
+        throw e;
+      }
+    }
     return sim;
+  }
+
+  /** A star (cfg.metric.together): the metric of this grid, evolved beside its gas. */
+  together?: GasAndMetric;
+  private togetherInside = false;
+  /** Its tallies as last read (readDiagnostics): the constraints, the least lapse, a horizon once there is one. */
+  private togetherTallies: { ham: number; mom: number; lapseMin: number; finite: boolean; ham0: number; horizon: { mass: number; radius: number; shape: Float64Array } | null; horizonAt: number } =
+    { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity };
+  /** The horizon of a collapsed star, to draw (as MetricRun's). */
+  get starHorizon(): { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null {
+    const h = this.togetherTallies.horizon;
+    const pos = this.cfg.metric?.pos ?? [0, 0, 0];
+    return h ? { center: [pos[0], pos[1], pos[2]], shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
+  }
+
+  /** `count` steps of the gas with the metric (gr/coupled.ts), submitted here: to the end time, a stop or a movie's frame, as the gas's clock holds there. */
+  private stepTogether(count: number): number {
+    const g = this.together!;
+    const c = this.cfg;
+    this.togetherInside = true;
+    try {
+      const stop = Math.min(c.tEnd, c.tStop ?? Infinity);
+      const left = stop - g.t;
+      // (A movie's frame: the clock holds at the step boundary nearest to it. hydro/clock.wgsl)
+      const toFrame = c.tFrame === undefined ? Infinity : Math.max(0, Math.ceil((c.tFrame - g.t) / g.dt - 0.5));
+      const whole = Math.min(count, Math.floor(left / g.dt + 1e-6), toFrame, this.togetherTallies.finite ? Infinity : 0);
+      if (whole > 0) g.step(whole);
+      else if (toFrame > 0 && this.togetherTallies.finite && left > 1e-6 * Math.abs(stop)) g.stepShort(left);
+      else this.step(1); // held: the clock then reads dt = 0
+      // (The gas's steps submitted, a held one too: the caller reads the clock after them.)
+      return Math.max(whole, 1);
+    } finally {
+      this.togetherInside = false;
+    }
+  }
+
+  /** The metric's tallies, read now. */
+  private async readTogether(): Promise<void> {
+    const g = this.together!;
+    const m = this.togetherTallies;
+    const n = await g.metric.norms();
+    if (this.destroyed || g !== this.together) return;
+    m.ham = n.ham;
+    m.mom = n.mom;
+    m.lapseMin = n.alphaMin;
+    m.finite = n.finite;
+    if (g.steps === 0 || !(m.ham0 > 0)) m.ham0 = n.ham;
+    // A horizon, looked for once the lapse has collapsed, every 0.5 of time.
+    if (n.finite && n.alphaMin < 0.15 && Math.abs(g.t - m.horizonAt) >= 0.5) {
+      m.horizonAt = g.t;
+      const [nx, ny, nz] = g.metric.cfg.n;
+      const reach = 0.45 * Math.min(nx, ny, nz) * this.dx * (this.cfg.symmetry?.some((v) => v) ? 2 : 1);
+      const hz = await apparentHorizon(await g.metric.snapshot(), [0, 0, 0], 1.5 * this.dx, reach, this.dx);
+      if (this.destroyed || g !== this.together) return;
+      m.horizon = hz.found > 0.5 && hz.mass > 0 ? { mass: hz.mass, radius: hz.radius, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]) } : null;
+    }
   }
 
   /** Black holes in vacuum (cfg.spacetime): the metric's run. The gas of this grid is then not stepped; its two textures hold the metric's fields, to draw. */
@@ -3475,6 +3564,12 @@ export class Sim implements Simulation {
     this.device.queue.writeBuffer(this.clock, 0, clockState(c, c.restart?.time ?? 0, c.restart?.steps ?? 0));
     if (this.li) this.li.fresh = true;
     this.startSettling(u1, u2, emag);
+    if (this.together) {
+      // A star: the metric back to its data.
+      this.together.metric.set(c.metric!.together!.data);
+      this.together.restart();
+      this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity };
+    }
   }
 
   /** Resolves once a star in the initial conditions has been settled (see problems/settle.ts). */
@@ -3840,6 +3935,7 @@ export class Sim implements Simulation {
   /** Encode `count` full steps: primitives, timestep, predictor, update, then gravity if enabled. */
   encodeSteps(enc: GPUCommandEncoder, count: number): number {
     if (this.settling) return 0; // a star is still being settled
+    if (this.together && !this.togetherInside) return this.stepTogether(count);
     if (this.spacetime) {
       // (Its steps read the holes back between them: they run on their own, and none is counted here.)
       if (!this.spacetimeHeld()) this.advanceSpacetime(count);
@@ -4252,6 +4348,14 @@ export class Sim implements Simulation {
     this.mhd?.encodeMagnetic(pass, parity);
   }
   status(): string {
+    if (this.together) {
+      const m = this.togetherTallies;
+      const parts: string[] = [];
+      if (m.horizon) parts.push(`a black hole of mass ${m.horizon.mass.toFixed(3)}`);
+      if (!m.finite) parts.push('stopped: a field is no longer finite');
+      else if (m.ham > m.ham0 * 30 && m.ham > 1e-2) parts.push('the constraints have grown: the run is going wrong (more cells across the star)');
+      return parts.join(', ');
+    }
     const run = this.spacetime;
     if (!run) return '';
     const m = run.tallies;
@@ -4384,7 +4488,17 @@ export class Sim implements Simulation {
         // times the whole potential, theirs half their mass times it: together the whole).
         if (diag.particles && diag.particles.mass > 0) diag.eTot += diag.particles.eKin + diag.particles.eGrav;
       }
-      return this.withSpacetime(unfoldDiagnostics(diag, this.cfg.symmetry, cylindrical(this.cfg) || spherical(this.cfg)));
+      const out = this.withSpacetime(unfoldDiagnostics(diag, this.cfg.symmetry, cylindrical(this.cfg) || spherical(this.cfg)));
+      if (this.together && !this.destroyed) {
+        await this.readTogether();
+        const m = this.togetherTallies;
+        const h = this.starHorizon;
+        out.spacetime = {
+          t: this.together.t, steps: this.together.steps, blocks: NaN, capacity: 0, finestCell: this.dx, ham: m.ham, mom: m.mom, lapseMin: m.lapseMin, finite: m.finite, holes: [],
+          horizons: h ? [{ center: h.center, mass: h.mass, spin: NaN, common: false }] : [], mergedAt: null, waveRadius: NaN, psi4: NaN, psi4Re: NaN, psi4Im: NaN, radiated: NaN, mass: NaN, full: false, secondsPerM: 0,
+        };
+      }
+      return out;
     } finally {
       this.stagingBusy = false;
     }
@@ -4637,6 +4751,7 @@ export class Sim implements Simulation {
   destroy() {
     this.destroyed = true;
     this.spacetime?.destroy();
+    this.together?.metric.destroy();
     this.cut?.destroy();
     this.storedMetric?.destroy();
     for (const t of this.cutPasses?.textures ?? []) t.destroy();

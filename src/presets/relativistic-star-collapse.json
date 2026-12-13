@@ -1,0 +1,64 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "relativistic-star-collapse",
+  "name": "Relativistic star",
+  "group": "General relativity",
+  "family": "relativistic-star",
+  "familyName": "Relativistic star (evolving metric)",
+  "variant": "Collapse to a black hole",
+  "blurb": "A star past the largest mass a star of its gas can hold up (central density 8e-3, mass 1.447), with 2% of its pressure taken away: it falls in on itself, the lapse at the center collapses, and near t = 52 a horizon appears, drawn where it is found, with the star's whole mass inside it. Gas and metric are evolved together; one octant is computed.",
+  "domain": {
+    "ndim": 3,
+    "n": 64,
+    "amr": 0,
+    "box": 8,
+    "supports2d": false,
+    "symmetric": "xyz",
+    "mirror": "xyz",
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off",
+    "G": 0,
+    "riemann": "hllc",
+    "limiter": "mc",
+    "cfl": 0.8,
+    "metric": {
+      "evolve": true
+    }
+  },
+  "parts": [
+    {
+      "kind": "tov",
+      "id": "star",
+      "rhoC": 0.008,
+      "K": 100,
+      "pressure": 0.98
+    }
+  ],
+  "run": {
+    "tEnd": 100,
+    "checkpointDt": 1
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

@@ -391,11 +391,11 @@ interface PartOpts {
   flow?: string;
 }
 
-/** Makes the document black holes in vacuum with the metric evolved (or takes that away). */
+/** Makes the document black holes in vacuum with the metric evolved, or one relativistic star if it has one (or takes that away). */
 function vacuum(doc: SetupSpec, want: boolean, ctx: Ctx): boolean {
   const ph = (doc.physics ??= {});
   if (!want) {
-    removeWhere(doc, (p) => p.kind === 'puncture');
+    removeWhere(doc, (p) => p.kind === 'puncture' || p.kind === 'tov');
     if (ph.metric) for (const k of ['evolve', 'extent', 'levels', 'zone', 'half'] as const) delete ph.metric[k];
     return true;
   }
@@ -404,9 +404,17 @@ function vacuum(doc: SetupSpec, want: boolean, ctx: Ctx): boolean {
   setGrid(doc, ctx.g, 0);
   setEos(doc, 'ideal', ctx.g);
   for (const k of ['gravity', 'burn', 'radiation', 'cooling', 'coolParams', 'driving', 'shear', 'cosmology', 'cutCells', 'species', 'relativity', 'rotation', 'frame', 'startDamping'] as const) delete (ph as Record<string, unknown>)[k];
-  removeWhere(doc, (p) => p.kind !== 'puncture');
+  // (A star, if the document has one: it alone, its gas at gamma = 2 in a box of four of its radii.)
+  const star = (doc.parts ?? []).find((p) => p.kind === 'tov');
+  removeWhere(doc, (p) => (star ? p !== star : p.kind !== 'puncture'));
   if (doc.background) delete doc.background.X;
   ph.metric = { half: 'auto', ...ph.metric, evolve: true, extent: 64, levels: 3, zone: 8 };
+  if (star) {
+    ph.eosParams = { ...ph.eosParams, gamma: 2 };
+    delete ph.floors;
+    doc.domain = { ...doc.domain, box: 32 };
+    return true;
+  }
   if (!(doc.parts ?? []).some((p) => p.kind === 'puncture')) (doc.parts ??= []).push({ kind: 'puncture', id: newId(doc, 'puncture'), mass: 1, pos: [0, 0, 0] });
   doc.domain = { ...doc.domain, box: 16 };
   return true;
@@ -471,6 +479,8 @@ function makePart(doc: SetupSpec, kind: PartKind, ctx: Ctx, opts: PartOpts = {})
     case 'puncture':
       // (One hole at rest at the center: the data are then closed-form, and the run is small.)
       return { kind, id, mass: 1, pos: [0, 0, 0] };
+    case 'tov':
+      return { kind, id, rhoC: 1.28e-3, K: 100, pressure: 1 };
   }
 }
 

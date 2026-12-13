@@ -823,8 +823,8 @@
       },
       "evolve": {
        "type": "boolean",
-       "title": "Evolving metric (black holes)",
-       "description": "Black holes in vacuum, with the metric itself evolved (the Z4c equations with moving punctures, G = c = 1): the setup’s black holes move, merge and ring, and the wave is read far out. There is no gas: the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes"
+       "title": "Evolving metric (black holes, or a star)",
+       "description": "The metric itself is evolved (the Z4c equations with moving punctures, G = c = 1). With black holes among the parts: holes in vacuum, which move, merge and ring, the wave read far out; there is no gas, and the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes. With a relativistic star among the parts: its gas and the metric together on the run’s own grid; the star holds itself up, rings, or collapses to a black hole"
       },
       "extent": {
        "type": "number",
@@ -3399,6 +3399,44 @@
         "maxItems": 3,
         "title": "Spin",
         "description": "The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data)"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "object",
+      "title": "Relativistic star",
+      "properties": {
+       "kind": {
+        "const": "tov"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "rhoC": {
+        "type": "number",
+        "title": "Central density",
+        "description": "The rest-mass density at the center. With K = 100 and γ = 2: 1.28e-3 is a star of 1.4 solar masses and radius 9.6 (14 km); the mass is largest, 1.64, near 3.2e-3, and a star denser than that collapses",
+        "minimum": 0.000001,
+        "maximum": 1
+       },
+       "K": {
+        "type": "number",
+        "title": "K",
+        "description": "The constant of p = K ρ^γ",
+        "minimum": 0.001,
+        "maximum": 1000000
+       },
+       "pressure": {
+        "type": "number",
+        "title": "Starting pressure",
+        "description": "The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse",
+        "minimum": 0.5,
+        "maximum": 1.5
        }
       },
       "required": [

@@ -6005,13 +6005,14 @@ function holeOutlines(): string {
  * equator and two meridians. One around both holes, once there is one, is drawn alone.
  */
 function spacetimeOutlines(): string {
-  const run = sim?.spacetime;
-  if (!run || !cfg) return '';
+  const star = sim?.starHorizon;
+  const horizons = sim?.spacetime?.tallies.horizons ?? (star ? [star] : []);
+  if (!horizons.length || !cfg) return '';
   const at = projector();
   const N = 96;
   const flat = flatView();
   let out = '';
-  for (const h of run.tallies.horizons) {
+  for (const h of horizons) {
     // The surface along the unit vectors e1, e2 from its center.
     const curve = (e1: number[], e2: number[]) => {
       let d = '';
@@ -7206,9 +7207,9 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['★ max', 'Mass of the most massive star', 'star_mass_max'],
   ['H', 'An evolving metric: the Hamiltonian constraint left over, as a norm over the metric’s cells (read every 1 M). The true metric keeps it at zero; it is the error of the run, and one that grows without end is a run going wrong', 'metric_ham'],
   ['M', 'An evolving metric: the momentum constraint left over, as a norm over the metric’s cells', 'metric_mom'],
-  ['α min', 'An evolving metric: the least lapse, at a puncture: it falls from its start to about 0.02 to 0.1 and stays there', 'metric_lapse_min'],
+  ['α min', 'An evolving metric: the least lapse. At a puncture it falls from its start to about 0.02 to 0.1 and stays there; at the center of a star it is 0.67 for 1.4 solar masses, and falls toward 0 as one collapses', 'metric_lapse_min'],
   ['blocks', 'An evolving metric: blocks of 16³ cells in its mesh now', 'metric_blocks', true],
-  ['M hole 1', 'An evolving metric: the mass of the first hole, from its horizon’s area and spin (found every 2 M); once the two are within one horizon, that one’s', 'metric_mass_1'],
+  ['M hole 1', 'An evolving metric: the mass of the first hole, from its horizon’s area and spin (found every 2 M); once the two are within one horizon, that one’s. With a star: the mass of the hole it collapsed to, once a horizon is found', 'metric_mass_1'],
   ['M hole 2', 'An evolving metric: the mass of the second hole, from its horizon', 'metric_mass_2'],
   ['a hole 1', 'An evolving metric: the first hole’s spin J / M² along z, from its horizon (the merged hole’s once there is one)', 'metric_spin_1'],
   ['sep', 'An evolving metric: the coordinate distance between the two punctures', 'metric_separation'],
@@ -7505,8 +7506,9 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     else if (c.col === LI_COL) show = !!cfg && cosmologyOf(cfg) !== null && !cfg.problem.mhd;
     else if (radCol(c.col)) show = rad;
     else if (starCol(c.col)) show = hasStars() && (c.col !== STAR_LUM_COL || starLight() > 0);
-    else if (holeCol(c.col)) show = cfg?.relativity === 'general';
-    else if (stCol(c.col)) show = !!cfg?.spacetime;
+    else if (holeCol(c.col)) show = cfg?.relativity === 'general' && !cfg.metric?.together;
+    // (A star with its metric: the constraints, the least lapse and the mass of the hole it may leave.)
+    else if (stCol(c.col)) show = !!cfg?.spacetime || (!!cfg?.metric?.together && [0, 1, 2, 4].includes(c.col - ST_COL));
     // (An evolving metric has no gas: its tallies are not shown.)
     else if (c.col >= 3 && c.col < BURN_COL) show = !cfg?.spacetime;
     else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
