@@ -359,6 +359,28 @@ const PADW = ${PAD};
     this.setTextures(fieldsOnLeaves(this.layout, NF, data));
   }
 
+  /** Sets every leaf from fields as read() gave them on some mesh with these leaves: leaf l from block blockOf(l) of `fields`. */
+  load(fields: Float32Array, blockOf: (l: MetricMesh['leaves'][number]) => number): void {
+    const { atlas: A, layers: Lz, block: B } = this;
+    const nx = A * B;
+    const B3 = B ** 3;
+    const tex = Array.from({ length: TEX }, () => new Float32Array(4 * nx * nx * Lz * B));
+    this.mesh.leaves.forEach((l, slot) => {
+      const b = blockOf(l);
+      const sx = slot % A, sy = Math.floor(slot / A) % A, sz = Math.floor(slot / (A * A));
+      for (let f = 0; f < NF; f++) {
+        const src = fields.subarray((b * NF + f) * B3, (b * NF + f + 1) * B3);
+        const t = tex[f >> 2];
+        for (let k = 0; k < B; k++) for (let j = 0; j < B; j++) {
+          const row = 4 * (sx * B + nx * (sy * B + j + nx * (sz * B + k))) + (f & 3);
+          const o = B * (j + B * k);
+          for (let i = 0; i < B; i++) t[row + 4 * i] = src[o + i];
+        }
+      }
+    });
+    this.setTextures(tex);
+  }
+
   /** As set(), from fields already sampled on this mesh's leaves (fieldsOnLeaves of `layout`, in a worker say). */
   setTextures(tex: Float32Array[]): void {
     const { atlas: A, layers: Lz } = this;

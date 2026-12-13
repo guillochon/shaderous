@@ -3600,8 +3600,12 @@ export class Sim implements Simulation {
     this.startSettling(u1, u2, emag);
     if (this.together) {
       // A star: the metric back to its data.
-      this.together.metric.set(c.metric!.together!.data);
-      this.together.restart();
+      // (From a saved state: back to it, the metric too.)
+      if (c.restart) this.resumeTogether(c.restart.spacetime);
+      else {
+        this.together.metric.set(c.metric!.together!.data);
+        this.together.restart();
+      }
       this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity };
     }
   }

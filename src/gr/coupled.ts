@@ -179,6 +179,14 @@ export class GasAndMetricBlocks {
     metric.exportTo(sim.storedMetric!.targets);
     return true;
   }
+  /** After the metric and the gas are given a saved state's fields: where that run stood. */
+  resume(steps: number, t: number): void {
+    this.steps = steps;
+    this.t = t;
+    this.half = null;
+    this.seen = this.sim.regrids;
+    this.metric.exportTo(this.sim.storedMetric!.targets);
+  }
   /** After the gas is given its start again (AmrSim.reset): the metric on the gas's mesh with `data`, the start. */
   restart(data: Data): void {
     const { sim, metric } = this;

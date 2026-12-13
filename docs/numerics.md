@@ -6046,8 +6046,11 @@ the page (RTX A5000, box 96, cells of 0.375 at the star, 176 blocks of each mesh
 a second): at rest the rest mass is the same to seven digits after 107 steps; moving at
 0.1 from $`x = -10`$ the mesh follows (204 blocks, 232 by $`t = 40`$) and the rest mass
 holds to seven digits; the collapse (box 48, cells of 0.19) has a horizon at $`t = 75`$,
-of mass 1.443 to 1.446 from then to 100. Not yet on blocks: a saved state to go on from
-(loading one is refused), mirrors, two stars. Of the metric the lapse,
+of mass 1.443 to 1.446 from then to 100. A saved state on blocks holds the
+metric's leaves and the gas's conserved leaves as they are (`AmrSim.saveTogether`), and a run
+goes on from them: a star moving at 0.2 saved at 10 and run to 20 has the constraint of the
+run never stopped to every digit and the energy to $`2\times10^{-7}`$. Not yet on blocks:
+mirrors, two stars. Of the metric the lapse,
 $`\chi`$ and the size of the shift are fields to draw (from the metric the gas is on); $`K`$,
 the constraint and the wave are not formed for a star. A saved state or checkpoint holds
 the metric's fields and the gas's conserved state as the textures have them

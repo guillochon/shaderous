@@ -1246,11 +1246,29 @@ written compressed from the page, the headless runner.
 - **Not run:** the GPU tests `nr-star-blocks` and `nr-star-moving` (their path,
   `GasAndMetricBlocks.step`, is unchanged).
 
+### Done (2026-12-12): saved states of a star on the adaptive mesh
+
+- **What is saved** (`AmrSim.saveTogether`, in `Snapshot.spacetime`, so files and
+  checkpoints hold it with no new format): the metric's leaves (level, place) and their 22
+  fields, as the black holes' run saves its own; then the gas's two state textures leaf by
+  leaf, two leaves packed into each further "block" of the metric's size (level -1), the
+  gas's leaves listed in `info` (`kind: 'star-blocks'`, with the steps and the time).
+- **Going on.** The gas's tree is the file's (`levelAt`, as any adaptive restart). The
+  metric's mesh is built from the saved leaves (every ancestor of one is split), its fields
+  loaded (`MetricBlocks.load`), and the gas's leaves written into the atlas over what the
+  file's primitives gave. A file without them is refused.
+- **Reset after loading** returned the gas to the file's state and the metric to the
+  star's starting data, on the uniform grid too (not looked at when that was written). Both
+  now return the metric to the saved state.
+- **Measured on the page** (box 48, 128 cells finest, a star moving at 0.2 from x = -6;
+  file of 61 MB): saved at 10, run to 20; loaded, the diagnostics at 10 are the same
+  numbers; at 20 the constraint 3.4880196e-3 and the least lapse are the same to every
+  digit, the energy -0.31600171 against -0.31600178. Loaded, run to 13, reset, run to 16:
+  the constraint 3.901325e-3 against 3.901324e-3 never stopped. The same on the uniform
+  grid: 9.134545e-5 against 9.134748e-5.
+
 ### Not done
 
-- **A saved state of a star on the adaptive mesh**: the file holds no metric, and loading
-  one is refused. (The gas would have to be written back leaf by leaf as it was, as the
-  uniform grid's is.)
 - **Mirrors with the adaptive mesh, two stars, a boost not along x.**
 - **K, the constraint and the wave as pictures** for a star run.
 - **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.

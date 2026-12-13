@@ -195,7 +195,8 @@ export type { StreamPackPlan, StreamPackPlanner, StreamPacked } from '../stream/
 import { storedCells, StoredMetricTextures, type StoredMetric } from '../gr/stored';
 import { GasAndMetricBlocks, meshForGas } from '../gr/coupled';
 import { MetricBlocks } from '../gr/z4c_blocks';
-import { ball } from '../gr/z4c_mesh';
+import { ball, buildMesh, type MetricMesh } from '../gr/z4c_mesh';
+import type { SnapshotSpacetime } from '../io/snapshot';
 import { horizon as findHorizon } from '../gr/z4c_holes';
 export class AmrSim implements Simulation {
   /** The damping zone's probe for the query readout, made on first use. */
@@ -2271,7 +2272,14 @@ export class AmrSim implements Simulation {
     try {
       await this.resetState();
       if (this.together) {
-        this.together.restart(this.cfg.metric!.together!.data);
+        if (this.cfg.restart) {
+          // (From a saved state: back to it, the metric too.)
+          const saved = this.savedTogether();
+          this.flush();
+          this.together.metric.remesh(saved.mesh);
+          this.loadTogether(this.together.metric, saved);
+          this.together.resume(saved.steps, saved.t);
+        } else this.together.restart(this.cfg.metric!.together!.data);
         this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
       }
     } finally {
@@ -4230,7 +4238,6 @@ export class AmrSim implements Simulation {
     const cfg = this.cfg;
     const tg = cfg.metric?.together;
     if (!tg) return;
-    if (cfg.restart) throw new Error('A saved state of a star on an adaptive mesh does not hold its metric yet: the run cannot go on from it');
     await this.compiled;
     await this.settled;
     this.flush();
@@ -4241,13 +4248,90 @@ export class AmrSim implements Simulation {
     // The metric stays at its finest over where the star is, whatever the gas's blocks: once the
     // gas has fallen into a black hole its blocks coarsen, and the hole is what needs the cells.
     const also = tg.keep ? (l: number, x: number, y: number, z: number) => ball(this.starAt(), tg.keep!, this.levels, dx0, origin)(l, x, y, z) : undefined;
-    const mesh = meshForGas(this.tree, roots, this.levels, also);
+    // From a saved state (saveTogether): the metric's mesh as it was, its fields and the gas's leaves as they were.
+    const saved = cfg.restart ? this.savedTogether() : null;
+    const mesh = saved ? saved.mesh : meshForGas(this.tree, roots, this.levels, also);
     const metric = await MetricBlocks.create(this.device, {
       dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing'],
       capacity: Math.max(64, 4 * mesh.leaves.length), matter: true,
     }, mesh);
-    metric.set(tg.data);
+    if (!saved) metric.set(tg.data);
+    else this.loadTogether(metric, saved);
     this.together = await GasAndMetricBlocks.create(this, metric, fixedStep(cfg)!, tg.gamma, this.levels, also);
+    if (saved) this.together.resume(saved.steps, saved.t);
+  }
+  /**
+   * A star's run to go on from (Snapshot.spacetime, in the black holes' layout so that files
+   * hold it the same way): the metric's leaves and their fields, then the gas's conserved
+   * state leaf by leaf as the atlas holds it, packed into blocks of the metric's size
+   * (level -1), the gas's leaves listed in `info`.
+   */
+  async saveTogether(): Promise<SnapshotSpacetime> {
+    const g = this.together!;
+    const ml = g.metric.mesh.leaves;
+    const mf = await g.metric.read();
+    const per = mf.length / ml.length;
+    const { u1, u2 } = await this.readLeaves();
+    const leaves = this.tree.leaves();
+    const cell = BS ** 3;
+    const pack = Math.floor(per / (8 * cell));
+    const ng = Math.ceil(leaves.length / pack);
+    const fields = new Float32Array((ml.length + ng) * per);
+    fields.set(mf, 0);
+    leaves.forEach((_, q) => {
+      const to = (ml.length + Math.floor(q / pack)) * per + (q % pack) * 8 * cell;
+      fields.set(u1.subarray(4 * cell * q, 4 * cell * (q + 1)), to);
+      fields.set(u2.subarray(4 * cell * q, 4 * cell * (q + 1)), to + 4 * cell);
+    });
+    const levels = new Int32Array(ml.length + ng).fill(-1);
+    const locations = new Int32Array(3 * (ml.length + ng));
+    ml.forEach((l, b) => {
+      levels[b] = l.level;
+      locations.set([l.x, l.y, l.z], 3 * b);
+    });
+    return { levels, locations, perBlock: per, fields, info: { kind: 'star-blocks', metricBlocks: ml.length, gas: leaves.map((b) => [b.level, b.c[0], b.c[1], b.c[2]]), steps: g.steps, t: g.t } };
+  }
+  /** The saved state a run goes on from (cfg.restart, saveTogether): the metric's mesh as it was, and where each of its leaves is in the file. */
+  private savedTogether(): { from: SnapshotSpacetime; mesh: MetricMesh; at: Map<string, number>; gas: number[][]; blocks: number; steps: number; t: number } {
+    const from = this.cfg.restart?.spacetime;
+    const info = from?.info as { kind?: string; metricBlocks?: number; gas?: number[][]; steps?: number; t?: number } | undefined;
+    if (!from || info?.kind !== 'star-blocks' || !info.gas || !info.metricBlocks) throw new Error('This saved state does not hold the metric of its star (it was written before that was kept): the run cannot go on from it');
+    const blocks = info.metricBlocks;
+    if (from.perBlock * blocks > from.fields.length) throw new Error('The saved state\u2019s metric is cut short');
+    const key = (l: number, x: number, y: number, z: number) => `${l},${x},${y},${z}`;
+    const at = new Map<string, number>();
+    const split = new Set<string>();
+    for (let b = 0; b < blocks; b++) {
+      let [l, x, y, z] = [from.levels[b], from.locations[3 * b], from.locations[3 * b + 1], from.locations[3 * b + 2]];
+      at.set(key(l, x, y, z), b);
+      while (l > 0) split.add(key(--l, (x >>= 1), (y >>= 1), (z >>= 1)));
+    }
+    const roots = this.meshTables.roots;
+    const mesh = buildMesh([roots, roots, roots], this.levels, (l, x, y, z) => split.has(key(l, x, y, z)));
+    if (mesh.leaves.length !== blocks || mesh.leaves.some((l) => !at.has(key(l.level, l.x, l.y, l.z)))) throw new Error('The saved state\u2019s metric is not on a mesh this run can hold');
+    return { from, mesh, at, gas: info.gas, blocks, steps: info.steps ?? 0, t: info.t ?? 0 };
+  }
+  /**
+   * The saved fields onto `metric` (on the saved mesh), and the gas's leaves written over what
+   * the file's primitives gave (single-precision primitives turned back into a state would not
+   * be the same run).
+   */
+  private loadTogether(metric: MetricBlocks, saved: ReturnType<AmrSim['savedTogether']>): void {
+    const key = (l: number, x: number, y: number, z: number) => `${l},${x},${y},${z}`;
+    const { from } = saved;
+    metric.load(from.fields, (l) => saved.at.get(key(l.level, l.x, l.y, l.z))!);
+    const cell = BS ** 3;
+    const pack = Math.floor(from.perBlock / (8 * cell));
+    const at = new Map(saved.gas.map((g, q) => [key(g[0], g[1], g[2], g[3]), q] as const));
+    this.flush();
+    for (const b of this.tree.leaves()) {
+      const q = at.get(key(b.level, b.c[0], b.c[1], b.c[2]));
+      if (q === undefined) throw new Error('The saved state\u2019s gas is not on the mesh the file gives');
+      const o = (saved.blocks + Math.floor(q / pack)) * from.perBlock + (q % pack) * 8 * cell;
+      for (let u = 0; u < 2; u++) {
+        this.device.queue.writeTexture({ texture: this.state[this.cur][u], origin: this.origin(b.slot) }, from.fields.subarray(o + 4 * cell * u, o + 4 * cell * (u + 1)) as Float32Array<ArrayBuffer>, { bytesPerRow: 16 * BS, rowsPerImage: BS }, [BS, BS, BS]);
+      }
+    }
   }
   /** As Sim.stepTogether: steps of the gas with the metric, submitted here, to the end time, a stop or a movie's frame. */
   private stepTogether(count: number): number {
