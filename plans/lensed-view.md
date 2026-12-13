@@ -24,7 +24,8 @@ other's, a neutron star more than half of its surface. It applies to
 | 3 | A metric read from textures: stored metrics, and gas with a metric on the uniform grid | Medium |
 | 4 | The evolving metric on blocks: two holes, a star on the adaptive mesh | Medium |
 | 5 | The rest of the volume view along bent rays: isosurfaces, picking, tubes and overlays | Medium |
-| 6 | Open: brightness as seen (Doppler and gravitational shift), the metric beyond the box, a camera near the hole | Open |
+| 6 | The frame that turns with the orbit: most of light's travel time, at no cost | Small |
+| 7 | Open: brightness as seen (Doppler and gravitational shift), the metric beyond the box, a camera near the hole | Open |
 
 Stages 2 and 3 do not depend on each other beyond the shared ray step. Stage 2 alone is
 worth shipping: it covers every GRMHD preset.
@@ -35,9 +36,12 @@ worth shipping: it covers every GRMHD preset.
   metric are taken as they are on the slice being drawn, as if frozen while the light
   crosses. For an evolving metric this is not what a far observer sees (light crosses a box
   of 100 M in half an orbit of two holes about to merge), and it depends on the slicing. It
-  is the picture every frame can afford, and is said to be so in the docs.
+  is the picture every frame can afford, and is said to be so in the docs. What is not
+  left out is the part of it that is an orbit's turning (stage 6, section 3): no history is
+  kept, and nothing that is not rotation is corrected (a head-on collision, a jet, the
+  inspiral's shrinking, merger and ringdown).
 - **Radiative transfer.** The colors stay the transfer function's: a visualization of a
-  field, not a spectrum. Stage 6 may scale brightness by the shift; synchrotron images of a
+  field, not a spectrum. Stage 7 may scale brightness by the shift; synchrotron images of a
   disk are another plan (`plans/radiation-light-curves.md` is the nearest).
 - **The slice and projection views**, which are maps of the grid, not pictures.
 - **Polarization, a moving camera's aberration.**
@@ -106,8 +110,41 @@ clipping once.
 
 **The camera.** The eye is a point of the slice and the pixel's direction is taken as
 $`p_i`$ in the flat frame of the box. That is right to $`M/r`$ at the eye: fine from
-outside the box, wrong for an eye close to a hole (stage 6: the frame of the slice's
+outside the box, wrong for an eye close to a hole (stage 7: the frame of the slice's
 observer there, $`p_i = e^{\hat a}{}_i n_{\hat a}`$ from $`\gamma_{ij}`$).
+
+**The frame that turns with the orbit** (stage 6; the option `retarded`, off by default).
+Two bodies in orbit before merger are nearly unchanging in the frame turning at the orbit's
+rate $`\Omega`$, and in that frame a frozen slice is the right thing to follow light
+through. Its coordinates differ from the run's by a shift:
+
+```math
+\beta^i \to \beta^i + (\Omega \times x)^i,\qquad
+p_j\,\partial_i\beta^j \to p_j\,\partial_i\beta^j + (p \times \Omega)_i .
+```
+
+Both terms are closed form: one cross product in each equation, no texture read, and every
+ray then sees the metric and the gas turned back by $`\Omega`$ times the time its light
+has been on the way. The frames agree on the plane through the center that faces the eye,
+so the center is seen as it is on the slice and the near and far sides are turned forward
+and back from it; the eye's own rays start with the time light takes from that plane
+already counted (flat, from the eye's distance). $`\Omega`$ and its axis come from the
+tracked holes or the stars' density peaks (two positions a few steps apart), about the
+center of mass.
+
+On the fixed Kerr metric the rays are exact already, the metric being the same at every
+time and unchanged by a turn about the spin. Only the gas is turned back: each sample is
+read at its point turned about the spin axis by $`\Delta t/(r^{3/2} + a)`$, the rate of a
+circular orbit at its radius, with $`\Delta t`$ the coordinate time the ray has run. No
+read is added. (Wrong where the gas does not orbit: a jet, the plunging region, a disk
+tilted to the spin. There it is no worse than the frozen picture to first order in how far
+the turn is from the gas's own motion.)
+
+How much it mends: two stars 30 apart ($`\Omega = 0.0072`$) are 6 degrees out between
+their near and far sides in the frozen picture; two holes 6 apart ($`\Omega \approx
+0.08`$) about 14. It is an extrapolation by one rate: it holds while $`\Omega`$ changes
+little in a crossing time, so not at merger, and light that circles a hole before leaving
+(tens of M on the way) is turned back by more than the orbit has stayed the same for.
 
 ## 4. Where the metric comes from
 
@@ -142,7 +179,7 @@ a block search per evaluation.
 **Beyond the box.** Kerr's closed form holds everywhere, so stage 2 bends rays between the
 eye and the box too. A box of textures ends at its faces; what is left out is a turn of
 about $`2M/R`$ for a box of half-width $`R`$ (a quarter of the whole for a ray at
-$`b = R/2`$). Stage 3 takes space as flat outside; stage 6 continues with one mass's far
+$`b = R/2`$). Stage 3 takes space as flat outside; stage 7 continues with one mass's far
 field, the mass from the run (the total at the faces), matched at a sphere inside the box.
 
 **(R, z) runs.** The display volume is already revolved about the axis for the picture
@@ -225,7 +262,12 @@ given as a function.
    tracked hole; rays ending in found horizons and at the lapse floor. Two holes in orbit
    and through merger; two stars to collapse.
 5. **The rest of the view.** Isosurfaces, picking, field lines; what is hidden and said so.
-6. **Open** (below).
+6. **The frame that turns with the orbit** (section 3). `retarded`; the two terms in the
+   ray step; $`\Omega`$ from tracked holes and from stars' density peaks; the disk's turn
+   in the Kerr sampling. Reference test: a point of light on a circular orbit in flat
+   space, seen where it was when the light left, to the order of the extrapolation. Looked
+   at: two stars in orbit and two holes, on and off.
+7. **Open** (below).
 
 ## 8. Open questions and risks
 
@@ -238,11 +280,13 @@ given as a function.
 3. **Frozen light and the gauge** (non-goals). In the moving-puncture gauge the slice near
    a hole is far from any observer's "now"; pictures of two holes will look right in their
    shapes and wrong in their timing. If that matters, the fix is to keep a short history of
-   lens boxes and read them at the ray's own time, which is memory, not method.
-4. **Brightness as seen** (stage 6). Scaling emission by the cube or fourth power of the
+   lens boxes and read them at the ray's own time, which is memory, not method. Stage 6
+   takes the orbit's turning out of this for nothing; what is left is the timing of
+   whatever is not rotation, and the gauge's part.
+4. **Brightness as seen** (stage 7). Scaling emission by the cube or fourth power of the
    shift needs the gas's velocity at each sample (three more channels in the display
    volume) and a decision on what the transfer function's color then means.
-5. **Beyond the box, and an eye near a hole** (stage 6; sections 3, 4).
+5. **Beyond the box, and an eye near a hole** (stage 7; sections 3, 4).
 6. **Mirrors and octants.** The display volume is unfolded for the picture; the lens box
    must be unfolded the same way, including the sign of the shift's and the metric's
    off-diagonal parts across each mirror.
