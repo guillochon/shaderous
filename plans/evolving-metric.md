@@ -1093,8 +1093,8 @@ the lapse, chi and K at four points from (1,1,1) to (12,12,12)):
 - **After the wave, noise.** The difference of the finer two then rises to about 1e-5 at
   every radius alike (the wave falls as 1/r, this does not), irregular from one sample to
   the next, and later the farther out: above 4e-6 at t = 32, 37, 46 and 53 for r = 9, 12,
-  16 and 22, so it travels outward at about 0.6 (waves a few cells long, which a
-  fourth-order stencil carries slower than light). At r = 20 over t = 45 to 70, where the
+  16 and 22 (read then as a speed of 0.6 and waves a few cells long; neither is so, see
+  below). At r = 20 over t = 45 to 70, where the
   wave has decayed, the differences are 10.6% and 2.9% of it, ratio 3.6. The ratio over all
   70 M (3.78) is this, not the scheme's order.
 - **Dissipation decides it.** At 0.05, 0.2 and 0.5 the ratio over 70 M is 3.77, 3.78 and
@@ -1106,10 +1106,31 @@ the lapse, chi and K at four points from (1,1,1) to (12,12,12)):
 `nr-wave-convergence` now also asks for the ratio over the wave (t = 25 to 45) to be above
 fourth order's and the finer two to agree there within 0.4%, and reports the span after.
 
-Not done: where the noise is made (the merger, or the wave crossing from finer to coarser
-blocks near the holes) was not found, only where it goes. A dissipation of sixth
-derivatives, which damps waves a few cells long without touching resolved ones, needs
-three ghost layers (there are two). A finer fourth resolution was not run.
+**Where the noise is made (2026-12-12): at the refinement boundaries near the holes.**
+Looked at more closely it is not waves a few cells long, and the 0.6 above was wrong:
+
+- The fourth difference of A_xx and K within every leaf, by radius and time (blocks of
+  12), shows nothing after the wave inside r = 24: it stays at float32's floor (5e-7 at
+  r = 16 to 24) from t = 2 to 70. The only thing that moves is the first burst, at the
+  speed of light.
+- The spectrum of the finer two's difference over t = 38 to 70 has two parts: one at the
+  wave's own period (16; a shift in time of the ring-down, 60 to 70% of it at r = 6 and
+  9), and one of period 3 to 6, 9 to 18 cells long, which is most of it from r = 12 out
+  (8e-6 of 1.06e-5 at r = 16). That part at one radius matches the same at the next
+  2.5 and 3.5 later for radii 3 and 4 apart: it travels outward at the speed of light. It
+  is a resolved wave that differs between resolutions, small at r = 6 and present from
+  r = 9: outside where level 3 ends.
+- **With every level about a hole half again as wide** (reach of 6 blocks for 4: the
+  levels end 3, 6 and 12 from a hole for 2, 4 and 8; 1387 blocks for 589) that part falls
+  by 4 to 10 at r = 12, 16 and 22 (at r = 16, 8.1e-6 to 6.7e-7 in the band of periods 4 to
+  5), no tone appears at a longer period, and the finer two differ at r = 20 by 0.61% over
+  70 M for 1.46%, by 1.19% for 2.94% after t = 45, and by 0.16% for 0.21% over the wave.
+
+So the trailing wave is made where the field near the merged hole crosses from one level
+to the next, 2 to 8 M from the holes, and what is left with wider levels is mostly the
+ring-down's shift in time. Not done: which of the three boundaries (the mesh has one reach
+for all); the coarsest run with wide levels, so no ratio; the presets keep their reach
+(wider costs 2.4 times the blocks). A finer fourth resolution was not run.
 
 ### Done (2026-12-12): files
 

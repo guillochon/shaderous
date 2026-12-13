@@ -6000,10 +6000,12 @@ order above the scheme's, which the second derivatives need: a smooth wave cross
 boundary converges at the fourth order of the uniform grid. For two holes colliding, the
 lapse and $`\chi`$ converge at order 3.8 and the wave, while it passes, faster than
 fourth order between cells of $`M/16`$, $`M/24`$ and $`M/32`$ (the finer two within 0.2%).
-After it comes noise of $`10^{-5}`$ in $`\psi_4`$, a few cells long, travelling outward at
-about 0.6: where the wave has decayed it is 3% of it, and the order measured over all
-$`70M`$ (2.8) is the noise's. More dissipation removes it at the price of a larger error
-that converges.
+After it comes a wave of $`10^{-5}`$ in $`\psi_4`$ and period 3 to 6 that differs between
+resolutions: where the wave has decayed it is 3% of it, and the order measured over all
+$`70M`$ (2.8) is its. It is made at the refinement boundaries 2 to 8 $`M`$ from the holes:
+with every level half again as wide it falls by 4 to 10 and the finer two runs differ by
+0.6% for 1.5%, at 2.4 times the blocks. More dissipation also removes it, at the price of
+a larger error that converges.
 
 Black holes in vacuum run on the page (`physics.metric.evolve`, the part `puncture`, the
 presets under Black holes): the metric's run (`src/gr/metric_run.ts`) goes beside a uniform
