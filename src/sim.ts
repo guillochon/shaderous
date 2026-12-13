@@ -556,6 +556,18 @@ export function pressureNote(s: SolveStats): string {
   return `pressure solve ${s.residual.toExponential(1)}${late}`;
 }
 
+/**
+ * The blocks of a metric evolved on a mesh of its own, where they are not the gas's blocks
+ * too: as boxes (x, y, z, size, in fractions of the box), and as a grid over the box of the
+ * metric's finest blocks (`n` a side; x fastest), each cell 0 where the metric's block is a
+ * block of the gas and otherwise 1 + how many times its block is the finest's size, doubled.
+ */
+export interface MetricBoxes {
+  boxes: Float32Array;
+  n: [number, number, number];
+  spans: Uint8Array<ArrayBuffer>;
+}
+
 export interface Simulation {
   readonly device: GPUDevice;
   cfg: SimConfig;
@@ -714,7 +726,7 @@ export interface Simulation {
    * Adaptive mesh: the leaf blocks, each as the corner nearest the origin and the side (four
    * numbers, in fractions of the box), and a version that changes whenever they do.
    */
-  blockBoxes?(): { version: number; boxes: Float32Array };
+  blockBoxes?(): { version: number; boxes: Float32Array; metric?: MetricBoxes };
   /** Called after the uniform block is written (writeParams): the session log watches the clock's stop time in it. */
   onParams?: () => void;
   /** An adaptive mesh: called as a re-mesh its refinement check decided is applied, with the steps the tree took (AmrSim.onRegrid). */

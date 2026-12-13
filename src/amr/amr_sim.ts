@@ -46,7 +46,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { fixedStep, CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { type MetricBoxes, fixedStep, CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -2937,18 +2937,56 @@ export class AmrSim implements Simulation {
   }
 
   private meshVersion = 0;
-  private boxes: { version: number; boxes: Float32Array } | null = null;
+  private boxes: { version: number; boxes: Float32Array; metric?: MetricBoxes } | null = null;
   blockBoxes() {
-    if (this.boxes?.version !== this.meshVersion) {
+    // (The metric's mesh changes apart from the gas's.)
+    const version = this.meshVersion * 65536 + ((this.together?.remeshes ?? 0) % 65536);
+    if (this.boxes?.version !== version) {
       const leaves = this.tree.leaves();
       const out = new Float32Array(4 * leaves.length);
       leaves.forEach((b, i) => {
         const size = (BS * this.dx0) / (1 << b.level) / this.cfg.problem.box;
         out.set([b.c[0] * size, b.c[1] * size, b.c[2] * size, size], 4 * i);
       });
-      this.boxes = { version: this.meshVersion, boxes: out };
+      const metric = this.metricBoxes(out);
+      this.boxes = { version, boxes: out, ...(metric ? { metric } : {}) };
     }
     return this.boxes;
+  }
+  /**
+   * The blocks of a metric evolved with the gas that are not blocks of the gas (MetricBoxes):
+   * over a hole the gas's mesh coarsens while the metric's stays fine. Null without such a
+   * metric, or where its box is not the gas's cube.
+   */
+  private metricBoxes(gas: Float32Array): MetricBoxes | null {
+    const g = this.together;
+    const c = this.cfg;
+    if (!g || c.ndim !== 3) return null;
+    const side = c.problem.box;
+    const mesh = g.metric.mesh;
+    const ext = g.metric.extent;
+    const lo = domainLo(c);
+    const pos = c.metric?.pos ?? [0, 0, 0];
+    for (let a = 0; a < 3; a++) {
+      if (Math.abs(ext.lo[a] + pos[a] - lo[a]) > 1e-6 * side || Math.abs(ext.hi[a] - ext.lo[a] - side) > 1e-6 * side) return null;
+    }
+    const key = (x: number, y: number, z: number, size: number) => [x, y, z, size].map((v) => Math.round(v * 65536)).join(',');
+    const have = new Set<string>();
+    for (let i = 0; i + 3 < gas.length; i += 4) have.add(key(gas[i], gas[i + 1], gas[i + 2], gas[i + 3]));
+    const top = mesh.leaves.reduce((m, l) => Math.max(m, l.level), 0);
+    const n: [number, number, number] = [mesh.root[0] << top, mesh.root[1] << top, mesh.root[2] << top];
+    const spans = new Uint8Array(n[0] * n[1] * n[2]);
+    const boxes: number[] = [];
+    for (const l of mesh.leaves) {
+      const size = 1 / (mesh.root[0] << l.level);
+      if (have.has(key(l.x * size, l.y * size, l.z * size, size))) continue;
+      boxes.push(l.x * size, l.y * size, l.z * size, size);
+      const w = 1 << (top - l.level);
+      for (let k = l.z * w; k < (l.z + 1) * w; k++) {
+        for (let j = l.y * w; j < (l.y + 1) * w; j++) spans.fill(top - l.level + 1, (k * n[1] + j) * n[0] + l.x * w, (k * n[1] + j) * n[0] + (l.x + 1) * w);
+      }
+    }
+    return { boxes: new Float32Array(boxes), n, spans };
   }
 
   private uploadTree() {

@@ -558,7 +558,7 @@
   {
    "key": "blocks",
    "group": "view",
-   "about": "Outline the blocks of an adaptive mesh"
+   "about": "Outline the blocks of an adaptive mesh; and, in another color, those of a metric evolved with the gas where its mesh is not the gas’s (over a hole)"
   },
   {
    "key": "parts",
@@ -816,7 +816,7 @@
    "key": "showBlocks",
    "link": "blocks",
    "type": "boolean",
-   "about": "Outline the blocks of an adaptive mesh"
+   "about": "Outline the blocks of an adaptive mesh; and, in another color, those of a metric evolved with the gas where its mesh is not the gas’s (over a hole)"
   },
   {
    "key": "showParticles",

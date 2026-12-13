@@ -37,7 +37,11 @@ fn ray_block_line(a: vec3<f32>, b: vec3<f32>, open: i32, m: ptr<function, RayMar
   let e = 0.5 * vol_edge_seg(a, b, at, C.o.y * length(at - C.eye.xyz), smin, smax);
   (*m).col += (1.0 - (*m).alpha) * e * vec3<f32>(0.75, 0.8, 0.9);
   (*m).alpha += (1.0 - (*m).alpha) * e;
-  (*m).on_edge = e > 0.0;
+  // (The metric's blocks where they are not the gas's, in their own color: metric_edge_seg.)
+  let em = 0.6 * metric_edge_seg(a, b, at, C.o.y * length(at - C.eye.xyz), smin, smax);
+  (*m).col += (1.0 - (*m).alpha) * em * vec3<f32>(0.35, 0.9, 0.85);
+  (*m).alpha += (1.0 - (*m).alpha) * em;
+  (*m).on_edge = e > 0.0 || em > 0.0;
 }
 
 fn ray_chord(x: vec3<f32>, x1: vec3<f32>, jitter: f32, m: ptr<function, RayMarch>) {

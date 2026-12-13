@@ -312,7 +312,7 @@ $('colorbar').innerHTML = `
   <label class="scrub" title="Opacity of the gas in the volume view"><input id="opacity" type="range" min="0" max="1" step="0.005" aria-label="Opacity" /><span>Opac<output id="opacity-out"></output></span></label>
   <div class="cb-checks">
     <label class="check" title="Logarithmic color scale"><input id="log" type="checkbox" />Log</label>
-    <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view"><input id="blocks" type="checkbox" checked />Blocks</label>
+    <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view. In the volume view, where a metric evolved with the gas has blocks of its own (over a black hole), those are outlined in teal"><input id="blocks" type="checkbox" checked />Blocks</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
     <label class="check sub" id="fog-check" title="Volume view: draw the gas as a glowing fog. Off, the isosurfaces show alone"><input id="fog" type="checkbox" checked />Fog</label>
     <label class="check sub" id="exact-check" title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>

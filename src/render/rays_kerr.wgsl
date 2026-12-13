@@ -67,6 +67,11 @@ fn ray_rate(x: vec3<f32>, p: vec3<f32>) -> RayRate {
   return RayRate((p - q * lp * l) / (s * n) - q * l, dh * ka + kb * w, r);
 }
 
+// (A fixed hole has no mesh of the metric to outline: render/rays_box.wgsl.)
+fn metric_edge_seg(a: vec3<f32>, b: vec3<f32>, at: vec3<f32>, w: f32, smin: f32, smax: f32) -> f32 {
+  return 0.0;
+}
+
 // The lensed picture: fog along light's path, black where it ends in the hole, the sky where it
 // leaves; with the blocks of an adaptive mesh outlined (C.r.x), their edges where the path
 // meets them, behind the fog in front. (Isosurfaces, tubes and the tool's ball are not drawn:

@@ -33,6 +33,38 @@ struct FineBoxes {
 }
 @group(0) @binding(12) var FINE: texture_3d<f32>;
 @group(0) @binding(13) var<uniform> FB: FineBoxes;
+// The metric's blocks where they are not the gas's (Simulation.blockBoxes): over the view's
+// box, a cell a finest block of the metric, 0 for none and otherwise 1 + log2 of the cells
+// its block spans.
+@group(0) @binding(14) var MSPAN: texture_3d<u32>;
+
+fn metric_cover(d: vec2<f32>, r: vec2<f32>, cell: f32, w: f32, smin: f32, smax: f32) -> f32 {
+  let dd = dot(d, d);
+  if (dd < 1.0e-12) { return 0.0; }
+  let s = dot(r, d) / dd;
+  if (s < smin || s >= smax) { return 0.0; }
+  return clamp(1.25 - length(r - clamp(s, 0.0, 1.0) * d) * cell / w, 0.0, 1.0);
+}
+
+// How near the segment from a to b passes to an edge of the metric's block at `at`, as a
+// line's cover: as render/volume_atlas.wgsl vol_edge_seg, for those blocks.
+fn metric_edge_seg(a: vec3<f32>, b: vec3<f32>, at: vec3<f32>, w: f32, smin: f32, smax: f32) -> f32 {
+  let n = vec3<f32>(textureDimensions(MSPAN));
+  // (At both ends: a piece that crosses the outside of these blocks draws the edges there.)
+  let va = textureLoad(MSPAN, vec3<i32>(clamp(floor((a + 0.5) * n), vec3<f32>(0.0), n - 1.0)), 0).r;
+  let vb = textureLoad(MSPAN, vec3<i32>(clamp(floor((b + 0.5) * n), vec3<f32>(0.0), n - 1.0)), 0).r;
+  let v = select(min(va, vb), max(va, vb), va == 0u || vb == 0u);
+  if (v == 0u) { return 0.0; }
+  // In blocks of that size, from the box's low corner.
+  let span = f32(1u << (v - 1u));
+  let la = (a + 0.5) * n / span;
+  let lb = (b + 0.5) * n / span;
+  let c = round(0.5 * (la + lb));
+  let d = lb - la;
+  let r = c - la;
+  let cell = span / n.x;
+  return max(metric_cover(d.xy, r.xy, cell, w, smin, smax), max(metric_cover(d.yz, r.yz, cell, w, smin, smax), metric_cover(d.zx, r.zx, cell, w, smin, smax)));
+}
 
 // The longest step: in cells of the lens box inside it (of the finer box a point lies in),
 // and as a share of the distance from its middle outside.

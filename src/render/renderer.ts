@@ -133,6 +133,8 @@ const LINE_FLOATS = 7;
  */
 const tubeDepth = (compare: GPUCompareFunction): GPUDepthStencilState => ({ format: 'depth32float', depthWriteEnabled: false, depthCompare: compare });
 const BLOCK_COLOR = [0.75, 0.8, 0.9, 0.22];
+/** The metric's blocks where they are not the gas's (Simulation.blockBoxes): as render/rays_march.wgsl ray_block_line has it. */
+const METRIC_BLOCK_COLOR = [0.35, 0.9, 0.85, 0.3];
 /** Guides through a tool, one color per axis. */
 const GUIDE_COLORS = [
   [1, 0.42, 0.42, 0.85],
@@ -144,7 +146,7 @@ const GUIDE_COLORS = [
  * Edges of a set of axis-aligned boxes (lo xyz and size, in fractions of the box), as line
  * vertices; an edge two blocks share is drawn once.
  */
-export function boxEdges(boxes: Float32Array): Float32Array<ArrayBuffer> {
+export function boxEdges(boxes: Float32Array, color: readonly number[] = BLOCK_COLOR): Float32Array<ArrayBuffer> {
   const seen = new Set<string>();
   const out: number[] = [];
   for (let i = 0; i + 3 < boxes.length; i += 4) {
@@ -161,7 +163,7 @@ export function boxEdges(boxes: Float32Array): Float32Array<ArrayBuffer> {
         const key = `${a}:${lo.map((v) => Math.round(v * 65536)).join(',')}:${Math.round(s * 65536)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push(lo[0] - 0.5, lo[1] - 0.5, lo[2] - 0.5, ...BLOCK_COLOR, hi[0] - 0.5, hi[1] - 0.5, hi[2] - 0.5, ...BLOCK_COLOR);
+        out.push(lo[0] - 0.5, lo[1] - 0.5, lo[2] - 0.5, ...color, hi[0] - 0.5, hi[1] - 0.5, hi[2] - 0.5, ...color);
       }
     }
   }
@@ -655,7 +657,7 @@ export class Renderer {
   }
 
   /** The lensed ray-marcher bound to the volume view's resources (ViewState.lensed), once it is compiled. */
-  private lens: { res: Renderer['volumeRes']; kind: string; box: LensBox | null; pipe: GPURenderPipeline; group: GPUBindGroup } | null = null;
+  private lens: { res: Renderer['volumeRes']; kind: string; box: LensBox | null; spans: GPUTexture | null; pipe: GPURenderPipeline; group: GPUBindGroup } | null = null;
   /** The metric of a run whose metric is stored or evolves, for the lensed view's rays. */
   private lensBox: LensBox | null = null;
   private lensVersion = 0;
@@ -682,15 +684,39 @@ export class Renderer {
    * null while it compiles, which the first lensed frame of a kind of run starts: until then
    * the straight picture is drawn, and the frame after it is ready is drawn anew.
    */
-  private lensVolume(kind: 'kerr' | 'box', box: LensBox | null = null): { pipe: GPURenderPipeline; group: GPUBindGroup } | null {
-    if (this.lens?.res === this.volumeRes && this.lens.kind === kind && this.lens.box === box) return this.lens;
+  /**
+   * The metric's blocks for a lensed march to outline (render/rays_box.wgsl MSPAN): the grid
+   * of Simulation.blockBoxes' `metric`, or one cell of 0 (none).
+   */
+  private metricSpans: { tex: GPUTexture; sim: Simulation | null; version: number } | null = null;
+  private metricSpansOf(sim: Simulation): GPUTexture {
+    const mesh = sim.blockBoxes?.();
+    const m = mesh?.metric ?? null;
+    const version = mesh?.version ?? -1;
+    const have = this.metricSpans;
+    if (have && have.sim === sim && have.version === version) return have.tex;
+    const n = m?.n ?? [1, 1, 1];
+    let tex = have?.tex;
+    if (!tex || tex.width !== n[0] || tex.height !== n[1] || tex.depthOrArrayLayers !== n[2]) {
+      // (The old one may be bound in a frame not yet drawn: destroyed once that has gone.)
+      const old = tex;
+      if (old) this.device.queue.onSubmittedWorkDone().then(() => old.destroy());
+      tex = this.device.createTexture({ label: 'metric blocks', size: n, dimension: '3d', format: 'r8uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    }
+    this.device.queue.writeTexture({ texture: tex }, m?.spans ?? new Uint8Array(1), { bytesPerRow: n[0], rowsPerImage: n[1] }, n);
+    this.metricSpans = { tex, sim, version };
+    return tex;
+  }
+
+  private lensVolume(kind: 'kerr' | 'box', box: LensBox | null = null, spans: GPUTexture | null = null): { pipe: GPURenderPipeline; group: GPUBindGroup } | null {
+    if (this.lens?.res === this.volumeRes && this.lens.kind === kind && this.lens.box === box && this.lens.spans === spans) return this.lens;
     if (!this.lensWait) {
       const res = this.volumeRes;
       this.lensWait = this.volumePipeline(this.atlas !== null, kind)
         .then((pipe) => {
           if (res !== this.volumeRes) return;
           const none = this.noTube.createView();
-          this.lens = { res, kind, box, pipe, group: bindGroup(this.device, pipe, box ? { ...res, 9: none, 10: none, 11: box.texture.createView(), 12: box.fine.createView(), 13: box.fineAt } : { ...res, 9: none, 10: none }) };
+          this.lens = { res, kind, box, spans, pipe, group: bindGroup(this.device, pipe, box ? { ...res, 9: none, 10: none, 11: box.texture.createView(), 12: box.fine.createView(), 13: box.fineAt, 14: spans!.createView() } : { ...res, 9: none, 10: none }) };
         })
         .catch((e) => console.warn('lensed view:', e))
         .finally(() => {
@@ -1311,7 +1337,7 @@ export class Renderer {
     const kind = marched && v.lensed ? lensKind(sim.cfg, v) : null;
     const hole = kind === 'kerr' ? lensOf(sim.cfg, v) : null;
     const box = kind === 'box' ? this.lensBoxOf(sim, v) : null;
-    const lens = hole ? this.lensVolume('kerr') : box ? this.lensVolume('box', box) : null;
+    const lens = hole ? this.lensVolume('kerr') : box ? this.lensVolume('box', box, this.metricSpansOf(sim)) : null;
     // With isosurfaces on, the block grid's pass smooths log10 |field| across coarse cells.
     // With mirror images shown, the slice's position along a mirrored axis is a fraction of the
     // whole configuration: the plane of the computed part it shows is its fold.
@@ -1628,7 +1654,11 @@ export class Renderer {
   private drawLines(rp: GPURenderPassEncoder, sim: Simulation, blocks: boolean) {
     const mesh = blocks ? sim.blockBoxes?.() : null;
     if (mesh && (this.blocksOf?.sim !== sim || this.blocksOf.version !== mesh.version)) {
-      const edges = boxEdges(mesh.boxes);
+      const gas = boxEdges(mesh.boxes);
+      const metric = mesh.metric ? boxEdges(mesh.metric.boxes, METRIC_BLOCK_COLOR) : null;
+      const edges = new Float32Array(gas.length + (metric?.length ?? 0));
+      edges.set(gas);
+      if (metric) edges.set(metric, gas.length);
       this.reserveLines(edges.length + guideLines([0, 0, 0]).length);
       this.device.queue.writeBuffer(this.lineBuf!, 0, edges);
       this.blocksOf = { sim, version: mesh.version, count: edges.length / LINE_FLOATS };
