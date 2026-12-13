@@ -7,6 +7,7 @@ import { conformallyFlat, type MetricField } from '../../gr/stored';
 import { AL, CHI, type Data } from '../../reference/z4c';
 import { boostedStar, boostedStars, tov, type TovStar } from '../../reference/tov';
 import { conformal } from '../../reference/z4c';
+import { prepareStars, starsSolved } from '../../gr/star_pair_solve';
 import type { TovPart } from '../spec';
 
 export const TOV_DEFAULTS = { rhoC: 1.28e-3, K: 100, pressure: 1 };
@@ -31,6 +32,8 @@ export interface TovSetup {
   prims: ((x: number, y: number, z: number, under: Prim) => Prim)[];
   /** Several stars: none is where it started plus its velocity times the time for long, so the run finds the place of a hole itself. */
   track: boolean;
+  /** Several stars: their data are solved for (gr/star_pair_solve.ts), in a worker if a run waits on this first. */
+  prepare?: () => Promise<void>;
 }
 
 const starOf = (part: TovPart, gamma: number): { star: TovStar; rhoC: number; K: number; pf: number; v: [number, number, number]; pos: [number, number, number] } => {
@@ -51,13 +54,20 @@ const starOf = (part: TovPart, gamma: number): { star: TovStar; rhoC: number; K:
 };
 
 /**
- * Several stars, or one moving off the x axis (reference/tov.ts boostedStars): positions are
- * the box's own (`pos` is the origin). The air is the densest star's; each star's gas is
- * painted where it is denser than what is under it.
+ * Several stars, or one moving off the x axis: positions are the box's own (`pos` is the
+ * origin). One star is the boosted star (reference/tov.ts boostedStars). Several are solved
+ * for, so that the constraints hold with both there (reference/star_pair.ts), when first
+ * asked about. The air is the densest star's; each star's gas is painted where it is denser
+ * than what is under it.
  */
 function starsSetup(parts: TovPart[], gamma: number): TovSetup {
   const list = parts.map((p) => starOf(p, gamma));
-  const sup = boostedStars(list.map((s) => ({ star: s.star, v: s.v, at: s.pos })));
+  const specs = list.map((s) => ({ rhoC: s.rhoC, K: s.K, gamma, pressure: s.pf, v: s.v, at: s.pos }));
+  const boosted = list.length === 1 ? boostedStars(list.map((s) => ({ star: s.star, v: s.v, at: s.pos }))) : null;
+  const sup = boosted ?? {
+    gas: (k: number, x: number, y: number, z: number) => starsSolved(specs).gas(k, x, y, z),
+    field: (x: number, y: number, z: number) => starsSolved(specs).field(x, y, z),
+  };
   const rhoC = Math.max(...list.map((s) => s.rhoC));
   const K = list[0].K;
   const air = AIR * rhoC;
@@ -75,7 +85,8 @@ function starsSetup(parts: TovPart[], gamma: number): TovSetup {
     velocity: list.length === 1 ? list[0].v : [0, 0, 0], radius: Math.max(...list.map((s) => s.star.radiusIso)),
     prim: prims[0], prims, track: list.length > 1,
     field: (x, y, z) => sup.field(x, y, z),
-    data: conformal((x) => sup.slice(x), (x) => sup.gam(x)),
+    data: boosted ? conformal((x) => boosted.slice(x), (x) => boosted.gam(x)) : (x, y, z, out) => starsSolved(specs).data(x, y, z, out),
+    prepare: boosted ? undefined : () => prepareStars(specs),
   };
 }
 

@@ -294,6 +294,8 @@ export interface SimConfig {
       data: Data; gamma: number; courant: number; velocity?: [number, number, number]; keep?: number;
       /** Several stars (adaptive mesh): a hole is looked for where the lapse is least, and the metric kept fine there, not where one star would have moved to. */
       track?: boolean;
+      /** Data that take a while to find (several stars': gr/star_pair_solve.ts): awaited before the gas is laid down, so that it is found off the page's thread. */
+      prepare?: () => Promise<void>;
     };
   };
   /** No step longer than this (a metric that evolves steps the gas at its own fixed step). */

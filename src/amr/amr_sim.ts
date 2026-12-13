@@ -911,6 +911,7 @@ export class AmrSim implements Simulation {
   static async create(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: boolean } = {}): Promise<AmrSim> {
     // A tabulated equation of state needs its table on the device (eos/tables.ts).
     await prepareEosTable(gpu.device, cfg.eos, cfg.eosParams);
+    await cfg.metric?.together?.prepare?.();
     const why = refusal(cfg) ?? (implicitPressure(cfg) && implicitBlocksUnsupported(cfg) ? `Implicit pressure: ${implicitBlocksUnsupported(cfg)}` : null);
     if (why) throw new Error(why);
     let lastTried: number | null = null;

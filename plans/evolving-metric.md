@@ -1275,10 +1275,9 @@ written compressed from the page, the headless runner.
   `boostedStar`'s slice (unit test), which is how `vy` and `vz` are done. `conformal()` takes
   the metric alone for its differencing, so the curvature's own differences are not repeated
   twelve times a cell: two stars on 288 blocks set up in 24 s.
-- **Not a solution of the constraints.** The Hamiltonian constraint starts at 2.5e-4 (norm),
-  no worse than one moving star's. But each star is in the other's psi, and its rest mass
-  with it: 3.376 for two stars of 1.506, 24 apart. Solving the constraints for the pair is
-  what would mend that.
+- **Not a solution of the constraints** (and since replaced for two stars: next section).
+  The Hamiltonian constraint starts at 2.5e-4 (norm). Each star is in the other's psi, and
+  its rest mass with it: 3.376 for two stars of 1.506, 24 apart.
 - **Setup.** Two `tov` parts with `domain.amr` (the rule refuses two on the uniform grid:
   the hole's place is read off the adaptive mesh's leaves). Each is painted where it is
   denser than what is under it, its velocity the slice's observers' ((v + beta) / lapse with
@@ -1296,9 +1295,45 @@ written compressed from the page, the headless runner.
 - **Not looked at:** stars passing off-center or in orbit, unequal stars, a saved state of
   two, two holes at once (one place is tracked: the least lapse's).
 
+### Done (2026-12-12): two stars' data solved for
+
+- **The equations** (`reference/star_pair.ts`, float64): conformal thin-sandwich, conformally
+  flat, K = 0. Laplacian(psi) = -2 pi psi^5 E - psi^-7 A^2 / 8; Laplacian(lapse psi) = lapse
+  psi (2 pi psi^4 (E + 2 S) + 7 psi^-8 A^2 / 8); the vector Laplacian of the shift = 16 pi
+  lapse psi^4 S^i + 2 A_ij d_j (lapse psi^-6), with A_ij = psi^6 (L beta)_ij / (2 lapse).
+  Each star's gas moves as a whole at its velocity V: v^i = (V^i + beta^i) / lapse.
+- **Each star keeps its balance and its rest mass.** A constant added to psi across a star
+  is the star in coordinates c^2 times smaller: psi = c psi_0(c^2 r), lapse psi = a c (lapse
+  psi)_0(c^2 r), rho = rho_0(c^2 r), exactly a solution again. Each star gets its c and a
+  from the fields at its center, each pass.
+- **Only the remainder is on the lattice.** psi = 1 + sum of c (psi_0 - 1) + u, and the same
+  for lapse psi with w: the stars' own parts, whose sources are large and end in a corner at
+  the surface, are exact, and u, w (5.7e-3 and 1.6e-2 at most for the preset) are smooth.
+  The lattice and its direct Laplacian solve are the black holes' (`bowen_york.ts`, now
+  exported); the shift by Bowen's potentials (four Laplacians, compact sources); derivatives
+  by three-point differences. Spacings of 1, 0.75 and 0.5 agree to 1e-5 in c, 3e-4 in the
+  total mass, 1e-4 in the gas's velocity; the run uses 1 (302,400 points, ten passes).
+- **Unit test** (`star_pair.test.ts`): one star at rest leaves nothing to solve; for two,
+  the Hamiltonian and momentum constraints are differenced between the lattice's points from
+  what a run is given, and hold to 3% and 5% of their largest terms on a lattice of 1.5.
+- **On the page.** `prepareStars` (gr/star_pair_solve.ts) solves in a worker, 7 s, awaited
+  by `AmrSim.create` before the gas is laid down; the result is kept by what was asked, so
+  the setup compiled again finds it. Asked for without that, it is solved where it is asked
+  for. The fields are read by the cubic through four points (the six of the holes' data cost
+  45 s of the load on the page's thread; now 30 s in all, of which the solve is 7).
+- **Measured:** see docs/numerics.md. Rest mass 3.027 (added metrics: 3.376; two stars
+  alone: 3.012, the 0.5% being the gas's Lorentz factor on a star that is not flattened).
+  Hamiltonian constraint at the start 4.4e-5 against 2.5e-4. Horizon 2.79 against the
+  solve's total mass 2.783 (added metrics: 3.09).
+- **Not looked at:** the central density's fall of 4% before the stars touch (tides, or the
+  grid: one moving star was not run as long on this mesh); stars in orbit or passing
+  off-center; unequal stars; a spacing-of-lattice study in the run itself. The initial-state
+  workers (amr/init_pool.ts) seem not to take a star's setup (its metric holds functions; read from the code, not traced), so the
+  gas and the metric's fields are laid down on the page's thread: most of the 30 s.
+
 ### Not done
 
-- **Mirrors with the adaptive mesh. Two stars' data solved for** (see above).
+- **Mirrors with the adaptive mesh.**
 - **K, the constraint and the wave as pictures** for a star run.
 - **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.
 - **The random GPU tests** were not run with the new part (the unit test that every feature

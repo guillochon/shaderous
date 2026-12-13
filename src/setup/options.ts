@@ -942,7 +942,7 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
     ],
   },
   tov: {
-    kind: 'tov', label: 'Relativistic star', tip: 'A star in equilibrium in general relativity, of the gas p = K \u03c1^\u03b3 (\u03b3 the ideal gas\u2019s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 \u00b5s). Its gas and the metric are evolved together on the run\u2019s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. Two stars (with an adaptive mesh) start on the sum of their two metrics, and may collide',
+    kind: 'tov', label: 'Relativistic star', tip: 'A star in equilibrium in general relativity, of the gas p = K \u03c1^\u03b3 (\u03b3 the ideal gas\u2019s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 \u00b5s). Its gas and the metric are evolved together on the run\u2019s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. Two stars (with an adaptive mesh) start on data solved for with both there, and may collide',
     requires: [{ fact: 'metric.evolve', reason: 'Needs an evolving metric (Gravity: Evolving metric)' }], max: 2,
     make: () => ({ kind: 'tov', rhoC: 1.28e-3, K: 100, pressure: 1 }),
     fields: [

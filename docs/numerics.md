@@ -6050,18 +6050,31 @@ of mass 1.443 to 1.446 from then to 100. A saved state on blocks holds the
 metric's leaves and the gas's conserved leaves as they are (`AmrSim.saveTogether`), and a run
 goes on from them: a star moving at 0.2 saved at 10 and run to 20 has the constraint of the
 run never stopped to every digit and the energy to $`2\times10^{-7}`$. Two stars
-(with the adaptive mesh; `reference/tov.ts` `boostedStars`) start on the sum of their own
-metrics: flat space plus each star's departure from it, each moving at its own velocity in
-any direction (`vx`, `vy`, `vz`), the extrinsic curvature that of fields each carried at
-its star's velocity. That is not a solution of the constraints (each star sits in the
-other's field unanswered), and the rest mass comes out larger than the two stars' own: two
-of 1.506 that start 24 apart have 3.376, each in the other's $`\psi`$. A hole is looked for
-where the lapse is least (read off the gas's cells once it is below 0.15), and the metric
-is kept fine there; only a surface the search converged on is reported. The preset Two
-stars colliding (1.4 each, 24 apart, at 0.15 toward each other; 288 blocks of each mesh, 8
-steps a second on an RTX A5000): the Hamiltonian constraint starts at $`2.5\times10^{-4}`$
-and stays below $`9\times10^{-4}`$, the stars touch near $`t = 48`$, the lapse is below 0.1
-by 70, and a horizon is converged on by 100, of mass 3.085, 3.087, 3.090 at 100, 110, 120.
+(with the adaptive mesh) start on data solved for with both there
+(`reference/star_pair.ts`): the conformal thin-sandwich equations with a conformally flat
+metric $`\psi^4\delta_{ij}`$ and $`K = 0`$, which are the Hamiltonian constraint for
+$`\psi`$, the condition that $`K`$ stays zero for $`\alpha\psi`$, and the momentum
+constraint for the shift, the gas of each star moving as a whole at its velocity (any
+direction: `vx`, `vy`, `vz`), seen by the slice's observers at
+$`(V^i + \beta^i)/\alpha`$. In the other's field, which across a star is nearly a constant
+added to $`\psi`$, a star in balance is the same star in coordinates $`c^2`$ times smaller,
+$`\psi = c\,\psi_0(c^2 r)`$, with the same rest mass; so each star is laid down with its
+own $`c`$ (found with the solution: 1.033 for two of 1.4, 24 apart), and only what the
+stars' own fields leave over is solved for, on the lattice of the black holes' data (spacing
+1 over the stars, each Laplacian solved directly, ten passes, 7 s in a worker). Left out:
+the flattening of a moving star and whatever else is of order $`v^2`$ in the metric. One
+star moving off the x axis is the boosted star itself (`reference/tov.ts` `boostedStars`).
+A hole is looked for where the lapse is least (read off the gas's cells once it is below
+0.15), and the metric is kept fine there; only a surface the search converged on is
+reported. The preset Two stars colliding (1.4 each, 24 apart, at 0.15 toward each other; 288
+blocks of each mesh, 8 steps a second on an RTX A5000, 30 s to load): the rest mass is
+3.027 for two stars of 1.506 (their sum with each star's metric merely added: 3.376), the
+Hamiltonian constraint starts at $`4.4\times10^{-5}`$ (added: $`2.5\times10^{-4}`$) and
+the momentum constraint at $`3\times10^{-6}`$; evolved, the grid's own error takes over
+($`4\times10^{-4}`$ at $`t = 2`$, falling to $`1\times10^{-4}`$ by 40). The central
+density falls 4% by $`t = 40`$ as the stars near each other, the lapse is below 0.1 by 74,
+and a horizon is converged on by 100, of mass 2.788, 2.792, 2.797 at 100, 110, 120, against
+a total mass of 2.783 from the solve.
 Not yet on blocks: mirrors. Of the metric the lapse,
 $`\chi`$ and the size of the shift are fields to draw (from the metric the gas is on); $`K`$,
 the constraint and the wave are not formed for a star. A saved state or checkpoint holds

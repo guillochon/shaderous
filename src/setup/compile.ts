@@ -812,7 +812,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     const K = star.K ?? TOV_DEFAULTS.K;
     // (On refined blocks: the air about the star held at rest, as in the test nr-star-blocks.)
     over('metric', {
-      mass: 0, pos: t.pos, stored: t.field, evolving: true, lapseFloor: 0.1, together: { data: t.data, gamma, courant: 0.25, velocity: t.velocity, keep: t.radius, track: t.track || undefined },
+      mass: 0, pos: t.pos, stored: t.field, evolving: true, lapseFloor: 0.1, together: { data: t.data, gamma, courant: 0.25, velocity: t.velocity, keep: t.radius, track: t.track || undefined, prepare: t.prepare },
       ...(blocks ? { air: { rho: t.air, p: K * t.air ** gamma, under: 100 * t.air } } : {}),
     });
     const pr = problem as unknown as Record<string, unknown>;

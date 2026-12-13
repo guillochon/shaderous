@@ -597,8 +597,7 @@ export interface GalaxyPart {
  * p = K rho^gamma (gamma the ideal gas's) in balance with its own gravity, at the origin, with
  * G = c = 1. The gas and the metric are then evolved together (gr/coupled.ts): on the uniform grid, or
  * with an adaptive mesh the gas on its blocks and the metric on blocks of its own that follow them.
- * Two stars (an adaptive mesh): the metric starts as the sum of each star's own (reference/tov.ts
- * boostedStars).
+ * Two stars (an adaptive mesh): their data are solved for with both there (reference/star_pair.ts).
  */
 export interface TovPart {
   kind: 'tov';

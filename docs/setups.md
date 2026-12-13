@@ -909,7 +909,7 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `momentum` | Momentum | `[x, y, z]`. Default `[0,0,0]` | The hole’s linear momentum, in the plane z = 0. Two holes’ momenta are to sum to zero, or the pair drifts off |
 | `spin` | Spin | `[x, y, z]`. Default `[0,0,0]` | The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data) |
 
-**`tov`** (Relativistic star). A star in equilibrium in general relativity, of the gas p = K ρ^γ (γ the ideal gas’s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 µs). Its gas and the metric are evolved together on the run’s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. Two stars (with an adaptive mesh) start on the sum of their two metrics, and may collide. At most 2
+**`tov`** (Relativistic star). A star in equilibrium in general relativity, of the gas p = K ρ^γ (γ the ideal gas’s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 µs). Its gas and the metric are evolved together on the run’s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. Two stars (with an adaptive mesh) start on data solved for with both there, and may collide. At most 2
 
 | Key | In the dialog | Values | Meaning |
 | --- | --- | --- | --- |
