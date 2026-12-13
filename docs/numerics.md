@@ -5835,11 +5835,12 @@ outline of the horizon are not drawn bent, and are left out; the blocks of an ad
 are outlined by the march itself: the path is taken a piece at a time (a face of the box or
 a chord's start to the first sample, each sample to the next, the last to the face or the
 chord's end), and a piece draws a line a pixel or two wide where it holds the path's nearest
-point to an edge of the block there, so each line is drawn once, whole. Where a metric
-evolved with the gas has blocks that are not the gas's (over a hole the gas's mesh coarsens
-once the gas has gone in, and the metric's stays fine), those are outlined too, in teal:
-straight, as lines, and lensed, by the same march, from a small grid over the box that says
-how large the metric's block is at each place. A chip over
+point to an edge of the block there, so each line is drawn once, whole. A metric
+evolved with the gas has blocks of its own, outlined in teal, and the gas's blocks are drawn
+in gray-blue only where they are others (the two meshes start the same; over a hole the
+gas's coarsens once the gas has gone in, and the metric's stays fine): straight, as lines,
+and lensed, by the same march, from a small grid over the box that says how large the
+metric's block is at each place. A chip over
 the view, and on screenshots and movies, says that a lensed picture is approximate.
 
 **Lensed, with a metric that is stored or evolves** (`render/lens_box.ts`,

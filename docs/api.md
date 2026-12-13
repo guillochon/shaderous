@@ -216,7 +216,7 @@ by `npm run gen`.
 | `zoom` | The view | Slice view: magnification (1 fits the box), up to 1024 (in 1D, up to cells / 4, at most 65536) |
 | `cx` | The view | Slice view: the point at the center of the view, in fractions of the box |
 | `cy` | The view | The same, along the other axis of the slice |
-| `blocks` | The view | Outline the blocks of an adaptive mesh; and, in another color, those of a metric evolved with the gas where its mesh is not the gas’s (over a hole) |
+| `blocks` | The view | Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others |
 | `parts` | The view | Draw the light particles over the gas |
 | `contours` | The view | Contour lines (isosurfaces in the volume view) |
 | `ncont` | The view | How many contours |
@@ -814,7 +814,7 @@ carries each under the key in the second column:
 | `zoom` | `zoom` | Slice view: magnification (1 fits the box), up to 1024 (in 1D, up to cells / 4, at most 65536) |
 | `cx` | `cx` | Slice view: the point at the center of the view, in fractions of the box |
 | `cy` | `cy` | The same, along the other axis of the slice |
-| `showBlocks` | `blocks` | Outline the blocks of an adaptive mesh; and, in another color, those of a metric evolved with the gas where its mesh is not the gas’s (over a hole) |
+| `showBlocks` | `blocks` | Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others |
 | `showParticles` | `parts` | Draw the light particles over the gas |
 | `contours` | `contours` | Contour lines (isosurfaces in the volume view) |
 | `nContours` | `ncont` | How many contours |

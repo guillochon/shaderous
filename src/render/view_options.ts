@@ -59,7 +59,7 @@ export const VIEW_OPTIONS = [
   { key: 'zoom', link: 'zoom', type: 'number', min: 1, max: MAX_ZOOM_1D, doc: `Slice view: magnification (1 fits the box), up to ${MAX_ZOOM} (in 1D, up to cells / 4, at most ${MAX_ZOOM_1D})` },
   { key: 'cx', link: 'cx', type: 'number', min: 0, max: 1, doc: 'Slice view: the point at the center of the view, in fractions of the box' },
   { key: 'cy', link: 'cy', type: 'number', min: 0, max: 1, doc: 'The same, along the other axis of the slice' },
-  { key: 'showBlocks', link: 'blocks', type: 'boolean', doc: 'Outline the blocks of an adaptive mesh; and, in another color, those of a metric evolved with the gas where its mesh is not the gas’s (over a hole)' },
+  { key: 'showBlocks', link: 'blocks', type: 'boolean', doc: 'Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others' },
   { key: 'showParticles', link: 'parts', type: 'boolean', doc: 'Draw the light particles over the gas' },
   { key: 'contours', link: 'contours', type: 'boolean', doc: 'Contour lines (isosurfaces in the volume view)' },
   { key: 'nContours', link: 'ncont', type: 'int', min: 1, max: MAX_CONTOURS, doc: 'How many contours' },

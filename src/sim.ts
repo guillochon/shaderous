@@ -557,10 +557,10 @@ export function pressureNote(s: SolveStats): string {
 }
 
 /**
- * The blocks of a metric evolved on a mesh of its own, where they are not the gas's blocks
- * too: as boxes (x, y, z, size, in fractions of the box), and as a grid over the box of the
- * metric's finest blocks (`n` a side; x fastest), each cell 0 where the metric's block is a
- * block of the gas and otherwise 1 + how many times its block is the finest's size, doubled.
+ * The blocks of a metric evolved on a mesh of its own, beside the gas's: as boxes (x, y, z,
+ * size, in fractions of the box), and as a grid over the box of the metric's finest blocks
+ * (`n` a side; x fastest), each cell 1 + how many times its block is the finest's size,
+ * doubled. An outline draws these first, and the gas's blocks where they are others.
  */
 export interface MetricBoxes {
   boxes: Float32Array;

@@ -2948,17 +2948,17 @@ export class AmrSim implements Simulation {
         const size = (BS * this.dx0) / (1 << b.level) / this.cfg.problem.box;
         out.set([b.c[0] * size, b.c[1] * size, b.c[2] * size, size], 4 * i);
       });
-      const metric = this.metricBoxes(out);
+      const metric = this.metricBoxes();
       this.boxes = { version, boxes: out, ...(metric ? { metric } : {}) };
     }
     return this.boxes;
   }
   /**
-   * The blocks of a metric evolved with the gas that are not blocks of the gas (MetricBoxes):
-   * over a hole the gas's mesh coarsens while the metric's stays fine. Null without such a
-   * metric, or where its box is not the gas's cube.
+   * The blocks of a metric evolved with the gas (MetricBoxes): over a hole the gas's mesh
+   * coarsens while the metric's stays fine. Null without such a metric, or where its box is
+   * not the gas's cube.
    */
-  private metricBoxes(gas: Float32Array): MetricBoxes | null {
+  private metricBoxes(): MetricBoxes | null {
     const g = this.together;
     const c = this.cfg;
     if (!g || c.ndim !== 3) return null;
@@ -2970,16 +2970,12 @@ export class AmrSim implements Simulation {
     for (let a = 0; a < 3; a++) {
       if (Math.abs(ext.lo[a] + pos[a] - lo[a]) > 1e-6 * side || Math.abs(ext.hi[a] - ext.lo[a] - side) > 1e-6 * side) return null;
     }
-    const key = (x: number, y: number, z: number, size: number) => [x, y, z, size].map((v) => Math.round(v * 65536)).join(',');
-    const have = new Set<string>();
-    for (let i = 0; i + 3 < gas.length; i += 4) have.add(key(gas[i], gas[i + 1], gas[i + 2], gas[i + 3]));
     const top = mesh.leaves.reduce((m, l) => Math.max(m, l.level), 0);
     const n: [number, number, number] = [mesh.root[0] << top, mesh.root[1] << top, mesh.root[2] << top];
     const spans = new Uint8Array(n[0] * n[1] * n[2]);
     const boxes: number[] = [];
     for (const l of mesh.leaves) {
       const size = 1 / (mesh.root[0] << l.level);
-      if (have.has(key(l.x * size, l.y * size, l.z * size, size))) continue;
       boxes.push(l.x * size, l.y * size, l.z * size, size);
       const w = 1 << (top - l.level);
       for (let k = l.z * w; k < (l.z + 1) * w; k++) {

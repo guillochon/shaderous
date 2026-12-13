@@ -133,7 +133,7 @@ const LINE_FLOATS = 7;
  */
 const tubeDepth = (compare: GPUCompareFunction): GPUDepthStencilState => ({ format: 'depth32float', depthWriteEnabled: false, depthCompare: compare });
 const BLOCK_COLOR = [0.75, 0.8, 0.9, 0.22];
-/** The metric's blocks where they are not the gas's (Simulation.blockBoxes): as render/rays_march.wgsl ray_block_line has it. */
+/** The metric's blocks (Simulation.blockBoxes), which are drawn before the gas's: as render/rays_march.wgsl ray_block_line has it. */
 const METRIC_BLOCK_COLOR = [0.35, 0.9, 0.85, 0.3];
 /** Guides through a tool, one color per axis. */
 const GUIDE_COLORS = [
@@ -146,8 +146,7 @@ const GUIDE_COLORS = [
  * Edges of a set of axis-aligned boxes (lo xyz and size, in fractions of the box), as line
  * vertices; an edge two blocks share is drawn once.
  */
-export function boxEdges(boxes: Float32Array, color: readonly number[] = BLOCK_COLOR): Float32Array<ArrayBuffer> {
-  const seen = new Set<string>();
+export function boxEdges(boxes: Float32Array, color: readonly number[] = BLOCK_COLOR, seen = new Set<string>()): Float32Array<ArrayBuffer> {
   const out: number[] = [];
   for (let i = 0; i + 3 < boxes.length; i += 4) {
     const [x, y, z, s] = [boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]];
@@ -1654,8 +1653,10 @@ export class Renderer {
   private drawLines(rp: GPURenderPassEncoder, sim: Simulation, blocks: boolean) {
     const mesh = blocks ? sim.blockBoxes?.() : null;
     if (mesh && (this.blocksOf?.sim !== sim || this.blocksOf.version !== mesh.version)) {
-      const gas = boxEdges(mesh.boxes);
-      const metric = mesh.metric ? boxEdges(mesh.metric.boxes, METRIC_BLOCK_COLOR) : null;
+      // (An edge of both meshes is the metric's: its color does not change as the gas's mesh does.)
+      const seen = new Set<string>();
+      const metric = mesh.metric ? boxEdges(mesh.metric.boxes, METRIC_BLOCK_COLOR, seen) : null;
+      const gas = boxEdges(mesh.boxes, BLOCK_COLOR, seen);
       const edges = new Float32Array(gas.length + (metric?.length ?? 0));
       edges.set(gas);
       if (metric) edges.set(metric, gas.length);

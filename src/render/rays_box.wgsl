@@ -33,9 +33,8 @@ struct FineBoxes {
 }
 @group(0) @binding(12) var FINE: texture_3d<f32>;
 @group(0) @binding(13) var<uniform> FB: FineBoxes;
-// The metric's blocks where they are not the gas's (Simulation.blockBoxes): over the view's
-// box, a cell a finest block of the metric, 0 for none and otherwise 1 + log2 of the cells
-// its block spans.
+// The metric's blocks (Simulation.blockBoxes): over the view's box, a cell a finest block of
+// the metric, 0 for none and otherwise 1 + log2 of the cells its block spans.
 @group(0) @binding(14) var MSPAN: texture_3d<u32>;
 
 fn metric_cover(d: vec2<f32>, r: vec2<f32>, cell: f32, w: f32, smin: f32, smax: f32) -> f32 {

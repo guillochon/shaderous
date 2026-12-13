@@ -34,13 +34,14 @@ fn ray_block_line(a: vec3<f32>, b: vec3<f32>, open: i32, m: ptr<function, RayMar
   // path bends, or the block changes, the nearest point can fall between two pieces.)
   let smin = select(select(-0.5, 0.0, (*m).on_edge), -1.0e9, open == -1 || open == 2);
   let smax = select(1.0, 1.0e9, open >= 1);
-  let e = 0.5 * vol_edge_seg(a, b, at, C.o.y * length(at - C.eye.xyz), smin, smax);
-  (*m).col += (1.0 - (*m).alpha) * e * vec3<f32>(0.75, 0.8, 0.9);
-  (*m).alpha += (1.0 - (*m).alpha) * e;
-  // (The metric's blocks where they are not the gas's, in their own color: metric_edge_seg.)
-  let em = 0.6 * metric_edge_seg(a, b, at, C.o.y * length(at - C.eye.xyz), smin, smax);
-  (*m).col += (1.0 - (*m).alpha) * em * vec3<f32>(0.35, 0.9, 0.85);
-  (*m).alpha += (1.0 - (*m).alpha) * em;
+  let w = C.o.y * length(at - C.eye.xyz);
+  // (The metric's blocks in their own color, and the gas's where no edge of the metric's is:
+  // an edge of both does not change color as the gas's mesh changes. metric_edge_seg.)
+  let em = 0.6 * metric_edge_seg(a, b, at, w, smin, smax);
+  let e = select(0.5 * vol_edge_seg(a, b, at, w, smin, smax), 0.0, em > 0.0);
+  let ink = (e * vec3<f32>(0.75, 0.8, 0.9) + em * vec3<f32>(0.35, 0.9, 0.85));
+  (*m).col += (1.0 - (*m).alpha) * ink;
+  (*m).alpha += (1.0 - (*m).alpha) * (e + em);
   (*m).on_edge = e > 0.0 || em > 0.0;
 }
 
