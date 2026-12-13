@@ -11,7 +11,8 @@ describe('several stars, the constraints solved', () => {
     expect(s.passes).toBe(1);
     expect(s.c[0]).toBeCloseTo(1, 12);
     expect(s.a[0]).toBeCloseTo(1, 12);
-    expect(Math.max(...s.fields[0].map(Math.abs))).toBeLessThan(1e-12);
+    // (Not Math.max(...array): a hundred thousand arguments overflow the stack where it is small.)
+    expect(s.fields[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0)).toBeLessThan(1e-12);
     expect(s.adm).toBeCloseTo(1.4, 2);
   });
 
