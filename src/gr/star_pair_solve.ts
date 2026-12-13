@@ -22,6 +22,13 @@ const keep = (key: string, solution: StarsSolution): StarsData => {
   return d;
 };
 
+/** What is kept, as plain numbers: for the workers that lay down a run's gas (amr/init_pool.ts), which would each solve again. */
+export const starsKept = (): { key: string; solution: StarsSolution }[] => [...solved].map(([key, d]) => ({ key, solution: d.solution }));
+/** Keeps a solve made elsewhere (a worker, of the page's). */
+export function adoptStars(key: string, solution: StarsSolution): void {
+  if (!solved.has(key)) keep(key, solution);
+}
+
 /** The stars' data, solved here and now unless already kept. */
 export function starsSolved(stars: readonly StarSpec[]): StarsData {
   const key = keyOf(stars);

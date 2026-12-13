@@ -6067,7 +6067,7 @@ star moving off the x axis is the boosted star itself (`reference/tov.ts` `boost
 A hole is looked for where the lapse is least (read off the gas's cells once it is below
 0.15), and the metric is kept fine there; only a surface the search converged on is
 reported. The preset Two stars colliding (1.4 each, 24 apart, at 0.15 toward each other; 288
-blocks of each mesh, 8 steps a second on an RTX A5000, 30 s to load): the rest mass is
+blocks of each mesh, 8 steps a second on an RTX A5000, 20 s to load): the rest mass is
 3.027 for two stars of 1.506 (their sum with each star's metric merely added: 3.376), the
 Hamiltonian constraint starts at $`4.4\times10^{-5}`$ (added: $`2.5\times10^{-4}`$) and
 the momentum constraint at $`3\times10^{-6}`$; evolved, the grid's own error takes over

@@ -16,9 +16,17 @@ import { meshFilesFor } from '../geometry/store';
 import type { SetupSpec } from '../setup/spec';
 import type { SimConfig } from '../sim';
 import type { BlockAt, LeafState } from './init_cpu';
+import { starsKept } from '../gr/star_pair_solve';
+import type { StarsSolution } from '../reference/star_pair';
 
 export type InitRequest =
-  | { kind: 'setup'; key: string; job: number; setup: SetupSpec; box: number; cfg: Omit<SimConfig, 'problem'>; n: number; dx0: number; levels: number; meshes: Record<string, Uint8Array> }
+  | {
+      kind: 'setup'; key: string; job: number; setup: SetupSpec; box: number; cfg: Omit<SimConfig, 'problem'>; n: number; dx0: number; levels: number; meshes: Record<string, Uint8Array>;
+      /** The run's metric holds functions (a star's, setup/parts/tov.ts): the worker takes the metric its own compiling of the setup gives. */
+      metricFromSetup?: boolean;
+      /** Several stars' solved data (gr/star_pair_solve.ts), so that no worker solves them again. */
+      stars?: { key: string; solution: StarsSolution }[];
+    }
   | { kind: 'indicators'; key: string; job: number; blocks: (BlockAt & { sub: number })[] }
   | { kind: 'leaves'; key: string; job: number; blocks: (BlockAt & { index: number })[] };
 
@@ -73,7 +81,7 @@ function disable(why: string) {
 }
 
 /** The configuration without what cannot cross to a worker, or null if a worker could not rebuild it. */
-function shareable(cfg: SimConfig): { plain: Omit<SimConfig, 'problem'>; setup: SetupSpec } | null {
+function shareable(cfg: SimConfig): { plain: Omit<SimConfig, 'problem'>; setup: SetupSpec; metricFromSetup: boolean } | null {
   try {
     const setup = cfg.problem.setup;
     if (cfg.restart || !setup) return null;
@@ -83,9 +91,18 @@ function shareable(cfg: SimConfig): { plain: Omit<SimConfig, 'problem'>; setup: 
     const keys = new Set([...Object.keys(base), ...Object.keys(mine)]);
     for (const k of keys) if (k !== 'box' && base[k] !== mine[k]) return null;
     const plain = Object.fromEntries(Object.entries(cfg).filter(([k, v]) => k !== 'problem' && typeof v !== 'function'));
+    // A metric that holds functions (a star's): shared if it is the one the setup compiles to,
+    // which a worker then makes for itself.
+    let metricFromSetup = false;
+    if (typeof cfg.metric?.stored === 'function') {
+      const made = compiledFrom(setup).overrides.metric;
+      if (!made || made.stored !== cfg.metric.stored || made.together?.data !== cfg.metric.together?.data || JSON.stringify(made) !== JSON.stringify(cfg.metric)) return null;
+      delete plain.metric;
+      metricFromSetup = true;
+    }
     structuredClone(plain);
     structuredClone(setup);
-    return { plain: plain as Omit<SimConfig, 'problem'>, setup };
+    return { plain: plain as Omit<SimConfig, 'problem'>, setup, metricFromSetup };
   } catch {
     return null;
   }
@@ -109,7 +126,10 @@ export class InitRun {
     try {
       await run.all((w, job) => {
         // (The mesh files the setup refers to: a worker compiles the setup itself. Each builds its own distance field.)
-        w.postMessage({ kind: 'setup', key, job, setup: share.setup, box: cfg.problem.box, cfg: share.plain, n, dx0, levels, meshes: meshFilesFor(share.setup) } satisfies InitRequest);
+        w.postMessage({
+          kind: 'setup', key, job, setup: share.setup, box: cfg.problem.box, cfg: share.plain, n, dx0, levels, meshes: meshFilesFor(share.setup),
+          metricFromSetup: share.metricFromSetup, stars: cfg.metric?.together?.prepare ? starsKept() : undefined,
+        } satisfies InitRequest);
         return (m) => m.kind === 'ready';
       }, READY_MS);
       return run;

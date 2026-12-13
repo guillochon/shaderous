@@ -1327,9 +1327,16 @@ written compressed from the page, the headless runner.
   solve's total mass 2.783 (added metrics: 3.09).
 - **Not looked at:** the central density's fall of 4% before the stars touch (tides, or the
   grid: one moving star was not run as long on this mesh); stars in orbit or passing
-  off-center; unequal stars; a spacing-of-lattice study in the run itself. The initial-state
-  workers (amr/init_pool.ts) seem not to take a star's setup (its metric holds functions; read from the code, not traced), so the
-  gas and the metric's fields are laid down on the page's thread: most of the 30 s.
+  off-center; unequal stars; a spacing-of-lattice study in the run itself. 
+- **The load, faster (2026-12-13).** Of 31 s, 15.6 s were the gas laid down on the page's
+  thread (6.7 million samples of the setup, indicators and leaves): the initial-state
+  workers (amr/init_pool.ts) refused a configuration whose metric holds functions. They now
+  take it when the metric is the one the setup compiles to (each worker makes it for
+  itself), and are sent the solved stars so that none solves again. In a built page: 20 s
+  (solve 7.1, pipelines 2.3, gas 5.6, the metric's fields 3.2 on the page, the rest 1.5),
+  the start the same to every digit. One star's runs take the workers too. Under the
+  development server eleven workers started at once all fail to load (a single one loads),
+  so there the gas is still laid down on the page: not looked into.
 
 ### Not done
 

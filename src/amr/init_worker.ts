@@ -7,6 +7,7 @@ import { radiationOn } from '../radiation/radiation';
 import { makeEos } from '../eos/eos';
 import { loadEosTable } from '../eos/tables';
 import { compileSetup } from '../setup/compile';
+import { adoptStars } from '../gr/star_pair_solve';
 import { putMeshFile } from '../geometry/store';
 import type { SimConfig } from '../sim';
 import { sphSetup } from '../spherical';
@@ -25,8 +26,10 @@ self.onmessage = async (e: MessageEvent<InitRequest>) => {
   try {
     if (m.kind === 'setup') {
       for (const [name, bytes] of Object.entries(m.meshes ?? {})) putMeshFile(name, bytes);
-      const problem = { ...compileSetup(m.setup).problem, box: m.box };
-      const cfg = { ...m.cfg, problem } as SimConfig;
+      for (const s of m.stars ?? []) adoptStars(s.key, s.solution);
+      const compiled = compileSetup(m.setup);
+      const problem = { ...compiled.problem, box: m.box };
+      const cfg = { ...m.cfg, problem, ...(m.metricFromSetup ? { metric: compiled.overrides.metric } : {}) } as SimConfig;
       // A tabulated equation of state's float64 mirror needs its table here too (eos/tables.ts);
       // the pool sends no work before this setup answers.
       await loadEosTable(cfg.eos, cfg.eosParams);
