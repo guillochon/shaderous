@@ -129,6 +129,8 @@ export const SPACETIME_FIELDS: readonly number[] = [43, 44, 45, 46, 47, 48, 49];
 /** Those of them made from the Weyl tensor or the constraints, which are formed only while one is shown. */
 export const SPACETIME_DERIVED: readonly number[] = [47, 48, 49];
 export const SPACETIME_GROUP = 'Spacetime';
+/** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
+export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];
 /** ANEOS materials (eos/aneos_diag.ts): the specific entropy in J/(kg K) and the mass fraction in vapor. Shown only for an ANEOS run. */
 export const ANEOS_FIELDS: readonly number[] = [38, 39];
 /**

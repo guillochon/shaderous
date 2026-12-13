@@ -203,7 +203,8 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
   // 6 million cells, all that time on the page's one thread, which drives the run too.
   const defer = !!opts.deferPressure && cfg.relativity !== 'special' && eosSolves(cfg.eos);
   // Black holes with the metric evolved: the metric's own run (the cells above are its picture).
-  const spacetime = sim instanceof Sim && sim.spacetime ? await sim.spacetime.save() : undefined;
+  // (A star whose metric evolves beside it: the metric and the gas's state as it is, Sim.saveTogether.)
+  const spacetime = sim instanceof Sim && sim.spacetime ? await sim.spacetime.save() : sim instanceof Sim && sim.together ? await sim.saveTogether() : undefined;
   const prim = primitivesFrom(cfg, u1, u2, X, opts.lazyPressure || defer, rel);
   if (defer) delete (prim as Partial<typeof prim>).press;
   return {

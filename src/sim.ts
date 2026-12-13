@@ -35,7 +35,7 @@ import { PF_CLOSED, PF_OPEN, PF_PERIODIC, PressureSolver } from './pressure/mult
 import { cellMark, isSelfGravity, problemUnits, sizedProblem, type Bc3, type ForceRef, type GravityMode, type PointMass, type Problem } from './problems/types';
 import { createBurnPass, type AnyBurnSpec, type Burner } from './burn/burn';
 import { COOLING_MODULES, defaultCoolingParams, galaxyCoolingParams, packCooling, type CoolingKind, type CoolingParams } from './cooling/cooling';
-import type { Restart } from './io/snapshot';
+import type { Restart, SnapshotSpacetime } from './io/snapshot';
 import { heatCells, inFrame, placedSettling, Settler, settlingOf, SETTLE_ROUNDS, SETTLE_TOL, type PlacedStar, type SettleCells, type Settling } from './problems/settle';
 import { laneEmdenCached, polytropeK } from './problems/lane_emden';
 import { packSpecies, speciesConst, speciesGroups, speciesSlot, SPECIES_PER_GROUP } from './species/species';
@@ -2872,7 +2872,6 @@ export class Sim implements Simulation {
     if (tg) {
       // A star: the metric on this grid, evolved beside the gas (gr/coupled.ts).
       try {
-        if (cfg.restart) throw new Error('A saved state of a star with an evolving metric does not hold the metric yet: the run cannot go on from it');
         const lo = domainLo(cfg);
         const pos = cfg.metric?.pos ?? [0, 0, 0];
         const sym = cfg.symmetry ?? [];
@@ -2880,6 +2879,7 @@ export class Sim implements Simulation {
         const metric = await MetricGpu.create(d, { n: [sim.nx, sim.ny, sim.nz], dx: sim.dx, origin: [lo[0] - pos[0], lo[1] - pos[1], lo[2] - pos[2]], edges, matter: true });
         metric.set(tg.data);
         sim.together = await GasAndMetric.create(sim, metric, fixedStep(cfg)!, tg.gamma);
+        if (cfg.restart) sim.resumeTogether(cfg.restart.spacetime);
       } catch (e) {
         sim.destroy();
         throw e;
@@ -2899,6 +2899,37 @@ export class Sim implements Simulation {
     const h = this.togetherTallies.horizon;
     const pos = this.cfg.metric?.pos ?? [0, 0, 0];
     return h ? { center: [pos[0], pos[1], pos[2]], shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
+  }
+
+  /**
+   * A star's run to go on from (Snapshot.spacetime, in the layout of the black holes' so that
+   * files hold it the same way: one "block" of the whole grid): the metric's fields, then the
+   * gas's conserved state as the textures hold it. The file's primitives are not what the run
+   * goes on from: they are converted without the metric (io/capture.ts).
+   */
+  async saveTogether(): Promise<SnapshotSpacetime> {
+    const g = this.together!;
+    const cells = this.nx * this.ny * this.nz;
+    const metric = await g.metric.read();
+    const u1 = await readTexture(this.device, this.state[this.cur][0], this.nx, 4, this.nz, this.ny);
+    const u2 = await readTexture(this.device, this.state[this.cur][1], this.nx, 4, this.nz, this.ny);
+    const fields = new Float32Array(metric.length + 8 * cells);
+    fields.set(metric, 0);
+    fields.set(u1, metric.length);
+    fields.set(u2, metric.length + 4 * cells);
+    return { levels: new Int32Array([0]), locations: new Int32Array([0, 0, 0]), perBlock: fields.length, fields, info: { kind: 'star', n: [this.nx, this.ny, this.nz], ...g.place } };
+  }
+  private resumeTogether(saved: SnapshotSpacetime | undefined): void {
+    const g = this.together!;
+    const cells = this.nx * this.ny * this.nz;
+    const info = saved?.info as { kind?: string; n?: number[]; steps?: number; extra?: number } | undefined;
+    if (!saved || info?.kind !== 'star') throw new Error('This saved state does not hold the metric of its star (it was written before that was kept): the run cannot go on from it');
+    if (!info.n || info.n[0] !== this.nx || info.n[1] !== this.ny || info.n[2] !== this.nz || saved.fields.length <= 8 * cells) throw new Error(`The saved state's metric is on ${info.n?.join(' x ')} cells, the run on ${this.nx} x ${this.ny} x ${this.nz}`);
+    const nm = saved.fields.length - 8 * cells;
+    g.metric.load(saved.fields.subarray(0, nm));
+    writeTexture(this.device, this.state[this.cur][0], this.nx, 4, saved.fields.subarray(nm, nm + 4 * cells), this.nz, this.ny);
+    writeTexture(this.device, this.state[this.cur][1], this.nx, 4, saved.fields.subarray(nm + 4 * cells), this.nz, this.ny);
+    g.resume(info.steps ?? 0, info.extra ?? 0);
   }
 
   /** `count` steps of the gas with the metric (gr/coupled.ts), submitted here: to the end time, a stop or a movie's frame, as the gas's clock holds there. */

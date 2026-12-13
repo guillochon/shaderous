@@ -73,6 +73,17 @@ export class GasAndMetric {
     this.extra += rest;
   }
 
+  /** After the metric and the gas are given a saved state's fields: where that run stood. */
+  resume(steps: number, extra: number): void {
+    this.steps = steps;
+    this.extra = extra;
+    this.metric.exportTo(this.sim.storedMetric!.targets);
+  }
+  /** What resume() takes, to save. */
+  get place(): { steps: number; extra: number } {
+    return { steps: this.steps, extra: this.extra };
+  }
+
   /** After the metric is given its data again (MetricGpu.set) and the gas its own: the start. */
   restart(): void {
     this.steps = 0;

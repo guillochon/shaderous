@@ -64,6 +64,16 @@ fn field_needs_grad(f: u32) -> bool {
 // field together). g_dx is the cell size.
 fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f32) -> f32 {
   if (f >= F_SPACETIME) {
+    // (A star whose metric evolves beside it: the metric the gas is on, which gr_at set for
+    // this cell. The lapse, chi = gamma^(-1/3) and the shift; the others are not formed.)
+    if (GR_STORED) {
+      switch (f - F_SPACETIME) {
+        case 0u { return g_m_al; }
+        case 1u { return pow(max(g_m_sg / g_m_al, 1.0e-30), -2.0 / 3.0); }
+        case 3u { return length(g_m_b); }
+        default { return 0.0; }
+      }
+    }
     switch (f - F_SPACETIME) {
       case 0u { return u1.x; }
       case 1u { return u1.y; }

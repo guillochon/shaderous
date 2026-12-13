@@ -40,7 +40,7 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { horizonRadius } from '../gr/metric_run';
-import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
@@ -1625,7 +1625,7 @@ function syncControls() {
   if (noField(view.field)) view.field = 0;
   syncSpeciesFields(fieldSel);
   for (const g of fieldSel.querySelectorAll('optgroup')) {
-    if (g.label !== 'Magnetic field' && g.label !== 'Radiation') g.hidden = [...g.children].every((o) => (o as HTMLOptionElement).hidden);
+    if (g.label !== 'Magnetic field' && g.label !== 'Radiation' && g.label !== SPACETIME_GROUP) g.hidden = [...g.children].every((o) => (o as HTMLOptionElement).hidden);
   }
   $<HTMLInputElement>('log').disabled = LINEAR_FIELDS.has(view.field);
   const unitSel = $<HTMLSelectElement>('units');
@@ -7063,13 +7063,19 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
   const radGroup = [...sel.querySelectorAll('optgroup')].find((g) => g.label === 'Radiation');
   if (radGroup) radGroup.hidden = !rad;
   // An evolving metric shows its own fields, and no gas.
+  // (A star with its metric shows the gas, and of the metric the lapse, chi and the shift.)
   const st = !!cfg.spacetime;
+  const star = !!cfg.metric?.together;
   for (const g of sel.querySelectorAll('optgroup')) {
-    if (g.label === SPACETIME_GROUP) g.hidden = !st;
-    else if (st) g.hidden = true;
+    if (g.label === SPACETIME_GROUP) {
+      g.hidden = !st && !star;
+      for (const o of g.querySelectorAll('option')) o.hidden = star && !SPACETIME_STAR_FIELDS.includes(Number(o.value));
+    } else if (st) g.hidden = true;
     else if (g !== radGroup && g.label !== 'Magnetic field') g.hidden = false;
   }
-  if (st !== SPACETIME_FIELDS.includes(view.field)) view.field = st ? SPACETIME_FIELDS[0] : 0;
+  if (star) {
+    if (SPACETIME_FIELDS.includes(view.field) && !SPACETIME_STAR_FIELDS.includes(view.field)) view.field = 0;
+  } else if (st !== SPACETIME_FIELDS.includes(view.field)) view.field = st ? SPACETIME_FIELDS[0] : 0;
   if (!rad && RADIATION_FIELDS.includes(view.field)) view.field = 0;
   // The Lorentz factor, only for a relativistic run.
   const sr = cfg.relativity === 'special' || cfg.relativity === 'general';

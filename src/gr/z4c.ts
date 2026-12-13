@@ -169,6 +169,21 @@ export class MetricGpu {
     pass.dispatchWorkgroups(...this.dispatch);
   }
 
+  /** Sets every cell from fields as read() gives them (a saved state's), as they are. */
+  load(fields: Float32Array): void {
+    const [nx, ny, nz] = this.cfg.n;
+    const cells = nx * ny * nz;
+    if (fields.length !== NF * cells) throw new Error(`MetricGpu: ${fields.length} numbers for ${NF} fields of ${cells} cells`);
+    const [U] = this.order;
+    for (let q = 0; q < TEX; q++) {
+      const d = new Float32Array(4 * cells);
+      for (let f = 4 * q; f < Math.min(NF, 4 * q + 4); f++) for (let c = 0; c < cells; c++) d[4 * c + (f & 3)] = fields[f * cells + c];
+      writeTexture(this.device, this.sets[U][q], nx, 4, d, nz, ny);
+    }
+    this.t = 0;
+    this.steps = 0;
+  }
+
   /** Which of the four sets holds the state; the other three in the order a step uses them. */
   private order = [0, 1, 2, 3];
 

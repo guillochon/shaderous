@@ -6034,8 +6034,15 @@ the period of 140 of its radial mode, its rest mass the same to five digits afte
 star of central density $`8\times10^{-3}`$ with 2% less pressure has a horizon by
 $`t = 54`$, of mass 1.43 to 1.45 from then to 100 (the star's is 1.447), in 145 s. Not yet:
 the adaptive mesh on the page (`GasAndMetricBlocks` is in the tests, `nr-star-blocks` and
-`nr-star-moving`), a star off the origin or moving, two stars, a saved state to go on from
-(the metric is not in it, and loading one is refused), and the metric's fields as pictures.
+`nr-star-moving`), a star off the origin or moving, two stars. Of the metric the lapse,
+$`\chi`$ and the size of the shift are fields to draw (from the metric the gas is on); $`K`$,
+the constraint and the wave are not formed for a star. A saved state or checkpoint holds
+the metric's fields and the gas's conserved state as the textures have them
+(`Sim.saveTogether`, in the file's `ShaderousMetric` dataset as one block of the whole
+grid), and a run goes on from those: the collapse saved at 30 and run to 40 has the energy
+of the run never stopped to $`10^{-7}`$ and the constraint to $`10^{-5}`$. The primitives in
+such a file are converted without the metric (the density there is the conserved one), as
+they are for every stored metric.
 
 Thin gas about a star needs three guards, without which whether the star of
 `nr-star-moving` crossed its box depended on where it started to one part in $`10^4`$. The

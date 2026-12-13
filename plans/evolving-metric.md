@@ -1179,13 +1179,36 @@ written compressed from the page, the headless runner.
   test `nr-star-collapse`, which looks at every step, first finds it at 51 to 52, and takes 124 s for the same steps: the page adds no cost of its own); 100 in 145 s. A full box (no mirrors,
   side 40, 64^3) to t = 8: rest mass 1.50612, momentum 1e-6. Restart and play checked.
 
+### Done (2026-12-12): a star's metric as pictures, and in saved states
+
+- **Pictures.** For a star run the field menu's Spacetime group offers the lapse, chi and the
+  size of the shift beside the gas's fields. They come from the stored metric the gas is on,
+  which `gr_at` has set for the cell (`render/field_value.wgsl`, `GR_STORED`): the lapse,
+  (sqrt(gamma))^(-2/3), |beta|. K, the constraint and psi4 are not offered (nothing forms
+  them on the uniform grid). Found on the way: the Spacetime group was offered in every
+  run's menu (the rule that hides a group with nothing left in it showed it again); it is
+  now hidden but for black holes and stars.
+- **Saved states.** `Sim.saveTogether` puts the metric's 22 fields and the gas's two state
+  textures, as they are, in `Snapshot.spacetime` (the black holes' layout with one block:
+  the whole grid; `info.kind` is `star`, with the steps taken), so files and checkpoints
+  hold them with no new format. `Sim.create` with a restart loads both
+  (`MetricGpu.load`, the state textures written over what the file's primitives gave) and
+  refuses a state without them. Measured on the page: the collapse saved at t = 30 (a file
+  of 30 MB), run to 40; loaded, the diagnostics at 30 are the same numbers, and at 40 the
+  energy is -0.72493963 against -0.72493970 never stopped, the constraint 2.23982e-3
+  against 2.23984e-3, the least lapse the same to every digit shown.
+- **Not looked at:** the primitives a file of any stored metric holds are converted as in
+  flat space (`io/capture.ts` gives `metricAt` a hole of mass 0), so its density is the
+  conserved one, and `stats`, `slice` and `probe` say the same; the panel's ranges and the
+  picture are right (the shaders convert). A star run does not go on from them, but they
+  are what another program would read.
+
 ### Not done
 
 - **The adaptive mesh with gas on the page** (`GasAndMetricBlocks`, in the tests only), and
   with it a star off the origin, a moving star, two stars.
-- **A saved state of a star run** does not hold the metric: loading one is refused.
-- **The metric's fields as pictures** for a star run (lapse, constraint): the gas's fields
-  are what is drawn.
+- **K, the constraint and the wave as pictures** for a star run.
+- **The primitives in a stored metric's file** (above).
 - **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.
 - **The random GPU tests** were not run with the new part (the unit test that every feature
   can be placed passes).
