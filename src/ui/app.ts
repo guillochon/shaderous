@@ -43,7 +43,7 @@ import { horizonRadius } from '../gr/metric_run';
 import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
-import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
+import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, lensOf, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
 import type { MhdSpec, PointMass } from '../problems/types';
@@ -204,6 +204,8 @@ side.innerHTML = `
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
       ${field('Contours', number('ncont', `min="1" max="${MAX_CONTOURS}" step="1"`), 'row-ncont', 'How many contour lines the slice and projection views draw, or isosurfaces the volume view draws, when Contours is on (beside the color bar): evenly spaced in log |value| between the ends of the displayed range, the ends themselves left out. A range reaching zero or below is contoured in |value| over the four decades under its largest magnitude')}
       ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)')}
+      ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of gas around a black hole: follow the paths light takes, bent by the hole, in place of straight lines. The hole shows its shadow, and the far side of a disk is seen over and under it. The gas is drawn as fog only: isosurfaces, field lines, particles and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it')}
+      ${field('Sky', select('sky', opt(1, 'Grid') + opt(2, 'Stars') + opt(0, 'None')), 'row-sky', 'Lensed view: what is seen where a ray leaves the box. Grid: lines of latitude and longitude 15° apart, each quadrant of each hemisphere in its own tint, which shows how the hole turns and mirrors what lies behind it. Stars: points of light. None: the background')}
       ${field('Surface opacity', '<input id="isoa" type="range" min="0" max="1" step="0.005" />', 'row-isoa', 'Volume view, with Contours on: how opaque each isosurface is. Below 1 the surfaces behind show through')}
       ${field('Field lines', number('nflines', `min="1" max="${MAX_FIELD_LINES}" step="1"`), 'row-nflines', 'A run with a magnetic field, with Field lines on (beside the color bar): how many lines. In 2D they are contours of the flux function, this many levels: the same magnetic flux passes between any two, so they crowd where the field is strong. In 3D, this many lines traced from seeds that move with the gas, so each stays the same line as the field evolves: thin tubes in the volume view, lines along the field in the plane in the slice view. Colored by the magnetic pressure B^2/2 on a log scale over up to six decades below the strongest, as Guillochon & McCourt (2017) drew theirs: red weak, then yellow, green, cyan, blue, magenta strong')}
     </div>
@@ -1579,6 +1581,13 @@ function syncControls() {
   $('row-turnframe').hidden = !frameOmega();
   $<HTMLInputElement>('turnframe').checked = view.turnWithFrame;
   $<HTMLInputElement>('turnframe').disabled = !marching;
+  // Lensed: a run on the fixed Kerr metric, in the volume view.
+  const lensable = lensOf(cfg, { mode: 'volume', mirrorImages: view.mirrorImages }) !== null;
+  $('row-lensed').hidden = !lensable;
+  $('row-sky').hidden = !lensable || !view.lensed;
+  $<HTMLInputElement>('lensed').checked = view.lensed;
+  $<HTMLInputElement>('lensed').disabled = $<HTMLSelectElement>('sky').disabled = !marching;
+  $<HTMLSelectElement>('sky').value = String(view.sky);
   $<HTMLInputElement>('isoa').value = String(logPos(view.surfaceOpacity, SURFACE_RANGE));
   $<HTMLInputElement>('isoa').disabled = !marching || !view.contours;
   // Field lines: only with a magnetic field, and not through a projection.
@@ -3347,6 +3356,11 @@ function bind() {
   on('box', (el) => (view.box = el.checked));
   on('mirror', (el) => (view.mirrorImages = el.checked));
   on('turnframe', (el) => (view.turnWithFrame = el.checked));
+  on('lensed', (el) => {
+    view.lensed = el.checked;
+    syncControls();
+  });
+  on('sky', (el) => (view.sky = +el.value));
   on('isoa', (el) => (view.surfaceOpacity = logAt(+el.value, SURFACE_RANGE)), 'input');
   // The lines follow the count as it is typed or stepped; leaving the field tidies what it shows.
   const contourCount = (el: HTMLInputElement) => Math.min(MAX_CONTOURS, Math.max(1, Math.round(numOr(el, view.nContours))));
@@ -5945,6 +5959,8 @@ const VEL_ARROW = 48;
 function holeOutlines(): string {
   const m = cfg ? metricOf(cfg) : null;
   if (!m) return '';
+  // (A lensed view shows the hole's shadow: the outline, drawn straight, would be in the wrong place.)
+  if (view.lensed && lensOf(cfg, view)) return '';
   const at = projector();
   const a = m.spin;
   const rH = horizon(m);

@@ -6,6 +6,8 @@
 // (render/volume_uniform.wgsl) or an adaptive mesh's leaf blocks (render/volume_atlas.wgsl).
 #include "render/camera.wgsl"
 #include <volume>
+// Light's paths in place of straight rays (render/rays_kerr.wgsl), where the view asks for them.
+#include <rays>
 
 // Field lines drawn as tubes before the gas (render/fieldtubes.wgsl): their color, and how far
 // along the ray they lie, in r (0 where there is none). The gas in front of a tube is drawn over it.
@@ -211,6 +213,7 @@ fn ball_lines(q: vec3<f32>, d: f32, rd: vec3<f32>) -> BallLine {
 
 @fragment
 fn fs(in: VOut) -> @location(0) vec4<f32> {
+  if (LENSED) { return fs_lensed(in); }
   let ro = C.eye.xyz;
   let rd = normalize(C.fwd.xyz + in.uv.x * C.p.y * C.p.x * C.right.xyz + in.uv.y * C.p.x * C.up.xyz);
 

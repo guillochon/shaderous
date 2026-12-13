@@ -1,6 +1,6 @@
 # Plan: a lensed view (light bent by the metric, in the 3D viewer)
 
-Status (2026-12-13): not started. Written after the evolving metric reached two stars in
+Status (2026-12-13): stages 1 and 2 done (section 9). Written after the evolving metric reached two stars in
 orbit (`plans/evolving-metric.md` section 10) and with gas on a fixed Kerr metric long in
 place (`docs/numerics.md` section 31). Neither is drawn as it would be seen: the volume
 view's rays are straight lines through the box.
@@ -290,3 +290,39 @@ given as a function.
 6. **Mirrors and octants.** The display volume is unfolded for the picture; the lens box
    must be unfolded the same way, including the sign of the shift's and the metric's
    off-diagonal parts across each mirror.
+
+## 9. Done (2026-12-13): stages 1 and 2
+
+- **Reference** (`src/reference/lensing.ts`, `tests/unit/lensing.test.ts`): the equations in
+  any metric (`rayRate`) and in Kerr-Schild's closed form as the shader writes it
+  (`kerrRayRate`, with a rounding for single precision), agreeing to 1e-13; the tests of
+  section 6's first list. Numbers in docs/numerics.md section 31, "The lensed view".
+- **Decided by it.** Fourth order, not the midpoint: with steps limited to a turn of 0.1 and
+  0.3 of the distance from the hole, the midpoint puts the shadow's edge 0.35 M out and
+  fourth order within 0.001 M, at 140 steps for the worst ray. Single precision needs
+  nothing beyond setting |p| to 1 each step (the same edge, the same constants). 256 steps
+  are enough. A ray ends at 1.03 horizon radii.
+- **The lattice** (stage 3's question). Trilinear values with their exact gradient: rays
+  passing at 12 M or more leave within 1e-4 radians at cells of M / 2, but at 8 M the error
+  is 7e-3 and does not fall steadily with the cell (the gradient is first order and uneven
+  along a ray), and at 5.5 M it is 0.1. Stage 3 should start from the smooth interpolant
+  (`lin_smooth`'s B-spline), not the trilinear one.
+- **In the ray-marcher** (`render/rays_kerr.wgsl`, the `<rays>` slot; `renderer.ts`
+  `lensOf`, `lensVolume`). Its own pipeline, compiled when a lensed frame first asks. Not in
+  `gr/metric.wgsl` as planned: the picture's lengths are the view's box, so the hole's
+  place, mass and spin come in the camera's block, and the closed form is written again
+  there. Each step's chord carries the gas's samples, so the metric is evaluated four times
+  a step, not per sample.
+- **Options** `lensed` (link `lens`) and `sky` (0 none, 1 grid, 2 stars; a whole number, not
+  a name), in the View panel for a run on the closed-form Kerr metric. Off by default in
+  every preset.
+- **Looked at:** the torus without spin, with spin, tilted with a field, on the adaptive
+  mesh, and (R, z) revolved. The shadow's size in pixels against 3 sqrt(3) M: within half a
+  pixel. Cost on an RTX A5000: 2.3 ms per million pixels over the straight picture (uniform
+  grid), 2.7 on the adaptive mesh, from screenshots of 8 and 33 million pixels with the
+  readback in both. Not measured: a laptop's GPU; the straight picture's own cost apart
+  from the readback, so the budget of section 5 (half the frame rate) is not checked.
+- **Not done of stage 2:** the GPU tests of section 6 as tests (the shadow's size was
+  measured by hand in the page; `lensed` off is the same shader text as before but for one
+  branch on a constant, not compared bit for bit); the Bondi preset was not looked at; the
+  presets are not switched to `lensed`. Rays that run out of steps are black, uncounted.

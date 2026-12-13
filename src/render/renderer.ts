@@ -1,12 +1,12 @@
 // Volume, slice and projection rendering on the simulation's own device.
 import type { ParticleSet } from '../particles/particles';
-import { rectangular, type GridShape } from '../domain';
+import { domainLo, domainSide, rectangular, type GridShape } from '../domain';
 import { assemble } from '../gpu/shaders';
 import { bindGroup, bindGroupUsed, computePipeline, type Gpu } from '../gpu/device';
 import { countCompile } from '../gpu/progress';
 import { COOLING_MODULES } from '../cooling/cooling';
 import { LINEAR_FIELDS, MAGNETIC_FIELDS } from '../problems/types';
-import { hydroSlots, type DisplayAtlas, type SimConfig, type Simulation } from '../sim';
+import { hydroSlots, metricOf, type DisplayAtlas, type SimConfig, type Simulation } from '../sim';
 import { FieldLines } from './fieldlines';
 import type { ViewFromOptions, ViewMode } from './view_options';
 import { PathTube } from './pathtube';
@@ -102,6 +102,12 @@ export interface ViewState {
    * (setFrameTurn).
    */
   turnWithFrame: boolean;
+  /**
+   * Volume view of gas on the fixed Kerr metric: the rays are light's paths (render/rays_kerr.wgsl,
+   * plans/lensed-view.md), and what one that leaves shows: 0 the background, 1 a grid, 2 stars.
+   */
+  lensed: boolean;
+  sky: number;
 }
 // The table of the view's settings (view_options.ts) names each of these, with its type, and nothing else.
 const _viewTable: ViewFromOptions extends ViewState ? (ViewState extends ViewFromOptions ? true : never) : never = true;
@@ -229,6 +235,8 @@ export const defaultView = (): ViewState => ({
   fieldLineFloor: 0.01,
   mirrorImages: true,
   turnWithFrame: false,
+  lensed: false,
+  sky: 1,
 });
 
 /**
@@ -362,6 +370,34 @@ export function revolvedPoint(p: readonly number[]): { r: number; z: number; phi
 function cylCam(cfg: SimConfig, v: ViewState): [number, number, number, number] {
   const kind = revolvable(cfg) ? (marchedView(cfg, v) ? 2 : axisMirrored(cfg, v) ? 1 : 0) : 0;
   return [kind, kind && AXIS_ODD_FIELDS.has(v.field) ? 1 : 0, 0, 0];
+}
+
+/**
+ * The hole a lensed volume view bends its rays about (ViewState.lensed; Cam.gh, Cam.gl): its
+ * place in the view's box ([-0.5, 0.5]^3) and its mass and spin in the box's units, or null
+ * where the view cannot be lensed: no fixed Kerr metric in closed form (a stored or evolving
+ * metric: plans/lensed-view.md stages 3 and 4), a view that is not ray-marched, or a view's box
+ * that is not a cube of the run's lengths.
+ */
+export function lensOf(cfg: SimConfig, v: Pick<ViewState, 'mode' | 'mirrorImages'>): { center: [number, number, number]; mass: number; spin: number } | null {
+  if (!marchedView(cfg, v)) return null;
+  const m = metricOf(cfg);
+  if (!m || m.stored || !(m.mass > 0)) return null;
+  // An (R, z) run revolved: the view's box is 2 R_max across, the axis through its middle, the
+  // hole on it at its z (the run's second coordinate).
+  if (revolvable(cfg)) {
+    const side = 2 * cfg.problem.box;
+    return { center: [0, 0, m.pos[1] / side], mass: m.mass / side, spin: m.spin / side };
+  }
+  // Along a mirrored axis shown with its image the view's box is twice the computed part, the
+  // mirror plane (the origin) at its middle.
+  const mir = mirrorShown(cfg, v);
+  const lo = domainLo(cfg);
+  const sides = [0, 1, 2].map((a) => (mir[a] ? 2 : 1) * domainSide(cfg, a));
+  if (Math.abs(sides[1] - sides[0]) > 1e-9 * sides[0] || Math.abs(sides[2] - sides[0]) > 1e-9 * sides[0]) return null;
+  const side = sides[0];
+  const center = [0, 1, 2].map((a) => (mir[a] ? m.pos[a] / side : (m.pos[a] - lo[a]) / side - 0.5)) as [number, number, number];
+  return { center, mass: m.mass / side, spin: m.spin / side };
 }
 
 /**
@@ -539,7 +575,7 @@ export class Renderer {
     this.ctx = canvas.getContext('webgpu')!;
     this.format = navigator.gpu.getPreferredCanvasFormat();
     this.ctx.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
-    this.cam = this.device.createBuffer({ size: 224, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.cam = this.device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.viewBuf = this.device.createBuffer({ size: VIEW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.tf = this.device.createTexture({
       size: [256, 1],
@@ -571,8 +607,8 @@ export class Renderer {
     });
   }
 
-  /** The volume view's ray-marchers, by whether they march a 3D adaptive mesh's atlas. */
-  private volumePipes = new Map<boolean, Promise<GPURenderPipeline>>();
+  /** The volume view's ray-marchers, by whether they march a 3D adaptive mesh's atlas and whether their rays are light's paths. */
+  private volumePipes = new Map<string, Promise<GPURenderPipeline>>();
 
   /**
    * The volume view's ray-marcher for a uniform grid or (`atlas`) a 3D adaptive mesh, compiled
@@ -580,15 +616,43 @@ export class Renderer {
    * 0.5 s for the grid's and 1.2 s for the atlas's), which a 2D run never draws. Asked for at the
    * start of a load, it compiles alongside the run's own pipelines.
    */
-  volumePipeline(atlas: boolean): Promise<GPURenderPipeline> {
-    let p = this.volumePipes.get(atlas);
+  volumePipeline(atlas: boolean, lensed = false): Promise<GPURenderPipeline> {
+    const key = `${atlas}|${lensed}`;
+    let p = this.volumePipes.get(key);
     if (!p) {
-      p = this.fullScreen('render/raymarch.wgsl', atlas ? { volume: 'render/volume_atlas.wgsl' } : {}, true);
-      this.volumePipes.set(atlas, p);
-      p.catch(() => this.volumePipes.delete(atlas));
+      p = this.fullScreen('render/raymarch.wgsl', { ...(atlas ? { volume: 'render/volume_atlas.wgsl' } : {}), ...(lensed ? { rays: 'render/rays_kerr.wgsl' } : {}) }, true);
+      this.volumePipes.set(key, p);
+      p.catch(() => this.volumePipes.delete(key));
     }
     countCompile(p);
     return p;
+  }
+
+  /** The lensed ray-marcher bound to the volume view's resources (ViewState.lensed), once it is compiled. */
+  private lens: { res: Renderer['volumeRes']; pipe: GPURenderPipeline; group: GPUBindGroup } | null = null;
+  private lensWait: Promise<void> | null = null;
+  /**
+   * The lensed volume view's pipeline and bind group (no tubes: they are not drawn bent), or
+   * null while it compiles, which the first lensed frame of a kind of run starts: until then
+   * the straight picture is drawn, and the frame after it is ready is drawn anew.
+   */
+  private lensVolume(): { pipe: GPURenderPipeline; group: GPUBindGroup } | null {
+    if (this.lens?.res === this.volumeRes) return this.lens;
+    if (!this.lensWait) {
+      const res = this.volumeRes;
+      this.lensWait = this.volumePipeline(this.atlas !== null, true)
+        .then((pipe) => {
+          if (res !== this.volumeRes) return;
+          const none = this.noTube.createView();
+          this.lens = { res, pipe, group: bindGroup(this.device, pipe, { ...res, 9: none, 10: none }) };
+        })
+        .catch((e) => console.warn('lensed view:', e))
+        .finally(() => {
+          this.lensWait = null;
+          this.stale = true;
+        });
+    }
+    return null;
   }
 
   /**
@@ -1197,6 +1261,9 @@ export class Renderer {
     new Uint32Array(vb, 16, 4).set([nx, ny, nz, side]);
     // Volume view: gas thinner than densityCut is not drawn, whatever the field (0: all of it).
     const marched = marchedView(sim.cfg, v) && !!this.volumePipe;
+    // Light's paths for rays (lensOf), once their ray-marcher is compiled.
+    const hole = marched && v.lensed ? lensOf(sim.cfg, v) : null;
+    const lens = hole ? this.lensVolume() : null;
     // With isosurfaces on, the block grid's pass smooths log10 |field| across coarse cells.
     // With mirror images shown, the slice's position along a mirrored axis is a fraction of the
     // whole configuration: the plane of the computed part it shows is its fold.
@@ -1241,13 +1308,17 @@ export class Renderer {
         ...(this.ball && v.contours ? [...this.ball.pos.map((c) => c - 0.5), this.ball.radius] : [0, 0, 0, 0]),
         // An (R, z) run: mirrored across the axis, or revolved about it.
         ...cylCam(sim.cfg, v),
+        // The hole a lensed view bends its rays about, and the sky behind.
+        ...(hole && lens ? [...hole.center, hole.mass, hole.spin, v.sky, 1, 0] : [0, 0, 0, 0, 0, 0, 0, 0]),
     ]);
     const parity = 4 * (sim.radCur ?? 0) + 2 * sim.cur + sim.speciesCur;
 
     // Everything the picture is drawn from but the state itself. Field lines move with the gas,
     // by the run's clock: while it stands still so do they, and only their number is an input.
     // A range not yet copied for reading back is owed another frame.
-    const lines = this.fieldLines.active(sim, v) ? v.fieldLineCount : 0;
+    // (Not drawn in a lensed view, with the particles: straight geometry. The blocks' outline is the march's own there.)
+    const vl = lens ? { ...v, fieldLines: false } : v;
+    const lines = this.fieldLines.active(sim, vl) ? v.fieldLineCount : 0;
     const inputs = [new Uint32Array(vb).join(), cam.join(), this.canvas.width, this.canvas.height, parity, this.capture, this.guides?.join(), this.orbit?.version, lines].join('|');
     const same = this.drawn?.sim === sim && this.drawn.inputs === inputs;
     if (!force && same && !this.stale && !this.rangeOwed) return false;
@@ -1318,12 +1389,12 @@ export class Renderer {
     const volume = marched;
     // Field lines: traced, and in the volume view drawn as tubes the ray-marcher composites.
     const dpr = this.fixedSize ? 1 : this.canvas.width / Math.max(1, this.canvas.clientWidth);
-    this.fieldLines.encode(enc, sim, v, this.canvas.width, this.canvas.height, dpr, volume);
+    this.fieldLines.encode(enc, sim, vl, this.canvas.width, this.canvas.height, dpr, volume);
     // The path of a mass being placed: into the same targets, among the field lines' tubes.
-    const tubes = (volume && !!this.orbit && this.pathTube.encode(enc, this.orbit, this.fieldLines.tubeTargets(this.canvas.width, this.canvas.height), !this.fieldLines.tubesDrawn)) || this.fieldLines.tubesDrawn;
+    const tubes = !lens && (volume && !!this.orbit && this.pathTube.encode(enc, this.orbit, this.fieldLines.tubeTargets(this.canvas.width, this.canvas.height), !this.fieldLines.tubesDrawn)) || this.fieldLines.tubesDrawn;
     const target = this.capture ? this.captureTarget() : this.ctx.getCurrentTexture();
     // (The particles of an (R, z) run are not revolved with it.)
-    const particles = v.showParticles && !!sim.particles && !revolved;
+    const particles = v.showParticles && !!sim.particles && !revolved && !lens;
     const starlight = particles && this.starlightPass(enc, sim, volume, target.width, target.height);
     const rp = enc.beginRenderPass({
       colorAttachments: [
@@ -1339,11 +1410,11 @@ export class Renderer {
         }
         : {}),
     });
-    rp.setPipeline(volume ? this.volumePipe! : this.pSlice);
-    rp.setBindGroup(0, volume ? (tubes ? this.volumeWithTubes() : this.gVolume!) : this.gSlice!);
+    rp.setPipeline(volume ? (lens?.pipe ?? this.volumePipe!) : this.pSlice);
+    rp.setBindGroup(0, volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : this.gSlice!);
     rp.draw(3);
     // (The blocks of an (R, z) run's half-plane are not outlined in its revolved volume.)
-    if (volume) this.drawLines(rp, sim, v.showBlocks && !revolved);
+    if (volume) this.drawLines(rp, sim, v.showBlocks && !revolved && !lens);
     else if (v.mode !== 'projection' || nz === 1) this.fieldLines.drawFlat(rp);
     if (particles) this.drawParticles(rp, sim, volume, starlight);
     rp.end();

@@ -230,6 +230,8 @@ by `npm run gen`.
 | `flfloor` | The view | Field lines end where \|B\| falls below this fraction of the largest \|B\|, and start only where it is above twice that (default 0.01): lower it to follow a weak field farther out, such as to the surface of a star |
 | `mirror` | The view | Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane) |
 | `turn` | The view | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind) |
+| `lens` | The view | Volume view of gas on a black hole’s fixed Kerr metric: the picture’s rays are the paths light takes, so the hole shows its shadow and the far side of a disk is seen over it. The gas is drawn as fog; isosurfaces, field lines, particles and the outline of the horizon are not drawn (the blocks of an adaptive mesh are outlined along the bent rays). Each frame is one moment of the run, as if it stood still while the light crossed it |
+| `sky` | The view | With `lensed`: what a ray that leaves the box shows. 0 the background, 1 (the default) a grid of latitude and longitude lines 15° apart with each quadrant of each hemisphere in its own tint, 2 stars |
 | `cmap` | The view | Colormap |
 | `cinv` | The view | Colormap run backwards (0 or 1) |
 | `tf` | The view | Volume view: the opacity curve, as x:a points separated by commas |
@@ -826,6 +828,8 @@ carries each under the key in the second column:
 | `fieldLineFloor` | `flfloor` | Field lines end where \|B\| falls below this fraction of the largest \|B\|, and start only where it is above twice that (default 0.01): lower it to follow a weak field farther out, such as to the surface of a star |
 | `mirrorImages` | `mirror` | Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane) |
 | `turnWithFrame` | `turn` | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind) |
+| `lensed` | `lens` | Volume view of gas on a black hole’s fixed Kerr metric: the picture’s rays are the paths light takes, so the hole shows its shadow and the far side of a disk is seen over it. The gas is drawn as fog; isosurfaces, field lines, particles and the outline of the horizon are not drawn (the blocks of an adaptive mesh are outlined along the bent rays). Each frame is one moment of the run, as if it stood still while the light crossed it |
+| `sky` | `sky` | With `lensed`: what a ray that leaves the box shows. 0 the background, 1 (the default) a grid of latitude and longitude lines 15° apart with each quadrant of each hemisphere in its own tint, 2 stars |
 | `colormap` | `cmap` | A name from `describe().colormaps` |
 | `invert` | `cinv` | Run the colormap backwards (true or false) |
 | `tf` | `tf` | Volume view: the opacity curve, as `x:a` points separated by commas (2 to 16 of them; x a fraction of the color range, a the opacity, each 0 to 1), as in a link. The default is `0:0,0.25:0.02,0.6:0.25,1:0.9` |

@@ -186,6 +186,8 @@ const DEFAULT_SLOTS: Slots = {
   // No limit on the block grid's step from the solved pressure, unless AmrSim says a gas has one.
   ap_acc: 'const AP_ACC = false;\nfn ap_pressure_accel(c: vec3<i32>, rho: f32, dx: f32) -> vec3<f32> { return vec3<f32>(0.0); }\n',
   volume: 'render/volume_uniform.wgsl',
+  // The volume view's rays are straight unless the renderer asks for light's paths (render/rays_kerr.wgsl).
+  rays: 'render/rays_off.wgsl',
   flag_species: 'fn species_indicator(c: vec3<i32>) -> f32 { return 0.0; }\n',
   flag_burn: 'fn burn_indicator(c: vec3<i32>, dx: f32) -> f32 { return 0.0; }\n',
   // Face mass flux records in one window (amr/species_index.wgsl) unless AmrSim splits them.

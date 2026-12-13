@@ -5777,6 +5777,64 @@ the slice's plane, and a perspective view the equator and two meridians. A saved
 $`	ilde u/W`$ of the slicing's observers, recovered in float64 with each cell's metric and
 field; `grmhd-rz-bondi` finds them within 0.012% and 0.018% of the flow's.
 
+**The lensed view** (the view option `lensed`; `render/rays_kerr.wgsl`, float64 mirror
+`src/reference/lensing.ts`; `plans/lensed-view.md`). The volume view's rays may be the paths
+light takes in place of straight lines: the hole then shows its shadow, the far side of a
+disk is seen lifted over the hole and its underside below, and the sky behind is turned and
+mirrored about it. Light is followed in 3+1 form, the coordinate time its parameter and the
+covariant momentum $`p_i`$ the unknown beside the position:
+
+```math
+\frac{dx^i}{dt} = \alpha\,\frac{\gamma^{ij} p_j}{|p|} - \beta^i,\qquad
+\frac{dp_i}{dt} = -|p|\,\partial_i\alpha + p_j\,\partial_i\beta^j
+  - \frac{\alpha}{2|p|}\,p_j p_k\,\partial_i\gamma^{jk},\qquad |p|^2 = \gamma^{jk}p_j p_k .
+```
+
+No energy is solved for, so rounding cannot take a ray off the light cone, and the size of
+$`p`$ does not matter: it is set to 1 after each step. On Kerr-Schild, with $`h = 2H`$,
+$`s^2 = 1 + h`$, $`q = h/s^2`$, $`\lambda = l\cdot p`$ and $`w_i = p_j\partial_i l_j`$,
+
+```math
+|p|^2 = p\cdot p - q\lambda^2,\qquad
+\frac{dx}{dt} = \frac{p - q\lambda\,l}{s|p|} - q\,l,\qquad
+\frac{dp_i}{dt} = \partial_i h\left[\frac{|p|}{2s^3} + \frac{\lambda}{s^4} + \frac{\lambda^2}{2s^5|p|}\right]
+  + q\,w_i\left(1 + \frac{\lambda}{s|p|}\right),
+```
+
+with the $`\partial_i H`$ and $`\partial_i l_j`$ of the gas's source. A ray is followed
+backward from the eye by fourth-order steps, each as long as two limits allow: $`p`$ turning
+by 0.1 of its size, and 0.3 of the distance from the hole. The gas is sampled along the
+chord of each step exactly as the straight march samples its ray, so far from the hole a
+step of the ray carries many samples and the bending costs little. A ray ends in the hole
+inside 1.03 horizon radii (followed backward it never crosses the horizon: it stalls just
+outside), or on the sky once 30 box lengths away and going out; the closed form holds
+everywhere, so rays are bent between the eye and the box too. The eye's pixel directions are
+taken as $`p_i`$ in the flat frame, which is right to $`M/r`$ at the eye. The view option
+`sky` says what a ray that leaves shows: the background, a grid of latitude and longitude
+(each quadrant of each hemisphere its own tint, so that an image turned or mirrored reads as
+one), or stars; rays that turn more than a turn and a half about the hole lose the lines and
+stars, whose images there are closer than pixels.
+
+With these steps the reference (`tests/unit/lensing.test.ts`) places the edge of the shadow
+within $`0.001\,M`$ of $`3\sqrt3\,M`$ without spin, and for $`a = 0.9`$ seen from the
+equator within $`0.001\,M`$ of the two orbits of light ($`L_z/E = 2.845`$ and $`-6.832`$);
+turns a ray passing at $`100\,M`$ by $`4M/b + (15\pi/4)(M/b)^2`$ to $`5\times10^{-5}`$
+radians; keeps $`L_z/E`$ to $`5\times10^{-4}`$ and Carter's constant over $`E^2`$ to
+$`5\times10^{-3}`$ on rays passing at 4 to 12 $`M`$, the same in single precision; and ends
+every ray of a picture within 256 steps (a ray that nearly circles the hole takes some 140,
+the midpoint rule with the same steps put the edge $`0.35\,M`$ out). In the page the shadow
+of the hole without spin, seen from 166 and 64 $`M`$, is 66.6 and 167.7 pixels across in a
+picture of 800 (from its area) against 66.8 and 167.7 expected. On an RTX A5000 the lensed
+picture costs 2.3 ms more per million pixels than the straight one on the uniform grid, and
+2.7 ms on the adaptive mesh.
+
+What it is not: each frame is one moment of the run, as if the gas stood still while the
+light crossed it; and the colors are the transfer function's, with no Doppler or
+gravitational shift. Isosurfaces, field lines, particles, the picking of a point and the
+outline of the horizon are not drawn bent, and are left out; the blocks of an adaptive mesh
+are outlined by the march itself, where a ray's sample lies on a block's edge. Runs on a stored
+or evolving metric are not lensed yet.
+
 **Axisymmetric (R, z)** (`gr/metric.wgsl` `gr_xc`). An (R, z) run is the
 plane $`y = 0`$ of the Cartesian Kerr-Schild coordinates: there the components of a vector
 along $`(x, y, z)`$ are its components along the unit vectors of $`(R, \phi, z)`$, and a

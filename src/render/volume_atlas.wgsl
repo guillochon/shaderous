@@ -75,6 +75,16 @@ fn vol_look(p: vec3<f32>) -> Look {
   return Look(vol_read(k, frac), k.cell);
 }
 
+// 1 where p lies within w (in units of the box side) of an edge of its leaf block: the blocks'
+// outline as a march draws it (render/rays_kerr.wgsl), where lines drawn straight would be wrong.
+fn vol_edge(p: vec3<f32>, w: f32) -> f32 {
+  let frac = vol_frac(p);
+  let k = vol_block(frac);
+  let local = frac * k.ncell - k.lo;
+  let near = step(min(local, f32(ABS) - local) * k.cell, vec3<f32>(w));
+  return step(1.5, near.x + near.y + near.z);
+}
+
 // Lookups near one another (a smoothing kernel's taps): the leaf found once, at p, and reused
 // for every tap inside it; a tap past its faces finds its own (vol_look), so either way each
 // reads what vol_look would.
