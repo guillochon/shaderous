@@ -45,7 +45,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { fixedStep, CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -192,7 +192,11 @@ export const VIEW_ONLY_REFUSAL = 'this checkpoint is open for viewing only: load
 
 export type { StreamPackPlan, StreamPackPlanner, StreamPacked } from '../stream/gpu_encode';
 
-import { StoredMetricTextures } from '../gr/stored';
+import { storedCells, StoredMetricTextures, type StoredMetric } from '../gr/stored';
+import { GasAndMetricBlocks, meshForGas } from '../gr/coupled';
+import { MetricBlocks } from '../gr/z4c_blocks';
+import { ball } from '../gr/z4c_mesh';
+import { horizon as findHorizon } from '../gr/z4c_holes';
 export class AmrSim implements Simulation {
   /** The damping zone's probe for the query readout, made on first use. */
   private dampProbe?: Promise<DampProbe>;
@@ -939,7 +943,15 @@ export class AmrSim implements Simulation {
       const invalid: GPUError | null = early ?? later;
       const oom = early ?? (await gpu.device.popErrorScope()) ?? later;
       if (early) await gpu.device.popErrorScope(); // the out-of-memory scope, still open
-      if (!oom && sim && !failure) return sim;
+      if (!oom && sim && !failure) {
+        try {
+          await sim.pairMetric();
+        } catch (e) {
+          sim.destroy();
+          throw e;
+        }
+        return sim;
+      }
       const tried = sim?.cap ?? slots;
       sim?.destroy();
       const next = Math.floor(tried * 0.85 ** cfg.ndim);
@@ -2258,6 +2270,10 @@ export class AmrSim implements Simulation {
     this.resetting = true;
     try {
       await this.resetState();
+      if (this.together) {
+        this.together.restart(this.cfg.metric!.together!.data);
+        this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
+      }
     } finally {
       this.resetting = false;
     }
@@ -3071,6 +3087,7 @@ export class AmrSim implements Simulation {
    */
   encodeSteps(enc: GPUCommandEncoder, count: number, mayHold = false, speculate = 0, split = false): number {
     if (this.cfg.viewOnly) return 0; // a checkpoint to look at: the step's own atlases are not there
+    if (this.together && !this.togetherInside) return this.stepTogether(count);
     if (this.settling || this.compiling) return 0; // a star is still being settled, or the update pass compiling
     this.lastPasses = [];
     if (this.openCycle) {
@@ -4193,6 +4210,95 @@ export class AmrSim implements Simulation {
     this.device.queue.submit([enc.finish()]);
   }
 
+  /** A star (cfg.metric.together): the metric on blocks of its own, evolved beside the gas (gr/coupled.ts). */
+  together?: GasAndMetricBlocks;
+  private togetherInside = false;
+  private togetherTallies: { ham: number; mom: number; lapseMin: number; finite: boolean; ham0: number; horizon: { mass: number; shape: Float64Array; center: [number, number, number] } | null; horizonAt: number; guess: Float64Array | null } =
+    { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
+  /** The horizon of a collapsed star, to draw (as MetricRun's). */
+  get starHorizon(): { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null {
+    const h = this.togetherTallies.horizon;
+    return h ? { center: h.center, shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
+  }
+  /** Where the star is now, from the metric's center: it moves as it started. */
+  private starAt(): [number, number, number] {
+    const v = this.cfg.metric?.together?.velocity ?? [0, 0, 0];
+    const t = this.together?.t ?? 0;
+    return [v[0] * t, v[1] * t, v[2] * t];
+  }
+  private async pairMetric(): Promise<void> {
+    const cfg = this.cfg;
+    const tg = cfg.metric?.together;
+    if (!tg) return;
+    if (cfg.restart) throw new Error('A saved state of a star on an adaptive mesh does not hold its metric yet: the run cannot go on from it');
+    await this.compiled;
+    await this.settled;
+    this.flush();
+    const { roots, dx0 } = this.meshTables;
+    const lo = domainLo(cfg);
+    const pos = cfg.metric?.pos ?? [0, 0, 0];
+    const origin: [number, number, number] = [lo[0] - pos[0], lo[1] - pos[1], lo[2] - pos[2]];
+    // The metric stays at its finest over where the star is, whatever the gas's blocks: once the
+    // gas has fallen into a black hole its blocks coarsen, and the hole is what needs the cells.
+    const also = tg.keep ? (l: number, x: number, y: number, z: number) => ball(this.starAt(), tg.keep!, this.levels, dx0, origin)(l, x, y, z) : undefined;
+    const mesh = meshForGas(this.tree, roots, this.levels, also);
+    const metric = await MetricBlocks.create(this.device, {
+      dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing'],
+      capacity: Math.max(64, 4 * mesh.leaves.length), matter: true,
+    }, mesh);
+    metric.set(tg.data);
+    this.together = await GasAndMetricBlocks.create(this, metric, fixedStep(cfg)!, tg.gamma, this.levels, also);
+  }
+  /** As Sim.stepTogether: steps of the gas with the metric, submitted here, to the end time, a stop or a movie's frame. */
+  private stepTogether(count: number): number {
+    const g = this.together!;
+    const c = this.cfg;
+    if (this.stepsResume()) return 0;
+    this.togetherInside = true;
+    try {
+      const stop = Math.min(c.tEnd, c.tStop ?? Infinity);
+      const left = stop - g.t;
+      const toFrame = c.tFrame === undefined ? Infinity : Math.max(0, Math.ceil((c.tFrame - g.t) / g.dt - 0.5));
+      const whole = Math.min(count, Math.floor(left / g.dt + 1e-6), toFrame, this.togetherTallies.finite ? Infinity : 0);
+      let taken = 0;
+      if (whole > 0) {
+        while (taken < whole && g.stepNow()) taken++;
+        return taken;
+      }
+      if (toFrame > 0 && this.togetherTallies.finite && left > 1e-6 * Math.abs(stop)) return g.stepNow(left) ? 1 : 0;
+      // (Held: the clock then reads dt = 0.)
+      return this.step(1);
+    } finally {
+      this.togetherInside = false;
+    }
+  }
+  /** The metric's tallies, read now. */
+  private async readTogether(): Promise<void> {
+    const g = this.together!;
+    const m = this.togetherTallies;
+    const n = await g.metric.norms();
+    if (this.destroyed || g !== this.together) return;
+    m.ham = n.ham;
+    m.mom = n.mom;
+    m.lapseMin = n.alphaMin;
+    m.finite = n.finite;
+    if (g.steps === 0 || !(m.ham0 > 0)) m.ham0 = n.ham;
+    // A horizon, looked for once the lapse has collapsed, every 0.5 of time, about where the star is.
+    if (n.finite && n.alphaMin < 0.15 && Math.abs(g.t - m.horizonAt) >= 0.5) {
+      m.horizonAt = g.t;
+      const h = g.metric.dxFinest;
+      const center = this.starAt();
+      const reach = 0.2 * this.cfg.problem.box;
+      let hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12, m.guess ? { guess: m.guess } : {});
+      if (!hz.converged && m.guess) hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12);
+      if (this.destroyed || g !== this.together) return;
+      const pos = this.cfg.metric?.pos ?? [0, 0, 0];
+      const ok = hz.found > 0.5 && hz.mass > 0;
+      m.guess = hz.converged && hz.shape ? hz.shape : null;
+      m.horizon = ok ? { mass: hz.mass, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]), center: [pos[0] + center[0], pos[1] + center[1], pos[2] + center[2]] } : null;
+    }
+  }
+
   stepsResume(): Promise<void> | null {
     if (this.compiling) return this.compiled.catch(() => {});
     const waits: Promise<void>[] = [];
@@ -4305,7 +4411,17 @@ export class AmrSim implements Simulation {
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
       if (this.particles && !this.destroyed && !this.particles.empty) diag.particles = (await this.particles.readTotals()) ?? undefined;
-      return unfoldDiagnostics(diag, this.cfg.symmetry);
+      const out = unfoldDiagnostics(diag, this.cfg.symmetry);
+      if (this.together && !this.destroyed) {
+        await this.readTogether();
+        const m = this.togetherTallies;
+        const h = this.starHorizon;
+        out.spacetime = {
+          t: this.together.t, steps: this.together.steps, blocks: this.together.metric.mesh.leaves.length, capacity: this.together.metric.capacity, finestCell: this.together.metric.dxFinest, ham: m.ham, mom: m.mom, lapseMin: m.lapseMin, finite: m.finite, holes: [],
+          horizons: h ? [{ center: h.center, mass: h.mass, spin: NaN, common: false }] : [], mergedAt: null, waveRadius: NaN, psi4: NaN, psi4Re: NaN, psi4Im: NaN, radiated: NaN, mass: NaN, full: false, secondsPerM: 0,
+        };
+      }
+      return out;
     } finally {
       this.stagingBusy = false;
     }
@@ -4708,6 +4824,14 @@ export class AmrSim implements Simulation {
 
   status(): string {
     const s = this.tree.stats();
+    if (this.together) {
+      const m = this.togetherTallies;
+      const parts = [`${s.leaves} blocks of gas, ${this.together.metric.mesh.leaves.length} of the metric`];
+      if (m.horizon) parts.push(`a black hole of mass ${m.horizon.mass.toFixed(3)}`);
+      if (!m.finite) parts.push('stopped: a field is no longer finite');
+      else if (m.ham > m.ham0 * 30 && m.ham > 1e-2) parts.push('the constraints have grown: the run is going wrong (more cells across the star)');
+      return parts.join(', ');
+    }
     const full = this.tree.levelLimit < this.levels
       ? `, block budget limits refinement to ${this.tree.levelLimit} of ${this.levels} levels`
       : this.tree.freeSlots < this.tree.nchild ? `, block budget full (${this.cap} with their parents)` : '';
@@ -4818,6 +4942,13 @@ export class AmrSim implements Simulation {
   }
 
   /** The radiation (E, F) of every leaf cell, four numbers each, the cells in the order of readLeaves(). */
+  /** The stored metric of every leaf's cells (a star's, as the metric beside it last wrote it), in the order of readLeaves(). */
+  async readLeafMetric(): Promise<(o: number) => StoredMetric> {
+    this.flush();
+    const leaves = this.tree.leaves();
+    const [t0, t1, t2] = await Promise.all(this.storedMetric!.fields.map((t) => this.readBoxes(t, leaves, 4)));
+    return storedCells(t0, t1, t2);
+  }
   async readLeafRadiation(): Promise<Float32Array> {
     this.closeCycle();
     this.flush();
@@ -5124,6 +5255,7 @@ export class AmrSim implements Simulation {
   }
 
   destroy() {
+    this.together?.metric.destroy();
     this.storedMetric?.destroy();
     this.walls?.destroy();
     this.li?.destroy();

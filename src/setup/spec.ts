@@ -595,7 +595,8 @@ export interface GalaxyPart {
 /**
  * A relativistic star in equilibrium, of an evolving metric (physics.metric.evolve): the gas
  * p = K rho^gamma (gamma the ideal gas's) in balance with its own gravity, at the origin, with
- * G = c = 1. The gas and the metric are then evolved together on the uniform grid (gr/coupled.ts).
+ * G = c = 1. The gas and the metric are then evolved together (gr/coupled.ts): on the uniform grid, or
+ * with an adaptive mesh the gas on its blocks and the metric on blocks of its own that follow them.
  */
 export interface TovPart {
   kind: 'tov';
@@ -606,6 +607,10 @@ export interface TovPart {
   K?: number;
   /** the pressure the run starts with, as a fraction of the balanced one: a little less sets the star ringing, or tips one past the largest mass into collapse */
   pressure?: number;
+  /** where its center starts ([0, 0, 0]) */
+  pos?: [number, number, number];
+  /** its speed along x, as a fraction of light's (0): the star and its metric boosted */
+  vx?: number;
 }
 
 /** A black hole of an evolving metric (physics.metric.evolve): a puncture, with G = c = 1 and lengths from the origin. */

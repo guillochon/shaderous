@@ -5,7 +5,8 @@
 import type { Prim } from '../../problems/types';
 import { conformallyFlat, type MetricField } from '../../gr/stored';
 import { AL, CHI, type Data } from '../../reference/z4c';
-import { tov, type TovStar } from '../../reference/tov';
+import { boostedStar, tov, type TovStar } from '../../reference/tov';
+import { conformal } from '../../reference/z4c';
 import type { TovPart } from '../spec';
 
 export const TOV_DEFAULTS = { rhoC: 1.28e-3, K: 100, pressure: 1 };
@@ -19,8 +20,13 @@ export interface TovSetup {
   rhoFloor: number;
   pFloor: number;
   prim(x: number, y: number, z: number, under: Prim): Prim;
+  /** The metric the gas starts on and the metric's own data, both from the star's center. */
   field: MetricField;
   data: Data;
+  pos: [number, number, number];
+  velocity: [number, number, number];
+  /** The star's radius (isotropic). */
+  radius: number;
 }
 
 const made = new Map<string, TovStar>();
@@ -39,13 +45,35 @@ export function tovSetup(part: TovPart, gamma: number): TovSetup {
   }
   const s = star;
   const air = AIR * rhoC;
+  const pos: [number, number, number] = [part.pos?.[0] ?? 0, part.pos?.[1] ?? 0, part.pos?.[2] ?? 0];
+  const vx = part.vx ?? 0;
+  if (!(Math.abs(vx) < 0.9)) throw new Error('a relativistic star moves slower than 0.9 of light');
+  if (vx !== 0) {
+    // (Moving: reference/tov.ts boostedStar, the star and its metric boosted along x.)
+    const moving = boostedStar(s, vx);
+    return {
+      star: s, air, rhoFloor: 1e-3 * air, pFloor: 1e-6 * K * air ** gamma, pos, velocity: [vx, 0, 0], radius: s.radiusIso,
+      prim: (x, y, z, under) => {
+        const q = moving.gas(x - pos[0], y - pos[1], z - pos[2]);
+        const rho = Math.max(q.rho, air);
+        const w: Prim = { rho, vx: q.rho > air ? q.vx : 0, vy: 0, vz: 0, p: pf * K * rho ** gamma, s: under.s };
+        if (under.X) w.X = under.X;
+        return w;
+      },
+      field: (x, y, z) => moving.field(x, y, z),
+      data: conformal((x) => moving.slice(x)),
+    };
+  }
   return {
+    pos,
+    velocity: [0, 0, 0],
+    radius: s.radiusIso,
     star: s,
     air,
     rhoFloor: 1e-3 * air,
     pFloor: 1e-6 * K * air ** gamma,
     prim: (x, y, z, under) => {
-      const rho = Math.max(s.at(Math.hypot(x, y, z)).rho, air);
+      const rho = Math.max(s.at(Math.hypot(x - pos[0], y - pos[1], z - pos[2])).rho, air);
       const w: Prim = { rho, vx: 0, vy: 0, vz: 0, p: pf * K * rho ** gamma, s: under.s };
       if (under.X) w.X = under.X;
       return w;

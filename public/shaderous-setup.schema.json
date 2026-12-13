@@ -3437,6 +3437,23 @@
         "description": "The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse",
         "minimum": 0.5,
         "maximum": 1.5
+       },
+       "pos": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "title": "Position",
+        "description": "Where the star’s center starts"
+       },
+       "vx": {
+        "type": "number",
+        "title": "Speed along x",
+        "description": "The star moving along x at this fraction of the speed of light: the star and its metric boosted. An adaptive mesh follows it",
+        "minimum": -0.5,
+        "maximum": 0.5
        }
       },
       "required": [

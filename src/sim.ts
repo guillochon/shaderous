@@ -290,7 +290,7 @@ export interface SimConfig {
      * function of the place from `pos` as `stored` is, at a fixed step of `courant` cells. `gamma`:
      * the gas's adiabatic index. A star that rings, or collapses to a black hole.
      */
-    together?: { data: Data; gamma: number; courant: number };
+    together?: { data: Data; gamma: number; courant: number; velocity?: [number, number, number]; keep?: number };
   };
   /** No step longer than this (a metric that evolves steps the gas at its own fixed step). */
   dtMax?: number;
@@ -1188,7 +1188,7 @@ export function relativityUnsupported(c: SimConfig): string | null {
       // (Mirror symmetry: the stored metric is mirrored with the gas, gpu/shaders.ts storedSlot. A hole's own metric is not.)
       if (speciesGroups(c.problem) > 0 || (c.symmetry?.some((v) => v) && c.metric?.stored === 'kerr-schild')) return 'not with species, or mirror symmetry about a black hole, so far';
       if (m.mass > 0 && !(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
-      if (c.metric?.together && (!m.evolving || c.amrLevels > 0 || !(c.metric.together.courant > 0))) return 'a metric evolved beside the gas: the uniform grid, at a fixed step';
+      if (c.metric?.together && (!m.evolving || !(c.metric.together.courant > 0))) return 'a metric evolved beside the gas: one that evolves, at a fixed step';
       return null;
     }
     if (!(m.mass > 0) || !(Math.abs(m.spin) < m.mass)) return 'the hole\u2019s mass must be positive and its spin below its mass';
@@ -2898,7 +2898,9 @@ export class Sim implements Simulation {
   get starHorizon(): { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null {
     const h = this.togetherTallies.horizon;
     const pos = this.cfg.metric?.pos ?? [0, 0, 0];
-    return h ? { center: [pos[0], pos[1], pos[2]], shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
+    const vel = this.cfg.metric?.together?.velocity ?? [0, 0, 0];
+    const t = this.togetherTallies.horizonAt;
+    return h ? { center: [pos[0] + vel[0] * t, pos[1] + vel[1] * t, pos[2] + vel[2] * t], shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
   }
 
   /**
@@ -2969,7 +2971,8 @@ export class Sim implements Simulation {
       m.horizonAt = g.t;
       const [nx, ny, nz] = g.metric.cfg.n;
       const reach = 0.45 * Math.min(nx, ny, nz) * this.dx * (this.cfg.symmetry?.some((v) => v) ? 2 : 1);
-      const hz = await apparentHorizon(await g.metric.snapshot(), [0, 0, 0], 1.5 * this.dx, reach, this.dx);
+      const vel = this.cfg.metric?.together?.velocity ?? [0, 0, 0];
+      const hz = await apparentHorizon(await g.metric.snapshot(), [vel[0] * g.t, vel[1] * g.t, vel[2] * g.t], 1.5 * this.dx, reach, this.dx);
       if (this.destroyed || g !== this.together) return;
       m.horizon = hz.found > 0.5 && hz.mass > 0 ? { mass: hz.mass, radius: hz.radius, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]) } : null;
     }

@@ -245,7 +245,9 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
       const ph = s.physics ?? {};
       return (ph.gravity ?? 'off') !== 'off' || !!ph.burn || !!ph.radiation || !!ph.cooling || !!ph.driving?.accel || !!ph.shear || !!ph.cosmology || !!ph.cutCells ||
         (!!ph.species && (ph.species === 'aprox13' || (Array.isArray(ph.species) && ph.species.length > 0))) ||
-        (s.domain?.amr ?? 0) > 0 || parts(s).some((p) => p.kind !== 'puncture' && p.kind !== 'tov') ||
+        // (An adaptive mesh: a star's gas takes one, in a whole box; the holes' metric has its own.)
+        ((s.domain?.amr ?? 0) > 0 && (count(s, (p) => p.kind === 'tov') === 0 || !!s.domain?.symmetric || !!s.domain?.mirror || !!s.mesh?.timeBins)) ||
+        parts(s).some((p) => p.kind !== 'puncture' && p.kind !== 'tov') ||
         count(s, (p) => p.kind === 'tov') > 1 || (count(s, (p) => p.kind === 'tov') > 0 && count(s, (p) => p.kind === 'puncture') > 0);
     },
   },
@@ -645,7 +647,7 @@ export const OPTIONS: Option[] = [
     requires: [{ fact: 'physics.relativity', is: 'general' }] },
   { path: 'physics.metric.evolve', label: 'Evolving metric (black holes, or a star)', tip: 'The metric itself is evolved (the Z4c equations with moving punctures, G = c = 1). With black holes among the parts: holes in vacuum, which move, merge and ring, the wave read far out; there is no gas, and the box drawn shows the metric\u2019s fields, which live on a mesh of their own that follows the holes. With a relativistic star among the parts: its gas and the metric together on the run\u2019s own grid; the star holds itself up, rings, or collapses to a black hole', page: 'gravity', control: check, apply: 'restart', default: false,
     requires: [{ fact: 'domain.ndim', is: 3, reason: 'In 3D' }, { fact: 'domain.geometry', is: 'cartesian', reason: 'In Cartesian coordinates' }, { fact: 'physics.relativity', is: 'off', reason: 'Relativity is left off: a star\u2019s gas is relativistic by itself, and the holes have no gas' }, { fact: 'physics.eos', is: 'ideal', reason: 'With the ideal gas' }, { fact: 'parts.puncture', reason: 'Needs a black hole (a puncture) or a relativistic star among the parts' }],
-    excludes: [{ fact: 'metric.blocked', reason: 'No other gas physics, gravity, field, radiation, species, adaptive mesh (the holes\u2019 metric has its own) or other parts; one star, or holes, not both' }] },
+    excludes: [{ fact: 'metric.blocked', reason: 'No other gas physics, gravity, field, radiation, species or other parts; one star, or holes, not both; an adaptive mesh only with a star, in a whole box (no mirrors) and with no per-block timesteps' }] },
   { path: 'physics.metric.extent', label: 'Metric box half-width', tip: 'An evolving metric: how far its own box reaches from the holes\u2019 center, in units of M (a multiple of 64). The waves leave through its faces; farther is cleaner and costs few blocks', page: 'gravity', control: num(64, 1024, { step: 64 }), apply: 'restart', default: 192,
     requires: [{ fact: 'metric.evolve', reason: 'For an evolving metric' }] },
   { path: 'physics.metric.levels', label: 'Refinement about the holes', tip: 'An evolving metric: levels of refinement about each hole below the coarsest cells of 4 M: 5 gives cells of M/8 at the holes, 7 of M/32 (a hole of mass 1/2 needs M/32 to keep its orbit)', page: 'gravity', control: num(3, 9, { integer: true, step: 1 }), apply: 'restart', default: 7,
@@ -946,6 +948,8 @@ export const PART_OPTIONS: Record<PartKind, PartOption> = {
     fields: [
       P({ path: 'rhoC', label: 'Central density', tip: 'The rest-mass density at the center. With K = 100 and \u03b3 = 2: 1.28e-3 is a star of 1.4 solar masses and radius 9.6 (14 km); the mass is largest, 1.64, near 3.2e-3, and a star denser than that collapses', control: num(1e-6, 1, { factor: 1.25 }), default: 1.28e-3 }),
       P({ path: 'K', label: 'K', tip: 'The constant of p = K \u03c1^\u03b3', control: num(1e-3, 1e6, { factor: 2 }), default: 100 }),
+      P({ path: 'pos', label: 'Position', tip: 'Where the star\u2019s center starts', control: { type: 'vec3' }, default: [0, 0, 0] }),
+      P({ path: 'vx', label: 'Speed along x', tip: 'The star moving along x at this fraction of the speed of light: the star and its metric boosted. An adaptive mesh follows it', control: num(-0.5, 0.5, { step: 0.05 }), default: 0 }),
       P({ path: 'pressure', label: 'Starting pressure', tip: 'The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse', control: num(0.5, 1.5, { step: 0.01 }), default: 1 }),
     ],
   },

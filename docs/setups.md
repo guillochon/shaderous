@@ -915,6 +915,8 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | --- | --- | --- | --- |
 | `rhoC` | Central density | a number, 0.000001 to 1. Default `0.00128` | The rest-mass density at the center. With K = 100 and γ = 2: 1.28e-3 is a star of 1.4 solar masses and radius 9.6 (14 km); the mass is largest, 1.64, near 3.2e-3, and a star denser than that collapses |
 | `K` | K | a number, 0.001 to 1000000. Default `100` | The constant of p = K ρ^γ |
+| `pos` | Position | `[x, y, z]`. Default `[0,0,0]` | Where the star’s center starts |
+| `vx` | Speed along x | a number, -0.5 to 0.5. Default `0` | The star moving along x at this fraction of the speed of light: the star and its metric boosted. An adaptive mesh follows it |
 | `pressure` | Starting pressure | a number, 0.5 to 1.5. Default `1` | The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse |
 
 **`field`** (Uniform magnetic field). A uniform field through the whole box, in units where the magnetic pressure is B² / 2

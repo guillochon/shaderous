@@ -1208,10 +1208,50 @@ written compressed from the page, the headless runner.
   1.608e-4 = 0.99 * 100 rho^2. A run with a magnetic field on a stored metric (none is
   offered) keeps the old route.
 
+### Done (2026-12-12): a star on the adaptive mesh, on the page
+
+- **The pair.** `AmrSim.create` makes it once the gas is built (`pairMetric`): a
+  `MetricBlocks` on `meshForGas` of the gas's tree, over the same box and root blocks, its
+  origin the box's low corner from the star's place, outgoing faces, `tg.data` set on it, and
+  `GasAndMetricBlocks`. `encodeSteps` hands the steps to `stepTogether` (as `Sim`'s: whole
+  steps to the end, a stop or a movie's frame, one shorter to land on a stop, then the gas's
+  own held step). Each step is `GasAndMetricBlocks.stepNow`: nothing while the gas awaits an
+  answer (`stepsResume`; `encodeSteps` then returns 0 and the callers wait, as for any
+  adaptive run); else the metric's half, the gas's step, the metric's half. Should the gas
+  take no step after the metric's first half, the half is remembered and not taken again.
+  `reset` re-meshes the metric to the gas's new tree and sets its data again.
+- **Setup.** `physics.metric.evolve` with a `tov` part now takes `domain.amr` (not with
+  mirrors or per-block timesteps: the option rule says so; holes still refuse it). Compiling
+  sets the air (`metric.air`, as the test's), `refineRho` and `refineDense` at a thousandth
+  of the central density, `refineHi` 2, `refineLo` 1, and no per-block timesteps. The part
+  has `pos` and `vx` (the boost of `reference/tov.ts`, along x only), on the uniform grid too.
+  `SimConfig.metric.together` carries the velocity (where the horizon is looked for: the
+  start plus velocity times time) and `keep`, the star's radius.
+- **The metric's mesh about the hole.** In the first collapse on blocks the gas's blocks
+  coarsened once the gas had fallen in, the metric's followed, and the least lapse rose
+  from 0.053 to 0.105 between t = 80 and 90 on cells of 0.75. The metric now stays at its
+  finest within the star's radius of where the star is (`GasAndMetricBlocks.also`): 176
+  blocks of the metric over 64 of gas, the least lapse 0.030 at 85 and 0.028 at 100, the
+  horizon's mass 1.4452, 1.4459, 1.4460 at 76, 85, 100. The mesh is rebuilt only when the
+  gas's is, so a hole that goes on moving after its gas is gone would leave that zone: not
+  looked at.
+- **Tallies, picture, numbers.** `Diagnostics.spacetime` as the uniform grid's, with the
+  metric's blocks; the horizon by `z4c_holes.ts` `horizon` on the blocks; the status line
+  names both meshes' blocks. The lapse, chi and shift pictures needed nothing (the gas's
+  atlas holds the stored metric). `capture.ts` reads the stored metric of the leaves
+  (`AmrSim.readLeafMetric`) for the primitives: `stats` gives 7.86e-3 for the star of 8e-3.
+- **Measured on the page** (RTX A5000): see docs/numerics.md. The boosted star's data take
+  21 s to set up (the extrinsic curvature is differenced at every cell on the page's
+  thread), against 4 s at rest. The page's own play loop was run for 271 steps.
+- **Not run:** the GPU tests `nr-star-blocks` and `nr-star-moving` (their path,
+  `GasAndMetricBlocks.step`, is unchanged).
+
 ### Not done
 
-- **The adaptive mesh with gas on the page** (`GasAndMetricBlocks`, in the tests only), and
-  with it a star off the origin, a moving star, two stars.
+- **A saved state of a star on the adaptive mesh**: the file holds no metric, and loading
+  one is refused. (The gas would have to be written back leaf by leaf as it was, as the
+  uniform grid's is.)
+- **Mirrors with the adaptive mesh, two stars, a boost not along x.**
 - **K, the constraint and the wave as pictures** for a star run.
 - **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.
 - **The random GPU tests** were not run with the new part (the unit test that every feature

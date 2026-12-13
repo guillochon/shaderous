@@ -14,7 +14,7 @@ import type { MovingBody } from '../hydro/moving';
 import { MAX_BODIES } from '../problems/types';
 import { expandTunnel, tunnelDamping, tunnelForceRef, tunnelOf, tunnelPainter, tunnelParams } from './parts/tunnel';
 import { mirrorAxes } from '../domain';
-import { tovSetup } from './parts/tov';
+import { TOV_DEFAULTS, tovSetup } from './parts/tov';
 import { cosmoG, timeAtRedshift, type Cosmology } from '../cosmo';
 import { NET_SPECIES } from '../burn/network';
 import type { AnyBurnSpec } from '../burn/burn';
@@ -806,10 +806,24 @@ export function compileSetup(input: SetupSpec): Compiled {
     const gamma = ph.eosParams?.gamma ?? defaultEosParams().gamma;
     const t = tovSetup(star, gamma);
     over('relativity', 'general');
-    over('metric', { mass: 0, stored: t.field, evolving: true, lapseFloor: 0.1, together: { data: t.data, gamma, courant: 0.25 } });
+    const blocks = (spec.domain?.amr ?? 0) > 0;
+    const K = star.K ?? TOV_DEFAULTS.K;
+    // (On refined blocks: the air about the star held at rest, as in the test nr-star-blocks.)
+    over('metric', {
+      mass: 0, pos: t.pos, stored: t.field, evolving: true, lapseFloor: 0.1, together: { data: t.data, gamma, courant: 0.25, velocity: t.velocity, keep: t.radius },
+      ...(blocks ? { air: { rho: t.air, p: K * t.air ** gamma, under: 100 * t.air } } : {}),
+    });
     const pr = problem as unknown as Record<string, unknown>;
     pr.rhoFloor ??= t.rhoFloor;
     pr.pFloor ??= t.pFloor;
+    if (blocks) {
+      // Only the dense gas asks for refinement, and all of it is at the finest: the star, wherever it is.
+      const dense = 1e-3 * (star.rhoC ?? TOV_DEFAULTS.rhoC);
+      pr.refineRho ??= dense;
+      pr.refineDense ??= dense;
+      over('refineHi', 2);
+      over('refineLo', 1);
+    }
   } else if (ph.metric?.evolve) {
     // Black holes in vacuum (gr/metric_run.ts). The gas of the box drawn is not stepped.
     const holes = parts.filter((p): p is PuncturePart => p.kind === 'puncture').map((p) => ({ m: p.mass ?? 1, at: p.pos ?? [0, 0, 0], p: p.momentum ?? [0, 0, 0], s: p.spin ?? [0, 0, 0] }));
@@ -828,6 +842,8 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('refineLo', mesh.refineLo);
   over('refineRad', mesh.refineRad);
   over('timeBins', mesh.timeBins);
+  // (A star with its metric: every block on the one step the metric takes.)
+  if (ph.metric?.evolve && star) overrides.timeBins = 0;
   over('jeansRefine', mesh.jeansRefine);
   over('radLocalC', ph.radLocalC);
   over('radSolver', ph.radSolver);

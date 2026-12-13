@@ -1,0 +1,68 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "relativistic-star-moving",
+  "name": "Relativistic star",
+  "group": "General relativity",
+  "family": "relativistic-star",
+  "familyName": "Relativistic star (evolving metric)",
+  "variant": "Moving, on an adaptive mesh",
+  "blurb": "The neutron star of 1.4 solar masses moving at a tenth of the speed of light along x, its gas and the metric of spacetime evolved together (G = c = solar mass = 1: lengths of 1.48 km, times of 4.9 µs). The star and its metric start boosted. The gas is on an adaptive mesh, cells of 0.375 where the star is and four times that far away, and the metric on blocks of its own that follow the gas's; both meshes move with the star. Of the metric, the lapse, χ and the shift are among the fields to draw.",
+  "domain": {
+    "ndim": 3,
+    "n": 256,
+    "amr": 2,
+    "box": 96,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off",
+    "G": 0,
+    "riemann": "hllc",
+    "limiter": "mc",
+    "cfl": 0.8,
+    "metric": {
+      "evolve": true
+    }
+  },
+  "parts": [
+    {
+      "kind": "tov",
+      "id": "star",
+      "rhoC": 0.00128,
+      "K": 100,
+      "pressure": 1,
+      "pos": [
+        -24,
+        0,
+        0
+      ],
+      "vx": 0.1
+    }
+  ],
+  "run": {
+    "tEnd": 400,
+    "checkpointDt": 10
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}

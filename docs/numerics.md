@@ -6032,9 +6032,22 @@ outlined where it is found, its mass among the diagnostics. Measured on the page
 $`64^3`$, 22 steps a second): the star of 1.4 solar masses with 1% less pressure rings with
 the period of 140 of its radial mode, its rest mass the same to five digits after 140; the
 star of central density $`8\times10^{-3}`$ with 2% less pressure has a horizon by
-$`t = 54`$, of mass 1.43 to 1.45 from then to 100 (the star's is 1.447), in 145 s. Not yet:
-the adaptive mesh on the page (`GasAndMetricBlocks` is in the tests, `nr-star-blocks` and
-`nr-star-moving`), a star off the origin or moving, two stars. Of the metric the lapse,
+$`t = 54`$, of mass 1.43 to 1.45 from then to 100 (the star's is 1.447), in 145 s. With an
+adaptive mesh (`domain.amr`, a whole box) the gas is on its refined blocks and the metric on
+blocks of its own (`GasAndMetricBlocks`, as the tests `nr-star-blocks` and `nr-star-moving`):
+`AmrSim.encodeSteps` hands the steps to `stepTogether` as the uniform grid does, one
+submission a step, none while the gas awaits a refinement check's answer. The gas denser
+than a thousandth of the central density is kept at the finest level, the air about the
+star is held at rest, and the metric stays at its finest within the star's radius of where
+the star is, whatever the gas's blocks (once the gas has fallen into a hole they coarsen).
+The star may start anywhere (`pos`) and move along x (`vx`: the star and its metric
+boosted, `reference/tov.ts` `boostedStar`); the preset Moving does, at 0.1. Measured on
+the page (RTX A5000, box 96, cells of 0.375 at the star, 176 blocks of each mesh, 13 steps
+a second): at rest the rest mass is the same to seven digits after 107 steps; moving at
+0.1 from $`x = -10`$ the mesh follows (204 blocks, 232 by $`t = 40`$) and the rest mass
+holds to seven digits; the collapse (box 48, cells of 0.19) has a horizon at $`t = 75`$,
+of mass 1.443 to 1.446 from then to 100. Not yet on blocks: a saved state to go on from
+(loading one is refused), mirrors, two stars. Of the metric the lapse,
 $`\chi`$ and the size of the shift are fields to draw (from the metric the gas is on); $`K`$,
 the constraint and the wave are not formed for a star. A saved state or checkpoint holds
 the metric's fields and the gas's conserved state as the textures have them
