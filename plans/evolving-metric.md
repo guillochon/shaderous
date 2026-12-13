@@ -1338,6 +1338,25 @@ written compressed from the page, the headless runner.
   development server eleven workers started at once all fail to load (a single one loads),
   so there the gas is still laid down on the page: not looked into.
 
+### Done (2026-12-13): two stars in orbit
+
+- **Preset** `relativistic-star-orbit`: 1.4 each, 30 apart, vy of -0.14 and 0.14. Numbers in
+  docs/numerics.md: half a turn in 432, a turn in about 870, 28.1 to 30.7 apart, followed
+  to t = 525 on the page (45 s for 25 of time, 428 blocks of the metric).
+- **The start is slow in coordinates**: 7.3 degrees in the first 25, 8.7 in the next, 10 and
+  more after 75. The data's shift is opposite to a star's motion and most of it (0.11 of
+  0.15 at the center of one star), so the gas is nearly at rest to the slice's observers;
+  the run's shift condition (damping 2) drops the data's shift within a time of 1 and
+  builds its own. Not tried: starting the shift's own variable so that the data's shift
+  stays.
+- **Slower than Newton, as it should be.** From rest at 30 the stars reach 22.5 at t = 100
+  (Newton: merged by 87). Total mass over separation is 0.09 to 0.17 on the way, so the
+  far clock's time is a fifth to a third longer; no missing factor.
+- **Not done:** more than 0.6 of a turn; a circular start (0.14 was a guess: the orbit goes
+  in to 28 a quarter turn on and out to 30.7 at half a turn); the waves; the mesh following
+  the stars was not looked at beyond the count of blocks; an inspiral to merger (thousands
+  of time units from 30 apart).
+
 ### Not done
 
 - **Mirrors with the adaptive mesh.**

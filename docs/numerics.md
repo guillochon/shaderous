@@ -6075,6 +6075,15 @@ the momentum constraint at $`3\times10^{-6}`$; evolved, the grid's own error tak
 density falls 4% by $`t = 40`$ as the stars near each other, the lapse is below 0.1 by 74,
 and a horizon is converged on by 100, of mass 2.788, 2.792, 2.797 at 100, 110, 120, against
 a total mass of 2.783 from the solve.
+The preset Two stars in orbit (30 apart, at 0.14 across the line between them): the stars go
+half round in 432 and turn steadily at 10.3 degrees in 25 after the first 100 (a turn in
+870), between 28.1 and 30.7 apart; the rest mass holds to the five digits printed, the
+Hamiltonian constraint stays at $`2	imes10^{-4}`$, and the central density is within 11%
+of its start (followed to $`t = 525`$). Kepler's rate at that separation is 0.0104; with the
+separation taken as the areal one (larger by the mass, 2.8) and the first relativistic
+correction, 0.0080; measured, 0.0072. Released from rest 30 apart, the stars are 22.5 apart
+at $`t = 100`$, where Newton has them merged at 87: a body falling into a mass of 2.8 from
+there takes about a fifth longer by the far clock, and these fall a third longer.
 Not yet on blocks: mirrors. Of the metric the lapse,
 $`\chi`$ and the size of the shift are fields to draw (from the metric the gas is on); $`K`$,
 the constraint and the wave are not formed for a star. A saved state or checkpoint holds

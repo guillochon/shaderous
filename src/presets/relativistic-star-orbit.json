@@ -1,0 +1,81 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "relativistic-star-orbit",
+  "name": "Relativistic star",
+  "group": "General relativity",
+  "family": "relativistic-star",
+  "familyName": "Relativistic star (evolving metric)",
+  "variant": "Two stars in orbit",
+  "blurb": "Two neutron stars of 1.4 solar masses each, 30 apart (44 km), moving past each other at 0.14 of the speed of light, their gas and the metric of spacetime evolved together (G = c = solar mass = 1: lengths of 1.48 km, times of 4.9 µs). The starting metric is solved for with both stars there, so that the constraints hold. They go round each other once in about 870 (4.3 ms), between 28 and 31 apart; the gravitational waves they give off would bring them together only after several turns. The gas is on an adaptive mesh, cells of 0.375 where the stars are, and the metric on blocks of its own. Of the metric, the lapse, χ and the shift are among the fields to draw.",
+  "domain": {
+    "ndim": 3,
+    "n": 256,
+    "amr": 2,
+    "box": 96,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off",
+    "G": 0,
+    "riemann": "hllc",
+    "limiter": "mc",
+    "cfl": 0.8,
+    "metric": {
+      "evolve": true
+    }
+  },
+  "parts": [
+    {
+      "kind": "tov",
+      "id": "star-a",
+      "rhoC": 0.00128,
+      "K": 100,
+      "pressure": 1,
+      "pos": [
+        -15,
+        0,
+        0
+      ],
+      "vy": -0.14
+    },
+    {
+      "kind": "tov",
+      "id": "star-b",
+      "rhoC": 0.00128,
+      "K": 100,
+      "pressure": 1,
+      "pos": [
+        15,
+        0,
+        0
+      ],
+      "vy": 0.14
+    }
+  ],
+  "run": {
+    "tEnd": 900,
+    "checkpointDt": 25
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice"
+  }
+}
