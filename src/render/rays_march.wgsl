@@ -136,7 +136,8 @@ fn sky_color(d: vec3<f32>, turned: f32) -> vec3<f32> {
     let dlat = abs(lat / st - round(lat / st)) * st;
     let dlon = abs(lon / st - round(lon / st)) * st * cos(lat);
     let g = 1.0 - smoothstep(0.5 * w, w, min(dlat, dlon));
-    return mix(base, select(vec3<f32>(0.55, 0.6, 0.7), vec3<f32>(0.3, 0.33, 0.4), light), 0.7 * g * fine);
+    // (Amber: the blocks' outline and the box's are gray-blue, and these are not to be taken for them.)
+    return mix(base, select(vec3<f32>(0.9, 0.66, 0.28), vec3<f32>(0.62, 0.4, 0.08), light), 0.7 * g * fine);
   }
   // Stars: cells of equal area (longitude by sin latitude), under half of them with a star.
   let cells = vec2<f32>(192.0, 96.0);

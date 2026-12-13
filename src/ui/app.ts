@@ -117,7 +117,7 @@ function viewChip(): { tag: string; text: string; title: string } | null {
   const paras = ['The rays of this picture follow the paths light takes, bent by gravity, with approximations.'];
   if (view.sky === 1) {
     paras.push(
-      'The colors behind the gas are the sky, not the data: a ray that leaves the box lands on a far sphere painted to show how the picture is bent. Each quarter of longitude in each hemisphere has its own tint (the northern ones brighter), so you can tell which part of the sky an image is of and whether it is turned or mirrored. The curves are lines of latitude and longitude 15° apart, not blocks: they are thick where the sky is magnified, thin and dotted where it is squeezed, and speckle next to a shadow, where their images crowd together. The color scale colors only the gas.',
+      'The colors behind the gas are the sky, not the data: a ray that leaves the box lands on a far sphere painted to show how the picture is bent. Each quarter of longitude in each hemisphere has its own tint (the northern ones brighter), so you can tell which part of the sky an image is of and whether it is turned or mirrored. The amber curves are lines of latitude and longitude 15° apart (the blocks’ outline is gray-blue): they are thick where the sky is magnified, thin and dotted where it is squeezed, and speckle next to a shadow, where their images crowd together. The color scale colors only the gas.',
     );
   } else if (view.sky === 2) {
     paras.push('The points of light behind the gas are a painted sky of stars, not data: a ray that leaves the box lands on it, so the stars show how the picture is bent. They crowd into arcs and rings near a shadow.');
