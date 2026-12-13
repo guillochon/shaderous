@@ -41,8 +41,11 @@ const solitonBinary: FlowDef<SolitonPair> = {
   wholeBox: true,
   requires: [
     { fact: 'domain.ndim', is: 3, reason: 'The wavefunction is evolved on a 3D grid' },
-    { fact: 'mesh.adaptive', is: false, reason: 'The spectral solver needs a uniform grid' },
     { fact: 'physics.gravity', is: 'periodic', reason: 'The potential is solved by FFT: periodic self-gravity' },
+  ],
+  excludes: [
+    { fact: 'mesh.adaptive', reason: 'The spectral solver needs a uniform grid' },
+    { fact: 'quantum.blocked', reason: 'Fuzzy dark matter evolves a wavefunction alone on a periodic Cartesian cube, in jaxion’s units (no gas physics, units, mirrors or other parts)' },
   ],
   fields: {
     m22: { label: 'Boson mass m22', default: 1, min: 0.1, max: 10, factor: 2, tip: 'Mass of the boson in units of 1e-22 eV. Waves and solitons shrink as it grows' },

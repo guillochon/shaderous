@@ -22,6 +22,7 @@
 import { assemble } from '../gpu/shaders';
 import { bindGroup, computePipeline } from '../gpu/device';
 import { Reducer, SUM } from '../gpu/reduce';
+import { beginPass } from '../gpu/timing';
 import type { Problem } from '../problems/types';
 import { fdmTimestep } from './units';
 
@@ -56,17 +57,20 @@ export interface FdmSettings {
 }
 
 /** Why a grid cannot carry a wavefunction, or null if it can. */
-export function fdmGridIssue(n: number, ndim: number, amrLevels: number, device: GPUDevice): string | null {
-  if (ndim !== 3 || amrLevels > 0) return 'fuzzy dark matter runs on a uniform 3D grid';
-  if ((n & (n - 1)) !== 0 || n < 16 || n > FFT_TOTAL) return `fuzzy dark matter needs a power of two from 16 to ${FFT_TOTAL} cells per side, not ${n}`;
+export function fdmGridIssue(n: number, ndim: number, amrLevels: number, limits?: GPUSupportedLimits): string | null {
+  if (ndim !== 3 || amrLevels > 0) return 'runs on a uniform 3D grid';
+  if ((n & (n - 1)) !== 0 || n < 16 || n > FFT_TOTAL) return `needs a power of two from 16 to ${FFT_TOTAL} cells per side, not ${n}`;
   const bytes = 8 * n ** 3;
-  if (bytes > device.limits.maxStorageBufferBindingSize || bytes > device.limits.maxBufferSize) {
+  if (limits && (bytes > limits.maxStorageBufferBindingSize || bytes > limits.maxBufferSize)) {
     return `a ${n}³ wavefunction (${(bytes / 2 ** 20).toFixed(0)} MB) is more than this GPU binds in one buffer: pick a lower resolution`;
   }
   return null;
 }
 
 export class FdmRun {
+  /** GPU bytes per cell: the wavefunction and the auxiliary field, one complex float32 each. */
+  static readonly cellBytes = 16;
+
   readonly device: GPUDevice;
   readonly n: number;
   readonly dx: number;
@@ -81,7 +85,7 @@ export class FdmRun {
   /** the step, and the time it was cut to reach (a whole number of steps from where it was set) */
   dt = 0;
   private aim = Infinity;
-  private rhoMean = 0;
+  rhoMean = 0;
 
   /** Fdm blocks: kicks of half a step and of a whole one (otherwise the same). */
   private fdmHalf: GPUBuffer;
@@ -130,7 +134,13 @@ export class FdmRun {
 
   static async create(device: GPUDevice, n: number, box: number, settings: FdmSettings, targets: FdmTargets): Promise<FdmRun> {
     if (!settings.problem.quantum) throw new Error(`${settings.problem.label} has no wavefunction to evolve`);
+    device.pushErrorScope('out-of-memory');
     const run = new FdmRun(device, n, box, settings);
+    const oom = await device.popErrorScope();
+    if (oom) {
+      run.destroy();
+      throw new Error(`out of GPU memory for a ${n}³ wavefunction: ${oom.message}`);
+    }
     const d = device;
     const code = assemble('fdm/fft.wgsl');
     const pass = (label: string, c: Record<string, number>) => computePipeline(d, code, label, c);
@@ -177,16 +187,25 @@ export class FdmRun {
    * The step for running toward `stop`: jaxion's (with the CFL number as its safety factor),
    * shortened so that a whole number of steps lands on `stop` when it is finite.
    */
-  private retime(stop: number) {
+  private stepFor(stop: number): number {
     const s = this.settings;
-    this.m = s.problem.quantum!.mPerHbar(s.params);
-    const nominal = fdmTimestep(s.cfl, this.m, this.dx);
+    const m = s.problem.quantum!.mPerHbar(s.params);
+    const nominal = fdmTimestep(s.cfl, m, this.dx);
     const rest = stop - this.t;
-    if (Number.isFinite(stop) && rest > 1e-9 * Math.abs(stop)) this.dt = rest / Math.ceil(rest / nominal - 1e-6);
-    else this.dt = nominal;
+    return Number.isFinite(stop) && rest > 1e-9 * Math.abs(stop) ? rest / Math.ceil(rest / nominal - 1e-6) : nominal;
+  }
+
+  private retime(stop: number) {
+    this.m = this.settings.problem.quantum!.mPerHbar(this.settings.params);
+    this.dt = this.stepFor(stop);
     this.aim = stop;
     this.device.queue.writeBuffer(this.fdmHalf, 0, this.packFdm(0.5 * this.dt));
     this.device.queue.writeBuffer(this.fdmFull, 0, this.packFdm(this.dt));
+  }
+
+  /** The step the next advance toward `stop` will take, without changing the GPU buffers. */
+  nextDt(stop = Infinity): number {
+    return !Number.isNaN(this.aim) && stop === this.aim && this.dt > 0 ? this.dt : this.stepFor(stop);
   }
 
   /** The Fdm block, with a kick of `kick`. Layout must match fdm/common.wgsl. */
@@ -202,39 +221,68 @@ export class FdmRun {
     return this.t >= stop - 1e-9 * Math.max(1, Math.abs(stop));
   }
 
-  /** Load the preset's wavefunction, solve for its potential and draw it into parity `cur`. */
-  reset(cur: number) {
+  /**
+   * Whether the run is held: at `stop` (a hard stop, landed on), or at the step boundary nearest
+   * to `frame` (a movie's frame time, where no step is shortened: hydro/clock.wgsl).
+   */
+  held(stop: number, frame = Infinity): boolean {
+    return this.reached(stop) || (Number.isFinite(frame) && frame - this.t < 0.5 * this.nextDt(stop));
+  }
+
+  /** Solve for the potential of the current wavefunction (with the current G) and draw it into parity `cur`. */
+  refreshPotential(cur: number) {
+    this.m = this.settings.problem.quantum!.mPerHbar(this.settings.params);
+    this.device.queue.writeBuffer(this.fdmHalf, 0, this.packFdm(0.5 * this.dt));
+    this.device.queue.writeBuffer(this.fdmFull, 0, this.packFdm(this.dt));
+    const enc = this.device.createCommandEncoder();
+    const pass = beginPass(enc);
+    this.points(pass, this.pSource, this.gSource);
+    this.poisson.forEach((p, i) => this.lines(pass, p, this.gPoisson[i]));
+    this.encodeDerive(pass, cur);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  /** Load the preset's (or a saved) wavefunction, solve for its potential and draw it into parity `cur`. */
+  reset(cur: number, saved?: { psi: Float32Array; time: number; steps: number }) {
     const s = this.settings;
     const n = this.n;
-    const fn = s.problem.quantum!.psi(n, s.params);
-    const half = this.box / 2;
-    const psi = new Float32Array(2 * n ** 3);
+    let psi: Float32Array<ArrayBuffer>;
     let mass = 0;
-    for (let k = 0, o = 0; k < n; k++) {
-      const z = (k + 0.5) * this.dx - half;
-      for (let j = 0; j < n; j++) {
-        const y = (j + 0.5) * this.dx - half;
-        for (let i = 0; i < n; i++, o += 2) {
-          const [re, im] = fn((i + 0.5) * this.dx - half, y, z);
-          psi[o] = re;
-          psi[o + 1] = im;
-          mass += re * re + im * im;
+    if (saved) {
+      psi = new Float32Array(saved.psi.length);
+      psi.set(saved.psi);
+      for (let o = 0; o < psi.length; o += 2) mass += psi[o] * psi[o] + psi[o + 1] * psi[o + 1];
+    } else {
+      const fn = s.problem.quantum!.psi(n, s.params);
+      const half = this.box / 2;
+      psi = new Float32Array(2 * n ** 3);
+      for (let k = 0, o = 0; k < n; k++) {
+        const z = (k + 0.5) * this.dx - half;
+        for (let j = 0; j < n; j++) {
+          const y = (j + 0.5) * this.dx - half;
+          for (let i = 0; i < n; i++, o += 2) {
+            const [re, im] = fn((i + 0.5) * this.dx - half, y, z);
+            psi[o] = re;
+            psi[o + 1] = im;
+            mass += re * re + im * im;
+          }
         }
       }
     }
     this.device.queue.writeBuffer(this.psi, 0, psi);
     // The evolution is unitary: the mean density stays what it starts as.
     this.rhoMean = mass / n ** 3;
-    this.t = 0;
-    this.steps = 0;
+    this.t = saved?.time ?? 0;
+    this.steps = saved?.steps ?? 0;
     this.retime(Infinity);
     // The norm to keep, measured as it will be measured each batch; then the potential.
     const enc = this.device.createCommandEncoder();
-    const pass = enc.beginComputePass();
+    const pass = beginPass(enc);
     this.redNorm.encode(pass);
     pass.end();
     enc.copyBufferToBuffer(this.redNorm.result, 0, this.norm0, 0, 4);
-    const second = enc.beginComputePass();
+    const second = beginPass(enc);
     this.points(second, this.pSource, this.gSource);
     this.poisson.forEach((p, i) => this.lines(second, p, this.gPoisson[i]));
     this.encodeDerive(second, cur);
@@ -263,15 +311,19 @@ export class FdmRun {
   }
 
   /**
-   * Encode up to `count` steps toward `stop` (none past it), then draw the wavefunction into
-   * parity `cur` of the grid. Returns the steps taken.
+   * Encode up to `count` steps toward `stop` (none past it, nor past the step boundary nearest
+   * a soft `frame` stop), then draw the wavefunction into parity `cur` of the grid. Returns the
+   * steps taken.
    */
-  encodeSteps(enc: GPUCommandEncoder, count: number, stop: number, cur: number): number {
+  encodeSteps(enc: GPUCommandEncoder, count: number, stop: number, cur: number, frame = Infinity): number {
     if (this.reached(stop)) return 0;
     if (stop !== this.aim) this.retime(stop);
-    const k = Math.min(count, Number.isFinite(stop) ? Math.max(1, Math.round((stop - this.t) / this.dt)) : count);
+    if (Number.isFinite(frame) && frame - this.t < 0.5 * this.dt) return 0;
+    const toStop = Number.isFinite(stop) ? Math.max(1, Math.round((stop - this.t) / this.dt)) : Infinity;
+    const toFrame = Number.isFinite(frame) ? Math.max(1, Math.ceil((frame - this.t) / this.dt - 0.5 + 1e-6)) : Infinity;
+    const k = Math.min(count, toStop, toFrame);
     if (!(k > 0)) return 0;
-    const pass = enc.beginComputePass();
+    const pass = beginPass(enc);
     for (let i = 0; i < k; i++) {
       // The drift, kicked first by half a step at the start of the batch and by a whole one
       // after (the closing half kick of the step before, with the opening one of this step).

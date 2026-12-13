@@ -3,6 +3,7 @@ import type { Gpu } from './gpu/device';
 import { onBlocks, Sim, type SimConfig, type Simulation } from './sim';
 import { AmrSim } from './amr/amr_sim';
 import { BS, MAX_AMR_LEVELS } from './amr/tree';
+import { FdmRun } from './fdm/fdm_run';
 import { memoryBudget } from './gpu/memory';
 import type { Problem } from './problems/types';
 
@@ -36,11 +37,11 @@ export function amrFits(n: number, ndim: 1 | 2 | 3, levels: number): boolean {
  * GPU memory a grid takes at the least: a uniform grid's cells, or an adaptive one's root
  * blocks with as many again to refine into, and its leaf index.
  */
-export function gridBytes(n: number, ndim: 1 | 2 | 3, levels: number): number {
+export function gridBytes(n: number, ndim: 1 | 2 | 3, levels: number, quantum = false): number {
   if (levels > 0) return 2 * ((n >> levels) / BS) ** ndim * AmrSim.blockBytes(ndim) + leafIndexBytes(n, ndim);
   // A uniform grid past a texture's side is blocks with nothing to refine into (onBlocks).
   if (onBlocks({ n, ndim, amrLevels: 0 })) return (n / BS) ** ndim * AmrSim.blockBytes(ndim) + leafIndexBytes(n, ndim);
-  return n ** ndim * Sim.cellBytes(ndim);
+  return n ** ndim * (Sim.cellBytes(ndim) + (quantum ? FdmRun.cellBytes : 0));
 }
 
 /** The fewest levels of refinement (at least 1) whose root blocks fit, or 0 if none do. */

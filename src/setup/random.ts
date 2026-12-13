@@ -31,7 +31,9 @@ import { cloneSetup, getPath, setPath, SETUP_FORMAT, SETUP_VERSION, type Part, t
 import { BOUNDARIES, FACE_KEYS, MOVING_WALL, OUTFLOW, PERIODIC } from '../problems/boundaries';
 import { PRESET_IDS, presetSpec } from '../presets';
 import { ANEOS_MATERIALS } from '../eos/aneos';
+import { G_KPC } from '../fdm/units';
 import { configFor, refusal } from '../sim';
+import { supportsAmr } from '../create';
 
 // ---- random numbers ----
 
@@ -180,7 +182,7 @@ function refusalOf(spec: SetupSpec): string | null {
   try {
     const d = spec.domain ?? {};
     const problem = compiledFrom(spec).problem;
-    return refusal(configFor(problem, d.n ?? 128, { ndim: d.ndim ?? 3, amrLevels: problem.shear ? 0 : d.amr ?? 0 }));
+    return refusal(configFor(problem, d.n ?? 128, { ndim: d.ndim ?? 3, amrLevels: supportsAmr(problem) ? d.amr ?? 0 : 0 }));
   } catch {
     return null;
   }
@@ -221,7 +223,9 @@ function setGrid(doc: SetupSpec, g: Rng, amr?: number) {
  */
 function clampGrid(doc: SetupSpec) {
   const d = doc.domain!;
-  if (ndimOf(doc) === 3 && (!d.amr || doc.physics?.shear)) d.n = Math.min(d.n ?? 128, 128);
+  const noAmr = !!doc.physics?.shear || !!factsOf(doc)['flow.quantum'];
+  if (noAmr) d.amr = 0;
+  if (ndimOf(doc) === 3 && (!d.amr || noAmr)) d.n = Math.min(d.n ?? 128, 128);
   if (ndimOf(doc) === 3 && d.amr) d.n = Math.min(d.n ?? 128, 256);
   if (ndimOf(doc) === 2) d.n = (d.amr ?? 0) >= 6 && !doc.physics?.shear ? 16 << d.amr! : Math.min(d.n ?? 256, 1024);
   // 1D: uniform up to 2048 cells (a 3D texture's side); on blocks, at least two root blocks.
@@ -511,6 +515,10 @@ function addPart(doc: SetupSpec, kind: PartKind, ctx: Ctx, opts: PartOpts = {}, 
     const name = (part as { name: string }).name;
     if (name.startsWith('shearing')) applyShear(doc, ctx);
     if (name === 'zeldovich') applyCosmology(doc, ctx);
+    if (name === 'soliton-binary') {
+      (doc.physics ??= {}).G = G_KPC;
+      doc.domain = { ...doc.domain, box: 10, amr: 0 };
+    }
     // Exact solutions for one adiabatic index: the escape of detonation products (gamma = 3) and
     // Kidder's compression ((k + 2) / k in symmetry k).
     if (name === 'ehep-escape' || name === 'coggeshall-6') {
@@ -747,7 +755,7 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
     return true;
   },
   'mesh.adaptive': (doc, want, _v, ctx) => {
-    if (want && doc.physics?.shear) return false;
+    if (want && ( doc.physics?.shear || factsOf(doc)['flow.quantum'])) return false;
     setGrid(doc, ctx.g, want ? ctx.g.pick([1, 2]) : 0);
     return true;
   },
@@ -790,6 +798,8 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
   'physics.gravity': (doc, want, value, ctx) => {
     const ph = (doc.physics ??= {});
     ph.gravity = (want ? value : 'off') as never;
+    if (want && value === 'periodic') setFaces(doc, [0, 0, 0], [0, 0, 0]);
+    if (want && value === 'isolated') openFaces(doc);
     if (want && (value === 'periodic' || value === 'isolated') && !(typeof ph.G === 'string' || (ph.G ?? 1) > 0)) ph.G = 1;
     return !!ctx;
   },
@@ -907,6 +917,21 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
     const ph = (doc.physics ??= {});
     for (const k of ['cooling', 'coolParams', 'burn', 'viscosity', 'conductivity', 'driving', 'rotation', 'frame', 'fluff', 'startDamping'] as const) delete ph[k];
     removeWhere(doc, (p) => ['obstacle', 'inflow', 'tunnel', 'orbit'].includes(p.kind));
+    return true;
+  },
+  'quantum.blocked': (doc, want, _v, ctx) => {
+    if (want) return false;
+    setGeometry(doc, 'cartesian', ctx.g);
+    if (doc.domain) {
+      delete doc.domain.mirror;
+      delete doc.domain.units;
+      doc.domain.amr = 0;
+      clampGrid(doc);
+    }
+    setEos(doc, 'ideal', ctx.g);
+    const ph = (doc.physics ??= {});
+    for (const k of ['relativity', 'metric', 'pressure', 'reference', 'burn', 'radiation', 'cooling', 'coolParams', 'viscosity', 'conductivity', 'resistivity', 'driving', 'shear', 'cosmology', 'cutCells', 'sinks', 'stars', 'rotation', 'frame', 'gext', 'startDamping', 'species', 'speciesGamma'] as const) delete (ph as Record<string, unknown>)[k];
+    removeWhere(doc, (p) => !(p.kind === 'flow' && FLOWS[p.name]?.quantum));
     return true;
   },
 };

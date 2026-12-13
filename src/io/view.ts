@@ -383,6 +383,7 @@ export function blocksOfUniform(r: AthdfReader): AthdfReader {
     readSlab: (name, block, z, y, x) => r.readSlab(name, block, z, y, x),
     readParticles: () => r.readParticles(),
     readSpacetime: () => r.readSpacetime(),
+    readQuantum: () => r.readQuantum(),
     readFaces(b0, b1) {
       const outArr = new Float32Array((b1 - b0) * per * 3);
       for (const row of rows(b0, b1)) {
@@ -468,7 +469,7 @@ export function probeFile(r: AthdfReader, points: number[][]): { at: number[]; l
 /** The file's variables a field baked from it reads (AmrSim.bake): the primitives, and what the field needs besides. */
 export function bakeVariables(field: number, species: string | null): string[] {
   const vars = ['rho', 'press', 'vel1', 'vel2', 'vel3'];
-  if (field === 2) vars.push('r0');
+  if (field === 2 || field === 50) vars.push('r0');
   if (field >= 22 && field < 30) vars.push('Bcc1', 'Bcc2', 'Bcc3');
   if (field === 19 && species) vars.push(species);
   return vars;
@@ -498,6 +499,7 @@ export function fieldVariables(field: number, species: string | null, relativist
     case 39: // vapor fraction
       return pick(['press']);
     case 2:
+    case 50: // wavefunction phase (stored in r0)
       return pick(['r0']);
     case 4: // speed
     case 16: // kinetic energy

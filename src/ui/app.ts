@@ -40,7 +40,7 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { horizonRadius } from '../gr/metric_run';
-import { ANEOS_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, HOLE_FIELDS, PHASE_FIELD, QUANTUM_GROUP, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
@@ -1619,6 +1619,7 @@ function syncControls() {
   const noHeat = (i: number) => (ANEOS_FIELDS.includes(i) && cfg.eos !== 'aneos') || ((i === 1 || i === 9) && !eosHasEnergy(cfg.eos)) || (i === 10 && (cfg.cooling === 'off' || !eosHasEnergy(cfg.eos)));
   const noField = (i: number) => (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
     || (i === 15 && !pulled) || (i === 17 && !self) || noHeat(i)
+    || (!!cfg.problem.quantum ? GAS_ONLY_FIELDS.includes(i) : i === PHASE_FIELD)
     || (!!cfg.viewOnly && VIEW_LOST.has(i)) || (!!cfg.viewBaked && UNBAKEABLE.has(i));
   // What the run cannot show is left out of the menu altogether, and so is a group with nothing
   // left in it (the magnetic and radiation groups come and go with their physics: syncSpeciesFields).
@@ -2684,6 +2685,16 @@ async function importSnapshot(snap: Snapshot, opts: ImportOptions = {}): Promise
       // The run continues to wherever the current settings say; a foreign time means nothing here.
       delete link.cfg.tEnd;
     }
+    if (!snap.view) {
+      const targetProblem = problemOf(link.problem);
+      if (targetProblem.quantum && !snap.quantum) {
+        throw new Error(`the ${targetProblem.label} preset needs a wavefunction (ShaderousWavefunction) in the file: pick a gas preset first, or open the file for viewing`);
+      }
+      if (targetProblem.quantum && (snap.ndim !== 3 || maxLevel(snap) > 0 || snap.quantum!.length !== 2 * link.n ** 3)) {
+        const fileN = Math.round(Math.cbrt(snap.quantum!.length / 2));
+        throw new Error(`a fuzzy dark matter run restarts on the uniform 3D grid its wavefunction was saved on (${fileN}³)`);
+      }
+    }
     await build(link.problem, link.n, link.ndim, link.amr, false, link, snap);
     for (const w of warnings) console.warn(`import: ${w}`);
     return warnings;
@@ -3250,7 +3261,8 @@ const setupHost: SetupHost = {
   memory(spec) {
     const d = spec.domain ?? {};
     const [n, ndim, levels] = [d.n ?? cfg.n, d.ndim ?? cfg.ndim, d.amr ?? cfg.amrLevels];
-    return { need: gridBytes(n, ndim, levels), budget: memoryBudget() };
+    const quantum = (spec.parts ?? []).some((p) => p.kind === 'flow' && p.type === 'soliton-binary');
+    return { need: gridBytes(n, ndim, levels, quantum), budget: memoryBudget() };
   },
   refusal(spec) {
     try {
@@ -3258,7 +3270,7 @@ const setupHost: SetupHost = {
       const [n, ndim, levels] = [d.n ?? cfg.n, d.ndim ?? cfg.ndim, d.amr ?? cfg.amrLevels];
       const problem = compiledFrom(spec).problem;
       // As build() loads it: a run that cannot refine takes the uniform grid.
-      return refusal(configFor(problem, n, { ndim, amrLevels: supportsAmr(problem) ? levels : 0 }));
+      return refusal(configFor(problem, n, { ndim, amrLevels: supportsAmr(problem) ? levels : 0 }), gpu.device.limits);
     } catch {
       return null;
     }
@@ -5452,8 +5464,10 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
     if (cfg.problem.quantum) {
       // A wavefunction as a fluid (fdm/derive.wgsl): no pressure or temperature, but a phase.
       num('phase', 'Phase', c.u2[2], null, `${fmt3(c.u2[2])} rad`);
-      num('E', 'Kinetic energy', c.u2[0], null, `${fmt3(c.u2[0])} per volume`);
-      num('e', 'Gradient energy', c.u2[1], null, `${fmt3(c.u2[1])} per volume`);
+      if (u.label('pressure')) num('E', 'Kinetic energy', c.u2[0], 'pressure');
+      else num('E', 'Kinetic energy', c.u2[0], null, `${fmt3(c.u2[0])} per volume`);
+      if (u.label('pressure')) num('e', 'Gradient energy', c.u2[1], 'pressure');
+      else num('e', 'Gradient energy', c.u2[1], null, `${fmt3(c.u2[1])} per volume`);
     } else {
     num('mach', 'Mach number', cs > 0 ? speed / cs : 0, null);
     num('p', 'Pressure', p, 'pressure');
@@ -6659,6 +6673,7 @@ async function toolApi(name: string, o: Record<string, unknown> = {}): Promise<R
   const s = sim;
   if (!s || !cfg) throw new Error('no simulation is loaded');
   if (s.preparing) throw new Error(`${name}: the run is still being prepared`);
+  if (cfg.problem.quantum) throw new Error(`${name}: editing tools act on gas, and fuzzy dark matter evolves a wavefunction`);
   const known = (keys: string[]) => {
     for (const k of Object.keys(o)) if (!keys.includes(k)) throw new Error(`${name}: no option "${k}" (it takes ${keys.join(', ')})`);
   };
@@ -7090,18 +7105,6 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
     if (o) o.hidden = !on;
     if (!on && view.field === f) view.field = 0;
   }
-  // Fuzzy dark matter shows its wavefunction as a fluid: its phase, and none of the fields a gas
-  // has and it does not (temperature, pressure, the dye and the rest of GAS_ONLY_FIELDS).
-  const fdm = !!cfg.problem.quantum;
-  const wave = [...sel.querySelectorAll('optgroup')].find((g) => g.label === QUANTUM_GROUP);
-  if (wave) wave.hidden = !fdm;
-  for (const f of GAS_ONLY_FIELDS) {
-    const o = sel.querySelector<HTMLOptionElement>(`option[value="${f}"]`);
-    if (!o) continue;
-    if (fdm) [o.hidden, o.dataset.fdm] = [true, '1'];
-    else if (o.dataset.fdm) [o.hidden, o.dataset.fdm] = [false, ''];
-  }
-  if (fdm ? GAS_ONLY_FIELDS.includes(view.field) : view.field === PHASE_FIELD) view.field = 0;
   const species = cfg.problem.species ?? [];
   const key = species.join(',');
   let group = sel.querySelector<HTMLOptGroupElement>('optgroup[data-species]');
@@ -7689,7 +7692,7 @@ function exportDiagnostics() {
   const burns = !!burnSpec(cfg);
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || holeCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (!stCol(i) || cfg.spacetime) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || holeCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (!stCol(i) || cfg.spacetime) && !(cfg.problem.quantum && i >= 4 && i <= 6) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');

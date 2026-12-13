@@ -254,6 +254,22 @@ describe('Athena++ HDF5 snapshots', () => {
     expect((await readAthdf(await writeAthdf(sample(), h5), h5)).spacetime).toBeUndefined();
   });
 
+  it('keeps a fuzzy dark matter wavefunction, compressed or not', async () => {
+    for (const gzip of [0, 1]) {
+      const n = 4;
+      const cells = n ** 3;
+      const data = Object.fromEntries(VARIABLES.map((v, q) => [v, Float32Array.from({ length: cells }, (_, i) => q * 100 + i + 0.5)]));
+      const quantum = Float32Array.from({ length: 2 * cells }, (_, i) => Math.cos(0.3 * i));
+      const s: Snapshot = {
+        ndim: 3, rootSize: [n, n, n], blockSize: [n, n, n], lo: [-5, -5, -5], hi: [5, 5, 5],
+        time: 0.25, steps: 12, levels: new Int32Array(1), locations: new Int32Array(3), data, quantum,
+      };
+      const back = await readAthdf(await writeAthdf(s, h5, gzip), h5);
+      expect(Array.from(back.quantum!)).toEqual(Array.from(quantum));
+    }
+    expect((await readAthdf(await writeAthdf(sample(), h5), h5)).quantum).toBeUndefined();
+  });
+
   it('rejects files that are not snapshots', async () => {
     await expect(readAthdf(new Uint8Array([1, 2, 3, 4]), h5)).rejects.toThrow(/not an HDF5 file/);
   });

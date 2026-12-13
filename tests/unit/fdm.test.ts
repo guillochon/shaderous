@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { fft3, RefFdm } from '../../src/reference/fdm';
 import { fdmTimestep, mPerHbar } from '../../src/fdm/units';
-import { problemById } from '../../src/presets/index';
+import { presetSpec, problemById } from '../../src/presets/index';
+import { checkSetup } from '../../src/setup/check';
+import { attempt } from '../../src/setup/random';
+import { configFor, refusal } from '../../src/sim';
 import { solitonDensity } from '../../src/setup/parts/flows/soliton';
 
 describe('fuzzy dark matter units', () => {
@@ -77,5 +80,37 @@ describe('float64 fuzzy dark matter reference', () => {
     for (let i = 0; i < 40; i++) ref.step(dt);
     expect(Math.abs(ref.mass() / m0 - 1)).toBeLessThan(1e-12);
     expect(Math.abs(e() / e0 - 1)).toBeLessThan(1e-2);
+  });
+});
+
+describe('fuzzy dark matter setup and refusal checks', () => {
+  const errors = (spec: ReturnType<typeof presetSpec>) => checkSetup(spec!).filter((i) => i.level === 'error').map((i) => i.text);
+
+  it('accepts the soliton-merger preset and rejects incompatible setup options', () => {
+    const base = presetSpec('soliton-merger')!;
+    expect(errors(base)).toEqual([]);
+    expect(errors({ ...base, domain: { ...base.domain, amr: 1 } }).length).toBeGreaterThan(0);
+    expect(errors({ ...base, domain: { ...base.domain, units: { length: { value: 1, unit: 'kpc' }, velocity: { value: 1, unit: 'km/s' } } } }).length).toBeGreaterThan(0);
+    expect(errors({ ...base, physics: { ...base.physics, relativity: 'special' } }).length).toBeGreaterThan(0);
+    expect(errors({ ...base, parts: [...(base.parts ?? []), { kind: 'mass', id: 'bh', gm: 1, soft: 0.1, pos: [0, 0, 0] }] }).length).toBeGreaterThan(0);
+  });
+
+  it('refuses unsupported grids, physics and gas restarts while allowing view-only loads', () => {
+    const p = problemById('soliton-merger');
+    const ok = configFor(p, 64, { ndim: 3, amrLevels: 0 });
+    expect(refusal(ok)).toBeNull();
+    expect(refusal(configFor(p, 48, { ndim: 3, amrLevels: 0 }))).toMatch(/power of two/);
+    expect(refusal(configFor(p, 64, { ndim: 3, amrLevels: 1 }))).toMatch(/uniform 3D grid/);
+    expect(refusal({ ...ok, gravity: 'isolated' })).toMatch(/periodic or off/);
+    expect(refusal({ ...ok, bcLo: [1, 0, 0] })).toMatch(/periodic boundaries/);
+    expect(refusal(ok, { maxStorageBufferBindingSize: 1024, maxBufferSize: 1024 } as GPUSupportedLimits)).toMatch(/more than this GPU binds/);
+    expect(refusal({ ...ok, restart: { time: 0.1, steps: 5 } })).toMatch(/no wavefunction/);
+    expect(refusal({ ...ok, restart: { time: 0.1, steps: 5, quantum: new Float32Array(2 * 32 ** 3) } })).toMatch(/32³/);
+    expect(refusal({ ...ok, restart: { time: 0.1, steps: 5, quantum: new Float32Array(2 * 64 ** 3) } })).toBeNull();
+    expect(refusal({ ...configFor(p, 64, { ndim: 3, amrLevels: 1 }), viewOnly: true, gravity: 'off' })).toBeNull();
+  });
+
+  it('random generator places flow:soliton-binary cleanly', () => {
+    for (const r of attempt('flow:soliton-binary', [1, 2, 3, 4, 5])) expect(r.ok, r.why).toBe(true);
   });
 });

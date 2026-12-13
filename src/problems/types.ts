@@ -133,10 +133,10 @@ export const SPACETIME_GROUP = 'Spacetime';
 /**
  * Fuzzy dark matter (Problem.quantum; fdm/fdm_run.ts): the phase of the wavefunction. Shown only for
  * such a run, which hides the fields a wavefunction does not have: temperature, the dye, pressure,
- * Mach number, entropy, heating, refinement, the Jeans length and the timestep limit.
+ * Mach number, entropy, heating, refinement, the Jeans length, the timestep limit and the shock flag.
  */
 export const PHASE_FIELD = 50;
-export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18];
+export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18, 20];
 export const QUANTUM_GROUP = 'Wavefunction';
 /** ANEOS materials (eos/aneos_diag.ts): the specific entropy in J/(kg K) and the mass fraction in vapor. Shown only for an ANEOS run. */
 export const ANEOS_FIELDS: readonly number[] = [38, 39];

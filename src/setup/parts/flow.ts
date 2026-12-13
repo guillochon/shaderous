@@ -53,6 +53,8 @@ export interface FlowDef<P = Record<string, number | boolean>> {
   wholeBox: boolean;
   /** What the setup must have for it to run (options.ts facts): its init throws without them. */
   requires?: Rule[];
+  /** What the setup must not have for it to run (options.ts facts). */
+  excludes?: Rule[];
   /**
    * A whole-box flow whose state suits the weakly compressible liquid (densities near one
    * reference). Other whole-box flows are not offered for it: their densities, a liquid

@@ -23,7 +23,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let idx = gid.x + gid.y * F.n * F.n;
   let psi = PSI[idx];
   if (MODE == 0u) {
-    let scale = sqrt(NORM0[0] / NORM[0]);
+    let scale = select(1.0, sqrt(NORM0[0] / NORM[0]), NORM[0] > 0.0);
     PSI[idx] = cmul(psi, cis(-F.m_hbar * F.kick * AUX[idx].x)) * scale;
   } else {
     AUX[idx] = vec2<f32>(F.src * (dot(psi, psi) - F.rho_mean), 0.0);

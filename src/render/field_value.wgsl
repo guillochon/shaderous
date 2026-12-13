@@ -64,7 +64,7 @@ fn field_needs_grad(f: u32) -> bool {
 // gravitational potential phi (self-gravity, point masses, an accelerating frame and a uniform
 // field together). g_dx is the cell size.
 fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f32) -> f32 {
-  if (f >= F_SPACETIME) {
+  if (f >= F_SPACETIME && f < F_PHASE) {
     switch (f - F_SPACETIME) {
       case 0u { return u1.x; }
       case 1u { return u1.y; }

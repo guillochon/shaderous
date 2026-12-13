@@ -305,6 +305,31 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
         parts(s).some((p) => ['obstacle', 'inflow', 'tunnel', 'orbit'].includes(p.kind));
     },
   },
+  'flow.quantum': { label: 'A fuzzy dark matter wavefunction', of: (s) => parts(s).some((p) => !!flowDef(p)?.quantum) },
+  // What a fuzzy dark matter wavefunction (fdm/fdm_run.ts) does not take: there is no gas, only the wavefunction on a periodic uniform 3D cube.
+  'quantum.blocked': {
+    label: 'Gas physics, other parts, physical units, mirror symmetry, curved coordinates or an adaptive mesh',
+    of: (s) => {
+      const ph = s.physics ?? {};
+      const om = ph.rotation?.omega ?? [0, 0, 0];
+      return (s.domain?.geometry ?? 'cartesian') !== 'cartesian' ||
+        (s.domain?.mirror !== undefined && s.domain.mirror !== 'none') ||
+        !!s.domain?.units ||
+        (s.domain?.amr ?? 0) > 0 ||
+        (ph.eos ?? 'ideal') !== 'ideal' ||
+        (ph.relativity ?? 'off') !== 'off' ||
+        (ph.pressure ?? 'explicit') !== 'explicit' ||
+        (ph.reference ?? 'off') !== 'off' ||
+        !!ph.burn || (ph.radiation ?? 'off') !== 'off' || (ph.cooling ?? 'off') !== 'off' ||
+        (ph.viscosity ?? 0) > 0 || (ph.conductivity ?? 0) > 0 || (ph.resistivity ?? 0) > 0 ||
+        (ph.driving?.accel ?? 0) > 0 || !!ph.shear || !!ph.cosmology || !!ph.cutCells ||
+        !!ph.sinks || !!ph.stars || !!ph.metric?.evolve ||
+        om.some((v) => v !== 0) || (ph.frame ?? 'inertial') !== 'inertial' ||
+        uniformG(s).some((v) => v !== 0) || (ph.startDamping?.rate ?? 0) > 0 ||
+        FACTS['species.any'].of(s) === true ||
+        parts(s).some((p) => !flowDef(p)?.quantum);
+    },
+  },
 };
 
 /** A setup's facts, all of them. */
@@ -400,7 +425,7 @@ export const OPTIONS: Option[] = [
   { path: 'domain.ndim', label: 'Dimensions', tip: 'One, two or three dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve', page: 'domain', control: pick({ value: 3, label: '3D', excludes: [{ fact: 'domain.geometry', is: ['cylindrical'] }] }, { value: 2, label: '2D', requires: [{ fact: 'domain.supports2d', reason: 'This setup is three-dimensional (its file says it does not make sense in 2D)' }], excludes: [{ fact: 'gravity.selfFlat', reason: 'Not available with self-gravity (but an axisymmetric (R, z) or spherical run has it)' }, { fact: 'parts.starFlat', reason: 'Not available with a star (but an axisymmetric (R, z) run takes one on its axis)' }] }, { value: 1, label: '1D', requires: [{ fact: 'domain.supports1d', reason: 'This setup is not one-dimensional (its file does not say it makes sense in 1D)' }], excludes: [{ fact: 'oneD.blocked', reason: 'Not available in 1D (docs/numerics.md section 30)' }, { fact: 'oneD.blocksOnly', reason: 'In 1D a magnetic field (up to 1024 cells), implicit pressure and the liquid (up to 2048) are on the uniform grid only, so far' }, { fact: 'parts.starLine', reason: 'Not available with a star, or with a point mass anywhere but a spherical run’s center' }] }), apply: 'restart', linkKey: 'dim' },
   { path: 'domain.n', label: 'Resolution', tip: 'Cells across the box; on an adaptive mesh, at its finest level (up to 16384 in 2D, 262144 in 1D)', page: 'domain', control: num(16, 262144, { integer: true, factor: 2 }), apply: 'restart', linkKey: 'n' },
   { path: 'domain.amr', label: 'Refinement', tip: 'Adaptive mesh: levels of refinement below the coarsest grid. 0 puts every cell at the full resolution', page: 'domain', control: num(0, MAX_AMR_LEVELS, { integer: true, step: 1 }), apply: 'restart', linkKey: 'amr',
-    excludes: [{ fact: 'physics.reference', is: ['uniform', 'column'], reason: 'Not with a reference state, which is on the uniform grid only, so far: turn Reference state off (Solver page) to refine' }] },
+    excludes: [{ fact: 'physics.reference', is: ['uniform', 'column'], reason: 'Not with a reference state, which is on the uniform grid only, so far: turn Reference state off (Solver page) to refine' }, { fact: 'flow.quantum', reason: 'The spectral solver needs a uniform grid' }] },
   { path: 'domain.box', label: 'Box size', tip: 'Side of the box, in code units: the domain is a cube of this side centered on the origin', page: 'domain', control: num(1e-12, 1e30, { factor: 2, quantity: 'length' }), apply: 'restart', default: 1 },
   { path: 'domain.geometry', label: 'Geometry', tip: 'Cartesian, or a 2D body of revolution about the y axis, in (R, z): x is then R from the axis (the lower x face) to the box side, and cells are rings; or in (r, theta): x is then r from the inner radius to the box side, y theta from pole to pole. In 3D, spherical is (r, theta, phi) over the half of space x > 0, with cones about the poles left out (Polar cut)', page: 'domain', apply: 'restart', default: 'cartesian',
     control: pick({ value: 'cartesian', label: 'Cartesian' }, { value: 'cylindrical', label: 'Axisymmetric (R, z)', requires: [{ fact: 'domain.ndim', is: [1, 2], reason: 'An axisymmetric run is two-dimensional, or one-dimensional in R' }] }, { value: 'spherical', label: 'Spherical (r, theta[, phi])' }) },
@@ -1004,6 +1029,7 @@ export function partFields(part: Part): Option[] {
   return [
     P({ path: 'name', label: 'Flow', tip: 'Which built-in initial condition', default: part.name,
       control: pick(...Object.values(FLOWS).map((f): Choice => ({ value: f.name, label: f.label, tip: f.tip, ...(f.requires ? { requires: f.requires } : {}), excludes: [
+        ...(f.excludes ?? []),
         ...(f.wholeBox ? [{ fact: 'parts.flow.whole', reason: 'Only one flow can fill the whole box' }, ...(f.liquid ? [] : [{ fact: 'physics.eos', is: 'liquid', reason: 'Not for the liquid: its densities stray far from the liquid’s one reference density' }])] : []),
         // A field given on the faces, not by a potential, is divergence-free in Cartesian
         // coordinates only: in (R, z) a radial field has B_R / R besides (random test seed 10747).

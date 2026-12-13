@@ -1006,7 +1006,7 @@ export function sinkHost(c: SimConfig, dxf: number, cells: number, blocks: boole
  * tracers pull on nothing.
  */
 export function particleSetOn(c: SimConfig): boolean {
-  if (c.viewOnly) return false;
+  if (c.viewOnly || c.problem.quantum) return false;
   if (particlesOn(c)) return true;
   return c.ndim !== 1 && c.problem.geometry !== 'cylindrical' && c.problem.geometry !== 'spherical' && !c.symmetry?.some((s) => s) && !cosmologyOf(c) && !c.problem.shear;
 }
@@ -1041,8 +1041,34 @@ export function initialParticles(c: SimConfig, dx: number): { data: ParticleData
   return { data, capacity: Math.max(n, own) };
 }
 
-export function refusal(c: SimConfig): string | null {
+/** Why a fuzzy dark matter run (fdm/fdm_run.ts) cannot go as configured, or null. */
+export function quantumUnsupported(c: SimConfig, limits?: GPUSupportedLimits): string | null {
+  if (!c.problem.quantum || c.viewOnly) return null;
+  const grid = fdmGridIssue(c.n, c.ndim, c.amrLevels, limits);
+  if (grid) return grid;
+  if ((c.problem.geometry ?? 'cartesian') !== 'cartesian') return 'in Cartesian coordinates only';
+  if (c.symmetry?.some(Boolean)) return 'not with mirror symmetry';
+  if (c.bcLo.some((b) => b !== PERIODIC) || c.bcHi.some((b) => b !== PERIODIC)) return 'needs periodic boundaries on every face';
+  if (c.gravity !== 'periodic' && c.gravity !== 'off') return 'gravity is periodic or off';
+  if (c.gext.some((g) => g !== 0)) return 'not with an external gravitational field';
+  if (mhdOn(c) || radiationOn(c) || relativistic(c) || implicitPressure(c) || c.reference !== 'off') return 'evolves the wavefunction alone, without gas physics, magnetic fields, radiation or relativity';
+  if (cosmologyOf(c) || c.problem.shear || rotating(c) || c.problem.frame) return 'in a non-rotating, non-comoving inertial box only';
+  if (speciesGroups(c.problem) > 0 || burnSpec(c)) return 'not with species or nuclear burning';
+  if (particlesOn(c) || (c.problem.masses?.(c.params, c.G, c.problem.box / c.n, c.ndim).length ?? 0) > 0 || c.problem.galaxy) return 'not with point masses, particles or a static galaxy potential';
+  if (c.problem.bodies?.length || c.problem.moving?.length || c.cutCells) return 'not with obstacles';
+  if (c.restart) {
+    if (!c.restart.quantum) return 'this saved state has no wavefunction (ShaderousWavefunction)';
+    if (c.restart.quantum.length !== 2 * c.n ** 3) {
+      const fileN = Math.round(Math.cbrt(c.restart.quantum.length / 2));
+      return `saved wavefunction is ${fileN}³, not ${c.n}³: restart at ${fileN}³`;
+    }
+  }
+  return null;
+}
+
+export function refusal(c: SimConfig, limits?: GPUSupportedLimits): string | null {
   const why: [string, string | null][] = [
+    ['Fuzzy dark matter', quantumUnsupported(c, limits)],
     ['One-dimensional run', oneDimUnsupported(c)],
     ['MHD', mhdOn(c) ? (uniformFieldTooBig(c) ?? mhdUnsupported(c)) : null],
     ['Liquid', c.eos === 'liquid' ? liquidUnsupported(c) : null],
@@ -2700,10 +2726,10 @@ export class Sim implements Simulation {
     if (cfg.n > side) {
       throw new Error(`a uniform grid of ${cfg.n} cells per side is larger than this GPU's 3D textures allow (${side}); use the adaptive mesh`);
     }
-    const why = refusal(cfg);
+    const why = refusal(cfg, gpu.device.limits);
     if (why) throw new Error(why);
     const cells = gridDims(cfg).reduce((a, b) => a * b, 1);
-    noteAllocation(cells * (Sim.cellBytes(cfg.ndim) + (mhdOn(cfg) ? MhdPasses.cellBytes : 0) + Sim.implicitBytes(cfg) + Sim.primBytes(cfg) + (radiationOn(cfg) ? RadPasses.cellBytes : 0)));
+    noteAllocation(cells * (Sim.cellBytes(cfg.ndim) + (cfg.problem.quantum ? FdmRun.cellBytes : 0) + (mhdOn(cfg) ? MhdPasses.cellBytes : 0) + Sim.implicitBytes(cfg) + Sim.primBytes(cfg) + (radiationOn(cfg) ? RadPasses.cellBytes : 0)));
     setLoadStage('Allocating the grid');
     const sim = new Sim(gpu, cfg);
     const d = sim.device;
@@ -2822,26 +2848,19 @@ export class Sim implements Simulation {
     const kick = { 0: sim.params, 1: sim.clock, 2: sim.redBh.result, 3: sim.bh, 4: sim.redFrame?.result ?? sim.frameZeros!, ...light.bindings };
     sim.gBhKick = bindGroup(d, sim.pBhKick, kick);
     sim.gBhEval = bindGroup(d, sim.pBhEval, kick);
-    await showLoadStage(INIT_STAGE);
-    sim.reset();
-    endLoadStage(INIT_STAGE);
-    await sim.settled;
     if (cfg.problem.quantum) {
       // Fuzzy dark matter: the wavefunction's own run; this grid is where it is drawn as a fluid.
-      const issue = fdmGridIssue(sim.n, cfg.ndim, cfg.amrLevels, d) ?? (cfg.restart ? 'a fuzzy dark matter run cannot start from a saved state: it keeps no wavefunction' : null);
-      if (issue) {
-        sim.destroy();
-        throw new Error(issue);
-      }
       try {
         sim.quantum = await FdmRun.create(d, sim.n, cfg.problem.box, sim.fdmSettings(), { state: sim.state.map((p) => [p[0], p[1]] as [GPUTexture, GPUTexture]), gfield: sim.gfield, phi: sim.mg.phi });
       } catch (e) {
         sim.destroy();
         throw e;
       }
-      sim.quantum.reset(sim.cur);
-      sim.showQuantum();
     }
+    await showLoadStage(INIT_STAGE);
+    sim.reset();
+    endLoadStage(INIT_STAGE);
+    await sim.settled;
     if (cfg.spacetime) {
       // Black holes in vacuum: the metric's own run; this grid is where its fields are drawn.
       const st = cfg.spacetime;
@@ -2872,18 +2891,25 @@ export class Sim implements Simulation {
     return { problem: c.problem, params: c.params, cfl: c.cfl, G: c.gravity === 'off' ? 0 : c.G };
   }
 
-  /** Where the wavefunction's run next stops: the end time, a stop or a movie's frame time. */
+  /** Hard stop for the wavefunction's run: the end time or a checkpoint stop (never a movie's soft frame stop). */
   private quantumStop(): number {
-    return Math.min(this.cfg.tEnd, this.cfg.tStop ?? Infinity, this.cfg.tFrame ?? Infinity);
+    return Math.min(this.cfg.tEnd, this.cfg.tStop ?? Infinity);
+  }
+
+  private quantumClockHeld = false;
+  private quantumHeld(): boolean {
+    return this.quantum!.held(this.quantumStop(), this.cfg.tFrame ?? Infinity);
   }
 
   /**
    * The wavefunction's time onto the clock, as the gas's is laid out (diagnosticsFrom): the time
    * before the last step and that step, or dt = 0 with the time reached once it has stopped.
    */
-  private showQuantum(): void {
+  private showQuantum(hold = false): void {
     const run = this.quantum!;
-    const words = run.steps === 0 ? [0, 0, 0, 0] : run.reached(this.quantumStop()) ? [0, run.t, 0, run.steps] : [run.dt, run.t - run.dt, 0, run.steps - 1];
+    const held = run.steps === 0 || hold || this.quantumHeld();
+    this.quantumClockHeld = held;
+    const words = held ? [0, run.t, 0, run.steps] : [run.dt, run.t - run.dt, 0, run.steps - 1];
     this.device.queue.writeBuffer(this.clock, 0, new Float32Array(words));
   }
 
@@ -3031,9 +3057,9 @@ export class Sim implements Simulation {
       d,
       [this.nx, this.ny, this.nz],
       DIAG_OPS,
-      'hydro/diagnostics.wgsl',
-      slots,
-      [0, 1].map((p) => ({ 0: this.params, 1: v(this.state[p][0]), 2: v(this.state[p][1]), 3: v(phi), 4: v(this.heat), ...k })),
+      c.problem.quantum ? 'fdm/diagnostics.wgsl' : 'hydro/diagnostics.wgsl',
+      c.problem.quantum ? {} : slots,
+      [0, 1].map((p) => (c.problem.quantum ? { 0: this.params, 1: v(this.state[p][0]), 2: v(this.state[p][1]), 3: v(phi) } : { 0: this.params, 1: v(this.state[p][0]), 2: v(this.state[p][1]), 3: v(phi), 4: v(this.heat), ...k })),
       'diagnostics',
     );
     diag.catch(() => {}); // a failure is reported where it is awaited, below
@@ -3290,7 +3316,7 @@ export class Sim implements Simulation {
     this.prs?.setTolerance(c.pressureTol);
     if (this.quantum) {
       this.quantum.configure(this.fdmSettings());
-      this.showQuantum();
+      if (this.quantumHeld() && !this.quantumClockHeld) this.showQuantum();
     }
     this.onParams?.();
   }
@@ -3309,6 +3335,24 @@ export class Sim implements Simulation {
       });
       this.spacetimeWork = work;
       return work;
+    }
+    if (this.quantum) {
+      // Fuzzy dark matter: load the wavefunction directly, without evaluating or solving a gas grid.
+      const c = this.cfg;
+      this.cur = 0;
+      this.nMasses = this.nOwnMasses = 0;
+      this.centralGM = 0;
+      this.solids = false;
+      this.nSources = 0;
+      this.device.queue.writeBuffer(this.bh, 0, packMasses([]));
+      this.device.queue.writeBuffer(this.sources, 0, packSources([], c.ndim));
+      this.quantum.configure(this.fdmSettings());
+      this.quantum.reset(this.cur, c.restart?.quantum ? { psi: c.restart.quantum, time: c.restart.time, steps: c.restart.steps } : undefined);
+      this.rhoMean = this.quantum.rhoMean;
+      this.device.queue.writeBuffer(this.clock, 0, clockState(c, c.restart?.time ?? 0, c.restart?.steps ?? 0));
+      this.writeParams();
+      this.showQuantum(true);
+      return;
     }
     this.prsFresh = true;
     const c = this.cfg;
@@ -3511,11 +3555,6 @@ export class Sim implements Simulation {
     this.device.queue.writeBuffer(this.clock, 0, clockState(c, c.restart?.time ?? 0, c.restart?.steps ?? 0));
     if (this.li) this.li.fresh = true;
     this.startSettling(u1, u2, emag);
-    if (this.quantum) {
-      // Fuzzy dark matter: the wavefunction back to its start, drawn over the gas just loaded.
-      this.quantum.reset(this.cur);
-      this.showQuantum();
-    }
   }
 
   /** Resolves once a star in the initial conditions has been settled (see problems/settle.ts). */
@@ -3767,6 +3806,11 @@ export class Sim implements Simulation {
 
   /** Call after changing the gravity mode or G at run time. */
   refreshPotential() {
+    if (this.quantum) {
+      this.quantum.configure(this.fdmSettings());
+      this.quantum.refreshPotential(this.cur);
+      return;
+    }
     if (!this.fieldOn) {
       // No field to read: the particles' accelerations are the uniform field's, the masses' and the frame's.
       if (this.particles) {
@@ -3884,8 +3928,9 @@ export class Sim implements Simulation {
     if (this.quantum) {
       // (At its stop it takes none, but counts one held step as the gas does past its end time,
       // so that a caller reads the clock back and sees dt = 0.)
-      const k = this.quantum.encodeSteps(enc, count, this.quantumStop(), this.cur);
+      const k = this.quantum.encodeSteps(enc, count, this.quantumStop(), this.cur, this.cfg.tFrame ?? Infinity);
       this.showQuantum();
+      if (k > 0) this.packs.stepped(enc, k);
       return k > 0 ? k : count > 0 ? 1 : 0;
     }
     if (this.spacetime) {
@@ -4412,7 +4457,9 @@ export class Sim implements Simulation {
       if (this.cfg.relativity === 'general') diag.hole = { mdot: a[CLOCK_FLOATS + 25], flux: 0, phi: 0, edot: a[CLOCK_FLOATS + 26], ldot: a[CLOCK_FLOATS + 27] };
       if (cosmologyOf(this.cfg)) this.lastScale = withScale(diag, a).scale;
       if (li) withLayzerIrvine(diag, a.subarray(LI_FLOAT));
-      if (diag.steps === 0 && diag.dt === 0) diag.dt = await this.previewDt();
+      if (this.quantum) {
+        if (diag.dt === 0 && !this.quantumHeld()) diag.dt = this.quantum.nextDt(this.quantumStop());
+      } else if (diag.steps === 0 && diag.dt === 0) diag.dt = await this.previewDt();
       // A magnetic field: its diagnostics, and its energy taken out of the reduction's internal
       // energy (E - KE there includes B^2 / 2).
       if (this.mhd && !this.destroyed) {
@@ -4455,6 +4502,7 @@ export class Sim implements Simulation {
   private async previewDt(): Promise<number> {
     if (this.destroyed) return 0;
     if (this.settling) return 0;
+    if (this.quantum) return this.quantumHeld() ? 0 : this.quantum.nextDt(this.quantumStop());
     const enc = this.device.createCommandEncoder();
     enc.copyBufferToBuffer(this.clock, 0, this.clockPreview, 0, CLOCK_BYTES);
     const pass = beginPass(enc);
