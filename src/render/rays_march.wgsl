@@ -11,7 +11,8 @@ const RAY_STEPS = 256;
 // A ray's picture so far: the color and opacity gathered; how far into the next chord its
 // first sample lies (negative while the ray is outside the box: the first sample after it
 // enters is placed a random part of a step in, against banding); the samples taken; the box's
-// outline, where the ray enters or leaves at an edge. (on_edge: not used.)
+// outline, where the ray enters or leaves at an edge; and whether the last piece of the path
+// drew a block's edge (ray_block_line).
 struct RayMarch {
   col: vec3<f32>,
   alpha: f32,
@@ -24,6 +25,21 @@ struct RayMarch {
 // The gas along the chord from x to x1, where it lies in the box, sampled as the straight
 // march samples its ray; with the blocks of an adaptive mesh outlined (C.r.x), their edges
 // where the path meets them, behind the fog in front.
+// The blocks' outline along the piece of a path from a to b, both in the box: a line a pixel
+// or two wide where the piece passes an edge (vol_edge_seg). `open`: the piece starts on a
+// face of the box (-1), ends on one (1), both (2) or neither (0).
+fn ray_block_line(a: vec3<f32>, b: vec3<f32>, open: i32, m: ptr<function, RayMarch>) {
+  let at = 0.5 * (a + b);
+  // (After a piece that drew nothing, what lies a little before this one too: where the
+  // path bends, or the block changes, the nearest point can fall between two pieces.)
+  let smin = select(select(-0.5, 0.0, (*m).on_edge), -1.0e9, open == -1 || open == 2);
+  let smax = select(1.0, 1.0e9, open >= 1);
+  let e = 0.5 * vol_edge_seg(a, b, at, C.o.y * length(at - C.eye.xyz), smin, smax);
+  (*m).col += (1.0 - (*m).alpha) * e * vec3<f32>(0.75, 0.8, 0.9);
+  (*m).alpha += (1.0 - (*m).alpha) * e;
+  (*m).on_edge = e > 0.0;
+}
+
 fn ray_chord(x: vec3<f32>, x1: vec3<f32>, jitter: f32, m: ptr<function, RayMarch>) {
   let ew = 0.004;
   let blocks = C.r.x != 0.0;
@@ -38,9 +54,21 @@ let len = length(x1 - x);
   let t1 = min(min(thi.x, min(thi.y, thi.z)), len);
   if (t1 > t0) {
     var t = t0 + (*m).owed;
+    // (The pieces the blocks' outline is drawn by: from the chord's start, or the face the
+    // path enters by, to the first sample; from each sample to the next; the last to the
+    // chord's end, or the face the path leaves by.)
+    let leaves = t1 < len;
+    var enters = false;
     if ((*m).owed < 0.0 || t0 > 0.0) {
+      enters = true;
       (*m).line = max((*m).line, edge(x + d * t0, ew) * (1.0 - (*m).alpha) * step(1.0e-6, t0));
       t = t0 + jitter * vol_step(vol_look(x + d * t0));
+    }
+    if (blocks && (t > t0 || enters)) {
+      let past = t >= t1;
+      // (A first sample on the face itself: a piece too short to have a direction; a hair in.)
+      let te = min(max(t, t0 + 1.0e-5), t1);
+      ray_block_line(x + d * t0, x + d * te, select(select(0, 1, past && leaves), select(-1, 2, past && leaves), enters), m);
     }
     for (; t < t1 && (*m).count < VOL_MAX_SAMPLES; (*m).count++) {
       let look = vol_look(x + d * t);
@@ -48,10 +76,7 @@ let len = length(x1 - x);
       let ds = vol_step(look);
       if (blocks) {
         // (From this sample to the next: a line a pixel or two wide where the path passes an edge.)
-        let q = x + d * t;
-        let e = 0.5 * vol_edge_seg(q, q + d * ds, C.o.y * length(q - C.eye.xyz));
-        (*m).col += (1.0 - (*m).alpha) * e * vec3<f32>(0.75, 0.8, 0.9);
-        (*m).alpha += (1.0 - (*m).alpha) * e;
+        ray_block_line(x + d * t, x + d * min(t + ds, t1), select(0, 1, t + ds >= t1 && leaves), m);
       }
       if (s.r < -0.5) {
         // The surface of an obstacle: opaque.

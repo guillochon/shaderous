@@ -37,7 +37,7 @@ fn vol_look(p: vec3<f32>) -> Look {
 fn vol_edge(p: vec3<f32>, w: f32) -> f32 {
   return 0.0;
 }
-fn vol_edge_seg(a: vec3<f32>, b: vec3<f32>, w: f32) -> f32 {
+fn vol_edge_seg(a: vec3<f32>, b: vec3<f32>, at: vec3<f32>, w: f32, smin: f32, smax: f32) -> f32 {
   return 0.0;
 }
 

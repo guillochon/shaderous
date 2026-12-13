@@ -86,23 +86,25 @@ fn vol_edge(p: vec3<f32>, w: f32) -> f32 {
 }
 
 // The cover of a line through the point r (from the segment's start, in cells) by the segment
-// d, both in the plane across the line: 0 unless the segment holds the point of its path
-// nearest the line.
-fn edge_cover(d: vec2<f32>, r: vec2<f32>, cell: f32, w: f32) -> f32 {
+// d, both in the plane across the line (1 on the line, 0 from w away): 0 unless the point of
+// the segment's line nearest it lies at a part s of the segment in [smin, smax), and then by
+// the segment's own nearest point.
+fn edge_cover(d: vec2<f32>, r: vec2<f32>, cell: f32, w: f32, smin: f32, smax: f32) -> f32 {
   let dd = dot(d, d);
   if (dd < 1.0e-12) { return 0.0; }
   let s = dot(r, d) / dd;
-  if (s < 0.0 || s >= 1.0) { return 0.0; }
-  return clamp(1.25 - length(r - s * d) * cell / w, 0.0, 1.0);
+  if (s < smin || s >= smax) { return 0.0; }
+  return clamp(1.25 - length(r - clamp(s, 0.0, 1.0) * d) * cell / w, 0.0, 1.0);
 }
 
-// How near the segment from a to b passes to an edge of the leaf block at its middle, as a
-// line's cover (1 on the edge, 0 from w away, in units of the box side): the blocks' outline
-// as a lensed march draws it, from one sample to the next. An edge counts only in the
-// segment that holds the point of the path nearest it, so a line is drawn once however the
-// samples fall, as thin as w says.
-fn vol_edge_seg(a: vec3<f32>, b: vec3<f32>, w: f32) -> f32 {
-  let k = vol_block(vol_frac(0.5 * (a + b)));
+// How near the segment from a to b (both in the box) passes to an edge of the leaf block at
+// `at`, as a line's cover (w in units of the box side): the blocks' outline as a lensed march
+// draws it, a piece of the path at a time. An edge counts only in the piece that holds the
+// point of the path nearest it (smin 0, smax 1), so a line is drawn once however the samples
+// fall, as thin as w says; a piece that starts or ends on a face of the box, or after a piece
+// that drew nothing, takes what lies before or past it too (smin below 0, smax above 1).
+fn vol_edge_seg(a: vec3<f32>, b: vec3<f32>, at: vec3<f32>, w: f32, smin: f32, smax: f32) -> f32 {
+  let k = vol_block(vol_frac(at));
   // In cells of the block, from its low corner.
   let la = vol_frac(a) * k.ncell - k.lo;
   let lb = vol_frac(b) * k.ncell - k.lo;
@@ -111,7 +113,10 @@ fn vol_edge_seg(a: vec3<f32>, b: vec3<f32>, w: f32) -> f32 {
   let d = lb - la;
   let r = c - la;
   // Along z, x and y: the segment in the plane across the edge.
-  return max(edge_cover(d.xy, r.xy, k.cell, w), max(edge_cover(d.yz, r.yz, k.cell, w), edge_cover(d.zx, r.zx, k.cell, w)));
+  return max(
+    edge_cover(d.xy, r.xy, k.cell, w, smin, smax),
+    max(edge_cover(d.yz, r.yz, k.cell, w, smin, smax), edge_cover(d.zx, r.zx, k.cell, w, smin, smax)),
+  );
 }
 
 // Lookups near one another (a smoothing kernel's taps): the leaf found once, at p, and reused
