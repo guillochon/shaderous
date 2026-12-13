@@ -11,7 +11,7 @@ black hole of its mass. Two black holes with momentum (Bowen-York data,
 `src/reference/bowen_york.ts`) orbit twice and merge: the energy radiated and the final spin
 are within 2% of the published run at cells of $`M/32`$ and within 0.6% at $`M/64`$, the
 merger 14% and 6% late (section 9).
-Open: the wave of two holes converges at about order 2.8 (section 6); no magnetic field on a
+The wave of two holes converges (its 2.8 over 70 M was noise trailing the wave: section 10). Open: no magnetic field on a
 stored or evolving metric (sections 7, 8). Nothing is offered as an option or a preset yet (stage 7).
 
 ## 1. Goal
@@ -26,7 +26,7 @@ docs/numerics.md section 31 stays as it is, for runs whose gas is too light to m
 |---|---|---|
 | 1 | Done. Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decided that the plan goes on | Medium |
 | 2 | Done. Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
-| 3 | Done; refinement boundaries are fourth order, the wave of two holes converges at about order 2.8. Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
+| 3 | Done; refinement boundaries are fourth order, the wave of two holes converges (its 2.8 over 70 M was noise trailing the wave, section 10). Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
 | 4 | Done, without a magnetic field. Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
 | 5 | Done on the uniform grid; not on refined blocks, no moving star. Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
 | 6 | Orbiting black holes: initial data with spin and momentum, the metric on per-block timesteps, a few orbits and a merger | Large |
@@ -433,7 +433,7 @@ Results (2026-12-11, RTX 3080, Chrome):
   theirs. The single hole runs at 27 million cells a second, against 29 million before (a
   ghost reads 216 cells where it read 64 or 8, and looks its leaf up once a block, not once a
   cell).
-- **Convergence of the wave of two holes: about order 2.8** (`nr-wave-convergence`; holes
+- **Convergence of the wave of two holes: about order 2.8 over 70 M** (since found to be noise trailing the wave, section 10: "The order of the two holes' wave") (`nr-wave-convergence`; holes
   $`2.303M`$ apart, $`\psi_4`$ at $`20M`$ for $`70M`$). The test as first written compared
   three meshes that were not the same shape: with blocks of 16 cells and 2, 3 and 4 root
   blocks, each mesh refined different regions, and the ratio of the differences was 2.38. It
@@ -1080,8 +1080,36 @@ neither is the cause:
   0.07158 and 0.07183% (differences in the ratio 4.9, order about 3.5), where the default
   place gives 0.0747, 0.0738, 0.0740, not even in order.
 
-Still not found. Not tried: the ratio by time window (the burst of junk radiation against
-the wave after it), and a fourth, finer resolution.
+**Found (2026-12-12): the scheme converges; the 2.8 is noise that trails the wave.** The
+three runs again with the whole series kept (the wave at r = 6, 9, 12, 16, 20 and 22, and
+the lapse, chi and K at four points from (1,1,1) to (12,12,12)):
+
+- **The lapse and chi converge at order 3.75 to 3.8** at all four points and in every span
+  of time (ratios of 5.4 to 5.5, fourth order being 5.94); K at 3.2 to 3.5.
+- **The wave itself converges faster than fourth order between these three.** At r = 20
+  over t = 25 to 45 the waves differ by 2.0% and 0.21%, a ratio of 9.5 (the coarsest, with
+  holes 8 cells across, is not yet in the regime where the ratio means an order); at every
+  radius the finer two agree to 0.1 to 0.2% while the wave passes.
+- **After the wave, noise.** The difference of the finer two then rises to about 1e-5 at
+  every radius alike (the wave falls as 1/r, this does not), irregular from one sample to
+  the next, and later the farther out: above 4e-6 at t = 32, 37, 46 and 53 for r = 9, 12,
+  16 and 22, so it travels outward at about 0.6 (waves a few cells long, which a
+  fourth-order stencil carries slower than light). At r = 20 over t = 45 to 70, where the
+  wave has decayed, the differences are 10.6% and 2.9% of it, ratio 3.6. The ratio over all
+  70 M (3.78) is this, not the scheme's order.
+- **Dissipation decides it.** At 0.05, 0.2 and 0.5 the ratio over 70 M is 3.77, 3.78 and
+  7.44 (orders 2.8, 2.8, 4.6) and the differences 7.9 and 2.1%, 5.5 and 1.46%, 15.2 and
+  2.05%: more dissipation removes the noise (its irregular part falls by 2 to 3) and adds
+  an error of its own that converges; less leaves more noise. 0.2 has the smallest errors
+  and stays.
+
+`nr-wave-convergence` now also asks for the ratio over the wave (t = 25 to 45) to be above
+fourth order's and the finer two to agree there within 0.4%, and reports the span after.
+
+Not done: where the noise is made (the merger, or the wave crossing from finer to coarser
+blocks near the holes) was not found, only where it goes. A dissipation of sixth
+derivatives, which damps waves a few cells long without touching resolved ones, needs
+three ghost layers (there are two). A finer fourth resolution was not run.
 
 ### Done (2026-12-12): files
 

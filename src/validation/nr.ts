@@ -428,9 +428,9 @@ export const NR_TESTS: TestDef[] = [
   {
     id: 'nr-wave-convergence',
     name: 'Evolving metric on blocks: the wave of two black holes converges',
-    criterion: 'Two black holes at rest 2.303 M apart (total mass 1), psi4 (l = 2, m = 0) at 20 M for 70 M, on one tree with blocks of 8, 12 and 16 cells a side (cells in the ratio 1 : 2/3 : 1/2; M/16, M/24, M/32 at the holes), the mesh held still: the three waves differ by less than 7% and 2% of the finest (root mean square), and the first difference is more than 3.3 times the second (fourth order would be 5.94, third 4.11, second 2.86: the order measured is about 2.8, see plans/evolving-metric.md section 6)',
+    criterion: 'Two black holes at rest 2.303 M apart (total mass 1), psi4 (l = 2, m = 0) at 20 M for 70 M, on one tree with blocks of 8, 12 and 16 cells a side (cells in the ratio 1 : 2/3 : 1/2; M/16, M/24, M/32 at the holes), the mesh held still: the three waves differ by less than 7% and 2% of the finest (root mean square), and the first difference is more than 3.3 times the second (fourth order would be 5.94, third 4.11, second 2.86); over the wave itself (t from 25 to 45) it is more than 5.94 times the second, and the finer two differ by less than 0.4%. (After t = 45, where the wave has decayed, the differences are noise of 1e-5 that trails it, and the ratio over all 70 M is that of the noise: plans/evolving-metric.md, the order of the wave of two holes.)',
     async run(gpu) {
-      const runs = [];
+      const runs: Awaited<ReturnType<typeof headOn>>[] = [];
       // The same tree for all three: blocks of 8, 12 and 16 cells a side.
       for (const block of [8, 12, 16]) runs.push(await headOn(gpu, { dx0: 16 / block, root: 4, levels: 5, reach: 4 * block, z: 1.1515, zone: 24, zoneLevel: 2, rEx: 20, tEnd: 70, block, fixed: true }));
       const [a, b, c] = runs.map((r) => r.psi.map((v) => v[0]));
@@ -441,8 +441,20 @@ export const NR_TESTS: TestDef[] = [
         size += c[i] ** 2;
       }
       const ratio = Math.sqrt(ab / bc);
+      // The same over a span of time: the wave itself, and what follows it.
+      const span = (t0: number, t1: number) => {
+        let ab = 0, bc = 0, size = 0;
+        runs[2].t.forEach((tt, i) => {
+          if (tt <= t0 || tt > t1) return;
+          ab += (a[i] - b[i]) ** 2;
+          bc += (b[i] - c[i]) ** 2;
+          size += c[i] ** 2;
+        });
+        return { ratio: Math.sqrt(ab / bc), fine: Math.sqrt(bc / size), coarse: Math.sqrt(ab / size) };
+      };
+      const wave = span(25, 45), after = span(45, 70);
       const E = runs.map((r) => 100 * radiated(r.t, r.psi, 20).pop()!);
-      return { pass: runs.every((r) => r.finite) && ratio > 3.3 && Math.sqrt(ab / size) < 0.07 && Math.sqrt(bc / size) < 0.02, metrics: { ratio, fourth_order: 5.94, third_order: 4.11, second_order: 2.86, difference_coarse: Math.sqrt(ab / size), difference_fine: Math.sqrt(bc / size), radiated_percent: E.join(', '), seconds: runs.map((r) => r.seconds.toFixed(0)).join(', '), blocks: runs.map((r) => r.blocks).join(', ') } };
+      return { pass: runs.every((r) => r.finite) && ratio > 3.3 && Math.sqrt(ab / size) < 0.07 && Math.sqrt(bc / size) < 0.02 && wave.ratio > 5.94 && wave.fine < 0.004, metrics: { ratio, ratio_wave: wave.ratio, difference_coarse_wave: wave.coarse, difference_fine_wave: wave.fine, ratio_after: after.ratio, difference_coarse_after: after.coarse, difference_fine_after: after.fine, fourth_order: 5.94, third_order: 4.11, second_order: 2.86, difference_coarse: Math.sqrt(ab / size), difference_fine: Math.sqrt(bc / size), radiated_percent: E.join(', '), seconds: runs.map((r) => r.seconds.toFixed(0)).join(', '), blocks: runs.map((r) => r.blocks).join(', ') } };
     },
   },
   {

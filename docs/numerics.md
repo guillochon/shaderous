@@ -5997,8 +5997,13 @@ the energy radiated (0.0546% of the mass against the published 0.0553%) and the 
 ($`M\omega = 0.376 - 0.0881\,i`$ against $`0.3737 - 0.0890\,i`$). Ghost cells at a refinement
 boundary are filled by a fifth-degree polynomial through $`6^3`$ cells of the other level, one
 order above the scheme's, which the second derivatives need: a smooth wave crossing a
-boundary converges at the fourth order of the uniform grid. The wave of two holes converges
-at about order 2.8; what holds it there is not found.
+boundary converges at the fourth order of the uniform grid. For two holes colliding, the
+lapse and $`\chi`$ converge at order 3.8 and the wave, while it passes, faster than
+fourth order between cells of $`M/16`$, $`M/24`$ and $`M/32`$ (the finer two within 0.2%).
+After it comes noise of $`10^{-5}`$ in $`\psi_4`$, a few cells long, travelling outward at
+about 0.6: where the wave has decayed it is 3% of it, and the order measured over all
+$`70M`$ (2.8) is the noise's. More dissipation removes it at the price of a larger error
+that converges.
 
 Black holes in vacuum run on the page (`physics.metric.evolve`, the part `puncture`, the
 presets under Black holes): the metric's run (`src/gr/metric_run.ts`) goes beside a uniform
