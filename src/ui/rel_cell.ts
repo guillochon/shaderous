@@ -227,5 +227,16 @@ export function metricRate(m: StoredMetric, rate: StoredMetric): number[][] {
   ];
 }
 
+/**
+ * What a cell's gas weighs in the metric's equations (gr/z4c_matter.wgsl), as the slicing's
+ * observers see it: the energy density rho h W^2 - p, the momentum density S_i = rho h W u_i and
+ * the stress S_ij = rho h u_i u_j + p gamma_ij (xx, xy, xz, yy, yz, zz).
+ */
+export function admMatter(s: RelState, m: StoredMetric): { rho: number; S: V3; Sij: number[] } {
+  const { g: G } = spatial(m);
+  const pair = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]];
+  return { rho: s.w * s.W * s.W - s.p, S: s.ul.map((x) => s.w * s.W * x) as V3, Sij: pair.map(([i, j]) => s.w * s.ul[i] * s.ul[j] + s.p * G[i][j]) };
+}
+
 /** The gas's sound speed, with the enthalpy's inertia: sqrt(Gamma p / (rho h)). */
 export const relSound = (s: RelState, gamma: number) => Math.sqrt(Math.max((gamma * s.p) / s.w, 0));

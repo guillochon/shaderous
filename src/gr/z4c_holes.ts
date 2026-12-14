@@ -32,7 +32,7 @@ export function turned(extent: { lo: Readonly<V3>; hi: Readonly<V3>; edges: read
 }
 
 /** Points brought inside the box through its mirrors and its half turn, and for each the sign a vector's component along each axis takes there. */
-function fold(m: Sampled, points: readonly Readonly<V3>[]): { inside: V3[]; sign: V3[] } {
+export function fold(m: Sampled, points: readonly Readonly<V3>[]): { inside: V3[]; sign: V3[] } {
   const { lo: low, hi: high, edges } = m.extent;
   const inside: V3[] = [];
   const sign: V3[] = [];

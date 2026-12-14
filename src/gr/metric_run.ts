@@ -18,6 +18,7 @@ import { MetricBlocks, type BlockEdge } from './z4c_blocks';
 import { Holes, geometry, harmonics, horizon, psi4, radiated, type Horizon, type V3 } from './z4c_holes';
 import { ball, buildMesh, fieldsOnLeaves, type MetricMesh } from './z4c_mesh';
 import type { SnapshotSpacetime } from '../io/snapshot';
+import type { MetricAbout } from './about';
 
 export interface MetricRunConfig {
   holes: Puncture[];
@@ -481,6 +482,11 @@ export class MetricRun {
       if (twin) out.push({ ...one, center: [-one.center[0], -one.center[1], one.center[2]], shape: turnedShape(z.shape!) });
     }
     return out;
+  }
+
+  /** The fields on the cells about a point, for the query readout's equations (MetricBlocks.about). */
+  async about(p: Readonly<V3>): Promise<MetricAbout | null> {
+    return this.destroyed ? null : this.m.about(p);
   }
 
   /** The lapse at points (anywhere: the mirrors and the half turn are followed), for the page's probe. */

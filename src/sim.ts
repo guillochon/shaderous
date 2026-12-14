@@ -15,6 +15,7 @@ import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, se
 import { memoryBudget, noteAllocation } from './gpu/memory';
 import { MetricRun, halfTurnSymmetric, type MetricTallies } from './gr/metric_run';
 import { GasAndMetric } from './gr/coupled';
+import type { MetricAbout } from './gr/about';
 import { MetricGpu } from './gr/z4c';
 import { horizon as apparentHorizon } from './gr/z4c_holes';
 import type { Data, Edge } from './reference/z4c';
@@ -374,6 +375,8 @@ export interface CellProbe {
   held?: { value: number; rho: number };
   /** Gas on a stored metric (gr/stored.ts): the cell's metric as the textures hold it. */
   metric?: StoredMetric;
+  /** A metric that evolves (black holes in vacuum, a star with its metric): its fields on the cells about this one (gr/about.ts), read with the stencil. */
+  spacetime?: MetricAbout;
 }
 
 /** A stored metric's numbers at a texel, as its three textures hold them (gr/stored.ts storedCells). */
@@ -4344,7 +4347,9 @@ export class Sim implements Simulation {
       this.dampProbe ??= DampProbe.create(this.device, hydroSlots(this.cfg), this.params, this.clock);
       stencil.damp = await (await this.dampProbe).at(pos, this.dx);
     }
-    return { pos, index: this.nz === 1 ? index.slice(0, 2) : index, dx: this.dx, u1: [...u1], u2: [...u2], stencil, ...(mt.length === 3 ? { metric: storedAt(mt[0], mt[1], mt[2]) } : {}) };
+    // A metric that evolves: its own fields about the cell (the metric's run's, or this grid's).
+    const about = !stencil ? null : this.spacetime ? await this.spacetime.about(pos) : this.together ? await this.together.metric.about(index as [number, number, number]) : null;
+    return { pos, index: this.nz === 1 ? index.slice(0, 2) : index, dx: this.dx, u1: [...u1], u2: [...u2], stencil, ...(mt.length === 3 ? { metric: storedAt(mt[0], mt[1], mt[2]) } : {}), ...(about ? { spacetime: about } : {}) };
   }
 
   retuneMasses() {

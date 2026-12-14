@@ -96,12 +96,17 @@ export class SeriesLog {
 const EQ_NAMES: Record<Equation['id'], string> = {
   mass: 'Mass', momentum: 'Momentum', energy: 'Energy', induction: 'Induction',
   species: 'Species', 'rad-energy': 'Radiation energy', 'rad-flux': 'Radiation flux',
+  'z-lapse': 'Lapse', 'z-shift': 'Shift', 'z-chi': 'Conformal factor', 'z-metric': 'Conformal metric', 'z-K': 'Mean curvature',
+  'z-theta': 'Theta', 'z-A': 'Traceless curvature', 'z-gamma': 'Conformal connection',
 };
 
 const pctText = (v: number) => (v >= 1 || v === 0 ? v.toFixed(0) : v.toPrecision(1));
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 /** The equation's first term without its leading plus: = curl(v x B), not = + curl(v x B). */
 const firstTerm = (math: string) => math.replace(/^<mrow><mo>\+<\/mo>/, '<mrow>');
+
+/** About how many symbols of an equation fit across the panel (blocksOf). */
+const ROW_TOKENS = 30;
 
 /** One line of an equation's breakdown: a term's share of its equation. */
 interface Line {
@@ -339,12 +344,29 @@ function blocksOf(list: Equation[]): Block[] {
     const net = (100 * e.netSize) / e.largest;
     return `sum of the terms: ${pctText(net)}% of the largest term${net < 5 && e.terms.length > 1 ? ': in balance' : ''}`;
   };
+  // An equation too long for the panel goes on over more rows: a term starts a new one when the
+  // row's symbols (counted roughly, by its tokens) would pass what fits.
+  const tokens = (m: string) => (m.match(/<(mi|mn|mo|mtext)[ >]/g) ?? []).length;
+  const wrapped = (e: Equation) => {
+    const rows: string[][] = [[]];
+    let used = tokens(e.lhs) + 2;
+    e.terms.forEach((t, i) => {
+      const n = tokens(t.math);
+      if (rows[rows.length - 1].length && used + n > ROW_TOKENS) {
+        rows.push([]);
+        used = 2;
+      }
+      rows[rows.length - 1].push(color(e, i));
+      used += n;
+    });
+    return rows.map((r, k) => `<math${k ? ' class="cont"' : ''}><mrow>${k ? '' : `<mrow class="lhs">${e.lhs}</mrow><mo>=</mo>`}${r.join('')}</mrow></math>`).join('<br>');
+  };
   const out: Block[] = list
     .filter((e) => e.id !== 'species')
     .map((e) => ({
       key: e.id,
       name: EQ_NAMES[e.id],
-      math: `<math><mrow><mrow class="lhs">${e.lhs}</mrow><mo>=</mo>${e.terms.map((_, i) => color(e, i)).join('')}</mrow></math>`,
+      math: wrapped(e),
       colors: e.terms.map((t) => ({ term: t.id, size: t.size, largest: e.largest })),
       lines: e.terms.map((t) => ({ key: `eq:${e.id}:${t.id}`, term: t.id, label: t.label, size: t.size, largest: e.largest })),
       net: netOf(e),

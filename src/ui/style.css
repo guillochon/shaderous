@@ -485,6 +485,7 @@ details[open] > summary .sum { display: none; }
 #cell-pop .eqs math .hl { -webkit-text-stroke: 0.6px currentColor; paint-order: stroke fill; }
 /* The left-hand side's fraction, a little larger than an inline fraction's. */
 #cell-pop .eqs math .lhs { font-size: 125%; }
+#cell-pop .eqs math.cont { margin-left: 30px; }
 #cell-pop .eqs .swatch { width: 8px; height: 8px; border-radius: 2px; }
 #cell-pop .eqs .size { font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--text); }
 #cell-pop .eqs .net { font-style: italic; margin-top: 1px; }

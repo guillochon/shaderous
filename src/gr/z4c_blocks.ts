@@ -14,6 +14,8 @@ import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource, metricSpan } from '../gpu/shaders';
 import { AL, BX, CHI, DEFAULTS, KH, NF, TH, type Data, type Edge, type Params } from '../reference/z4c';
 import type { MetricNorms } from './z4c';
+import { fieldsAbout, type MetricAbout } from './about';
+import { fold } from './z4c_holes';
 import { BLOCK, fieldsOnLeaves, sameMesh, type BlockLayout, type MetricMesh } from './z4c_mesh';
 
 const TEX = 6;
@@ -945,6 +947,24 @@ const PADW = ${PAD};
     const out = new Float32Array(NF * n);
     for (let i = 0; i < n; i++) out.set(raw.subarray(24 * i, 24 * i + NF), NF * i);
     return out;
+  }
+
+  /**
+   * The fields on the cells about a point, for the query readout's equations (gr/about.ts): the
+   * cells of the finest leaf over the point (its image, past a mirror or the half turn), those
+   * beyond the leaf interpolated as `probe` does. Null outside the box.
+   */
+  async about(p: readonly [number, number, number]): Promise<MetricAbout | null> {
+    const q = fold(this, [p]).inside[0];
+    const { origin, dx0 } = this.cfg;
+    const leaf = this.mesh.leaves.find((l) => {
+      const w = (this.block * dx0) / 2 ** l.level;
+      return [l.x, l.y, l.z].every((b, a) => q[a] >= origin[a] + b * w && q[a] < origin[a] + (b + 1) * w);
+    });
+    if (!leaf) return null;
+    const dx = dx0 / 2 ** leaf.level;
+    const at = q.map((v, a) => origin[a] + (Math.floor((v - origin[a]) / dx) + 0.5) * dx) as [number, number, number];
+    return { u: await fieldsAbout(this, at, dx), dx, at, params: this.params };
   }
 
   /**

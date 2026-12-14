@@ -4064,9 +4064,13 @@ export class AmrSim implements Simulation {
         this.dampProbe ??= DampProbe.create(this.device, hydroSlots(this.cfg), this.params, this.clock);
         stencil.damp = await (await this.dampProbe).at(pos, dx);
       }
+      // A metric that evolves beside the gas: its own fields about the cell, on its own blocks.
+      const mp = this.cfg.metric?.pos ?? [0, 0, 0];
+      const about = stencil && this.together ? await this.together.metric.about([pos[0] - mp[0], pos[1] - mp[1], pos[2] - mp[2]]) : null;
       return {
         pos, index, dx, u1: [...u1], u2: [...u2], stencil,
         ...(mt.length === 3 ? { metric: storedAt(mt[0], mt[1], mt[2]) } : {}),
+        ...(about ? { spacetime: about } : {}),
         // A block that has been split or merged since the read would show another's state.
         block: block(),
       };

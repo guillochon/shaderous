@@ -109,7 +109,9 @@ export interface Term {
 }
 
 export interface Equation {
-  id: 'mass' | 'momentum' | 'energy' | 'induction' | 'species' | 'rad-energy' | 'rad-flux';
+  id: 'mass' | 'momentum' | 'energy' | 'induction' | 'species' | 'rad-energy' | 'rad-flux'
+    // (an evolving metric's: ui/terms_z4c.ts)
+    | 'z-lapse' | 'z-shift' | 'z-chi' | 'z-metric' | 'z-K' | 'z-theta' | 'z-A' | 'z-gamma';
   /** the species an equation of the species is for */
   name?: string;
   /** left-hand side as MathML */

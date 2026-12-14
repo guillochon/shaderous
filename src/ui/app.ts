@@ -26,7 +26,8 @@ import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, profileMirro
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, type TermCylinder, type TermSphere } from './terms';
 import { relEquations, relNote, type RelInput } from './terms_rel';
-import { FLAT_METRIC, holeMetric, relPrim, relSound, relState } from './rel_cell';
+import { admMatter, FLAT_METRIC, holeMetric, relPrim, relSound, relState } from './rel_cell';
+import { z4cEquations, z4cNote, type Z4cCell } from './terms_z4c';
 import { opacity as meanOpacity } from '../opacity/opacity';
 import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR, PF_WITH_GAS } from '../particles/particles';
 import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical, relativistic } from '../sim';
@@ -5526,6 +5527,12 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
       num('st-psi4', 'Wave r ψ4 (Re, Im)', [c.u2[0], c.u2[1]], null, `(${fmt3(c.u2[0])}, ${fmt3(c.u2[1])})`);
       num('st-ham', 'Hamiltonian constraint', c.u1[3], null);
     }
+    // (With the metric's own cells read, for a pinned cell: what the constraints leave there.)
+    const z = metricCell(c);
+    if (z) {
+      num('st-theta', 'Θ', z.theta, null);
+      if (!SPACETIME_DERIVED.includes(view.field)) num('st-ham', 'Hamiltonian constraint', z.ham, null);
+    }
     txt('st-note', 'Gas', 'none: vacuum');
   } else if (c && relativistic(cfg)) {
     // Relativistic gas: the state is (D, S, E), and the gas itself comes from it on the cell's
@@ -5572,6 +5579,13 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
         num('rel-lapse', 'Lapse α', g.alpha, null);
         num('rel-shift', 'Shift β', [...m.beta], null);
         num('rel-en', 'Energy −u_t', -g.ult, null);
+        // A metric that evolves beside the gas, its own cells read (a pinned cell).
+        const z = metricCell(c);
+        if (z) {
+          num('st-chi', 'Conformal factor χ', z.chi, null);
+          num('st-k', 'Mean curvature K', z.K, null);
+          num('st-ham', 'Hamiltonian constraint', z.ham, null);
+        }
         const hole = metricOf(cfg);
         if (hole && !cfg.metric?.together) {
           // About the hole's axis, per unit rest mass: x u_y - y u_x, or R u_phi in (R, z).
@@ -5618,7 +5632,11 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
   cellPop.querySelector('.title')!.textContent = title;
   const pinned = !!pin;
   queryView.setRows(rows, pinned);
-  if (pinned && c?.stencil && cfg.spacetime) queryView.setEquations(null, 'No gas here: the metric itself evolves, by the Z4c form of Einstein’s equations with the moving-puncture gauge. Their terms are not broken down.');
+  if (pinned && c?.stencil && cfg.spacetime) {
+    // Black holes in vacuum: the metric's own equations, on its own cells about this one.
+    if (c.spacetime) queryView.setEquations(metricCell(c)!.equations, `No gas here: the metric itself evolves. ${z4cNote(c.spacetime, false)}`);
+    else queryView.setEquations(null, 'No gas here: the metric itself evolves, by the Z4c form of Einstein’s equations with the moving-puncture gauge. Its cells here are not at hand.');
+  }
   else if (pinned && c?.stencil) setEquations(c);
   else queryView.setEquations(null);
   showNetGraph(c?.held ? null : c);
@@ -5824,6 +5842,20 @@ function relInput(c: CellProbe): RelInput | null {
   return { gamma, metric: at.map((m) => m.stored), ks: at.map((m) => m.ks), curved: true, unit: true, exact: true };
 }
 
+/**
+ * A metric that evolves, at a cell whose probe read its fields (CellProbe.spacetime): its
+ * equations and a few of its numbers (ui/terms_z4c.ts), with what the cell's gas weighs in them
+ * where the run has gas. Null where the metric's cells were not read.
+ */
+function metricCell(c: CellProbe): Z4cCell | null {
+  if (!c.spacetime) return null;
+  if (cfg.spacetime) return z4cEquations(c.spacetime);
+  const m = c.metric ?? null;
+  const gamma = cfg.eosParams.gamma;
+  const q = m && c.u2[3] <= 0.5 ? relPrim(c.u1, c.u2, m, gamma) : null;
+  return z4cEquations(c.spacetime, q && m ? admMatter(relState(q, m, gamma), m) : { rho: 0, S: [0, 0, 0], Sij: [0, 0, 0, 0, 0, 0] });
+}
+
 /** The pinned cell's equations, to the queryView. */
 function setEquations(c: CellProbe) {
   const ce = cellEos(c);
@@ -5855,6 +5887,13 @@ function setEquations(c: CellProbe) {
     const list = rel
       ? relEquations({ ndim: cfg.ndim, sph, cyl, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, gext: [0, 0, 0], masses: [], cooling: cfg.cooling, coolParams: cfg.coolParams, calm: 0, species: cfg.problem.species?.length ? { names: cfg.problem.species } : null }, rel)
       : null;
+    // A metric that evolves beside the gas: its equations too, with what the cell's gas weighs in them.
+    const st = c.spacetime;
+    const z = metricCell(c);
+    if (st && z) {
+      queryView.setEquations([...(list ?? []), ...z.equations], `${list && rel ? `${relNote(rel, !!cfg.problem.mhd)} ` : ''}${z4cNote(st, true)}`);
+      return;
+    }
     queryView.setEquations(list, list && rel ? relNote(rel, !!cfg.problem.mhd) : '');
     return;
   }
