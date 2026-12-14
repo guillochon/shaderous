@@ -173,7 +173,7 @@ fn box_rate(x: vec3<f32>, p: vec3<f32>, M: f32) -> BoxRate {
 // leaves.
 fn fs_lensed(in: VOut) -> vec4<f32> {
   let rd = normalize(C.fwd.xyz + in.uv.x * C.p.y * C.p.x * C.right.xyz + in.uv.y * C.p.x * C.up.xyz);
-  var m = RayMarch(vec3<f32>(0.0), 0.0, -1.0, 0, 0.0, false);
+  var m = RayMarch(vec3<f32>(0.0), 0.0, -1.0, 0, 0.0, false, iso_start());
   let n = f32(textureDimensions(LENS).x);
   let M = lens_mass();
   var x = C.eye.xyz;

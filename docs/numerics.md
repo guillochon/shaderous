@@ -5840,9 +5840,16 @@ picture costs 2.3 ms more per million pixels than the straight one on the unifor
 
 What it is not: each frame is one moment of the run, as if the gas stood still while the
 light crossed it; and the colors are the transfer function's, with no Doppler or
-gravitational shift. Isosurfaces, field lines, particles, the picking of a point and the
-outline of the horizon are not drawn bent, and are left out; the blocks of an adaptive mesh
-are outlined by the march itself: the path is taken a piece at a time (a face of the box or
+gravitational shift. Field lines, particles, the picking of a point, the levels on a tool's
+ball and the outline of the horizon are not drawn bent, and are left out. Isosurfaces are
+drawn by the march itself, as the straight one draws them (`iso_step` in
+`render/raymarch.wgsl`, which both call): each sample along a chord is the next sample of
+the surfaces' search, the stretch from the last one taken as straight (a ray turns by at
+most a tenth of a radian over a whole step of its path, of which a sample's stretch is a
+small part), and a surface is lit by the direction of the chord that meets it, so the far
+side of a star or the surface of constant lapse about a hole shows where its light comes
+from. A ray that leaves the box and comes back starts the search again. The blocks of an
+adaptive mesh are outlined by the march too: the path is taken a piece at a time (a face of the box or
 a chord's start to the first sample, each sample to the next, the last to the face or the
 chord's end), and a piece draws a line a pixel or two wide where it holds the path's nearest
 point to an edge of the block there, so each line is drawn once, whole. A metric

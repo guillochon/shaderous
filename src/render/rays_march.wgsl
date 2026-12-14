@@ -12,7 +12,7 @@ const RAY_STEPS = 256;
 // first sample lies (negative while the ray is outside the box: the first sample after it
 // enters is placed a random part of a step in, against banding); the samples taken; the box's
 // outline, where the ray enters or leaves at an edge; and whether the last piece of the path
-// drew a block's edge (ray_block_line).
+// drew a block's edge (ray_block_line); and its isosurfaces (render/raymarch.wgsl, iso_step).
 struct RayMarch {
   col: vec3<f32>,
   alpha: f32,
@@ -20,6 +20,7 @@ struct RayMarch {
   count: i32,
   line: f32,
   on_edge: bool,
+  iso: IsoMarch,
 }
 
 // The gas along the chord from x to x1, where it lies in the box, sampled as the straight
@@ -66,6 +67,8 @@ let len = length(x1 - x);
     var enters = false;
     if ((*m).owed < 0.0 || t0 > 0.0) {
       enters = true;
+      // (No surface between the last sample before the ray left the box and the first back in it.)
+      (*m).iso.have = false;
       (*m).line = max((*m).line, edge(x + d * t0, ew) * (1.0 - (*m).alpha) * step(1.0e-6, t0));
       t = t0 + jitter * vol_step(vol_look(x + d * t0));
     }
@@ -88,6 +91,14 @@ let len = length(x1 - x);
         (*m).col += (1.0 - (*m).alpha) * SOLID * 0.85;
         (*m).alpha = 1.0;
         break;
+      }
+      if (C.k.x > 0.0) {
+        // The isosurfaces crossed since the last sample, in front of this one's fog.
+        var im = (*m).iso;
+        let r = iso_step(&im, x + d * t, s, d, (*m).alpha);
+        (*m).iso = im;
+        (*m).col += r.rgb;
+        (*m).alpha = r.a;
       }
       if (C.sc.w != 0.0) {
         let tf = textureSampleLevel(TF, S, vec2<f32>(s.r, 0.5), 0.0);

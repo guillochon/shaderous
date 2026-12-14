@@ -84,7 +84,7 @@ fn fs_lensed(in: VOut) -> vec4<f32> {
   // The eye's pixel direction is taken as p in the flat frame: right to M / r at the eye.
   var x = C.eye.xyz;
   var p = -rd;
-  var m = RayMarch(vec3<f32>(0.0), 0.0, -1.0, 0, 0.0, false);
+  var m = RayMarch(vec3<f32>(0.0), 0.0, -1.0, 0, 0.0, false, iso_start());
   var end = 0;      // 1: on the sky, 2: in the hole
   let jitter = hash(in.pos.xy);
   var k = ray_rate(x - hole, p);
