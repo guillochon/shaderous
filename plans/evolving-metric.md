@@ -1340,7 +1340,7 @@ written compressed from the page, the headless runner.
 
 ### Done (2026-12-13): two stars in orbit
 
-- **Preset** `relativistic-star-orbit`: 1.4 each, 30 apart, vy of -0.14 and 0.14. Numbers in
+- **Preset** `relativistic-star-orbit` (2026-12-13: now 0.137 with 0.00115 inward, box 192 on three levels; at 0.14 in the box of 96 the stars merged after one turn; docs/numerics.md has the runs. What follows is the first version): 1.4 each, 30 apart, vy of -0.14 and 0.14. Numbers in
   docs/numerics.md: half a turn in 432, a turn in about 870, 28.1 to 30.7 apart, followed
   to t = 525 on the page (45 s for 25 of time, 428 blocks of the metric).
 - **The start is slow in coordinates**: 7.3 degrees in the first 25, 8.7 in the next, 10 and
