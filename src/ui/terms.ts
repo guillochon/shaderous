@@ -122,22 +122,22 @@ export interface Equation {
   largest: number;
 }
 
-const mi = (s: string) => `<mi>${s}</mi>`;
-const mo = (s: string) => `<mo>${s}</mo>`;
-const mn = (s: string) => `<mn>${s}</mn>`;
-const bold = (s: string) => `<mi mathvariant="bold">${s}</mi>`;
-const sub = (a: string, b: string) => `<msub>${a}${b}</msub>`;
-const sup = (a: string, b: string) => `<msup>${a}${b}</msup>`;
-const frac = (a: string, b: string) => `<mfrac>${a}${b}</mfrac>`;
-const row = (...a: string[]) => `<mrow>${a.join('')}</mrow>`;
-const paren = (...a: string[]) => row(mo('('), ...a, mo(')'));
-const brack = (...a: string[]) => row(mo('['), ...a, mo(']'));
-const DIV = row(mo('∇'), mo('·'));
-const CURL = row(mo('∇'), mo('×'));
+export const mi = (s: string) => `<mi>${s}</mi>`;
+export const mo = (s: string) => `<mo>${s}</mo>`;
+export const mn = (s: string) => `<mn>${s}</mn>`;
+export const bold = (s: string) => `<mi mathvariant="bold">${s}</mi>`;
+export const sub = (a: string, b: string) => `<msub>${a}${b}</msub>`;
+export const sup = (a: string, b: string) => `<msup>${a}${b}</msup>`;
+export const frac = (a: string, b: string) => `<mfrac>${a}${b}</mfrac>`;
+export const row = (...a: string[]) => `<mrow>${a.join('')}</mrow>`;
+export const paren = (...a: string[]) => row(mo('('), ...a, mo(')'));
+export const brack = (...a: string[]) => row(mo('['), ...a, mo(']'));
+export const DIV = row(mo('∇'), mo('·'));
+export const CURL = row(mo('∇'), mo('×'));
 const V = bold('v');
 const B = bold('B');
 const RHO = mi('ρ');
-const dt = (q: string) => row(frac(row(mo('∂'), q), row(mo('∂'), mi('t'))));
+export const dt = (q: string) => row(frac(row(mo('∂'), q), row(mo('∂'), mi('t'))));
 
 interface Prim {
   rho: number;
@@ -195,7 +195,7 @@ function radPressure(rad: number[], c: number, a: number, b: number): number {
 const ROUNDOFF = 1e-5;
 export const diff = (a: number, b: number): number => (Math.abs(a - b) <= ROUNDOFF * (Math.abs(a) + Math.abs(b)) ? 0 : a - b);
 
-const slot = (o: number[]) => o[0] + 1 + 3 * (o[1] + 1) + 9 * (o[2] + 1);
+export const slot = (o: number[]) => o[0] + 1 + 3 * (o[1] + 1) + 9 * (o[2] + 1);
 
 /**
  * d f / dx along axis a at the center: centered, one-sided where a neighbor is missing, else 0.
@@ -209,12 +209,12 @@ function deriv(c: (Prim | null)[], f: (q: Prim) => number, a: number, dx: number
  * d f / d x along axis a at the center, where the cells at offsets -1, 0, +1 lie at coordinates
  * `xs` (not evenly, on a spherical grid), and f may depend on the offset (a metric factor).
  */
-function derivAlong(c: (Prim | null)[], a: number, f: (q: Prim, offset: number) => number, xs: readonly number[], usable: (q: Prim) => boolean = () => true): number {
+export function derivAlong<Q = Prim>(c: (Q | null)[], a: number, f: (q: Q, offset: number) => number, xs: readonly number[], usable: (q: Q) => boolean = () => true): number {
   const lo = [0, 0, 0];
   const hi = [0, 0, 0];
   lo[a] = -1;
   hi[a] = 1;
-  const pick = (q: Prim | null) => (q && usable(q) ? q : null);
+  const pick = (q: Q | null) => (q && usable(q) ? q : null);
   const m = pick(c[slot(lo)]);
   const z = c[13]!;
   const p = pick(c[slot(hi)]);
@@ -238,7 +238,7 @@ function deriv2(c: (Prim | null)[], f: (q: Prim) => number, a: number, dx: numbe
   return Math.abs(s) <= ROUNDOFF * (Math.abs(fp) + 2 * Math.abs(fz) + Math.abs(fm)) ? 0 : s / (dx * dx);
 }
 
-const norm = (v: number[]) => Math.hypot(...v);
+export const norm = (v: number[]) => Math.hypot(...v);
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: number[], b: number[]): [number, number, number] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
@@ -257,14 +257,14 @@ export function gravityAt(x: TermInput): [number, number, number] {
   return g;
 }
 
-function equation(id: Equation['id'], lhs: string, all: (Term | null)[]): Equation {
+export function equation(id: Equation['id'], lhs: string, all: (Term | null)[]): Equation {
   const terms = all.filter((t): t is Term => !!t);
   const n = terms[0].value.length;
   const net = Array.from({ length: n }, (_, i) => terms.reduce((s, t) => s + t.value[i], 0));
   return { id, lhs, terms, net, netSize: norm(net), largest: Math.max(0, ...terms.map((t) => t.size)) };
 }
 
-const term = (id: string, math: string, label: string, value: number[]): Term => ({ id, math, label, value, size: norm(value) });
+export const term = (id: string, math: string, label: string, value: number[]): Term => ({ id, math, label, value, size: norm(value) });
 
 /** The cell's equations and their terms; null for a solid cell or one without gas. */
 export function cellEquations(x: TermInput): Equation[] | null {

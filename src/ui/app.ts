@@ -22,12 +22,14 @@ import { initialFaces } from '../mhd/mhd';
 import { blockFaces } from '../mhd/amr_mhd';
 import type { Block } from '../amr/tree';
 import { boxFrac, fracPos, gridDims } from '../domain';
-import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
+import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, profileMirrorFold, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, type TermCylinder, type TermSphere } from './terms';
+import { relEquations, relNote, type RelInput } from './terms_rel';
+import { FLAT_METRIC, holeMetric, relPrim, relSound, relState } from './rel_cell';
 import { opacity as meanOpacity } from '../opacity/opacity';
 import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR, PF_WITH_GAS } from '../particles/particles';
-import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
+import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical, relativistic } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
 import { mixMoments, problemCoefficients, speciesNuclides } from '../species/mixture';
@@ -1662,7 +1664,7 @@ function syncControls() {
   if (noField(view.field)) view.field = 0;
   syncSpeciesFields(fieldSel);
   for (const g of fieldSel.querySelectorAll('optgroup')) {
-    if (g.label !== 'Magnetic field' && g.label !== 'Radiation' && g.label !== SPACETIME_GROUP) g.hidden = [...g.children].every((o) => (o as HTMLOptionElement).hidden);
+    if (g.label !== 'Magnetic field' && g.label !== 'Radiation' && g.label !== SPACETIME_GROUP) g.hidden = !!cfg.spacetime || [...g.children].every((o) => (o as HTMLOptionElement).hidden);
   }
   $<HTMLInputElement>('log').disabled = LINEAR_FIELDS.has(view.field);
   const unitSel = $<HTMLSelectElement>('units');
@@ -4135,7 +4137,11 @@ function profilePoint(px: number, py: number, depth: number): Vec3 {
     const e = facingMeridian();
     return [2 * ((v[0] - 0.5) * e[0] + (v[1] - 0.5) * e[1]), 2 * v[2] - 0.5, 0];
   }
-  const p = locate(px, py, depth).pos;
+  // With mirror images shown: the point of the whole configuration, negative along a mirrored
+  // axis in the image (a fraction f of the computed box is at 0.5 + f / 2 of the view's), so a
+  // line may cross the planes of symmetry (profileLine folds its samples back).
+  const lo = profileXLo(true);
+  const p = lo.some((v) => v < 0) ? (locateInView(px, py, depth).pos.map((v, a) => (lo[a] < 0 ? 2 * v - 1 : v)) as Vec3) : locate(px, py, depth).pos;
   if (cfg.ndim < 3) p[2] = 0;
   return p;
 }
@@ -4242,7 +4248,7 @@ function profileMove(e: PointerEvent, pressed: number): boolean {
   if (g && l && g.id === e.pointerId) {
     const [x, y] = e.shiftKey && cfg.ndim > 1 ? snapFrom(l, g.end, px, py) : [px, py];
     const p = profilePoint(x, y, g.depth);
-    const c = clipSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), cfg.ndim, profileXLo());
+    const c = clipSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), cfg.ndim, profileXLo(true));
     if (c) {
       l.a = c[0];
       l.b = c[1];
@@ -4288,7 +4294,7 @@ function finishDraft() {
   }
   profileDraft = null;
   const b = d.alt ?? profilePoint(d.x, d.y, d.depth);
-  const c = clipSegment(...lockedLine(d.a, b), cfg.ndim, profileXLo());
+  const c = clipSegment(...lockedLine(d.a, b), cfg.ndim, profileXLo(true));
   if (!c) {
     notice('That line does not cross the box');
     drawProfileLine();
@@ -4350,10 +4356,11 @@ function closeProfile() {
  */
 function setLinkProfiles(lp: LinkProfiles, c: SimConfig) {
   // (A 1D run's lines made horizontal or radial, as it draws them: lockedLine.)
-  profiles = lp.lines.slice(0, MAX_PROFILES).map(([a, b], i) => {
-    const [la, lb] = lockedLine([...a] as Vec3, [...b] as Vec3, 1, c);
-    return { a: la, b: lb, dims: c.ndim, color: i, data: [] };
-  });
+  // (And clipped to the run's own box: a link's line may reach into mirror images it has not.)
+  profiles = lp.lines.slice(0, MAX_PROFILES).flatMap(([a, b]) => {
+    const cl = clipSegment(...lockedLine([...a] as Vec3, [...b] as Vec3, 1, c), c.ndim, profileXLo(false, c));
+    return cl ? [cl] : [];
+  }).map(([la, lb], i) => ({ a: la, b: lb, dims: c.ndim, color: i, data: [] }));
   profileFields = lp.fields?.length ? lp.fields.map((f) => ({ field: f.field, species: f.species ?? 0, log: f.log ?? null })) : [{ field: view.field, species: view.species, log: null }];
   profileRanges = [];
   profileHover = null;
@@ -4487,8 +4494,18 @@ function requestProfile() {
 }
 
 /** The points along a line, and their distances from its start in code length: `n`, or two a finest cell. */
-/** Where a profile line may start along x: -1 in an (R, z) run, whose lines may cross the axis (R signed), else 0. */
-const profileXLo = () => (cfg && revolvable(cfg) ? -1 : 0);
+/**
+ * Where a profile line may start along each axis: -1 along x in an (R, z) run, whose lines may
+ * cross the axis (R signed), and along the axes a run mirrors (`shown`: only where the view
+ * shows the images, as lines drawn in it go), else 0.
+ */
+const profileXLo = (shown = false, c: SimConfig = cfg): number[] => {
+  if (!c) return [0, 0, 0];
+  if (revolvable(c)) return [-1, 0, 0];
+  if (c.problem.geometry === 'spherical' || c.problem.geometry === 'cylindrical') return [0, 0, 0];
+  const mir = shown ? mirrorShown(c, view) : [0, 1, 2].map((a) => a < c.ndim && !!c.symmetry?.[a]);
+  return mir.map((m) => (m ? -1 : 0));
+};
 
 /** A profile's values as sampled at a line's points (profileLine): an (R, z) run's odd fields with their sign flipped across the axis. */
 const axisSigned = (values: Float32Array, line: { neg?: Uint8Array }, field: number) => profileAxisSigned(values, line.neg, AXIS_ODD_FIELDS.has(field));
@@ -4519,6 +4536,8 @@ function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<Array
   const [pa, pb] = [a, b].map((f) => axes.map((k) => fracPos(cfg, f[k], k)));
   // An (R, z) run: the points across the axis sampled at their mirror images.
   const neg = revolvable(cfg) ? profileAxisFold(points) : undefined;
+  // A mirrored run: the points in the mirror images sampled where the run computes them.
+  if (!neg && cfg.symmetry?.some(Boolean)) profileMirrorFold(points, cfg.symmetry);
   return { points, s: distances(pa, pb, count), neg };
 }
 
@@ -5011,6 +5030,8 @@ async function apiProfile(o: { from?: number[]; to?: number[]; field?: string | 
     projection = o.projection;
   }
   if (o.show === 'add' && profiles.length >= MAX_PROFILES) throw new Error(`profile: at most ${MAX_PROFILES} lines on show at once`);
+  // (Black holes in vacuum: the wave and the constraint are formed only when asked for.)
+  if (SPACETIME_DERIVED.includes(f.field)) s.spacetimeNeeds?.(true);
   const r = await profileOf(s, a, b, { ...f, projection }, o.n);
   if (o.show) {
     // On show alone: its field alone. Added: its field first, the panel's others kept, and the
@@ -5244,7 +5265,7 @@ async function runQuery() {
     const thing = thingAt(px, py);
     const f = thing ? thingPos(thing) : await boxPointAt(px, py);
     // The network's graph needs the cell's species, which come with its stencil.
-    let c = f ? await probeAt(s, f, netGraphShown()) : null;
+    let c = f ? await probeAt(s, f, netGraphShown() || (relativistic(cfg) && !!cfg.problem.mhd)) : null;
     if (s !== sim || !queryPoint || tool !== 'query' || pin) return;
     // An (R, z) run across its axis: the cell's mirror image there, at -R with v_R and v_phi
     // (B_R and B_phi) the other way, as the components in the plane.
@@ -5438,7 +5459,7 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
           num('m-speed', 'Speed', Math.hypot(...st.vel.slice(0, dims)), 'velocity');
         }
       }
-      if (c) txt('head', 'Gas there', '', 'head');
+      if (c) txt('head', cfg.spacetime ? 'Metric there' : 'Gas there', '', 'head');
       owner = '';
     }
     if (!('star' in thing)) {
@@ -5471,7 +5492,7 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
         else num('s-rate', 'Density fed in', source.rate, [1, -3, -1] as unknown as Measure);
         if (!m && Math.hypot(...source.vel) > 0) num('s-vel', 'Gas leaves at', source.vel, 'velocity');
       }
-      if (c) txt('head', 'Gas there', '', 'head');
+      if (c) txt('head', cfg.spacetime ? 'Metric there' : 'Gas there', '', 'head');
       owner = '';
     }
   }
@@ -5491,6 +5512,78 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
       num('held', name, c.held.value, fieldMeasure(view.field, cfg.eosParams.gamma));
     }
     txt('held-note', 'Held', 'only the field shown and density');
+  } else if (c && cfg.spacetime) {
+    // Black holes in vacuum: the cell holds the metric's fields as the view draws them
+    // (gr/z4c_blocks_show.wgsl), and no gas.
+    if (!thing) num('pos', 'Position', c.pos, 'length');
+    num('dx', 'Cell size', c.dx, 'length');
+    num('st-lapse', 'Lapse α', c.u1[0], null);
+    num('st-chi', 'Conformal factor χ', c.u1[1], null);
+    num('st-k', 'Mean curvature K', c.u1[2], null);
+    num('st-shift', 'Shift |β|', c.u2[2], null);
+    // (The wave and the constraint are formed only while one of them is the field shown.)
+    if (SPACETIME_DERIVED.includes(view.field)) {
+      num('st-psi4', 'Wave r ψ4 (Re, Im)', [c.u2[0], c.u2[1]], null, `(${fmt3(c.u2[0])}, ${fmt3(c.u2[1])})`);
+      num('st-ham', 'Hamiltonian constraint', c.u1[3], null);
+    }
+    txt('st-note', 'Gas', 'none: vacuum');
+  } else if (c && relativistic(cfg)) {
+    // Relativistic gas: the state is (D, S, E), and the gas itself comes from it on the cell's
+    // metric (ui/rel_cell.ts), as the view's fields do.
+    const gamma = cfg.eosParams.gamma;
+    const rel = relInput(c);
+    const m = rel?.metric[13] ?? null;
+    const b = c.u2[3] === -1 ? null : c.stencil?.b?.[13];
+    const q = m ? relPrim(c.u1, c.u2, m, gamma, b ? [b[0], b[1], b[2]] : null, rel?.ks?.[13] ?? null) : null;
+    if (!thing) num('pos', 'Position', c.pos, 'length');
+    num('dx', 'Cell size', c.dx, 'length');
+    if (c.block) {
+      const bk = c.block;
+      num('level', 'Level', bk.level, null, `${bk.level} of ${cfg.amrLevels}`);
+      txt('block', 'Block', `(${bk.coords.join(', ')}), slot ${bk.slot}`);
+      if (bk.indicator === null) txt('indicator', 'Indicator', 'not yet read');
+      else num('indicator', 'Indicator', bk.indicator, null, `${fmt3(bk.indicator)} (split ${cfg.refineHi}, merge ${cfg.refineLo})`);
+    }
+    if (c.u2[3] > 0.5) txt('solid', 'Obstacle', 'solid cell; gas held for later', 'solid');
+    if (!q || !m) txt('rel-none', 'Gas', m ? 'none here' : 'its metric is not at hand');
+    else {
+      const g = relState(q, m, gamma);
+      const eos = cellEos(c).eos;
+      const eint = q.p / (gamma - 1);
+      const cs = relSound(g, gamma);
+      num('rho', 'Density', g.rho, 'density');
+      num('vel', 'Velocity', g.v, 'velocity');
+      // (An (R, z) run's third component is the one about the axis, where the orbit is.)
+      if (cylindrical(cfg)) num('vel-phi', 'Velocity φ', g.v[2], 'velocity');
+      num('speed', 'Speed', g.speed, 'velocity');
+      num('lorentz', 'Lorentz factor', g.W, null);
+      // (W v over the sound's own W_s c_s, as the Mach number field has it.)
+      num('mach', 'Mach number', cs > 0 ? (g.W * g.speed * Math.sqrt(Math.max(1 - cs * cs, 0))) / cs : 0, null);
+      num('p', 'Pressure', g.p, 'pressure');
+      num('T', 'Temperature', eos.temperature(g.rho, eint), 'temperature');
+      num('cs', 'Sound speed', cs, 'velocity');
+      if (u.label('specificEnergy')) num('e', 'Internal energy', eint / g.rho, 'specificEnergy');
+      else num('e', 'Internal energy', eint / g.rho, null, `${fmt3(eint / g.rho)} per mass`);
+      if (g.B) {
+        num('rel-b', 'Field in the gas’s frame', Math.sqrt(Math.max(g.b2, 0)), null);
+        num('rel-sigma', 'Magnetization σ', g.b2 / g.rho, null);
+      }
+      if (rel!.curved) {
+        num('rel-lapse', 'Lapse α', g.alpha, null);
+        num('rel-shift', 'Shift β', [...m.beta], null);
+        num('rel-en', 'Energy −u_t', -g.ult, null);
+        const hole = metricOf(cfg);
+        if (hole && !cfg.metric?.together) {
+          // About the hole's axis, per unit rest mass: x u_y - y u_x, or R u_phi in (R, z).
+          const x = c.pos.map((v, a) => v - hole.pos[a]);
+          num('rel-l', 'Angular momentum u_φ', cylindrical(cfg) ? x[0] * g.ul[2] : x[0] * g.ul[1] - x[1] * g.ul[0], null);
+        }
+      }
+      // What the run stores, per unit of the grid's volume.
+      num('rel-d', 'Rest mass D', c.u1[0], 'density');
+      num('E', rel!.curved ? 'Energy E' : 'Energy τ', c.u2[0], null, `${fmt3(c.u2[0])} per volume`);
+      num('scalar', 'Scalar', c.u2[2] / c.u1[0], null);
+    }
   } else if (c) {
     const eos = cellEos(c).eos;
     const rho = c.u1[0];
@@ -5525,7 +5618,8 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
   cellPop.querySelector('.title')!.textContent = title;
   const pinned = !!pin;
   queryView.setRows(rows, pinned);
-  if (pinned && c?.stencil) setEquations(c);
+  if (pinned && c?.stencil && cfg.spacetime) queryView.setEquations(null, 'No gas here: the metric itself evolves, by the Z4c form of Einstein’s equations with the moving-puncture gauge. Their terms are not broken down.');
+  else if (pinned && c?.stencil) setEquations(c);
   else queryView.setEquations(null);
   showNetGraph(c?.held ? null : c);
   // A new reading of the pinned cell: add it to the series.
@@ -5705,6 +5799,31 @@ function massSinkRate(pos: number[]): number {
   return k;
 }
 
+/**
+ * A relativistic run's metric about a cell, for its primitives and its equations (ui/terms_rel.ts):
+ * flat space, a black hole's closed form at each place, or the stored metric the probe read
+ * (the cell's alone without a stencil). Null where a stored metric was not read.
+ */
+function relInput(c: CellProbe): RelInput | null {
+  const gamma = cfg.eosParams.gamma;
+  const hole = metricOf(cfg);
+  if (!hole) return { gamma, metric: new Array(27).fill(FLAT_METRIC), curved: false, unit: true, exact: true };
+  if (hole.stored) {
+    if (!c.metric) return null;
+    const metric = c.stencil?.metric ?? new Array(27).fill(null);
+    if (!metric[13]) metric[13] = c.metric;
+    return { gamma, metric, curved: true, unit: false, exact: false, rate: hole.evolving ? (c.stencil?.metricRate ?? null) : null };
+  }
+  // (As the shaders: inside a least radius the metric is that radius's, gr/metric.wgsl gr_rmin.)
+  const rz = cylindrical(cfg);
+  const rMin = Math.max(0.25 * hole.excise, 0.05 * hole.mass);
+  const at = Array.from({ length: 27 }, (_, n) => {
+    const o = [(n % 3) - 1, (Math.floor(n / 3) % 3) - 1, Math.floor(n / 9) - 1];
+    return holeMetric({ mass: hole.mass, spin: hole.spin }, [0, 1, 2].map((a) => c.pos[a] + (a < cfg.ndim ? o[a] * c.dx : 0) - hole.pos[a]), rz, rMin);
+  });
+  return { gamma, metric: at.map((m) => m.stored), ks: at.map((m) => m.ks), curved: true, unit: true, exact: true };
+}
+
 /** The pinned cell's equations, to the queryView. */
 function setEquations(c: CellProbe) {
   const ce = cellEos(c);
@@ -5731,6 +5850,14 @@ function setEquations(c: CellProbe) {
   const omega = [rot[0], rot[1], fd ? fd.omega : rot[2]];
   const shear = cfg.problem.shear;
   const cosmo = cosmologyOf(cfg);
+  const rel = relativistic(cfg) ? relInput(c) : null;
+  if (relativistic(cfg)) {
+    const list = rel
+      ? relEquations({ ndim: cfg.ndim, sph, cyl, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, gext: [0, 0, 0], masses: [], cooling: cfg.cooling, coolParams: cfg.coolParams, calm: 0, species: cfg.problem.species?.length ? { names: cfg.problem.species } : null }, rel)
+      : null;
+    queryView.setEquations(list, list && rel ? relNote(rel, !!cfg.problem.mhd) : '');
+    return;
+  }
   const list = cellEquations({
     ndim: cfg.ndim, sph, cyl, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, eosAt: ce.at, gext: cfg.gext,
     masses: sph ? [] : massesNow().filter((m) => !m.massless).map((m) => ({ gm: m.gm, pos: m.pos, soft: m.soft })),
@@ -8163,7 +8290,8 @@ function tick(now: number) {
     refreshContourHover();
     renderer.densityCut = densityCut();
     renderer.slice = sliceLayout();
-    s.spacetimeNeeds?.(SPACETIME_DERIVED.includes(view.field));
+    // (The wave and the constraint are formed for the view, or for a profile that plots one.)
+    s.spacetimeNeeds?.(SPACETIME_DERIVED.includes(view.field) || (profiles.length > 0 && profileFields.some((f) => SPACETIME_DERIVED.includes(f.field))));
     // A range the user fixed is not found anew (updateRange reads it only with Auto on).
     renderer.wantRange = autoEl.checked;
     syncFrameTurn();

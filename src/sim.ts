@@ -372,7 +372,14 @@ export interface CellProbe {
    * the density at each cell (u1 holds the density, the rest zero).
    */
   held?: { value: number; rho: number };
+  /** Gas on a stored metric (gr/stored.ts): the cell's metric as the textures hold it. */
+  metric?: StoredMetric;
 }
+
+/** A stored metric's numbers at a texel, as its three textures hold them (gr/stored.ts storedCells). */
+export const storedAt = (t0: ArrayLike<number>, t1: ArrayLike<number>, t2: ArrayLike<number>): StoredMetric => ({
+  alpha1: t0[0], beta: [t0[1], t0[2], t0[3]], gamma: [t1[0], t2[0], t2[1], t1[1], t2[2], t1[2]],
+});
 
 /**
  * A cell and its 26 neighbors, slot (i + 1) + 3 (j + 1) + 9 (k + 1) for the neighbor at offset
@@ -396,6 +403,9 @@ export interface CellStencil {
   frameAccel?: [number, number, number];
   /** the damping zone's rate and target at the cell (hydro/damp_probe.ts), where the run has one */
   damp?: DampTarget;
+  /** gas on a stored metric (gr/stored.ts): the metric of each slot, and where it evolves the rate of its fields at the cell */
+  metric?: (StoredMetric | null)[];
+  metricRate?: StoredMetric;
 }
 
 /** The textures besides the state that a stencil reads, each laid out as the state is. */
@@ -411,6 +421,8 @@ export interface StencilSources {
   species?: { texture: GPUTexture; count: number; offset: (group: number) => [number, number, number] } | null;
   /** the point masses' block, whose head holds the frame's acceleration */
   bh?: GPUBuffer | null;
+  /** a stored metric's textures (StoredMetricTextures.targets): its three fields, then their three rates if it evolves */
+  metric?: readonly GPUTexture[] | null;
 }
 
 const sameSize = (a: GPUTexture, b: GPUTexture) => a.width === b.width && a.height === b.height && a.depthOrArrayLayers === b.depthOrArrayLayers;
@@ -436,6 +448,8 @@ export async function readStencil(d: GPUDevice, state: GPUTexture[], at: [number
     { key: 'u2', tex: state[1], off: [0, 0, 0] },
   ];
   if (ok(src.rad)) wins.push({ key: 'rad', tex: src.rad, off: [0, 0, 0] });
+  const metric = src.metric && src.metric.length >= 3 && src.metric.every(ok) ? src.metric : null;
+  if (metric) for (let q = 0; q < 3; q++) wins.push({ key: `m${q}`, tex: metric[q], off: [0, 0, 0] });
   const sp = src.species && src.species.count > 0 ? src.species : null;
   const groups = sp ? Math.ceil(sp.count / 4) : 0;
   for (let g = 0; g < groups; g++) wins.push({ key: `s${g}`, tex: sp!.texture, off: sp!.offset(g) });
@@ -452,6 +466,7 @@ export async function readStencil(d: GPUDevice, state: GPUTexture[], at: [number
   const centers: [string, GPUTexture][] = [];
   if (ok(src.gfield)) centers.push(['g', src.gfield]);
   if (ok(src.heat)) centers.push(['heat', src.heat]);
+  if (metric && metric.length >= 6) for (let q = 0; q < 3; q++) centers.push([`mr${q}`, metric[3 + q]]);
   const cOff = fOff + fRegion;
   const bhOff = cOff + 256 * centers.length;
   const buf = d.createBuffer({ size: bhOff + 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -514,7 +529,10 @@ export async function readStencil(d: GPUDevice, state: GPUTexture[], at: [number
   };
   const g = center('g');
   const heat = center('heat');
+  const mr = [center('mr0'), center('mr1'), center('mr2')];
   return {
+    ...(metric ? { metric: read.m0.map((t0, n) => (t0 ? storedAt(t0, read.m1[n]!, read.m2[n]!) : null)) } : {}),
+    ...(mr[0] && mr[1] && mr[2] ? { metricRate: storedAt(mr[0], mr[1], mr[2]) } : {}),
     u1: read.u1, u2: read.u2,
     g: g ? [g[0], g[1], g[2]] : [0, 0, 0],
     ...(faces ? { b } : {}),
@@ -4307,7 +4325,8 @@ export class Sim implements Simulation {
     const dims = this.displayDims;
     const cell = (x: number, a: number) => Math.min(dims[a] - 1, Math.max(0, Math.floor(x * dims[a])));
     const index = [cell(f[0], 0), cell(f[1], 1), cell(f[2], 2)];
-    const [u1, u2] = await readTexels(this.device, this.state[this.cur], index as [number, number, number]);
+    const sm = this.storedMetric;
+    const [u1, u2, ...mt] = await readTexels(this.device, [...this.state[this.cur], ...(sm ? sm.fields : [])], index as [number, number, number]);
     const lo = domainLo(this.cfg);
     const pos = index.map((i, a) => (i + 0.5) * this.dx + lo[a]) as [number, number, number];
     if (this.nz === 1) pos[2] = 0;
@@ -4318,14 +4337,14 @@ export class Sim implements Simulation {
           faces: this.mhd?.faces[this.cur], facesWrap: [0, 1, 2].map((a) => this.cfg.bcLo[a] === 0 && !(a === 0 && !!this.cfg.problem.shear)),
           // Groups stacked along z, nz texels apart.
           species: this.speciesGroups > 0 ? { texture: this.species[this.speciesCur], count: this.cfg.problem.species?.length ?? 0, offset: (g) => [0, 0, g * this.nz] } : null,
-          bh: this.bh,
+          bh: this.bh, metric: sm?.targets,
         })
       : undefined;
     if (stencil && this.cfg.problem.damping) {
       this.dampProbe ??= DampProbe.create(this.device, hydroSlots(this.cfg), this.params, this.clock);
       stencil.damp = await (await this.dampProbe).at(pos, this.dx);
     }
-    return { pos, index: this.nz === 1 ? index.slice(0, 2) : index, dx: this.dx, u1: [...u1], u2: [...u2], stencil };
+    return { pos, index: this.nz === 1 ? index.slice(0, 2) : index, dx: this.dx, u1: [...u1], u2: [...u2], stencil, ...(mt.length === 3 ? { metric: storedAt(mt[0], mt[1], mt[2]) } : {}) };
   }
 
   retuneMasses() {
