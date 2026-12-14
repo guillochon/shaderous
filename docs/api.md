@@ -220,7 +220,7 @@ by `npm run gen`.
 | `parts` | The view | Draw the light particles over the gas |
 | `contours` | The view | Contour lines (isosurfaces in the volume view) |
 | `ncont` | The view | How many contours |
-| `fog` | The view | Volume view: draw the gas as fog (off leaves the isosurfaces alone) |
+| `fog` | The view | Volume view: with contours on, draw the gas as fog too (off, the default, leaves the isosurfaces alone; without contours the fog is always drawn) |
 | `isoa` | The view | Volume view: how opaque the isosurfaces are |
 | `exact` | The view | Volume view: isosurfaces of the field’s log interpolated between cell centers (off, the default: of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces) |
 | `light` | The view | A white background instead of the dark one |
@@ -818,7 +818,7 @@ carries each under the key in the second column:
 | `showParticles` | `parts` | Draw the light particles over the gas |
 | `contours` | `contours` | Contour lines (isosurfaces in the volume view) |
 | `nContours` | `ncont` | How many contours |
-| `fog` | `fog` | Volume view: draw the gas as fog (off leaves the isosurfaces alone) |
+| `fog` | `fog` | Volume view: with contours on, draw the gas as fog too (off, the default, leaves the isosurfaces alone; without contours the fog is always drawn) |
 | `surfaceOpacity` | `isoa` | Volume view: how opaque the isosurfaces are |
 | `exact` | `exact` | Volume view: isosurfaces of the field’s log interpolated between cell centers (off, the default: of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces) |
 | `light` | `light` | A white background instead of the dark one |

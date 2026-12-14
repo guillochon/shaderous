@@ -578,7 +578,7 @@
   {
    "key": "fog",
    "group": "view",
-   "about": "Volume view: draw the gas as fog (off leaves the isosurfaces alone)"
+   "about": "Volume view: with contours on, draw the gas as fog too (off, the default, leaves the isosurfaces alone; without contours the fog is always drawn)"
   },
   {
    "key": "isoa",
@@ -842,7 +842,7 @@
    "key": "fog",
    "link": "fog",
    "type": "boolean",
-   "about": "Volume view: draw the gas as fog (off leaves the isosurfaces alone)"
+   "about": "Volume view: with contours on, draw the gas as fog too (off, the default, leaves the isosurfaces alone; without contours the fog is always drawn)"
   },
   {
    "key": "surfaceOpacity",

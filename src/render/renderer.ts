@@ -229,7 +229,7 @@ export const defaultView = (): ViewState => ({
   showParticles: true,
   contours: false,
   nContours: 8,
-  fog: true,
+  fog: false,
   surfaceOpacity: 0.5,
   exact: false,
   light: false,
