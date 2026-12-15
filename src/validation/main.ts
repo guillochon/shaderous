@@ -35,9 +35,10 @@ const copyFailing = document.getElementById('copy-failing') as HTMLButtonElement
  * The table's groups, by subject; within each, tests keep the order of TESTS. A test in none of
  * them goes to Other, so a new test is never left off the page.
  */
+const withPrefix = (...prefixes: string[]) => TESTS.map((t) => t.id).filter((id) => prefixes.some((p) => id.startsWith(p)));
 const GROUPS: { name: string; ids: string[] }[] = [
   { name: 'Hydrodynamics', ids: ['sod-axes', 'sod-diagonal', 'strong-shock', 'sedov', 'kelvin-helmholtz', 'rayleigh-taylor', 'low-mach', 'well-balanced', 'advection', 'advection-accuracy', 'flux-determinism', 'stored-primitives', 'cold-wall-vacuum', 'reflecting-box', 'moving-wall', 'two-dimensional'] },
-  { name: 'Species, equations of state and burning', ids: ['species', 'species-eos', 'shock-bubble', 'detonation', 'burn-network', 'burn-hybrid', 'eos'] },
+  { name: 'Species, equations of state and burning', ids: ['species', 'species-eos', 'shock-bubble', 'detonation', 'burn-network', 'burn-hybrid', 'eos', ...withPrefix('burn-')] },
   { name: 'Cooling, diffusion and driving', ids: ['cooling', 'viscosity', 'conduction', 'driving'] },
   { name: 'Gravity and point masses', ids: ['sphere-potential', 'jeans', 'polytrope', 'white-dwarf', 'evrard', 'tidal-disruption', 'point-mass-sink', 'point-mass-many', 'orbit-preview', 'binary-orbit', 'point-mass-encounter', 'with-gas-star', 'with-gas-vortex', 'with-gas-contact', 'with-gas-magnetic'] },
   { name: 'Adaptive mesh', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('amr-')) },
@@ -45,6 +46,18 @@ const GROUPS: { name: string; ids: string[] }[] = [
   { name: 'Special relativity', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('sr-')) },
   { name: 'General relativity', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('gr-') || id.startsWith('grmhd-') || id.startsWith('srmhd-')) },
   { name: 'An evolving metric', ids: TESTS.map((t) => t.id).filter((id) => id.startsWith('nr-')) },
+  { name: 'Cosmological expansion', ids: withPrefix('cosmo-') },
+  { name: 'Rotating frames and the shearing box', ids: withPrefix('rot-', 'shear-') },
+  { name: 'Symmetry reductions', ids: withPrefix('sym-') },
+  { name: 'Cylindrical coordinates', ids: withPrefix('cyl-') },
+  { name: 'Spherical coordinates', ids: withPrefix('sph-', 'sph3d-') },
+  { name: 'Exact solutions', ids: withPrefix('exact-') },
+  { name: 'Liquids, ANEOS and planets', ids: [...withPrefix('liquid-', 'aneos-', 'planet-'), 'giant-impact'] },
+  { name: 'Pressure splitting', ids: withPrefix('psplit-') },
+  { name: 'Bodies in a flow: forces and cut cells', ids: [...withPrefix('cut-'), 'thin-plate-blocks', 'turbine-blocks', 'force-balance', 'force-balance-moving', 'cylinder-forces', 'sphere-drag', 'piston', 'galilean-drag', 'mesh-vs-shape', 'rotor-frame'] },
+  { name: 'Radiation', ids: withPrefix('rad-') },
+  { name: 'Particles and tracers', ids: withPrefix('tracer-', 'particles-') },
+  { name: 'Galaxies, sinks and star formation', ids: [...withPrefix('galaxy-', 'sink-', 'sf-', 'sn-'), 'cloud-sfe'] },
   { name: 'Against the reference, and files', ids: ['gpu-vs-cpu', 'snapshot-roundtrip'] },
 ];
 {
