@@ -56,15 +56,31 @@ const GROUPS: { name: string; ids: string[] }[] = [
 }
 /** Each group's header: its tally of results. */
 const tallies: { ids: string[]; el: HTMLElement }[] = [];
+/** Each group's header and test rows, for collapsing. */
+const sections: { head: HTMLTableRowElement; rows: HTMLTableRowElement[] }[] = [];
+const toggleAll = document.getElementById('toggle-all') as HTMLButtonElement;
+const summary = document.getElementById('summary')!;
+
+function setCollapsed(sec: { head: HTMLTableRowElement; rows: HTMLTableRowElement[] }, collapsed: boolean) {
+  sec.head.classList.toggle('collapsed', collapsed);
+  sec.head.setAttribute('aria-expanded', String(!collapsed));
+  for (const r of sec.rows) r.hidden = collapsed;
+  toggleAll.textContent = sections.every((x) => x.head.classList.contains('collapsed')) ? 'Expand all' : 'Collapse all';
+}
 
 for (const g of GROUPS) {
   if (!g.ids.length) continue;
   const head = document.createElement('tr');
   head.className = 'group';
-  head.innerHTML = `<th colspan="5"><span class="group-name">${g.name}</span> <span class="group-count">${g.ids.length} tests</span> <button class="run-group" title="Run the tests of this group, in order">Run group</button> <span class="group-tally"></span></th>`;
+  head.innerHTML = `<th colspan="5"><span class="group-caret" aria-hidden="true"></span><span class="group-name">${g.name}</span> <span class="group-count">${g.ids.length} tests</span> <button class="run-group" title="Run the tests of this group, in order">Run group</button> <span class="group-tally"></span></th>`;
   head.querySelector('.run-group')!.addEventListener('click', () => runMany(g.ids));
   tbody.appendChild(head);
   tallies.push({ ids: g.ids, el: head.querySelector('.group-tally')! });
+  const sec = { head, rows: [] as HTMLTableRowElement[] };
+  sections.push(sec);
+  head.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement).closest('button')) setCollapsed(sec, !head.classList.contains('collapsed'));
+  });
   for (const id of g.ids) {
     const t = TESTS.find((x) => x.id === id)!;
     const tr = document.createElement('tr');
@@ -77,8 +93,27 @@ for (const g of GROUPS) {
     });
     tbody.appendChild(tr);
     rows.set(t.id, tr);
+    sec.rows.push(tr);
   }
+  setCollapsed(sec, true);
 }
+toggleAll.addEventListener('click', () => {
+  const collapse = toggleAll.textContent === 'Collapse all';
+  for (const sec of sections) setCollapsed(sec, collapse);
+});
+toggleAll.textContent = 'Expand all';
+
+/** The summary of every test on the page: how many have run, passed and failed, and the time they took. */
+function showSummary() {
+  const all = GROUPS.flatMap((g) => g.ids);
+  const done = all.map((id) => results.get(id)).filter((r): r is TestResult => !!r);
+  const failed = done.filter((r) => !r.pass);
+  const seconds = done.reduce((a, r) => a + r.seconds, 0);
+  const parts = [`<b>${done.length} of ${all.length}</b> tests run`, `<span class="pass">${done.length - failed.length} passed</span>`, `<span class="${failed.length ? 'fail' : ''}">${failed.length} failed</span>`, `${all.length - done.length} not run`];
+  if (done.length) parts.push(`${seconds.toFixed(1)} s`);
+  summary.innerHTML = parts.join(' &middot; ') + (failed.length ? `<div class="fail">Failing: ${failed.map((r) => r.id).join(', ')}</div>` : '');
+}
+showSummary();
 
 /** Each group's tally: how many of its tests have passed and failed so far. */
 function showTallies() {
@@ -153,6 +188,7 @@ function run(id: string): Promise<TestResult> {
     (tr.querySelector('.copy') as HTMLButtonElement).hidden = false;
     showCopyFailing();
     showTallies();
+    showSummary();
     return r;
   });
   chain = p.catch(() => {});
