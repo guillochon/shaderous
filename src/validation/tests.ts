@@ -1055,23 +1055,34 @@ export const TESTS: TestDef[] = [
     id: 'stored-primitives',
     name: 'Stored primitives',
     criterion:
-      'A uniform grid reaches the same state after 30 steps with its primitives converted once a step and stored as with them converted at every load, to round-off: within 1e-6 of the largest value for the ideal gas (open and reflecting faces in 3D, periodic in 2D, a shearing box) and the degenerate gas, within 1e-4 with Helmholtz and with ANEOS in a planet of two compositions, whose solves iterate. (Bit for bit on some drivers; others compile the conversion a little differently in each pass. A wrong or stale stored value differs by far more.)',
+      'A uniform grid reaches the same state after 30 steps with its primitives converted once a step and stored as with them converted at every load, to round-off: within 1e-6 of the largest value for the ideal gas (open and reflecting faces in 3D, periodic in 2D, a shearing box) and the degenerate gas, within 1e-4 with Helmholtz, whose solve iterates. An ANEOS planet of two compositions within 1e-4, or within three times what one ulp of density in one cell changes in the same 30 steps without them stored: its surface, a few cells thick at 32^3, grows round-off about 1e5 times in 30 steps. (Bit for bit on some drivers; others compile the conversion a little differently in each pass. A wrong or stale stored value differs by far more.)',
     async run(gpu) {
-      const cases: { id: string; problem: Problem; n: number; over: Partial<SimConfig>; tol: number }[] = [
+      // floor: also measure what one ulp of density in one cell changes, with them converted at each load.
+      const cases: { id: string; problem: Problem; n: number; over: Partial<SimConfig>; tol: number; floor?: boolean }[] = [
         { id: 'sedov', problem: sedov, n: 32, over: {}, tol: 1e-6 },
         { id: 'sedov_reflecting', problem: sedov, n: 32, over: { bcLo: all(REFLECT), bcHi: all(REFLECT) }, tol: 1e-6 },
         { id: 'kelvin_helmholtz_2d', problem: kelvinHelmholtz, n: 64, over: { ndim: 2 }, tol: 1e-6 },
         { id: 'shearing_sheet_2d', problem: shearingSheet(Infinity, (x, y) => ({ rho: 1 + 0.01 * Math.cos(2 * Math.PI * (x + y)) })), n: 64, over: { ndim: 2 }, tol: 1e-6 },
         { id: 'white_dwarf_degenerate', problem: whiteDwarfStar, n: 32, over: { eos: 'degenerate' }, tol: 1e-6 },
         { id: 'white_dwarf_helmholtz', problem: whiteDwarfStar, n: 32, over: { eos: 'helmholtz' }, tol: 1e-4 },
-        { id: 'planet_aneos', problem: problemById('planet')!, n: 32, over: {}, tol: 1e-4 },
+        { id: 'planet_aneos', problem: problemById('planet')!, n: 32, over: {}, tol: 1e-4, floor: true },
       ];
       const metrics: Record<string, number> = {};
       let pass = true;
       for (const c of cases) {
         const states: Float32Array[][] = [];
-        for (const stored of [false, true]) {
+        const runs: { stored: boolean; nudge: boolean }[] = [{ stored: false, nudge: false }, { stored: true, nudge: false }];
+        if (c.floor) runs.push({ stored: false, nudge: true });
+        for (const { stored, nudge } of runs) {
           await withSim(gpu, c.problem, c.n, { tEnd: Infinity, ...c.over, storedPrims: stored }, async (sim) => {
+            if (nudge) {
+              // One ulp (relative 1.2e-7) more density in the middle cell.
+              const u0 = sim.state[sim.cur][0];
+              const a = await readTexture(sim.device, u0, sim.nx, 4, sim.nz, sim.ny);
+              const mid = ((sim.nz >> 1) * sim.ny + (sim.ny >> 1)) * sim.nx + (sim.nx >> 1);
+              a[4 * mid] *= 1 + 1.2e-7;
+              sim.device.queue.writeTexture({ texture: u0 }, a as Float32Array<ArrayBuffer>, { bytesPerRow: sim.nx * 16, rowsPerImage: sim.ny }, [sim.nx, sim.ny, sim.nz]);
+            }
             // Exactly 30 steps: a star still settling takes none until it is done.
             let done = 0;
             while (done < 30) {
@@ -1091,6 +1102,17 @@ export const TESTS: TestDef[] = [
             states.push(await Promise.all(u.map((t) => readTexture(sim.device, t, sim.nx, 4, sim.nz, sim.ny))));
           });
         }
+        const relDiff = (x: Float32Array[], y: Float32Array[]) => {
+          let d = 0;
+          let s = 0;
+          for (let k = 0; k < 2; k++) {
+            for (let i = 0; i < x[k].length; i++) {
+              d = Math.max(d, Math.abs(x[k][i] - y[k][i]));
+              s = Math.max(s, Math.abs(x[k][i]));
+            }
+          }
+          return d / (s || 1);
+        };
         let diff = 0;
         let scale = 0;
         let differ = 0;
@@ -1108,7 +1130,13 @@ export const TESTS: TestDef[] = [
         const rel = diff / (scale || 1);
         metrics[`${c.id}_values_differing`] = differ;
         metrics[`${c.id}_max_relative_difference`] = rel;
-        if (bad > 0 || rel > c.tol) pass = false;
+        let limit = c.tol;
+        if (c.floor) {
+          const ulp = relDiff(states[0], states[2]);
+          metrics[`${c.id}_one_ulp_relative_difference`] = ulp;
+          limit = Math.max(limit, 3 * ulp);
+        }
+        if (bad > 0 || rel > limit) pass = false;
       }
       return { pass, metrics };
     },
