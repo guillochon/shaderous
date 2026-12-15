@@ -1,4 +1,5 @@
 import { initGpu, type Gpu } from '../gpu/device';
+import { autoBudget, GB, pinBudget, userBudget } from '../gpu/memory';
 import { runTest, TESTS, type TestResult } from './tests';
 import { configFor, Sim } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
@@ -211,8 +212,18 @@ function run(id: string): Promise<TestResult> {
 const ready = (async () => {
   try {
     gpu = await initGpu();
+    // The tests' meshes were sized for the device's default budget: neither a budget the user set
+    // in the simulator nor one a crash there lowered (gpu/memory.ts) applies here.
+    const auto = autoBudget();
+    pinBudget(auto.full);
+    const mb = (b: number) => (b >= GB ? `${+(b / GB).toFixed(2)} GB` : `${Math.round(b / 2 ** 20)} MB`);
+    const elsewhere = [auto.lowered ? `lowered to ${mb(auto.bytes)} after a crash` : '', userBudget() ? `set to ${mb(userBudget()!)}` : '']
+      .filter(Boolean)
+      .join(', ');
     document.getElementById('adapter')!.textContent =
-      `Adapter: ${gpu.info.vendor} ${gpu.info.architecture} ${gpu.info.description}`.trim();
+      `Adapter: ${gpu.info.vendor} ${gpu.info.architecture} ${gpu.info.description}`.trim() +
+      ` · GPU memory budget ${mb(auto.full)}` +
+      (elsewhere ? ` (the simulator's is ${elsewhere}; not used here)` : '');
   } catch (e) {
     document.getElementById('adapter')!.textContent = String(e);
     throw e;
