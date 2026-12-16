@@ -142,8 +142,13 @@ function showTallies() {
 /** Run tests in turn (each waits for the one before, see run()). */
 async function runMany(ids: string[]): Promise<TestResult[]> {
   await ready;
+  const epoch = stopEpoch;
   const out: TestResult[] = [];
-  for (const id of ids) out.push(await run(id));
+  for (const id of ids) {
+    if (epoch !== stopEpoch) break;
+    const r = await runOne(id);
+    if (r) out.push(r);
+  }
   return out;
 }
 
@@ -184,10 +189,29 @@ copyFailing.addEventListener('click', () => {
 });
 
 let chain: Promise<unknown> = Promise.resolve();
+/** Bumped by Stop: a test queued before it is skipped. (A test already on the GPU cannot be interrupted; it finishes.) */
+let stopEpoch = 0;
+/** Tests queued or running. */
+let pending = 0;
+const stopButton = document.getElementById('stop') as HTMLButtonElement;
+function showBusy() {
+  stopButton.disabled = pending === 0;
+  stopButton.textContent = pending > 0 && stopRequested ? 'Stopping…' : 'Stop';
+}
+let stopRequested = false;
+stopButton.addEventListener('click', () => {
+  stopEpoch++;
+  stopRequested = true;
+  showBusy();
+});
 
 /** Tests run one at a time; each owns the GPU while it runs. */
-function run(id: string): Promise<TestResult> {
+function runOne(id: string): Promise<TestResult | null> {
+  const epoch = stopEpoch;
+  pending++;
+  showBusy();
   const p = chain.then(async () => {
+    if (epoch !== stopEpoch) return null;
     const tr = rows.get(id)!;
     const status = tr.querySelector('.status')!;
     status.textContent = 'running';
@@ -206,7 +230,17 @@ function run(id: string): Promise<TestResult> {
     return r;
   });
   chain = p.catch(() => {});
+  void p.catch(() => {}).finally(() => {
+    if (--pending === 0) stopRequested = false;
+    showBusy();
+  });
   return p;
+}
+
+async function run(id: string): Promise<TestResult> {
+  const r = await runOne(id);
+  if (!r) throw new Error(`stopped before ${id} ran`);
+  return r;
 }
 
 const ready = (async () => {
