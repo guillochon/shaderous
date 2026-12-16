@@ -12,7 +12,12 @@ fn hlld_star(s: MSide, bn: f32, sa: f32, sm: f32, pts: f32) -> Star {
   var vt = s.v.yz;
   var bt = s.bt;
   // Degenerate case (a fast wave meets the Alfven wave): the tangential state does not jump.
-  if (abs(den) > 1.0e-6 * (s.rho * (sa - s.v.x) * (sa - s.v.x) + bn * bn)) {
+  // den is a difference of two terms the size of the scale below, so in f32 a few 1e-7 of that
+  // scale is rounding. With a tolerance of 1e-6, a weak transverse field (b_t / b_n ~ 2e-3, den
+  // ~ (b_t / b_n)^2 of the scale) took the jump in cells chosen by rounding: cosmo-wave-alfven's
+  // kappa = 0 wave was 2-9 times as far off as with either branch everywhere. 1e-4 is ~800 ulps
+  // clear of the rounding.
+  if (abs(den) > 1.0e-4 * (s.rho * (sa - s.v.x) * (sa - s.v.x) + bn * bn)) {
     vt = s.v.yz - bn * s.bt * (sm - s.v.x) / den;
     bt = s.bt * (s.rho * (sa - s.v.x) * (sa - s.v.x) - bn * bn) / den;
   }
