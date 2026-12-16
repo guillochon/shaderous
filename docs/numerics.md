@@ -5344,6 +5344,14 @@ $`f(z) = z - r/h`$, whose root lies between $`z(k/2)`$ and $`z(k)`$, $`k = r/(1 
 safeguarded Newton steps (bisection in $`\log z`$ where a step leaves the bracket; the bracket's
 ends count as inside), started from the closed form with the cell's $`e`$ from before. A cell
 faster than $`W_\max = 50`$ is held there with its $`\tau`$, $`|\mathbf{S}|`$ reduced to match.
+The density's floor is the rest frame's, $`\rho = D/W \ge \rho_\text{floor}`$: where the root
+falls below it, rest mass is added at rest to the frame the state is counted in, $`D`$ raised to
+$`\rho_\text{floor} W`$ with $`\mathbf{S}`$ and $`\tau`$ as they were (mass at rest adds as much
+to $`E`$ as to $`D`$), and the root found again, slower for the added weight. (Taking the speed
+first and then the floor's density at that speed, as this first did, multiplied the cell's
+momentum by $`\rho_\text{floor} W/D`$ each time: a cell held at the floor beside a hole's
+horizon gained momentum each step until it reached $`W_\max`$, and its energy, $`W^2`$ times
+the floor's, blew the torus of `gr-rz-floors` apart.) The recovery from the entropy does the same.
 
 **Single precision's limits** (measured on the float64 code with every operation rounded):
 $`\varepsilon`$ comes out of the recovery with an absolute error near $`1.5\times10^{-7}u^2`$, so
@@ -5949,7 +5957,10 @@ numbers then serves the funnel at the horizon and the air at the edge of the box
 is the torus of `gr-rz-torus` with floors of $`3\times10^{-7}`$ and $`3\times10^{-10}`$, a
 third of its air at $`r = M`$: after an orbit the air beyond $`30M`$ is at 0.97 of its start in
 the mean (floors of one value raised it 370 times and the run lost its torus), the torus has
-changed by 1.4% of its mass as without, and 224 cells are on a floor.
+changed by 1.4% of its mass as without, and 301 cells are on a floor. (It needs the floor's mass
+added at rest, as the recovery above adds it: with the floor's density taken at the speed the
+momentum gave, a cell at the floor just outside the horizon ran to $`W = 50`$ within $`6M`$ and
+the torus lost 82% of its mass in the orbit.)
 
 **The adaptive mesh** (`amr/gr.wgsl`). The metric is a function of
 position, so on refined blocks each pass names the block whose cells it addresses (`gr_block`)
@@ -6297,8 +6308,8 @@ mean of two cells on each side and the source fourth-order differences of the fi
 state and the fluxes are this section's times $`\sqrt{-g}`$, which is no longer 1. Sampled from
 Kerr-Schild, the Bondi inflow and the torus come out as on the closed form (errors 0.0388%
 against 0.0387%, and 4.44% against 4.42%: `gr-stored-bondi`, `gr-stored-torus`). A star of
-1.4 solar masses in its own metric (`gr-tov`) keeps its central density within 1% at $`128^3`$
-and rings at 2.66 kHz, where [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024)
+1.4 solar masses in its own metric (`gr-tov`) keeps its central density within 1.1% at $`128^3`$
+and rings at 2.69 kHz at $`64^3`$ and 2.64 kHz at $`128^3`$ (over 8 and 4 periods), where [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024)
 find 2.696 kHz for the same star in a fixed spacetime. Without a magnetic field, and from
 `SimConfig` only, so far.
 

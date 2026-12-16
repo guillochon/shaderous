@@ -1075,10 +1075,12 @@ export const GR_TESTS: TestDef[] = [
   {
     id: 'gr-tov',
     name: 'General relativity on a stored metric: a star in its own frozen metric',
-    criterion: 'A star in equilibrium (Tolman-Oppenheimer-Volkoff; p = 100 rho^2, central density 1.28e-3, 1.4 solar masses: the model of Font et al. 2002) in isotropic coordinates, its own metric stored and not evolved, in thin gas (1e-8 of the central density) in a box of side 24 (the star’s radius 8.12), at 64^3 for 1200 and at 128^3 for 600 (16 and 8 periods of its fundamental radial mode): the central density never more than 2.5% and 1.5% from its start and within 0.5% at the end, the rest mass within 0.1%, no cell on a floor; the oscillation the truncation error starts has the fundamental mode within 3% of the published 2.696 kHz at both, and at 128^3 the first overtone within 3% of 4.534 kHz',
+    criterion: 'A star in equilibrium (Tolman-Oppenheimer-Volkoff; p = 100 rho^2, central density 1.28e-3, 1.4 solar masses: the model of Font et al. 2002) in isotropic coordinates, its own metric stored and not evolved, in thin gas (1e-8 of the central density) in a box of side 24 (the star’s radius 8.12), at 64^3 for 600 and at 128^3 for 300 (8 and 4 periods of its fundamental radial mode): the central density never more than 2.5% and 1.5% from its start and within 0.5% at the end, the rest mass within 0.1%, no cell on a floor; the oscillation the truncation error starts has the fundamental mode within 3% of the published 2.696 kHz at both, and at 128^3 the first overtone within 3% of 4.534 kHz',
     async run(gpu) {
-      const a = await tovRun(gpu, 64, 1200);
-      const b = await tovRun(gpu, 128, 600);
+      // (Half the periods this first ran, 16 and 8, which took over the suite's 5 minutes a test
+      // on an Apple GPU. With these: F 2.688 and 2.643 kHz, H1 at 128^3 4.498 kHz, in 2.5 minutes.)
+      const a = await tovRun(gpu, 64, 600);
+      const b = await tovRun(gpu, 128, 300);
       const m: Record<string, string | number> = {};
       for (const [k, v] of Object.entries(a)) m[`${k}_64`] = v;
       for (const [k, v] of Object.entries(b)) m[`${k}_128`] = v;
@@ -1119,28 +1121,35 @@ async function tovRun(gpu: Parameters<TestDef['run']>[0], n: number, t: number) 
     const rc: number[] = [];
     let mass0 = 0, mass = 0;
     const h = n / 2;
-    const sample = async () => {
+    // The mass, from the whole state: at the start and the end only (not the whole state read
+    // back every 20 steps, 64 MB at 128^3).
+    const massOf = async () => {
       const { u1 } = await sim.readState();
-      // The eight cells about the center: D = sqrt(gamma) rho W there, the gas almost at rest.
-      let c = 0;
-      for (let q = 0; q < 8; q++) c += u1[4 * (h - 1 + (q & 1) + n * (h - 1 + ((q >> 1) & 1) + n * (h - 1 + (q >> 2))))];
       let m = 0;
       for (let q = 0; q < n * n * n; q++) m += u1[4 * q];
-      return { rho: c / 8 / psi6, m };
+      return m;
     };
-    const first = await sample();
-    mass0 = first.m;
+    // The eight cells about the center, read one by one: D = sqrt(gamma) rho W there, the gas almost at rest.
+    const center = async () => {
+      let c = 0;
+      for (let q = 0; q < 8; q++) {
+        const at = [q & 1, (q >> 1) & 1, q >> 2].map((b) => (h - 1 + b + 0.5) / n) as [number, number, number];
+        c += (await sim.probe(at))!.u1[0];
+      }
+      return c / 8 / psi6;
+    };
+    const rho0 = await center();
+    mass0 = await massOf();
     let steps = 0;
     let d = await sim.diagnostics();
     while (d.t < t && steps < 200000) {
       sim.step(20);
       steps += 20;
       d = await sim.diagnostics();
-      const q = await sample();
       ts.push(d.t);
-      rc.push(q.rho / first.rho - 1);
-      mass = q.m;
+      rc.push((await center()) / rho0 - 1);
     }
+    mass = await massOf();
     // The frequency: the largest of the least-squares power of the detrended history.
     const mean = rc.reduce((a, b) => a + b, 0) / rc.length;
     let slope = 0, den = 0;
