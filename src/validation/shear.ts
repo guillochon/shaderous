@@ -88,7 +88,7 @@ export const SHEAR_TESTS: TestDef[] = [
   {
     id: 'shear-steady',
     name: 'Shearing box: the background flow is steady',
-    criterion: 'Uniform gas of density and pressure 1.4 (the sound speed of density 1 and pressure 1) in a Keplerian shearing sheet (2D, 64^2), moving with the background flow v_y = -q Omega x: over 10 orbits (16,700 steps) the velocity stays within 2e-3 of the shear speed at the box edge and the density within 1e-3 of 1.4, and the mass, summed in float64 from the state, is kept to 1e-6. (What departs is float32 rounding of the Coriolis and tidal increments to a velocity of order the shear speed, the same every step in a steady state, so it adds up: about 1e-4 of the shear speed an orbit. The density is 1.4, not 1: a float32 density that hovers about 1.0, a power of two, keeps an increment just below it that it loses just above it, where the spacing of floats doubles, and so loses mass: 2e-6 over the run on Metal, against 1e-7 or less at 1.3, 1.4 or 1.75.)',
+    criterion: 'Uniform gas of density and pressure 1.4 (the sound speed of density 1 and pressure 1) in a Keplerian shearing sheet (2D, 64^2), moving with the background flow v_y = -q Omega x: over 10 orbits (16,700 steps) the velocity stays within 2e-3 of the shear speed at the box edge and the density within 1e-3 of 1.4, and the mass, summed in float64 from the state, is kept to 3e-5. (What departs is float32 rounding of the Coriolis and tidal increments to a velocity of order the shear speed, the same every step in a steady state, so it adds up: about 1e-4 of the shear speed an orbit. The mass departs by rounding too, not by its fluxes, which agree on every face (flux_mismatched_faces 0; shear-mass keeps a blob carried across the shearing boundary to 1e-6): for its first orbits the sheet is the same along y to the bit and mirror-symmetric in x, its x mass fluxes are of order 1e-7, and each cell’s increment is a fraction of a float32 spacing, which rounds to nothing or to a whole spacing for all 64 cells of a column at once. Which way the columns round is a matter of the bits: on Metal 1.5e-7 to 9.9e-6 over eight densities within 1e-5 of 1.4, -7.4e-6 at 1.1 and 1.2e-5 at 1.3. HLLC’s star state formed as rho (S - u) / (S - S*) - rho, before it was made exact at rest, gave noise of 1e-7 of the flux that broke the pattern up, within 7e-7 at the same densities near 1.4, but it was a lottery too: 3.1e-6 at 1.1, 1.4e-6 at 1.2 and -2.1e-6 at 1.3.)',
     async run(gpu) {
       const rho0 = 1.4;
       return withSim(gpu, sheet(20 * Math.PI, () => ({ rho: rho0, p: rho0 })), 64, { ndim: 2 }, async (sim) => {
@@ -101,7 +101,7 @@ export const SHEAR_TESTS: TestDef[] = [
         const fm = await sim.fluxMismatch();
         const edge = Q * OMEGA * 0.5;
         return {
-          pass: d.dv / edge < 2e-3 && d.drho < 1e-3 && Math.abs(d.mass / d0.mass - 1) < 1e-6,
+          pass: d.dv / edge < 2e-3 && d.drho < 1e-3 && Math.abs(d.mass / d0.mass - 1) < 3e-5,
           metrics: { velocity_departure: d.dv / edge, density_departure: d.drho, mass_change: d.mass / d0.mass - 1, flux_mismatched_faces: fm.mismatched, steps: d1.steps },
         };
       });

@@ -3390,12 +3390,19 @@ mass to $`10^{-8}`$.
 and tidal increments to velocities of the order of the shear speed, and in a steady state the
 rounding of those additions is the same every step, so it adds up, to about $`10^{-4}`$ of the
 shear speed an orbit. Orbital advection (evolving the departure from the background) would
-remove it and the shear speed's limit on the timestep; it is not implemented yet. A density
-that sits on a power of two is a trap of the same kind: float32 spacing is $`6\times10^{-8}`$
-just below 1 and $`1.2\times10^{-7}`$ just above, so a small flux increment survives rounding
-on one side and is lost on the other, a one-sided drain. A uniform sheet at density and
-pressure 1 lost $`2.3\times10^{-6}`$ of its mass over ten orbits on Metal; at 1.3, 1.4 or 1.75
-(the same sound speed and steps) it keeps it to $`10^{-7}`$, so the test runs at 1.4. The Coriolis
+remove it and the shear speed's limit on the timestep; it is not implemented yet. The mass is
+held only to rounding of the same kind, though its fluxes agree on every face. For its first
+orbits a uniform sheet is the same along $`y`$ to the bit and mirror-symmetric in $`x`$; its $`x`$
+mass fluxes, from the rounding of the velocity, are of order $`10^{-7}`$, so each cell's
+increment is a fraction of a float32 spacing ($`+0.43`$, $`-0.54`$, ... of one at step 8), which
+rounds to nothing or to a whole spacing for every cell of a column at once, and the columns
+change by $`2\times64`$ spacings at a time. Which way they round is a matter of the bits: over ten
+orbits on Metal the mass changed by $`1.5\times10^{-7}`$ to $`9.9\times10^{-6}`$ over eight
+densities within $`10^{-5}`$ of 1.4, by $`-7.4\times10^{-6}`$ at 1.1 and $`1.2\times10^{-5}`$ at 1.3. HLLC's
+star state formed as $`\rho(S - u)/(S - S^*) - \rho`$, before it was made exact at rest
+([§7](#7-robustness-in-single-precision)), carried noise of $`10^{-7}`$ of the flux that broke the pattern up (within
+$`7\times10^{-7}`$ near 1.4), but it was a lottery too: $`3.1\times10^{-6}`$ at 1.1, $`1.4\times10^{-6}`$ at 1.2 and
+$`-2.1\times10^{-6}`$ at 1.3. Storing the density with a compensated remainder would remove it. The Coriolis
 turn takes its sines from their series for small angles: the GPU's `sin` is accurate in absolute
 terms only, and its error over the small angle of one step was biased enough to shift the phase
 of the rotating-frame test by $`7\times10^{-6}`$ (now $`3\times10^{-7}`$).
@@ -3419,10 +3426,10 @@ The first version runs on a uniform grid, periodic along $`y`$ (and $`z`$ unless
 blocks (whose neighbors across the boundary change with time), self-gravity and diffusion are
 refused. The `shearing-wave` preset swings a leading density wave round to trailing; `mri-box`
 grows the magnetorotational instability from noise in a vertical field. Tests: the background
-over ten orbits at density 1.4 (`shear-steady`: velocity within $`8.8\times10^{-4}`$ of the
-shear speed, density within $`2.4\times10^{-4}`$, mass kept to $`3.3\times10^{-7}`$, summed in
-float64 on Direct3D, all of it gained in the first 200 steps; the test
-asks for $`2\times10^{-3}`$, $`10^{-3}`$ and $`10^{-6}`$), the blob, epicycles at
+over ten orbits at density 1.4 (`shear-steady`: velocity within $`9.9\times10^{-4}`$ of the
+shear speed, density within $`2.3\times10^{-4}`$, mass kept to $`2.2\times10^{-6}`$, summed in
+float64 on Metal, nearly all of it in the first three orbits; the test asks for
+$`2\times10^{-3}`$, $`10^{-3}`$ and $`3\times10^{-5}`$), the blob, epicycles at
 $`\kappa = \sqrt{2(2 - q)}\,\Omega`$ (back to $`5\times10^{-5}`$ after one, epicyclic energy to
 $`5\times10^{-5}`$); the compressive shearing wave of
 [Johnson & Gammie (2005)](https://doi.org/10.1086/426637) at $`128^2`$, projected on the sheared
