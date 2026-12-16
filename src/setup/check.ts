@@ -21,8 +21,9 @@ import { ANEOS_MATERIALS } from '../eos/aneos';
 import { speciesMaterials, speciesNuclides } from '../species/mixture';
 import type { DiskPart, OrbitPart, Part, SetupSpec } from './spec';
 import { unitSystem } from './units';
-import { configFor } from '../sim';
-import { domainLo } from '../domain';
+import { configFor, metricOf } from '../sim';
+import { metricAt } from '../reference/gr_metric';
+import { domainHi, domainLo } from '../domain';
 import { sphSetup } from '../spherical';
 
 export interface CheckEnv {
@@ -604,10 +605,13 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
     // state that cannot be built here, such as a tabulated equation of state's before its table
     // is loaded, is not sampled: the run reports it.)
     const sr = spec.physics?.relativity === 'special';
-    // (On a hole's metric the limit is the metric's, which the simulator checks as it builds the state.)
+    // (On a hole's metric the speed is the observers' of the slicing, with the metric's own norm:
+    // a region's velocity drawn for a Newtonian run beside a torus moved at 1.037 there, which the
+    // page threw on as it built the state, random test seed 60220.)
+    const gr = spec.physics?.relativity === 'general';
     const floor = !!env.sampleFloor && (spec.parts ?? []).some((p) => p.kind === 'flow');
     let st: ReturnType<typeof sampleState> | null = null;
-    if (sr || floor) {
+    if (sr || gr || floor) {
       try {
         st = sampleState(problem, (spec.domain?.ndim ?? 3) as 1 | 2 | 3);
       } catch {
@@ -617,9 +621,17 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
     // Special relativity: no gas at or above the speed of light, which the simulators refuse only
     // once they build the state (random test seeds 30102 to 30167: velocities drawn for a
     // Newtonian run, up to 97 c).
-    if (sr && st?.fastest && st.fastest.speed >= 1) {
+    if ((sr || gr) && st?.fastest && st.fastest.speed >= 1) {
       const v = st.fastest;
-      out.push({ level: 'error', path: 'physics.relativity', text: `Special relativity: the gas at (${v.at.map((x) => +x.toPrecision(3)).join(', ')}) moves at ${+v.speed.toPrecision(4)}, not below the speed of light (1 in code units)` });
+      out.push({ level: 'error', path: 'physics.relativity', text: `${gr ? 'General' : 'Special'} relativity: the gas at (${v.at.map((x) => +x.toPrecision(3)).join(', ')}) moves at ${+v.speed.toPrecision(4)}${gr ? ' to the observers of the slicing' : ''}, not below the speed of light (1 in code units)` });
+    }
+    // Relativistic gas under a field past the magnetization the solver keeps (B^2 / rho at most 100,
+    // docs/numerics.md section 31, by adding gas): a Brio-Wu tube with B_x = 72 made of its unit
+    // density some 5000 and its mass grow 270 times, or the values non-finite about a hole (random
+    // test seed 61046).
+    if ((sr || gr) && st?.sigma && st.sigma.value > 100) {
+      const v = st.sigma;
+      out.push({ level: 'error', path: 'physics.relativity', text: `${gr ? 'General' : 'Special'} relativity: the field is too strong for its gas: B²/ρ is ${+v.value.toPrecision(3)} at (${v.at.map((x) => +x.toPrecision(3)).join(', ')}), past the 100 the solver holds it to by adding gas. Weaken the field or make the gas denser` });
     }
     // A flow whose gas all starts at or below the density floor: its units do not suit it, the
     // floor is then the gas, and adds mass wherever the gas moves (random test seed 32147: a first
@@ -638,7 +650,7 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
  * A setup's initial state at the cells of a coarse grid (16 a side): its fastest gas and where it
  * is (code position), its densest gas, and the run's density floor.
  */
-function sampleState(problem: ReturnType<typeof compileSetup>['problem'], ndim: 1 | 2 | 3): { fastest: { speed: number; at: number[] } | null; densest: number; rhoFloor: number } {
+function sampleState(problem: ReturnType<typeof compileSetup>['problem'], ndim: 1 | 2 | 3): { fastest: { speed: number; at: number[] } | null; densest: number; rhoFloor: number; sigma: { value: number; at: number[] } | null } {
   const n = 16;
   const cfg = configFor(problem, n, { ndim });
   const at = sphSetup(cfg, problem.init(n, makeEos(cfg.eos, cfg.eosParams), ndim, cfg.params));
@@ -647,16 +659,66 @@ function sampleState(problem: ReturnType<typeof compileSetup>['problem'], ndim: 
   const c = (i: number, a: number) => lo[a] + (i + 0.5) * dx;
   let fastest: { speed: number; at: number[] } | null = null;
   let densest = 0;
+  // About a hole (general relativity): the speed in the metric's norm, as amr/init_cpu.ts and the
+  // uniform grid's start take it (gamma_ij = delta_ij + 2 H l_i l_j). A stored metric is not sampled.
+  const hole = cfg.relativity === 'general' ? metricOf(cfg) : null;
+  const cyl = cfg.problem.geometry === 'cylindrical';
+  const hi = domainHi(cfg);
+  // The field, for its magnetization B^2 / rho (relativity only): a face function at the point, or
+  // the curl of a potential by central differences.
+  let sigma: { value: number; at: number[] } | null = null;
+  const mhd = cfg.relativity !== 'off' ? problem.mhd : undefined;
+  const face = mhd?.face?.(cfg.params, ndim);
+  const pot = !face ? mhd?.potential?.(cfg.params, ndim) : undefined;
+  const fieldAt = (x: number[]): number[] | null => {
+    if (face) return [0, 1, 2].map((a) => face(a, x[0], x[1], x[2]));
+    if (!pot) return null;
+    const h = 0.25 * dx;
+    const d = (a: number, comp: number) => {
+      const p = [...x];
+      const m = [...x];
+      p[a] += h;
+      m[a] -= h;
+      return a < ndim ? (pot(p[0], p[1], p[2])[comp] - pot(m[0], m[1], m[2])[comp]) / (2 * h) : 0;
+    };
+    return [d(1, 2) - d(2, 1), d(2, 0) - d(0, 2), d(0, 1) - d(1, 0)];
+  };
+  const visit = (x: number[], weighs: boolean) => {
+    const w = at(x[0], x[1], x[2]);
+    const B = weighs ? fieldAt(x) : null;
+    if (B && w.rho > 0) {
+      const v = (B[0] * B[0] + B[1] * B[1] + B[2] * B[2]) / w.rho;
+      if (Number.isFinite(v) && (!sigma || v > sigma.value)) sigma = { value: v, at: x };
+    }
+    let speed = Math.hypot(w.vx, w.vy, w.vz);
+    if (hole && !hole.stored) {
+      const d: [number, number, number] = [x[0] - hole.pos[0], x[1] - hole.pos[1], x[2] - hole.pos[2]];
+      const gm = metricAt({ mass: hole.mass, spin: hole.spin }, cyl ? [d[0], 0, d[1]] : d);
+      // (Inside the excised sphere the simulators hold such gas at rest: sim.ts.)
+      if (gm.r < hole.excise) speed = 0;
+      else {
+        const l = cyl ? [gm.l[0], gm.l[2], gm.l[1]] : gm.l;
+        const vl = l[0] * w.vx + l[1] * w.vy + l[2] * w.vz;
+        speed = Math.sqrt(speed * speed + 2 * gm.H * vl * vl);
+      }
+    }
+    if (!fastest || speed > fastest.speed) fastest = { speed, at: x };
+    if (weighs && w.rho > densest) densest = w.rho;
+  };
   for (let k = 0; k < (ndim === 3 ? n : 1); k++)
     for (let j = 0; j < (ndim === 1 ? 1 : n); j++)
-      for (let i = 0; i < n; i++) {
-        const x = [c(i, 0), ndim === 1 ? 0 : c(j, 1), ndim === 3 ? c(k, 2) : 0];
-        const w = at(x[0], x[1], x[2]);
-        const speed = Math.hypot(w.vx, w.vy, w.vz);
-        if (!fastest || speed > fastest.speed) fastest = { speed, at: x };
-        if (w.rho > densest) densest = w.rho;
-      }
-  return { fastest, densest, rhoFloor: cfg.rhoFloor };
+      for (let i = 0; i < n; i++) visit([c(i, 0), ndim === 1 ? 0 : c(j, 1), ndim === 3 ? c(k, 2) : 0], true);
+  // About a hole the metric's norm grows fastest: there more finely, over 4 M (or twice the
+  // excised radius) about it, inside the box.
+  if (hole && !hole.stored && ndim > 1) {
+    const m = 32;
+    const half = Math.max(4 * hole.mass, 2 * hole.excise);
+    const along = (a: number, t: number) => Math.min(hi[a], Math.max(lo[a], hole.pos[a] - half + ((t + 0.5) * 2 * half) / m));
+    for (let k = 0; k < (ndim === 3 ? m : 1); k++)
+      for (let j = 0; j < m; j++)
+        for (let i = 0; i < m; i++) visit([along(0, i), along(1, j), ndim === 3 ? along(2, k) : 0], false);
+  }
+  return { fastest, densest, rhoFloor: cfg.rhoFloor, sigma };
 }
 
 /**

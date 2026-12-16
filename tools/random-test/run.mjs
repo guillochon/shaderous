@@ -12,6 +12,8 @@
 //   --seed S           first seed (default: from the clock); a row's seed reproduces its setup
 //   --seeds A,B,C      these seeds instead
 //   --mode M           compose or preset, for every seed
+//   --presets A,B      a preset-built document starts from one of these presets only
+//   --count N | LO,HI  random features drawn per document (after any --focus)
 //   --dim D            every setup in D dimensions (1, 2 or 3); presets that do not take it are
 //                      not drawn
 //   --docs A.json,...  these setup documents instead of generated ones (a row's `doc`, edited:
@@ -52,6 +54,11 @@ const gpuMemory = opt('gpu-memory', '4');
 const coverageOnly = opt('coverage', undefined);
 // Features every document starts with (generate.ts generate's focus), comma-separated ids.
 const focus = opt('focus', undefined)?.split(',').filter(Boolean);
+// The presets a preset-built document may start from (comma-separated ids; default: all of them).
+const presets = opt('presets', undefined)?.split(',').filter(Boolean);
+// How many random features each document draws: N, or LO,HI (default 0 to 3 on a preset, 2 to 6 composed).
+const countArg = opt('count', undefined)?.split(',').map(Number);
+const count = countArg && (countArg.length === 1 ? countArg[0] : [countArg[0], countArg[1]]);
 const seeds = opt('docs', undefined)?.split(',').map((_, i) => i) ?? opt('seeds', undefined)?.split(',').map(Number) ?? Array.from({ length: coverageOnly ? Number(coverageOnly) : runs }, (_, i) => seed0 + i);
 
 lowerPriority();
@@ -63,7 +70,7 @@ const vite = await createServer({ configFile: path.join(REPO, 'vite.config.ts'),
 const gen = await vite.ssrLoadModule('/tools/random-test/generate.ts');
 const docFiles = opt('docs', undefined)?.split(',');
 const make = (seed, i) => {
-  if (!docFiles) return gen.generate(seed, { ...(mode ? { mode } : {}), ...(dim ? { ndim: dim } : {}), ...(focus ? { focus } : {}) });
+  if (!docFiles) return gen.generate(seed, { ...(mode ? { mode } : {}), ...(dim ? { ndim: dim } : {}), ...(focus ? { focus } : {}), ...(presets ? { presets } : {}), ...(count !== undefined ? { count } : {}) });
   const doc = JSON.parse(fs.readFileSync(docFiles[i], 'utf8'));
   return { seed: path.basename(docFiles[i]), mode: 'document', doc, tried: [], features: gen.featuresOf(doc), closed: gen.closedBox(doc) };
 };

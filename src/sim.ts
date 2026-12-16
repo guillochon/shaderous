@@ -46,7 +46,7 @@ import { DebrisBuffers, debrisSlot, debrisSpec, type DebrisLedger, type DebrisRe
 import { hydrogenParticles, materialEosParams, mixMoments, problemCoefficients, problemCompSlot, type Moments } from './species/mixture';
 import { cellField, initialFaces, MhdPasses, mhdOn, mhdUnsupported, type MagDiagnostics } from './mhd/mhd';
 import { compiledFrom } from './setup/compile';
-import { domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
+import { domainHi, domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 export { gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 import { spherical, sphGrid, sphParams } from './spherical';
 import { hubble, omegaK, scaleFactor, type Cosmology } from './cosmo';
@@ -256,7 +256,7 @@ export interface SimConfig {
    * black hole whose fixed Kerr metric, in Cartesian Kerr-Schild coordinates with G = c = 1,
    * the gas moves on. `mass` and `spin` (a, along +z, |a| < mass); `pos` its place in the run's
    * coordinates (the origin unless given); cells within `excise` of it (the Kerr-Schild radius;
-   * 0.6 of the horizon's unless given) or beyond `outer` (none unless given) are held at their
+   * 0.8 of the horizon's unless given) or beyond `outer` (none unless given) are held at their
    * initial state. The setup's velocity is that of the observers at rest in the slicing,
    * v = u~ / W, which far from the hole is the ordinary one.
    */
@@ -1180,7 +1180,10 @@ export function metricOf(c: SimConfig): { mass: number; spin: number; pos: [numb
   const m = c.metric ?? { mass: 1 };
   const spin = m.spin ?? 0;
   const pos = m.pos ?? [0, 0, 0];
-  const excise = m.excise ?? 0.6 * horizon({ mass: m.mass, spin });
+  // (0.8 of the horizon: hot thin gas falling in, a blast's cavity, broke in the band from 0.6 to
+  // 0.8 of it, with the Lorentz factor at its limit and the energy growing without bound: random
+  // test seed 61001. Nothing inside the horizon reaches the gas outside.)
+  const excise = m.excise ?? 0.8 * horizon({ mass: m.mass, spin });
   const stored = m.stored === 'kerr-schild' ? kerrSchildStored({ mass: m.mass, spin }, Math.max(0.25 * excise, 0.05 * m.mass)) : m.stored ?? null;
   return { mass: m.mass, spin, pos: [pos[0], pos[1], pos[2]], excise, outer: m.outer ?? Infinity, stored, lapseFloor: m.lapseFloor ?? 0, evolving: !!m.evolving && !!stored, air: m.air ? [m.air.rho, m.air.p, m.air.under ?? 100 * m.air.rho] : [0, 0, 0] };
 }
@@ -1241,6 +1244,22 @@ export function relativityUnsupported(c: SimConfig): string | null {
     if (speciesGroups(c.problem) > 0) return 'not with species, so far';
     if (c.symmetry?.some((v) => v)) return 'not with mirror symmetry, so far';
     if (!(m.excise > c.problem.box / c.n)) return 'the excised sphere must be more than a cell in radius';
+    // (A box inside the excised sphere: every cell held, nothing to set a step, and the run went to
+    // its end in one: random test seed 60064, a torus's box made 0.5 across about a hole of mass 1.)
+    const lo = domainLo(c);
+    const hi = domainHi(c);
+    const far = Math.hypot(...[0, 1, 2].slice(0, c.ndim).map((a) => Math.max(Math.abs(lo[a] - m.pos[a]), Math.abs(hi[a] - m.pos[a]))));
+    if (!(far > m.excise + 2 * (c.problem.box / c.n))) return 'the box must reach beyond the hole’s excised sphere (every cell is inside it)';
+    // The faces must be open. The slicing's shift crosses every face, so a wall's mirrored ghosts
+    // still carry gas through it, and the metric does not repeat across a periodic face: gas piled
+    // up at the box's corners until it went non-finite (random test, a uniform field about a hole
+    // with walls; seed 61091, a Brio-Wu tube with walls). (The (R, z) axis is a wall of its own.)
+    for (let a = 0; a < c.ndim; a++) {
+      for (const [side, b] of [['lo', c.bcLo[a]], ['hi', c.bcHi[a]]] as const) {
+        if (rz && a === 0 && side === 'lo') continue;
+        if (b !== OUTFLOW && b !== OUTFLOW_ONLY) return 'about a black hole, every face of the box must be open (outflow): its metric does not repeat across a periodic face, and its shift carries gas through a wall';
+      }
+    }
   }
   return null;
 }
@@ -3583,9 +3602,13 @@ export class Sim implements Simulation {
           u2[o + 3] = mark;
           // Special relativity: the state (D, S, tau) of the setup's (rho, v, p), and e beside it.
           if (sr) {
-            const vx = w.vx * go;
-            const vy = w.vy * go;
-            const vz = w.vz * go;
+            let vx = w.vx * go;
+            let vy = w.vy * go;
+            let vz = w.vz * go;
+            // (Inside the excised sphere, held and never evolved, gas the setup moves faster than
+            // the slicing's observers can see is held at rest to them: near the hole's center any
+            // speed is, and a region moving at 0.7 over the box made the load throw.)
+            if (gm && mark === -1 && gm.r < hole!.excise && !(vx * vx + vy * vy + vz * vz + 2 * gm.H * (gm.l[0] * vx + gm.l[1] * vy + gm.l[2] * vz) ** 2 < 1)) vx = vy = vz = 0;
             const v2 = vx * vx + vy * vy + vz * vz;
             if (!(v2 < 1)) throw new Error(`Special relativity: the gas at (${x.toPrecision(3)}, ${y.toPrecision(3)}, ${z.toPrecision(3)}) moves at ${Math.sqrt(v2).toPrecision(4)}, not below the speed of light (1 in code units)`);
             const W = 1 / Math.sqrt(1 - v2);

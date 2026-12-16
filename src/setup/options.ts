@@ -643,7 +643,7 @@ export const OPTIONS: Option[] = [
     requires: [{ fact: 'physics.relativity', is: 'general' }] },
   { path: 'physics.metric.pos', label: 'Black hole position', tip: 'Where the hole is, in the run\u2019s coordinates (the box is centered on the origin)', page: 'gravity', control: { type: 'vec3' }, apply: 'restart', default: [0, 0, 0],
     requires: [{ fact: 'physics.relativity', is: 'general' }] },
-  { path: 'physics.metric.excise', label: 'Excised radius', tip: 'Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.6 of the horizon\u2019s radius', page: 'gravity', control: num(0, 1e6, { factor: 1.25 }), apply: 'restart', default: 0,
+  { path: 'physics.metric.excise', label: 'Excised radius', tip: 'Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.8 of the horizon\u2019s radius', page: 'gravity', control: num(0, 1e6, { factor: 1.25 }), apply: 'restart', default: 0,
     requires: [{ fact: 'physics.relativity', is: 'general' }] },
   { path: 'physics.metric.outer', label: 'Outer held radius', tip: 'Cells beyond this radius are held at their initial state too, which feeds a steady inflow from outside. 0: none (the box faces decide)', page: 'gravity', control: num(0, 1e9, { factor: 1.25 }), apply: 'restart', default: 0,
     requires: [{ fact: 'physics.relativity', is: 'general' }] },

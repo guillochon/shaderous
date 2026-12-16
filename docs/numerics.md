@@ -5609,8 +5609,9 @@ $`\lambda = \lambda'/s - \beta^n`$, $`\lambda'`$ the normal observer's with $`\g
 it. The source is added from the half-step state at the cell's center, and half a step of it in
 the predictor. The step's limit takes $`M/r^2`$ as gravity's acceleration.
 
-**Excision.** Cells with $`r`$ below `physics.metric.excise` (0.6 of the horizon's radius
-unless given; it must be more than a cell) are held at their initial state: inside the horizon
+**Excision.** Cells with $`r`$ below `physics.metric.excise` (0.8 of the horizon's radius
+unless given: hot thin gas falling in, a blast's cavity, failed in the band from 0.6 to 0.8 of
+it; it must be more than a cell) are held at their initial state: inside the horizon
 every characteristic points inward, so what they hold does not reach the gas outside. Cells
 beyond `physics.metric.outer`, if given, are held too, which feeds a steady inflow.
 

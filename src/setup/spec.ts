@@ -156,7 +156,7 @@ export interface PhysicsSpec {
   relativity?: 'off' | 'special' | 'general';
   /**
    * General relativity's black hole (SimConfig.metric): its mass and spin (a / M, along +z, between -1 and 1), its place (the origin unless given), and the Kerr-Schild radii within and beyond which
-   * cells are held at their initial state (0 or absent: 0.6 of the horizon's, and none).
+   * cells are held at their initial state (0 or absent: 0.8 of the horizon's, and none).
    */
   metric?: {
     mass?: number; spin?: number; pos?: [number, number, number]; excise?: number; outer?: number;

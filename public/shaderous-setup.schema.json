@@ -810,7 +810,7 @@
       "excise": {
        "type": "number",
        "title": "Excised radius",
-       "description": "Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.6 of the horizon’s radius",
+       "description": "Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.8 of the horizon’s radius",
        "minimum": 0,
        "maximum": 1000000
       },

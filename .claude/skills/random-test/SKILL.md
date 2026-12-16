@@ -130,6 +130,19 @@ degeneracy and ionization scales settable by hand with physical units (pressures
 Helmholtz units whose density and temperature of 1 lay past the table's top; a flow's unit check
 blind to units that follow a part and to self-gravity's energy; a flow under the density floor
 (its mass doubled by the floor); and the generator leaving a 2D grid on a 3D run (17 GB).
+A 500-run batch aimed at general relativity (15 December 2026: seeds 60000 to 60249 on the GR
+and evolving-metric presets with `--presets`, 61000 to 61124 composed with
+`--focus physics.relativity=general --count 0,2`, 62000 on `part:tov`, 63000 on
+`physics.metric.evolve`) found: the generator never placing a hole (no fixer for
+`relativity.grid`, no metric sized to the box, closed-box flags on gas a hole swallows); the
+Bondi flow's root solve run per sample (gr-bondi on blocks never loaded); the init worker pool
+disabled for good by one worker that failed to load on a cold server; a first core without
+self-gravity; a Rayleigh-Taylor flow whose pressure went negative; a box inside the excised
+sphere; gas faster than light near a spinning hole, which the check now samples in the metric's
+norm; a field too strong for relativistic gas (B²/ρ past the solver's 100); walls and periodic
+faces about a fixed hole (the shift crosses them; now refused); and hot thin gas failing in the
+band from 0.6 to 0.8 of the horizon (the default excised radius is now 0.8 of it; an explicit
+0.6, as the presets use, can still fail with a blast's cavity falling in).
 `peek.mjs SEED doc` prints a seed's document for bisecting. Open issues it found are on GitHub (label them `random-test`). When a new failure is real,
 fix it, add a validation test that would have caught it (`src/validation/*.ts`, listed in
 `tests/gpu/validation.spec.ts`), and rerun the seeds that found it.

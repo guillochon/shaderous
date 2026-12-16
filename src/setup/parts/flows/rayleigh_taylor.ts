@@ -3,9 +3,15 @@
 // vanishes at the walls. "Up" is y in 2D and z in 3D (the axis the volume view draws upward).
 // The linear growth rate is sqrt(A g k) with Atwood number A = 1/3: about 1.45 for the
 // k = 4 pi mode seeded here, so bubbles and spikes are well developed by t = 4.
-import type { FlowDef } from '../flow';
+import type { FlowContext, FlowDef } from '../flow';
 
 export const RT = { g: 0.5, p0: 2.5, amp: 0.05 };
+
+/** The setup's own downward acceleration (or the flow's own when it has none), which the layers are in balance with. */
+function downward(spec: FlowContext['spec'], ndim: number): number {
+  const gext = spec.physics?.gext;
+  return gext === undefined ? RT.g : Array.isArray(gext) ? -gext[ndim === 2 ? 1 : 2] : gext.down;
+}
 
 const rayleighTaylor: FlowDef<{ rhoTop: number; rhoBottom: number; p0: number; amp: number; modes: number }> = {
   name: 'rayleigh-taylor',
@@ -19,11 +25,22 @@ const rayleighTaylor: FlowDef<{ rhoTop: number; rhoBottom: number; p0: number; a
     amp: { label: 'Kick amplitude', default: RT.amp, min: 0, max: 1, step: 0.01, tip: 'Peak vertical velocity of the seeded mode' },
     modes: { label: 'Wavelengths across', default: 2, min: 1, max: 32, step: 1, tip: 'Wavelengths of the seeded mode across the box (along x, and y in 3D)' },
   },
+  // (Pressure that stays positive across the box: a box 160 across at the default 2.5 left half
+  // its cells below zero, the internal energy negative from the start and the run non-finite:
+  // random test seed 60191.)
+  issues: (ctx, q) => {
+    if (ctx.ndim === 1) return null;
+    const g = downward(ctx.spec, ctx.ndim);
+    const p0 = q.p0 ?? RT.p0;
+    const top = p0 - g * (q.rhoTop ?? 2) * (ctx.box / 2);
+    const bottom = p0 + g * (q.rhoBottom ?? 1) * (ctx.box / 2);
+    if (top > 0 && bottom > 0) return null;
+    return `its pressure falls to ${(Math.min(top, bottom)).toPrecision(3)} at the ${top <= 0 ? 'top' : 'bottom'} of the box (p = p0 - g rho h with g = ${g.toPrecision(3)}): raise the pressure at the interface past ${(p0 - Math.min(top, bottom)).toPrecision(3)}, or make the box or the acceleration smaller`;
+  },
   init: (ctx, q) => {
     const ndim = ctx.ndim;
     // The setup's own downward acceleration, which the layers are in balance with.
-    const gext = ctx.spec.physics?.gext;
-    const g = gext === undefined ? RT.g : Array.isArray(gext) ? -gext[ndim === 2 ? 1 : 2] : gext.down;
+    const g = downward(ctx.spec, ndim);
     const k = 2 * Math.round(q.modes);
     return (x, y, z) => {
       const h = ndim === 2 ? y : z; // height
