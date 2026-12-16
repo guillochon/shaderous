@@ -416,14 +416,17 @@ fn mirror_flux(f: Flux, axis: i32) -> Flux {
 // Net inflow through a cell's faces, per unit dt/dx.
 struct Net { m: f32, mom: vec3<f32>, e: f32, ei: f32, s: f32, vn: f32 }
 
+// Each axis's difference passes through opaque() before the three are added: in relaxed math
+// mode (Dawn's on Metal) a compiler may regroup (a - b) + (c - d) as (a + c) - (b + d), which
+// rounds a cell and its mirror image differently (hydro/common.wgsl opaque).
 fn net_inflow(fx: Faces, fy: Faces, fz: Faces) -> Net {
   return Net(
-    (fx.lo.m - fx.hi.m) + (fy.lo.m - fy.hi.m) + (fz.lo.m - fz.hi.m),
-    (fx.lo.mom - fx.hi.mom) + (fy.lo.mom - fy.hi.mom) + (fz.lo.mom - fz.hi.mom),
-    (fx.lo.e - fx.hi.e) + (fy.lo.e - fy.hi.e) + (fz.lo.e - fz.hi.e),
-    (fx.lo.ei - fx.hi.ei) + (fy.lo.ei - fy.hi.ei) + (fz.lo.ei - fz.hi.ei),
-    (fx.lo.s - fx.hi.s) + (fy.lo.s - fy.hi.s) + (fz.lo.s - fz.hi.s),
-    (fx.lo.vn - fx.hi.vn) + (fy.lo.vn - fy.hi.vn) + (fz.lo.vn - fz.hi.vn),
+    opaque(fx.lo.m - fx.hi.m) + opaque(fy.lo.m - fy.hi.m) + opaque(fz.lo.m - fz.hi.m),
+    opaque3(fx.lo.mom - fx.hi.mom) + opaque3(fy.lo.mom - fy.hi.mom) + opaque3(fz.lo.mom - fz.hi.mom),
+    opaque(fx.lo.e - fx.hi.e) + opaque(fy.lo.e - fy.hi.e) + opaque(fz.lo.e - fz.hi.e),
+    opaque(fx.lo.ei - fx.hi.ei) + opaque(fy.lo.ei - fy.hi.ei) + opaque(fz.lo.ei - fz.hi.ei),
+    opaque(fx.lo.s - fx.hi.s) + opaque(fy.lo.s - fy.hi.s) + opaque(fz.lo.s - fz.hi.s),
+    opaque(fx.lo.vn - fx.hi.vn) + opaque(fy.lo.vn - fy.hi.vn) + opaque(fz.lo.vn - fz.hi.vn),
   );
 }
 

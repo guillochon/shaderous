@@ -60,7 +60,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var ym: Q;
   var yp: Q;
   let flat = P.dims.z == 1u;
-  if (INTERIOR) {
+  if (g_inner) {
     if (!flat) {
       zm = load_q(c + vec3<i32>(0, 0, -1));
       zp = load_q(c + vec3<i32>(0, 0, 1));
@@ -70,10 +70,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     ym = load_q(c + vec3<i32>(0, -1, 0));
     yp = load_q(c + vec3<i32>(0, 1, 0));
   } else {
-    // The shell, a thin rim of the grid: its loads, each through the boundary mapping and the
-    // equation of state, from one call site in a kept loop (with a costly equation of state the
-    // six inlined took twice the interior's compile time). In the same order as the interior's,
-    // so that the last composition set (comp_use) is the same.
+    // A cell in the thin rim of the grid that can reach a boundary: its loads, each through the
+    // boundary mapping and the equation of state, from one call site in a kept loop (with a costly
+    // equation of state the six inlined took twice the interior's compile time). In the same order
+    // as the interior's, so that the last composition set (comp_use) is the same.
     for (var k = select(0, 2, flat); k < pred_count(6); k++) {
       var o = vec3<i32>(0);
       o[(k / 2 + 2) % 3] = select(-1, 1, (k & 1) == 1);

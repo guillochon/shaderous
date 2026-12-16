@@ -4,8 +4,7 @@
 // in memory traffic than the conversions do in arithmetic. With stored primitives (primStored
 // in src/sim.ts, hydro/prim_load_on.wgsl) the timestep-rates pass converts each cell once and
 // load_q reads the result; the values are the same. Requires P, the equation of state,
-// hydro/pfloor.wgsl, hydro/prim.wgsl, hydro/region.wgsl, the limiter, g_dx set, and bindings
-// U1, U2.
+// hydro/pfloor.wgsl, hydro/prim.wgsl, the limiter, g_dx and g_inner set, and bindings U1, U2.
 // (Block grids define load_q and load_comp themselves: their ghost cells are stored.)
 #include "hydro/q.wgsl"
 #include <prim_load>
@@ -13,7 +12,7 @@
 // Composition moments of a cell, or of the cell a ghost maps to (species/mixture.ts).
 fn load_comp(c: vec3<i32>) -> vec4<f32> {
   if (!COMP) { return vec4<f32>(0.0); }
-  if (INTERIOR) { return comp_tex(c); }
+  if (g_inner) { return comp_tex(c); }
   return comp_tex(bc_map(c).c);
 }
 
@@ -37,7 +36,7 @@ fn cell_q(c: vec3<i32>) -> Q {
 // (comp_use is called whether the primitives are stored or not: the equation of state reads the
 // composition it sets afterwards, at the faces.)
 fn load_q(c: vec3<i32>) -> Q {
-  if (INTERIOR) {
+  if (g_inner) {
     comp_use(comp_tex(c));
     return cell_q(c);
   }

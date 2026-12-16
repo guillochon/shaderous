@@ -45,7 +45,7 @@
 // Half-step state of a cell. A cell beyond a boundary takes the state of the cell it maps to
 // (mirrored if reflecting).
 fn load_pred(c: vec3<i32>) -> Q {
-  if (INTERIOR) { return Q(textureLoad(PA, c, 0), textureLoad(PB, c, 0)); }
+  if (g_inner) { return Q(textureLoad(PA, c, 0), textureLoad(PB, c, 0)); }
   // (The half-step state: a shearing box's offset half a step on.)
   let g0 = g_shear;
   g_shear = g_shear_h;
@@ -66,7 +66,7 @@ fn load_pred(c: vec3<i32>) -> Q {
 // equation of state. A solid cell is at rest, but in a moving body (hydro/moving.ts), whose
 // velocity its momentum holds.
 fn load_vel(c: vec3<i32>) -> vec3<f32> {
-  if (INTERIOR) {
+  if (g_inner) {
     if (!MOVING && has_solids() && textureLoad(U2, c, 0).w > 0.5) { return vec3<f32>(0.0); }
     let u = textureLoad(U1, c, 0);
     return u.yzw / max(u.x, P.rho_floor);
@@ -199,7 +199,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     g_shear_h = shear_half(clock.shear, clock.dt) / P.dx;
   }
   // The whole workgroup computes the faces of its box, before any invocation can leave.
-  if (tiled()) { tile_fluxes(vec3<i32>(wid * vec3<u32>(WGX, WGY, WGZ) + REGION.origin), li); }
+  if (tiled()) { tile_fluxes(vec3<i32>(wid * vec3<u32>(WGX, WGY, WGZ)), li); }
   let rc = region_cell(gid);
   if (!rc.mine) { return; }
   let c = rc.c;

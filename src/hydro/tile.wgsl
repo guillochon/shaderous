@@ -11,8 +11,8 @@
 // last bit, and conservation holds only to that. Here every face that two cells share is
 // computed by the same code, in the same compiled pipeline, from the same inputs: within a
 // workgroup once, and across a workgroup's edge once on each side by identical instructions.
-// The pass is therefore not split into interior and shell pipelines (hydro/region_pass.ts): the
-// loads map boundaries at run time instead (g_inner skips the mapping where it is not needed).
+// The pass is therefore one pipeline over the whole grid (hydro/region_pass.ts): the loads map
+// boundaries at run time (g_inner skips the mapping where it is not needed).
 // flux_between knows the reflecting walls of the grid (wall_step in gravity/gfield.wgsl), so
 // it serves for the faces on the grid's edge too.
 // The validation suite checks that every face agrees (DEBUG_FLUX in hydro/update.wgsl).

@@ -3222,8 +3222,6 @@ export class Sim implements Simulation {
     this.moving = c.problem.moving?.length && !c.amrLevels ? await this.buildMoving(slots) : undefined;
     this.stampMoving();
     this.cutPasses = this.cut ? await this.buildCut(slots) : undefined;
-    this.pPredict?.destroy();
-    this.pUpdate?.destroy();
     // Implicit pressure: the solver (kept across rebuilds, with its warm start) and its passes.
     if (implicitPressure(c)) {
       // (A gas's open faces carry no pressure gradient, pressure/source_gas.wgsl: closed, to the solve.)
@@ -4749,7 +4747,7 @@ export class Sim implements Simulation {
     const { nx, ny } = this;
     const c = this.cfg;
     const slots = hydroSlots(c);
-    // Split by region like the real pass, so faces between the two variants are checked too.
+    // The real pass, with its face-flux tile, so that faces between workgroups are checked too.
     const pipe = await RegionPass.create(d, assemble('hydro/update.wgsl', slots), 'update (flux debug)', [nx, ny, this.nz], { DEBUG_FLUX: 1 }, true);
     const p = this.cur;
     const o = 1 - p;

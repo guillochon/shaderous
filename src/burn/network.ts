@@ -575,7 +575,8 @@ export const NET_BATCH_CELLS = 32;
  */
 export function netBatchCells(shape: NetShape = NET_SHAPE, precision: NetPrecision = 'f32', limit = 16384): number {
   const rows = Math.max(...shape.layers.flat());
-  const perCell = 2 * rows * (precision === 'f16' ? 2 : 4);
+  // (Two rows of activations, and with f16 ones the inputs in f32 besides: netBatchSlot.)
+  const perCell = 2 * rows * (precision === 'f16' ? 2 : 4) + (precision === 'f16' ? 4 * shape.layers[0][0] : 0);
   return Math.max(4, Math.min(NET_BATCH_CELLS, Math.floor(limit / perCell / 4) * 4));
 }
 
@@ -642,6 +643,11 @@ export function netBatchSlot(shape: NetShape = NET_SHAPE, precision: NetPrecisio
   const layers = shape.layers;
   const rows = Math.max(...layers.flat());
   const threads = Math.max(C, ...layers.map(([, nout]) => nout));
+  // Cells 4k to 4k + 3 of a neuron's row (starting at `row`) as a vec4.
+  const load = (arr: string, row: string, k: number) => `vec4<f32>(${[0, 1, 2, 3].map((m) => `f32(${arr}[${row} + ${4 * k + m}u])`).join(', ')})`;
+  // The cells' inputs: with f16 activations an array of their own in f32, since two cells' halves
+  // share a word, and in Chrome 159 on Metal the threads that set them overwrote each other's.
+  const input = T === 'f16' ? 'nb_in' : 'nb_a';
   const lines: string[] = [];
   let off = 0;
   let src = 'nb_a';
@@ -655,13 +661,14 @@ export function netBatchSlot(shape: NetShape = NET_SHAPE, precision: NetPrecisio
     for (const k of acc) lines.push(`    var a${k} = vec4<f32>(bias);`);
     lines.push(`    for (var i = 0u; i < ${nin}u; i++) {`);
     lines.push(`      let w = f32(WT[${off}u + i * ${nout}u + t]);`);
-    lines.push(`      let r = i * ${V}u;`);
-    for (const k of acc) lines.push(`      a${k} += w * vec4<f32>(${src}[r + ${k}u]);`);
+    lines.push(`      let r = i * ${C}u;`);
+    for (const k of acc) lines.push(`      a${k} += w * ${load(l === 0 ? input : src, 'r', k)};`);
     lines.push('    }');
     for (const k of acc) {
       const act = last ? `a${k}` : `silu4(a${k})`;
-      const res = !last && shape.residual && l > 0 ? ` + vec4<f32>(${src}[t * ${V}u + ${k}u])` : '';
-      lines.push(`    ${dst}[t * ${V}u + ${k}u] = vec4<${T}>(${act}${res});`);
+      const res = !last && shape.residual && l > 0 ? ` + ${load(src, `t * ${C}u`, k)}` : '';
+      lines.push(`    let o${k} = ${act}${res};`);
+      for (let m = 0; m < 4; m++) lines.push(`    ${dst}[t * ${C}u + ${4 * k + m}u] = ${T}(o${k}[${m}]);`);
     }
     lines.push('  }');
     lines.push('  workgroupBarrier();');
@@ -672,13 +679,18 @@ export function netBatchSlot(shape: NetShape = NET_SHAPE, precision: NetPrecisio
 const NB_CELLS: u32 = ${C}u;
 const NB_THREADS: u32 = ${threads}u;
 @group(0) @binding(12) var<storage, read> WT: array<${TW}>;
-var<workgroup> nb_a: array<vec4<${T}>, ${rows * V}>;
-var<workgroup> nb_b: array<vec4<${T}>, ${rows * V}>;
+// (Scalars, a neuron's row of cells after another: no two threads write parts of one vector.
+// Each cell's thread used to set its own component of a vec4 shared with three other cells, and in
+// Chrome 159 on Metal that became a whole-vector read-modify-write: of four cells' inputs one
+// survived, and the network's outputs were off by a factor of 1e5.)
+var<workgroup> nb_a: array<${T}, ${rows * C}>;
+var<workgroup> nb_b: array<${T}, ${rows * C}>;${input === 'nb_a' ? '' : `
+var<workgroup> nb_in: array<f32, ${layers[0][0] * C}>;`}
 fn silu4(x: vec4<f32>) -> vec4<f32> { return x / (vec4<f32>(1.0) + exp(-x)); }
 // Cell c's input i (before the barrier and nb_layers).
-fn nb_put(c: u32, i: u32, v: f32) { nb_a[i * ${V}u + c / 4u][c % 4u] = ${T}(v); }
+fn nb_put(c: u32, i: u32, v: f32) { ${input}[i * ${C}u + c] = ${input === 'nb_a' ? `${T}(v)` : 'v'}; }
 // Cell c's output j (after nb_layers).
-fn nb_get(c: u32, j: u32) -> f32 { return f32(${src}[j * ${V}u + c / 4u][c % 4u]); }
+fn nb_get(c: u32, j: u32) -> f32 { return f32(${src}[j * ${C}u + c]); }
 // Every layer, for the workgroup's cells: all of its threads call it, t their local index.
 fn nb_layers(t: u32) {
 ${lines.join('\n')}
