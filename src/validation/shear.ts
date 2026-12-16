@@ -1,7 +1,7 @@
 // Validation tests for the shearing box (docs/numerics.md section 22). Registered
 // through validation/frames.ts.
 import { all, PERIODIC, type Prim, type Problem } from '../problems/types';
-import type { Sim } from '../sim';
+import { CLOCK_BYTES, type Sim } from '../sim';
 import type { MhdPasses } from '../mhd/mhd';
 import { withSim, type TestDef } from './tests';
 
@@ -62,6 +62,20 @@ function shearingWave(kx0: number, ky: number, c: number, A: number, ts: number[
   return out;
 }
 
+/** The clock as the GPU holds it (sim.ts clockState's layout). */
+async function readClock(sim: Sim): Promise<Float32Array> {
+  const d = sim.device;
+  const buf = d.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const enc = d.createCommandEncoder();
+  enc.copyBufferToBuffer(sim.clockBuffer, 0, buf, 0, CLOCK_BYTES);
+  d.queue.submit([enc.finish()]);
+  await buf.mapAsync(GPUMapMode.READ);
+  const c = new Float32Array(buf.getMappedRange().slice(0));
+  buf.unmap();
+  buf.destroy();
+  return c;
+}
+
 /**
  * Largest departure of the velocity from the background flow, and of the density from rho0, over
  * the grid; and the mass, summed in float64 (the diagnostics' float32 reduction rounds it to a few
@@ -103,6 +117,43 @@ export const SHEAR_TESTS: TestDef[] = [
         return {
           pass: d.dv / edge < 2e-3 && d.drho < 1e-3 && Math.abs(d.mass / d0.mass - 1) < 3e-5,
           metrics: { velocity_departure: d.dv / edge, density_departure: d.drho, mass_change: d.mass / d0.mass - 1, flux_mismatched_faces: fm.mismatched, steps: d1.steps },
+        };
+      });
+    },
+  },
+  {
+    id: 'shear-clock',
+    name: 'Shearing box: the clock and the shear offset keep their Kahan compensation',
+    criterion: 'A Keplerian sheet (2D, 16^2) stepped 20,000 times at a fixed step of 0.01 (dtMax, below every other limit): the time and the offset of the x faces along y that the clock pass sums on the GPU, each less its compensation, are within 1e-6 of the same float32 increments summed in float64 (a time of 200, an offset that wraps 3000 times), where plain float32 sums of them miss by over 1e-5, worked out alongside. On Metal, Dawn compiles WGSL in relaxed math mode and simplifies a compensation such as (t - s) - y, exactly zero in real arithmetic, to zero, unless its terms pass through opaque() (hydro/common.wgsl): a plain bitcast round trip or a select() does not stop it. This catches a compensated sum whose barrier has gone.',
+    async run(gpu) {
+      const dt = Math.fround(0.01);
+      const N = 20000;
+      return withSim(gpu, sheet(1e9), 16, { ndim: 2, dtMax: dt }, async (sim) => {
+        for (let k = 0; k < N; k += 1000) {
+          sim.step(1000);
+          await sim.diagnostics();
+        }
+        const c = await readClock(sim);
+        // The clock banks a step as the next begins: c[3] steps of c[0] are in t (and the shear).
+        const banked = c[3];
+        const inc = Math.fround(dt * Math.fround(Q * OMEGA));
+        let plainT = 0;
+        let plainS = 0;
+        for (let i = 0; i < banked; i++) {
+          plainT = Math.fround(plainT + dt);
+          plainS = Math.fround(plainS + inc);
+          if (plainS >= 1) plainS = Math.fround(plainS - 1);
+        }
+        const wrap = (x: number) => Math.abs(x - Math.round(x));
+        const tTrue = banked * dt;
+        const sTrue = (banked * inc) % 1;
+        const timeErr = Math.abs(c[1] - c[2] - tTrue) / tTrue;
+        const offErr = wrap(c[8] - c[9] - sTrue);
+        const plainTimeErr = Math.abs(plainT - tTrue) / tTrue;
+        const plainOffErr = wrap(plainS - sTrue);
+        return {
+          pass: c[0] === dt && banked === N - 1 && timeErr < 1e-6 && offErr < 1e-6 && plainTimeErr > 1e-5 && plainOffErr > 1e-5,
+          metrics: { time_error: timeErr, offset_error: offErr, plain_time_error: plainTimeErr, plain_offset_error: plainOffErr, time_compensation: c[2], offset_compensation: c[9], steps: banked + 1, dt: c[0] },
         };
       });
     },

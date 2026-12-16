@@ -51,7 +51,8 @@ export function radDiagnosticsFrom(r: Float32Array): RadDiagnostics {
   const k = RAD_DIAG_OPS.length;
   return {
     eRad: r[0], eRadReduced: r[1], reducedShare: r[0] > 0 ? r[2] / r[0] : 0, luminosity: r[3],
-    escaped: r.length > k ? r[k] : 0,
+    // (The sum less its Kahan compensation, as the clock's time is read.)
+    escaped: r.length > k ? r[k] - r[k + 1] : 0,
     escapedAt: r.length > k ? r[k + 3] : 0,
     streaming: r[4], tooFast: r[5], maxReducedFlux: r[6], maxTrad: r[7],
   };
