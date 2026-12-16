@@ -257,8 +257,8 @@ export const CUT_TESTS: TestDef[] = [
   },
   {
     id: 'cut-turbine',
-    name: 'Partly filled cells: the fast rotor (builtin:turbine-fast) in its frame, C_p against tip-speed ratio, grid and timestep, cut cells against the staircase (uniform 128^3 and 256^3)',
-    criterion: 'The wind-turbine preset’s tunnel and frame with the fast rotor: the torque about the axis averaged over t = 0.8 to 1.6 (steady from t = 0.4), stepping freely (a stop lands with a short step whose force is not the flow’s), at Courant numbers 0.8, 0.4, 0.2 and extrapolated to no timestep (2 T(0.2) - T(0.4)), at a tip-speed ratio of 4 on 128^3 and 256^3 with cut cells and the staircase; then tip-speed ratios 2, 3, 5, 6 with cut cells on 256^3 at 0.2. Reported (plans/wind-tunnel.md 8.1.4)',
+    name: 'Partly filled cells: the fast rotor (builtin:turbine-fast) in its frame, C_p against tip-speed ratio and timestep, cut cells against the staircase (uniform 128^3)',
+    criterion: 'The wind-turbine preset’s tunnel and frame with the fast rotor on uniform 128^3: the torque about the axis averaged over t = 0.8 to 1.6 (steady from t = 0.4), stepping freely (a stop lands with a short step whose force is not the flow’s). At a tip-speed ratio of 4: cut cells at Courant numbers 0.8 and 0.4, extrapolated to no timestep (2 T(0.4) - T(0.8)), and the staircase at 0.8; then cut cells at ratios 2 and 6 at 0.4. Reported; passes if every number is finite (plans/wind-tunnel.md 8.1.4: the 256^3 grid, Courant 0.2 and ratios 3 and 5 were measured once there; with them the test ran past 51 minutes). Measured 2026-12-15: C_p at ratio 4 -0.059 (0.8), -0.097 (0.4), -0.135 extrapolated, staircase -0.751; at ratio 2 +0.032, at 6 -0.772',
     async run(gpu: Gpu) {
       const m: Record<string, number> = {};
       const R = 0.8;
@@ -292,23 +292,18 @@ export const CUT_TESTS: TestDef[] = [
           sim.destroy();
         }
       };
-      for (const n of [128, 256])
-        for (const cut of [true, false]) {
-          const r: Record<number, { cp: number }> = {};
-          for (const cfl of [0.8, 0.4, 0.2]) {
-            if (!cut && n === 256 && cfl === 0.2) continue;
-            const x = await run(n, 5, cut, cfl);
-            r[cfl] = x;
-            m[`cp_${n}_${cut ? 'cut' : 'stair'}_tsr4_cfl${cfl}`] = x.cp;
-            m[`thrust_${n}_${cut ? 'cut' : 'stair'}_tsr4_cfl${cfl}`] = x.thrust;
-          }
-          if (r[0.2]) m[`cp_${n}_${cut ? 'cut' : 'stair'}_tsr4_extrapolated`] = 2 * r[0.2].cp - r[0.4].cp;
-        }
-      for (const tsr of [2, 3, 5, 6]) {
-        const x = await run(256, tsr / R, true, 0.2);
-        m[`cp_256_cut_tsr${tsr}_cfl0.2`] = x.cp;
+      // The timestep at a tip-speed ratio of 4 with cut cells, and the staircase at the same Courant number.
+      const c8 = await run(128, 5, true, 0.8);
+      const c4 = await run(128, 5, true, 0.4);
+      const s8 = await run(128, 5, false, 0.8);
+      for (const [tag, x] of [['cut_tsr4_cfl0.8', c8], ['cut_tsr4_cfl0.4', c4], ['stair_tsr4_cfl0.8', s8]] as const) {
+        m[`cp_128_${tag}`] = x.cp;
+        m[`thrust_128_${tag}`] = x.thrust;
       }
-      return { pass: true, metrics: m };
+      m.cp_128_cut_tsr4_extrapolated = 2 * c4.cp - c8.cp;
+      // The ends of the sweep: the ratio where it drives, and the fastest frame (its sound speed raised).
+      for (const tsr of [2, 6]) m[`cp_128_cut_tsr${tsr}_cfl0.4`] = (await run(128, tsr / R, true, 0.4)).cp;
+      return { pass: Object.values(m).every(Number.isFinite), metrics: m };
     },
   },
   {

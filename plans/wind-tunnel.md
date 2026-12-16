@@ -1074,6 +1074,16 @@ digit; the cause is not found.
   distances are the CPU's (fine for static bodies); second order in time for redistribution;
   the Galilean gap; the fast rotor's tip.
 
+**Test `cut-turbine` cut to 128³ (2026-12-15).** The tables above took the whole test past 51
+minutes on this machine without finishing (its 256³ cases at Courant 0.2 cost about half an hour
+each). The test now keeps 128³ only: at a tip-speed ratio of 4, cut cells at Courant 0.8 and 0.4
+(extrapolated as 2 T(0.4) − T(0.8)) and the staircase at 0.8; cut cells at ratios 2 and 6 at 0.4.
+Re-measured, the same to every digit as above where they overlap: −0.059, −0.097, staircase
+−0.751; extrapolated from 0.8 and 0.4, −0.135 (from 0.4 and 0.2, −0.144). At 0.4 the full sweep
+read +0.032, +0.007, −0.097, −0.342, −0.772 at ratios 2 to 6 (the torque changes sign between 3
+and 4 on this grid, between 2 and 3 on 256³). It now takes 6.5 minutes (Playwright, Apple metal-3). Steps cost 36 ms
+with cut cells and 26 ms staircase here, against the 11 to 14 and 13 to 15 measured above.
+
 #### 8.1.5 Why the fast rotor brakes: the twist checked, the sections' drag (2026-11-22)
 
 The question: is `builtin:turbine-fast` wrong for a tip-speed ratio of 4 (twist or a sign), or
