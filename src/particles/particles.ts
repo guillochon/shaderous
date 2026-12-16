@@ -31,11 +31,11 @@ const PH_WORDS = 16;
 const RED_GROUPS = 256;
 const PART_SUMS = 16;
 /** Words of each sink's sums (particles/sinks_common.wgsl SACC_WORDS). */
-const SACC_WORDS = 16;
+const SACC_WORDS = 28;
 /** Words of each sink's copy for the second kick (particles/sinks_common.wgsl INFO_WORDS). */
 const INFO_WORDS = 8;
 /** The candidates' words (particles/sinks_common.wgsl CAND_MAX x CAND_WORDS). */
-const CAND_WORDS_ALL = 64 * 8 + 8192 * 8;
+const CAND_WORDS_ALL = 64 * 12 + 8192 * 12;
 const OUT_WORDS = PART_SUMS + 8;
 const PU_BYTES = 80;
 /** The deposit's fixed point: a density of the reference is this many units (particles/deposit_uniform.wgsl). */

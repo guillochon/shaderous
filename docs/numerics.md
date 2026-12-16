@@ -4905,13 +4905,23 @@ bound tests at creation). Each step:
    are made into sinks by one thread in the order of their cells, so a run makes the same sinks
    every time.
 
+The particles take their closing half kick before the sinks take their gas, in a field that
+holds that gas too, and the gas taken leaves before the gas's own closing kick. So the gas taken
+carries the momentum that kick would have given it, and the sink's stored acceleration, which the
+next opening kick uses, becomes the mass-weighted mean of its own and the gas's where it was
+taken (and a sink or star made from a cell starts with that cell's): each pair's pull then reaches
+both sides in both half kicks. Without this the pull of the gas a sink took went to the sink
+alone; a sink in a collapsing core, nudged off center by rounding, gained momentum that nothing
+lost, and the offset grew.
+
 On blocks the leaves near a sink are flagged for the finest level. Sinks interact with one another
 through the mesh alone, softened at about two cells; close binaries need point masses. A
-singular isothermal sphere with a central sink accreted at 1.33 (64³) and 1.22 (blocks, 128
+singular isothermal sphere with a central sink accreted at 1.35 (64³) and 1.19 (blocks, 128
 finest) times [Shu (1977)][Shu1977]'s $`0.975\,c_s^3/G`$, gas plus particles keeping their mass to
-$`5\times10^{-7}`$ (`sink-collapse`; the total momentum drifted by $`1.5\times10^{-2}`$ of the mass
-times the sound speed, most likely because the gas a sink takes leaves before its second half
-kick, as a point mass's sink takes it; not confirmed).
+$`2\times10^{-7}`$ and their momentum to $`1.4\times10^{-6}`$ of the mass times the sound speed,
+the sink within 0.01 cells of the center (`sink-collapse`; before the gas taken carried its kicks,
+$`4\times10^{-2}`$ on the grid and $`6\times10^{-2}`$ on blocks, the sink a cell or more off
+center).
 
 **The tools' tracers.** Every Cartesian run in 2D or 3D carries a particle set: its setup's, or
 else one of 4096 slots for the tools, with no deposit and no sinks. The query tool's pin lets go a

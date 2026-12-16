@@ -141,7 +141,7 @@ const DEFAULT_SLOTS: Slots = {
   // No light particles in self-gravity's net force on the block grid (particles/self_force_on.wgsl) unless a run has them.
   pself: 'fn particle_mg() -> vec4<f32> { return vec4<f32>(0.0); }\n',
   // No sink particles in the second kick (particles/sinks_on.wgsl) unless a run has them.
-  psink: 'struct SinkLeft { u1: vec4<f32>, u2: vec4<f32>, }\nfn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft { return SinkLeft(u1, u2); }\n',
+  psink: 'struct SinkLeft { u1: vec4<f32>, u2: vec4<f32>, }\nfn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32, ga: vec3<f32>) -> SinkLeft { return SinkLeft(u1, u2); }\n',
   // An evolving metric's blocks (gr/z4c_blocks.ts): 16 cells a side unless a run says.
   metric_matter: matterSlot(false),
   metric_block: 'const BS = 16;\nconst PADW = 20;\n',
