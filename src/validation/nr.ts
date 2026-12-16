@@ -264,33 +264,50 @@ export const NR_TESTS: TestDef[] = [
   {
     id: 'nr-blocks-uniform',
     name: 'Evolving metric on blocks: one level against the uniform grid',
-    criterion: 'A black hole in an octant of 32^3 cells of M/4 as 8 blocks of one level, against the same on the uniform grid: after 20 steps no field differs by more than 4 units of float32 rounding of the largest value any field takes (the arithmetic of a cell is the same shader text; only the ghost cells are found differently)',
+    criterion: 'A black hole in an octant of 32^3 cells of M/4 as 8 blocks of one level, against the same on the uniform grid. The arithmetic of a cell is the same shader text and only the ghost cells are found differently, so a wrong ghost shows as a difference at the faces between blocks, of the size of the scheme\'s truncation error (thousands of units of float32 rounding of the largest value any field takes). After 1 step the largest difference in the three cell layers next to an inner face (the reach of its two ghost layers) is within 2 units, or twice the largest in cells 4 or more from one; after 20 steps no field differs by more than 64 units, and the Hamiltonian constraints agree to 1e-4. (They are not the same bits: Dawn compiles Metal shaders in relaxed math, and the two modules round the same text differently: on Chrome 159 and Apple metal-3, 80% of cells differ after 1 step, by under 1 unit, at every distance from a face alike; 8.3 units after 5 steps, 24.5 after 20.)',
     async run(gpu) {
       const cfg: MetricConfig = { n: [32, 32, 32], dx: 0.25, origin: [0, 0, 0], edges: OCTANT, params: { sigma: 0.2 } };
       const a = await MetricGpu.create(gpu.device, cfg);
       const b = await MetricBlocks.create(gpu.device, { dx0: 0.25, origin: [0, 0, 0], edges: OCTANT, params: { sigma: 0.2 }, capacity: 8 }, buildMesh([2, 2, 2], 0, () => false));
       a.set(puncture(1));
       b.set(puncture(1));
-      a.step(0.125, 20);
-      b.step(0.125, 20);
-      const ua = await a.read();
-      const ub = await b.read();
-      let worst = 0;
-      let scale = 0;
-      const B3 = BLOCK ** 3;
-      b.mesh.leaves.forEach((leaf, slot) => {
-        for (let f = 0; f < NF; f++) for (let k = 0; k < BLOCK; k++) for (let j = 0; j < BLOCK; j++) for (let i = 0; i < BLOCK; i++) {
-          const x = ua[f * 32 ** 3 + leaf.x * BLOCK + i + 32 * (leaf.y * BLOCK + j + 32 * (leaf.z * BLOCK + k))];
-          scale = Math.max(scale, Math.abs(x));
-          worst = Math.max(worst, Math.abs(x - ub[(slot * NF + f) * B3 + i + BLOCK * (j + BLOCK * k)]));
-        }
-      });
+      // The largest difference, in units of float32 rounding of the largest value: overall, in the
+      // three cell layers next to the faces between blocks (16 | 16 along each axis; the reach of two ghost layers), and 4 or more from them.
+      const compare = async () => {
+        const ua = await a.read();
+        const ub = await b.read();
+        let worst = 0, face = 0, far = 0, scale = 0;
+        const B3 = BLOCK ** 3;
+        b.mesh.leaves.forEach((leaf, slot) => {
+          for (let f = 0; f < NF; f++) for (let k = 0; k < BLOCK; k++) for (let j = 0; j < BLOCK; j++) for (let i = 0; i < BLOCK; i++) {
+            const X = leaf.x * BLOCK + i, Y = leaf.y * BLOCK + j, Z = leaf.z * BLOCK + k;
+            const x = ua[f * 32 ** 3 + X + 32 * (Y + 32 * Z)];
+            scale = Math.max(scale, Math.abs(x));
+            const d = Math.abs(x - ub[(slot * NF + f) * B3 + i + BLOCK * (j + BLOCK * k)]);
+            const to = Math.min(Math.abs(X - 15.5), Math.abs(Y - 15.5), Math.abs(Z - 15.5)) - 0.5;
+            worst = Math.max(worst, d);
+            if (to <= 2) face = Math.max(face, d);
+            if (to >= 4) far = Math.max(far, d);
+          }
+        });
+        const u = EPS * scale;
+        return { units: worst / u, face: face / u, far: far / u };
+      };
+      a.step(0.125, 1);
+      b.step(0.125, 1);
+      const one = await compare();
+      a.step(0.125, 19);
+      b.step(0.125, 19);
+      const twenty = await compare();
       const na = await a.norms(2);
       const nb = await b.norms(2);
       a.destroy();
       b.destroy();
-      const units = worst / (EPS * scale);
-      return { pass: nb.finite && units < 4 && Math.abs(nb.ham / na.ham - 1) < 1e-3, metrics: { units, ham_uniform: na.ham, ham_blocks: nb.ham, alpha_min_uniform: na.alphaMin, alpha_min_blocks: nb.alphaMin } };
+      const facesOk = one.face <= Math.max(2, 2 * one.far);
+      return {
+        pass: nb.finite && facesOk && twenty.units < 64 && Math.abs(nb.ham / na.ham - 1) < 1e-4,
+        metrics: { units_1: one.units, face_units_1: one.face, far_units_1: one.far, units: twenty.units, ham_uniform: na.ham, ham_blocks: nb.ham, alpha_min_uniform: na.alphaMin, alpha_min_blocks: nb.alphaMin },
+      };
     },
   },
   {

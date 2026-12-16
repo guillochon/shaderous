@@ -375,7 +375,7 @@ Results (2026-12-11, RTX 3080, Chrome):
   "Refinement boundaries" below; the box's edges as on the uniform grid), rate, and sums. One timestep
   for all blocks, half the finest cell. A re-mesh is the fill pass reading the old tree and
   writing the new leaves. 571 bytes a cell (four state sets and the ghosted one).
-- **One level is the uniform grid** (`nr-blocks-uniform`): the same bits after 20 steps.
+- **One level is the uniform grid** (`nr-blocks-uniform`): the same bits after 20 steps, when measured. On Chrome 159 and Apple metal-3 (relaxed math, 2026-12) the two modules round the same text differently: under 1 unit of float32 rounding after 1 step, spread evenly over every distance from a face between blocks, 24.5 after 20. The test now looks for a wrong ghost where one would show, at the faces after 1 step.
 - **One hole on six levels** (`nr-blocks-hole`, an octant of side $`128M`$, cells of $`4M`$ at
   the edge and $`M/8`$ at the hole, 43 blocks, $`200M`$ in 20 s): the Hamiltonian constraint
   beyond $`2M`$ at most $`10.8\times10^{-6}`$, the horizon's mass within 0.88% of 1 throughout.
