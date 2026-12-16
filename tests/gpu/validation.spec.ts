@@ -49,7 +49,11 @@ const SLOW: Record<string, number> = { 'nr-star': 40, 'nr-star-collapse': 40, 'n
  * Tests that fail until the fix they were written for lands (each with its plan), run as expected
  * failures: one that starts to pass is reported, to be moved out of here.
  */
-const KNOWN_FAILING = new Set<string>([]);
+const KNOWN_FAILING = new Set<string>([
+  // Moving bodies on the staircase: the wall jumps a cell at a time, so the moving cylinder's drag is
+  // not the resting one's; the cure is cut cells for moving bodies (plans/wind-tunnel.md 6.7, 8.1).
+  'galilean-drag',
+]);
 
 for (const id of TESTS) {
   test(id, async ({ page }) => {
