@@ -7813,6 +7813,9 @@ const setHud = liveText(hud);
 
 /** The popup with column `col`'s whole run, beside its number. */
 function showDiagPlot(col: number, anchor: HTMLElement) {
+  // No run built yet (the first still loading, or no WebGPU adapter): nothing to plot, and no
+  // units to plot it in.
+  if (!cfg) return;
   diagHover = col;
   diagPop.hidden = false;
   const r = anchor.getBoundingClientRect();
@@ -7836,7 +7839,7 @@ function hideDiagPlot() {
   diagPop.hidden = true;
 }
 function drawDiagPlot() {
-  if (diagHover < 0) return;
+  if (diagHover < 0 || !cfg) return;
   const c = DIAG_COLS[diagHover];
   const rows = diagHistory.rows;
   const u = units();
