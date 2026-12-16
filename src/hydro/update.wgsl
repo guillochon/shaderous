@@ -44,8 +44,10 @@
 
 // Half-step state of a cell. A cell beyond a boundary takes the state of the cell it maps to
 // (mirrored if reflecting).
+// This and load_vel have no separate g_inner path: bc_map already returns the identity mapping
+// for an inner cell (scale 1, offset 0, the same values), and a second copy of the loads cost
+// the 128^3 wind turbine's update 0.4 ms of its 12.3 (Apple M4 Pro, Chrome 159).
 fn load_pred(c: vec3<i32>) -> Q {
-  if (g_inner) { return Q(textureLoad(PA, c, 0), textureLoad(PB, c, 0)); }
   // (The half-step state: a shearing box's offset half a step on.)
   let g0 = g_shear;
   g_shear = g_shear_h;
@@ -66,11 +68,6 @@ fn load_pred(c: vec3<i32>) -> Q {
 // equation of state. A solid cell is at rest, but in a moving body (hydro/moving.ts), whose
 // velocity its momentum holds.
 fn load_vel(c: vec3<i32>) -> vec3<f32> {
-  if (g_inner) {
-    if (!MOVING && has_solids() && textureLoad(U2, c, 0).w > 0.5) { return vec3<f32>(0.0); }
-    let u = textureLoad(U1, c, 0);
-    return u.yzw / max(u.x, P.rho_floor);
-  }
   let m = bc_map(c);
   if (!MOVING && has_solids() && textureLoad(U2, m.c, 0).w > 0.5) { return vec3<f32>(0.0); }
   let u = textureLoad(U1, m.c, 0);

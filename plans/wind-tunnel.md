@@ -1084,6 +1084,28 @@ read +0.032, +0.007, −0.097, −0.342, −0.772 at ratios 2 to 6 (the torque c
 and 4 on this grid, between 2 and 3 on 256³). It now takes 6.5 minutes (Playwright, Apple metal-3). Steps cost 36 ms
 with cut cells and 26 ms staircase here, against the 11 to 14 and 13 to 15 measured above.
 
+**Why steps cost 2.5 times November's (2026-12-16).** Mostly not the code. The commit those
+figures came from (c4ab6985), run today on the same machine, takes 33.0 ms a step with cut cells
+and 23.8 staircase (Courant 0.8, wall clock over 200 steps), against 35.3 and 25.6 at 9d750ab6.
+Between November and today the Mac went from macOS 26.7.1 to 27.2.1 (25 November) and Chrome to
+159 (1 December); with no older Chrome at hand the two are not told apart. Disabling Dawn's
+robustness changed nothing, and the Mac was in high-power mode, on AC power, with no thermal
+warning. Per pipeline (timestamp queries, cut cells), today's GPU time of a step is 37 ms: the
+update 12.3, the implicit pressure solve about 14 (34 smoothing passes 6.5 of it), the cut cells'
+redistribution, wall shear and neighborhood means 8.5, the predictor 1.5. Every pass but the
+update costs what it does on c4ab6985 to within 3 percent; the update grew from 10.4 to 12.3 ms.
+Bisected on the update's time: 213a5e96 (the Koren limiter's measure at any scale, +0.9 ms,
+of which 0.35 ms is its extra arithmetic and the rest the Metal compiler's response to it) and
+49f0b222 (one pipeline per pass: `load_pred` and `load_vel` gained a second copy of their loads
+for inner cells, +0.4 ms; its `opaque()` sums cost 0.03). The loaders now take the general path
+only, where `bc_map` already returns the identity for an inner cell: the update takes 11.8 ms,
+and a step 34.8 ms cut, 25.0 staircase (from 35.3 and 25.6), with the same results to the last
+digit (sedov, sr-blast-2d, flux-determinism, cut-cylinder-re40, cut-sphere-re100, cut-turbine).
+The limiter kept its form: one measure from differences scaled by 1 or 1/|s| in place of two side
+by side saved another 0.1 ms but moved Sedov's shock radius in the eighth digit (relaxed math on
+Metal regroups the scaled products), and branching to the plain form where every component allows
+it was slower (12.4 ms).
+
 #### 8.1.5 Why the fast rotor brakes: the twist checked, the sections' drag (2026-11-22)
 
 The question: is `builtin:turbine-fast` wrong for a tip-speed ratio of 4 (twist or a sign), or
