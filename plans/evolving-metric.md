@@ -944,6 +944,14 @@ whole face, so it is not done.
   textures for 888, **1.76 GB**, 643 s for 300 M where the whole space took 1085 s. Radiated 3.59% (whole space 3.52%), angular momentum inside
   radius 8 0.627, two orbits, common horizon at 180, final mass 0.9561 and spin 0.6860
   (0.9560 and 0.6865), Hamiltonian constraint at most 3.5e-5.
+  On Apple metal-3 (2026-12) the run was not finite at t = 290: the hole followed after the
+  merger wandered a few hundredths about the axis of the turn, its cubes and its twin's took a
+  block more on one side or the other, and the mesh was built again almost every advance (348
+  re-meshes, 44 before the merger); the blocks at the corners of the levels about it (4 and 8
+  from the axis) were each time formed again from coarser ones, and the constraints grew there
+  from t = 235. A hole nearer its twin than the finest cell is now put on the axis
+  (`Holes.advance`): 44 re-meshes, constraint at most 5.0e-5, radiated 3.589%, final spin
+  0.6871, 28.0 minutes.
 - **Not measured.** The cost of the windows in time on its own (the half-space orbit takes
   0.59 of the whole one's time for half its blocks, so it is not large).
 
