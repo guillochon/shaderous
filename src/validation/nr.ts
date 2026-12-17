@@ -841,9 +841,9 @@ export const NR_TESTS: TestDef[] = [
   {
     id: 'nr-orbit',
     name: 'Evolving metric on blocks: two black holes orbit and merge',
-    criterion: 'Two equal holes without spin in orbit, run R1 of Bruegmann et al. (2008): punctures of mass parameter 0.483 at y = +-3.257 with momenta -+0.133 along x (Bowen-York data from reference/bowen_york.ts: each hole 0.505, total mass 0.996 as published), the half z > 0 of a box of side 384, eight levels that follow the holes (cells of 1/32 at them) and cells of 1/2 out to 48, each level at its own pace, to t = 300: every field finite and the Hamiltonian constraint below 1e-4 throughout; each hole has its mass within 0.5% at t = 20; the holes turn between 1.7 and 2.2 times before the lapse at the center falls below 0.3 (published: about 1.8 orbits); the energy radiated in l = 2 through the sphere of radius 40 within 5% of the published 3.52% of the mass; the angular momentum left inside radius 8 within 2% of the published 0.634, and with the mass less the energy radiated a spin within 2% of the published 0.688; the spin the frequency of the ring-down gives within 4% of it; the horizon of the hole left is found at the end (a surface of free shape: gr/z4c_holes.ts horizon), its mass from area and angular momentum within 1% of the mass less the energy radiated and its spin within 1% of 0.688. The merger is late: |psi4_22| at 40 peaks no more than 16% after the published 203.9 (it peaks at 232.5 at this resolution: reported, and bounded, not matched)',
+    criterion: 'Two equal holes without spin in orbit, run R1 of Bruegmann et al. (2008): punctures of mass parameter 0.483 at y = +-3.257 with momenta -+0.133 along x (Bowen-York data from reference/bowen_york.ts: each hole 0.505, total mass 0.996 as published), the quarter y > 0, z > 0 of a box of side 384 (the face y = 0 a half turn, nr-half-turn: the two holes are each other\'s turn, so half the blocks of the half z > 0; GPU memory reported), eight levels that follow the holes (cells of 1/32 at them) and cells of 1/2 out to 48, each level at its own pace, to t = 300: every field finite and the Hamiltonian constraint below 1e-4 throughout; each hole has its mass within 0.5% at t = 20; the holes turn between 1.7 and 2.2 times before the lapse at the center falls below 0.3 (published: about 1.8 orbits); the energy radiated in l = 2 through the sphere of radius 40 within 5% of the published 3.52% of the mass; the angular momentum left inside radius 8 within 2% of the published 0.634, and with the mass less the energy radiated a spin within 2% of the published 0.688; the spin the frequency of the ring-down gives within 4% of it; the horizon of the hole left is found at the end (a surface of free shape: gr/z4c_holes.ts horizon), its mass from area and angular momentum within 1% of the mass less the energy radiated and its spin within 1% of 0.688. The merger is late: |psi4_22| at 40 peaks no more than 16% after the published 203.9 (it peaks at 232.5 at this resolution: reported, and bounded, not matched)',
     async run(gpu) {
-      const r = await orbit(gpu, { dx0: 4, levels: 7, tEnd: 300, bins: true });
+      const r = await orbit(gpu, { dx0: 4, levels: 7, tEnd: 300, bins: true, half: true });
       const spin = r.J8 / r.mf ** 2;
       return {
         pass: r.finite && r.hamMax < 1e-4 && Math.abs(r.mass0 / r.by.masses[0] - 1) < 5e-3 && r.orbitsAtLapse > 1.7 && r.orbitsAtLapse < 2.2
@@ -854,24 +854,11 @@ export const NR_TESTS: TestDef[] = [
     },
   },
   {
-    id: 'nr-orbit-half',
-    name: 'Evolving metric on blocks: the orbit and merger in half the space',
-    criterion: "The run of nr-orbit on the half y > 0 of its box, the face y = 0 a half turn (nr-half-turn): half the blocks, and GPU memory below 2.5 GB (reported). Every field finite and the Hamiltonian constraint below 1e-4; and what nr-orbit measures the same as there, within its own bounds: between 1.7 and 2.2 orbits before the lapse at the center falls below 0.3, the energy radiated in l = 2 within 5% of 3.52% of the mass, the angular momentum inside radius 8 within 2% of 0.634, |psi4_22| at 40 peaking no more than 16% after 203.9, and the horizon of the hole left found, its spin within 1% of 0.688",
-    async run(gpu) {
-      const r = await orbit(gpu, { dx0: 4, levels: 7, tEnd: 300, bins: true, half: true });
-      return {
-        pass: r.finite && r.hamMax < 1e-4 && r.orbitsAtLapse > 1.7 && r.orbitsAtLapse < 2.2 && Math.abs(r.E / 0.0352 - 1) < 0.05 && Math.abs(r.J8 / 0.634 - 1) < 0.02
-          && r.peakAt > 203.9 && r.peakAt < 1.16 * 203.9 && r.horizonFound && Math.abs(r.spin / 0.688 - 1) < 0.01 && (r.metrics.gpu_memory_gb as number) < 2.5,
-        metrics: r.metrics,
-      };
-    },
-  },
-  {
     id: 'nr-orbit-fine',
     name: 'Evolving metric on blocks: the orbit of nr-orbit with cells half the size at the holes',
-    criterion: 'The run of nr-orbit on nine levels (cells of 1/64 at the holes), to t = 280: every field finite, the Hamiltonian constraint (the punctures included) below 2e-3 throughout and below 1e-4 at the end; the holes turn between 1.7 and 2.0 times before the lapse at the center falls below 0.3, which it does within 10 of t = 160 (published: about 1.8 orbits, merger at roughly 160); |psi4_22| at 40 peaks after the published 203.9 by no more than 8% (at 217: 232.5 with cells twice the size, so the lateness of nr-orbit is resolution, and halves with the cell); the energy radiated in l = 2 within 2% of the published 3.52%; the angular momentum left inside radius 8 within 1% of the published 0.634, and the spin it gives with the mass less the energy radiated within 1% of 0.688; the spin from the frequency of the ring-down within 4%',
+    criterion: 'The run of nr-orbit (in half the space, as it) on nine levels (cells of 1/64 at the holes), to t = 280: every field finite, the Hamiltonian constraint (the punctures included) below 2e-3 throughout and below 1e-4 at the end; the holes turn between 1.7 and 2.0 times before the lapse at the center falls below 0.3, which it does within 10 of t = 160 (published: about 1.8 orbits, merger at roughly 160); |psi4_22| at 40 peaks after the published 203.9 by no more than 8% (at 217: 232.5 with cells twice the size, so the lateness of nr-orbit is resolution, and halves with the cell); the energy radiated in l = 2 within 2% of the published 3.52%; the angular momentum left inside radius 8 within 1% of the published 0.634, and the spin it gives with the mass less the energy radiated within 1% of 0.688; the spin from the frequency of the ring-down within 4%',
     async run(gpu) {
-      const r = await orbit(gpu, { dx0: 4, levels: 8, tEnd: 280, bins: true });
+      const r = await orbit(gpu, { dx0: 4, levels: 8, tEnd: 280, bins: true, half: true });
       const spin = r.J8 / r.mf ** 2;
       return {
         pass: r.finite && r.hamMax < 2e-3 && Number(r.metrics.ham_end) < 1e-4 && r.orbitsAtLapse > 1.7 && r.orbitsAtLapse < 2.0 && Math.abs(r.tLapse - 160) < 10

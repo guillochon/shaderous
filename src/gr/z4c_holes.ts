@@ -533,7 +533,7 @@ export class Holes {
       // rounding, its cubes and its twin's took a block more on one side or the other each time,
       // and the mesh was built again almost every advance after the merger: the blocks at the
       // corners of the levels about it were each time formed again from coarser ones, and the
-      // constraints grew there from t = 235 until the run of nr-orbit-half was not finite at 290.
+      // constraints grew there from t = 235 until the orbit in half the space (nr-orbit) was not finite at 290.
       const a = this.turn;
       if (a >= 0) {
         const b = 1 - a, e = this.m.extent;

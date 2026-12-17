@@ -959,6 +959,12 @@ whole face, so it is not done.
   from t = 235. A hole nearer its twin than the finest cell is now put on the axis
   (`Holes.advance`): 44 re-meshes, constraint at most 5.0e-5, radiated 3.589%, final spin
   0.6871, 28.0 minutes.
+  Since then `nr-orbit` and `nr-orbit-fine` run in half the space, and `nr-orbit-half`, the
+  same run, is gone: on Apple metal-3 the whole space took 57.7 minutes and 1.6 hours, the half
+  27.9 and 46.1. `nr-orbit`: 2.00 orbits, radiated 3.589%, J inside 8 0.628, spin from it
+  0.681, from the ring-down 0.673, of the horizon 0.687. `nr-orbit-fine`: 1.84 orbits to the
+  lapse below 0.3 at 160.5, the peak of psi4_22 at 216.5, radiated 3.537%, J inside 8 0.6336,
+  spin from it 0.687, from the ring-down 0.670; constraint at most 1.2e-3, 5.7e-6 at the end.
 - **Not measured.** The cost of the windows in time on its own (the half-space orbit takes
   0.59 of the whole one's time for half its blocks, so it is not large).
 
