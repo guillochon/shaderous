@@ -748,6 +748,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     id: spec.id ?? 'custom',
     label: spec.name ?? 'Custom setup',
     blurb: spec.blurb ?? '',
+    about: spec.about,
     eos: ph.eos ?? 'ideal',
     eosParams: { ...ph.eosParams },
     bcLo: d.bc?.lo ?? all(OUTFLOW),

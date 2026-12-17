@@ -30,6 +30,7 @@ import { createPreview, type Preview } from './preview';
 import { searchSettings, zoneName } from './settings_search';
 import { bestRow, marked, searchRows, type Row, type SetupEntry } from '../setup_search';
 import { liveEntry } from '../follow_live';
+import { hasAbout, moreButton, openAbout } from '../about';
 
 const PAGES: { page: Page; label: string; tip: string }[] = [
   { page: 'domain', label: 'Domain and grid', tip: 'Dimensions, resolution, the size of the box and its physical units' },
@@ -183,6 +184,9 @@ function build() {
   const presetHits = h('div', { class: 'sd-hits', role: 'listbox', 'aria-label': 'Presets that match', hidden: true });
   const presetsEl = h('div', { class: 'sd-presets' });
   const libraryEl = h('div', { class: 'sd-library' });
+  const aboutHead = h('h3', { text: 'About this setup' });
+  const aboutEl = h('p', { class: 'sd-about' });
+  const aboutMore = moreButton(() => openAbout(draft.name ?? 'This setup', draft.about));
   const fileInput = h('input', { type: 'file', multiple: true, accept: `.json,application/json,${MESH_ACCEPT}`, hidden: true, 'aria-label': 'Open a setup file, or add mesh files' });
   const newBtn = h('button', { type: 'button', text: 'New', title: 'An empty setup on the grid of the run: a box of still gas, to build on' });
   const openBtn = h('button', { type: 'button', text: 'Open file…', title: 'Open a .shaderous.json file, or add mesh files (STL, OBJ, PLY, glTF, GLB; an airfoil .dat or an SVG outline for 2D) as obstacles. Or drop them on this dialog' });
@@ -192,9 +196,14 @@ function build() {
     () => { if (el.open) el.close(); },
     'live-entry sd-live',
   );
-  left.append(
+  // Two panes, each scrolling on its own: the lists, and below them the description of what is
+  // in the editor, so it is in view however long the lists are.
+  const leftList = h('div', { class: 'sd-left-list' });
+  left.append(leftList, h('section', { class: 'sd-about-pane', 'aria-label': 'About this setup' }, aboutHead, aboutEl, aboutMore));
+  leftList.append(
     live.el,
-    h('h3', { text: 'Presets' }), presetSearch, presetHits, presetsEl,
+    h('div', { class: 'sd-head' }, h('h3', { text: 'Presets' }), h('span', { class: 'sd-legend', title: 'The preset that runs on the page is marked with a play sign; the one in the editor is highlighted. They differ until Apply' }, h('i', { class: 'sd-play' }), 'running')),
+    presetSearch, presetHits, presetsEl,
     h('a', { class: 'sd-all', href: PRESETS_URL, target: '_blank', rel: 'noopener', text: 'All preset files on GitHub', title: 'The folder of preset files in the repository, to download them all' }),
     h('h3', { text: 'Your library' }), libraryEl,
     h('p', { class: 'sd-hint', text: 'The library lives in this browser. Files are the durable copy.' }),
@@ -206,18 +215,35 @@ function build() {
    * runs (`current`), which is marked: the list is long, and one group is what is looked for.
    */
   let presetGroups: ReturnType<SetupHost['presets']> = [];
-  let presetCurrent: string | undefined;
+  /** the preset that runs on the page, marked with a play sign */
+  let presetRunning: string | undefined;
   function drawPresets(current?: string) {
     presetGroups = safe(() => host.presets(), []);
-    presetCurrent = current;
+    presetRunning = current;
     presetsEl.replaceChildren(...presetGroups.map((g) =>
       h('details', { class: 'sd-group', open: g.entries.some((p) => p.id === current) }, h('summary', { text: g.group, title: `${g.entries.length} presets` }), h('div', { class: 'sd-group-body' }, ...g.entries.map((p) => {
-        const load = named(h('button', { type: 'button', class: p.id === current ? 'sd-entry sd-current' : 'sd-entry', text: p.label, 'aria-current': p.id === current ? 'true' : undefined }), p.label, 'Load this preset into the editor (the run is untouched until Apply)');
+        const load = named(h('button', { type: 'button', class: 'sd-entry', text: p.label, 'data-id': p.id }), p.label, 'Load this preset into the editor (the run is untouched until Apply)');
         load.addEventListener('click', () => loadPreset(p.id, p.label));
         return h('div', { class: 'sd-row' }, load, presetDownload(p.id, p.label));
       }))),
     ));
+    markPresets();
     drawPresetHits();
+  }
+
+  /**
+   * Two marks on the preset entries, in the list and the search hits: the preset that runs (a
+   * play sign) and the one in the editor (highlighted). Before Apply they differ.
+   */
+  function markPresets() {
+    const editing = origin.kind === 'preset' ? origin.label : undefined;
+    for (const b of left.querySelectorAll<HTMLElement>('.sd-entry[data-id]')) {
+      const id = b.dataset.id;
+      b.classList.toggle('sd-running', id === presetRunning);
+      b.classList.toggle('sd-editing', id === editing);
+      if (id === editing) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    }
   }
 
   function loadPreset(id: string, label: string) {
@@ -280,11 +306,12 @@ function build() {
       const id = presetId(r);
       const setup = entries.find((e) => e.value === r.value);
       const full = r.variant && setup ? `${setup.label}: ${r.label}` : r.label;
-      const load = named(h('button', { type: 'button', role: 'option', class: `sd-entry${r.variant ? ' sd-var' : ''}${r.dim ? ' sd-dim' : ''}${id === presetCurrent ? ' sd-current' : ''}` }), full, 'Load this preset into the editor (the run is untouched until Apply)');
+      const load = named(h('button', { type: 'button', role: 'option', class: `sd-entry${r.variant ? ' sd-var' : ''}${r.dim ? ' sd-dim' : ''}`, 'data-id': id }), full, 'Load this preset into the editor (the run is untouched until Apply)');
       load.innerHTML = marked(r.label, r.hits);
       load.addEventListener('click', () => loadPreset(id, full));
       return h('div', { class: 'sd-row', 'data-i': i }, load, presetDownload(id, full));
     }));
+    markPresets();
     setPresetActive(bestRow(presetRows, q));
     presetHits.scrollTop = 0;
   }
@@ -1187,6 +1214,14 @@ function build() {
    * document that names no grid gets the run's. `keep` leaves the cards and the status line as
    * they are (after Apply).
    */
+  /** The short description of the setup in the editor, and "Click for more" if it has a long one. */
+  function drawAbout() {
+    aboutHead.textContent = draft.name ? `About ${draft.name}` : 'About this setup';
+    aboutEl.textContent = draft.blurb || 'No description.';
+    aboutEl.classList.toggle('sd-hint', !draft.blurb);
+    aboutMore.hidden = !hasAbout(draft.about);
+  }
+
   function setDraft(spec: SetupSpec, from: Origin, dropped: string[], asIs = false, keep = false) {
     draft = asIs ? cloneSetup(spec) : withGrid(spec);
     origin = from;
@@ -1201,6 +1236,8 @@ function build() {
     }
     liveSent = '';
     partsKey = stripKey = zonesKey = '';
+    drawAbout();
+    markPresets();
     buildGeneral();
     forms = [...general];
     refresh();

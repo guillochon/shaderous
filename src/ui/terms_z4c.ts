@@ -6,7 +6,7 @@
 // add them (gr/z4c_matter.wgsl).
 import * as K from '../reference/z4c_kernel';
 import { ABOUT_CELLS, ABOUT_REACH, ABOUT_SIDE, type MetricAbout } from '../gr/about';
-import { dt, equation, frac, mi, mn, mo, paren, row, sub, sup, term, type Equation, type Term } from './terms';
+import { brack, dt, equation, frac, mi, mn, mo, paren, row, sub, sup, term, type Equation, type Term } from './terms';
 
 /** What gas weighs in the metric's equations at the cell, as the slicing's observers see it: energy density, momentum density S_i, stress S_ij (xx, xy, xz, yy, yz, zz). */
 export interface Z4cMatter {
@@ -27,12 +27,11 @@ export interface Z4cCell {
 }
 
 const SYM = [0, 1, 2, 1, 3, 4, 2, 4, 5];
-const over = (a: string, b: string) => `<mover>${a}<mo>${b}</mo></mover>`;
-const til = (s: string) => over(mi(s), '~');
-const hat = (s: string) => over(mi(s), '^');
-const text = (s: string) => `<mtext>${s}</mtext>`;
+const til = (s: string) => `\\tilde{${mi(s)}}`;
+const hat = (s: string) => `\\hat{${mi(s)}}`;
+const text = (s: string) => `\\text{${s}}`;
 const ij = row(mi('i'), mi('j'));
-const subsup = (a: string, b: string, c: string) => `<msubsup>${a}${b}${c}</msubsup>`;
+const subsup = (a: string, b: string, c: string) => `{${a}}_{${b}}^{${c}}`;
 const AL = mi('α');
 const BE = mi('β');
 const CHI = mi('χ');
@@ -42,7 +41,7 @@ const PART = mo('∂');
 const PI = mi('π');
 const adv = (q: string) => row(mo('+'), BE, mo('·'), NAB, q);
 const DISS = row(mo('+'), text('diss.'));
-const TF = (s: string) => sup(row(mo('['), s, mo(']')), text('TF'));
+const TF = (s: string) => sup(brack(s), text('TF'));
 
 /** The equations of the metric at the middle cell of `x`, and a few of its numbers there. */
 export function z4cEquations(x: MetricAbout, matter: Z4cMatter | null = null): Z4cCell {

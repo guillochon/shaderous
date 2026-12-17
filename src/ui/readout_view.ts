@@ -6,7 +6,18 @@
 // several times a second, and rebuilding it would lose the pointer's hover (the equations'
 // breakdowns open on hover) and the sparklines' canvases.
 import { drawFullLines, drawSparkLines, fmt3, varies } from './diag_plot';
-import { importance, rampColor, type Equation } from './terms';
+import { EQUATION_KATEX, importance, lhsTex, rampColor, termTex, type Equation } from './terms';
+import type Katex from 'katex';
+
+/** KaTeX, loaded the first time there are equations to draw (in a chunk of its own). */
+let katex: typeof Katex | null = null;
+let katexLoading: Promise<void> | null = null;
+const loadKatex = () => (katexLoading ??= import('./katex').then((m) => { katex = m.default; }));
+
+/** An equation row's TeX as HTML. \htmlData marks the terms (for their colors and the hover), \htmlClass the left side. */
+function drawTex(tex: string): string {
+  return katex!.renderToString(tex, EQUATION_KATEX);
+}
 
 /** A row of values: a label, its text, and the code values it shows (with their display scale and unit). */
 export interface Row {
@@ -102,8 +113,6 @@ const EQ_NAMES: Record<Equation['id'], string> = {
 
 const pctText = (v: number) => (v >= 1 || v === 0 ? v.toFixed(0) : v.toPrecision(1));
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-/** The equation's first term without its leading plus: = curl(v x B), not = + curl(v x B). */
-const firstTerm = (math: string) => math.replace(/^<mrow><mo>\+<\/mo>/, '<mrow>');
 
 /** About how many symbols of an equation fit across the panel (blocksOf). */
 const ROW_TOKENS = 30;
@@ -122,7 +131,8 @@ interface Line {
 interface Block {
   key: string;
   name: string;
-  math: string;
+  /** the equation's rows, in TeX */
+  rows: string[];
   /** the terms' sizes, for the colors of the terms in the equation */
   colors: { term: string; size: number; largest: number }[];
   lines: Line[];
@@ -164,14 +174,14 @@ export class ReadoutView {
     // Hovering a term of an equation bolds its line of the breakdown.
     eqs.addEventListener('pointerover', (e) => {
       const target = e.target as Element;
-      const t = target.closest('math [data-term]');
+      const t = target.closest('.eq [data-term]');
       const block = target.closest('.eqb');
-      eqs.querySelectorAll('.line.hl, math .hl').forEach((el) => el.classList.remove('hl'));
+      eqs.querySelectorAll('.line.hl, .eq .hl').forEach((el) => el.classList.remove('hl'));
       // The term itself too: drawn heavier by a stroke, which leaves the layout as it is.
       t?.classList.add('hl');
       if (t && block) block.querySelectorAll(`.line[data-term="${t.getAttribute('data-term')}"]`).forEach((el) => el.classList.add('hl'));
     });
-    eqs.addEventListener('pointerleave', () => eqs.querySelectorAll('.line.hl, math .hl').forEach((el) => el.classList.remove('hl')));
+    eqs.addEventListener('pointerleave', () => eqs.querySelectorAll('.line.hl, .eq .hl').forEach((el) => el.classList.remove('hl')));
     // A breakdown opening on hover has had no room to draw its sparklines: draw them now.
     eqs.addEventListener('pointerover', (e) => {
       const block = (e.target as Element).closest('.eqb') as HTMLElement | null;
@@ -236,7 +246,8 @@ export class ReadoutView {
   /** Show the equations (none: an empty list), or a note in their place. */
   setEquations(list: Equation[] | null, note = '') {
     this.blocks = list ? blocksOf(list) : [];
-    const shape = `${note}|${this.blocks.map((b) => `${b.key}:${b.colors.map((c) => c.term).join(',')}:${b.lines.map((l) => l.key).join(',')}`).join('|')}`;
+    if (this.blocks.length && !katex) void loadKatex().then(() => { this.eqShape = ''; });
+    const shape = `${!!katex}|${note}|${this.blocks.map((b) => `${b.key}:${b.colors.map((c) => c.term).join(',')}:${b.lines.map((l) => l.key).join(',')}`).join('|')}`;
     if (shape !== this.eqShape) {
       this.eqShape = shape;
       // A header with the ramp the terms are colored on.
@@ -246,7 +257,7 @@ export class ReadoutView {
         this.blocks
           .map(
             (b) =>
-              `<div class="eqb${this.open.has(b.key) ? ' open' : ''}" data-k="${b.key}"><div class="eq" title="Click to keep the breakdown open">${b.math}</div><div class="bd">${b.lines
+              `<div class="eqb${this.open.has(b.key) ? ' open' : ''}" data-k="${b.key}"><div class="eq" title="Click to keep the breakdown open">${katex ? b.rows.map((r, k) => `<div class="eqrow${k ? ' cont' : ''}">${drawTex(r)}</div>`).join('') : ''}</div><div class="bd">${b.lines
                 .map((l) => `<div class="line" data-term="${l.term}"><span class="swatch"></span><span class="what">${escape(l.label)}</span><span class="size"></span><canvas class="spark" data-s="${l.key}"></canvas></div>`)
                 .join('')}<div class="net"></div></div></div>`,
           )
@@ -257,7 +268,7 @@ export class ReadoutView {
     this.eqs.querySelectorAll<HTMLElement>('.eqb').forEach((el, i) => {
       const b = this.blocks[i];
       if (!b) return;
-      const terms = el.querySelectorAll('math [data-term]');
+      const terms = el.querySelectorAll('.eq [data-term]');
       b.colors.forEach((c, k) => terms[k]?.setAttribute('style', `color: ${rampColor(importance(c.size, c.largest))}`));
       el.querySelectorAll<HTMLElement>('.line').forEach((line, k) => {
         const l = b.lines[k];
@@ -338,7 +349,8 @@ export class ReadoutView {
 
 /** The blocks of a list of equations: one per equation, and one for all the species together. */
 function blocksOf(list: Equation[]): Block[] {
-  const color = (e: Equation, i: number) => `<mrow data-term="${e.terms[i].id}">${i === 0 ? firstTerm(e.terms[i].math) : e.terms[i].math}</mrow>`;
+  const color = termTex;
+  const lhs = lhsTex;
   const netOf = (e: Equation) => {
     if (!(e.largest > 0)) return 'nothing changes here';
     const net = (100 * e.netSize) / e.largest;
@@ -346,7 +358,8 @@ function blocksOf(list: Equation[]): Block[] {
   };
   // An equation too long for the panel goes on over more rows: a term starts a new one when the
   // row's symbols (counted roughly, by its tokens) would pass what fits.
-  const tokens = (m: string) => (m.match(/<(mi|mn|mo|mtext)[ >]/g) ?? []).length;
+  const tokens = (m: string) =>
+    (m.replace(/\\(mathrm|text)\{[^}]*\}/g, 'w').replace(/\\(frac|left|right|mathbf|boldsymbol|tilde|hat|dot|sqrt|htmlData|htmlClass)\b/g, '').match(/\\[a-zA-Z]+|[A-Za-z0-9+\-=()[\]]/g) ?? []).length;
   const wrapped = (e: Equation) => {
     const rows: string[][] = [[]];
     let used = tokens(e.lhs) + 2;
@@ -359,14 +372,14 @@ function blocksOf(list: Equation[]): Block[] {
       rows[rows.length - 1].push(color(e, i));
       used += n;
     });
-    return rows.map((r, k) => `<math${k ? ' class="cont"' : ''}><mrow>${k ? '' : `<mrow class="lhs">${e.lhs}</mrow><mo>=</mo>`}${r.join('')}</mrow></math>`).join('<br>');
+    return rows.map((r, k) => `${k ? '' : lhs(e)} ${r.join(' ')}`);
   };
   const out: Block[] = list
     .filter((e) => e.id !== 'species')
     .map((e) => ({
       key: e.id,
       name: EQ_NAMES[e.id],
-      math: wrapped(e),
+      rows: wrapped(e),
       colors: e.terms.map((t) => ({ term: t.id, size: t.size, largest: e.largest })),
       lines: e.terms.map((t) => ({ key: `eq:${e.id}:${t.id}`, term: t.id, label: t.label, size: t.size, largest: e.largest })),
       net: netOf(e),
@@ -380,7 +393,7 @@ function blocksOf(list: Equation[]): Block[] {
     out.push({
       key: 'species',
       name: EQ_NAMES.species,
-      math: `<math><mrow><mrow class="lhs">${form.lhs}</mrow><mo>=</mo>${form.terms.map((_, i) => color(form, i)).join('')}</mrow></math>`,
+      rows: [`${lhs(form)} ${form.terms.map((_, i) => color(form, i)).join(' ')}`],
       colors: form.terms.map((t) => ({ term: t.id, size: share(t.id), largest: 1 })),
       lines: species.flatMap((e) =>
         e.terms.map((t) => ({ key: `eq:species:${e.name}:${t.id}`, term: t.id, label: `${e.name}: ${t.id === 'sp-burn' ? 'burning' : 'carried'}`, size: t.size, largest: e.largest })),

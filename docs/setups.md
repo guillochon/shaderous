@@ -31,11 +31,22 @@ error in the editor, where reading drops it with a note.
   "name": "Binary accretion",
   "group": "Accretion disks", "family": "binary", "familyName": "Binary accretion", "variant": "Standard",
   "blurb": "Two point masses orbiting inside a gas disk: …",
+  "about": ["What it is, for anyone …", "How it is set up and what it assumes …", "References, as [title](https://…) …"],
   "extends": "tidal-disruption",     // optional: give only the differences from a preset
   "domain": { … }, "physics": { … }, "mesh": { … }, "background": { … },
   "parts": [ … ], "run": { … }, "view": { … }, "featured": [ … ]
 }
 ```
+
+`about` is the long description: three paragraphs, opened in a dialog of its own by "Click for
+more" beside the blurb, under the page's preset menu and below the setup dialog's preset list. The
+first says in plain words what the setup is and why it is interesting; the second gives the
+technical setup (the box, boundaries, gas, initial state, perturbation, physics on and off) and
+what it assumes or leaves out; the third is further reading in labelled groups (Physics,
+Numerics and code, Research), with links written `[text](https://…)` and labels `**text**`.
+Math is TeX, drawn with KaTeX: `$…$` in the line, `$$…$$` on a line of its own (`\$` is a
+dollar sign). CLAUDE.md has the rules for choosing and checking the sources. It is not inherited through
+`extends`: a variant without its own has none, and shows its blurb.
 
 The sections below say what each part of the document is for. Every key, with what it may
 hold, its default and what it does, is listed under [Every key](#every-key), which is written

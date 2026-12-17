@@ -53,6 +53,14 @@
    "title": "Description",
    "description": "A sentence or two shown under the preset menu"
   },
+  "about": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "maxLength": 4000
+   },
+   "maxItems": 8
+  },
   "extends": {
    "type": "string",
    "maxLength": 4000

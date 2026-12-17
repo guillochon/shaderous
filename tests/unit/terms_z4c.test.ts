@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { AL, AXX, BX, CHI, DEFAULTS, GX, HXX, KH, NF, NG, TH, Z4c, kerrSchild } from '../../src/reference/z4c';
 import * as K from '../../src/reference/z4c_kernel';
 import { ABOUT_CELLS, ABOUT_REACH, ABOUT_SIDE, fieldSign, type MetricAbout } from '../../src/gr/about';
-import { z4cEquations } from '../../src/ui/terms_z4c';
+import { z4cEquations as buildEquations } from '../../src/ui/terms_z4c';
+import { texChecked } from './equation_tex';
+
+/** The equations, each checked to draw in KaTeX as the readout draws it. */
+const z4cEquations = (...a: Parameters<typeof buildEquations>) => {
+  const cell = buildEquations(...a);
+  texChecked(cell.equations);
+  return cell;
+};
 
 const SYM = [0, 1, 2, 1, 3, 4, 2, 4, 5];
 

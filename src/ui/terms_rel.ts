@@ -41,7 +41,7 @@ interface Cell extends RelState {
 }
 
 const cross = (a: readonly number[], b: readonly number[]): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const msqrt = (s: string) => `<msqrt>${s}</msqrt>`;
+const msqrt = (s: string) => `\\sqrt{${s}}`;
 
 /** The stencil's cells as gas on their metric; null where there is none (no cell, a solid one, no gas). */
 export function relCells(x: TermInput, r: RelInput): (Cell | null)[] {

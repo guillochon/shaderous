@@ -98,7 +98,7 @@ export interface TermInput {
 
 export interface Term {
   id: string;
-  /** the term as MathML (the content of an mrow), with its sign */
+  /** the term in TeX, with its sign */
   math: string;
   /** what it is, in words */
   label: string;
@@ -114,7 +114,7 @@ export interface Equation {
     | 'z-lapse' | 'z-shift' | 'z-chi' | 'z-metric' | 'z-K' | 'z-theta' | 'z-A' | 'z-gamma';
   /** the species an equation of the species is for */
   name?: string;
-  /** left-hand side as MathML */
+  /** left-hand side in TeX */
   lhs: string;
   terms: Term[];
   /** the sum of the terms (vector for momentum and induction) and its size */
@@ -124,16 +124,46 @@ export interface Equation {
   largest: number;
 }
 
-export const mi = (s: string) => `<mi>${s}</mi>`;
-export const mo = (s: string) => `<mo>${s}</mo>`;
-export const mn = (s: string) => `<mn>${s}</mn>`;
-export const bold = (s: string) => `<mi mathvariant="bold">${s}</mi>`;
-export const sub = (a: string, b: string) => `<msub>${a}${b}</msub>`;
-export const sup = (a: string, b: string) => `<msup>${a}${b}</msup>`;
-export const frac = (a: string, b: string) => `<mfrac>${a}${b}</mfrac>`;
-export const row = (...a: string[]) => `<mrow>${a.join('')}</mrow>`;
-export const paren = (...a: string[]) => row(mo('('), ...a, mo(')'));
-export const brack = (...a: string[]) => row(mo('['), ...a, mo(']'));
+// The equations are TeX, drawn by KaTeX (ui/readout_view.ts), built from these pieces: a symbol
+// is given as it reads (ρ, ∇, ×) and written as its TeX command.
+const TEX: Record<string, string> = {
+  'α': '\\alpha', 'β': '\\beta', 'Γ': '\\Gamma', 'ε': '\\varepsilon', 'η': '\\eta', 'Θ': '\\Theta', 'κ': '\\kappa', 'Λ': '\\Lambda',
+  'μ': '\\mu', 'ν': '\\nu', 'π': '\\pi', 'ρ': '\\rho', 'Φ': '\\Phi', 'χ': '\\chi', 'Ω': '\\Omega',
+  '−': '-', '·': '\\cdot', '×': '\\times', '∇': '\\nabla', '∂': '\\partial', '…': '\\ldots',
+  'Ẋ': '\\dot{X}', 'Ω̇': '\\dot{\\Omega}', '[': '[', ']': ']', '(': '(', ')': ')', '+': '+',
+};
+const GREEK = /^[Ͱ-Ͽ]$/;
+const tex = (s: string) => TEX[s] ?? s.replace(/[\\{}%#&_^$~]/g, (c) => `\\${c}`);
+/** a variable: one letter in italics, a word upright */
+export const mi = (s: string) => (TEX[s] ? TEX[s] : [...s].length > 1 ? `\\mathrm{${tex(s)}}` : tex(s));
+export const mo = (s: string) => tex(s);
+export const mn = (s: string) => s;
+export const bold = (s: string) => (GREEK.test(s) ? `\\boldsymbol{${mi(s)}}` : `\\mathbf{${tex(s)}}`);
+export const sub = (a: string, b: string) => `{${a}}_{${b}}`;
+export const sup = (a: string, b: string) => `{${a}}^{${b}}`;
+export const frac = (a: string, b: string) => `\\frac{${a}}{${b}}`;
+/** pieces one after another (no group: a sign keeps its spacing as an operator) */
+export const row = (...a: string[]) => a.join(' ');
+export const paren = (...a: string[]) => `\\left( ${row(...a)} \\right)`;
+export const brack = (...a: string[]) => `\\left[ ${row(...a)} \\right]`;
+/** The equation's first term without its leading plus: = curl(v x B), not = + curl(v x B). */
+const firstTerm = (math: string) => math.replace(/^\+\s*/, '');
+/**
+ * An equation's term as the readout draws it: in \htmlData, which marks it for its color and the
+ * hover. A term after the first starts with its sign: the {} before it keeps the sign an
+ * operator, spaced as one, inside the term's group.
+ */
+export const termTex = (e: Equation, i: number) => `\\htmlData{term=${e.terms[i].id}}{${i === 0 ? firstTerm(e.terms[i].math) : `{} ${e.terms[i].math}`}}`;
+/** An equation's left side and its equals sign, in \htmlClass{lhs} (drawn a little larger). */
+export const lhsTex = (e: Equation) => `\\htmlClass{lhs}{${e.lhs}} =`;
+/** KaTeX's options for the equations: the two HTML commands above, and nothing else, trusted. */
+export const EQUATION_KATEX = {
+  throwOnError: false,
+  strict: 'ignore',
+  output: 'html',
+  trust: (ctx: { command?: string }) => ctx.command === '\\htmlData' || ctx.command === '\\htmlClass',
+} as const;
+
 export const DIV = row(mo('∇'), mo('·'));
 export const CURL = row(mo('∇'), mo('×'));
 const V = bold('v');

@@ -35,6 +35,7 @@ import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
 import { mixMoments, problemCoefficients, speciesNuclides } from '../species/mixture';
 import { burnRates } from './burn_rates';
+import { hasAbout, moreButton, openAbout } from './about';
 import { ReadoutView, type Row } from './readout_view';
 import { BurnGraphView, cellReactions } from './burn_graph';
 import { hubble } from '../cosmo';
@@ -170,7 +171,7 @@ side.innerHTML = `
       <span id="pparams"></span>
       <span id="pfeatured"></span>
     </div>
-    <p class="blurb" id="blurb"></p>
+    <div class="blurb-wrap" id="blurb-wrap"><p class="blurb" id="blurb"></p></div>
     <div id="setup-sum" title="The grid and the gas of this run"></div>
     <div class="setup-row"><button id="setup" title="Every setting of the simulation: the grid, the gas, gravity, the boundaries, the solver and the objects in the box. Presets and your own setups are files that fill it in">Setup…</button><button id="run" title="Run or pause the simulation (space)">Pause</button></div>
     <div class="buttons"><button id="step" title="Pause and take a single step">Step</button><button id="reset" title="Start the run again from its initial conditions">Reset</button><button id="record" hidden title="Record the run from here as an MP4 movie (settings under Movie); press again to stop and save it. The run is 2-3 times slower while recording">Record</button><button id="share" title="Copy a link that opens the simulator with these settings">Share</button><button id="load" hidden title="Autoload is off: load the changes that wait (problem, grid, initial conditions), paused. Run loads them and plays">Load</button></div>
@@ -357,6 +358,40 @@ function showOwnSetups(following?: string) {
  * Show a preset (or the custom setup) in the problem and variant menus; or, while a run is
  * followed live (`following`, its name), that run.
  */
+/** The setup whose description the blurb's "Click for more" opens. */
+let blurbAbout: { title: string; about: readonly string[] } | null = null;
+const openBlurbAbout = () => { if (blurbAbout) openAbout(blurbAbout.title, blurbAbout.about); };
+
+/**
+ * The two lines under the preset menu. A setup with a long description adds "Click for more"
+ * at their lower right; a click on either opens the description in a dialog of its own.
+ */
+function showBlurb(text: string, about?: readonly string[], title = '') {
+  const wrap = $('blurb-wrap');
+  const blurb = $('blurb');
+  blurb.textContent = text;
+  const has = hasAbout(about);
+  blurbAbout = has ? { title, about: about! } : null;
+  wrap.classList.toggle('has-about', has);
+  if (has) {
+    blurb.setAttribute('role', 'button');
+    blurb.tabIndex = 0;
+    blurb.title = 'Click for the full description';
+  } else {
+    blurb.removeAttribute('role');
+    blurb.removeAttribute('tabindex');
+    blurb.title = '';
+  }
+}
+{
+  const blurb = document.getElementById('blurb')!;
+  document.getElementById('blurb-wrap')!.append(moreButton(openBlurbAbout));
+  blurb.addEventListener('click', openBlurbAbout);
+  blurb.addEventListener('keydown', (e) => {
+    if (blurbAbout && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openBlurbAbout(); }
+  });
+}
+
 function showProblem(id: string, following?: string) {
   showOwnSetups(following);
   if (following !== undefined) {
@@ -414,7 +449,7 @@ installSetupSearch(
 // The page opens on the preset it is about to load, not on the first in the menu.
 const firstLink = decodeLink(new URLSearchParams(location.search));
 showProblem(firstLink.problem);
-$('blurb').textContent = problemOf(firstLink.problem).blurb;
+showBlurb(problemOf(firstLink.problem).blurb, problemOf(firstLink.problem).about, problemOf(firstLink.problem).label);
 
 // Enter in a field to type in applies the value and lets go of the field: leaving it fires the
 // change the browser has not fired yet, and the page's keys (space runs) work again.
@@ -1676,13 +1711,14 @@ function syncControls() {
   $('sum-view').textContent = unitLabel ? `${fieldName}, ${unitLabel}` : fieldName;
   showRange();
   $<HTMLInputElement>('tend').value = Number.isFinite(cfg.tEnd) ? String(cfg.tEnd) : '';
-  $('blurb').textContent = follower
+  const blurb = follower
     ? `A run going on elsewhere, streamed live through a relay: each frame is shown as it comes. Picking a preset stops following it.`
     : pending
     ? pending.pick
       ? `Not loaded yet: press Run to load ${gProblem.label}.`
       : 'Changed, not loaded yet: press Run to start again with the new parameters.'
-    : cfg.restart ? `${cfg.restart.tool ? 'A star’s magnetic field was added' : 'Loaded from a file'}, at t = ${num(cfg.restart.time)}. Reset returns to that state.` : cfg.problem.blurb;
+    : cfg.restart ? `${cfg.restart.tool ? 'A star’s magnetic field was added' : 'Loaded from a file'}, at t = ${num(cfg.restart.time)}. Reset returns to that state.` : null;
+  showBlurb(blurb ?? cfg.problem.blurb, blurb === null ? cfg.problem.about : undefined, cfg.problem.label);
   $<HTMLSelectElement>('mode').value = two ? (marching ? 'volume' : 'slice') : view.mode;
   $<HTMLSelectElement>('field').value = view.field === MASS_FRACTION_FIELD ? `${MASS_FRACTION_FIELD}:${view.species}` : String(view.field);
   $<HTMLSelectElement>('axis').value = String(two ? 2 : view.sliceAxis);

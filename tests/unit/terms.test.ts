@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { defaultEosParams, makeEos } from '../../src/eos/eos';
 import { defaultCoolingParams } from '../../src/cooling/cooling';
-import { cellEquations, gravityAt, importance, rampColor, type TermInput } from '../../src/ui/terms';
+import { cellEquations as buildEquations, gravityAt, importance, rampColor, type TermInput } from '../../src/ui/terms';
+import { texChecked } from './equation_tex';
+
+/** The equations, each checked to draw in KaTeX as the readout draws it. */
+const cellEquations = (...a: Parameters<typeof buildEquations>) => texChecked(buildEquations(...a));
 import type { CellStencil } from '../../src/sim';
 
 const eos = makeEos('ideal', { ...defaultEosParams(), gamma: 5 / 3 });

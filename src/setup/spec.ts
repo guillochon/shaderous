@@ -741,6 +741,11 @@ export interface SetupSpec {
   familyName?: string;
   variant?: string;
   blurb?: string;
+  /**
+   * The long description: three paragraphs (what it is, for anyone; how it is set up and what it
+   * assumes; references). Links are written [text](https://...). Not inherited through `extends`.
+   */
+  about?: string[];
   /** a preset this document gives only its differences from (resolved on load) */
   extends?: string;
   domain?: DomainSpec;

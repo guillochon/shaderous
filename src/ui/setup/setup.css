@@ -30,7 +30,14 @@
 .sd-main { display: grid; grid-template-columns: 228px minmax(0, 1fr) 300px; min-height: 0; }
 .sd-left, .sd-mid, .sd-right { overflow-y: auto; min-height: 0; padding: 10px 12px; scrollbar-width: thin; }
 .sd-left, .sd-right { display: flex; flex-direction: column; gap: 8px; }
-.sd-left { border-right: 1px solid var(--line); }
+.sd-left { border-right: 1px solid var(--line); padding: 0; gap: 0; overflow: hidden; }
+/* the left column's two panes: the lists, and the description of what is in the editor */
+.sd-left-list { flex: 1 1 0; min-height: 120px; overflow-y: auto; scrollbar-width: thin; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.sd-left-list > * { flex-shrink: 0; }
+.sd-about-pane {
+  flex: 0 0 auto; max-height: 46%; min-height: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 12px 10px; border-top: 1px solid var(--line); background: #11151d;
+}
 .sd-right { border-left: 1px solid var(--line); }
 .sd-mid { display: flex; flex-direction: column; gap: 10px; }
 
@@ -41,11 +48,20 @@
 }
 .sd-group > summary:hover, .sd-group[open] > summary { color: var(--text); }
 .sd-group-body { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; }
-.sd-entry.sd-current { color: var(--accent); }
+.sd-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.sd-legend { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: 10.5px; cursor: help; }
+/* the preset that runs: a play sign in the entry's gutter; the one in the editor: highlighted */
+.sd-play, .sd-entry.sd-running::before {
+  display: inline-block; width: 7px; height: 8px; background: var(--good); clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.sd-entry { position: relative; }
+.sd-entry.sd-running::before { content: ''; position: absolute; left: 6px; top: calc(50% - 4px); }
+.sd-entry.sd-running { color: var(--text); }
+.sd-entry.sd-editing, .sd-entry.sd-editing:hover { color: var(--accent); background: #1f2b40; border-color: #33476a; }
 .sd-library { display: flex; flex-direction: column; gap: 2px; }
 .sd-row { display: flex; gap: 3px; min-width: 0; }
 .sd-entry {
-  flex: 1; min-width: 0; text-align: left; height: 22px; padding: 0 6px; background: transparent; border-color: transparent;
+  flex: 1; min-width: 0; text-align: left; height: 22px; padding: 0 6px 0 18px; background: transparent; border-color: transparent;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .sd-entry:hover { background: #1d2330; }
@@ -122,7 +138,8 @@
 .sd-hits { display: flex; flex-direction: column; gap: 2px; }
 .sd-hits .sd-entry b, .sd-results .sf-head b { color: var(--accent); font-weight: 600; }
 .sd-hits .sd-row.active .sd-entry { background: #1d2330; }
-.sd-entry.sd-var { padding-left: 18px; }
+.sd-entry.sd-var { padding-left: 30px; }
+.sd-entry.sd-var.sd-running::before { left: 18px; }
 .sd-entry.sd-dim { color: var(--dim); }
 .sd-mid.sd-searching > .sd-strip, .sd-mid.sd-searching > .sd-tabs, .sd-mid.sd-searching > .sd-pages { display: none; }
 .sd-results { display: flex; flex-direction: column; gap: 8px; }
@@ -193,6 +210,7 @@
   .sd-main { grid-template-columns: minmax(0, 1fr); }
   .sd-left, .sd-mid, .sd-right { display: none; border: 0; }
   .sd-main[data-col='left'] .sd-left, .sd-main[data-col='right'] .sd-right, .sd-main[data-col='mid'] .sd-mid { display: flex; }
+  .sd-about-pane { max-height: 40%; }
   .sd-issues { max-height: 64px; }
   .sd-actions { margin-left: 0; }
   .sp-view { max-width: 420px; }
@@ -207,3 +225,8 @@
 }
 .sd-tip strong { font-weight: 600; }
 .sd-tip span { color: var(--dim); }
+
+/* left: the short description of the setup in the editor, in its own pane below the lists */
+.sd-about { margin: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; font-size: 12px; line-height: 17px; color: var(--text); }
+.sd-about-pane .about-more { display: block; position: static; align-self: flex-end; padding: 0; background: none; }
+.sd-about-pane .about-more[hidden] { display: none; }

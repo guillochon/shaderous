@@ -268,6 +268,8 @@ export interface Problem {
   forceRef?: ForceRef | ((ndim: 1 | 2 | 3, n: number, params?: Record<string, number>) => ForceRef | undefined);
   label: string;
   blurb: string;
+  /** the long description, in paragraphs (SetupSpec.about) */
+  about?: string[];
   eos: EosKind;
   eosParams: Partial<EosParams>;
   bcLo: Bc3;

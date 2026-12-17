@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { defaultEosParams, makeEos } from '../../src/eos/eos';
 import { defaultCoolingParams } from '../../src/cooling/cooling';
 import type { TermInput } from '../../src/ui/terms';
-import { relEquations, type RelInput } from '../../src/ui/terms_rel';
+import { relEquations as buildEquations, type RelInput } from '../../src/ui/terms_rel';
+import { texChecked } from './equation_tex';
+
+/** The equations, each checked to draw in KaTeX as the readout draws it. */
+const relEquations = (...a: Parameters<typeof buildEquations>) => texChecked(buildEquations(...a));
 import { FLAT_METRIC, holeMetric, relPrim, relState, type StoredMetric } from '../../src/ui/rel_cell';
 import { clipSegment, decodeProfileLines, profileMirrorFold } from '../../src/ui/profile';
 import type { CellStencil } from '../../src/sim';

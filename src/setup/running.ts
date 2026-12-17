@@ -123,7 +123,7 @@ const LIVE_FIELDS: Record<string, string[]> = Object.fromEntries(
 );
 
 /** Keys of a document that describe it and change nothing of a run. */
-const DESCRIPTIVE = ['name', 'blurb', 'group', 'family', 'familyName', 'variant', 'featured', 'id', 'view', 'extends'];
+const DESCRIPTIVE = ['name', 'blurb', 'about', 'group', 'family', 'familyName', 'variant', 'featured', 'id', 'view', 'extends'];
 
 export interface SetupChange {
   /** settings the run holds directly whose values differ, with the new value */
