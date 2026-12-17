@@ -4,7 +4,7 @@
 // cannot put markup in the page; KaTeX draws the math, loaded only when a description opens. It
 // is read in a dialog of its own, opened from the "Click for more" beside a short description.
 
-const MARK = /\$\$([\s\S]+?)\$\$|(?<!\\)\$([^$\n]+?)(?<!\\)\$|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*\*([^*]+)\*\*/g;
+export const MARK = /\$\$([\s\S]+?)\$\$|(?<!\\)\$([^$\n]+?)(?<!\\)\$|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*\*([^*]+)\*\*/g;
 
 /** Plain text, with \$ as a dollar sign. */
 const plain = (t: string) => t.replace(/\\\$/g, '$');
