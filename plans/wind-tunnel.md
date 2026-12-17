@@ -1106,6 +1106,9 @@ by side saved another 0.1 ms but moved Sedov's shock radius in the eighth digit 
 Metal regroups the scaled products), and branching to the plain form where every component allows
 it was slower (12.4 ms).
 
+
+**`cut-turbine-span` at Courant 0.2** (2026-12-16, Apple metal-3, 39 minutes; the test now runs
+at 0.4): C_p -0.3580, torque -0.07198 (pressure -0.06748, shear -0.00450). At 0.4 (19.5 minutes): C_p -0.2806, torque -0.05641.
 #### 8.1.5 Why the fast rotor brakes: the twist checked, the sections' drag (2026-11-22)
 
 The question: is `builtin:turbine-fast` wrong for a tip-speed ratio of 4 (twist or a sign), or
@@ -1218,7 +1221,60 @@ The wind-turbine preset stays as it is. Nothing in the builtin or the solver was
 the inversion; the 2D sections are 2D, not converged, without rotation; no 3D run of a
 changed blade.
 
-#### 8.1.6 Plan: the blade sections on the GPU, converged (2026-11-22; tools built, not run)
+#### 8.1.6 Plan: the blade sections on the GPU, converged (2026-11-22; tools built; run 2026-12-16)
+
+**Run** (2026-12-16, Apple metal-3, Chrome 159; the GPU suite's `cut-sections` as it then
+was, 3.6 hours, and `cut-sections-dt`, 31 minutes). C_l and C_d over t = 8 to 24, the shear's
+part of C_d and the rms of C_l. Since then `cut-sections` runs 32, 64 and 128 cells with cut
+cells and 32 with the staircase (26 minutes), `cut-sections-dt` Courant 0.8 and 0.4: the rows
+for 256 cells, the staircase at 128 and Courant 0.2 are from this run only.
+
+| section | cells | C_l | C_d | C_d shear | C_l rms |
+|---|---|---|---|---|---|
+| section-tip | 32 | 0.628 | 0.410 | 0.0091 | 0.562 |
+| section-tip | 64 | 1.527 | 0.599 | 0.0095 | 0.717 |
+| section-tip | 128 | 1.428 | 0.547 | 0.0094 | 0.749 |
+| section-tip | 256 | 1.262 | 0.467 | 0.0153 | 0.413 |
+| section-tip | 32 staircase | 0.755 | 0.325 | 0.0160 | 0.281 |
+| section-tip | 128 staircase | 1.451 | 0.488 | 0.0132 | 0.409 |
+| section-075 | 32 | 0.472 | 0.270 | 0.0107 | 0.117 |
+| section-075 | 64 | 1.358 | 0.500 | 0.0095 | 0.664 |
+| section-075 | 128 | 1.112 | 0.418 | 0.0168 | 0.717 |
+| section-075 | 256 | 0.901 | 0.411 | 0.0234 | 0.570 |
+| section-075 | 32 staircase | 0.864 | 0.323 | 0.0120 | 0.305 |
+| section-075 | 128 staircase | 1.353 | 0.454 | 0.0145 | 0.461 |
+| section-round | 32 | 0.813 | 0.136 | 0.0153 | 0.004 |
+| section-round | 64 | 0.752 | 0.106 | 0.0274 | 0.017 |
+| section-round | 128 | 0.934 | 0.188 | 0.0346 | 0.179 |
+| section-round | 256 | 1.179 | 0.247 | 0.0296 | 0.253 |
+| section-round | 32 staircase | 0.532 | 0.229 | 0.0185 | 0.087 |
+| section-round | 128 staircase | 1.262 | 0.277 | 0.0173 | 0.215 |
+| naca0020 | 32 | 0.395 | 0.090 | 0.0153 | 0.003 |
+| naca0020 | 64 | 0.475 | 0.072 | 0.0270 | 0.009 |
+| naca0020 | 128 | 0.294 | 0.114 | 0.0356 | 0.079 |
+| naca0020 | 256 | 0.112 | 0.160 | 0.0353 | 0.174 |
+| naca0020 | 32 staircase | 0.232 | 0.175 | 0.0191 | 0.048 |
+| naca0020 | 128 staircase | 0.474 | 0.214 | 0.0211 | 0.293 |
+| naca0012 | 32 | 0.340 | 0.138 | 0.0108 | 0.041 |
+| naca0012 | 64 | 0.523 | 0.085 | 0.0229 | 0.011 |
+| naca0012 | 128 | 0.486 | 0.121 | 0.0297 | 0.097 |
+| naca0012 | 256 | 0.713 | 0.160 | 0.0284 | 0.214 |
+| naca0012 | 32 staircase | 0.473 | 0.202 | 0.0138 | 0.221 |
+| naca0012 | 128 staircase | 0.698 | 0.174 | 0.0197 | 0.210 |
+
+Not settled at 256 for most sections: from 128 to 256 the tip's C_d falls 0.547 to 0.467,
+section-075's is nearly flat (0.418, 0.411), the round section's and the airfoils' rise (0.19
+to 0.25, 0.11 to 0.16, 0.12 to 0.16). C_l rms of 0.2 to 0.75 says the wakes shed: a mean over
+t = 8 to 24 is a few cycles. Not analysed further here.
+
+| section | Courant | C_l | C_d | C_d shear | C_l rms |
+|---|---|---|---|---|---|
+| section-tip | 0.8 | 1.048 | 0.484 | 0.0090 | 0.811 |
+| section-tip | 0.4 | 1.428 | 0.547 | 0.0094 | 0.749 |
+| section-tip | 0.2 | 1.551 | 0.530 | 0.0092 | 0.474 |
+| naca0012 | 0.8 | 0.481 | 0.109 | 0.0310 | 0.079 |
+| naca0012 | 0.4 | 0.486 | 0.121 | 0.0297 | 0.097 |
+| naca0012 | 0.2 | 0.492 | 0.140 | 0.0280 | 0.139 |
 
 **Built** (2026-11-22, the GPU's work not yet run):
 - `builtin:section-tip`, `section-075`, `section-round`, `naca0020` (`geometry/builtin.ts`,
