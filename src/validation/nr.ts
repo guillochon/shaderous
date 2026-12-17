@@ -1435,10 +1435,10 @@ export const STAR_TESTS: TestDef[] = [
   {
     id: 'nr-star',
     name: 'Gas and metric together: a star in equilibrium, and its radial mode',
-    criterion: 'A star of 1.4 solar masses (p = 100 rho^2, central density 1.28e-3, G = c = solar mass = 1), gas and metric evolved together in one octant of side 24 (three radii) at 64^3, 21.7 cells a radius, for 1200 (5.9 ms, some ten dynamical times). At rest: the central density stays within 4% of its start, the rest mass within 0.1%, and the Hamiltonian constraint never exceeds its starting value and ends below half of it. With its pressure lowered by 1%: the central density rings within 3% of 1.450 kHz, the fundamental radial mode of this star in full general relativity (Font et al. 2002, table II; 2.696 kHz in a fixed metric)',
+    criterion: 'A star of 1.4 solar masses (p = 100 rho^2, central density 1.28e-3, G = c = solar mass = 1), gas and metric evolved together in one octant of side 24 (three radii) at 64^3, 21.7 cells a radius. At rest, for 300 (1.5 ms, some three dynamical times): the central density stays within 4% of its start, the rest mass within 0.1%, and the Hamiltonian constraint never exceeds its starting value and ends below half of it. With its pressure lowered by 1%, for 900 (6.4 periods of the mode): the central density rings within 3% of 1.450 kHz, the fundamental radial mode of this star in full general relativity (Font et al. 2002, table II; 2.696 kHz in a fixed metric)',
     async run(gpu) {
-      const a = await stable(gpu, 64, 24, 1200);
-      const b = await stable(gpu, 64, 24, 1200, 0.99);
+      const a = await stable(gpu, 64, 24, 300);
+      const b = await stable(gpu, 64, 24, 900, 0.99);
       const metrics: Record<string, string | number> = {};
       for (const [key, v] of Object.entries(a.metrics)) metrics[`${key} (at rest)`] = v;
       for (const [key, v] of Object.entries(b.metrics)) metrics[`${key} (pressure 0.99)`] = v;

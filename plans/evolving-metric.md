@@ -600,6 +600,10 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
   against the published 1.450** ([Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024),
   table II; the same star in a fixed metric, stage 4, rings at 2.66 kHz, so this tests the
   coupling).
+  Since 2026-12-16 the test runs the star at rest to $`t = 300`$ and pushed to 900 (the two
+  runs to 1200 took 50 minutes on Apple metal-3, 116 ms a step; now 24.8): at rest the drift
+  is at most 2.6%, the rest mass within 3e-6, the constraint 2.1e-4 to 3.1e-5; pushed, the
+  fundamental mode is still at 1.441 kHz.
 - **The box must be large.** The same star in a box that ends 1.5 radii from the center, at
   either resolution tried (21.7 and 43 cells a radius, whole or as an octant), rings louder
   and louder: the fundamental mode grows from 6% to 12% in $`t = 1000`$ and the run then
