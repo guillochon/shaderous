@@ -679,6 +679,9 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
   0.33%, 0.59%: not falling with the cell, so what is left is not resolution alone), and at
   $`t = 100`$ 1.429, 1.424, 1.425. The largest Hamiltonian constraint, at the center where
   the slices stretch, rises with resolution (0.021, 0.028, 0.038).
+  Since 2026-12-16 the test runs 32^3 alone (1 minute; a horizon at 57.5, mass at its largest
+  1.459, at the end 1.424): 128^3 took about 1.8 hours on Apple metal-3, and the multigrid
+  wants a power of two, so nothing between 64 and 128.
 - **Not done.** A magnetic field with an evolving metric (none on a stored metric yet:
   section 7). The Valencia $`\tau`$ (see above). The migration of an unstable star to the
   stable branch. Two stars, or stars superposed. A star crossing a fixed boundary between

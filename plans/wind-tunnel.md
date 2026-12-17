@@ -1109,6 +1109,7 @@ it was slower (12.4 ms).
 
 **`cut-turbine-span` at Courant 0.2** (2026-12-16, Apple metal-3, 39 minutes; the test now runs
 at 0.4): C_p -0.3580, torque -0.07198 (pressure -0.06748, shear -0.00450). At 0.4 (19.5 minutes): C_p -0.2806, torque -0.05641.
+
 #### 8.1.5 Why the fast rotor brakes: the twist checked, the sections' drag (2026-11-22)
 
 The question: is `builtin:turbine-fast` wrong for a tip-speed ratio of 4 (twist or a sign), or

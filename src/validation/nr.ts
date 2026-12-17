@@ -1506,18 +1506,18 @@ export const STAR_TESTS: TestDef[] = [
   },
   {
     id: 'nr-star-collapse-resolutions',
-    name: 'Gas and metric together: the collapse at half and twice the resolution',
-    criterion: 'The collapse of nr-star-collapse at 32^3 and at 128^3 (17 and 68 cells a radius; 64^3 is that test): every field finite to t = 100 at both; a horizon found at both, the finer one within 3 of the 51.9 at which 64^3 first finds it; its mass at its largest within 1% of the mass of the star, 1.447, at both, and within 2% at the end. (The horizon is looked for every 20 steps once the lapse is below 0.15, so the times are known to 1.25, 0.6 and 0.3.)',
+    name: 'Gas and metric together: the collapse at half the resolution',
+    criterion: 'The collapse of nr-star-collapse at 32^3 (17 cells a radius; 64^3, 34, is that test): every field finite to t = 100; a horizon found, later than the 51.9 at which 64^3 first finds it (the coarser grid is slower to form it: 58.8 when measured); its mass at its largest within 1% of the mass of the star, 1.447, and within 2% at the end. (The horizon is looked for every 20 steps once the lapse is below 0.15, so the time is known to 1.25.) The run at 128^3 (68 cells a radius: a horizon at 50.6, mass at its largest 1.456, at the end 1.425; plans/evolving-metric.md) took about 1.8 hours on Apple metal-3 and is not run here; the grid must be a power of two for the multigrid, so none between',
     async run(gpu) {
       const metrics: Record<string, string | number> = {};
       let pass = true;
-      for (const n of [32, 128]) {
+      for (const n of [32]) {
         const a = await unstable(gpu, n, 100, 0.98);
         const mm = a.metrics as Record<string, string | number>;
         for (const key of ['finite', 'seconds', 'cells_per_radius', 'ham_max', 'lapse_end', 'density_largest', 'horizon_first_at', 'horizon_mass_first', 'horizon_mass_largest', 'horizon_mass_end']) metrics[`${key} (${n}^3)`] = mm[key];
         const mass = Number(mm.star_mass);
         pass = pass && a.r.finite && a.seen.length > 0 && Math.abs(Number(mm.horizon_mass_largest) / mass - 1) < 0.01 && Math.abs(Number(mm.horizon_mass_end) / mass - 1) < 0.02;
-        if (n === 128) pass = pass && Math.abs(Number(mm.horizon_first_at) - 51.9) < 3;
+        pass = pass && Number(mm.horizon_first_at) > 51.9;
       }
       return { pass, metrics };
     },

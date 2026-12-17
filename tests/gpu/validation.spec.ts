@@ -43,7 +43,7 @@ test('the page lists the same tests as this file', async ({ page }) => {
  * (mhd-near-vacuum, its time bins and rad-blocks-star take about a minute on a desktop but are bound
  * by the CPU, not the GPU: on a cluster node's slower cores, 3 to 5 minutes, at 10% GPU use.)
  */
-const SLOW: Record<string, number> = { 'nr-star': 40, 'nr-star-collapse': 40, 'nr-star-collapse-resolutions': 90, 'nr-star-blocks': 40, 'nr-star-moving': 40, 'nr-head-on': 15, 'nr-bins-head-on': 15, 'nr-orbit': 180, 'nr-orbit-half': 40, 'nr-orbit-fine': 240, 'nr-spin': 30, 'nr-boost': 20, 'nr-bins-hole': 15, 'nr-wave-convergence': 30, 'mhd-near-vacuum': 15, 'mhd-near-vacuum-bins': 15, 'rad-blocks-star': 15, 'cylinder-forces': 20, 'sphere-drag': 30, 'cut-airfoil': 30, 'cut-cylinder-re40': 30, 'cut-sphere-re100': 60, 'cut-turbine-span': 30, 'cut-turbine': 10, 'cut-turbine-sense': 30, 'cut-sections-check': 30, 'cut-sections': 40, 'cut-sections-box': 60, 'cut-sections-dt': 25 };
+const SLOW: Record<string, number> = { 'nr-star': 40, 'nr-star-collapse': 40, 'nr-star-collapse-resolutions': 10, 'nr-star-blocks': 40, 'nr-star-moving': 40, 'nr-head-on': 15, 'nr-bins-head-on': 15, 'nr-orbit': 180, 'nr-orbit-half': 40, 'nr-orbit-fine': 240, 'nr-spin': 30, 'nr-boost': 20, 'nr-bins-hole': 15, 'nr-wave-convergence': 30, 'mhd-near-vacuum': 15, 'mhd-near-vacuum-bins': 15, 'rad-blocks-star': 15, 'cylinder-forces': 20, 'sphere-drag': 30, 'cut-airfoil': 30, 'cut-cylinder-re40': 30, 'cut-sphere-re100': 60, 'cut-turbine-span': 30, 'cut-turbine': 10, 'cut-turbine-sense': 30, 'cut-sections-check': 30, 'cut-sections': 40, 'cut-sections-box': 60, 'cut-sections-dt': 25 };
 
 /**
  * Tests that fail until the fix they were written for lands (each with its plan), run as expected
