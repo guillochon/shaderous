@@ -90,6 +90,7 @@ export const BIND = {
   cut1: 43,
   cut2: 44,
   cutAt: 45,
+  cut3: 46,
 } as const;
 
 const LANES = 'xyzw';
@@ -476,6 +477,8 @@ ${channels.map(([c, op], i) => `  let r${i} = wg_reduce(${c}, lix, ${op === 'max
 ${stateDecl}
 @group(0) @binding(${BIND.cut1}) var C1: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(${BIND.cut2}) var C2: texture_storage_3d<rgba32float, write>;
+// The momenta along w, v and u (render/field.wgsl binding 17).
+@group(0) @binding(${BIND.cut3}) var C3: texture_storage_3d<rgba32float, write>;
 // The cut's cell along each axis past z.
 @group(0) @binding(${BIND.cutAt}) var<uniform> CUT: array<vec4<u32>, 1>;
 ${loadQ}
@@ -490,6 +493,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ke = 0.5 * (${sum(axes.map((a) => `${U(1 + a, 'id')} * ${U(1 + a, 'id')}`))}) / q.${lane(RHO)};
   textureStore(C1, c, vec4<f32>(rho, ${[0, 1, 2].map((a) => (a < D ? U(1 + a, 'id') : '0.0')).join(', ')}));
   textureStore(C2, c, vec4<f32>(ke + ei, ei, 0.0, 0.0));
+  textureStore(C3, c, vec4<f32>(${[3, 4, 5].map((a) => (a < D ? U(1 + a, 'id') : '0.0')).join(', ')}, 0.0));
 }
 `;
   return { rates, reduce, predict, update, diag, cut };

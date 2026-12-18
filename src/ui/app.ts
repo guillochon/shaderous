@@ -47,7 +47,7 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { horizonRadius } from '../gr/metric_run';
-import { ANEOS_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, HYPER_VELOCITY_FIELDS, familyById, FIELD_MENU, HOLE_FIELDS, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, lensKind, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
@@ -1696,7 +1696,9 @@ function syncControls() {
   // A barotropic gas carries no internal energy of its own, so it has no temperature or entropy
   // to show, and nothing heats or cools without a cooling function.
   const noHeat = (i: number) => (ANEOS_FIELDS.includes(i) && cfg.eos !== 'aneos') || ((i === 1 || i === 9) && !eosHasEnergy(cfg.eos)) || (i === 10 && (cfg.cooling === 'off' || !eosHasEnergy(cfg.eos)));
-  const noField = (i: number) => (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
+  // (The velocity past z: along the axes the box has, w alone in 4D.)
+  const extraAxes = Math.max(0, (cfg.problem.hyper?.dims ?? 3) - 3);
+  const noField = (i: number) => (HYPER_VELOCITY_FIELDS.includes(i) && HYPER_VELOCITY_FIELDS.indexOf(i) >= extraAxes) || (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
     || (i === 15 && !pulled) || (i === 17 && !self) || noHeat(i)
     || (!!cfg.viewOnly && VIEW_LOST.has(i)) || (!!cfg.viewBaked && UNBAKEABLE.has(i));
   // What the run cannot show is left out of the menu altogether, and so is a group with nothing
@@ -5349,8 +5351,9 @@ async function pinAt(clientX: number, clientY: number) {
   if (!to) {
     const f = await boxPointAt(px, py);
     if (!f || s !== sim) return;
-    if (cfg.viewOnly) {
-      // A view (a checkpoint, a run followed) never steps: the pin holds the point, and places nothing.
+    if (cfg.viewOnly || cfg.problem.hyper) {
+      // A view (a checkpoint, a run followed) never steps: the pin holds the point, and places
+      // nothing. Nor does a box of more dimensions, which carries no tracers (src/hyper/).
       to = { spot: f };
     } else if (s.toolTracers && s.particles) {
       // A tracer, held where it is (the readout's Fixed lets it go): a light particle.
@@ -5460,7 +5463,8 @@ function updatePin(now: number) {
 function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: number) {
   // A fixed point is shown as the gas there alone.
   const thing = about && 'spot' in about ? null : about;
-  const dims = cfg.ndim;
+  // (A box past three dimensions has a component along each of its axes.)
+  const dims = Math.max(cfg.ndim, c?.past ? 3 + c.past.mom.length : 0);
   const u = units();
   const vec = (v: number[], m: Measure) => {
     const l = u.label(m);
@@ -5653,12 +5657,14 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
   } else if (c) {
     const eos = cellEos(c).eos;
     const rho = c.u1[0];
-    const vel = [c.u1[1] / rho, c.u1[2] / rho, c.u1[3] / rho];
+    // (A box past three dimensions: the components along w, v, u follow x, y, z.)
+    const past = c.past;
+    const vel = [c.u1[1] / rho, c.u1[2] / rho, c.u1[3] / rho, ...(past?.mom ?? []).map((m) => m / rho)];
     const eint = c.u2[1];
     const p = eos.pressure(rho, eint);
     const cs = eos.soundSpeed(rho, p);
     const speed = Math.hypot(...vel.slice(0, dims));
-    if (!thing) num('pos', 'Position', c.pos, 'length');
+    if (!thing) num('pos', 'Position', past ? [...c.pos, ...past.pos] : c.pos, 'length');
     num('dx', 'Cell size', c.dx, 'length');
     if (c.block) {
       const b = c.block;
@@ -7511,6 +7517,10 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['r Re ψ4', 'An evolving metric: the waveform, the real part of the l = 2, m = 2 part of ψ4 on the sphere where it is read, times that radius. Its graph is the wave as a detector on that sphere would record it (at the time it passes the sphere, not the retarded time)', 'metric_psi4_22_re'],
   ['r Im ψ4', 'An evolving metric: the imaginary part of the same mode, the other polarization, a quarter of a cycle behind the real part for an orbit', 'metric_psi4_22_im'],
   ['E gw', 'An evolving metric: the energy the wave’s l = 2 parts have carried through that sphere so far, as a fraction of the mass at the start', 'metric_radiated'],
+  ['p w', 'A box of more than three dimensions: total momentum along w, the fourth axis', 'p_w'],
+  ['p v', 'A box of five or six dimensions: total momentum along v, the fifth axis', 'p_v'],
+  ['p u', 'A box of six dimensions: total momentum along u, the sixth axis', 'p_u'],
+  ['M rms', 'A box of more than three dimensions: the root mean square of the Mach number over its cells, with the velocity along every axis', 'mach_rms'],
   ['E mag', 'Magnetic energy, the sum of B² / 2 over the cells (code units: B_Gauss = √(4π) B)', 'e_mag'],
   ['|B| max', 'Largest field strength at a cell center (code units: B_Gauss = √(4π) B)', 'b_max'],
   ['β min', 'Least plasma beta, 2p / B², of any cell: below 1 the field’s pressure dominates the gas’s', 'beta_min'],
@@ -7559,6 +7569,16 @@ const ST_ROWS = 12;
 const stCol = (c: number) => c >= ST_COL && c < ST_COL + ST_ROWS;
 DIAG_SIDE.splice(ST_COL, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1);
 DIAG_MEASURES.splice(ST_COL, 0, ...new Array<Measure>(ST_ROWS).fill(null));
+/** A box of more than three dimensions' rows (Problem.hyper), after the metric's: the momentum along w, v, u (right) and the rms Mach number (left). */
+const HYP_COL = ST_COL + ST_ROWS;
+const HYP_ROWS = 4;
+const hypCol = (c: number) => c >= HYP_COL && c < HYP_COL + HYP_ROWS;
+DIAG_SIDE.splice(HYP_COL, 0, 1, 1, 1, 0);
+DIAG_MEASURES.splice(HYP_COL, 0, 'momentum', 'momentum', 'momentum', null);
+/** The axes past z a run's box has (0 but for a box of more than three dimensions). */
+const axesPast = () => Math.max(0, (cfg?.problem.hyper?.dims ?? 3) - 3);
+/** Such a box's rows, NaN without one (and for the axes it lacks). */
+const hyperValues = (d: Diagnostics): number[] => [0, 1, 2].map((j) => d.momentumExtra?.[j] ?? NaN).concat(d.machRms ?? NaN);
 /** Such a run's rows, NaN without one. */
 const spacetimeValues = (d: Diagnostics): number[] => {
   const m = d.spacetime;
@@ -7624,6 +7644,7 @@ const diagValues = (d: Diagnostics): number[] => {
     ...radValues(d),
     ...starValues(d),
     ...spacetimeValues(d),
+    ...hyperValues(d),
     ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(MAG_ROWS - HOLE_ROWS - DISK_ROWS).fill(NaN)),
     ...(d.hole ? [d.hole.mdot, d.hole.flux, d.hole.phi, d.hole.edot, d.hole.ldot] : new Array<number>(HOLE_ROWS).fill(NaN)),
     ...(k ? [k.alphaMaxwell, k.alphaReynolds, k.qz, k.qphi] : new Array<number>(DISK_ROWS).fill(NaN)),
@@ -7803,6 +7824,8 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     else if (holeCol(c.col)) show = cfg?.relativity === 'general' && !cfg.metric?.together;
     // (A star with its metric: the constraints, the least lapse and the mass of the hole it may leave.)
     else if (stCol(c.col)) show = !!cfg?.spacetime || (!!cfg?.metric?.together && [0, 1, 2, 4].includes(c.col - ST_COL));
+    // (The momentum along the axes the box has past z, and its rms Mach number.)
+    else if (hypCol(c.col)) show = axesPast() > 0 && (c.col === HYP_COL + 3 || c.col - HYP_COL < axesPast());
     // (An evolving metric has no gas: its tallies are not shown.)
     else if (c.col >= 3 && c.col < BURN_COL) show = !cfg?.spacetime;
     else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
@@ -7962,7 +7985,7 @@ function exportDiagnostics() {
   const burns = !!burnSpec(cfg);
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || holeCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (!stCol(i) || cfg.spacetime) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || holeCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (!stCol(i) || cfg.spacetime) && (!hypCol(i) || (axesPast() > 0 && (i === HYP_COL + 3 || i - HYP_COL < axesPast()))) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');

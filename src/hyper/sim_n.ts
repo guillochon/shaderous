@@ -57,6 +57,8 @@ export class SimN implements Simulation {
   /** The cut, as the uniform grid's state textures. */
   private C1: GPUTexture;
   private C2: GPUTexture;
+  /** The cut's momenta along w, v and u (zero for those the box lacks). */
+  private C3: GPUTexture;
   private staging: GPUBuffer;
   private stagingBusy = false;
   private destroyed = false;
@@ -108,6 +110,7 @@ export class SimN implements Simulation {
       d.createTexture({ label, size, dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
     this.C1 = tex('D-dim cut u1', this.displayDims);
     this.C2 = tex('D-dim cut u2', this.displayDims);
+    this.C3 = tex('D-dim cut momenta past z', this.displayDims);
     this.none = tex('D-dim placeholder', [1, 1, 1]);
     this.writeParams();
   }
@@ -165,7 +168,7 @@ export class SimN implements Simulation {
       predict: both.map((q) => bindGroupUsed(d, predict, { ...common, ...set(this.U[q], BIND.u), ...set(this.R, BIND.r) })),
       update: both.map((q) => bindGroupUsed(d, update, { ...common, ...set(this.U[q], BIND.u), ...set(this.R, BIND.r), ...set(this.U[1 - q], BIND.o) })),
       diag: both.map((q) => bindGroupUsed(d, diag, { ...common, ...set(this.U[q], BIND.u), [BIND.diag]: this.dg })),
-      cut: both.map((q) => bindGroupUsed(d, cut, { ...common, ...set(this.U[q], BIND.u), [BIND.cut1]: this.C1.createView(), [BIND.cut2]: this.C2.createView(), [BIND.cutAt]: this.cutUni })),
+      cut: both.map((q) => bindGroupUsed(d, cut, { ...common, ...set(this.U[q], BIND.u), [BIND.cut1]: this.C1.createView(), [BIND.cut2]: this.C2.createView(), [BIND.cut3]: this.C3.createView(), [BIND.cutAt]: this.cutUni })),
       clock: bindGroupUsed(d, clock, { 0: this.params, 1: this.red, 2: this.clock, 3: this.bh }),
       clockPreview: bindGroupUsed(d, clockPreview, { 0: this.params, 1: this.red, 2: this.clockPreview, 3: this.bh }),
     };
@@ -446,15 +449,17 @@ export class SimN implements Simulation {
   async probe(f: [number, number, number]): Promise<CellProbe | null> {
     const dims = this.displayDims;
     const index = dims.map((n, a) => Math.min(n - 1, Math.max(0, Math.floor(f[a] * n)))) as [number, number, number];
-    const [u1, u2] = await readTexels(this.device, [this.C1, this.C2], index);
+    const [u1, u2, u3] = await readTexels(this.device, [this.C1, this.C2, this.C3], index);
     const lo = domainLo(this.cfg);
     const pos = index.map((i, a) => (a < this.D ? (i + 0.5) * this.dx + lo[a] : 0)) as [number, number, number];
-    return { pos, index: [...index.slice(0, Math.min(this.D, 3)), ...this.cutAt], dx: this.dx, u1: [...u1], u2: [...u2] };
+    const extra = this.cutAt.length;
+    const past = extra ? { pos: this.cutAt.map((c, j) => (c + 0.5 - this.grid.sides[3 + j] / 2) * this.dx), mom: [...u3].slice(0, extra) } : undefined;
+    return { pos, index: [...index.slice(0, Math.min(this.D, 3)), ...this.cutAt], dx: this.dx, u1: [...u1], u2: [...u2], ...(past ? { past } : {}) };
   }
 
   fieldResources(): Record<number, GPUBuffer | GPUTextureView> {
     const none = this.none.createView();
-    return { 2: this.C1.createView(), 3: this.C2.createView(), 7: none, 10: none, 13: none, 14: this.mag, 15: none, 16: none, 20: this.bh };
+    return { 2: this.C1.createView(), 3: this.C2.createView(), 7: none, 10: none, 13: none, 14: this.mag, 15: none, 16: none, 17: this.C3.createView(), 20: this.bh };
   }
 
   status(): string {
@@ -466,7 +471,7 @@ export class SimN implements Simulation {
   destroy() {
     this.destroyed = true;
     for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.mag]) b.destroy();
-    for (const t of [this.C1, this.C2, this.none]) t.destroy();
+    for (const t of [this.C1, this.C2, this.C3, this.none]) t.destroy();
   }
 
   // What a turbulent box has no use for: point masses, stars, sources, editing, debris.

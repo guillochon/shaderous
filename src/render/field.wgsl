@@ -54,6 +54,9 @@ fn shown(rho: f32) -> f32 {
 
 // Radiation (radiation/radiation.ts): (E, F) as of the frame; a placeholder texel without.
 @group(0) @binding(16) var RAD: texture_3d<f32>;
+// A box of more than three dimensions (src/hyper/sim_n.ts): rho times the velocity along w, v, u
+// at the cut; a 1-texel placeholder for any other run.
+@group(0) @binding(17) var HX: texture_3d<f32>;
 #include <opacity>
 #include "radiation/common.wgsl"
 
@@ -141,6 +144,8 @@ fn voxel(c: vec3<i32>) -> Cell {
     u1.x += r.x;
     u2 = vec4<f32>(u2.x + r.z, u2.y + r.z, u2.zw);
   }
+  // (Read only where the texture is the grid's: a placeholder's texel would be any other cell's.)
+  g_vx = select(vec3<f32>(0.0), textureLoad(HX, c, 0).xyz / max(u1.x, P.rho_floor), all(textureDimensions(HX) == P.dims.xyz));
   var g: Grad;
   if (field_needs_grad(V.field)) { g = gradients(c); }
   // The uniform field's potential, measured from the box center, is not in the texture.

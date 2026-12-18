@@ -9,6 +9,10 @@
 
 // Acceleration at the cell, for the timestep limit: set by the display pass beside g_dx.
 var<private> g_acc: vec3<f32>;
+// A box of more than three dimensions (src/hyper/): the velocity along its axes past z, w, v and
+// u, set by the uniform grid's display pass (render/field.wgsl) from the cut; zero elsewhere. The
+// speed, the Mach number and the kinetic energy count it.
+var<private> g_vx: vec3<f32>;
 
 // Gradients at a cell: of each velocity component and of the density (zero along an axis the
 // grid does not have).
@@ -38,6 +42,7 @@ const F_SIGMA = 40u;       // relativity with a field: the magnetization b^2 / r
 const F_ENERGY = 41u;      // relativity: -u_t, the energy per unit rest mass as seen from far away (W without a metric)
 const F_ANGMOM = 42u;      // general relativity: u_phi about the hole's axis, per unit rest mass
 const F_SPACETIME = 43u;   // an evolving metric (gr/z4c_blocks_show.wgsl wrote the state): lapse, chi, K, |shift|, r Re psi4, r Im psi4, the Hamiltonian constraint
+const F_HYPER_VELOCITY = 50u;   // a box past three dimensions: the velocity along w, v, u (g_vx)
 const F_LORENTZ = 37u;     // special relativity (hydro/sr.wgsl): the Lorentz factor; 1 in a Newtonian run
 
 // Mass fraction of species V.sp.x at texel c of the state: its rho X over the sum of all of
@@ -63,6 +68,7 @@ fn field_needs_grad(f: u32) -> bool {
 // gravitational potential phi (self-gravity, point masses, an accelerating frame and a uniform
 // field together). g_dx is the cell size.
 fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f32) -> f32 {
+  if (f >= F_HYPER_VELOCITY) { return g_vx[min(f - F_HYPER_VELOCITY, 2u)]; }
   if (f >= F_SPACETIME) {
     // (A star whose metric evolves beside it: the metric the gas is on, which gr_at set for
     // this cell. The lapse, chi = gamma^(-1/3) and the shift; the others are not formed.)
@@ -103,7 +109,7 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     case 1u { return eos_temperature(rho, eint); }
     case 2u { return u2.z / max(u1.x, P.rho_floor); }
     case 3u { return eos_pressure(rho, eint); }
-    case 4u { return length(v); }
+    case 4u { return sqrt(dot(v, v) + dot(g_vx, g_vx)); }
     case 5u { return v.x; }
     case 6u { return v.y; }
     case 7u { return v.z; }
@@ -114,7 +120,7 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
         let cs = sr_cs(rho, p);
         return W * length(v) * sqrt(max(1.0 - cs * cs, 0.0)) / max(cs, 1.0e-30);
       }
-      return length(v) / max(eos_sound_speed(rho, p), 1.0e-30);
+      return sqrt(dot(v, v) + dot(g_vx, g_vx)) / max(eos_sound_speed(rho, p), 1.0e-30);
     }
     // The entropy function p / rho^gamma: constant along a flow line away from shocks.
     case 9u { return eos_pressure(rho, eint) / pow(rho, eos_gamma()); }
@@ -133,7 +139,7 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     case F_LEVEL { return level; }
     case 15u { return phi; }
     // (Relativistic: tau - e, the energy above the rest mass and the heat, as the diagnostics take it.)
-    case 16u { return select(0.5 * rho * dot(v, v), u2.x - eint, SR); }
+    case 16u { return select(0.5 * rho * (dot(v, v) + dot(g_vx, g_vx)), u2.x - eint, SR); }
     // The Jeans length in cells: Truelove et al. ask for at least four.
     case 17u {
       if (!(P.G > 0.0)) { return 0.0; }

@@ -1663,7 +1663,7 @@
      "title": "Opening field",
      "description": "The quantity shown when the setup opens (the View panel’s Field, by its number)",
      "minimum": 0,
-     "maximum": 49
+     "maximum": 52
     },
     "log": {
      "type": "boolean",

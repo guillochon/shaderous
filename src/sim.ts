@@ -378,6 +378,8 @@ export interface CellProbe {
   metric?: StoredMetric;
   /** A metric that evolves (black holes in vacuum, a star with its metric): its fields on the cells about this one (gr/about.ts), read with the stencil. */
   spacetime?: MetricAbout;
+  /** A box of more than three dimensions (src/hyper/sim_n.ts): the cell's position and momentum (rho v) along w, v, u, as many as it has. */
+  past?: { pos: number[]; mom: number[] };
 }
 
 /** A stored metric's numbers at a texel, as its three textures hold them (gr/stored.ts storedCells). */
@@ -4405,6 +4407,8 @@ export class Sim implements Simulation {
       13: (this.mhd?.faces[parity] ?? this.noFaces()).createView(),
       14: this.mhd?.magResult ?? this.noMag(), 15: this.heat.createView(),
       16: (this.rad?.R[radParity] ?? this.noFaces()).createView(),
+      // (The velocity past z of a box of more dimensions, src/hyper/sim_n.ts: none here.)
+      17: this.noFaces().createView(),
     };
     if (this.speciesGroups) r[9] = this.species[speciesParity].createView();
     return { ...r, ...this.compIn };
