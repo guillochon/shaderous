@@ -174,7 +174,9 @@
          "enum": [
           "rest",
           "wave",
-          "modes"
+          "modes",
+          "tube",
+          "shear"
          ]
         },
         "amp": {
@@ -191,6 +193,39 @@
         },
         "seed": {
          "type": "integer"
+        },
+        "rhoL": {
+         "type": "number"
+        },
+        "pL": {
+         "type": "number"
+        },
+        "rhoR": {
+         "type": "number"
+        },
+        "pR": {
+         "type": "number"
+        },
+        "rhoIn": {
+         "type": "number"
+        },
+        "rhoOut": {
+         "type": "number"
+        },
+        "shear": {
+         "type": "number"
+        },
+        "width": {
+         "type": "number"
+        },
+        "modes": {
+         "type": "number"
+        },
+        "sigma": {
+         "type": "number"
+        },
+        "zmod": {
+         "type": "number"
         }
        },
        "additionalProperties": false

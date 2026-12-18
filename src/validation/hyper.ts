@@ -10,6 +10,7 @@ import { hyperOfSetup } from '../hyper/init';
 import type { TestDef } from './tests';
 import type { DriveParams } from '../hydro/drive';
 import { hyperDriveModes, packHyperDrive } from '../hyper/drive';
+import { exactRiemann } from '../reference/riemann_exact';
 
 /**
  * Isothermal gas (cs = 1) in a periodic unit box of D dimensions: random solenoidal velocity
@@ -242,11 +243,11 @@ async function stirred(gpu: Gpu, D: number, n: number, steps: number, zeta: numb
  * cell, the log-density's mean and width and the volume beyond ten times the mean density and
  * below a tenth of it; and the mass at the end, over the start's.
  */
-async function stirredPdf(gpu: Gpu, n: number, half: boolean) {
-  const driving: DriveParams = { accel: 8, tau: 0.5, kMin: 1, kMax: 2, zeta: 1, seed: 1 };
+async function stirredPdf(gpu: Gpu, n: number, half: boolean, accel = 8, times = [1, 1.5, 2, 2.5, 3]) {
+  const driving: DriveParams = { accel, tau: 0.5, kMin: 1, kMax: 2, zeta: 1, seed: 1 };
   const p: Problem = {
     ...turbulentBox(3),
-    id: `hyper-pdf-${half ? 'f16' : 'f32'}`,
+    id: `hyper-pdf-${half ? 'f16' : 'f32'}-${accel}`,
     driving,
     hyper: { dims: 4, ...(half ? { precision: 'f16' as const } : {}), init: () => (x) => ({ rho: 1, v: x.map(() => 0) }) },
   };
@@ -254,7 +255,7 @@ async function stirredPdf(gpu: Gpu, n: number, half: boolean) {
   try {
     const m0 = (await sim.diagnostics()).mass;
     const snaps: { t: number; mach: number; mean: number; width: number; above10: number; below01: number }[] = [];
-    for (const target of [1, 1.5, 2, 2.5, 3]) {
+    for (const target of times) {
       for (;;) {
         const d = await sim.diagnostics();
         if (d.t >= target) break;
@@ -281,6 +282,85 @@ async function stirredPdf(gpu: Gpu, n: number, half: boolean) {
     }
     const mass = (await sim.diagnostics()).mass / m0 - 1;
     return { snaps, mass };
+  } finally {
+    sim.destroy();
+  }
+}
+
+/** Each cell's center, relative to the box's (a unit box of side n along every axis), by its index. */
+function centers(D: number, n: number, cell: number): number[] {
+  const x = new Array<number>(D);
+  for (let a = 0; a < D; a++) {
+    x[a] = ((cell % n) + 0.5) / n - 0.5;
+    cell = Math.floor(cell / n);
+  }
+  return x;
+}
+
+/**
+ * An isothermal sound wave along (1, ..., 1) in a periodic unit box of D dimensions, n cells a
+ * side, run for one period (its wavelength along the diagonal is 1 / sqrt(D), its speed 1): the
+ * mean of |rho - rho_0| over the cells, over the wave's amplitude.
+ */
+async function diagonalWave(gpu: Gpu, D: number, n: number, amp = 1e-3) {
+  const T = 1 / Math.sqrt(D);
+  const spec = hyperOfSetup({ dims: D, init: { kind: 'wave', amp } }, { rho0: 1, p0: 1, cs: 1, box: 1 });
+  const p: Problem = { ...turbulentBox(Math.min(D, 3)), id: `hyper-diag-wave-${D}`, tEnd: T, hyper: spec };
+  const at = spec.init!({});
+  const sim = await SimN.create(gpu, configFor(p, n, { ndim: Math.min(D, 3) as 1 | 2 | 3, tEnd: T }));
+  try {
+    const steps = await sim.runToEnd();
+    const rho = (await sim.readState())[0];
+    let err = 0;
+    for (let c = 0; c < rho.length; c++) err += Math.abs(rho[c] - at(centers(D, n, c)).rho);
+    return { err: err / rho.length / amp, steps };
+  } finally {
+    sim.destroy();
+  }
+}
+
+/**
+ * Sod's shock tubes along (1, ..., 1) in a periodic unit box of D dimensions (hyper/init.ts
+ * 'tube', gamma = 1.4), n cells a side, at time t: the L1 errors of density, pressure and the
+ * velocity along the diagonal against the exact solution (sum |run - exact| over sum |exact|).
+ * Each cell is measured from the nearer tube, along the diagonal.
+ */
+async function diagonalTube(gpu: Gpu, D: number, n: number, t: number) {
+  const gamma = 1.4;
+  const spec = hyperOfSetup({ dims: D, init: { kind: 'tube' } }, { rho0: 1, p0: 1, cs: 1, box: 1 });
+  const p: Problem = { ...idealBox(Math.min(D, 3)), id: `hyper-diag-tube-${D}`, eosParams: { gamma }, tEnd: t, hyper: spec };
+  const exact = exactRiemann({ rho: 1, u: 0, p: 1 }, { rho: 0.125, u: 0, p: 0.1 }, gamma);
+  const sim = await SimN.create(gpu, configFor(p, n, { ndim: Math.min(D, 3) as 1 | 2 | 3, tEnd: t }));
+  try {
+    const steps = await sim.runToEnd();
+    const st = await sim.readState();
+    const rq = Math.sqrt(D);
+    const sums = { rho: [0, 0], p: [0, 0], u: [0, 0] };
+    for (let c = 0; c < st[0].length; c++) {
+      const s = centers(D, n, c).reduce((a, b) => a + b, 0);
+      const u = s - Math.floor(s);
+      // The tube at s = 1/2 has Sod's left state below it; the one at s = 0 (or 1) above it.
+      const near = u >= 0.25 && u < 0.75;
+      const dist = (near ? u - 0.5 : u < 0.25 ? -u : 1 - u) / rq;
+      const e = exact(dist / t);
+      const ue = near ? e.u : -e.u;
+      const rho = st[0][c];
+      let m2 = 0;
+      let mn = 0;
+      for (let a = 0; a < D; a++) {
+        m2 += st[1 + a][c] ** 2;
+        mn += st[1 + a][c];
+      }
+      const pr = (gamma - 1) * (st[1 + D][c] - (0.5 * m2) / rho);
+      const un = mn / rq / rho;
+      sums.rho[0] += Math.abs(rho - e.rho);
+      sums.rho[1] += e.rho;
+      sums.p[0] += Math.abs(pr - e.p);
+      sums.p[1] += e.p;
+      sums.u[0] += Math.abs(un - ue);
+      sums.u[1] += Math.abs(ue);
+    }
+    return { rho: sums.rho[0] / sums.rho[1], p: sums.p[0] / sums.p[1], u: sums.u[0] / sums.u[1], steps };
   } finally {
     sim.destroy();
   }
@@ -428,6 +508,73 @@ export const HYPER_TESTS: TestDef[] = [
       }
       const rel = (k: 'mach' | 'width' | 'above10' | 'below01') => Math.abs(avg(b, k) / avg(a, k) - 1);
       const pass = rel('mach') < 0.05 && rel('width') < 0.05 && rel('above10') < 0.25 && rel('below01') < 0.25 && Math.abs(b.mass) < 1e-4;
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'hyper-convergence',
+    name: 'D-dimensional solver: a sound wave along the diagonal converges at second order',
+    criterion:
+      'an isothermal sound wave of relative amplitude 1e-3 along (1, ..., 1), run for one period: the mean density error, over the amplitude, falls at an order above 1.85 between the two finest grids, at D = 4 (16, 32, 64 cells a side: measured 1.97 and 1.98), 5 (8, 16, 32: 1.76 and 1.98) and 6 (8, 12, 16: 1.69 and 1.91)',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      for (const [D, ns] of [[4, [16, 32, 64]], [5, [8, 16, 32]], [6, [8, 12, 16]]] as const) {
+        const errs: number[] = [];
+        for (const n of ns) {
+          const r = await diagonalWave(gpu, D, n);
+          m[`d${D}_n${n}_err`] = r.err;
+          m[`d${D}_n${n}_steps`] = r.steps;
+          errs.push(r.err);
+        }
+        for (let i = 1; i < ns.length; i++) {
+          const order = Math.log(errs[i - 1] / errs[i]) / Math.log(ns[i] / ns[i - 1]);
+          m[`d${D}_order_${ns[i - 1]}_${ns[i]}`] = order;
+        }
+        pass &&= m[`d${D}_order_${ns[ns.length - 2]}_${ns[ns.length - 1]}`] > 1.85;
+      }
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'hyper-shock-tube',
+    name: 'D-dimensional solver: Sod\'s shock tube along the diagonal against the exact solution',
+    criterion:
+      'Sod\'s tubes along (1, ..., 1), gamma = 1.4, at t = 0.05, against the exact solution (L1 of density, pressure and the velocity along the diagonal): under 0.05 in density and pressure at D = 4, 64 cells a side (measured 0.035 and 0.032), and under 0.08 at D = 5, 32 a side (0.066 and 0.069); and each of the three within twice the error of the same tubes along x at the same spacing along the tube (measured 1.3 times at D = 4, up to 1.6 at D = 5)',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      for (const [D, n] of [[4, 64], [5, 32]] as const) {
+        const t = 0.05;
+        const r = await diagonalTube(gpu, D, n, t);
+        // The same tubes along x, at the same spacing along the tube and the same time scaled.
+        const r1 = await diagonalTube(gpu, 1, n, t * Math.sqrt(D));
+        for (const [k, v] of Object.entries(r)) m[`d${D}_${k}`] = v;
+        for (const [k, v] of Object.entries(r1)) m[`d${D}_line_${k}`] = v;
+        const most = D === 4 ? 0.05 : 0.08;
+        pass &&= r.rho < most && r.p < most && r.rho < 2 * r1.rho && r.p < 2 * r1.p && r.u < 2 * r1.u;
+      }
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'hyper-pdf-mach',
+    name: 'D-dimensional solver: the width of the log-density PDF against the Mach number, in 4D',
+    criterion:
+      'isothermal gas at rest in a periodic 64^4 box stirred by solenoidal modes (k from 1 to 2, correlation time 0.5) at an rms acceleration of 2, 8 and 24, its log-density PDF width and rms Mach number averaged at t = 1, 1.5 and 2: in sigma_s^2 = ln(1 + b^2 M^2), b between 0.25 and 0.45 at the two supersonic runs (measured 0.340 at Mach 2.18, 0.344 at Mach 3.73; Federrath et al. 2010 give about 1/3 for solenoidal stirring in 3D). The transonic run (Mach 1.08) is reported, not judged: b = 0.25',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      for (const accel of [2, 8, 24]) {
+        const r = await stirredPdf(gpu, 64, false, accel, [1, 1.5, 2]);
+        const mach = r.snaps.reduce((s, x) => s + x.mach, 0) / r.snaps.length;
+        const width = r.snaps.reduce((s, x) => s + x.width, 0) / r.snaps.length;
+        m[`a${accel}_mach`] = mach;
+        m[`a${accel}_width`] = width;
+        const b = Math.sqrt(Math.exp(width * width) - 1) / mach;
+        m[`a${accel}_b`] = b;
+        if (accel > 2) pass &&= b > 0.25 && b < 0.45;
+      }
       return { pass, metrics: m };
     },
   },

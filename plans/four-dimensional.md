@@ -1,8 +1,8 @@
 # Plan: four-dimensional (and higher) turbulent boxes
 
 Status: draft, 2026-11-28; revised 2026-12-18 to make the solver generic in the number of
-dimensions. Stages 1 to 4 are built (section 8 has what each was checked against); stages 5 and
-6 (the diagonal sound wave and shock tube, the PDF's width against Mach) are not.
+dimensions. Stages 1 to 5 are built (section 8 has what each was checked against); stage 6
+(production runs at 128^4, and 48^5) is not.
 
 ## 1. Goal
 
@@ -22,7 +22,7 @@ and 6 are experimental, at small `n` (section 3, memory).
 | 2 | Display: a 3D cut through the D-dimensional grid, D-3 position sliders and a tilt | Small |
 | 3 | D-dimensional OU driving, diagnostics, presets (4D) | Small |
 | 4 | Adiabatic, fp16 storage, 128^4 | Medium |
-| 5 | Checks: convergence, diagonal shock tube, density-PDF width against Mach (4D) | Small |
+| 5 | Checks: convergence, diagonal shock tube, density-PDF width against Mach (4D); a 4D shock tube and Kelvin-Helmholtz preset | Small |
 | 6 | 128^4 production runs (locally at fp16, or fp32 on a Runpod pod); a 48^5 run if 4D works | Small |
 
 Roughly one to two weeks of sessions in all; being generic in D adds a day or two over a 4D-only
@@ -206,8 +206,10 @@ between `record` frames. The status line says where the cut is and how far it is
   runs only.
 - **Presets.** `driven-turbulence-4d`, a variant of driven turbulence: isothermal, solenoidal,
   64^4, rms acceleration 8, which holds an rms Mach number of about 2.2 from t = 0.5, and its
-  variant `driven-turbulence-4d-128` at 128^4 and fp16 (8.6 GB; 17 GB at fp32). No 5D or 6D
-  presets; those are loaded by setting `hyper.dims`.
+  variant `driven-turbulence-4d-128` at 128^4 and fp16 (8.6 GB; 17 GB at fp32). Stage 5 adds
+  `sod-diag-4d` (Sod's tube along (1, 1, 1, 1), init kind `tube`) and `kelvin-helmholtz-4d`
+  (the 3D preset's slab, its seed modulated along z and w, init kind `shear`), both 64^4 ideal
+  gases. No 5D or 6D presets; those are loaded by setting `hyper.dims`.
 
 ## 7. Left for later
 
@@ -269,6 +271,30 @@ The variant `driven-turbulence-4d-128` loads at 128^4 in 8.6 GB once GPU memory 
 it; it reaches rms Mach 2.25 by t = 0.5, then takes 0.30 to 0.33 s a step on the 3080 at a time
 step of 4.6e-4: about 2200 steps and 11 minutes per unit time. Its mass moved by 1.2e-6 over
 the first 1000 steps.
+
+Stage 5 (done 2026-12-18): checks 2, 3 and 5, and two presets.
+- `hyper-convergence` (check 2): an isothermal sound wave of amplitude 1e-3 along (1, ..., 1),
+  run one period. The mean density error over the amplitude falls at second order:
+  | D | sides | errors | orders |
+  |---|---|---|---|
+  | 4 | 16, 32, 64 | 0.104, 0.0266, 0.0067 | 1.97, 1.98 |
+  | 5 | 8, 16, 32 | 0.367, 0.109, 0.0275 | 1.76, 1.98 |
+  | 6 | 8, 12, 16 | 0.386, 0.195, 0.112 | 1.69, 1.91 |
+  (5D at 32 a side is 33.6M cells, 2.55 GB isothermal at f32; 6D at 16 is 16.8M cells.)
+- `hyper-shock-tube` (check 3): Sod's tubes along the diagonal (init kind `tube`: the state
+  depends on the sum of the coordinates, two tubes 1 / (2 sqrt(D)) apart in the periodic box),
+  to t = 0.05, against the exact solution. Relative L1 of density, pressure and diagonal
+  velocity: 0.035, 0.032, 0.079 at D = 4 and 64 a side; 0.066, 0.069, 0.177 at D = 5 and 32.
+  The same tubes along x at the same spacing along the tube give 0.026, 0.023, 0.063 and 0.050,
+  0.044, 0.108: the diagonal costs a factor 1.3 to 1.6, as the 3D diagonal tube does.
+- `hyper-pdf-mach` (check 5): 4D isothermal, 64^4, solenoidal stirring at rms acceleration 2, 8
+  and 24, the PDF width and Mach number averaged at t = 1, 1.5 and 2. From
+  sigma_s^2 = ln(1 + b^2 M^2): b = 0.253 at Mach 1.08, 0.340 at 2.18, 0.344 at 3.73. So in 4D,
+  as in 3D, solenoidal stirring gives b near 1/3 once the flow is supersonic; the transonic run
+  falls below it, as the relation (fitted to supersonic runs) does in 3D too.
+- Presets `sod-diag-4d` (27 steps to t = 0.05) and `kelvin-helmholtz-4d`: in the page at 64^4
+  the slab's billows roll up by t = 2 (1332 steps, 48 s), mass held to 1e-8. At D = 3 the
+  `shear` state is the 3D flow's cell for cell (a unit test).
 
 1. `SimN` at D = 3 against `Sim` on the same setups (sound wave, Sod, a short isothermal
    turbulence run without driving): equal to rounding, cell by cell, wherever the schemes are

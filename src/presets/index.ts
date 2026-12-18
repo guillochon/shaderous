@@ -17,11 +17,11 @@ export const PRESET_FILES: Record<string, SetupSpec> = Object.fromEntries(Object
  */
 export const PRESET_ORDER: readonly string[] = [
   // Instabilities
-  'kelvin-helmholtz', 'kelvin-helmholtz-he-h', 'kelvin-helmholtz-mhd', 'rayleigh-taylor', 'convection', 'thermal-instability', 'thermal-instability-hhe', 'cloud-crushing', 'cloud-crushing-adiabatic', 'driven-turbulence', 'driven-turbulence-4d', 'driven-turbulence-4d-128',
+  'kelvin-helmholtz', 'kelvin-helmholtz-he-h', 'kelvin-helmholtz-mhd', 'kelvin-helmholtz-4d', 'rayleigh-taylor', 'convection', 'thermal-instability', 'thermal-instability-hhe', 'cloud-crushing', 'cloud-crushing-adiabatic', 'driven-turbulence', 'driven-turbulence-4d', 'driven-turbulence-4d-128',
   // Slow flows
   'taylor-green', 'shear-layers', 'cylinder-wake', 'wind-tunnel', 'wind-turbine', 'lid-driven-cavity', 'lid-driven-cavity-liquid', 'gresho', 'gresho-gas',
   // Shocks and blasts
-  'sedov', 'sedov-rad', 'blast-axisymmetric', 'blast-spherical', 'sod-x', 'sod-y', 'sod-z', 'sod-diag', 'strong-shock',
+  'sedov', 'sedov-rad', 'blast-axisymmetric', 'blast-spherical', 'sod-x', 'sod-y', 'sod-z', 'sod-diag', 'sod-diag-4d', 'strong-shock',
   'riemann-einfeldt', 'riemann-stationary-contact', 'riemann-slow-shock', 'riemann-shock-contact-shock', 'riemann-leblanc',
   'blast-atmosphere', 'shu-osher', 'woodward-colella', 'riemann-2d-3', 'riemann-2d-6', 'riemann-2d-12',
   'noh-spherical', 'noh-cylindrical', 'noh-planar', 'noh-cartesian', 'uniform-collapse-spherical', 'uniform-collapse-cylindrical', 'uniform-collapse-planar',

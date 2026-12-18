@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { groups2, hyperCode, hyperGrid, packing, predFields, stateFields } from '../../src/hyper/gen';
 import { hyperOfSetup, shellModes } from '../../src/hyper/init';
+import { flows } from '../../src/setup/parts/flows/kelvin_helmholtz';
 import { gridSize, hyperBytes, hyperDims, hyperSides, hyperStore, hyperUnsupported, setSpecDims, specDims } from '../../src/hyper/shape';
 import { fromHalfBits, roundHalf, toHalfBits } from '../../src/hyper/half';
 import { readSetup, formatSetup } from '../../src/setup/codec';
@@ -149,6 +150,35 @@ describe('the initial states', () => {
     visit(0);
     expect(Math.sqrt(v2 / cells) / 2).toBeCloseTo(0.7, 6);
     expect(div).toBeLessThan(1e-6);
+  });
+  it('makes the shear layer at D = 3 the uniform grid\'s Kelvin-Helmholtz, cell for cell', () => {
+    const flow = flows.find((f) => f.name === 'kelvin-helmholtz')!;
+    const params = Object.fromEntries(Object.entries(flow.fields).map(([k, f]) => [k, f.default])) as never;
+    const grid = flow.init!({} as never, params);
+    const at = hyperOfSetup({ dims: 3, init: { kind: 'shear' } }, { rho0: 1, p0: 2.5, cs: 1, box: 1 }).init!({});
+    for (const x of [[0.1, 0.24, -0.3], [-0.4, 0.26, 0.05], [0.33, -0.25, 0.45], [0, 0, 0], [0.2, -0.3, -0.1]]) {
+      const g = grid(x[0], x[1], x[2]);
+      const h = at(x);
+      expect(h.rho).toBe(g.rho);
+      expect(h.p).toBe(g.p);
+      expect(h.v[0]).toBe(g.vx);
+      expect(h.v[1]).toBeCloseTo(g.vy, 15);
+      expect(h.v[2]).toBe(0);
+    }
+    // In 4D the kick varies along w as along z.
+    const at4 = hyperOfSetup({ dims: 4, init: { kind: 'shear' } }, { rho0: 1, p0: 2.5, cs: 1, box: 1 }).init!({});
+    const [a, b] = [at4([0.1, 0.25, 0, 0]).v[1], at4([0.1, 0.25, 0, 0.5]).v[1]];
+    expect(b / a).toBeCloseTo(0.8 / 1.2, 12);
+  });
+
+  it('sets shock tubes along the diagonal, the two states meeting where the sum of the coordinates is 0 and 1/2', () => {
+    const at = hyperOfSetup({ dims: 4, init: { kind: 'tube' } }, { rho0: 1, p0: 1, cs: 1, box: 1 }).init!({});
+    expect(at([0.1, 0.1, 0.1, 0.1]).rho).toBe(1); // s = 0.4
+    expect(at([0.2, 0.2, 0.1, 0.1]).rho).toBe(0.125); // s = 0.6
+    expect(at([-0.3, 0.1, 0.05, 0.1]).rho).toBe(0.125); // s = -0.05: 0.95
+    expect(at([0.125, 0.125, 0.125, 0.125]).rho).toBeCloseTo(0.5625, 12); // on the tube at 1/2
+    expect(at([0.125, 0.125, 0.125, 0.125]).p).toBeCloseTo(0.55, 12);
+    expect(at([0.2, 0.2, 0.1, 0.1]).v).toEqual([0, 0, 0, 0]);
   });
 });
 

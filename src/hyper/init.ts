@@ -1,12 +1,13 @@
 // Initial states for a box on the D-dimensional solver, as a setup document gives them
 // (domain.hyper.init; src/setup/spec.ts HyperSetup): gas at rest, a sound wave along the
-// diagonal, or random velocity modes (decaying turbulence). Each is a function of the D
-// coordinates of a cell's center, relative to the box center (HyperSpec.init).
+// diagonal, random velocity modes (decaying turbulence), shock tubes along the diagonal, or a
+// Kelvin-Helmholtz shear layer. Each is a function of the D coordinates of a cell's center,
+// relative to the box center (HyperSpec.init).
 import type { HyperSpec } from '../problems/types';
 
 export interface HyperInitSetup {
-  /** 'rest' (the default), 'wave' or 'modes'. */
-  kind?: 'rest' | 'wave' | 'modes';
+  /** 'rest' (the default), 'wave', 'modes', 'tube' or 'shear'. */
+  kind?: 'rest' | 'wave' | 'modes' | 'tube' | 'shear';
   /** wave: the relative amplitude of the density; modes: the rms Mach number. */
   amp?: number;
   /** modes: the shell of wavenumbers, in units of the box (default 1 to 2), and how many modes (default 12). */
@@ -14,6 +15,21 @@ export interface HyperInitSetup {
   kMax?: number;
   count?: number;
   seed?: number;
+  /** tube: the two states, at rest (default Sod's: 1 and 1, 0.125 and 0.1). */
+  rhoL?: number;
+  pL?: number;
+  rhoR?: number;
+  pR?: number;
+  /** shear: the slab's density and the gas's around it (default twice the background's, and the background's). */
+  rhoIn?: number;
+  rhoOut?: number;
+  /** shear: the slab's speed relative to the gas around it (default 1), and its thickness (default 0.5). */
+  shear?: number;
+  width?: number;
+  /** shear: the seeded mode's wavelengths across x in a length of 1 (default 2), the width of its layers (default 0.035), and how much it varies along each axis past y (default 0.2). */
+  modes?: number;
+  sigma?: number;
+  zmod?: number;
 }
 
 export interface HyperSetup {
@@ -86,6 +102,50 @@ export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; p0: number; cs:
     spec.init = () => (x) => {
       const s = Math.sin(w * x.reduce((t, xi) => t + xi, 0));
       return { rho: rho0 * (1 + a * s), v: new Array(D).fill(a * u * s), p: p0 + cs * cs * rho0 * a * s };
+    };
+    return spec;
+  }
+  if (kind === 'tube') {
+    // Two shock tubes along (1, ..., 1), periodic: with s the sum of the coordinates, the left
+    // state where s, wrapped into [0, 1), is below 1/2 and the right state above. The tube at
+    // s = 1/2 has the left state on its lower side (Sod's way round), the one at s = 0 the other.
+    // At a distance d from a tube along the diagonal, s moves by d sqrt(D): the two are
+    // 1 / (2 sqrt(D)) apart. A cell centered on one (even D, even n) takes the two states' mean.
+    const L = { rho: init.rhoL ?? 1, p: init.pL ?? 1 };
+    const R = { rho: init.rhoR ?? 0.125, p: init.pR ?? 0.1 };
+    const v = new Array(D).fill(0);
+    spec.init = () => (x) => {
+      const s = x.reduce((t, xi) => t + xi, 0);
+      const u = s - Math.floor(s);
+      const tie = Math.min(Math.abs(u - 0.5), u, 1 - u) < 1e-9;
+      if (tie) return { rho: 0.5 * (L.rho + R.rho), v, p: 0.5 * (L.p + R.p) };
+      return u < 0.5 ? { rho: L.rho, v, p: L.p } : { rho: R.rho, v, p: R.p };
+    };
+    return spec;
+  }
+  if (kind === 'shear') {
+    // The uniform grid's Kelvin-Helmholtz (setup/parts/flows/kelvin_helmholtz.ts), at D = 3 the
+    // same cell for cell: a slab |y| < width / 2 moving at +shear / 2 along x through gas moving
+    // at -shear / 2, at one pressure, with a kick along y of one mode in x, in Gaussian layers
+    // at the slab's two edges, varying by zmod along each axis past y (z, w, v, u).
+    const rhoIn = init.rhoIn ?? 2 * rho0;
+    const rhoOut = init.rhoOut ?? rho0;
+    const edge = 0.5 * (init.width ?? 0.5);
+    const [vIn, vOut] = [0.5 * (init.shear ?? 1), -0.5 * (init.shear ?? 1)];
+    const amp = init.amp ?? 0.1;
+    const k = 2 * (init.modes ?? 2);
+    const sig = init.sigma ?? 0.035;
+    const zmod = init.zmod ?? 0.2;
+    spec.init = () => (x) => {
+      const y = x[1] ?? 0;
+      const env = Math.exp(-((y - edge) ** 2) / (2 * sig * sig)) + Math.exp(-((y + edge) ** 2) / (2 * sig * sig));
+      let mod = 1;
+      for (let a = 2; a < D; a++) mod *= 1 + zmod * Math.cos(2 * Math.PI * x[a]);
+      const inner = Math.abs(y) < edge;
+      const v = new Array<number>(D).fill(0);
+      v[0] = inner ? vIn : vOut;
+      if (D > 1) v[1] = amp * Math.sin(k * Math.PI * x[0]) * mod * env;
+      return { rho: inner ? rhoIn : rhoOut, v, p: p0 };
     };
     return spec;
   }
