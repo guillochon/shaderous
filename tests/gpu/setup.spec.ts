@@ -397,7 +397,7 @@ test('the preset list opens folded, but for the group of the preset that runs', 
     ['Instabilities', false], ['Slow flows', false], ['Shocks and blasts', false], ['Radiation', false], ['Stars and planets', false], ['Gravitational collapse', false],
     ['Binaries and encounters', false], ['Accretion disks', true], ['Galaxies', false], ['Magnetic fields', false], ['Special relativity', false], ['General relativity', false], ['Fuzzy dark matter', false], ['Tests and sandbox', false],
   ]);
-  await expect(dialog(page).locator('.sd-entry.sd-current')).toHaveText('Binary accretion');
+  await expect(dialog(page).locator('.sd-entry.sd-running')).toHaveText('Binary accretion');
   await expect(dialog(page).locator('.sd-entry', { hasText: 'Rayleigh-Taylor' })).toBeHidden();
   // A group unfolds on a click of its name, and its presets load as before.
   await dialog(page).locator('.sd-group summary', { hasText: 'Instabilities' }).click();
