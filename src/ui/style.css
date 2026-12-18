@@ -443,6 +443,8 @@ details[open] > summary .sum { display: none; }
 }
 :is(#diag, #diag-sinks) :is(dt, dd) { height: 17px; line-height: 17px; white-space: nowrap; overflow: hidden; }
 :is(#diag, #diag-sinks) dt { color: var(--dim); font-size: 11px; }
+/* The labels in KaTeX (ui/app.ts DIAG_TEX), the size of the text they replace. */
+#diag dt .katex { font-size: 1.1em; }
 :is(#diag, #diag-sinks) dd { margin: 0; text-align: right; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; contain: strict; }
 #diag dd.warn { color: #ffb454; }
 :is(#diag, #diag-sinks) :is(dd, .spark) { cursor: default; }

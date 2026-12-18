@@ -7863,7 +7863,39 @@ function diagCell(col: number, label: string, into: Element): DiagCell {
   }
   return { col, dt, dd, spark, set: liveText(dd), warn: false };
 }
-const diagCells = DIAG_ROWS.map(([label], i) => diagCell(i, label, diagCols[DIAG_SIDE[i]]));
+/**
+ * The order the rows are shown in, by column index: DIAG_ROWS's, but for a box of more than three
+ * dimensions' rows, its momenta along w, v, u under p z and its rms Mach number under the largest.
+ */
+const DIAG_ORDER: number[] = (() => {
+  const o = DIAG_ROWS.map((_, i) => i).filter((i) => !hypCol(i));
+  o.splice(o.indexOf(4) + 1, 0, HYP_COL + 3);
+  o.splice(o.indexOf(9) + 1, 0, HYP_COL, HYP_COL + 1, HYP_COL + 2);
+  return o;
+})();
+/** The rows' labels as TeX, by their plain labels (DIAG_ROWS), drawn by KaTeX once it has loaded. */
+const DIAG_TEX: Record<string, string> = {
+  t: 't', dt: '\\Delta t', steps: '\\text{steps}', mass: 'M', Mach: '\\mathcal{M}_\\mathrm{max}', floor: '\\text{floor}', Jeans: '\\text{Jeans}',
+  'p x': 'p_x', 'p y': 'p_y', 'p z': 'p_z', 'p w': 'p_w', 'p v': 'p_v', 'p u': 'p_u', 'M rms': '\\mathcal{M}_\\mathrm{rms}',
+  'E kin': 'E_\\mathrm{kin}', 'E int': 'E_\\mathrm{int}', 'E grav': 'E_\\mathrm{grav}', 'E tot': 'E_\\mathrm{tot}',
+  'L nuc': 'L_\\mathrm{nuc}', 'δρ max': '\\delta\\rho_\\mathrm{max}', 'LI resid': '\\text{LI}',
+  'L rad': 'L_\\mathrm{rad}', 'E rad': 'E_\\mathrm{rad}', 'E esc': 'E_\\mathrm{esc}', 'T rad': 'T_\\mathrm{rad}', 'ĉ slow': '\\hat{c}\\,\\text{slow}',
+  'N★': 'N_\\star', 'M★': 'M_\\star', SFE: '\\text{SFE}', 'Ṁ★': '\\dot{M}_\\star', 'L★': 'L_\\star', '★ max': 'M_\\star^\\mathrm{max}',
+  H: '\\mathcal{H}', M: '\\mathcal{M}^i', 'α min': '\\alpha_\\mathrm{min}', blocks: '\\text{blocks}',
+  'M hole 1': 'M_1', 'M hole 2': 'M_2', 'a hole 1': 'a_1', sep: '\\text{sep}',
+  'r |ψ4|': 'r|\\psi_4|', 'r Re ψ4': 'r\\mathrm{Re}\\psi_4', 'r Im ψ4': 'r\\mathrm{Im}\\psi_4', 'E gw': 'E_\\mathrm{gw}',
+  'E mag': 'E_\\mathrm{mag}', '|B| max': '|B|_\\mathrm{max}', 'β min': '\\beta_\\mathrm{min}', '∇·B': '\\nabla\\!\\cdot\\!B',
+  'Ṁ hole': '\\dot{M}_\\mathrm{H}', 'Φ hole': '\\Phi_\\mathrm{H}', 'φ hole': '\\phi_\\mathrm{H}', 'Ė hole': '\\dot{E}_\\mathrm{H}', 'L̇ hole': '\\dot{L}_\\mathrm{H}',
+  'α M': '\\alpha_\\mathrm{M}', 'α R': '\\alpha_\\mathrm{R}', 'Q z': 'Q_z', 'Q φ': 'Q_\\phi',
+};
+const diagCells = DIAG_ORDER.map((i) => diagCell(i, DIAG_ROWS[i][0], diagCols[DIAG_SIDE[i]]));
+// The labels in KaTeX (in a chunk of its own, as the descriptions'): the plain text until then.
+void import('./katex').then(({ default: katex }) => {
+  for (const c of diagCells) {
+    const tex = DIAG_TEX[DIAG_ROWS[c.col][0]];
+    if (tex) katex.render(tex, c.dt, { throwOnError: false, strict: 'ignore' });
+  }
+});
 /** Show the magnetic field's rows with one, hide them without; a disk's only for a disk. */
 /** Show a magnetic field's rows (and a disk's), and burning's. */
 function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) {
