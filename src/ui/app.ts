@@ -7886,15 +7886,28 @@ const DIAG_TEX: Record<string, string> = {
   'r |ψ4|': 'r|\\psi_4|', 'r Re ψ4': 'r\\mathrm{Re}\\psi_4', 'r Im ψ4': 'r\\mathrm{Im}\\psi_4', 'E gw': 'E_\\mathrm{gw}',
   'E mag': 'E_\\mathrm{mag}', '|B| max': '|B|_\\mathrm{max}', 'β min': '\\beta_\\mathrm{min}', '∇·B': '\\nabla\\!\\cdot\\!B',
   'Ṁ hole': '\\dot{M}_\\mathrm{H}', 'Φ hole': '\\Phi_\\mathrm{H}', 'φ hole': '\\phi_\\mathrm{H}', 'Ė hole': '\\dot{E}_\\mathrm{H}', 'L̇ hole': '\\dot{L}_\\mathrm{H}',
+  'E flow': 'E_\\mathrm{flow}', 'E grad': 'E_\\mathrm{grad}',
   'α M': '\\alpha_\\mathrm{M}', 'α R': '\\alpha_\\mathrm{R}', 'Q z': 'Q_z', 'Q φ': 'Q_\\phi',
 };
 const diagCells = DIAG_ORDER.map((i) => diagCell(i, DIAG_ROWS[i][0], diagCols[DIAG_SIDE[i]]));
-// The labels in KaTeX (in a chunk of its own, as the descriptions'): the plain text until then.
-void import('./katex').then(({ default: katex }) => {
-  for (const c of diagCells) {
-    const tex = DIAG_TEX[DIAG_ROWS[c.col][0]];
-    if (tex) katex.render(tex, c.dt, { throwOnError: false, strict: 'ignore' });
+/** KaTeX, once its chunk (the descriptions') has loaded: the labels are plain text until then. */
+let diagKatex: typeof import('katex').default | null = null;
+/** A row's label: its TeX (DIAG_TEX) drawn by KaTeX, or the plain label until KaTeX has loaded. */
+function setDiagLabel(dt: HTMLElement, label: string) {
+  if (dt.dataset.label === label && (dt.dataset.tex === '1') === !!diagKatex) return;
+  dt.dataset.label = label;
+  const tex = DIAG_TEX[label];
+  if (diagKatex && tex) {
+    diagKatex.render(tex, dt, { throwOnError: false, strict: 'ignore' });
+    dt.dataset.tex = '1';
+  } else {
+    dt.textContent = label;
+    dt.dataset.tex = diagKatex ? '1' : '';
   }
+}
+void import('./katex').then(({ default: katex }) => {
+  diagKatex = katex;
+  for (const c of diagCells) setDiagLabel(c.dt, c.dt.dataset.label ?? DIAG_ROWS[c.col][0]);
 });
 /** Show the magnetic field's rows with one, hide them without; a disk's only for a disk. */
 /** Show a magnetic field's rows (and a disk's), and burning's. */
@@ -7908,7 +7921,7 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
   // is not the flow's.
   const fdm = !!cfg?.problem.quantum;
   for (const c of diagCells) {
-    if (c.col === 10 || c.col === 11) c.dt.textContent = fdm ? (c.col === 10 ? 'E flow' : 'E grad') : DIAG_ROWS[c.col][0];
+    if (c.col === 10 || c.col === 11) setDiagLabel(c.dt, fdm ? (c.col === 10 ? 'E flow' : 'E grad') : DIAG_ROWS[c.col][0]);
     let show: boolean;
     if (c.col === BURN_COL) show = burn;
     else if (c.col === LIQUID_COL) show = cfg?.eos === 'liquid';
