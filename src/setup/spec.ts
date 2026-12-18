@@ -5,6 +5,7 @@
 // table (setup/options.ts). compileSetup (setup/compile.ts) turns one into the Problem and the
 // SimConfig overrides the solvers already take. No code and no formulas: a file from a
 // stranger is safe to open.
+import type { HyperSetup } from '../hyper/init';
 import type { Motion } from '../geometry/motion';
 import type { CoolingKind, CoolingParams } from '../cooling/cooling';
 import type { OpacityKind, OpacityParams } from '../opacity/opacity';
@@ -83,6 +84,13 @@ export interface DomainSpec {
    * from the axis (the lower x face) to the box side, y is z, the third velocity v_phi.
    */
   geometry?: 'cartesian' | 'cylindrical' | 'spherical';
+  /**
+   * A periodic box of `dims` dimensions (1 to 6) on the D-dimensional solver (src/hyper/sim_n.ts):
+   * `nw` cells along each axis past z (default n), and its initial state (src/hyper/init.ts):
+   * gas at rest at the background density, a sound wave along the diagonal, or random
+   * velocity modes. ndim is then min(dims, 3), the cut the page shows.
+   */
+  hyper?: HyperSetup;
   /**
    * 'spherical' (2D, in (r, theta)): the inner radius, above zero, and whether the cells are
    * spaced evenly in ln r (`logR`) rather than in r. The box side is the outer radius; x is r,

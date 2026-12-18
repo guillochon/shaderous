@@ -45,24 +45,27 @@ solver, mostly in the generator and the display's sliders.
 The UI reaches the solver only through `Simulation` (`sim.ts`), and `create.ts` already picks
 one of two implementations (`Sim`, `AmrSim`) from the config. The D-dimensional solver is a third:
 
-- `src/hyper/simN.ts`: `class SimN implements Simulation`.
-- `src/hyper/gen/*.ts`: the shader generator (section 3), which writes the WGSL for a given `D`
-  and storage precision; and its display pass (`hyper/gen/field.ts`).
-- `create.ts`: `createSim` and `fieldShaderFor` branch on `cfg.hyper`.
+- `src/hyper/sim_n.ts`: `class SimN implements Simulation`.
+- `src/hyper/gen.ts`: the shader generator (section 3), which writes the WGSL for a given `D`,
+  the cut pass included (section 5).
+- `src/hyper/shape.ts`: the grid's sides and `hyperUnsupported`; `src/hyper/init.ts`: the
+  initial states a setup document names.
+- `create.ts`: `createSim` and `fieldShaderFor` branch on `cfg.problem.hyper`.
 
-The config keeps `ndim: 3` and gains
+The box is a property of the problem, as a setup's geometry is: `Problem.hyper` (a setup
+document's `domain.hyper`), with `ndim = min(D, 3)`:
 
 ```ts
 hyper?: {
   dims: number;      // D, 1..6; 4 for every preset
   nw?: number;       // side along the axes past z (default n)
-  cut: number[];     // D-3 positions in [0, 1) along those axes
-  tilt: number;      // degrees, rotation of x into the first extra axis
-  fp16?: boolean;
+  init?: (params) => (x: number[]) => { rho, v: number[] };  // else Problem.init on x, y, z
 };
+// domain.hyper in a document: { dims, nw?, init?: { kind: 'rest' | 'wave' | 'modes', amp, kMin, kMax, count, seed } }
 ```
 
-so the page treats the run as a 3D box: the box it shows is the current 3D cut through the
+The cut's place along the extra axes (and later `tilt` and `fp16`) are settings of the run, not
+of the problem. The page treats the run as a 3D box: the box it shows is the current 3D cut through the
 D-dimensional grid (section 5). `n` is the side along x, y, z as usual; `nw` the side along the
 others. For D <= 3 there is no extra axis: `cut` is empty, and `n` along the axes the run lacks
 is 1, which is what the comparison with `Sim` uses. Probes, slices and the profile tool then
@@ -88,7 +91,7 @@ each one.
   (memory note on run-time-indexed WGSL arrays). Pipelines are built for the `D` of the loaded
   config only.
 - **Storage.** D+2 conserved fields when adiabatic (rho, D momenta, E), D+1 when isothermal,
-  each kept twice (state and RK2 midpoint). Fields are packed into storage buffers, as many per
+  the state kept twice (the two parities) and the half-step primitives once (D+3 fields: rho, v, p and the predictor's flag). Fields are packed into storage buffers, as many per
   buffer as `maxStorageBufferBindingSize` allows, at a field offset; one buffer per field would
   need 12 bindings for 4D adiabatic, past WebGPU's default limit of 8 storage buffers per stage.
   Request the adapter's `maxStorageBuffersPerShaderStage` and `maxStorageBufferBindingSize` at
@@ -97,8 +100,9 @@ each one.
 - **Dispatch.** One flat range of cells, or x and y as dispatch axes with z and the extra axes
   folded into the third (65535 workgroups per dimension at most). The cell's coordinates come
   from the flat index by div/mod. Workgroup 8x8x4 or 256 flat: measure both at 64^4.
-- **Scheme.** The uniform grid's own: PLM reconstruction on primitives, HLLC (HLLE for the
-  isothermal case), RK2, unsplit. Fluxes along each of the D axes are summed into the update of
+- **Scheme.** The uniform grid's own (it is not RK2): unsplit MUSCL-Hancock, a Hancock
+  predictor to the half step, then one gather update from the face states, with the run's limiter
+  (Koren's third-order edge values by default) and HLL for a barotropic gas. Fluxes along each of the D axes are summed into the update of
   a cell, recomputed per cell rather than stored (storing them would add D state-sized buffers).
 - **Time step.** CFL on `sum_a (|v_a| + c) / dx`, reduced over the grid. Courant number 0.3 to
   start at D = 4, as unsplit schemes allow less as D grows; scale it about as 1/D and check at
@@ -142,10 +146,12 @@ for a `hyper` config.
 
 ## 5. Display
 
-`displayDims` is `[n, n, n]` (or the run's own sides for D <= 3). The generated field pass fills
-the display volume as `render/field.wgsl` does, with the same outputs, so the renderer's view
-modes need no change. For a display texel at (x, y, z) in [0, 1)^3 it samples the D-dimensional
-state at
+`displayDims` is `[n, n, n]` (or the run's own sides for D <= 3). As built in stage 1, a cut pass
+after each batch of steps copies the 3D cut through the grid into two rgba32float textures laid
+out as the uniform grid's state (u1 = rho and the x, y, z momenta, u2 = E and rho e), and the
+renderer binds them to `render/field.wgsl` as it binds `Sim`'s: the view modes, probes and
+profiles need no change. The cut is at a cell along each extra axis (`SimN.setCut`). The tilted
+cut below is for later; it would sample the D-dimensional state at
 
 ```
 p = origin + x e1 + y e2 + z e3,   origin = (0, 0, 0, cut[0], ..., cut[D-4])
@@ -184,6 +190,18 @@ axes. A movie can sweep one by `control` calls between `record` frames.
 - A full rotation of the cut (section 5).
 
 ## 8. Checks
+
+Stage 1 (done 2026-12-18): `SimN` for a barotropic gas in a periodic box, with no driving. The
+validation tests `hyper-vs-sim` and `hyper-higher` (`src/validation/hyper.ts`) cover check 1:
+- At D = 1, 2 and 3 it matches `Sim` from one turbulent state over 20 steps: exact at D = 1,
+  within 3e-7 at D = 3.
+- A 3D state copied along the axes past z gives the 3D run at D = 4, 5 and 6, at a common fixed
+  step.
+- A wave along each axis gives the run along x bit for bit.
+- Mass and momentum are conserved.
+
+A 64^4 isothermal box at rms Mach 1 takes 340 steps to t = 0.5 in 6 to 9 s on the 3080 (about
+20 ms a step), and the page draws its cut.
 
 1. `SimN` at D = 3 against `Sim` on the same setups (sound wave, Sod, a short isothermal
    turbulence run without driving): equal to rounding, cell by cell, wherever the schemes are

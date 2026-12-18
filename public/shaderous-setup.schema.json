@@ -150,6 +150,46 @@
      "title": "Geometry",
      "description": "Cartesian, or a 2D body of revolution about the y axis, in (R, z): x is then R from the axis (the lower x face) to the box side, and cells are rings; or in (r, theta): x is then r from the inner radius to the box side, y theta from pole to pole. In 3D, spherical is (r, theta, phi) over the half of space x > 0, with cones about the poles left out (Polar cut)"
     },
+    "hyper": {
+     "type": "object",
+     "properties": {
+      "dims": {
+       "type": "integer"
+      },
+      "nw": {
+       "type": "integer"
+      },
+      "init": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "enum": [
+          "rest",
+          "wave",
+          "modes"
+         ]
+        },
+        "amp": {
+         "type": "number"
+        },
+        "kMin": {
+         "type": "number"
+        },
+        "kMax": {
+         "type": "number"
+        },
+        "count": {
+         "type": "integer"
+        },
+        "seed": {
+         "type": "integer"
+        }
+       },
+       "additionalProperties": false
+      }
+     },
+     "additionalProperties": false
+    },
     "rMin": {
      "type": "number",
      "title": "Inner radius",

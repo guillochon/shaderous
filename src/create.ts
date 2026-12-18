@@ -5,6 +5,8 @@ import { AmrSim } from './amr/amr_sim';
 import { BS, MAX_AMR_LEVELS } from './amr/tree';
 import { memoryBudget } from './gpu/memory';
 import type { Problem } from './problems/types';
+import { SimN } from './hyper/sim_n';
+import { hyperOn, hyperSides } from './hyper/shape';
 
 /**
  * Whether a preset can run on the adaptive grid: all but a shearing box. (With a magnetic field the
@@ -35,7 +37,9 @@ export function amrFits(n: number, ndim: 1 | 2 | 3, levels: number): boolean {
  * GPU memory a grid takes at the least: a uniform grid's cells, or an adaptive one's root
  * blocks with as many again to refine into, and its leaf index.
  */
-export function gridBytes(n: number, ndim: 1 | 2 | 3, levels: number): number {
+export function gridBytes(n: number, ndim: 1 | 2 | 3, levels: number, cfg?: Pick<SimConfig, 'problem' | 'n'>): number {
+  // A box on the D-dimensional solver (src/hyper/sim_n.ts): its buffers.
+  if (cfg && hyperOn(cfg)) return SimN.bytes(cfg.problem.hyper!.dims, hyperSides(cfg).reduce((a, b) => a * b, 1));
   if (levels > 0) return 2 * ((n >> levels) / BS) ** ndim * AmrSim.blockBytes(ndim) + leafIndexBytes(n, ndim);
   // A uniform grid past a texture's side is blocks with nothing to refine into (onBlocks).
   if (onBlocks({ n, ndim, amrLevels: 0 })) return (n / BS) ** ndim * AmrSim.blockBytes(ndim) + leafIndexBytes(n, ndim);
@@ -49,7 +53,7 @@ export function minAmrLevels(n: number, ndim: 1 | 2 | 3): number {
 }
 
 /** The shader that displays a configuration's run (Simulation.fieldShader), before it exists. */
-export const fieldShaderFor = (cfg: SimConfig) => (onBlocks(cfg) ? AmrSim.fieldShader : Sim.fieldShader);
+export const fieldShaderFor = (cfg: SimConfig) => (hyperOn(cfg) ? 'render/field.wgsl' : onBlocks(cfg) ? AmrSim.fieldShader : Sim.fieldShader);
 
 /**
  * @param opts.deferUpdate on the adaptive mesh, return before the slowest pass has compiled: the
@@ -57,5 +61,7 @@ export const fieldShaderFor = (cfg: SimConfig) => (onBlocks(cfg) ? AmrSim.fieldS
  */
 export async function createSim(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: boolean } = {}): Promise<Simulation> {
   // (A uniform 1D or 2D grid past a 3D texture's side runs on blocks with no levels: onBlocks.)
+  // A box of any number of dimensions on its own solver (src/hyper/sim_n.ts).
+  if (hyperOn(cfg)) return SimN.create(gpu, cfg);
   return onBlocks(cfg) ? AmrSim.create(gpu, cfg, opts) : Sim.create(gpu, cfg);
 }

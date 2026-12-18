@@ -23,6 +23,7 @@ const TESTS = [
   'rad-restart', 'rad-off', 'rad-equilibrium', 'rad-hhe-equilibrium', 'rad-f32', 'rad-streaming', 'rad-diffusion', 'rad-shadow', 'rad-advect', 'rad-implicit', 'rad-marshak', 'rad-star', 'rad-shock', 'rad-cooling-sphere', 'rad-mhd', 'rad-blocks-diffusion', 'rad-blocks-advect', 'rad-blocks-cooling-sphere', 'rad-blocks-star', 'rad-flux-match', 'rad-blocks-refine', 'rad-blocks-restart', 'rad-linear-wave', 'rad-shock-profile',
   'tracer-orbit', 'tracer-faces', 'tracer-in-star', 'particles-two-body', 'particles-plummer', 'particles-heavy-light', 'particles-momentum', 'particles-blocks', 'particles-self-force', 'particles-restart', 'sink-collapse', 'sink-luminosity', 'cloud-sfe', 'galaxy-field', 'galaxy-hold', 'galaxy-shocks', 'galaxy-sg-hold', 'galaxy-toomre', 'sf-uniform', 'galaxy-live', 'sf-delay', 'sn-return',
   'with-gas-star', 'with-gas-vortex', 'with-gas-contact', 'with-gas-magnetic',
+  'hyper-vs-sim', 'hyper-higher',
 ];
 
 // One worker (playwright.config.ts), in order; a failure does not skip the tests after it.

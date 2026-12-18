@@ -5,6 +5,7 @@
 // The compiled initial state paints in layers: a whole-box flow or the background, then disks,
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
+import { hyperOfSetup } from '../hyper/init';
 import { galaxyStatic } from './parts/galaxy';
 import { buildLiveGalaxy, joinParticles, liveCount } from './parts/live_galaxy';
 import type { ParticleData } from '../particles/particles';
@@ -23,7 +24,7 @@ import { materialEosParams } from '../species/mixture';
 import type { Settling } from '../problems/settle';
 import type { Zone } from '../amr/zones';
 import { zonesFrom } from './zones';
-import { OUTFLOW, type Bc3, type MhdSpec, type PointMass, type Prim, type Problem, type ProblemParam } from '../problems/types';
+import { OUTFLOW, PERIODIC, type Bc3, type MhdSpec, type PointMass, type Prim, type Problem, type ProblemParam } from '../problems/types';
 import type { SimConfig } from '../sim';
 
 /**
@@ -513,6 +514,15 @@ function problemParam(spec: SetupSpec, f: Featured): ProblemParam {
   return p;
 }
 
+/** What a D-dimensional box's initial state is built from: the background density, the sound speed there (a barotropic gas), the box. */
+function hyperContext(spec: SetupSpec): { rho0: number; cs: number; box: number } {
+  const rho0 = spec.background?.rho ?? 1;
+  const e = spec.physics?.eosParams ?? {};
+  const gamma = e.gamma ?? 1;
+  const K = e.K ?? 1;
+  return { rho0, cs: Math.sqrt(gamma * K * rho0 ** (gamma - 1)), box: boxOf(spec) };
+}
+
 /** Compile a setup. The document must be whole: `extends` resolved (setup/codec.ts). */
 export function compileSetup(input: SetupSpec): Compiled {
   // A wind tunnel sets the box's faces, the gas and the background (parts/tunnel.ts).
@@ -654,6 +664,9 @@ export function compileSetup(input: SetupSpec): Compiled {
     supports1d: d.supports1d,
     symmetry: d.symmetric ? { axes: mirrorAxes(d.symmetric), mhd: d.symmetricField ?? false } : undefined,
     geometry: d.geometry === 'cylindrical' || d.geometry === 'spherical' ? d.geometry : undefined,
+    // A box of any number of dimensions (src/hyper/sim_n.ts), at the background's density and the
+    // barotropic sound speed there.
+    hyper: d.hyper ? hyperOfSetup(d.hyper, hyperContext(spec)) : undefined,
     sphere: d.geometry === 'spherical' ? { rMin: d.rMin ?? 0.01, log: d.logR ?? false, thetaCut: ((d.thetaCut ?? 10) * Math.PI) / 180 } : undefined,
     bc2d: d.bc2d,
     wallVelocity: d.wallVelocity ? { ...d.wallVelocity } : undefined,
@@ -751,8 +764,9 @@ export function compileSetup(input: SetupSpec): Compiled {
     about: spec.about,
     eos: ph.eos ?? 'ideal',
     eosParams: { ...ph.eosParams },
-    bcLo: d.bc?.lo ?? all(OUTFLOW),
-    bcHi: d.bc?.hi ?? all(OUTFLOW),
+    // (A box of more dimensions than three is periodic: src/hyper/shape.ts.)
+    bcLo: d.bc?.lo ?? all(d.hyper ? PERIODIC : OUTFLOW),
+    bcHi: d.bc?.hi ?? all(d.hyper ? PERIODIC : OUTFLOW),
     gravity: ph.gravity ?? 'off',
     G: base.G,
     // (A spherical run's box is its radial extent: from the inner radius to the box side.)

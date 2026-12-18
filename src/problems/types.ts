@@ -9,6 +9,20 @@ import type { SetupSpec } from '../setup/spec';
 import type { ViewMode } from '../render/view_options';
 import { cosmoUnits } from '../cosmo';
 
+/** A box on the D-dimensional solver (Problem.hyper). */
+export interface HyperSpec {
+  /** Number of dimensions, 1 to 6. */
+  dims: number;
+  /** Cells along each axis past z (default: the run's n). The cells are cubes, so the box is nw dx long along those. */
+  nw?: number;
+  /**
+   * The initial state at a cell center x (D coordinates, relative to the box center): its density
+   * and its velocity along each axis. Without it, the problem's own init along x, y and z, at
+   * rest along the others.
+   */
+  init?: (params: Record<string, number>) => (x: readonly number[]) => { rho: number; v: readonly number[] };
+}
+
 export interface Prim {
   rho: number;
   vx: number;
@@ -433,6 +447,12 @@ export interface Problem {
    * the azimuth). Cells are rings, of volume 2 pi R dx^2: masses and energies are true ones.
    */
   geometry?: 'cartesian' | 'cylindrical' | 'spherical';
+  /**
+   * A periodic box of `dims` dimensions (1 to 6) on the D-dimensional solver (src/hyper/sim_n.ts,
+   * plans/four-dimensional.md): the page shows a 3D cut through it. Without it the run is the
+   * usual grid's.
+   */
+  hyper?: HyperSpec;
   /**
    * 'spherical' geometry (docs/numerics.md section 22): a 2D run in (r, theta), a body of
    * revolution about the z axis. Code x is r from `rMin` to rMin + box (uniform spacing, or
