@@ -174,17 +174,24 @@ between `record` frames. The status line says where the cut is and how far it is
 
 ## 6. Driving, diagnostics, presets
 
-- **Driving.** `hydro/drive.ts` lists modes for `ndim` 1 to 3; `hyper/drive.ts` lists
-  D-dimensional wave vectors in the same shell `kMin..kMax` and applies the
-  solenoidal/compressive projection with D-1 transverse directions (the
-  `zeta^2 (D - 1) + (1 - zeta)^2` normalisation carries over). Modes in a shell grow as
-  k^(D-1); check the count at D = 6, kMax = 3 stays within the uniform buffer. OU in time as
-  `drive_ou.wgsl`.
+- **Driving** (built in stage 3). `hyper/drive.ts` lists the D-dimensional wave vectors of the
+  shell `kMin..kMax` (one of each pair, shortest first, at most 256: 44 for the default band in
+  4D, 110 in 5D, 242 in 6D) and draws their first amplitudes with the solenoidal/compressive
+  projection, `zeta^2 (D - 1) + (1 - zeta)^2` of the noise kept. The run has its own buffer
+  (six vec4 a mode, k and the two amplitudes as two vec4 each; a uniform in the update), not the
+  device's shared 3D one, which it leaves without modes; its clock is built with
+  `ADVANCE_DRIVE` off. A one-workgroup pass after the clock takes the amplitudes' OU step from the
+  same counter hash as `drive_ou.wgsl`, and the update adds the kick `dt rho a(x)` with the
+  density at the start of the step. At D = 3 the modes, their first amplitudes and the noise are
+  the 3D driving's draw for draw.
 - **Diagnostics.** A reduction over all cells fills `Diagnostics`: mass, eKin, eInt, eTot,
-  maxMach, rms Mach. `momentum` holds the x, y, z parts; the others go in an optional
-  `momentumExtra: number[]`, shown only for `hyper` runs.
-- **Presets.** `turbulence-4d` (isothermal, Mach ~2, solenoidal, 64^4) and its 128^4 variant.
-  No 5D or 6D presets; those are loaded by setting `hyper.dims`.
+  maxMach, rms Mach. `momentum` holds the x, y, z parts; the others go in
+  `momentumExtra: number[]`. The page shows p w, p v, p u and the rms Mach number for `hyper`
+  runs only.
+- **Presets.** `driven-turbulence-4d`, a variant of driven turbulence: isothermal, solenoidal,
+  64^4, rms acceleration 8, which holds an rms Mach number of about 2.2 from t = 0.5. The 128^4
+  variant waits for fp16 storage (stage 4): at fp32 a 128^4 isothermal box takes 18 GB. No 5D
+  or 6D presets; those are loaded by setting `hyper.dims`.
 
 ## 7. Left for later
 
@@ -214,6 +221,17 @@ The untilted cut is unchanged, cell for cell. At 90 degrees the cut's cell (i, j
 density of the untilted cut at w = cell i, read at x = mid, and its velocities along x and w
 are that cell's w velocity and minus its x velocity, all exactly. The query, the profile and
 the field menu agree on the velocity along w.
+
+Stage 3 (done 2026-12-18): driving and the 4D preset (section 6). The validation test
+`hyper-driving`:
+- At D = 3 a driven turbulent box matches the uniform grid's over 20 steps, within 5e-7 in
+  density and 8e-7 in momentum, solenoidal and at the natural mix.
+- Gas at rest stirred by modes held still gains the kinetic energy <|a|^2> t^2 / 2 of its own
+  amplitudes by t = 0.005: within 0.05% (solenoidal) and 0.1% (compressive) in 4D at 16^4,
+  0.4% in 5D at 8^5. A solenoidal stir leaves the density unchanged to 6e-8, a compressive one
+  moves it by 9e-4.
+
+At 64^4 the preset runs about 1000 steps per unit time, 23 s on the 3080.
 
 1. `SimN` at D = 3 against `Sim` on the same setups (sound wave, Sod, a short isothermal
    turbulence run without driving): equal to rounding, cell by cell, wherever the schemes are

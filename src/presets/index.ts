@@ -17,7 +17,7 @@ export const PRESET_FILES: Record<string, SetupSpec> = Object.fromEntries(Object
  */
 export const PRESET_ORDER: readonly string[] = [
   // Instabilities
-  'kelvin-helmholtz', 'kelvin-helmholtz-he-h', 'kelvin-helmholtz-mhd', 'rayleigh-taylor', 'convection', 'thermal-instability', 'thermal-instability-hhe', 'cloud-crushing', 'cloud-crushing-adiabatic', 'driven-turbulence',
+  'kelvin-helmholtz', 'kelvin-helmholtz-he-h', 'kelvin-helmholtz-mhd', 'rayleigh-taylor', 'convection', 'thermal-instability', 'thermal-instability-hhe', 'cloud-crushing', 'cloud-crushing-adiabatic', 'driven-turbulence', 'driven-turbulence-4d',
   // Slow flows
   'taylor-green', 'shear-layers', 'cylinder-wake', 'wind-tunnel', 'wind-turbine', 'lid-driven-cavity', 'lid-driven-cavity-liquid', 'gresho', 'gresho-gas',
   // Shocks and blasts

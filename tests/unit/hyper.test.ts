@@ -1,6 +1,7 @@
 // The D-dimensional solver's CPU side (src/hyper/): the grid's shape and buffer packing, the
 // passes' generated WGSL, the setup document's domain.hyper, its initial states, and what such a
-// run turns away. Its GPU checks are the validation tests hyper-vs-sim and hyper-higher.
+// run turns away, and its driving. Its GPU checks are the validation tests hyper-vs-sim,
+// hyper-higher and hyper-driving.
 import { describe, expect, it } from 'vitest';
 import { groups2, hyperCode, hyperGrid, packing, predFields, stateFields } from '../../src/hyper/gen';
 import { hyperOfSetup, shellModes } from '../../src/hyper/init';
@@ -10,6 +11,8 @@ import { compileSetup } from '../../src/setup/compile';
 import { emptySetup, type SetupSpec } from '../../src/setup/spec';
 import { assembleCode } from '../../src/gpu/shaders';
 import { configFor, refusal } from '../../src/sim';
+import { driveModes, packDrive, type DriveParams } from '../../src/hydro/drive';
+import { HYPER_DRIVE_MODES, hyperDriveModes, hyperProject, packHyperDrive } from '../../src/hyper/drive';
 
 const box4 = (over: Partial<SetupSpec> = {}): SetupSpec => ({
   ...emptySetup(),
@@ -165,5 +168,62 @@ describe('the page\'s words for the box', () => {
     // (No refinement, and the faces left to the box's own default, periodic.)
     expect(plain.domain).toEqual({ ndim: 3, hyper: { dims: 4 } });
     expect(compileSetup({ ...plain, physics: { eos: 'barotropic' } }).problem.bcLo).toEqual([0, 0, 0]);
+  });
+});
+
+describe('the driving in D dimensions', () => {
+  const drive = (over: Partial<DriveParams> = {}): DriveParams => ({ accel: 2, tau: 0.5, kMin: 1, kMax: 2, zeta: 1, seed: 3, ...over });
+
+  it('has the 3D driving\'s modes and first amplitudes in three dimensions', () => {
+    expect(hyperDriveModes(3, 1, 2)).toEqual(driveModes(3, 1, 2));
+    for (const zeta of [1, 0.5, 0]) {
+      const a = new Float32Array(packDrive(drive({ zeta }), 3, 1));
+      const b = new Float32Array(packHyperDrive(drive({ zeta }), [1, 1, 1]));
+      expect(new Uint32Array(b.buffer)[0]).toBe(16);
+      for (let m = 0; m < 16; m++) {
+        for (const part of [0, 1, 2]) for (let c = 0; c < 3; c++) expect(b[8 + 24 * m + 8 * part + c]).toBe(a[8 + 12 * m + 4 * part + c]);
+      }
+    }
+  });
+
+  it('lists one of each pair of the band, shortest first, at most the cap', () => {
+    const counts = [4, 5, 6].map((D) => hyperDriveModes(D, 1, 2).length);
+    // (|n|^2 = 1, 2, 3, 4 in 4D: 8 + 24 + 32 + 24 vectors, half of them; in 5D 10 + 40 + 80 + 90.)
+    expect(counts).toEqual([44, 110, 242]);
+    const six = hyperDriveModes(6, 1, 2);
+    const keys = new Set(six.map((n) => n.join()));
+    expect(keys.size).toBe(six.length);
+    for (const n of six) {
+      expect(keys.has(n.map((c) => -c).join())).toBe(false);
+      const r = Math.hypot(...n);
+      expect(r >= 1 && r <= 2).toBe(true);
+    }
+    expect(hyperDriveModes(6, 1, 3)).toHaveLength(HYPER_DRIVE_MODES);
+  });
+
+  it('draws amplitudes across k when solenoidal, along it when compressive', () => {
+    const D = 5;
+    for (const zeta of [1, 0]) {
+      const f = new Float32Array(packHyperDrive(drive({ zeta }), new Array(D).fill(1)));
+      const n = new Uint32Array(f.buffer)[0];
+      expect(n).toBe(110);
+      for (let m = 0; m < n; m++) {
+        const k = [...f.subarray(8 + 24 * m, 8 + 24 * m + D)];
+        for (const part of [1, 2]) {
+          const a = [...f.subarray(8 + 24 * m + 8 * part, 8 + 24 * m + 8 * part + D)];
+          const dot = a.reduce((s, c, i) => s + c * k[i], 0) / Math.hypot(...k);
+          const size = Math.hypot(...a);
+          if (zeta === 1) expect(Math.abs(dot)).toBeLessThan(1e-5 * (size + 1));
+          else expect(Math.abs(Math.abs(dot) - size)).toBeLessThan(1e-5 * (size + 1));
+        }
+      }
+    }
+    expect(hyperProject([1, 2, 3, 4], [1, 0, 0, 0], 0.5)).toEqual([0.5, 1, 1.5, 2]);
+  });
+
+  it('is run, not turned away, in four dimensions', () => {
+    const c = configFor(compileSetup(box4({ physics: { eos: 'barotropic', driving: { accel: 2, tau: 0.5, kMin: 1, kMax: 2, zeta: 1, seed: 1 } } })).problem, 16, { ndim: 3 });
+    expect(c.driving.accel).toBe(2);
+    expect(refusal(c)).toBeNull();
   });
 });

@@ -7,6 +7,7 @@
 // after every batch of steps into two textures laid out as the uniform grid's state
 // (u1 = (rho, rho v), u2 = (E, rho e, 0, 0)), which render/field.wgsl reads as it reads that
 // grid's. Probes, slices, projections and profiles therefore work on the cut unchanged.
+import { HYPER_DRIVE_BYTES, hyperDriveOn, packHyperDrive } from './drive';
 import type { Gpu } from '../gpu/device';
 import { bindGroupUsed, computePipeline } from '../gpu/device';
 import { assemble, assembleCode } from '../gpu/shaders';
@@ -38,6 +39,10 @@ export class SimN implements Simulation {
   readonly displayDims: [number, number, number];
   /** The cut's cell along each axis past z. */
   cutAt: number[];
+  /** The run is stirred (src/hyper/drive.ts). */
+  private get driven(): boolean {
+    return hyperDriveOn(this.cfg.driving);
+  }
   /** How far the cut's x axis is turned toward w, in degrees (0 to 90): display only. */
   tilt = 0;
 
@@ -49,6 +54,8 @@ export class SimN implements Simulation {
   private rates: GPUBuffer;
   private dg: GPUBuffer;
   private cutUni: GPUBuffer;
+  /** The turbulence driving's modes (src/hyper/drive.ts). */
+  private hdrive: GPUBuffer;
   private mag: GPUBuffer;
   private none: GPUTexture;
   /** The state's buffers, by parity, and the half-step state's. */
@@ -67,8 +74,8 @@ export class SimN implements Simulation {
   private disp: [number, number];
   private diagGroups: [number, number];
 
-  private p!: { rates: Pipe; reduce: Pipe; predict: Pipe; update: Pipe; diag: Pipe; cut: Pipe; clock: Pipe; clockPreview: Pipe };
-  private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; predict: GPUBindGroup[]; update: GPUBindGroup[]; diag: GPUBindGroup[]; cut: GPUBindGroup[]; clock: GPUBindGroup; clockPreview: GPUBindGroup };
+  private p!: { rates: Pipe; reduce: Pipe; predict: Pipe; update: Pipe; diag: Pipe; cut: Pipe; drive: Pipe; clock: Pipe; clockPreview: Pipe };
+  private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; predict: GPUBindGroup[]; update: GPUBindGroup[]; diag: GPUBindGroup[]; cut: GPUBindGroup[]; drive: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup };
 
   private constructor(gpu: Gpu, cfg: SimConfig) {
     const d = gpu.device;
@@ -107,6 +114,7 @@ export class SimN implements Simulation {
     this.dg = d.createBuffer({ label: 'D-dim diagnostics', size: 4 * rec * this.diagGroups[0] * this.diagGroups[1], usage: storage });
     this.staging = d.createBuffer({ label: 'D-dim staging', size: CLOCK_BYTES + this.dg.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.cutUni = d.createBuffer({ label: 'D-dim cut', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.hdrive = d.createBuffer({ label: 'D-dim driving', size: HYPER_DRIVE_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.mag = d.createBuffer({ label: 'D-dim (no field)', size: 16, usage: GPUBufferUsage.STORAGE });
     const tex = (label: string, size: [number, number, number]) =>
       d.createTexture({ label, size, dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
@@ -119,8 +127,9 @@ export class SimN implements Simulation {
 
   static async create(gpu: Gpu, cfg: SimConfig): Promise<SimN> {
     const sim = new SimN(gpu, cfg);
-    // (The driving buffer is a shared binding the clock pipeline's bind group needs.)
-    writeDrive(sim.device, cfg.driving, Math.min(sim.D, 3) as 1 | 2 | 3, cfg.problem.box);
+    // (The device's driving buffer is a shared binding the clock pipeline's bind group needs: it
+    // holds no modes here, as the run drives with its own.)
+    writeDrive(sim.device, { ...cfg.driving, accel: 0 }, Math.min(sim.D, 3) as 1 | 2 | 3, cfg.problem.box);
     await sim.buildHydro();
     sim.reset();
     return sim;
@@ -150,17 +159,19 @@ export class SimN implements Simulation {
     const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims);
     const slots = { eos: EOS_MODULES[this.cfg.eos], limiter: `hydro/limiters/${this.cfg.limiter}.wgsl` };
     const pipe = (src: string, label: string) => computePipeline(d, assembleCode(src, slots), `${this.D}-dim ${label}`);
-    const [rates, reduce, predict, update, diag, cut, clock, clockPreview] = await Promise.all([
+    const [rates, reduce, predict, update, diag, cut, drive, clock, clockPreview] = await Promise.all([
       pipe(code.rates, 'rates'),
       computePipeline(d, code.reduce, `${this.D}-dim rate reduction`),
       pipe(code.predict, 'predictor'),
       pipe(code.update, 'update'),
       pipe(code.diag, 'diagnostics'),
       pipe(code.cut, 'cut'),
-      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock'),
+      pipe(code.drive, 'driving'),
+      // (The device's driving is not this run's: the drive pass advances its own.)
+      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock', { ADVANCE_DRIVE: 0 }),
       computePipeline(d, assemble('hydro/clock.wgsl'), 'clock preview', { ADVANCE_DRIVE: 0 }),
     ]);
-    this.p = { rates, reduce, predict, update, diag, cut, clock, clockPreview };
+    this.p = { rates, reduce, predict, update, diag, cut, drive, clock, clockPreview };
     const set = (bufs: GPUBuffer[], base: number) => Object.fromEntries(bufs.map((b, i) => [base + i, b]));
     const both = [0, 1];
     const common = { 0: this.params, [BIND.clock]: this.clock };
@@ -168,9 +179,10 @@ export class SimN implements Simulation {
       rates: both.map((q) => bindGroupUsed(d, rates, { ...common, ...set(this.U[q], BIND.u), [BIND.rates]: this.rates })),
       reduce: bindGroupUsed(d, reduce, { [BIND.rates]: this.rates, [BIND.red]: this.red }),
       predict: both.map((q) => bindGroupUsed(d, predict, { ...common, ...set(this.U[q], BIND.u), ...set(this.R, BIND.r) })),
-      update: both.map((q) => bindGroupUsed(d, update, { ...common, ...set(this.U[q], BIND.u), ...set(this.R, BIND.r), ...set(this.U[1 - q], BIND.o) })),
+      update: both.map((q) => bindGroupUsed(d, update, { ...common, ...set(this.U[q], BIND.u), ...set(this.R, BIND.r), ...set(this.U[1 - q], BIND.o), [BIND.drive]: this.hdrive })),
       diag: both.map((q) => bindGroupUsed(d, diag, { ...common, ...set(this.U[q], BIND.u), [BIND.diag]: this.dg })),
       cut: both.map((q) => bindGroupUsed(d, cut, { ...common, ...set(this.U[q], BIND.u), [BIND.cut1]: this.C1.createView(), [BIND.cut2]: this.C2.createView(), [BIND.cut3]: this.C3.createView(), [BIND.cutAt]: this.cutUni })),
+      drive: bindGroupUsed(d, drive, { ...common, [BIND.drive]: this.hdrive }),
       clock: bindGroupUsed(d, clock, { 0: this.params, 1: this.red, 2: this.clock, 3: this.bh }),
       clockPreview: bindGroupUsed(d, clockPreview, { 0: this.params, 1: this.red, 2: this.clockPreview, 3: this.bh }),
     };
@@ -226,8 +238,10 @@ export class SimN implements Simulation {
       }
     }
     this.cur = 0;
-    // The device's driving buffer, which the clock pass reads (no modes: stage 1 is not driven).
-    writeDrive(d, c.driving, Math.min(D, 3) as 1 | 2 | 3, c.problem.box);
+    // The run's driving (its modes' amplitudes drawn anew from the seed), and the device's, which
+    // the clock pass reads: no modes there.
+    d.queue.writeBuffer(this.hdrive, 0, packHyperDrive(c.driving, grid.sides.map((s) => s * this.dx)));
+    writeDrive(d, { ...c.driving, accel: 0 }, Math.min(D, 3) as 1 | 2 | 3, c.problem.box);
     d.queue.writeBuffer(this.clock, 0, clockState(c));
     this.refreshCut();
   }
@@ -307,6 +321,12 @@ export class SimN implements Simulation {
       pass.setPipeline(this.p.clock);
       pass.setBindGroup(0, this.g.clock);
       pass.dispatchWorkgroups(1);
+      // (The driving's amplitudes, over the step the clock has just set.)
+      if (this.driven) {
+        pass.setPipeline(this.p.drive);
+        pass.setBindGroup(0, this.g.drive);
+        pass.dispatchWorkgroups(1);
+      }
       pass.setPipeline(this.p.predict);
       pass.setBindGroup(0, this.g.predict[q]);
       pass.dispatchWorkgroups(...this.disp);
@@ -498,7 +518,7 @@ export class SimN implements Simulation {
 
   destroy() {
     this.destroyed = true;
-    for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.mag]) b.destroy();
+    for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.hdrive, this.mag]) b.destroy();
     for (const t of [this.C1, this.C2, this.C3, this.none]) t.destroy();
   }
 

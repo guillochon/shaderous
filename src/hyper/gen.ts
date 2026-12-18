@@ -91,7 +91,12 @@ export const BIND = {
   cut2: 44,
   cutAt: 45,
   cut3: 46,
+  /** the turbulence driving's modes (src/hyper/drive.ts): uniform in the update, written by the drive pass */
+  drive: 47,
 } as const;
+
+/** Most driving modes (src/hyper/drive.ts HYPER_DRIVE_MODES): six vec4 each. */
+const DRIVE_MODES = 256;
 
 const LANES = 'xyzw';
 
@@ -102,6 +107,8 @@ export interface HyperCode {
   update: string;
   diag: string;
   cut: string;
+  /** the driving's Ornstein-Uhlenbeck step, once per step after the clock */
+  drive: string;
 }
 
 /**
@@ -312,7 +319,35 @@ fn face_${a}(l: R, ls: Q, r: R, rs: Q) -> Fx {
     .join('\n');
   const net = groups.map((k) => `  let net${k} = ${sum(axes.map((a) => `opaque4(flo_${a}.g${k} - fhi_${a}.g${k})`))};`).join('\n');
   const momSq = sum(axes.map((a) => `m${a} * m${a}`));
+  // Turbulence driving (src/hyper/drive.ts): a whole step's kick dt rho a(x), with the density at
+  // the start of the step (hydro/update.wgsl, in kick form), a(x) the sum over the modes of
+  // ar cos(k . x) - ai sin(k . x), x from the box's middle.
+  const comp = (a: number) => (a < D ? `(f32(c${a}) + ${f(0.5 - sides[a] / 2)}) * P.dx` : '0.0');
+  const hv = (lanes: (a: number) => string) => [`vec4<f32>(${[0, 1, 2, 3].map(lanes).join(', ')})`, `vec4<f32>(${[4, 5, 6, 7].map(lanes).join(', ')})`];
+  const [xLo, xHi] = hv(comp);
+  const aComp = (a: number) => `a_${a < 4 ? 'lo' : 'hi'}.${LANES[a & 3]}`;
+  const kick = `  if (HD.n.x > 0u) {
+    let x_lo = ${xLo};
+    let x_hi = ${xHi};
+    var a_lo = vec4<f32>(0.0);
+    var a_hi = vec4<f32>(0.0);
+    for (var j_ = 0u; j_ < HD.n.x; j_++) {
+      let b = 6u * j_;
+      let ph = dot(HD.mode[b], x_lo) + dot(HD.mode[b + 1u], x_hi);
+      let cp = cos(ph);
+      let sp = sin(ph);
+      a_lo += HD.mode[b + 2u] * cp - HD.mode[b + 4u] * sp;
+      a_hi += HD.mode[b + 3u] * cp - HD.mode[b + 5u] * sp;
+    }
+    let kd = g_dt * max(${U(0, 'id')}, P.rho_floor);
+${axes.map((a) => `    m${a} += kd * ${aComp(a)};`).join('\n')}
+  }`;
+  const driveStruct = `// The driving's modes (src/hyper/drive.ts): (count, steps so far, seed, D), (tau, sigma, zeta, 0),
+// then six vec4 a mode: k, ar, ai, each as two vec4 (components 0-3, 4-5).
+struct HDrive { n: vec4<u32>, par: vec4<f32>, mode: array<vec4<f32>, ${6 * DRIVE_MODES}> }`;
   const update = `${head}
+${driveStruct}
+@group(0) @binding(${BIND.drive}) var<uniform> HD: HDrive;
 @group(0) @binding(${BIND.clock}) var<storage, read> clock: Clock;
 ${stateDecl}
 ${decl('R', r, BIND.r, 'read')}
@@ -338,6 +373,7 @@ ${net}
   let dtdx = g_dt / g_dx;
   let rho = max(${U(0, 'id')} + dtdx * net0.x, P.rho_floor);
 ${axes.map((a) => `  var m${a} = ${U(1 + a, 'id')} + dtdx * net${V(a) >> 2}.${LANES[V(a) & 3]};`).join('\n')}
+${kick}
   // The tenuous-gas limit on the speed (hydro/fluff.wgsl tame_fluff).
   if (rho < P.fluff.x) {
     let pm = sqrt(${momSq});
@@ -529,5 +565,67 @@ ${gather}
   textureStore(C3, c, vec4<f32>(${[3, 4, 5].map((a) => (a < D ? `u${1 + a}` : '0.0')).join(', ')}, 0.0));
 }
 `;
-  return { rates, reduce, predict, update, diag, cut };
+  // --- The driving's Ornstein-Uhlenbeck step (hydro/drive_ou.wgsl, in D dimensions) ---
+  // Over the step's time h each amplitude becomes a f + sigma sqrt(1 - f^2) P xi, f = exp(-h / tau),
+  // xi D unit normal deviates and P the projection zeta P_perp + (1 - zeta) P_par about k. The
+  // deviates come from a counter-based hash of (seed, step, mode, draw): a run is the same from
+  // the same seed.
+  const normal = (i: number) => `g${i >> 1}.${i & 1 ? 'y' : 'x'}`;
+  const [rLo, rHi] = hv((a) => (a < D ? normal(a) : '0.0'));
+  const [iLo, iHi] = hv((a) => (a < D ? normal(D + a) : '0.0'));
+  const drive = `${head}
+${driveStruct}
+@group(0) @binding(${BIND.clock}) var<storage, read> clock: Clock;
+@group(0) @binding(${BIND.drive}) var<storage, read_write> HD: HDrive;
+
+fn hd_hash(x: u32) -> u32 {
+  // PCG output permutation (Jarzynski & Olano 2020).
+  let s = x * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+// A uniform deviate in (0, 1].
+fn hd_uniform(a: u32, b: u32, c: u32) -> f32 {
+  let h = hd_hash(hd_hash(hd_hash(a) ^ b) ^ c);
+  return (f32(h >> 8u) + 1.0) * (1.0 / 16777216.0);
+}
+// Two unit normal deviates (Box-Muller): mode m's draw j of step t.
+fn hd_normal2(seed: u32, t: u32, m: u32, j: u32) -> vec2<f32> {
+  let u1 = hd_uniform(seed, t, 16u * m + 2u * j);
+  let u2 = hd_uniform(seed, t, 16u * m + 2u * j + 1u);
+  let r = sqrt(-2.0 * log(u1));
+  return r * vec2<f32>(cos(6.28318531 * u2), sin(6.28318531 * u2));
+}
+// zeta times the part of (lo, hi) across k plus (1 - zeta) times the part along it, k = (kl, kh).
+fn hd_project(lo: vec4<f32>, hi: vec4<f32>, kl: vec4<f32>, kh: vec4<f32>, zeta: f32) -> array<vec4<f32>, 2> {
+  let along = (dot(lo, kl) + dot(hi, kh)) / (dot(kl, kl) + dot(kh, kh));
+  return array<vec4<f32>, 2>(zeta * (lo - along * kl) + (1.0 - zeta) * along * kl, zeta * (hi - along * kh) + (1.0 - zeta) * along * kh);
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(local_invocation_index) lix: u32) {
+  let n = HD.n.x;
+  let t = HD.n.y;
+  let seed = HD.n.z;
+  let h = clock.dt;
+  // (Every thread has read the counter before the first moves it on.)
+  storageBarrier();
+  if (n == 0u || h <= 0.0) { return; }
+  let f = exp(-h / HD.par.x);
+  let s = HD.par.y * sqrt(max(1.0 - f * f, 0.0));
+  let zeta = HD.par.z;
+  for (var m = lix; m < n; m += 64u) {
+    let b = 6u * m;
+${[...Array(D).keys()].map((j) => `    let g${j} = hd_normal2(seed, t, m, ${j}u);`).join('\n')}
+    let pr = hd_project(${rLo}, ${rHi}, HD.mode[b], HD.mode[b + 1u], zeta);
+    let pq = hd_project(${iLo}, ${iHi}, HD.mode[b], HD.mode[b + 1u], zeta);
+    HD.mode[b + 2u] = f * HD.mode[b + 2u] + s * pr[0];
+    HD.mode[b + 3u] = f * HD.mode[b + 3u] + s * pr[1];
+    HD.mode[b + 4u] = f * HD.mode[b + 4u] + s * pq[0];
+    HD.mode[b + 5u] = f * HD.mode[b + 5u] + s * pq[1];
+  }
+  if (lix == 0u) { HD.n.y = t + 1u; }
+}
+`;
+  return { rates, reduce, predict, update, diag, cut, drive };
 }

@@ -8,6 +8,8 @@ import { configFor, Sim } from '../sim';
 import { SimN } from '../hyper/sim_n';
 import { hyperOfSetup } from '../hyper/init';
 import type { TestDef } from './tests';
+import type { DriveParams } from '../hydro/drive';
+import { hyperDriveModes, packHyperDrive } from '../hyper/drive';
 
 /**
  * Isothermal gas (cs = 1) in a periodic unit box of D dimensions: random solenoidal velocity
@@ -37,11 +39,13 @@ function turbulentBox(D: number): Problem {
  * them. With `dtMax`, both take that step (the solver's own would be shorter past three
  * dimensions: its signal speed counts every axis).
  */
-async function compareWithSim(gpu: Gpu, D: 1 | 2 | 3, n: number, steps: number, dims: number = D, nw = n, dtMax?: number) {
-  const p = turbulentBox(D);
+async function compareWithSim(gpu: Gpu, D: 1 | 2 | 3, n: number, steps: number, dims: number = D, nw = n, dtMax?: number, driving?: Partial<DriveParams>) {
+  const p = { ...turbulentBox(D), ...(driving ? { driving } : {}) };
   const over = { ndim: D, tEnd: Infinity, ...(dtMax ? { dtMax } : {}) };
-  const sim = await Sim.create(gpu, configFor({ ...p, hyper: undefined }, n, over));
+  // (The solver first: it leaves the device's driving buffer without modes, which the uniform
+  // grid then fills with its own.)
   const simN = await SimN.create(gpu, configFor({ ...p, hyper: { dims, nw } }, n, over));
+  const sim = await Sim.create(gpu, configFor({ ...p, hyper: undefined }, n, over));
   try {
     const u0 = await readTexture(sim.device, sim.state[sim.cur][0], sim.nx, 4, sim.nz, sim.ny);
     const cells = sim.nx * sim.ny * sim.nz;
@@ -142,6 +146,38 @@ async function higher(gpu: Gpu, D: number, n: number, steps: number) {
   }
 }
 
+/**
+ * Gas at rest in a box of D dimensions, stirred by modes held still (a correlation time of 1e6):
+ * for a short time the velocity is a t, so the kinetic energy is <|a|^2> t^2 / 2, with <|a|^2>
+ * the box mean of the modes' own amplitudes, half the sum of |ar|^2 + |ai|^2. Gives the kinetic
+ * energy over that, and the largest density change.
+ */
+async function stirred(gpu: Gpu, D: number, n: number, steps: number, zeta: number) {
+  const driving: DriveParams = { accel: 2, tau: 1e6, kMin: 1, kMax: 2, zeta, seed: 7 };
+  const p: Problem = {
+    ...turbulentBox(Math.min(D, 3)),
+    id: `hyper-stirred-${D}`,
+    driving,
+    hyper: { dims: D, init: () => (x) => ({ rho: 1, v: x.map(() => 0) }) },
+  };
+  const sim = await SimN.create(gpu, configFor(p, n, { ndim: Math.min(D, 3) as 1 | 2 | 3, tEnd: Infinity, dtMax: 1e-3 }));
+  try {
+    const enc = gpu.device.createCommandEncoder();
+    sim.encodeSteps(enc, steps);
+    gpu.device.queue.submit([enc.finish()]);
+    const d = await sim.diagnostics();
+    const f = new Float32Array(packHyperDrive(driving, new Array<number>(D).fill(1)));
+    const count = hyperDriveModes(D, 1, 2).length;
+    let a2 = 0;
+    for (let m = 0; m < count; m++) for (let i = 8; i < 24; i++) a2 += 0.5 * f[8 + 24 * m + i] ** 2;
+    const state = await sim.readState();
+    const drho = state[0].reduce((s, r) => Math.max(s, Math.abs(r - 1)), 0);
+    return { ratio: d.eKin / (0.5 * a2 * d.t * d.t), drho, modes: count, t: d.t };
+  } finally {
+    sim.destroy();
+  }
+}
+
 export const HYPER_TESTS: TestDef[] = [
   {
     id: 'hyper-vs-sim',
@@ -191,6 +227,34 @@ export const HYPER_TESTS: TestDef[] = [
         m[`d${D}_mach_rms`] = r.mach;
         m[`d${D}_t`] = r.t;
         pass &&= r.finite && r.mass < 1e-6 && r.mom < 1e-5 && r.kinetic < 1;
+      }
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'hyper-driving',
+    name: 'D-dimensional solver: turbulence driving',
+    criterion:
+      'at D = 3 a stirred turbulent box takes the uniform grid\'s 20 steps (density and momentum within 1e-5, solenoidal and the natural mix); at D = 4 and 5 gas at rest stirred by modes held still gains <|a|^2> t^2 / 2 of kinetic energy within 1% by t = 0.005, and a solenoidal stir changes the density less than a twentieth as much as a compressive one',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      for (const zeta of [1, 0.5]) {
+        const r = await compareWithSim(gpu, 3, 32, 20, 3, 32, undefined, { accel: 2, tau: 0.5, kMin: 1, kMax: 2, zeta, seed: 5 });
+        m[`d3_zeta${zeta}_density`] = r.rho;
+        m[`d3_zeta${zeta}_momentum`] = r.mom;
+        pass &&= r.rho < 1e-5 && r.mom < 1e-5 && r.steps === 20;
+      }
+      for (const [D, n] of [[4, 16], [5, 8]] as const) {
+        // (Short, t = 0.005: the pressure a compressive stir builds pushes back as (k c_s t)^2.)
+        const sol = await stirred(gpu, D, n, 5, 1);
+        const comp = await stirred(gpu, D, n, 5, 0);
+        m[`d${D}_modes`] = sol.modes;
+        m[`d${D}_energy_ratio`] = sol.ratio;
+        m[`d${D}_energy_ratio_compressive`] = comp.ratio;
+        m[`d${D}_density_change_solenoidal`] = sol.drho;
+        m[`d${D}_density_change_compressive`] = comp.drho;
+        pass &&= Math.abs(sol.ratio - 1) < 0.01 && Math.abs(comp.ratio - 1) < 0.01 && sol.drho < comp.drho / 20;
       }
       return { pass, metrics: m };
     },

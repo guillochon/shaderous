@@ -755,7 +755,7 @@
       "kMax": {
        "type": "number",
        "title": "Driving band, shortest",
-       "description": "The shortest wavelengths driven, as wavelengths per box side (at most 64 wavevectors are kept, the longest first)",
+       "description": "The shortest wavelengths driven, as wavelengths per box side (at most 64 wavevectors are kept, the longest first; 256 in a box of more than three dimensions)",
        "minimum": 1,
        "maximum": 16
       },

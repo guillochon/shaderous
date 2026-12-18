@@ -165,7 +165,7 @@ by `npm run gen`.
 | `drive` | Settings | Driving acceleration. Turbulence driving: the root-mean-square acceleration of a random force that stirs the gas at large scales (a band of wavelengths, correlated over a time τ). The gas reaches speeds of about (accel × box / band)^½ where it balances the dissipation. 0 is off |
 | `dtau` | Settings | Driving correlation time τ. How long the random force keeps its pattern (its Ornstein-Uhlenbeck correlation time) |
 | `dkmin` | Settings | Driving band, longest. The longest wavelengths driven, as wavelengths per box side |
-| `dkmax` | Settings | Driving band, shortest. The shortest wavelengths driven, as wavelengths per box side (at most 64 wavevectors are kept, the longest first) |
+| `dkmax` | Settings | Driving band, shortest. The shortest wavelengths driven, as wavelengths per box side (at most 64 wavevectors are kept, the longest first; 256 in a box of more than three dimensions) |
 | `dzeta` | Settings | Solenoidal share ζ. What the force stirs: 1 swirls only (solenoidal, no compression), 0 compresses only, 0.5 the natural mix |
 | `dseed` | Settings | Driving seed. Which random force: each seed gives another, and the same seed the same run |
 | `gravity` | Settings | Gravity: off, constant, periodic, isolated. Off, a uniform field, or the self-gravity of the gas. Point masses pull either way |

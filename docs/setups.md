@@ -575,7 +575,7 @@ default, and what it does. A number out of its range is held to it when the file
 | `physics.driving.accel` | Driving acceleration | a number, 0 to 1e+30. Default `0` | Turbulence driving: the root-mean-square acceleration of a random force that stirs the gas at large scales (a band of wavelengths, correlated over a time τ). The gas reaches speeds of about (accel × box / band)^½ where it balances the dissipation. 0 is off |
 | `physics.driving.tau` | Driving correlation time τ | a number, 0.000001 to 1e+30. Default `0.5` | How long the random force keeps its pattern (its Ornstein-Uhlenbeck correlation time) |
 | `physics.driving.kMin` | Driving band, longest | a number, 1 to 16. Default `1` | The longest wavelengths driven, as wavelengths per box side |
-| `physics.driving.kMax` | Driving band, shortest | a number, 1 to 16. Default `2` | The shortest wavelengths driven, as wavelengths per box side (at most 64 wavevectors are kept, the longest first) |
+| `physics.driving.kMax` | Driving band, shortest | a number, 1 to 16. Default `2` | The shortest wavelengths driven, as wavelengths per box side (at most 64 wavevectors are kept, the longest first; 256 in a box of more than three dimensions) |
 | `physics.driving.zeta` | Solenoidal share ζ | a number, 0 to 1. Default `1` | What the force stirs: 1 swirls only (solenoidal, no compression), 0 compresses only, 0.5 the natural mix |
 | `physics.driving.seed` | Driving seed | a whole number, 0 to 1000000000. Default `1` | Which random force: each seed gives another, and the same seed the same run |
 | `physics.gravity` | Gravity | `off`, `constant`, `periodic`, `isolated`. Default `off` | Off, a uniform field, or the self-gravity of the gas. Point masses pull either way |

@@ -73,7 +73,6 @@ export function hyperUnsupported(c: SimConfig): string | null {
   if (c.amrLevels > 0) return 'no adaptive mesh';
   if ([...c.bcLo, ...c.bcHi].some((b) => b !== 0)) return 'periodic faces only';
   if (c.gravity !== 'off' || c.gext.some((g) => g !== 0)) return 'no gravity';
-  if (c.driving.accel > 0) return 'no turbulence driving yet';
   if (c.viscosity > 0 || c.conductivity > 0 || c.resistivity > 0) return 'no viscosity, conduction or resistivity';
   if (c.cooling !== 'off') return 'no cooling';
   if (c.relativity !== 'off') return 'Newtonian gas only';
