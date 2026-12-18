@@ -23,6 +23,8 @@ describe('preset descriptions', () => {
       );
       expect(labels).toContain('Numerics and code:');
       for (const text of about) {
+        // The setup reader's limit on a piece of text (setup/codec.ts).
+        expect(text.length, 'a paragraph under 4000 characters').toBeLessThanOrEqual(4000);
         // Unicode look-alikes for symbols belong in TeX.
         expect(text.replace(/\[[^\]]*\]\([^)]*\)/g, ''), 'Greek letters in TeX').not.toMatch(/[Α-ω₀-₉⁰-⁹]/);
         for (const m of text.matchAll(MARK)) {

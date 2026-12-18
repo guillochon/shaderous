@@ -262,6 +262,21 @@ describe('setups no preset has', () => {
     expect(worst).toBeLessThan(1e-6);
   });
 
+  it('puts a region’s total energy in the cells it holds, in 1D, 2D and 3D', () => {
+    const n = 32;
+    const dx = 1 / n;
+    for (const ndim of [1, 2, 3] as const) {
+      const at = read({ background: { rho: 1, p: 1e-12 }, parts: [{ kind: 'region', shape: { type: 'sphere', radiusCells: 3.5 }, energy: 1 }] }).init(n, eos, ndim, {});
+      // The cells as the run samples them: a 1D run's line is y = z = 0, a 2D run's plane z = 0.
+      const c = (i: number) => (i + 0.5) * dx - 0.5;
+      let e = 0;
+      for (let k = 0; k < (ndim > 2 ? n : 1); k++)
+        for (let j = 0; j < (ndim > 1 ? n : 1); j++)
+          for (let i = 0; i < n; i++) e += ((at(c(i), ndim > 1 ? c(j) : 0, ndim > 2 ? c(k) : 0).p - 1e-12) / (2 / 3)) * dx ** ndim;
+      expect(e, `${ndim}D`).toBeCloseTo(1, 6);
+    }
+  });
+
   it('paints regions with species over a background, in the order of the parts', () => {
     const p = read({ physics: { species: ['he4', 'h1'] }, background: { rho: 1, p: 1, X: { h1: 1 } }, parts: [
       { kind: 'region', shape: { type: 'sphere', radius: 0.2 }, rho: 4, X: { he4: 1 } },
