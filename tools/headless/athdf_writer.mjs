@@ -70,6 +70,7 @@ function buffersOf(snap) {
   add(snap.levels);
   add(snap.locations);
   add(snap.faces);
+  add(snap.quantum);
   add(snap.eint);
   for (const a of Object.values(snap.data ?? {})) add(a);
   for (const a of Object.values(snap.particles ?? {})) add(a);

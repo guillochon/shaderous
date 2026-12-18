@@ -15,7 +15,7 @@ import { EOS_LABELS, eosHasEnergy } from '../eos/eos';
 import { FUNCTIONS } from './expr';
 import { FLOWS } from './parts/flow';
 import { FIELDS, GRAVITY_MODES, LIMITER_KINDS, RIEMANN_KINDS } from '../problems/types';
-import { VIEW_MODES } from '../render/view_options';
+import { MAX_CONTOURS, MAX_DIST, MIN_DIST, VIEW_MODES } from '../render/view_options';
 import { COLORMAPS } from '../render/transfer';
 import { COMPOSITIONS } from '../units/composition';
 import { ANEOS_CODE_CREDIT, ANEOS_CREDITS, ANEOS_LABELS, ANEOS_MATERIALS } from '../eos/aneos';
@@ -314,6 +314,31 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
         parts(s).some((p) => ['obstacle', 'inflow', 'tunnel', 'orbit'].includes(p.kind));
     },
   },
+  'flow.quantum': { label: 'A fuzzy dark matter wavefunction', of: (s) => parts(s).some((p) => !!flowDef(p)?.quantum) },
+  // What a fuzzy dark matter wavefunction (fdm/fdm_run.ts) does not take: there is no gas, only the wavefunction on a periodic uniform 3D cube.
+  'quantum.blocked': {
+    label: 'Gas physics, other parts, physical units, mirror symmetry, curved coordinates or an adaptive mesh',
+    of: (s) => {
+      const ph = s.physics ?? {};
+      const om = ph.rotation?.omega ?? [0, 0, 0];
+      return (s.domain?.geometry ?? 'cartesian') !== 'cartesian' ||
+        (s.domain?.mirror !== undefined && s.domain.mirror !== 'none') ||
+        !!s.domain?.units ||
+        (s.domain?.amr ?? 0) > 0 ||
+        (ph.eos ?? 'ideal') !== 'ideal' ||
+        (ph.relativity ?? 'off') !== 'off' ||
+        (ph.pressure ?? 'explicit') !== 'explicit' ||
+        (ph.reference ?? 'off') !== 'off' ||
+        !!ph.burn || (ph.radiation ?? 'off') !== 'off' || (ph.cooling ?? 'off') !== 'off' ||
+        (ph.viscosity ?? 0) > 0 || (ph.conductivity ?? 0) > 0 || (ph.resistivity ?? 0) > 0 ||
+        (ph.driving?.accel ?? 0) > 0 || !!ph.shear || !!ph.cosmology || !!ph.cutCells ||
+        !!ph.sinks || !!ph.stars || !!ph.metric?.evolve ||
+        om.some((v) => v !== 0) || (ph.frame ?? 'inertial') !== 'inertial' ||
+        uniformG(s).some((v) => v !== 0) || (ph.startDamping?.rate ?? 0) > 0 ||
+        FACTS['species.any'].of(s) === true ||
+        parts(s).some((p) => !flowDef(p)?.quantum);
+    },
+  },
 };
 
 /** A setup's facts, all of them. */
@@ -379,7 +404,7 @@ const HYPER_DIMS: Choice[] = [6, 5, 4].map((D) => ({
     { fact: 'physics.relativity', is: 'off', reason: HYPER_ONLY },
     { fact: 'domain.geometry', is: 'cartesian', reason: 'In Cartesian coordinates' },
   ],
-  excludes: (['magnetic', 'radiation', 'species.any', 'parts.mass', 'parts.star', 'parts.disk', 'parts.body', 'parts.moving', 'parts.galaxy', 'parts.damping', 'physics.shear', 'physics.cosmology'] as const).map((fact) => ({ fact, reason: HYPER_ONLY })),
+  excludes: (['magnetic', 'radiation', 'species.any', 'parts.mass', 'parts.star', 'parts.disk', 'parts.body', 'parts.moving', 'parts.galaxy', 'parts.damping', 'physics.shear', 'physics.cosmology', 'flow.quantum'] as const).map((fact) => ({ fact, reason: HYPER_ONLY })),
 }));
 /** 3D, or 2D in (R, z): bodies of revolution about the axis. */
 const IN_SPACE: Rule[] = [{ fact: 'domain.space3' }];
@@ -416,12 +441,19 @@ export const OPTIONS: Option[] = [
   { path: 'view.lo', label: 'Color range from', tip: 'The lower end of a color range the setup opens with and holds, instead of one fitted to the data as the run goes (with the upper end; in code units, for the opening field)', page: 'run', control: num(), apply: 'live' },
   { path: 'view.hi', label: 'Color range to', tip: 'The upper end of that color range: held only when it is above the lower end', page: 'run', control: num(), apply: 'live' },
   { path: 'view.pitch', label: 'Camera elevation', tip: 'Elevation of the volume view’s camera when the setup opens, in radians', page: 'run', control: num(-1.5, 1.5, { step: 0.05 }), apply: 'live', default: 0.45 },
+  { path: 'view.dist', label: 'Camera distance', tip: 'Distance of the volume view’s camera from the point it orbits when the setup opens, in box lengths', page: 'run', control: num(MIN_DIST, MAX_DIST, { step: 0.1 }), apply: 'live', default: 2.6 },
+  { path: 'view.minRho', label: 'Least density drawn', tip: 'The volume view’s cut when the setup opens: density below this fraction of the way up the log range is not drawn', page: 'run', control: num(0, 1, { step: 0.05 }), apply: 'live', default: 0 },
+  { path: 'view.opacity', label: 'Fog opacity', tip: 'Opacity of the volume view’s fog when the setup opens', page: 'run', control: num(1, 300, { step: 5 }), apply: 'live', default: 100 },
+  { path: 'view.fog', label: 'Fog', tip: 'The volume view draws the gas as fog when the setup opens (off leaves the isosurfaces alone)', page: 'run', control: check, apply: 'live', default: true },
+  { path: 'view.contours', label: 'Contours', tip: 'Contour lines, isosurfaces in the volume view, when the setup opens', page: 'run', control: check, apply: 'live', default: false },
+  { path: 'view.nContours', label: 'How many contours', tip: 'The number of contours (isosurfaces in the volume view) when the setup opens', page: 'run', control: num(1, MAX_CONTOURS, { integer: true, step: 1 }), apply: 'live', default: 8 },
+  { path: 'view.surfaceOpacity', label: 'Isosurface opacity', tip: 'How opaque the volume view’s isosurfaces are when the setup opens', page: 'run', control: num(0.01, 1, { step: 0.05 }), apply: 'live', default: 0.5 },
 
   // ---- domain and grid ----
   { path: 'domain.ndim', label: 'Dimensions', tip: 'One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md)', page: 'domain', control: pick(...HYPER_DIMS, { value: 3, label: '3D', excludes: [{ fact: 'domain.geometry', is: ['cylindrical'] }] }, { value: 2, label: '2D', requires: [{ fact: 'domain.supports2d', reason: 'This setup is three-dimensional (its file says it does not make sense in 2D)' }], excludes: [{ fact: 'gravity.selfFlat', reason: 'Not available with self-gravity (but an axisymmetric (R, z) or spherical run has it)' }, { fact: 'parts.starFlat', reason: 'Not available with a star (but an axisymmetric (R, z) run takes one on its axis)' }] }, { value: 1, label: '1D', requires: [{ fact: 'domain.supports1d', reason: 'This setup is not one-dimensional (its file does not say it makes sense in 1D)' }], excludes: [{ fact: 'oneD.blocked', reason: 'Not available in 1D (docs/numerics.md section 30)' }, { fact: 'oneD.blocksOnly', reason: 'In 1D a magnetic field (up to 1024 cells), implicit pressure and the liquid (up to 2048) are on the uniform grid only, so far' }, { fact: 'parts.starLine', reason: 'Not available with a star, or with a point mass anywhere but a spherical run’s center' }] }), apply: 'restart', linkKey: 'dim' },
   { path: 'domain.n', label: 'Resolution', tip: 'Cells across the box; on an adaptive mesh, at its finest level (up to 16384 in 2D, 262144 in 1D)', page: 'domain', control: num(16, 262144, { integer: true, factor: 2 }), apply: 'restart', linkKey: 'n' },
   { path: 'domain.amr', hide: 'domain.hyper', label: 'Refinement', tip: 'Adaptive mesh: levels of refinement below the coarsest grid. 0 puts every cell at the full resolution', page: 'domain', control: num(0, MAX_AMR_LEVELS, { integer: true, step: 1 }), apply: 'restart', linkKey: 'amr',
-    excludes: [{ fact: 'physics.reference', is: ['uniform', 'column'], reason: 'Not with a reference state, which is on the uniform grid only, so far: turn Reference state off (Solver page) to refine' }] },
+    excludes: [{ fact: 'physics.reference', is: ['uniform', 'column'], reason: 'Not with a reference state, which is on the uniform grid only, so far: turn Reference state off (Solver page) to refine' }, { fact: 'flow.quantum', reason: 'The spectral solver needs a uniform grid' }] },
   { path: 'domain.box', label: 'Box size', tip: 'Side of the box, in code units: the domain is a cube of this side centered on the origin', page: 'domain', control: num(1e-12, 1e30, { factor: 2, quantity: 'length' }), apply: 'restart', default: 1 },
   { path: 'domain.geometry', hide: 'domain.hyper', label: 'Geometry', tip: 'Cartesian, or a 2D body of revolution about the y axis, in (R, z): x is then R from the axis (the lower x face) to the box side, and cells are rings; or in (r, theta): x is then r from the inner radius to the box side, y theta from pole to pole. In 3D, spherical is (r, theta, phi) over the half of space x > 0, with cones about the poles left out (Polar cut)', page: 'domain', apply: 'restart', default: 'cartesian',
     control: pick({ value: 'cartesian', label: 'Cartesian' }, { value: 'cylindrical', label: 'Axisymmetric (R, z)', requires: [{ fact: 'domain.ndim', is: [1, 2], reason: 'An axisymmetric run is two-dimensional, or one-dimensional in R' }] }, { value: 'spherical', label: 'Spherical (r, theta[, phi])' }) },
@@ -1039,6 +1071,7 @@ export function partFields(part: Part): Option[] {
   return [
     P({ path: 'name', label: 'Flow', tip: 'Which built-in initial condition', default: part.name,
       control: pick(...Object.values(FLOWS).map((f): Choice => ({ value: f.name, label: f.label, tip: f.tip, ...(f.requires ? { requires: f.requires } : {}), excludes: [
+        ...(f.excludes ?? []),
         ...(f.wholeBox ? [{ fact: 'parts.flow.whole', reason: 'Only one flow can fill the whole box' }, ...(f.liquid ? [] : [{ fact: 'physics.eos', is: 'liquid', reason: 'Not for the liquid: its densities stray far from the liquid’s one reference density' }])] : []),
         // A field given on the faces, not by a potential, is divergence-free in Cartesian
         // coordinates only: in (R, z) a radial field has B_R / R besides (random test seed 10747).

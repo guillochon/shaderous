@@ -38,7 +38,7 @@ export function snapshotReader(s: Snapshot): AthdfReader {
     variables,
     hasFaces: false,
     facesPerBlock: 0,
-    header: () => ({ ...s, data: {}, faces: undefined, particles: undefined }),
+    header: () => ({ ...s, data: {}, faces: undefined, particles: undefined, quantum: undefined }),
     read: (name, b0, b1) => s.data[name]!.subarray(b0 * cells, b1 * cells),
     readSlab: (name, block, z, y, x) => {
       const [bx, by] = s.blockSize;
@@ -51,17 +51,18 @@ export function snapshotReader(s: Snapshot): AthdfReader {
     readFaces: () => new Float32Array(0),
     readParticles: () => null,
     readSpacetime: () => null,
+    readQuantum: () => null,
     finish: (t) => t,
     close: () => {},
   };
 }
 
 /** What a viewer needs once to set up its mesh: the snapshot's fields but its blocks and data. */
-export type StreamHeader = Omit<Snapshot, 'levels' | 'locations' | 'data' | 'faces' | 'particles' | 'pressureAt' | 'view'>;
+export type StreamHeader = Omit<Snapshot, 'levels' | 'locations' | 'data' | 'faces' | 'particles' | 'quantum' | 'pressureAt' | 'view'>;
 
 export function streamHeader(s: Snapshot): StreamHeader {
   // (A uniform grid's as frames cut it: blocks of 16, its root grid that many blocks.)
-  const { levels: _l, locations: _p, data: _d, faces: _f, particles: _q, pressureAt: _a, view: _v, ...rest } = blocksOfUniform(snapshotReader(s)).header();
+  const { levels: _l, locations: _p, data: _d, faces: _f, particles: _q, quantum: _w, pressureAt: _a, view: _v, ...rest } = blocksOfUniform(snapshotReader(s)).header();
   return rest;
 }
 

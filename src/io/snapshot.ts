@@ -58,6 +58,8 @@ export interface Snapshot {
   particles?: SnapshotParticles;
   /** black holes with the metric evolved (SimConfig.spacetime): the metric's own run, to go on from (ShaderousMetric in an .athdf file) */
   spacetime?: SnapshotSpacetime;
+  /** fuzzy dark matter (Problem.quantum): the wavefunction (re, im) pairs, x fastest (ShaderousWavefunction in an .athdf file) */
+  quantum?: Float32Array;
   /** written by this program: enough to set the run up again exactly */
   meta?: SnapshotMeta;
   /**
@@ -216,7 +218,7 @@ export function primitivesFrom(cfg: SimConfig, u1: Float32Array, u2: Float32Arra
     out.vel2[i] = u1[4 * i + 2] / rho;
     out.vel3[i] = u1[4 * i + 3] / rho;
     out.press[i] = lazyPressure ? NaN : pressure(i);
-    out.r0[i] = u2[4 * i + 2] / rho;
+    out.r0[i] = rho > 0 ? u2[4 * i + 2] / rho : 0;
   }
   return out;
 }
@@ -391,6 +393,8 @@ export interface SnapshotSpacetime {
 export interface Restart {
   /** black holes with the metric evolved: the metric's run as saved, in place of new data */
   spacetime?: SnapshotSpacetime;
+  /** fuzzy dark matter: the wavefunction (re, im) pairs, in place of the preset's */
+  quantum?: Float32Array;
   time: number;
   steps: number;
   /** the point masses' state, laid over the preset's */

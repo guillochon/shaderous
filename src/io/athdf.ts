@@ -252,6 +252,27 @@ function writeInto(lib: Library, name: string, s0: Snapshot, gzip: number): void
     f.create_attribute('ShaderousMetricInfo', JSON.stringify(m.info));
   }
 
+  if (s.quantum) {
+    // A fuzzy dark matter run's wavefunction (Snapshot.quantum), (re, im) pairs per cell, a few z-slabs at a time.
+    const per = 2 * nx * ny;
+    const slab = Math.max(1, Math.floor((64 << 20) / (4 * per)));
+    const first = Math.min(nz, slab);
+    const set = f.create_dataset({
+      name: 'ShaderousWavefunction',
+      data: s.quantum.subarray(0, first * per),
+      shape: [first, per],
+      maxshape: [nz, per],
+      chunks: [1, per],
+      dtype: '<f4',
+      ...(gzip > 0 ? { compression: 'gzip', compression_opts: gzip } : {}),
+    });
+    if (nz > first) set.resize([nz, per]);
+    for (let k = first; k < nz; k += slab) {
+      const e = Math.min(nz, k + slab);
+      set.write_slice([[k, e], []], s.quantum.subarray(k * per, e * per));
+    }
+  }
+
   if (s.particles && s.particles.mass.length > 0) {
     // Light particles (Snapshot.particles): position, velocity and mass a row, and their flags.
     const p = s.particles;
@@ -300,6 +321,8 @@ function readFrom(lib: Library, name: string): Snapshot {
     if (particles) snap.particles = particles;
     const spacetime = r.readSpacetime();
     if (spacetime) snap.spacetime = spacetime;
+    const quantum = r.readQuantum();
+    if (quantum) snap.quantum = quantum;
     return r.finish(snap);
   } finally {
     r.close();
@@ -333,6 +356,8 @@ export interface AthdfReader {
   readParticles(): Snapshot['particles'] | null;
   /** an evolving metric's run, if the file has one (ShaderousMetric) */
   readSpacetime(): Snapshot['spacetime'] | null;
+  /** a fuzzy dark matter run's wavefunction, if the file has one (ShaderousWavefunction) */
+  readQuantum(): Snapshot['quantum'] | null;
   /** turn a snapshot read from this file into the program's axis order (a cylindrical file's) */
   finish(s: Snapshot): Snapshot;
   close(): void;
@@ -516,6 +541,18 @@ export function openAthdf(lib: Library, name: string): AthdfReader {
           fields.set(set.slice([[b, e], []]) as ArrayLike<number>, b * perBlock);
         }
         return { levels, locations, perBlock, fields, info: JSON.parse(info) as Record<string, unknown> };
+      },
+      readQuantum() {
+        const set = f.get('ShaderousWavefunction') as H5Dataset | null;
+        if (!set?.shape || set.shape.length !== 2) return null;
+        const [nz, per] = set.shape;
+        const out = new Float32Array(nz * per);
+        const slab = Math.max(1, Math.floor((64 << 20) / (4 * per)));
+        for (let k = 0; k < nz; k += slab) {
+          const e = Math.min(nz, k + slab);
+          out.set(set.slice([[k, e], []]) as ArrayLike<number>, k * per);
+        }
+        return out;
       },
       finish: (s) => (cyl ? { ...swapAxes23(s, false), ndim: 2, geometry: 'cylindrical' } : s),
       close: () => void f.close(),

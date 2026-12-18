@@ -53,6 +53,8 @@ export interface FlowDef<P = Record<string, number | boolean>> {
   wholeBox: boolean;
   /** What the setup must have for it to run (options.ts facts): its init throws without them. */
   requires?: Rule[];
+  /** What the setup must not have for it to run (options.ts facts). */
+  excludes?: Rule[];
   /**
    * A whole-box flow whose state suits the weakly compressible liquid (densities near one
    * reference). Other whole-box flows are not offered for it: their densities, a liquid
@@ -80,6 +82,11 @@ export interface FlowDef<P = Record<string, number | boolean>> {
    * carry past the GPU's 32-bit numbers.
    */
   issues?(ctx: FlowContext, p: P): string | null;
+  /**
+   * Fuzzy dark matter (Problem.quantum): the run evolves this wavefunction, of a boson with this
+   * m / hbar in code units, instead of gas. `init` then gives only its density at rest.
+   */
+  quantum?(ctx: FlowContext, p: P): { mPerHbar: number; psi: (x: number, y: number, z: number) => [number, number] };
   /** Heat put in once the stars are settled (Problem.heat). */
   heat?(ctx: FlowInitContext, p: P): (x: number, y: number, z: number, rho: number) => number | undefined;
 }

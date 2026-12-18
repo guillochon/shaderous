@@ -91,6 +91,8 @@ src/
   burn/        the nuclear network surrogate and its reference network
   debris/      bound and unbound mass, and the giant-impact census (impact.ts)
   cooling/     WGSL cooling functions and their float64 mirrors
+  fdm/         fuzzy dark matter: the wavefunction's run (fdm_run.ts), which a uniform grid
+               owns; its FFT, kick and Poisson passes, and the pass that draws it as a fluid
   species/     packing and bookkeeping of mass fractions
   amr/         block tree (tree.ts), atlas passes and the adaptive driver (amr_sim.ts);
                gravity/ for the Poisson solve on blocks
@@ -102,7 +104,7 @@ src/
   presets/     one JSON setup document per problem of the menu
   problems/    the Problem type and the libraries the parts use: Lane-Emden polytropes, cold
                white dwarfs, settle.ts (discrete hydrostatic balance)
-  reference/   float64 CPU version of the hydro scheme, exact Riemann solver
+  reference/   float64 CPU version of the hydro and fuzzy dark matter schemes, exact Riemann solver
   units/       physical constants, unit systems, composition
   validation/  the in-page validation suite (validate.html)
   io/          snapshots, Athena++ HDF5 reader and writer, checkpoints, capture

@@ -113,7 +113,7 @@ const DOCUMENT: Record<string, Schema> = {
   mesh: obj({ zones: { array: obj({ shape: { enum: ['sphere', 'cone'] }, at: 'string', r: 'number', rIn: 'number', radii: 'boolean', from: obj({ at: 'string', r: 'number', radii: 'boolean' }), to: obj({ at: 'string', r: 'number', radii: 'boolean' }), tier: 'number', below: obj({ x: 'number', y: 'number', z: 'number' }), above: obj({ x: 'number', y: 'number', z: 'number' }), name: 'string' }), max: 16 }, refineHi: 'number', refineLo: 'number', refineMasses: 'boolean', refineDense: 'number', refineRho: 'number', refineRad: 'number', timeBins: choice('mesh.timeBins'), jeansRefine: 'number' }),
   background: obj({ rho: 'number', p: 'number', v: 'vec3', s: 'number', X: 'fractions', cut: 'number', relativeTo: 'string' }),
   run: obj({ tEnd: { nullable: 'number' }, checkpointDt: 'number', tDyn: 'number', startPaused: 'boolean' }),
-  view: obj({ field: 'int', log: 'boolean', mode: choice('view.mode'), axis: choice('view.axis'), pitch: 'number', colormap: choice('view.colormap'), invert: 'boolean', lo: 'number', hi: 'number' }),
+  view: obj({ field: 'int', log: 'boolean', mode: choice('view.mode'), axis: choice('view.axis'), pitch: 'number', colormap: choice('view.colormap'), invert: 'boolean', lo: 'number', hi: 'number', dist: 'number', minRho: 'number', opacity: 'number', contours: 'boolean', nContours: 'int', surfaceOpacity: 'number', fog: 'boolean' }),
   featured: { array: FEATURED, max: 32 },
 };
 

@@ -88,5 +88,6 @@ export function hyperUnsupported(c: SimConfig): string | null {
   if (p.bodies?.length || p.moving?.length) return 'no obstacles';
   if (p.burn) return 'no burning';
   if (p.damping) return 'no damping zone';
+  if (p.quantum) return 'no fuzzy dark matter';
   return null;
 }

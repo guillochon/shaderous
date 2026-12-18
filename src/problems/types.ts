@@ -115,6 +115,7 @@ export const FIELDS = [
   'Magnetization σ', 'Energy at infinity −u_t', 'Angular momentum u_φ',
   'Lapse α', 'Conformal factor χ', 'Mean curvature K', 'Shift |β|', 'Gravitational wave r Re ψ4', 'Gravitational wave r Im ψ4', 'Hamiltonian constraint',
   'Velocity w', 'Velocity v', 'Velocity u',
+  'Phase',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -149,6 +150,14 @@ export const SPACETIME_GROUP = 'Spacetime';
  * v and u in turn, at the cut the page shows. Shown only for the axes such a run has.
  */
 export const HYPER_VELOCITY_FIELDS: readonly number[] = [50, 51, 52];
+/**
+ * Fuzzy dark matter (Problem.quantum; fdm/fdm_run.ts): the phase of the wavefunction. Shown only for
+ * such a run, which hides the fields a wavefunction does not have: temperature, the dye, pressure,
+ * Mach number, entropy, heating, refinement, the Jeans length, the timestep limit and the shock flag.
+ */
+export const PHASE_FIELD = 53;
+export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18, 20];
+export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
 export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];
 /** ANEOS materials (eos/aneos_diag.ts): the specific entropy in J/(kg K) and the mass fraction in vapor. Shown only for an ANEOS run. */
@@ -166,6 +175,7 @@ export const FIELD_MENU: { group: string; fields: number[] }[] = [
   { group: 'Magnetic field', fields: [25, 22, 23, 24, 26, 40, 27, 28, 29] },
   { group: 'Radiation', fields: [31, 32, 33, 34, 35, 36] },
   { group: SPACETIME_GROUP, fields: [43, 44, 45, 46, 47, 48, 49] },
+  { group: QUANTUM_GROUP, fields: [PHASE_FIELD] },
 ];
 /** What each field shows, for its tooltip. */
 export const FIELD_TIPS = [
@@ -222,9 +232,10 @@ export const FIELD_TIPS = [
   'A box of more than three dimensions: the velocity along w, the fourth axis, signed, at the cut shown',
   'A box of five or six dimensions: the velocity along v, the fifth axis, signed, at the cut shown',
   'A box of six dimensions: the velocity along u, the sixth axis, signed, at the cut shown',
+  'Fuzzy dark matter: the phase of the wavefunction, arg \u03c8, between \u2212\u03c0 and \u03c0. Its gradient is the velocity (times \u0127 / m)',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
-export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, 50, 51, 52]);
+export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, 50, 51, 52, PHASE_FIELD]);
 /** Fields always shown on a linear scale: the signed ones, refinement levels, the potential and the shock flag. */
 export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41, 43, 44, 46]);
 
@@ -545,7 +556,7 @@ export interface Problem {
    */
   toolScale?: { rho: number; v: number };
   /** Default view; `axis` is the slice normal in 3D (0 x, 1 y, 2 z), `pitch` the camera elevation in radians. */
-  view?: { field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; colormap?: string; invert?: boolean; lo?: number; hi?: number };
+  view?: { field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
   /**
    * A magnetic field, which makes the run ideal MHD (mhd/mhd.ts). Units: the magnetic pressure
    * is B^2 / 2, so plasma beta is 2 p / B^2.
@@ -558,6 +569,18 @@ export interface Problem {
   disk?: boolean;
   /** The setup document this problem was compiled from (setup/compile.ts), if it was. */
   setup?: SetupSpec;
+  /**
+   * Fuzzy dark matter: the run evolves a wavefunction psi under the Schr\u00f6dinger-Poisson
+   * equations instead of gas (fdm/fdm_run.ts), on a periodic uniform grid in 3D. Its density is
+   * |psi|^2; G is the preset's. `init` then only gives the density, for anything that wants
+   * it as gas.
+   */
+  quantum?: {
+    /** m / hbar, in code units, for the preset's parameters */
+    mPerHbar: (params: Record<string, number>) => number;
+    /** the initial wavefunction (real, imaginary part) at a point relative to the box center */
+    psi: (n: number, params: Record<string, number>) => (x: number, y: number, z: number) => [number, number];
+  };
   /** Returns the initial primitive state as a function of position. */
   /** `levels`: on blocks, the refinement levels above the coarsest (n is the finest grid's): what a painter that must reach the coarsest cells (a tunnel's inlet) needs */
   init(n: number, eos: Eos, ndim: 1 | 2 | 3, params: Record<string, number>, levels?: number): (x: number, y: number, z: number) => Prim;

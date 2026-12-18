@@ -51,6 +51,8 @@ export const PRESET_ORDER: readonly string[] = [
   // General relativity
   'gr-torus', 'gr-torus-spin', 'gr-torus-rz', 'gr-torus-field', 'gr-torus-field-rz', 'gr-torus-tilted', 'gr-torus-amr', 'gr-torus-field-amr', 'gr-bondi',
   'black-holes-orbit', 'black-holes-wave', 'black-holes-head-on', 'black-holes-single', 'relativistic-star', 'relativistic-star-collapse', 'relativistic-star-moving', 'relativistic-star-collision', 'relativistic-star-orbit',
+  // Fuzzy dark matter
+  'soliton-merger',
   // Tests and sandbox
   'advection', 'atmosphere', 'rock-in-water', 'empty', 'empty-mhd', 'shaderous-logo',
 ];

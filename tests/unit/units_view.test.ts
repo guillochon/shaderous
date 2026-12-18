@@ -7,9 +7,11 @@ import { displayLabel, kelvinPerCodeT, unitOf } from '../../src/units/units';
 
 describe('unit readouts', () => {
   it('assigns a measure to every view field', () => {
-    expect(FIELDS.length).toBe(53);
+    expect(FIELDS.length).toBe(54);
     // A box past three dimensions: the velocity along w, v, u.
     for (const f of [50, 51, 52]) expect(fieldMeasure(f, 5 / 3)).toBe('velocity');
+    // Fuzzy dark matter's phase, in radians.
+    expect(fieldMeasure(53, 5 / 3)).toBeNull();
     // An evolving metric's fields, in units of G = c = 1.
     for (const f of [43, 44, 45, 46, 47, 48, 49]) expect(fieldMeasure(f, 5 / 3)).toBeNull();
     // Relativity's magnetization, energy and angular momentum, in units of c = 1.

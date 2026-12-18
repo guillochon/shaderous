@@ -1663,7 +1663,7 @@
      "title": "Opening field",
      "description": "The quantity shown when the setup opens (the View panel’s Field, by its number)",
      "minimum": 0,
-     "maximum": 52
+     "maximum": 53
     },
     "log": {
      "type": "boolean",
@@ -1741,6 +1741,51 @@
      "type": "number",
      "title": "Color range to",
      "description": "The upper end of that color range: held only when it is above the lower end"
+    },
+    "dist": {
+     "type": "number",
+     "title": "Camera distance",
+     "description": "Distance of the volume view’s camera from the point it orbits when the setup opens, in box lengths",
+     "minimum": 0.05625,
+     "maximum": 6
+    },
+    "minRho": {
+     "type": "number",
+     "title": "Least density drawn",
+     "description": "The volume view’s cut when the setup opens: density below this fraction of the way up the log range is not drawn",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "opacity": {
+     "type": "number",
+     "title": "Fog opacity",
+     "description": "Opacity of the volume view’s fog when the setup opens",
+     "minimum": 1,
+     "maximum": 300
+    },
+    "contours": {
+     "type": "boolean",
+     "title": "Contours",
+     "description": "Contour lines, isosurfaces in the volume view, when the setup opens"
+    },
+    "nContours": {
+     "type": "integer",
+     "title": "How many contours",
+     "description": "The number of contours (isosurfaces in the volume view) when the setup opens",
+     "minimum": 1,
+     "maximum": 40
+    },
+    "surfaceOpacity": {
+     "type": "number",
+     "title": "Isosurface opacity",
+     "description": "How opaque the volume view’s isosurfaces are when the setup opens",
+     "minimum": 0.01,
+     "maximum": 1
+    },
+    "fog": {
+     "type": "boolean",
+     "title": "Fog",
+     "description": "The volume view draws the gas as fog when the setup opens (off leaves the isosurfaces alone)"
     }
    },
    "additionalProperties": false
@@ -6152,6 +6197,56 @@
       ],
       "additionalProperties": false,
       "description": "A shock running toward +x from x = at into gas at rest at pressure 1 whose density is 1 + amp sin(k x) (Shu & Osher 1989). The gas behind the shock is the Rankine-Hugoniot state for the shock’s Mach number and the gas’s gamma. The passive scalar marks the shocked gas."
+     },
+     {
+      "type": "object",
+      "title": "Flow: Soliton binary (fuzzy dark matter)",
+      "properties": {
+       "kind": {
+        "const": "flow"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "name": {
+        "const": "soliton-binary"
+       },
+       "m22": {
+        "type": "number",
+        "title": "Boson mass m22",
+        "default": 1,
+        "minimum": 0.1,
+        "maximum": 10
+       },
+       "rc": {
+        "type": "number",
+        "title": "Core radius (kpc)",
+        "default": 0.2,
+        "minimum": 0.05,
+        "maximum": 2
+       },
+       "sep": {
+        "type": "number",
+        "title": "Separation (kpc)",
+        "default": 3,
+        "minimum": 0,
+        "maximum": 8
+       },
+       "phase": {
+        "type": "number",
+        "title": "Phase (π)",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 2
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "additionalProperties": false,
+      "description": "Two solitons of ultralight bosons at rest along x, with the core profile of Schive et al. (2014) and a phase jump between them. The run evolves their wavefunction under the Schrödinger-Poisson equations (fdm/fdm_run.ts) in the units of jaxion: kpc, km/s and solar masses, with G = 4.30241e-6."
      },
      {
       "type": "object",

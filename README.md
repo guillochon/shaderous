@@ -150,7 +150,11 @@ degenerate electrons. It uses the methods of production simulation codes:
   detonations as initial conditions and as references, and of the 13-isotope alpha chain
   (aprox13's reactions) by a small neural network trained on the reference network's burns
   (tools/burn), for carbon-oxygen detonations, burning white dwarf collisions and the double
-  detonation of a sub-Chandrasekhar white dwarf.
+  detonation of a sub-Chandrasekhar white dwarf;
+- fuzzy dark matter: a wavefunction of ultralight bosons under the Schrödinger-Poisson equations,
+  on a periodic uniform 3D grid, with the spectral kick-drift-kick scheme and units of
+  [jaxion](https://github.com/JaxionProject/jaxion), drawn as a fluid (density, velocity,
+  potential and phase); its soliton binary merger preset is jaxion's own example.
 
 WebGPU is a graphics interface, and fitting a conservative scheme into it shaped the design.
 No face flux is ever stored: the two cells that share a face compute bit-identical fluxes, so
@@ -195,6 +199,11 @@ packets, the magnetized Kelvin-Helmholtz setup and the reconnection setups (the 
 island coalescence and X-point collapse, with resistivity) follow the WebGPU reduced-MHD solver
 of Alfred Mallet and Esrom Abraham
 ([taranis](https://alfredmallet.github.io/taranis/webgpu/rmhd2d.html)).
+
+The fuzzy dark matter solver and its soliton binary merger follow
+[jaxion](https://github.com/JaxionProject/jaxion): its scheme, its units (kpc, km/s and solar
+masses) and its `soliton_binary_merger` example, with the soliton profile of Schive et al.
+(2014).
 
 ## License
 

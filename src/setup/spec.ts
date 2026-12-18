@@ -323,6 +323,18 @@ export interface ViewSpec {
   /** a color range the setup opens with and holds (both ends, hi above lo), not one fitted to the data */
   lo?: number;
   hi?: number;
+  /** the volume view's camera distance, in box lengths */
+  dist?: number;
+  /** the volume view's least density drawn, a fraction of the way up the log range */
+  minRho?: number;
+  /** the volume view's fog opacity */
+  opacity?: number;
+  /** contours (isosurfaces in the volume view), how many, and how opaque the isosurfaces are */
+  contours?: boolean;
+  nContours?: number;
+  surfaceOpacity?: number;
+  /** the volume view's fog (off leaves the isosurfaces alone) */
+  fog?: boolean;
 }
 
 // ---- parts ----
