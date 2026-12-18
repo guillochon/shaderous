@@ -5,6 +5,7 @@
 //
 // An option whose rules do not hold keeps its place: greyed, its reasons as its tooltip and,
 // where there is no hover, as a line under it when tapped.
+import { PERIODIC } from '../../problems/boundaries';
 import { BC_CHOICES, flatten, formOf, otherForm, PART_OPTIONS, unavailable, type Choice, type Control, type Option, type Value } from '../../setup/options';
 import { partIds } from '../../setup/parts/bodies';
 import { setPath, type SetupSpec } from '../../setup/spec';
@@ -176,6 +177,7 @@ function buildField(o: Option, prefix: string, b: Build, inGroup: boolean): Fiel
   if (body.below) wrap.append(body.below);
 
   const showOk = (): boolean => {
+    if (o.hide && ctx.facts()[o.hide]) return false;
     if (!o.show) return true;
     const at = b.root + o.show.path;
     const v = ctx.read(at) ?? b.all.find((k) => b.root + k.path === at)?.default;
@@ -388,7 +390,9 @@ function makeControl(o: Option, control: Control, path: string, id: string, b: B
       const target = () => (path === 'domain.bc' && ctx.facts()['domain.ndim'] === 2 && ctx.read('domain.bc2d') !== undefined ? 'domain.bc2d' : path);
       const faces = (): { lo: number[]; hi: number[] } => {
         const v = ctx.read(target()) as { lo?: number[]; hi?: number[] } | undefined;
-        const side = (s: number[] | undefined) => [0, 1, 2].map((a) => (typeof s?.[a] === 'number' ? s[a] : 1));
+        // (A box past three dimensions is periodic where its document says nothing: setup/compile.ts.)
+        const none = ctx.facts()['domain.hyper'] ? PERIODIC : 1;
+        const side = (s: number[] | undefined) => [0, 1, 2].map((a) => (typeof s?.[a] === 'number' ? s[a] : none));
         return { lo: side(v?.lo), hi: side(v?.hi) };
       };
       const selects: { side: 'lo' | 'hi'; axis: number; select: HTMLSelectElement; row: HTMLElement }[] = [];

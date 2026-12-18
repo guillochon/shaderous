@@ -70,12 +70,12 @@
    "properties": {
     "ndim": {
      "enum": [
-      3,
+      1,
       2,
-      1
+      3
      ],
      "title": "Dimensions",
-     "description": "One, two or three dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve"
+     "description": "One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md)"
     },
     "n": {
      "type": "integer",

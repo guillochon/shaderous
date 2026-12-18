@@ -17,7 +17,7 @@ import { domainLo } from '../domain';
 import type { HyperSpec } from '../problems/types';
 import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
 import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, hyperCode, hyperGrid, packing, predFields, stateFields, WG, type HyperGrid, type Packing } from './gen';
-import { hyperDims, hyperSides } from './shape';
+import { hyperBytes, hyperDims, hyperSides } from './shape';
 
 type Pipe = GPUComputePipeline;
 
@@ -130,7 +130,7 @@ export class SimN implements Simulation {
 
   /** Bytes the grid's buffers take on the GPU. */
   static bytes(D: number, cells: number): number {
-    return 4 * cells * (2 * stateFields(D) + predFields(D));
+    return hyperBytes(D, cells);
   }
 
   writeParams() {
@@ -458,9 +458,9 @@ export class SimN implements Simulation {
   }
 
   status(): string {
-    if (this.D <= 3) return `${this.D}D box on the D-dimensional solver`;
+    if (this.D <= 3) return 'on the D-dimensional solver';
     const names = ['w', 'v', 'u'];
-    return `${this.D}D box, cut at ${this.cutAt.map((c, j) => `${names[j]} = ${((c + 0.5) / this.grid.sides[3 + j]).toFixed(3)}`).join(', ')}`;
+    return `cut at ${this.cutAt.map((c, j) => `${names[j]} = ${((c + 0.5) / this.grid.sides[3 + j]).toFixed(3)}`).join(', ')}`;
   }
 
   destroy() {

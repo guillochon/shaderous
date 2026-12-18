@@ -13,7 +13,7 @@
 import { meshSilhouette } from '../../geometry/store';
 import { zoneAt, type Zone } from '../../amr/zones';
 import { zoneOf } from '../../setup/zones';
-import { BOUNDARIES } from '../../problems/boundaries';
+import { BOUNDARIES, PERIODIC } from '../../problems/boundaries';
 import { boxFrame, boxPivot, eulerOf, rotationMatrix } from '../../setup/parts/region';
 import { buildSetupBodies, type BuiltSetup } from '../../setup/check';
 import { BC_CHOICES } from '../../setup/options';
@@ -178,7 +178,8 @@ export function sceneOf(spec: SetupSpec): Scene {
   const { box, ndim, dx, ids } = built;
   const d = spec.domain ?? {};
   const bc = (ndim === 2 && d.bc2d) || d.bc;
-  const side = (s: readonly number[] | undefined) => [0, 1, 2].map((a) => (typeof s?.[a] === 'number' ? s[a] : 1));
+  // (A box past three dimensions is periodic unless it says otherwise: setup/compile.ts.)
+  const side = (s: readonly number[] | undefined) => [0, 1, 2].map((a) => (typeof s?.[a] === 'number' ? s[a] : d.hyper ? PERIODIC : 1));
   const placed = new Set(parts.flatMap((p) => (p.kind === 'orbit' && Array.isArray(p.of) ? p.of : [])));
   const bodies: SceneBody[] = [];
   const b = built.bodies;

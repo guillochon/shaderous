@@ -109,6 +109,8 @@ function optionFeatures(options: Option[], idPrefix: string, type: 'option' | 'p
       for (const ch of c.choices) {
         if (isDefault(o, ch.value) || (o.path === 'shape.type' && ch.value === 'mesh')) continue;
         if (c.choices.length === 1) continue;
+        // (A box past three dimensions is the D-dimensional solver's: its validation tests check it, hyper-vs-sim and hyper-higher.)
+        if (o.path === 'domain.ndim' && Number(ch.value) > 3) continue;
         out.push({ ...base, id: `${idPrefix}${o.path}=${ch.value}`, choice: ch });
       }
     } else if (c.type === 'group' && c.forms) {

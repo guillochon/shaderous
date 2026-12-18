@@ -1,4 +1,6 @@
 // Interactive front end: controls, frame loop with adaptive substepping, diagnostics panel.
+import { gridSize, hyperBytes, HYPER_RES } from '../hyper/shape';
+import type { HyperSpec } from '../problems/types';
 import { LENS_MAX } from '../render/lens_box';
 import { BUILD, reportError, setAdapterInfo } from './errors';
 import { decodeLink, DEFAULT_SETUP, encodeLink, snapshotSettings, viewDefaults, MAX_CONTOURS, MAX_DIST, MAX_ZOOM, MAX_ZOOM_1D, MIN_DIST, type LinkOverrides, type LinkProfiles } from './link';
@@ -139,8 +141,11 @@ function viewChip(): { tag: string; text: string; title: string } | null {
 function maxZoom(): number {
   return cfg?.ndim === 1 ? Math.min(MAX_ZOOM_1D, Math.max(MAX_ZOOM, cfg.n / 4)) : MAX_ZOOM;
 }
-/** The grid's size as the page writes it: 512², 128³, or 4096 cells in 1D. */
-const gridLabel = (n: number, ndim: 1 | 2 | 3) => (ndim === 1 ? `1D, ${n} cells` : `${n}${ndim === 2 ? '²' : '³'}`);
+/**
+ * The grid's size as the page writes it: 512², 128³, or 4096 cells in 1D; a box of more
+ * dimensions (Problem.hyper) as 64⁴, or 64³ × 32 where its axes past z have another side.
+ */
+const gridLabel = (n: number, ndim: 1 | 2 | 3, hyper?: HyperSpec) => (hyper && hyper.dims > 3 ? gridSize(n, hyper.dims, hyper.nw) : ndim === 1 ? `1D, ${n} cells` : `${n}${ndim === 2 ? '²' : '³'}`);
 // Largest uniform grids offered; beyond these the mesh must be adaptive. A phone, or a device
 // that crashed before, offers only the ones within its memory budget (gpu/memory.ts).
 // (A uniform 1D or 2D grid past a 3D texture's side runs on blocks with no levels: domain.ts
@@ -1681,7 +1686,7 @@ function syncControls() {
   const self = isSelfGravity(cfg.gravity);
   $('sum-time').textContent = `${Number.isFinite(cfg.tEnd) ? `to t = ${+cfg.tEnd.toPrecision(6)}` : 'no end'}${ckpt.on ? `, checkpoints every ${+ckpt.every.toPrecision(6)}` : ''}`;
   // What the Setup dialog holds, at a glance: the grid and the gas.
-  $('setup-sum').textContent = `${cfg.viewOnly && !pending ? `View only${cfg.restart && viewNote ? ` (${viewNote})` : ''} · ` : ''}${gridLabel(g.n, g.ndim)}${g.levels ? `, ${g.levels} level${g.levels > 1 ? 's' : ''}` : ''} · ${gProblem.mhd ? 'MHD' : 'Gas'} · ${EOS_LABELS[pending?.pick ? gProblem.eos : cfg.eos]}`;
+  $('setup-sum').textContent = `${cfg.viewOnly && !pending ? `View only${cfg.restart && viewNote ? ` (${viewNote})` : ''} · ` : ''}${gridLabel(g.n, g.ndim, gProblem.hyper)}${g.levels ? `, ${g.levels} level${g.levels > 1 ? 's' : ''}` : ''} · ${gProblem.mhd ? 'MHD' : 'Gas'} · ${EOS_LABELS[pending?.pick ? gProblem.eos : cfg.eos]}`;
   showCheckpoints();
   // Fields this run cannot show: a z velocity in 2D, heating without a cooling function, and
   // refinement levels on a uniform grid.
@@ -1974,6 +1979,14 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 
 /** The grid a preset gets for the one asked for: what it supports and what fits in GPU memory. */
 function resolveGrid(problem: Problem, n: number, ndim: 1 | 2 | 3, levels: number) {
+  // A box past three dimensions (src/hyper/): uniform, at a side of its own menu whose grid fits
+  // in GPU memory (the largest such below the one asked for; the smallest if none does).
+  const h = problem.hyper;
+  if (h && h.dims > 3) {
+    const cells = (m: number) => m ** 3 * (h.nw ?? m) ** (h.dims - 3);
+    const fit = HYPER_RES.filter((m) => m <= n && hyperBytes(h.dims, cells(m)) <= memoryBudget());
+    return { n: fit.length ? fit[fit.length - 1] : HYPER_RES[0], ndim: 3 as const, levels: 0 };
+  }
   if (ndim === 1 && !problem.supports1d) ndim = 2;
   if (ndim === 2 && !problem.supports2d) ndim = 3;
   // An axisymmetric (R, z) problem is two-dimensional (or one-dimensional in R), whatever was
@@ -3340,6 +3353,8 @@ const setupHost: SetupHost = {
   memory(spec) {
     const d = spec.domain ?? {};
     const [n, ndim, levels] = [d.n ?? cfg.n, d.ndim ?? cfg.ndim, d.amr ?? cfg.amrLevels];
+    // A box of more dimensions: its own buffers (src/hyper/sim_n.ts).
+    if (d.hyper) return { need: hyperBytes(d.hyper.dims, n ** Math.min(d.hyper.dims, 3) * (d.hyper.nw ?? n) ** Math.max(0, d.hyper.dims - 3)), budget: memoryBudget() };
     return { need: gridBytes(n, ndim, levels), budget: memoryBudget() };
   },
   refusal(spec) {
@@ -8500,7 +8515,7 @@ function tick(now: number) {
  */
 function statusLine(s: Simulation, live: boolean): string {
   const u = units();
-  const parts = [gridLabel(cfg.n, cfg.ndim)];
+  const parts = [gridLabel(cfg.n, cfg.ndim, cfg.problem.hyper)];
   if (live) parts.push(`${fps.toFixed(0)} fps`);
   if (lastDiag) parts.push(`t = ${u.fmt(lastDiag.t, 'time')}`);
   // Comoving coordinates: where the expansion is.

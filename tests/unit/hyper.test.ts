@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { groups2, hyperCode, hyperGrid, packing, predFields, stateFields } from '../../src/hyper/gen';
 import { hyperOfSetup, shellModes } from '../../src/hyper/init';
-import { hyperDims, hyperSides, hyperUnsupported } from '../../src/hyper/shape';
+import { gridSize, hyperBytes, hyperDims, hyperSides, hyperUnsupported, setSpecDims, specDims } from '../../src/hyper/shape';
 import { readSetup, formatSetup } from '../../src/setup/codec';
 import { compileSetup } from '../../src/setup/compile';
 import { emptySetup, type SetupSpec } from '../../src/setup/spec';
@@ -135,5 +135,35 @@ describe('the initial states', () => {
     visit(0);
     expect(Math.sqrt(v2 / cells) / 2).toBeCloseTo(0.7, 6);
     expect(div).toBeLessThan(1e-6);
+  });
+});
+
+describe('the page\'s words for the box', () => {
+  it('writes its size with its own exponent', () => {
+    expect(gridSize(64, 4)).toBe('64⁴');
+    expect(gridSize(32, 6, 32)).toBe('32⁶');
+    expect(gridSize(64, 4, 32)).toBe('64³ × 32');
+    expect(gridSize(64, 5, 16)).toBe('64³ × 16²');
+  });
+
+  it('counts its memory as SimN allocates it', () => {
+    // 64^4, D = 4: the state (5 fields) twice and the half step (7 fields).
+    expect(hyperBytes(4, 64 ** 4)).toBe(4 * 64 ** 4 * 17);
+  });
+
+  it('moves a document between the usual grid and a box past three dimensions', () => {
+    const s = box4();
+    expect(specDims(s)).toBe(4);
+    setSpecDims(s, 6);
+    expect(s.domain!.hyper).toMatchObject({ dims: 6, nw: 8 });
+    expect(s.domain!.ndim).toBe(3);
+    setSpecDims(s, 2);
+    expect(s.domain!.hyper).toBeUndefined();
+    expect(specDims(s)).toBe(2);
+    const plain: SetupSpec = { ...emptySetup(), domain: { ndim: 3, amr: 2, bc: { lo: [1, 1, 1], hi: [1, 1, 1] } } };
+    setSpecDims(plain, 4);
+    // (No refinement, and the faces left to the box's own default, periodic.)
+    expect(plain.domain).toEqual({ ndim: 3, hyper: { dims: 4 } });
+    expect(compileSetup({ ...plain, physics: { eos: 'barotropic' } }).problem.bcLo).toEqual([0, 0, 0]);
   });
 });

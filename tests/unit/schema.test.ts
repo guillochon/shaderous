@@ -1,6 +1,7 @@
 // One source for every list that describes the interface: the option table, the view's
 // settings and the link's keys. These tests fail when a copy of one of them (in the document
 // codec, the docs or the headless tools) says something else.
+import { setSpecDims } from '../../src/hyper/shape';
 import { describe, expect, it } from 'vitest';
 import { PRESET_FILES, PRESET_IDS, presetSpec } from '../../src/presets/index';
 import { formatSetup, readSetup, SETUP_SCHEMA_URL, setupJsonSchema } from '../../src/setup/codec';
@@ -44,10 +45,13 @@ describe('the document codec and the option table', () => {
   it.each(general.map((o) => [o.path, o] as const))('%s: the codec takes each choice and no other', (path, o) => {
     const build = (v: unknown) => {
       const s = emptySetup();
-      setPath(s, path, v);
+      // (Dimensions past three are written as a box on the D-dimensional solver, domain.hyper, as the setup dialog writes them.)
+      if (path === 'domain.ndim' && Number(v) > 3) setSpecDims(s, Number(v));
+      else setPath(s, path, v);
       return s;
     };
-    for (const v of choicesOf(o)) expect(reads(build, path, v), `${path} = ${v}`).toBe(true);
+    const at = (v: unknown) => (path === 'domain.ndim' && Number(v) > 3 ? 'domain.hyper.dims' : path);
+    for (const v of choicesOf(o)) expect(reads(build, at(v), v), `${path} = ${v}`).toBe(true);
     expect(reads(build, path, stranger(o)), `${path} = a value that is no choice`).toBe(false);
   });
 
