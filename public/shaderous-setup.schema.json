@@ -163,7 +163,9 @@
        "enum": [
         "f32",
         "f16"
-       ]
+       ],
+       "title": "Precision",
+       "description": "A box of more than three dimensions: how its state is stored. Half precision (f16, about three significant digits) halves the memory, so a box of twice the cells fits: 128^4 in 8.6 GB rather than 17. Every step is still computed in single precision, and its result rounded up or down at random, weighted by nearness, so that the rounding does not drift: at 64^4 the stirred 4D box’s Mach number and density spread agree with single precision within 0.2%. Needs a GPU with shader-f16 (most desktop GPUs)"
       },
       "init": {
        "type": "object",

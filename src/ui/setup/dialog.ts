@@ -739,7 +739,7 @@ function build() {
     // (domain.hyper), with the grid's own dimensions three.
     if (path === 'domain.ndim' && (Number(value) > 3 || draft.domain?.hyper)) setSpecDims(draft, value === undefined ? 3 : Number(value));
     else setPath(draft, path, value);
-    if (path === 'domain.ndim' || path === 'domain.n' || path === 'domain.amr') fixGrid(path);
+    if (path === 'domain.ndim' || path === 'domain.n' || path === 'domain.amr' || path === 'domain.hyper.precision') fixGrid(path);
     // A part's choice that brings fields of its own (a shape's kind, an orbit's) brings their
     // defaults with it: the compiler reads a box's corners, it does not make them up.
     const zm = /^mesh\.zones\.(\d+)\.shape$/.exec(path);
