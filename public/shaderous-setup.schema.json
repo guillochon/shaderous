@@ -70,12 +70,12 @@
    "properties": {
     "ndim": {
      "enum": [
-      3,
+      1,
       2,
-      1
+      3
      ],
      "title": "Dimensions",
-     "description": "One, two or three dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve"
+     "description": "One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md)"
     },
     "n": {
      "type": "integer",
@@ -149,6 +149,46 @@
      ],
      "title": "Geometry",
      "description": "Cartesian, or a 2D body of revolution about the y axis, in (R, z): x is then R from the axis (the lower x face) to the box side, and cells are rings; or in (r, theta): x is then r from the inner radius to the box side, y theta from pole to pole. In 3D, spherical is (r, theta, phi) over the half of space x > 0, with cones about the poles left out (Polar cut)"
+    },
+    "hyper": {
+     "type": "object",
+     "properties": {
+      "dims": {
+       "type": "integer"
+      },
+      "nw": {
+       "type": "integer"
+      },
+      "init": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "enum": [
+          "rest",
+          "wave",
+          "modes"
+         ]
+        },
+        "amp": {
+         "type": "number"
+        },
+        "kMin": {
+         "type": "number"
+        },
+        "kMax": {
+         "type": "number"
+        },
+        "count": {
+         "type": "integer"
+        },
+        "seed": {
+         "type": "integer"
+        }
+       },
+       "additionalProperties": false
+      }
+     },
+     "additionalProperties": false
     },
     "rMin": {
      "type": "number",

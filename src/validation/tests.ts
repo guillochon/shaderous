@@ -48,6 +48,7 @@ import { RefMhd } from '../reference/mhd';
 import { setMhdScratchBytes } from '../mhd/amr_mhd';
 import { BS, PAD as PAD_BLOCK } from '../amr/tree';
 import { FRAME_TESTS } from './frames';
+import { HYPER_TESTS } from './hyper';
 import { cavityError, GHIA_RE100, LIQUID_TESTS } from './liquid';
 import { ANEOS_TESTS } from './aneos';
 import { PSPLIT_TESTS } from './psplit';
@@ -4790,6 +4791,8 @@ export const TESTS: TestDef[] = [
   ...FDM_TESTS,
   // Sinks, sources and tracers that move with the gas (validation/with_gas.ts).
   ...WITH_GAS_TESTS,
+  // The D-dimensional solver (validation/hyper.ts).
+  ...HYPER_TESTS,
 ];
 
 export async function runTest(gpu: Gpu, id: string): Promise<TestResult> {

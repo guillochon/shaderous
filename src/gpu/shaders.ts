@@ -196,6 +196,15 @@ const DEFAULT_SLOTS: Slots = {
   mf_add: 'fn mf_add(i: u32, v: f32) { MF[i] = MF[i] + v; }\n',
 };
 
+/**
+ * The same for code made at run time (src/hyper/gen.ts) rather than read from a file: its
+ * #include lines and slots are resolved as a file's are.
+ */
+export function assembleCode(code: string, slots: Slots = {}): string {
+  const entry = '<generated>.wgsl';
+  return preprocess(entry, { ...shaderFiles, [entry]: code }, { ...DEFAULT_SLOTS, ...slots });
+}
+
 export function assemble(entry: string, slots: Slots = {}): string {
   return preprocess(entry, shaderFiles, { ...DEFAULT_SLOTS, ...slots });
 }

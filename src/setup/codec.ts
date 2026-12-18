@@ -94,7 +94,7 @@ const FEATURED: Schema = { any: ['string', obj({
 
 const DOCUMENT: Record<string, Schema> = {
   format: 'string', version: 'int', id: 'string', name: 'string', group: 'string', family: 'string', familyName: 'string', variant: 'string', blurb: 'string', about: { array: 'string', max: 8 }, extends: 'string',
-  domain: obj({ ndim: choice('domain.ndim'), n: 'int', amr: 'int', box: 'number', supports2d: 'boolean', supports1d: 'boolean', symmetric: choice('domain.symmetric'), symmetricField: 'boolean', mirror: choice('domain.mirror'), geometry: choice('domain.geometry'), rMin: 'number', logR: 'boolean', thetaCut: 'number', bc: FACES, bc2d: FACES, wallVelocity: obj({ xlo: 'vec3', xhi: 'vec3', ylo: 'vec3', yhi: 'vec3', zlo: 'vec3', zhi: 'vec3' }), units: obj({ name: 'string', length: UNIT, mass: UNIT, density: UNIT, velocity: UNIT }) }),
+  domain: obj({ ndim: { enum: [1, 2, 3] }, n: 'int', amr: 'int', box: 'number', supports2d: 'boolean', supports1d: 'boolean', symmetric: choice('domain.symmetric'), symmetricField: 'boolean', mirror: choice('domain.mirror'), geometry: choice('domain.geometry'), hyper: obj({ dims: 'int', nw: 'int', init: obj({ kind: { enum: ['rest', 'wave', 'modes'] }, amp: 'number', kMin: 'number', kMax: 'number', count: 'int', seed: 'int' }) }), rMin: 'number', logR: 'boolean', thetaCut: 'number', bc: FACES, bc2d: FACES, wallVelocity: obj({ xlo: 'vec3', xhi: 'vec3', ylo: 'vec3', yhi: 'vec3', zlo: 'vec3', zhi: 'vec3' }), units: obj({ name: 'string', length: UNIT, mass: UNIT, density: UNIT, velocity: UNIT }) }),
   physics: obj({
     eos: choice('physics.eos'),
     eosParams: { object: { aneosA: choice('physics.eosParams.aneosA') }, open: 'number' },

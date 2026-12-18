@@ -6,6 +6,7 @@
 // kind of part) may name what it `requires` and what it `excludes`, as rules over the setup's
 // facts (FACTS below). The dialog greys out an option whose rules do not hold and makes its
 // tooltip from the rule that disables it.
+import { specDims } from '../hyper/shape';
 import { BOUNDARIES } from '../problems/boundaries';
 import { COOLING_LABELS } from '../cooling/cooling';
 import { OPACITY_LABELS } from '../opacity/opacity';
@@ -117,6 +118,8 @@ export interface Option {
   cfg?: string;
   /** shown only while this other field of the same part (or option of the document) has one of these values */
   show?: { path: string; is: Value[] };
+  /** hidden while this fact (FACTS) holds: an option the setup has no use for then */
+  hide?: string;
 }
 
 export interface PartOption {
@@ -161,7 +164,9 @@ const uniformG = (s: SetupSpec): number[] => {
 
 /** What rules are about: each a named property of a setup, with how to say it. */
 export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value; say?: (v: Value) => string }> = {
-  'domain.ndim': { label: 'Dimensions', of: (s) => s.domain?.ndim ?? 3, say: (v) => `${v}D` },
+  // (A box past three dimensions counts as its own: rules that want 3D do not take it.)
+  'domain.ndim': { label: 'Dimensions', of: (s) => specDims(s), say: (v) => `${v}D` },
+  'domain.hyper': { label: 'A box of more than three dimensions', of: (s) => specDims(s) > 3 },
   'domain.supports2d': { label: 'A setup that makes sense in 2D', of: (s) => s.domain?.supports2d ?? false },
   'domain.supports1d': { label: 'A setup that makes sense in 1D', of: (s) => s.domain?.supports1d ?? false },
   // What a 1D run does not take yet, or ever (sim.ts oneDimUnsupported, docs/numerics.md section 30).
@@ -384,6 +389,23 @@ const ENERGY: Rule[] = [{ fact: 'eos.energy' }];
 const SELF: Rule[] = [{ fact: 'gravity.self' }];
 const ADAPTIVE: Rule[] = [{ fact: 'mesh.adaptive' }];
 const IN_3D: Rule[] = [{ fact: 'domain.ndim', is: 3 }];
+/**
+ * The Dimensions menu's choices past three: a periodic box of a barotropic gas on the
+ * D-dimensional solver (src/hyper/, domain.hyper), with nothing in it but the gas, so far
+ * (src/hyper/shape.ts hyperUnsupported).
+ */
+const HYPER_ONLY = 'A box of more than three dimensions holds a barotropic gas alone, so far';
+const HYPER_DIMS: Choice[] = [6, 5, 4].map((D) => ({
+  value: D,
+  label: `${D}D`,
+  requires: [
+    { fact: 'physics.eos', is: 'barotropic', reason: 'With the barotropic gas (isothermal or polytropic), so far' },
+    { fact: 'physics.gravity', is: 'off', reason: HYPER_ONLY },
+    { fact: 'physics.relativity', is: 'off', reason: HYPER_ONLY },
+    { fact: 'domain.geometry', is: 'cartesian', reason: 'In Cartesian coordinates' },
+  ],
+  excludes: (['magnetic', 'radiation', 'species.any', 'parts.mass', 'parts.star', 'parts.disk', 'parts.body', 'parts.moving', 'parts.galaxy', 'parts.damping', 'physics.shear', 'physics.cosmology', 'flow.quantum'] as const).map((fact) => ({ fact, reason: HYPER_ONLY })),
+}));
 /** 3D, or 2D in (R, z): bodies of revolution about the axis. */
 const IN_SPACE: Rule[] = [{ fact: 'domain.space3' }];
 /** The mirror sets a domain may name (src/domain.ts mirrorAxes). */
@@ -428,20 +450,20 @@ export const OPTIONS: Option[] = [
   { path: 'view.surfaceOpacity', label: 'Isosurface opacity', tip: 'How opaque the volume view’s isosurfaces are when the setup opens', page: 'run', control: num(0.01, 1, { step: 0.05 }), apply: 'live', default: 0.5 },
 
   // ---- domain and grid ----
-  { path: 'domain.ndim', label: 'Dimensions', tip: 'One, two or three dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve', page: 'domain', control: pick({ value: 3, label: '3D', excludes: [{ fact: 'domain.geometry', is: ['cylindrical'] }] }, { value: 2, label: '2D', requires: [{ fact: 'domain.supports2d', reason: 'This setup is three-dimensional (its file says it does not make sense in 2D)' }], excludes: [{ fact: 'gravity.selfFlat', reason: 'Not available with self-gravity (but an axisymmetric (R, z) or spherical run has it)' }, { fact: 'parts.starFlat', reason: 'Not available with a star (but an axisymmetric (R, z) run takes one on its axis)' }] }, { value: 1, label: '1D', requires: [{ fact: 'domain.supports1d', reason: 'This setup is not one-dimensional (its file does not say it makes sense in 1D)' }], excludes: [{ fact: 'oneD.blocked', reason: 'Not available in 1D (docs/numerics.md section 30)' }, { fact: 'oneD.blocksOnly', reason: 'In 1D a magnetic field (up to 1024 cells), implicit pressure and the liquid (up to 2048) are on the uniform grid only, so far' }, { fact: 'parts.starLine', reason: 'Not available with a star, or with a point mass anywhere but a spherical run’s center' }] }), apply: 'restart', linkKey: 'dim' },
+  { path: 'domain.ndim', label: 'Dimensions', tip: 'One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md)', page: 'domain', control: pick(...HYPER_DIMS, { value: 3, label: '3D', excludes: [{ fact: 'domain.geometry', is: ['cylindrical'] }] }, { value: 2, label: '2D', requires: [{ fact: 'domain.supports2d', reason: 'This setup is three-dimensional (its file says it does not make sense in 2D)' }], excludes: [{ fact: 'gravity.selfFlat', reason: 'Not available with self-gravity (but an axisymmetric (R, z) or spherical run has it)' }, { fact: 'parts.starFlat', reason: 'Not available with a star (but an axisymmetric (R, z) run takes one on its axis)' }] }, { value: 1, label: '1D', requires: [{ fact: 'domain.supports1d', reason: 'This setup is not one-dimensional (its file does not say it makes sense in 1D)' }], excludes: [{ fact: 'oneD.blocked', reason: 'Not available in 1D (docs/numerics.md section 30)' }, { fact: 'oneD.blocksOnly', reason: 'In 1D a magnetic field (up to 1024 cells), implicit pressure and the liquid (up to 2048) are on the uniform grid only, so far' }, { fact: 'parts.starLine', reason: 'Not available with a star, or with a point mass anywhere but a spherical run’s center' }] }), apply: 'restart', linkKey: 'dim' },
   { path: 'domain.n', label: 'Resolution', tip: 'Cells across the box; on an adaptive mesh, at its finest level (up to 16384 in 2D, 262144 in 1D)', page: 'domain', control: num(16, 262144, { integer: true, factor: 2 }), apply: 'restart', linkKey: 'n' },
-  { path: 'domain.amr', label: 'Refinement', tip: 'Adaptive mesh: levels of refinement below the coarsest grid. 0 puts every cell at the full resolution', page: 'domain', control: num(0, MAX_AMR_LEVELS, { integer: true, step: 1 }), apply: 'restart', linkKey: 'amr',
+  { path: 'domain.amr', hide: 'domain.hyper', label: 'Refinement', tip: 'Adaptive mesh: levels of refinement below the coarsest grid. 0 puts every cell at the full resolution', page: 'domain', control: num(0, MAX_AMR_LEVELS, { integer: true, step: 1 }), apply: 'restart', linkKey: 'amr',
     excludes: [{ fact: 'physics.reference', is: ['uniform', 'column'], reason: 'Not with a reference state, which is on the uniform grid only, so far: turn Reference state off (Solver page) to refine' }, { fact: 'flow.quantum', reason: 'The spectral solver needs a uniform grid' }] },
   { path: 'domain.box', label: 'Box size', tip: 'Side of the box, in code units: the domain is a cube of this side centered on the origin', page: 'domain', control: num(1e-12, 1e30, { factor: 2, quantity: 'length' }), apply: 'restart', default: 1 },
-  { path: 'domain.geometry', label: 'Geometry', tip: 'Cartesian, or a 2D body of revolution about the y axis, in (R, z): x is then R from the axis (the lower x face) to the box side, and cells are rings; or in (r, theta): x is then r from the inner radius to the box side, y theta from pole to pole. In 3D, spherical is (r, theta, phi) over the half of space x > 0, with cones about the poles left out (Polar cut)', page: 'domain', apply: 'restart', default: 'cartesian',
+  { path: 'domain.geometry', hide: 'domain.hyper', label: 'Geometry', tip: 'Cartesian, or a 2D body of revolution about the y axis, in (R, z): x is then R from the axis (the lower x face) to the box side, and cells are rings; or in (r, theta): x is then r from the inner radius to the box side, y theta from pole to pole. In 3D, spherical is (r, theta, phi) over the half of space x > 0, with cones about the poles left out (Polar cut)', page: 'domain', apply: 'restart', default: 'cartesian',
     control: pick({ value: 'cartesian', label: 'Cartesian' }, { value: 'cylindrical', label: 'Axisymmetric (R, z)', requires: [{ fact: 'domain.ndim', is: [1, 2], reason: 'An axisymmetric run is two-dimensional, or one-dimensional in R' }] }, { value: 'spherical', label: 'Spherical (r, theta[, phi])' }) },
-  { path: 'domain.rMin', label: 'Inner radius', tip: 'A spherical (r, theta) run: the radius of its inner face (above zero); the box side is then its outer radius', page: 'domain', control: num(1e-12, 1e30, { factor: 2, quantity: 'length' }), apply: 'restart', default: 0.01 },
-  { path: 'domain.thetaCut', label: 'Polar cut (degrees)', tip: 'A 3D spherical run (r, theta, phi): the half-angle of the cones about the poles (the z axis) left out of the grid, their surfaces reflecting walls. The grid covers the half of space x > 0 (phi from -90 to 90 degrees, the plane x = 0 a plane of symmetry), best resolved about the equator, where a jet along x goes. Wider cuts allow longer steps: the cells next to them are sin(cut) as wide in phi as at the equator', page: 'domain', control: num(1, 28, { step: 1 }), apply: 'restart', default: 10 },
-  { path: 'domain.logR', label: 'Logarithmic in r', tip: 'A spherical (r, theta) run: cells spaced evenly in ln r, so that they stay about as long as they are wide, rather than evenly in r', page: 'domain', control: check, apply: 'restart', default: false },
-  { path: 'domain.symmetric', label: 'Symmetric under', tip: 'The mirrors (planes through the origin, named by the axis normal to each) the setup is symmetric under: a run may then compute only the part above them', page: 'domain', apply: 'live', default: 'none',
+  { path: 'domain.rMin', hide: 'domain.hyper', label: 'Inner radius', tip: 'A spherical (r, theta) run: the radius of its inner face (above zero); the box side is then its outer radius', page: 'domain', control: num(1e-12, 1e30, { factor: 2, quantity: 'length' }), apply: 'restart', default: 0.01 },
+  { path: 'domain.thetaCut', hide: 'domain.hyper', label: 'Polar cut (degrees)', tip: 'A 3D spherical run (r, theta, phi): the half-angle of the cones about the poles (the z axis) left out of the grid, their surfaces reflecting walls. The grid covers the half of space x > 0 (phi from -90 to 90 degrees, the plane x = 0 a plane of symmetry), best resolved about the equator, where a jet along x goes. Wider cuts allow longer steps: the cells next to them are sin(cut) as wide in phi as at the equator', page: 'domain', control: num(1, 28, { step: 1 }), apply: 'restart', default: 10 },
+  { path: 'domain.logR', hide: 'domain.hyper', label: 'Logarithmic in r', tip: 'A spherical (r, theta) run: cells spaced evenly in ln r, so that they stay about as long as they are wide, rather than evenly in r', page: 'domain', control: check, apply: 'restart', default: false },
+  { path: 'domain.symmetric', hide: 'domain.hyper', label: 'Symmetric under', tip: 'The mirrors (planes through the origin, named by the axis normal to each) the setup is symmetric under: a run may then compute only the part above them', page: 'domain', apply: 'live', default: 'none',
     control: pick(...MIRRORS.map((m): [Value, string] => [m, m === 'none' ? 'No mirror' : m.split('').join(', ')])) },
-  { path: 'domain.symmetricField', label: 'Field symmetric too', tip: 'The magnetic field is symmetric under those mirrors as well (a vector potential odd in its normal component and even in the others)', page: 'domain', control: check, apply: 'live', default: false },
-  { path: 'domain.mirror', label: 'Mirror symmetry', tip: 'Compute only the part of a symmetric setup above its planes of symmetry, each mirrored axis’s lower face a plane of symmetry; the totals are those of the whole. With every axis mirrored (an octant in 3D, a quadrant in 2D) each runs from 0 to the box side: twice the resolution for the same cells. With only some (a half, or a quadrant in 3D) those run from 0 to half the box with half the cells: the same cube as without mirrors, at half or a quarter of the cost', page: 'domain', apply: 'restart', default: 'none', linkKey: 'sym', cfg: 'symmetry',
+  { path: 'domain.symmetricField', hide: 'domain.hyper', label: 'Field symmetric too', tip: 'The magnetic field is symmetric under those mirrors as well (a vector potential odd in its normal component and even in the others)', page: 'domain', control: check, apply: 'live', default: false },
+  { path: 'domain.mirror', hide: 'domain.hyper', label: 'Mirror symmetry', tip: 'Compute only the part of a symmetric setup above its planes of symmetry, each mirrored axis’s lower face a plane of symmetry; the totals are those of the whole. With every axis mirrored (an octant in 3D, a quadrant in 2D) each runs from 0 to the box side: twice the resolution for the same cells. With only some (a half, or a quadrant in 3D) those run from 0 to half the box with half the cells: the same cube as without mirrors, at half or a quarter of the cost', page: 'domain', apply: 'restart', default: 'none', linkKey: 'sym', cfg: 'symmetry',
     control: pick(...MIRRORS.map((m): Choice => ({
       value: m,
       label: m === 'none' ? 'Whole box' : m === 'xyz' ? 'Octant (x, y, z)' : m === 'xy' ? 'Quadrant (x, y)' : `Mirrored in ${m.split('').join(', ')}`,
@@ -451,8 +473,8 @@ export const OPTIONS: Option[] = [
         { fact: 'symmetric.field', reason: 'The magnetic field is not symmetric under the mirrors' },
       ],
     }))) },
-  { path: 'domain.supports1d', label: 'Makes sense in 1D', tip: 'The setup can also run on a 1D grid: along x, or along r or R in a spherical or axisymmetric run', page: 'domain', control: check, apply: 'live', default: false },
-  { path: 'domain.supports2d', label: 'Makes sense in 2D', tip: 'The setup can also run on a 2D (x, y) grid. Without it the setup is three-dimensional only', page: 'domain', control: check, apply: 'live', default: false },
+  { path: 'domain.supports1d', hide: 'domain.hyper', label: 'Makes sense in 1D', tip: 'The setup can also run on a 1D grid: along x, or along r or R in a spherical or axisymmetric run', page: 'domain', control: check, apply: 'live', default: false },
+  { path: 'domain.supports2d', hide: 'domain.hyper', label: 'Makes sense in 2D', tip: 'The setup can also run on a 2D (x, y) grid. Without it the setup is three-dimensional only', page: 'domain', control: check, apply: 'live', default: false },
   { path: 'domain.units', label: 'Physical units', tip: 'What one code unit is, for a setup that stands for something real: a length and a mass (the time unit then makes G = 1), or a length, a density and a velocity. Without them the setup is scale free and shown in code units', page: 'domain', apply: 'restart',
     control: { type: 'group', optional: true,
       forms: { label: 'Defined by', tip: 'What fixes the unit system besides its length', choices: [
@@ -473,12 +495,12 @@ export const OPTIONS: Option[] = [
 
   // ---- boundaries ----
   { path: 'domain.bc', label: 'Faces of the box', tip: 'What the gas meets at each face of the box. Periodic faces come in pairs', page: 'boundaries', control: { type: 'faces' }, apply: 'live', linkKey: 'bc', cfg: 'bc' },
-  { path: 'domain.wallVelocity.xlo', label: 'Wall velocity, lower x face', tip: 'Where the lower x face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.xlo' },
-  { path: 'domain.wallVelocity.xhi', label: 'Wall velocity, upper x face', tip: 'Where the upper x face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.xhi' },
-  { path: 'domain.wallVelocity.ylo', label: 'Wall velocity, lower y face', tip: 'Where the lower y face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.ylo' },
-  { path: 'domain.wallVelocity.yhi', label: 'Wall velocity, upper y face', tip: 'Where the upper y face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.yhi' },
-  { path: 'domain.wallVelocity.zlo', label: 'Wall velocity, lower z face', tip: 'Where the lower z face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.zlo' },
-  { path: 'domain.wallVelocity.zhi', label: 'Wall velocity, upper z face', tip: 'Where the upper z face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.zhi' },
+  { path: 'domain.wallVelocity.xlo', hide: 'domain.hyper', label: 'Wall velocity, lower x face', tip: 'Where the lower x face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.xlo' },
+  { path: 'domain.wallVelocity.xhi', hide: 'domain.hyper', label: 'Wall velocity, upper x face', tip: 'Where the upper x face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.xhi' },
+  { path: 'domain.wallVelocity.ylo', hide: 'domain.hyper', label: 'Wall velocity, lower y face', tip: 'Where the lower y face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.ylo' },
+  { path: 'domain.wallVelocity.yhi', hide: 'domain.hyper', label: 'Wall velocity, upper y face', tip: 'Where the upper y face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.yhi' },
+  { path: 'domain.wallVelocity.zlo', hide: 'domain.hyper', label: 'Wall velocity, lower z face', tip: 'Where the lower z face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.zlo' },
+  { path: 'domain.wallVelocity.zhi', hide: 'domain.hyper', label: 'Wall velocity, upper z face', tip: 'Where the upper z face is a moving wall: its velocity along itself (the part normal to it is ignored)', page: 'boundaries', control: { type: 'vec3' }, apply: 'live', default: [0, 0, 0], cfg: 'wallVelocity.zhi' },
 
   // ---- gas ----
   { path: 'physics.eos', label: 'Equation of state', tip: 'How pressure follows from density and internal energy. Changing it carries each cell’s pressure over, and the run continues', page: 'gas', apply: 'shaders', default: 'ideal', linkKey: 'eos', cfg: 'eos',

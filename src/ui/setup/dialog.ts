@@ -7,6 +7,7 @@
 //
 // A setting that costs a running simulation nothing (`live`) is applied as it is changed;
 // everything else waits for Apply, whose label says what it will do.
+import { gridSize, HYPER_RES, setSpecDims, specDims } from '../../hyper/shape';
 import { MAX_AMR_LEVELS } from '../../amr/tree';
 import { extensionOf } from '../../geometry';
 import { keepMeshFile, meshFilesOf } from '../../geometry/store';
@@ -673,11 +674,22 @@ function build() {
     return n;
   }
 
+  /** The sides a box past three dimensions is offered at: those whose grid fits in the GPU memory (the smallest at least). */
+  function hyperRes(): number[] {
+    const fit = HYPER_RES.filter((n) => {
+      const m = safe(() => host.memory({ ...draft, domain: { ...draft.domain, n } }), null);
+      return !m || m.need <= m.budget;
+    });
+    return fit.length ? fit : HYPER_RES.slice(0, 1);
+  }
+
   /** The grids on offer as menus, as the side bar's Resolution and Refinement are. */
   function gridControl(_o: Option, path: string): Control | undefined {
     if (path !== 'domain.n' && path !== 'domain.amr') return undefined;
     const g = safe(() => host.grids(), null);
     if (!g) return undefined;
+    const hyper = draft.domain?.hyper;
+    if (hyper && path === 'domain.n') return { type: 'select', choices: hyperRes().map((n) => ({ value: n, label: gridSize(n, hyper.dims, hyper.nw) })) };
     const ndim = draft.domain?.ndim ?? 3;
     const amr = draft.domain?.amr ?? 0;
     if (path === 'domain.n') {
@@ -708,6 +720,12 @@ function build() {
     const g = safe(() => host.grids(), null);
     const d = draft.domain;
     if (!g || !d) return;
+    // A box past three dimensions: a uniform grid, at a side from its own menu that fits.
+    if (d.hyper) {
+      const list = hyperRes();
+      if (d.n === undefined || !list.includes(d.n)) d.n = [...list].reverse().find((n) => n <= (d.n ?? 64)) ?? list[0];
+      return;
+    }
     const ndim = d.ndim ?? 3;
     const list = resList(g, ndim);
     if (d.n !== undefined && list.length && !list.includes(d.n)) d.n = list.includes(defaultN(ndim)) ? defaultN(ndim) : list[0];
@@ -717,7 +735,10 @@ function build() {
   }
 
   function write(path: string, value: unknown) {
-    setPath(draft, path, value);
+    // The Dimensions menu goes past three: those are a box on the D-dimensional solver
+    // (domain.hyper), with the grid's own dimensions three.
+    if (path === 'domain.ndim' && (Number(value) > 3 || draft.domain?.hyper)) setSpecDims(draft, value === undefined ? 3 : Number(value));
+    else setPath(draft, path, value);
     if (path === 'domain.ndim' || path === 'domain.n' || path === 'domain.amr') fixGrid(path);
     // A part's choice that brings fields of its own (a shape's kind, an orbit's) brings their
     // defaults with it: the compiler reads a box's corners, it does not make them up.
@@ -743,7 +764,7 @@ function build() {
 
   const context = (part?: number): FormContext => ({
     spec: () => draft,
-    read: (p) => getPath(draft, p),
+    read: (p) => (p === 'domain.ndim' && draft.domain?.hyper ? specDims(draft) : getPath(draft, p)),
     write,
     facts: () => (part === undefined ? factsOf(draft) : factsWithout(draft, part)),
     units: () => unitsNow,

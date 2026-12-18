@@ -47,6 +47,7 @@ import { DebrisBuffers, debrisSlot, debrisSpec, type DebrisLedger, type DebrisRe
 import { hydrogenParticles, materialEosParams, mixMoments, problemCoefficients, problemCompSlot, type Moments } from './species/mixture';
 import { cellField, initialFaces, MhdPasses, mhdOn, mhdUnsupported, type MagDiagnostics } from './mhd/mhd';
 import { compiledFrom } from './setup/compile';
+import { hyperUnsupported } from './hyper/shape';
 import { domainHi, domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 export { gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 import { spherical, sphGrid, sphParams } from './spherical';
@@ -1133,7 +1134,8 @@ export function quantumUnsupported(c: SimConfig, limits?: GPUSupportedLimits): s
 export function refusal(c: SimConfig, limits?: GPUSupportedLimits): string | null {
   const why: [string, string | null][] = [
     ['Fuzzy dark matter', quantumUnsupported(c, limits)],
-    ['One-dimensional run', oneDimUnsupported(c)],
+    [`${c.problem.hyper?.dims}-dimensional box`, hyperUnsupported(c)],
+    ['One-dimensional run', c.problem.hyper ? null : oneDimUnsupported(c)],
     ['MHD', mhdOn(c) ? (uniformFieldTooBig(c) ?? mhdUnsupported(c)) : null],
     ['Liquid', c.eos === 'liquid' ? liquidUnsupported(c) : null],
     ['Implicit pressure', implicitPressure(c) ? implicitUnsupported(c) : null],
@@ -2311,6 +2313,10 @@ export interface Diagnostics {
   held?: boolean;
   mass: number;
   momentum: [number, number, number];
+  /** A box of more than three dimensions (Problem.hyper): the momentum along the axes past z. */
+  momentumExtra?: number[];
+  /** The same: the volume-weighted rms Mach number. */
+  machRms?: number;
   eKin: number;
   eInt: number;
   eGrav: number;

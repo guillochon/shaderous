@@ -1,0 +1,500 @@
+// A periodic box of D dimensions (Problem.hyper; plans/four-dimensional.md), behind the same
+// Simulation interface as the uniform and adaptive grids. Its passes are written for the run's D
+// (src/hyper/gen.ts): the uniform grid's scheme for a barotropic gas, on storage buffers in
+// place of 3D textures (a 128^4 grid folded into a texture would be 16384 deep).
+//
+// The page sees a 3D box: the cut through the grid at a cell along each axis past z, written
+// after every batch of steps into two textures laid out as the uniform grid's state
+// (u1 = (rho, rho v), u2 = (E, rho e, 0, 0)), which render/field.wgsl reads as it reads that
+// grid's. Probes, slices, projections and profiles therefore work on the cut unchanged.
+import type { Gpu } from '../gpu/device';
+import { bindGroupUsed, computePipeline } from '../gpu/device';
+import { assemble, assembleCode } from '../gpu/shaders';
+import { beginPass } from '../gpu/timing';
+import { EOS_MODULES, makeEos } from '../eos/eos';
+import { writeDrive } from '../hydro/drive';
+import { domainLo } from '../domain';
+import type { HyperSpec } from '../problems/types';
+import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
+import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, hyperCode, hyperGrid, packing, predFields, stateFields, WG, type HyperGrid, type Packing } from './gen';
+import { hyperBytes, hyperDims, hyperSides } from './shape';
+
+type Pipe = GPUComputePipeline;
+
+export class SimN implements Simulation {
+  readonly device: GPUDevice;
+  cfg: SimConfig;
+  readonly n: number;
+  readonly nz: number;
+  readonly D: number;
+  readonly grid: HyperGrid;
+  readonly dx: number;
+  cur = 0;
+  speciesCur = 0;
+  readonly speciesStride = 0;
+  readonly massCount = 0;
+  readonly preparing = false;
+  readonly fieldShader = 'render/field.wgsl';
+  readonly displayDims: [number, number, number];
+  /** The cut's cell along each axis past z. */
+  cutAt: number[];
+
+  private params: GPUBuffer;
+  private clock: GPUBuffer;
+  private clockPreview: GPUBuffer;
+  private bh: GPUBuffer;
+  private red: GPUBuffer;
+  private rates: GPUBuffer;
+  private dg: GPUBuffer;
+  private cutUni: GPUBuffer;
+  private mag: GPUBuffer;
+  private none: GPUTexture;
+  /** The state's buffers, by parity, and the half-step state's. */
+  private U: GPUBuffer[][];
+  private R: GPUBuffer[];
+  private pu: Packing;
+  private pr: Packing;
+  /** The cut, as the uniform grid's state textures. */
+  private C1: GPUTexture;
+  private C2: GPUTexture;
+  private staging: GPUBuffer;
+  private stagingBusy = false;
+  private destroyed = false;
+  private disp: [number, number];
+  private diagGroups: [number, number];
+
+  private p!: { rates: Pipe; reduce: Pipe; predict: Pipe; update: Pipe; diag: Pipe; cut: Pipe; clock: Pipe; clockPreview: Pipe };
+  private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; predict: GPUBindGroup[]; update: GPUBindGroup[]; diag: GPUBindGroup[]; cut: GPUBindGroup[]; clock: GPUBindGroup; clockPreview: GPUBindGroup };
+
+  private constructor(gpu: Gpu, cfg: SimConfig) {
+    const d = gpu.device;
+    this.device = d;
+    this.cfg = cfg;
+    const h = cfg.problem.hyper as HyperSpec;
+    this.D = h.dims;
+    this.grid = hyperGrid(hyperSides(cfg));
+    this.n = cfg.n;
+    this.dx = cfg.problem.box / cfg.n;
+    this.displayDims = hyperDims(cfg);
+    this.nz = this.displayDims[2];
+    this.cutAt = this.grid.sides.slice(3).map((s) => Math.floor(s / 2));
+    const cells = this.grid.cells;
+    const maxBinding = d.limits.maxStorageBufferBindingSize;
+    this.pu = packing(stateFields(this.D), cells, maxBinding);
+    this.pr = packing(predFields(this.D), cells, maxBinding);
+    const bound = 2 * this.pu.buffers + this.pr.buffers;
+    if (bound > d.limits.maxStorageBuffersPerShaderStage) {
+      throw new Error(`a ${this.D}-dimensional grid of ${cells} cells needs ${bound} storage buffers in its update; this GPU binds ${d.limits.maxStorageBuffersPerShaderStage}`);
+    }
+    const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+    const buffers = (p: Packing, label: string) =>
+      [...Array(p.buffers).keys()].map((b) => d.createBuffer({ label: `${label} ${b}`, size: 4 * cells * Math.min(p.perBuffer, p.fields - b * p.perBuffer), usage: storage }));
+    this.U = [buffers(this.pu, 'D-dim state 0'), buffers(this.pu, 'D-dim state 1')];
+    this.R = buffers(this.pr, 'D-dim half step');
+    this.params = d.createBuffer({ label: 'D-dim params', size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.clock = d.createBuffer({ label: 'D-dim clock', size: CLOCK_BYTES, usage: storage });
+    this.clockPreview = d.createBuffer({ label: 'D-dim clock preview', size: CLOCK_BYTES, usage: storage });
+    this.bh = d.createBuffer({ label: 'D-dim (no point masses)', size: MASS_FLOATS * 4, usage: storage | GPUBufferUsage.STORAGE });
+    this.red = d.createBuffer({ label: 'D-dim rate', size: 16, usage: storage });
+    this.disp = groups2(Math.ceil(cells / WG));
+    this.rates = d.createBuffer({ label: 'D-dim rates', size: 4 * this.disp[0] * this.disp[1], usage: storage });
+    this.diagGroups = groups2(Math.ceil(cells / (WG * DIAG_CHUNK)));
+    const rec = diagSums(this.D) + DIAG_MAXES;
+    this.dg = d.createBuffer({ label: 'D-dim diagnostics', size: 4 * rec * this.diagGroups[0] * this.diagGroups[1], usage: storage });
+    this.staging = d.createBuffer({ label: 'D-dim staging', size: CLOCK_BYTES + this.dg.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.cutUni = d.createBuffer({ label: 'D-dim cut', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.mag = d.createBuffer({ label: 'D-dim (no field)', size: 16, usage: GPUBufferUsage.STORAGE });
+    const tex = (label: string, size: [number, number, number]) =>
+      d.createTexture({ label, size, dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+    this.C1 = tex('D-dim cut u1', this.displayDims);
+    this.C2 = tex('D-dim cut u2', this.displayDims);
+    this.none = tex('D-dim placeholder', [1, 1, 1]);
+    this.writeParams();
+  }
+
+  static async create(gpu: Gpu, cfg: SimConfig): Promise<SimN> {
+    const sim = new SimN(gpu, cfg);
+    // (The driving buffer is a shared binding the clock pipeline's bind group needs.)
+    writeDrive(sim.device, cfg.driving, Math.min(sim.D, 3) as 1 | 2 | 3, cfg.problem.box);
+    await sim.buildHydro();
+    sim.reset();
+    return sim;
+  }
+
+  get paramBuffer(): GPUBuffer {
+    return this.params;
+  }
+  get clockBuffer(): GPUBuffer {
+    return this.clock;
+  }
+
+  /** Bytes the grid's buffers take on the GPU. */
+  static bytes(D: number, cells: number): number {
+    return hyperBytes(D, cells);
+  }
+
+  writeParams() {
+    const buf = packParams(this.cfg, { dims: this.displayDims, dx: this.dx, rhoMean: 0, selfGravity: false, masses: 0 });
+    this.device.queue.writeBuffer(this.params, 0, buf);
+    this.onParams?.();
+  }
+  onParams?: () => void;
+
+  async buildHydro(): Promise<void> {
+    const d = this.device;
+    const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims);
+    const slots = { eos: EOS_MODULES[this.cfg.eos], limiter: `hydro/limiters/${this.cfg.limiter}.wgsl` };
+    const pipe = (src: string, label: string) => computePipeline(d, assembleCode(src, slots), `${this.D}-dim ${label}`);
+    const [rates, reduce, predict, update, diag, cut, clock, clockPreview] = await Promise.all([
+      pipe(code.rates, 'rates'),
+      computePipeline(d, code.reduce, `${this.D}-dim rate reduction`),
+      pipe(code.predict, 'predictor'),
+      pipe(code.update, 'update'),
+      pipe(code.diag, 'diagnostics'),
+      pipe(code.cut, 'cut'),
+      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock'),
+      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock preview', { ADVANCE_DRIVE: 0 }),
+    ]);
+    this.p = { rates, reduce, predict, update, diag, cut, clock, clockPreview };
+    const set = (bufs: GPUBuffer[], base: number) => Object.fromEntries(bufs.map((b, i) => [base + i, b]));
+    const both = [0, 1];
+    const common = { 0: this.params, [BIND.clock]: this.clock };
+    this.g = {
+      rates: both.map((q) => bindGroupUsed(d, rates, { ...common, ...set(this.U[q], BIND.u), [BIND.rates]: this.rates })),
+      reduce: bindGroupUsed(d, reduce, { [BIND.rates]: this.rates, [BIND.red]: this.red }),
+      predict: both.map((q) => bindGroupUsed(d, predict, { ...common, ...set(this.U[q], BIND.u), ...set(this.R, BIND.r) })),
+      update: both.map((q) => bindGroupUsed(d, update, { ...common, ...set(this.U[q], BIND.u), ...set(this.R, BIND.r), ...set(this.U[1 - q], BIND.o) })),
+      diag: both.map((q) => bindGroupUsed(d, diag, { ...common, ...set(this.U[q], BIND.u), [BIND.diag]: this.dg })),
+      cut: both.map((q) => bindGroupUsed(d, cut, { ...common, ...set(this.U[q], BIND.u), [BIND.cut1]: this.C1.createView(), [BIND.cut2]: this.C2.createView(), [BIND.cutAt]: this.cutUni })),
+      clock: bindGroupUsed(d, clock, { 0: this.params, 1: this.red, 2: this.clock, 3: this.bh }),
+      clockPreview: bindGroupUsed(d, clockPreview, { 0: this.params, 1: this.red, 2: this.clockPreview, 3: this.bh }),
+    };
+  }
+
+  /** Load the initial conditions: the problem's, painted on the CPU slab by slab. */
+  reset() {
+    const d = this.device;
+    const c = this.cfg;
+    const { D, grid } = this;
+    const [s0, s1, s2] = [grid.sides[0], grid.sides[1] ?? 1, grid.sides[2] ?? 1];
+    const slab = s0 * s1 * s2;
+    const slabs = grid.cells / slab;
+    const lo = [...domainLo(c).slice(0, Math.min(D, 3)), ...grid.sides.slice(3).map((s) => (-s * this.dx) / 2)];
+    const h = c.problem.hyper as HyperSpec;
+    const own = h.init?.(c.params);
+    const fn3 = own ? null : c.problem.init(c.n, makeEos(c.eos, c.eosParams), Math.min(D, 3) as 1 | 2 | 3, c.params);
+    const F = stateFields(D);
+    const fields = [...Array(F).keys()].map(() => new Float32Array(slab));
+    const x = new Array<number>(D).fill(0);
+    const pos = (a: number, i: number) => (i + 0.5) * this.dx + lo[a];
+    for (let o = 0; o < slabs; o++) {
+      // The slab's coordinates along the axes past z.
+      let rest = o;
+      for (let a = 3; a < D; a++) {
+        x[a] = pos(a, rest % grid.sides[a]);
+        rest = Math.floor(rest / grid.sides[a]);
+      }
+      let q = 0;
+      for (let k = 0; k < s2; k++) {
+        if (D > 2) x[2] = pos(2, k);
+        for (let j = 0; j < s1; j++) {
+          if (D > 1) x[1] = pos(1, j);
+          for (let i = 0; i < s0; i++, q++) {
+            x[0] = pos(0, i);
+            let rho: number;
+            let v: readonly number[];
+            if (own) ({ rho, v } = own(x));
+            else {
+              const w = fn3!(x[0], D > 1 ? x[1] : 0, D > 2 ? x[2] : 0);
+              rho = w.rho;
+              v = [w.vx, w.vy, w.vz];
+            }
+            fields[0][q] = rho;
+            for (let a = 0; a < D; a++) fields[1 + a][q] = rho * (v[a] ?? 0);
+          }
+        }
+      }
+      for (let f = 0; f < F; f++) {
+        const b = Math.floor(f / this.pu.perBuffer);
+        const off = ((f % this.pu.perBuffer) * grid.cells + o * slab) * 4;
+        d.queue.writeBuffer(this.U[0][b], off, fields[f]);
+      }
+    }
+    this.cur = 0;
+    // The device's driving buffer, which the clock pass reads (no modes: stage 1 is not driven).
+    writeDrive(d, c.driving, Math.min(D, 3) as 1 | 2 | 3, c.problem.box);
+    d.queue.writeBuffer(this.clock, 0, clockState(c));
+    this.refreshCut();
+  }
+
+  /** Load a state given cell by cell (tests): the density and momenta, each `cells` long, x fastest. */
+  loadState(fields: Float32Array<ArrayBuffer>[]) {
+    for (let f = 0; f < fields.length; f++) {
+      const b = Math.floor(f / this.pu.perBuffer);
+      this.device.queue.writeBuffer(this.U[this.cur][b], (f % this.pu.perBuffer) * this.grid.cells * 4, fields[f]);
+    }
+    this.refreshCut();
+  }
+
+  /** The state cell by cell (tests): the density and momenta, each `cells` long, x fastest. */
+  async readState(): Promise<Float32Array[]> {
+    const d = this.device;
+    const bytes = this.grid.cells * 4;
+    const F = stateFields(this.D);
+    const buf = d.createBuffer({ size: F * bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = d.createCommandEncoder();
+    for (let f = 0; f < F; f++) enc.copyBufferToBuffer(this.U[this.cur][Math.floor(f / this.pu.perBuffer)], (f % this.pu.perBuffer) * bytes, buf, f * bytes, bytes);
+    d.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const all = new Float32Array(buf.getMappedRange().slice(0));
+    buf.unmap();
+    buf.destroy();
+    return [...Array(F).keys()].map((f) => all.subarray(f * this.grid.cells, (f + 1) * this.grid.cells));
+  }
+
+  /** Move the cut: its place along each axis past z, as a fraction of the box. */
+  setCut(fractions: readonly number[]) {
+    this.cutAt = this.grid.sides.slice(3).map((s, j) => Math.min(s - 1, Math.max(0, Math.floor((fractions[j] ?? 0.5) * s))));
+    this.refreshCut();
+  }
+
+  private refreshCut() {
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.encodeCut(pass);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  private encodeCut(pass: GPUComputePassEncoder) {
+    const u = new Uint32Array(4);
+    u.set(this.cutAt.slice(0, 4));
+    this.device.queue.writeBuffer(this.cutUni, 0, u);
+    pass.setPipeline(this.p.cut);
+    pass.setBindGroup(0, this.g.cut[this.cur]);
+    const [a, b, c] = this.displayDims;
+    pass.dispatchWorkgroups(Math.ceil(a / 8), Math.ceil(b / 8), Math.ceil(c / 4));
+  }
+
+  private encodeRate(pass: GPUComputePassEncoder) {
+    pass.setPipeline(this.p.rates);
+    pass.setBindGroup(0, this.g.rates[this.cur]);
+    pass.dispatchWorkgroups(...this.disp);
+    pass.setPipeline(this.p.reduce);
+    pass.setBindGroup(0, this.g.reduce);
+    pass.dispatchWorkgroups(1);
+  }
+
+  encodeSteps(enc: GPUCommandEncoder, count: number): number {
+    const pass = beginPass(enc);
+    for (let i = 0; i < count; i++) {
+      const q = this.cur;
+      this.encodeRate(pass);
+      pass.setPipeline(this.p.clock);
+      pass.setBindGroup(0, this.g.clock);
+      pass.dispatchWorkgroups(1);
+      pass.setPipeline(this.p.predict);
+      pass.setBindGroup(0, this.g.predict[q]);
+      pass.dispatchWorkgroups(...this.disp);
+      pass.setPipeline(this.p.update);
+      pass.setBindGroup(0, this.g.update[q]);
+      pass.dispatchWorkgroups(...this.disp);
+      this.cur = 1 - q;
+    }
+    if (count > 0) this.encodeCut(pass);
+    pass.end();
+    return count;
+  }
+
+  submitted() {}
+  stepsResume(): Promise<void> | null {
+    return null;
+  }
+
+  async readDiagnostics(): Promise<Diagnostics | null> {
+    if (this.stagingBusy || this.destroyed) return null;
+    this.stagingBusy = true;
+    const d = this.device;
+    const enc = d.createCommandEncoder();
+    const pass = beginPass(enc);
+    pass.setPipeline(this.p.diag);
+    pass.setBindGroup(0, this.g.diag[this.cur]);
+    pass.dispatchWorkgroups(...this.diagGroups);
+    pass.end();
+    enc.copyBufferToBuffer(this.clock, 0, this.staging, 0, CLOCK_BYTES);
+    enc.copyBufferToBuffer(this.dg, 0, this.staging, CLOCK_BYTES, this.dg.size);
+    d.queue.submit([enc.finish()]);
+    try {
+      await this.staging.mapAsync(GPUMapMode.READ);
+      const a = new Float32Array(this.staging.getMappedRange().slice(0));
+      this.staging.unmap();
+      const diag = this.diagnosticsFrom(a);
+      if (diag.steps === 0 && diag.dt === 0 && !this.destroyed) diag.dt = await this.previewDt();
+      return diag;
+    } finally {
+      this.stagingBusy = false;
+    }
+  }
+
+  private diagnosticsFrom(a: Float32Array): Diagnostics {
+    const { D } = this;
+    const ns = diagSums(D);
+    const nr = ns + DIAG_MAXES;
+    const recs = this.diagGroups[0] * this.diagGroups[1];
+    const s = new Float64Array(ns);
+    const m = new Array<number>(DIAG_MAXES).fill(-Infinity);
+    for (let w = 0; w < recs; w++) {
+      const r = a.subarray(CLOCK_BYTES / 4 + w * nr);
+      for (let i = 0; i < ns; i++) s[i] += r[i];
+      for (let i = 0; i < DIAG_MAXES; i++) m[i] = Math.max(m[i], r[ns + i]);
+    }
+    const vol = this.dx ** D;
+    const mom = [...s.subarray(4, 4 + D)].map((v) => v * vol);
+    const eKin = s[1] * vol;
+    const eInt = s[2] * vol;
+    return {
+      t: a[1] + a[0],
+      dt: a[0],
+      steps: a[3] + (a[0] > 0 ? 1 : 0),
+      held: a[10] !== 0,
+      mass: s[0] * vol,
+      momentum: [mom[0] ?? 0, mom[1] ?? 0, mom[2] ?? 0],
+      ...(D > 3 ? { momentumExtra: mom.slice(3) } : {}),
+      machRms: Math.sqrt(s[3] / this.grid.cells),
+      eKin,
+      eInt,
+      eGrav: 0,
+      eTot: eKin + eInt,
+      maxMach: m[0],
+      floored: 0,
+      jeansUnresolved: 0,
+      nuclearHeating: 0,
+      com: [0, 0, 0],
+      perturber: null,
+      masses: [],
+      // Density, temperature, passive scalar, pressure, speed (FIELDS' first five).
+      ranges: [
+        [-m[1], m[2]],
+        [-m[5], m[6]],
+        [0, 0],
+        [-m[3], m[4]],
+        [0, m[7]],
+      ],
+    };
+  }
+
+  /** The step the run would take now, before it has taken any (as the uniform grid's previewDt). */
+  private async previewDt(): Promise<number> {
+    const d = this.device;
+    const enc = d.createCommandEncoder();
+    enc.copyBufferToBuffer(this.clock, 0, this.clockPreview, 0, CLOCK_BYTES);
+    const pass = beginPass(enc);
+    this.encodeRate(pass);
+    pass.setPipeline(this.p.clockPreview);
+    pass.setBindGroup(0, this.g.clockPreview);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    const buf = d.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    enc.copyBufferToBuffer(this.clockPreview, 0, buf, 0, 4);
+    d.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const dt = new Float32Array(buf.getMappedRange())[0];
+    buf.unmap();
+    buf.destroy();
+    return dt;
+  }
+
+  async diagnostics(): Promise<Diagnostics> {
+    for (;;) {
+      const r = await this.readDiagnostics();
+      if (r) return r;
+      await new Promise((res) => setTimeout(res, 1));
+    }
+  }
+
+  /** Step until the clock reaches cfg.tEnd (as the uniform grid's runToEnd). */
+  async runToEnd(batch = 16, maxSteps = 1e6): Promise<number> {
+    if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');
+    const d = this.device;
+    const buf = d.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    let size = batch;
+    try {
+      for (;;) {
+        const enc = d.createCommandEncoder();
+        this.encodeSteps(enc, size);
+        enc.copyBufferToBuffer(this.clock, 0, buf, 0, CLOCK_BYTES);
+        d.queue.submit([enc.finish()]);
+        const t0 = performance.now();
+        await buf.mapAsync(GPUMapMode.READ);
+        const ms = performance.now() - t0;
+        const c = new Float32Array(buf.getMappedRange().slice(0));
+        buf.unmap();
+        const [dt, t] = c;
+        const steps = c[3];
+        if (!(dt === dt) || !(t === t)) throw new Error(`clock is NaN after ${steps} steps`);
+        if (dt === 0 && t > 0) return steps;
+        if (steps > maxSteps) throw new Error(`no convergence to tEnd after ${steps} steps (t = ${t})`);
+        if (ms < 150) size = Math.min(size * 2, 512);
+        else if (ms > 400) size = Math.max(1, size >> 1);
+        if (dt > 0) size = Math.max(1, Math.min(size, Math.ceil(((this.cfg.tEnd - t - dt) / dt) * 1.1) + 1));
+      }
+    } finally {
+      buf.destroy();
+    }
+  }
+
+  async probe(f: [number, number, number]): Promise<CellProbe | null> {
+    const dims = this.displayDims;
+    const index = dims.map((n, a) => Math.min(n - 1, Math.max(0, Math.floor(f[a] * n)))) as [number, number, number];
+    const [u1, u2] = await readTexels(this.device, [this.C1, this.C2], index);
+    const lo = domainLo(this.cfg);
+    const pos = index.map((i, a) => (a < this.D ? (i + 0.5) * this.dx + lo[a] : 0)) as [number, number, number];
+    return { pos, index: [...index.slice(0, Math.min(this.D, 3)), ...this.cutAt], dx: this.dx, u1: [...u1], u2: [...u2] };
+  }
+
+  fieldResources(): Record<number, GPUBuffer | GPUTextureView> {
+    const none = this.none.createView();
+    return { 2: this.C1.createView(), 3: this.C2.createView(), 7: none, 10: none, 13: none, 14: this.mag, 15: none, 16: none, 20: this.bh };
+  }
+
+  status(): string {
+    if (this.D <= 3) return 'on the D-dimensional solver';
+    const names = ['w', 'v', 'u'];
+    return `cut at ${this.cutAt.map((c, j) => `${names[j]} = ${((c + 0.5) / this.grid.sides[3 + j]).toFixed(3)}`).join(', ')}`;
+  }
+
+  destroy() {
+    this.destroyed = true;
+    for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.mag]) b.destroy();
+    for (const t of [this.C1, this.C2, this.none]) t.destroy();
+  }
+
+  // What a turbulent box has no use for: point masses, stars, sources, editing, debris.
+  refreshPotential() {}
+  encodeBrush() {}
+  async placeStar() {}
+  async settleStar(): Promise<string> {
+    return 'A star cannot be placed in a box of more than three dimensions';
+  }
+  massChanged() {}
+  addMass(): boolean {
+    return false;
+  }
+  async readMasses() {
+    return null;
+  }
+  removeAddedMasses() {}
+  setTracerFixed() {}
+  removeMasses() {}
+  async readGasLumps() {
+    return null;
+  }
+  retuneMasses() {}
+  setSources() {}
+  async debris() {
+    return null;
+  }
+  async debrisLedger() {
+    return null;
+  }
+}
