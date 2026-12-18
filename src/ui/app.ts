@@ -7469,6 +7469,15 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
   }
 }
 
+/**
+ * The view's range comes from what the renderer drew, not from the diagnostics: a projection
+ * (columns), a field the diagnostics do not range, a view holding one baked field, and a box of
+ * more than three dimensions, whose diagnostics range every cell of it while the page shows a
+ * 3D cut. (The extremes there lie mostly off the cut and jump from step to step: the contour
+ * levels, spaced in that range, all jumped with them.)
+ */
+const rangedByDrawing = (d: Diagnostics) => projecting() || view.field >= d.ranges.length || !!cfg.viewBaked || (cfg.problem.hyper?.dims ?? 3) > 3;
+
 /** Displayed range from the latest diagnostics, unless the user typed one. */
 function updateRange(d: Diagnostics) {
   if (!$<HTMLInputElement>('auto').checked) return;
@@ -7478,7 +7487,7 @@ function updateRange(d: Diagnostics) {
   const r = renderer.range;
   const key = renderer.rangeKey(view);
   // (A view that holds one field has no state for the diagnostics to range: what it drew does.)
-  const drawn = projecting() || view.field >= d.ranges.length || !!cfg.viewBaked;
+  const drawn = rangedByDrawing(d);
   if (drawn && (!r || r.key !== key)) return;
   let [lo, hi] = drawn ? [r!.lo, r!.hi] : d.ranges[view.field];
   if (drawn) {
@@ -7486,6 +7495,13 @@ function updateRange(d: Diagnostics) {
     // range: the top is the 99.5th percentile of |value| when that is lower.
     const top = renderer.quantile(key, 0.995);
     if (top !== null) [lo, hi] = [Math.max(lo, -top), Math.min(hi, top)];
+    // A box past three dimensions' cut, of a positive field: its bottom is the 0.5th percentile
+    // when that is higher. Its least cell wandered by a factor of two over a few dozen steps,
+    // taking the lower contour levels with it.
+    if ((cfg.problem.hyper?.dims ?? 3) > 3 && lo > 0) {
+      const bottom = renderer.quantile(key, 0.005);
+      if (bottom !== null && bottom < hi) lo = Math.max(lo, bottom);
+    }
   }
   const log = view.log && !LINEAR_FIELDS.has(view.field);
   if (SIGNED_FIELDS.has(view.field)) {
@@ -8856,7 +8872,7 @@ const api = installApi(
     flatView: () => flatView(),
     captured: () => renderer.captured(),
     rangeSettled: () => renderer.rangeSettled(),
-    rangedByDrawing: (d) => $<HTMLInputElement>('auto').checked && (projecting() || view.field >= d.ranges.length || !!cfg.viewBaked),
+    rangedByDrawing: (d) => $<HTMLInputElement>('auto').checked && rangedByDrawing(d),
     athdf: () => athdfOf(sim!),
     snapshot: (opts) => snapshotOf(sim!, opts),
     snapshotHead: () => captureHead(sim!, snapshotMeta()),

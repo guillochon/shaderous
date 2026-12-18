@@ -1011,10 +1011,18 @@ export class Renderer {
     let total = 0;
     for (const n of r.hist) total += n;
     if (!total) return null;
+    // Within the bin it falls in, interpolated in log by the bin's count: a bin is a factor of
+    // two wide, and its edge alone held still, then jumped by that factor (a range capped there
+    // moved every contour level at once).
+    const want = q * total;
     let sum = 0;
     for (let i = 0; i < HIST_BINS; i++) {
-      sum += r.hist[i];
-      if (sum >= q * total) return binEdge(i + 1);
+      const n = r.hist[i];
+      if (sum + n >= want) {
+        const f = n > 0 ? Math.min(1, Math.max(0, (want - sum) / n)) : 1;
+        return binEdge(i + f);
+      }
+      sum += n;
     }
     return null;
   }
