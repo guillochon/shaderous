@@ -1,7 +1,7 @@
-# Plan: four-dimensional turbulent boxes
+# Plan: four-dimensional (and higher) turbulent boxes
 
-Status: draft, 2026-11-28. Nothing here is built. Speeds and memory below are estimates, not
-measurements.
+Status: draft, 2026-11-28; revised 2026-12-18 to make the solver generic in the number of
+dimensions. Nothing here is built. Speeds and memory below are estimates, not measurements.
 
 ## 1. Goal
 
@@ -10,46 +10,63 @@ show it in the page as any other run is shown: the volume view, slices, movies, 
 graphs and the MCP tools. Little has been published on 4D compressible turbulence, so a clean
 128^4 box is worth showing in its own right.
 
+The solver, `SimN`, takes the number of dimensions `D` as a parameter when its shaders are
+generated, so the same code runs D = 1 to 6. D = 4 is the product: presets and the science checks
+are 4D. D = 3 (and 1, 2) exists to check `SimN` cell by cell against the existing `Sim`. D = 5
+and 6 are experimental, at small `n` (section 3, memory).
+
 | Stage | Result | Size |
 |---|---|---|
-| 1 | `Sim4` behind the `Simulation` interface: 64^4 isothermal, periodic, no driving | Medium |
-| 2 | Display: a 3D cut through the 4D grid, w slider and 4D rotation | Small |
-| 3 | 4D OU driving, diagnostics, presets | Small |
+| 1 | `SimN` behind the `Simulation` interface: shader generator, isothermal, periodic, no driving; checked at D = 3 against `Sim`, then run at 64^4 | Medium |
+| 2 | Display: a 3D cut through the D-dimensional grid, D-3 position sliders and a tilt | Small |
+| 3 | D-dimensional OU driving, diagnostics, presets (4D) | Small |
 | 4 | Adiabatic, fp16 storage, 128^4 | Medium |
-| 5 | Checks: convergence, diagonal shock tube, density-PDF width against Mach | Small |
-| 6 | 128^4 production runs (locally at fp16, or fp32 on a Runpod pod) | Small |
+| 5 | Checks: convergence, diagonal shock tube, density-PDF width against Mach (4D) | Small |
+| 6 | 128^4 production runs (locally at fp16, or fp32 on a Runpod pod); a 48^5 run if 4D works | Small |
 
-Roughly one to two weeks of sessions in all.
+Roughly one to two weeks of sessions in all; being generic in D adds a day or two over a 4D-only
+solver, mostly in the generator and the display's sliders.
 
 ### Non-goals
 
-- `ndim: 4` across the engine. Every grid pass addresses 3D textures with `vec3<i32>` (some 630
+- `ndim > 3` across the engine. Every grid pass addresses 3D textures with `vec3<i32>` (some 630
   texture uses in the WGSL), and `ndim` is `1 | 2 | 3` in `domain.ts`, the setup compiler and
   the UI. A 128^4 grid also cannot be a 3D texture: its fourth axis folded into z is 16384 deep,
   past the 2048 limit. Generalising all of it is months of work for one kind of run.
 - Adaptive refinement, self-gravity, MHD, radiation, species, cooling, walls, point masses,
-  sources and stars in 4D. Each is refused (section 4).
-- Sharing kernels with the 3D solver. The 4D path is its own code; shared pieces are copied
-  and adapted, so the 3D passes never take a fourth axis into account.
+  sources and stars in `SimN`. Each is refused (section 4).
+- Sharing kernels with the 3D solver. The `SimN` path is its own code; shared pieces are copied
+  and adapted, so the 3D passes never take extra axes into account.
+- Turbulence science above 4D. At the sizes memory allows (section 3), 6D has no inertial range
+  and 5D a marginal one; those dimensions are for tests and a demonstration run.
 
 ## 2. A separate code path behind the existing seam
 
 The UI reaches the solver only through `Simulation` (`sim.ts`), and `create.ts` already picks
-one of two implementations (`Sim`, `AmrSim`) from the config. The 4D solver is a third:
+one of two implementations (`Sim`, `AmrSim`) from the config. The D-dimensional solver is a third:
 
-- `src/four/sim4.ts`: `class Sim4 implements Simulation`.
-- `src/four/*.wgsl`: its own passes (section 3) and its display pass (`four/field.wgsl`).
-- `create.ts`: `createSim` and `fieldShaderFor` branch on `cfg.four`.
+- `src/hyper/simN.ts`: `class SimN implements Simulation`.
+- `src/hyper/gen/*.ts`: the shader generator (section 3), which writes the WGSL for a given `D`
+  and storage precision; and its display pass (`hyper/gen/field.ts`).
+- `create.ts`: `createSim` and `fieldShaderFor` branch on `cfg.hyper`.
 
 The config keeps `ndim: 3` and gains
 
 ```ts
-four?: { nw: number; w: number; tilt: number; fp16?: boolean };
+hyper?: {
+  dims: number;      // D, 1..6; 4 for every preset
+  nw?: number;       // side along the axes past z (default n)
+  cut: number[];     // D-3 positions in [0, 1) along those axes
+  tilt: number;      // degrees, rotation of x into the first extra axis
+  fp16?: boolean;
+};
 ```
 
-so the page treats the run as a 3D box: the box it shows is the current 3D cut through the 4D
-grid (section 5). `n` is the side along x, y, z as usual; `nw` the side along w (equal to `n` at
-first). Probes, slices and the profile tool then work on the cut with no change.
+so the page treats the run as a 3D box: the box it shows is the current 3D cut through the
+D-dimensional grid (section 5). `n` is the side along x, y, z as usual; `nw` the side along the
+others. For D <= 3 there is no extra axis: `cut` is empty, and `n` along the axes the run lacks
+is 1, which is what the comparison with `Sim` uses. Probes, slices and the profile tool then
+work on the cut with no change.
 
 Of the `Simulation` members, about 35 are required. Those for things a turbulent box has no
 use for (`placeStar`, `settleStar`, `addMass`, `readMasses`, `removeMasses`, `readGasLumps`,
@@ -59,98 +76,125 @@ first (section 7). The members that matter: `encodeSteps`, `submitted`, `stepsRe
 null), `readDiagnostics`/`diagnostics`, `runToEnd`, `reset`, `writeParams`, `buildHydro`,
 `probe`, `displayDims`, `fieldShader`, `fieldResources`, `status`, `destroy`.
 
-Later changes to the `Simulation` interface must be carried into `Sim4`; the compiler finds
+Later changes to the `Simulation` interface must be carried into `SimN`; the compiler finds
 each one.
 
 ## 3. The solver
 
-- **Storage.** One storage buffer per conserved field (rho, four momenta, and E when adiabatic),
-  times two for the state and the RK2 midpoint. A 128^4 fp32 field is 1.07 GB, under the
-  4 GiB `maxBufferSize` on NVIDIA. Index `((w * n + z) * n + y) * n + x`.
+- **Generated per D.** The WGSL is written by TypeScript with `D` baked in, and every loop over
+  axes unrolled: the flux sweeps, the Riemann solve's normal and D-1 transverse velocities, the
+  CFL sum, the index decode. Velocities are named scalars (`v0`..`v{D-1}`) or vec4 plus scalars,
+  never an array indexed at run time: those go to local memory, are slow, and crashed Firefox
+  (memory note on run-time-indexed WGSL arrays). Pipelines are built for the `D` of the loaded
+  config only.
+- **Storage.** D+2 conserved fields when adiabatic (rho, D momenta, E), D+1 when isothermal,
+  each kept twice (state and RK2 midpoint). Fields are packed into storage buffers, as many per
+  buffer as `maxStorageBufferBindingSize` allows, at a field offset; one buffer per field would
+  need 12 bindings for 4D adiabatic, past WebGPU's default limit of 8 storage buffers per stage.
+  Request the adapter's `maxStorageBuffersPerShaderStage` and `maxStorageBufferBindingSize` at
+  device creation and fail with a clear message if the packing does not fit. A 128^4 fp32 field
+  is 1.07 GB. Index: x fastest, then y, z and the extra axes, as a u32 (4.3G cells at most).
+- **Dispatch.** One flat range of cells, or x and y as dispatch axes with z and the extra axes
+  folded into the third (65535 workgroups per dimension at most). The cell's coordinates come
+  from the flat index by div/mod. Workgroup 8x8x4 or 256 flat: measure both at 64^4.
 - **Scheme.** The uniform grid's own: PLM reconstruction on primitives, HLLC (HLLE for the
-  isothermal case), RK2, unsplit. Fluxes along each of the four axes are summed into the update
-  of a cell, recomputed per cell rather than stored (storing them would add four state-sized
-  buffers). The Riemann solvers are per-axis: a normal velocity and three transverse ones
-  instead of two.
-- **Time step.** CFL on `sum_a (|v_a| + c) / dx`, reduced over the grid (a 4D version of the
-  existing reduction). Courant number 0.3 to start, as unsplit 4D allows less than 3D.
-- **Boundaries.** Periodic on all four axes; ghost cells are not stored, the stencil wraps.
-- **Workgroups.** 8x8x4 over (x, y, z), one dispatch z-slab per w, or the w loop inside the
-  kernel. Measure both at 64^4.
+  isothermal case), RK2, unsplit. Fluxes along each of the D axes are summed into the update of
+  a cell, recomputed per cell rather than stored (storing them would add D state-sized buffers).
+- **Time step.** CFL on `sum_a (|v_a| + c) / dx`, reduced over the grid. Courant number 0.3 to
+  start at D = 4, as unsplit schemes allow less as D grows; scale it about as 1/D and check at
+  D = 5, 6 with the sound wave.
+- **Boundaries.** Periodic on every axis; ghost cells are not stored, the stencil wraps.
 - **fp16 (stage 4).** Fields stored as f16 (`shader-f16`) or packed in u32 pairs where f16 is
   not offered, and computed in f32. Halves memory and bandwidth; check the density PDF's tails
   against fp32 at 64^4 before trusting it at 128^4.
 
-### Memory at 128^4 (268M cells)
+### Memory (adiabatic, D+2 fields, two copies)
 
-| Case | Per state copy | Two copies |
-|---|---|---|
-| Isothermal fp32 (5 fields) | 5.4 GB | 10.7 GB |
-| Adiabatic fp32 (6 fields) | 6.4 GB | 12.9 GB |
-| Isothermal fp16 | 2.7 GB | 5.4 GB |
-| Adiabatic fp16 | 3.2 GB | 6.4 GB |
+| D | Grid | Cells | fp32 | fp16 | Where |
+|---|---|---|---|---|---|
+| 4 | 64^4 | 16.8M | 0.8 GB | 0.4 GB | local, interactive |
+| 4 | 128^4 | 268M | 12.9 GB | 6.4 GB | local at fp16; fp32 on an L40S or A100 pod |
+| 5 | 32^5 | 33.5M | 1.9 GB | 0.9 GB | local, interactive |
+| 5 | 48^5 | 255M | 14.3 GB | 7.1 GB | local at fp16 |
+| 5 | 64^5 | 1.07G | 60 GB | 30 GB | A100 80 GB pod only |
+| 6 | 24^6 | 191M | 12.2 GB | 6.1 GB | local at fp16 |
+| 6 | 32^6 | 1.07G | 69 GB | 34 GB | pod only |
 
-The local RTX 3080 has 12 GB, so 128^4 there is fp16 only. fp32 runs on an L40S (48 GB) or
-A100 (80 GB) pod with the headless setup already used for the 512^3 MRI runs. 64^4 (16.8M
-cells, the size of a 256^3 run) is 0.7-0.8 GB at fp32 and runs interactively.
+Isothermal saves one field in D+2. The local RTX 3080 has 12 GB. Pod runs use the headless setup
+already used for the 512^3 MRI runs. Turbulence wants 64 or more cells a side for any inertial
+range at second order: 128^4 has one, 48^5 barely, 24^6 none (fine for the convergence and shock
+tube checks).
 
 ### Speed
 
 Estimate 0.5 to 1 s per step at 128^4 on a 3080-class GPU (four flux sweeps instead of three on
-twice the cells of 512^3). A box reaches steady turbulence in a few eddy turnovers: a few
-thousand steps, so tens of minutes. 128^4 is a recorded run, not an interactive one.
+twice the cells of 512^3); 48^5 about the same per cell times 5/4. A box reaches steady
+turbulence in a few eddy turnovers: a few thousand steps, so tens of minutes. 128^4 is a
+recorded run, not an interactive one.
 
 ## 4. Refusals
 
-`refusal()` in `sim.ts` gains a `fourUnsupported(c)` that turns away every option section 1
-lists as a non-goal, with one message naming the 4D box. The option table's rules mark the same,
-so the setup dialog greys those options out as it does for other unsupported combinations.
-`amrLevels` must be 0; `onBlocks` must not be reached for a 4D config.
+`refusal()` in `sim.ts` gains a `hyperUnsupported(c)` that turns away every option section 1
+lists as a non-goal, with one message naming the D-dimensional box, and refuses `dims` outside
+1..6. The option table's rules mark the same, so the setup dialog greys those options out as it
+does for other unsupported combinations. `amrLevels` must be 0; `onBlocks` must not be reached
+for a `hyper` config.
 
 ## 5. Display
 
-`displayDims` is `[n, n, n]`. `four/field.wgsl` fills the display volume as `render/field.wgsl`
-does, with the same outputs, so the renderer's view modes need no change. For a display texel
-at (x, y, z) in [0, 1)^3 it samples the 4D state at
+`displayDims` is `[n, n, n]` (or the run's own sides for D <= 3). The generated field pass fills
+the display volume as `render/field.wgsl` does, with the same outputs, so the renderer's view
+modes need no change. For a display texel at (x, y, z) in [0, 1)^3 it samples the D-dimensional
+state at
 
 ```
-p = origin + x e1 + y e2 + z e3,   origin = (0, 0, 0, w)
+p = origin + x e1 + y e2 + z e3,   origin = (0, 0, 0, cut[0], ..., cut[D-4])
 ```
 
-where (e1, e2, e3) are x, y, z rotated by `tilt` in the x-w plane (one angle to start; a full
-4D rotation later if it earns its place). Sampling is trilinear along the cut, wrapping
-periodically.
+where (e1, e2, e3) are x, y, z with x rotated by `tilt` towards the first extra axis (one angle
+to start; a full rotation, a D x 3 basis passed as a uniform, later if it earns its place).
+Sampling is trilinear along the cut, wrapping periodically.
 
-Two controls join the control list: `w` (0 to 1, the cut's place along w) and `tilt` (0 to 90
-degrees). Both are display-only: they change no state, so a paused run can be scrubbed through
-w. A movie can sweep w by `control` calls between `record` frames.
+Controls join the control list: one position slider per extra axis (`w`, and `v`, `u` for D = 5,
+6; 0 to 1) and `tilt` (0 to 90 degrees). The control list is built from the loaded config's `D`.
+All are display-only: they change no state, so a paused run can be scrubbed through the extra
+axes. A movie can sweep one by `control` calls between `record` frames.
 
 ## 6. Driving, diagnostics, presets
 
-- **Driving.** `hydro/drive.ts` lists modes for `ndim` 1 to 3; `four/drive.ts` lists 4D wave
-  vectors in the same shell `kMin..kMax` and applies the solenoidal/compressive projection with
-  `ndim - 1 = 3` transverse directions (the `zeta^2 (ndim - 1) + (1 - zeta)^2` normalisation
-  carries over). OU in time as `drive_ou.wgsl`.
-- **Diagnostics.** A reduction over all 4D cells fills `Diagnostics`: mass, eKin, eInt, eTot,
-  maxMach, rms Mach. `momentum` holds the x, y, z parts; the w part is added as an optional
-  `momentumW`, shown only for 4D runs.
+- **Driving.** `hydro/drive.ts` lists modes for `ndim` 1 to 3; `hyper/drive.ts` lists
+  D-dimensional wave vectors in the same shell `kMin..kMax` and applies the
+  solenoidal/compressive projection with D-1 transverse directions (the
+  `zeta^2 (D - 1) + (1 - zeta)^2` normalisation carries over). Modes in a shell grow as
+  k^(D-1); check the count at D = 6, kMax = 3 stays within the uniform buffer. OU in time as
+  `drive_ou.wgsl`.
+- **Diagnostics.** A reduction over all cells fills `Diagnostics`: mass, eKin, eInt, eTot,
+  maxMach, rms Mach. `momentum` holds the x, y, z parts; the others go in an optional
+  `momentumExtra: number[]`, shown only for `hyper` runs.
 - **Presets.** `turbulence-4d` (isothermal, Mach ~2, solenoidal, 64^4) and its 128^4 variant.
+  No 5D or 6D presets; those are loaded by setting `hyper.dims`.
 
 ## 7. Left for later
 
-- Editing brushes on the cut (a 4D ball centred on the cut).
-- 4D snapshots: athdf has no fourth axis. A raw dump with a JSON header, read back by `load`,
-  if runs need restarting.
-- A 4D power spectrum (an FFT over 128^4 is 268M points; a shell-binned estimate on the GPU may
-  be enough).
+- Editing brushes on the cut (a D-dimensional ball centred on the cut).
+- Snapshots: athdf has no axes past z. A raw dump with a JSON header (D, sides, fields), read
+  back by `load`, if runs need restarting.
+- A power spectrum (an FFT over 128^4 is 268M points; a shell-binned estimate on the GPU may be
+  enough).
+- A full rotation of the cut (section 5).
 
 ## 8. Checks
 
-1. A 4D sound wave along the diagonal (1,1,1,1) converges at second order, 16^4 to 64^4.
-2. A shock tube along the diagonal matches the 1D exact solution.
-3. A tilted 4D cut of an x-only state equals the 3D run's (the display path).
-4. Driven isothermal turbulence: the log-density PDF's width against rms Mach,
+1. `SimN` at D = 3 against `Sim` on the same setups (sound wave, Sod, a short isothermal
+   turbulence run without driving): equal to rounding, cell by cell, wherever the schemes are
+   the same. D = 1 and 2 against the 1D and 2D runs the same way. This is the main check of the
+   generator.
+2. A sound wave along the diagonal (1, ..., 1) converges at second order: at D = 4 from 16^4 to
+   64^4; at D = 5 and 6 from 8 to 24 a side.
+3. A shock tube along the diagonal matches the 1D exact solution (D = 4, 5).
+4. A tilted cut of an x-only state equals the 3D run's (the display path).
+5. Driven isothermal turbulence at D = 4: the log-density PDF's width against rms Mach,
    sigma_s^2 = ln(1 + b^2 M^2), gives b near 1/3 for solenoidal driving if the 3D relation
    carries to 4D. That it does or does not is a result worth reporting either way.
-5. Unit test: a `four` config round-trips through the link and is refused with every non-goal
-   option set.
+6. Unit test: a `hyper` config round-trips through the link and is refused with every non-goal
+   option set, and with `dims` 0 or 7.
