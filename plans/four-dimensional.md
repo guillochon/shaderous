@@ -1,7 +1,8 @@
 # Plan: four-dimensional (and higher) turbulent boxes
 
 Status: draft, 2026-11-28; revised 2026-12-18 to make the solver generic in the number of
-dimensions. Nothing here is built. Speeds and memory below are estimates, not measurements.
+dimensions. Stages 1 to 4 are built (section 8 has what each was checked against); stages 5 and
+6 (the diagonal sound wave and shock tube, the PDF's width against Mach) are not.
 
 ## 1. Goal
 
@@ -90,8 +91,10 @@ each one.
   never an array indexed at run time: those go to local memory, are slow, and crashed Firefox
   (memory note on run-time-indexed WGSL arrays). Pipelines are built for the `D` of the loaded
   config only.
-- **Storage.** D+2 conserved fields when adiabatic (rho, D momenta, E), D+1 when isothermal,
-  the state kept twice (the two parities) and the half-step primitives once (D+3 fields: rho, v, p and the predictor's flag). Fields are packed into storage buffers, as many per
+- **Storage.** D+2 conserved fields for an ideal gas (rho, D momenta, E), D+1 for a barotropic
+  one, the state kept twice (the two parities) and the half-step primitives once: rho, the D
+  velocities, p for an ideal gas only, and one field of flags (the predictor's and the shock
+  detector's). So 3D+4 fields a cell barotropic, 3D+7 ideal: 16 and 19 at D = 4. Fields are packed into storage buffers, as many per
   buffer as `maxStorageBufferBindingSize` allows, at a field offset; one buffer per field would
   need 12 bindings for 4D adiabatic, past WebGPU's default limit of 8 storage buffers per stage.
   Request the adapter's `maxStorageBuffersPerShaderStage` and `maxStorageBufferBindingSize` at
@@ -108,33 +111,46 @@ each one.
   start at D = 4, as unsplit schemes allow less as D grows; scale it about as 1/D and check at
   D = 5, 6 with the sound wave.
 - **Boundaries.** Periodic on every axis; ghost cells are not stored, the stencil wraps.
-- **fp16 (stage 4).** Fields stored as f16 (`shader-f16`) or packed in u32 pairs where f16 is
-  not offered, and computed in f32. Halves memory and bandwidth; check the density PDF's tails
-  against fp32 at 64^4 before trusting it at 128^4.
+- **Ideal gas (stage 4).** The total energy is stored, the face pressure reconstructed, and the
+  flux is the uniform grid's HLLC, blended toward HLL at shocks by its shock detector (the
+  carbuncle fix), or HLL when the run asks. No dual energy: where E minus the kinetic energy
+  falls below the pressure floor's internal energy it is held there, as the uniform grid does
+  past its own fallback. Density is reconstructed as it is, not along the adiabat
+  (`isentropicRecon` does not apply).
+- **fp16 (stage 4).** `domain.hyper.precision: 'f16'`: every field stored as f16 (`shader-f16`,
+  refused where the device lacks it; no u32 packing fallback) and computed in f32. The x side
+  must be even. Halves memory and bandwidth. The update's writes round stochastically (to one of
+  the two neighbouring f16 values, each with the chance of its nearness, drawn from a hash of the
+  cell, the field and the step); the half-step state, made anew each step, rounds to nearest.
+  Rounded to nearest, a 128^4 box stirred from rest lost 2e-4 of its mass in 45 steps: the
+  increments of gas near rest, below half an f16 step, fell one way more than the other (Croci &
+  Giles 2020, arXiv:2010.16225, show round-to-nearest stagnating for small time steps).
 
-### Memory (adiabatic, D+2 fields, two copies)
+### Memory (3D+7 fields ideal, 3D+4 barotropic, section 3)
 
-| D | Grid | Cells | fp32 | fp16 | Where |
-|---|---|---|---|---|---|
-| 4 | 64^4 | 16.8M | 0.8 GB | 0.4 GB | local, interactive |
-| 4 | 128^4 | 268M | 12.9 GB | 6.4 GB | local at fp16; fp32 on an L40S or A100 pod |
-| 5 | 32^5 | 33.5M | 1.9 GB | 0.9 GB | local, interactive |
-| 5 | 48^5 | 255M | 14.3 GB | 7.1 GB | local at fp16 |
-| 5 | 64^5 | 1.07G | 60 GB | 30 GB | A100 80 GB pod only |
-| 6 | 24^6 | 191M | 12.2 GB | 6.1 GB | local at fp16 |
-| 6 | 32^6 | 1.07G | 69 GB | 34 GB | pod only |
+| D | Grid | Cells | ideal fp32 | ideal fp16 | barotropic fp16 | Where |
+|---|---|---|---|---|---|---|
+| 4 | 64^4 | 16.8M | 1.3 GB | 0.6 GB | 0.5 GB | local, interactive |
+| 4 | 128^4 | 268M | 20.4 GB | 10.2 GB | 8.6 GB | local at fp16 |
+| 5 | 32^5 | 33.6M | 3.0 GB | 1.5 GB | 1.3 GB | local, interactive |
+| 5 | 48^5 | 255M | 22.4 GB | 11.2 GB | 9.7 GB | local at fp16, barotropic |
+| 5 | 64^5 | 1.07G | 94.5 GB | 47.2 GB | 40.8 GB | A100 80 GB pod at fp16 |
+| 6 | 24^6 | 191M | 19.1 GB | 9.6 GB | 8.4 GB | local at fp16, barotropic |
+| 6 | 32^6 | 1.07G | 107 GB | 54 GB | 47 GB | pod at fp16 |
 
-Isothermal saves one field in D+2. The local RTX 3080 has 12 GB. Pod runs use the headless setup
+(The first version of this table left out the half-step state.) The local RTX 3080 has 12 GB;
+the page uses what its GPU memory setting allows (2.5 GB by default), so a 128^4 run needs it
+raised. Pod runs use the headless setup
 already used for the 512^3 MRI runs. Turbulence wants 64 or more cells a side for any inertial
 range at second order: 128^4 has one, 48^5 barely, 24^6 none (fine for the convergence and shock
 tube checks).
 
 ### Speed
 
-Estimate 0.5 to 1 s per step at 128^4 on a 3080-class GPU (four flux sweeps instead of three on
-twice the cells of 512^3); 48^5 about the same per cell times 5/4. A box reaches steady
-turbulence in a few eddy turnovers: a few thousand steps, so tens of minutes. 128^4 is a
-recorded run, not an interactive one.
+Estimated 0.5 to 1 s per step at 128^4 on a 3080-class GPU (four flux sweeps instead of three on
+twice the cells of 512^3); measured 0.3 s at fp16, isothermal (section 8); 48^5 about the same
+per cell times 5/4. A box reaches steady turbulence in a few eddy turnovers: a few thousand
+steps, so tens of minutes. 128^4 is a recorded run, not an interactive one.
 
 ## 4. Refusals
 
@@ -189,9 +205,9 @@ between `record` frames. The status line says where the cut is and how far it is
   `momentumExtra: number[]`. The page shows p w, p v, p u and the rms Mach number for `hyper`
   runs only.
 - **Presets.** `driven-turbulence-4d`, a variant of driven turbulence: isothermal, solenoidal,
-  64^4, rms acceleration 8, which holds an rms Mach number of about 2.2 from t = 0.5. The 128^4
-  variant waits for fp16 storage (stage 4): at fp32 a 128^4 isothermal box takes 18 GB. No 5D
-  or 6D presets; those are loaded by setting `hyper.dims`.
+  64^4, rms acceleration 8, which holds an rms Mach number of about 2.2 from t = 0.5, and its
+  variant `driven-turbulence-4d-128` at 128^4 and fp16 (8.6 GB; 17 GB at fp32). No 5D or 6D
+  presets; those are loaded by setting `hyper.dims`.
 
 ## 7. Left for later
 
@@ -232,6 +248,27 @@ Stage 3 (done 2026-12-18): driving and the 4D preset (section 6). The validation
   moves it by 9e-4.
 
 At 64^4 the preset runs about 1000 steps per unit time, 23 s on the 3080.
+
+Stage 4 (done 2026-12-18): the ideal gas, fp16 storage and the 128^4 variant. The validation
+test `hyper-energy`:
+- An ideal gas (gamma = 5/3, with a pressure bump) matches the uniform grid's HLLC over 20 steps
+  at D = 1 (exactly), 2 and 3, within 1.5e-6 in density, momentum and energy, and so does a
+  driven ideal box at D = 3; a 3D ideal state copied along the axes past z gives the 3D run at
+  D = 4 and 5 within 3e-7. (The uniform grid's isentropic reconstruction is turned off for the
+  comparison.)
+- Stored at f16, from the same rounded state, a 3D isothermal and an ideal box stay within 1.3%
+  of the uniform grid's f32 run over 20 steps, cell by cell, and hold their mass to 6e-6.
+
+The test `hyper-half` stirs the 4D preset's box at 64^4 at f32 and at f16 to t = 3. Averaged
+over t = 1 to 3, the rms Mach number (2.177 and 2.180) and the width of the log-density PDF
+(0.6525 and 0.6527) agree within 0.2%, the volume below a tenth of the mean density within 3%,
+and the f16 run's mass moves by 4e-6. (Rounded to nearest instead, the mass fell by 3e-4.) In
+passing, for check 5: sigma_s^2 = ln(1 + b^2 M^2) with these numbers gives b = 0.33.
+
+The variant `driven-turbulence-4d-128` loads at 128^4 in 8.6 GB once GPU memory is raised past
+it; it reaches rms Mach 2.25 by t = 0.5, then takes 0.30 to 0.33 s a step on the 3080 at a time
+step of 4.6e-4: about 2200 steps and 11 minutes per unit time. Its mass moved by 1.2e-6 over
+the first 1000 steps.
 
 1. `SimN` at D = 3 against `Sim` on the same setups (sound wave, Sod, a short isothermal
    turbulence run without driving): equal to rounding, cell by cell, wherever the schemes are

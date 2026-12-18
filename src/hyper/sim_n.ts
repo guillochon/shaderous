@@ -1,7 +1,8 @@
 // A periodic box of D dimensions (Problem.hyper; plans/four-dimensional.md), behind the same
 // Simulation interface as the uniform and adaptive grids. Its passes are written for the run's D
-// (src/hyper/gen.ts): the uniform grid's scheme for a barotropic gas, on storage buffers in
-// place of 3D textures (a 128^4 grid folded into a texture would be 16384 deep).
+// (src/hyper/gen.ts): the uniform grid's scheme for a barotropic gas or an ideal one, on storage
+// buffers in place of 3D textures (a 128^4 grid folded into a texture would be 16384 deep), at
+// single precision or half (HyperSpec.precision).
 //
 // The page sees a 3D box: the cut through the grid at a cell along each axis past z, written
 // after every batch of steps into two textures laid out as the uniform grid's state
@@ -17,8 +18,9 @@ import { writeDrive } from '../hydro/drive';
 import { domainLo } from '../domain';
 import type { HyperSpec } from '../problems/types';
 import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
-import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, hyperCode, hyperGrid, packing, predFields, stateFields, WG, type HyperGrid, type Packing } from './gen';
-import { hyperBytes, hyperDims, hyperSides } from './shape';
+import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperGrid, type Packing, type StoreOpts } from './gen';
+import { fromHalfBits, toHalfBits } from './half';
+import { hyperBytes, hyperDims, hyperSides, hyperStore } from './shape';
 
 type Pipe = GPUComputePipeline;
 
@@ -45,6 +47,8 @@ export class SimN implements Simulation {
   }
   /** How far the cut's x axis is turned toward w, in degrees (0 to 90): display only. */
   tilt = 0;
+  /** An energy equation (an ideal gas), and half-precision storage. */
+  readonly store: StoreOpts;
 
   private params: GPUBuffer;
   private clock: GPUBuffer;
@@ -90,16 +94,19 @@ export class SimN implements Simulation {
     this.nz = this.displayDims[2];
     this.cutAt = this.grid.sides.slice(3).map((s) => Math.floor(s / 2));
     const cells = this.grid.cells;
+    this.store = hyperStore(cfg);
+    if (this.store.half && !d.features.has('shader-f16')) throw new Error('half-precision storage needs a GPU with 16-bit floats in shaders (shader-f16), which this one does not offer');
+    const bytes = valueBytes(this.store.half);
     const maxBinding = d.limits.maxStorageBufferBindingSize;
-    this.pu = packing(stateFields(this.D), cells, maxBinding);
-    this.pr = packing(predFields(this.D), cells, maxBinding);
+    this.pu = packing(stateFields(this.D, this.store.energy), cells, maxBinding, bytes);
+    this.pr = packing(predFields(this.D, this.store.energy), cells, maxBinding, bytes);
     const bound = 2 * this.pu.buffers + this.pr.buffers;
     if (bound > d.limits.maxStorageBuffersPerShaderStage) {
       throw new Error(`a ${this.D}-dimensional grid of ${cells} cells needs ${bound} storage buffers in its update; this GPU binds ${d.limits.maxStorageBuffersPerShaderStage}`);
     }
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const buffers = (p: Packing, label: string) =>
-      [...Array(p.buffers).keys()].map((b) => d.createBuffer({ label: `${label} ${b}`, size: 4 * cells * Math.min(p.perBuffer, p.fields - b * p.perBuffer), usage: storage }));
+      [...Array(p.buffers).keys()].map((b) => d.createBuffer({ label: `${label} ${b}`, size: bytes * cells * Math.min(p.perBuffer, p.fields - b * p.perBuffer), usage: storage }));
     this.U = [buffers(this.pu, 'D-dim state 0'), buffers(this.pu, 'D-dim state 1')];
     this.R = buffers(this.pr, 'D-dim half step');
     this.params = d.createBuffer({ label: 'D-dim params', size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -143,8 +150,8 @@ export class SimN implements Simulation {
   }
 
   /** Bytes the grid's buffers take on the GPU. */
-  static bytes(D: number, cells: number): number {
-    return hyperBytes(D, cells);
+  static bytes(D: number, cells: number, store?: StoreOpts): number {
+    return hyperBytes(D, cells, store);
   }
 
   writeParams() {
@@ -156,7 +163,7 @@ export class SimN implements Simulation {
 
   async buildHydro(): Promise<void> {
     const d = this.device;
-    const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims);
+    const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims, this.store);
     const slots = { eos: EOS_MODULES[this.cfg.eos], limiter: `hydro/limiters/${this.cfg.limiter}.wgsl` };
     const pipe = (src: string, label: string) => computePipeline(d, assembleCode(src, slots), `${this.D}-dim ${label}`);
     const [rates, reduce, predict, update, diag, cut, drive, clock, clockPreview] = await Promise.all([
@@ -199,9 +206,12 @@ export class SimN implements Simulation {
     const lo = [...domainLo(c).slice(0, Math.min(D, 3)), ...grid.sides.slice(3).map((s) => (-s * this.dx) / 2)];
     const h = c.problem.hyper as HyperSpec;
     const own = h.init?.(c.params);
-    const fn3 = own ? null : c.problem.init(c.n, makeEos(c.eos, c.eosParams), Math.min(D, 3) as 1 | 2 | 3, c.params);
-    const F = stateFields(D);
+    const eos = makeEos(c.eos, c.eosParams);
+    const fn3 = own ? null : c.problem.init(c.n, eos, Math.min(D, 3) as 1 | 2 | 3, c.params);
+    const { energy } = this.store;
+    const F = stateFields(D, energy);
     const fields = [...Array(F).keys()].map(() => new Float32Array(slab));
+    const half16 = new Uint16Array(slab);
     const x = new Array<number>(D).fill(0);
     const pos = (a: number, i: number) => (i + 0.5) * this.dx + lo[a];
     for (let o = 0; o < slabs; o++) {
@@ -220,21 +230,33 @@ export class SimN implements Simulation {
             x[0] = pos(0, i);
             let rho: number;
             let v: readonly number[];
-            if (own) ({ rho, v } = own(x));
+            let pr: number | undefined;
+            if (own) ({ rho, v, p: pr } = own(x));
             else {
               const w = fn3!(x[0], D > 1 ? x[1] : 0, D > 2 ? x[2] : 0);
               rho = w.rho;
               v = [w.vx, w.vy, w.vz];
+              pr = w.p;
             }
             fields[0][q] = rho;
-            for (let a = 0; a < D; a++) fields[1 + a][q] = rho * (v[a] ?? 0);
+            let v2 = 0;
+            for (let a = 0; a < D; a++) {
+              const va = v[a] ?? 0;
+              fields[1 + a][q] = rho * va;
+              v2 += va * va;
+            }
+            // (The total energy, from the pressure, which a state for a gas with energy must give.)
+            if (energy) {
+              if (pr === undefined) throw new Error('the initial state gives no pressure, which an ideal gas needs');
+              fields[D + 1][q] = eos.eintFromP(rho, pr) + 0.5 * rho * v2;
+            }
           }
         }
       }
       for (let f = 0; f < F; f++) {
         const b = Math.floor(f / this.pu.perBuffer);
-        const off = ((f % this.pu.perBuffer) * grid.cells + o * slab) * 4;
-        d.queue.writeBuffer(this.U[0][b], off, fields[f]);
+        const off = ((f % this.pu.perBuffer) * grid.cells + o * slab) * this.bytes;
+        d.queue.writeBuffer(this.U[0][b], off, this.stored(fields[f], half16));
       }
     }
     this.cur = 0;
@@ -246,26 +268,37 @@ export class SimN implements Simulation {
     this.refreshCut();
   }
 
-  /** Load a state given cell by cell (tests): the density and momenta, each `cells` long, x fastest. */
+  /** Bytes of a stored value. */
+  private get bytes(): number {
+    return valueBytes(this.store.half);
+  }
+
+  /** Values as the state stores them: the floats themselves, or their half-precision bits (into `half`, as long). */
+  private stored(v: Float32Array<ArrayBuffer>, half?: Uint16Array<ArrayBuffer>): Float32Array<ArrayBuffer> | Uint16Array<ArrayBuffer> {
+    return this.store.half ? toHalfBits(v, half ?? new Uint16Array(v.length)) as Uint16Array<ArrayBuffer> : v;
+  }
+
+  /** Load a state given cell by cell (tests): the density, momenta and (an ideal gas) total energy, each `cells` long, x fastest. */
   loadState(fields: Float32Array<ArrayBuffer>[]) {
     for (let f = 0; f < fields.length; f++) {
       const b = Math.floor(f / this.pu.perBuffer);
-      this.device.queue.writeBuffer(this.U[this.cur][b], (f % this.pu.perBuffer) * this.grid.cells * 4, fields[f]);
+      this.device.queue.writeBuffer(this.U[this.cur][b], (f % this.pu.perBuffer) * this.grid.cells * this.bytes, this.stored(fields[f]));
     }
     this.refreshCut();
   }
 
-  /** The state cell by cell (tests): the density and momenta, each `cells` long, x fastest. */
+  /** The state cell by cell (tests): the density, momenta and (an ideal gas) total energy, each `cells` long, x fastest. */
   async readState(): Promise<Float32Array[]> {
     const d = this.device;
-    const bytes = this.grid.cells * 4;
-    const F = stateFields(this.D);
+    const bytes = this.grid.cells * this.bytes;
+    const F = stateFields(this.D, this.store.energy);
     const buf = d.createBuffer({ size: F * bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = d.createCommandEncoder();
     for (let f = 0; f < F; f++) enc.copyBufferToBuffer(this.U[this.cur][Math.floor(f / this.pu.perBuffer)], (f % this.pu.perBuffer) * bytes, buf, f * bytes, bytes);
     d.queue.submit([enc.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
-    const all = new Float32Array(buf.getMappedRange().slice(0));
+    const raw = buf.getMappedRange().slice(0);
+    const all = this.store.half ? fromHalfBits(new Uint16Array(raw)) : new Float32Array(raw);
     buf.unmap();
     buf.destroy();
     return [...Array(F).keys()].map((f) => all.subarray(f * this.grid.cells, (f + 1) * this.grid.cells));

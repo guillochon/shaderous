@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { groups2, hyperCode, hyperGrid, packing, predFields, stateFields } from '../../src/hyper/gen';
 import { hyperOfSetup, shellModes } from '../../src/hyper/init';
-import { gridSize, hyperBytes, hyperDims, hyperSides, hyperUnsupported, setSpecDims, specDims } from '../../src/hyper/shape';
+import { gridSize, hyperBytes, hyperDims, hyperSides, hyperStore, hyperUnsupported, setSpecDims, specDims } from '../../src/hyper/shape';
+import { fromHalfBits, roundHalf, toHalfBits } from '../../src/hyper/half';
 import { readSetup, formatSetup } from '../../src/setup/codec';
 import { compileSetup } from '../../src/setup/compile';
 import { emptySetup, type SetupSpec } from '../../src/setup/spec';
@@ -49,13 +50,16 @@ describe('the grid', () => {
 });
 
 describe('the generated passes', () => {
-  for (const D of [1, 2, 3, 4, 5, 6]) {
-    it(`assemble for ${D} dimensions, with no array indexed at run time`, () => {
+  for (const D of [1, 2, 3, 4, 5, 6]) for (const energy of [false, true]) for (const half of [false, true]) {
+    it(`assemble for ${D} dimensions, ${energy ? 'an ideal' : 'a barotropic'} gas at ${half ? 'f16' : 'f32'}, with no array indexed at run time`, () => {
       const sides = [...Array(D).keys()].map(() => 8);
       const g = hyperGrid(sides);
-      const code = hyperCode(g, packing(stateFields(D), g.cells, 2 ** 28), packing(predFields(D), g.cells, 2 ** 28), [8, D > 1 ? 8 : 1, D > 2 ? 8 : 1]);
+      const bytes = half ? 2 : 4;
+      const code = hyperCode(g, packing(stateFields(D, energy), g.cells, 2 ** 28, bytes), packing(predFields(D, energy), g.cells, 2 ** 28, bytes), [8, D > 1 ? 8 : 1, D > 2 ? 8 : 1], { energy, half });
       for (const [name, src] of Object.entries(code)) {
-        const out = assembleCode(src, { eos: 'eos/barotropic.wgsl', limiter: 'hydro/limiters/koren.wgsl' });
+        const out = assembleCode(src, { eos: energy ? 'eos/ideal.wgsl' : 'eos/barotropic.wgsl', limiter: 'hydro/limiters/koren.wgsl' });
+        // (Half precision: the passes over the state enable f16, first.)
+        if (half && name !== 'reduce' && name !== 'drive') expect(out.replace(/^\s*\/\/.*\n/gm, '').trimStart(), name).toMatch(/^enable f16;/);
         expect(out, name).toMatch(/@compute/);
         // (Local arrays of the passes' own: none, the lanes are named.)
         expect(out, name).not.toMatch(/var\s+\w+\s*:\s*array</);
@@ -77,12 +81,19 @@ describe('the setup document', () => {
     expect(w.v).toHaveLength(4);
   });
 
-  it('runs where stage 1 can, and turns away what it cannot yet', () => {
+  it('runs a barotropic or ideal gas, and turns away what it cannot', () => {
     const ok = configFor(compileSetup(box4()).problem, 16, { ndim: 3 });
     expect(refusal(ok)).toBeNull();
-    const ideal = configFor(compileSetup(box4({ physics: { eos: 'ideal' } })).problem, 16, { ndim: 3 });
-    expect(hyperUnsupported(ideal)).toMatch(/barotropic/);
-    expect(refusal(ideal)).not.toBeNull();
+    const ideal = configFor(compileSetup(box4({ physics: { eos: 'ideal' } })).problem, 16, { ndim: 3, eos: 'ideal' });
+    expect(hyperUnsupported(ideal)).toBeNull();
+    expect(hyperStore(ideal)).toEqual({ energy: true, half: false, hll: false });
+    const liquid = configFor(compileSetup(box4()).problem, 16, { ndim: 3, eos: 'liquid' });
+    expect(hyperUnsupported(liquid)).toMatch(/ideal gas only/);
+    // Half precision: an even number of cells along x.
+    const half = (n: number) => configFor({ ...compileSetup(box4()).problem, hyper: { dims: 4, precision: 'f16' } }, n, { ndim: 3 });
+    expect(hyperUnsupported(half(16))).toBeNull();
+    expect(hyperStore(half(16)).half).toBe(true);
+    expect(hyperUnsupported(half(15))).toMatch(/even/);
     const amr = configFor(compileSetup(box4()).problem, 16, { ndim: 3, amrLevels: 2 });
     expect(hyperUnsupported(amr)).toMatch(/adaptive/);
     const seven = configFor({ ...compileSetup(box4()).problem, hyper: { dims: 7 } }, 8, { ndim: 3 });
@@ -108,7 +119,7 @@ describe('the initial states', () => {
   it('gives the random modes the rms Mach number asked for, with no divergence', () => {
     const D = 4;
     const n = 12;
-    const at = hyperOfSetup({ dims: D, init: { kind: 'modes', amp: 0.7, count: 10, seed: 5 } }, { rho0: 1, cs: 2, box: 1 }).init!({});
+    const at = hyperOfSetup({ dims: D, init: { kind: 'modes', amp: 0.7, count: 10, seed: 5 } }, { rho0: 1, p0: 1, cs: 2, box: 1 }).init!({});
     let v2 = 0;
     let div = 0;
     let cells = 0;
@@ -150,8 +161,21 @@ describe('the page\'s words for the box', () => {
   });
 
   it('counts its memory as SimN allocates it', () => {
-    // 64^4, D = 4: the state (5 fields) twice and the half step (7 fields).
-    expect(hyperBytes(4, 64 ** 4)).toBe(4 * 64 ** 4 * 17);
+    // 64^4, D = 4, barotropic: the state (5 fields) twice and the half step (rho, v, flags: 6).
+    expect(hyperBytes(4, 64 ** 4)).toBe(4 * 64 ** 4 * 16);
+    // An ideal gas: the energy in both (6 fields twice, 7).
+    expect(hyperBytes(4, 64 ** 4, { energy: true, half: false })).toBe(4 * 64 ** 4 * 19);
+    // 128^4 at half precision: 8 GiB isothermal, 9.5 GiB adiabatic.
+    expect(hyperBytes(4, 128 ** 4, { energy: false, half: true }) / 2 ** 30).toBe(8);
+    expect(hyperBytes(4, 128 ** 4, { energy: true, half: true }) / 2 ** 30).toBe(9.5);
+  });
+
+  it('rounds values to half precision and back', () => {
+    const v = new Float32Array([0, 1, -2.5, 1 / 3, 65504, 1e5, 6e-8, 1e-9, 1.0009765625, 1.00048828125]);
+    const back = fromHalfBits(toHalfBits(v));
+    expect([...back]).toEqual([0, 1, -2.5, 0.333251953125, 65504, Infinity, 2 ** -24, 0, 1.0009765625, 1]);
+    // (Ties to even: 1 + 2^-11 is halfway between 1 and 1 + 2^-10, and rounds to 1.)
+    expect(roundHalf(1 + 3 * 2 ** -11)).toBe(1 + 2 ** -9);
   });
 
   it('moves a document between the usual grid and a box past three dimensions', () => {

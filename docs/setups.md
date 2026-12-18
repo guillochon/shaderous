@@ -477,7 +477,7 @@ default, and what it does. A number out of its range is held to it when the file
 
 | Key | In the dialog | Values | Meaning |
 | --- | --- | --- | --- |
-| `domain.ndim` | Dimensions | `6`, `5`, `4`, `3`, `2`, `1` | One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md) |
+| `domain.ndim` | Dimensions | `6`, `5`, `4`, `3`, `2`, `1` | One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic or ideal gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md) |
 | `domain.n` | Resolution | a whole number, 16 to 262144 | Cells across the box; on an adaptive mesh, at its finest level (up to 16384 in 2D, 262144 in 1D) |
 | `domain.amr` | Refinement | a whole number, 0 to 7 | Adaptive mesh: levels of refinement below the coarsest grid. 0 puts every cell at the full resolution |
 | `domain.box` | Box size | a number, 1e-12 to 1e+30. Default `1` | Side of the box, in code units: the domain is a cube of this side centered on the origin |

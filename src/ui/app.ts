@@ -2007,11 +2007,13 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 /** The grid a preset gets for the one asked for: what it supports and what fits in GPU memory. */
 function resolveGrid(problem: Problem, n: number, ndim: 1 | 2 | 3, levels: number) {
   // A box past three dimensions (src/hyper/): uniform, at a side of its own menu whose grid fits
-  // in GPU memory (the largest such below the one asked for; the smallest if none does).
+  // in GPU memory (the largest such below the one asked for; the smallest if none does), its
+  // state kept as its gas and precision ask.
   const h = problem.hyper;
   if (h && h.dims > 3) {
     const cells = (m: number) => m ** 3 * (h.nw ?? m) ** (h.dims - 3);
-    const fit = HYPER_RES.filter((m) => m <= n && hyperBytes(h.dims, cells(m)) <= memoryBudget());
+    const store = { energy: problem.eos !== 'barotropic', half: h.precision === 'f16' };
+    const fit = HYPER_RES.filter((m) => m <= n && hyperBytes(h.dims, cells(m), store) <= memoryBudget());
     return { n: fit.length ? fit[fit.length - 1] : HYPER_RES[0], ndim: 3 as const, levels: 0 };
   }
   if (ndim === 1 && !problem.supports1d) ndim = 2;
@@ -3392,7 +3394,10 @@ const setupHost: SetupHost = {
     const d = spec.domain ?? {};
     const [n, ndim, levels] = [d.n ?? cfg.n, d.ndim ?? cfg.ndim, d.amr ?? cfg.amrLevels];
     // A box of more dimensions: its own buffers (src/hyper/sim_n.ts).
-    if (d.hyper) return { need: hyperBytes(d.hyper.dims, n ** Math.min(d.hyper.dims, 3) * (d.hyper.nw ?? n) ** Math.max(0, d.hyper.dims - 3)), budget: memoryBudget() };
+    if (d.hyper) {
+      const store = { energy: (spec.physics?.eos ?? 'ideal') !== 'barotropic', half: d.hyper.precision === 'f16' };
+      return { need: hyperBytes(d.hyper.dims, n ** Math.min(d.hyper.dims, 3) * (d.hyper.nw ?? n) ** Math.max(0, d.hyper.dims - 3), store), budget: memoryBudget() };
+    }
     const quantum = (spec.parts ?? []).some((p) => p.kind === 'flow' && p.type === 'soliton-binary');
     return { need: gridBytes(n, ndim, levels, quantum), budget: memoryBudget() };
   },

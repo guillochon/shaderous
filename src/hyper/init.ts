@@ -19,6 +19,8 @@ export interface HyperInitSetup {
 export interface HyperSetup {
   dims: number;
   nw?: number;
+  /** 'f32' (the default) or 'f16': HyperSpec.precision. */
+  precision?: 'f32' | 'f16';
   init?: HyperInitSetup;
 }
 
@@ -60,28 +62,30 @@ export function shellModes(D: number, kMin: number, kMax: number, count: number,
 }
 
 /**
- * The HyperSpec of a setup's domain.hyper: `rho0` is the background density, `cs` the sound
- * speed at it, `box` the side along x, y and z; `n` and the cells' shape give the others.
+ * The HyperSpec of a setup's domain.hyper: `rho0` and `p0` are the background's density and
+ * pressure, `cs` the sound speed there, `box` the side along x, y and z; `n` and the cells' shape
+ * give the others. (The pressure is that of a gas with energy; a barotropic gas's follows its
+ * density.)
  */
-export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; cs: number; box: number }): HyperSpec {
+export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; p0: number; cs: number; box: number }): HyperSpec {
   const D = h.dims;
   const init = h.init ?? {};
   const kind = init.kind ?? 'rest';
-  const { rho0, cs, box } = ctx;
-  const spec: HyperSpec = { dims: D, ...(h.nw !== undefined ? { nw: h.nw } : {}) };
+  const { rho0, p0, cs, box } = ctx;
+  const spec: HyperSpec = { dims: D, ...(h.nw !== undefined ? { nw: h.nw } : {}), ...(h.precision !== undefined ? { precision: h.precision } : {}) };
   if (kind === 'rest') {
-    spec.init = () => () => ({ rho: rho0, v: new Array(D).fill(0) });
+    spec.init = () => () => ({ rho: rho0, v: new Array(D).fill(0), p: p0 });
     return spec;
   }
   // (Wavevectors in units of 2 pi / box: the box must be as long along every axis, nw = n.)
   const w = (2 * Math.PI) / box;
   if (kind === 'wave') {
     const a = init.amp ?? 1e-6;
-    // A sound wave travelling along (1, ..., 1): density and velocity in phase.
+    // A sound wave travelling along (1, ..., 1): density, velocity and pressure in phase.
     const u = cs / Math.sqrt(D);
     spec.init = () => (x) => {
       const s = Math.sin(w * x.reduce((t, xi) => t + xi, 0));
-      return { rho: rho0 * (1 + a * s), v: new Array(D).fill(a * u * s) };
+      return { rho: rho0 * (1 + a * s), v: new Array(D).fill(a * u * s), p: p0 + cs * cs * rho0 * a * s };
     };
     return spec;
   }
@@ -109,7 +113,7 @@ export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; cs: number; box
       const a = amps[m];
       for (let i = 0; i < D; i++) v[i] += a[i] * c;
     }
-    return { rho: rho0, v };
+    return { rho: rho0, v, p: p0 };
   };
   return spec;
 }

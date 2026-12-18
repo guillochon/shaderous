@@ -390,16 +390,16 @@ const SELF: Rule[] = [{ fact: 'gravity.self' }];
 const ADAPTIVE: Rule[] = [{ fact: 'mesh.adaptive' }];
 const IN_3D: Rule[] = [{ fact: 'domain.ndim', is: 3 }];
 /**
- * The Dimensions menu's choices past three: a periodic box of a barotropic gas on the
+ * The Dimensions menu's choices past three: a periodic box of a barotropic or ideal gas on the
  * D-dimensional solver (src/hyper/, domain.hyper), with nothing in it but the gas, so far
  * (src/hyper/shape.ts hyperUnsupported).
  */
-const HYPER_ONLY = 'A box of more than three dimensions holds a barotropic gas alone, so far';
+const HYPER_ONLY = 'A box of more than three dimensions holds a gas alone, so far';
 const HYPER_DIMS: Choice[] = [6, 5, 4].map((D) => ({
   value: D,
   label: `${D}D`,
   requires: [
-    { fact: 'physics.eos', is: 'barotropic', reason: 'With the barotropic gas (isothermal or polytropic), so far' },
+    { fact: 'physics.eos', is: ['barotropic', 'ideal'], reason: 'With the barotropic gas (isothermal or polytropic) or the ideal gas, so far' },
     { fact: 'physics.gravity', is: 'off', reason: HYPER_ONLY },
     { fact: 'physics.relativity', is: 'off', reason: HYPER_ONLY },
     { fact: 'domain.geometry', is: 'cartesian', reason: 'In Cartesian coordinates' },
@@ -450,7 +450,7 @@ export const OPTIONS: Option[] = [
   { path: 'view.surfaceOpacity', label: 'Isosurface opacity', tip: 'How opaque the volume view’s isosurfaces are when the setup opens', page: 'run', control: num(0.01, 1, { step: 0.05 }), apply: 'live', default: 0.5 },
 
   // ---- domain and grid ----
-  { path: 'domain.ndim', label: 'Dimensions', tip: 'One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md)', page: 'domain', control: pick(...HYPER_DIMS, { value: 3, label: '3D', excludes: [{ fact: 'domain.geometry', is: ['cylindrical'] }] }, { value: 2, label: '2D', requires: [{ fact: 'domain.supports2d', reason: 'This setup is three-dimensional (its file says it does not make sense in 2D)' }], excludes: [{ fact: 'gravity.selfFlat', reason: 'Not available with self-gravity (but an axisymmetric (R, z) or spherical run has it)' }, { fact: 'parts.starFlat', reason: 'Not available with a star (but an axisymmetric (R, z) run takes one on its axis)' }] }, { value: 1, label: '1D', requires: [{ fact: 'domain.supports1d', reason: 'This setup is not one-dimensional (its file does not say it makes sense in 1D)' }], excludes: [{ fact: 'oneD.blocked', reason: 'Not available in 1D (docs/numerics.md section 30)' }, { fact: 'oneD.blocksOnly', reason: 'In 1D a magnetic field (up to 1024 cells), implicit pressure and the liquid (up to 2048) are on the uniform grid only, so far' }, { fact: 'parts.starLine', reason: 'Not available with a star, or with a point mass anywhere but a spherical run’s center' }] }), apply: 'restart', linkKey: 'dim' },
+  { path: 'domain.ndim', label: 'Dimensions', tip: 'One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic or ideal gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md)', page: 'domain', control: pick(...HYPER_DIMS, { value: 3, label: '3D', excludes: [{ fact: 'domain.geometry', is: ['cylindrical'] }] }, { value: 2, label: '2D', requires: [{ fact: 'domain.supports2d', reason: 'This setup is three-dimensional (its file says it does not make sense in 2D)' }], excludes: [{ fact: 'gravity.selfFlat', reason: 'Not available with self-gravity (but an axisymmetric (R, z) or spherical run has it)' }, { fact: 'parts.starFlat', reason: 'Not available with a star (but an axisymmetric (R, z) run takes one on its axis)' }] }, { value: 1, label: '1D', requires: [{ fact: 'domain.supports1d', reason: 'This setup is not one-dimensional (its file does not say it makes sense in 1D)' }], excludes: [{ fact: 'oneD.blocked', reason: 'Not available in 1D (docs/numerics.md section 30)' }, { fact: 'oneD.blocksOnly', reason: 'In 1D a magnetic field (up to 1024 cells), implicit pressure and the liquid (up to 2048) are on the uniform grid only, so far' }, { fact: 'parts.starLine', reason: 'Not available with a star, or with a point mass anywhere but a spherical run’s center' }] }), apply: 'restart', linkKey: 'dim' },
   { path: 'domain.n', label: 'Resolution', tip: 'Cells across the box; on an adaptive mesh, at its finest level (up to 16384 in 2D, 262144 in 1D)', page: 'domain', control: num(16, 262144, { integer: true, factor: 2 }), apply: 'restart', linkKey: 'n' },
   { path: 'domain.amr', hide: 'domain.hyper', label: 'Refinement', tip: 'Adaptive mesh: levels of refinement below the coarsest grid. 0 puts every cell at the full resolution', page: 'domain', control: num(0, MAX_AMR_LEVELS, { integer: true, step: 1 }), apply: 'restart', linkKey: 'amr',
     excludes: [{ fact: 'physics.reference', is: ['uniform', 'column'], reason: 'Not with a reference state, which is on the uniform grid only, so far: turn Reference state off (Solver page) to refine' }, { fact: 'flow.quantum', reason: 'The spectral solver needs a uniform grid' }] },

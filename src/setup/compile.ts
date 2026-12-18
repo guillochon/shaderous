@@ -514,13 +514,22 @@ function problemParam(spec: SetupSpec, f: Featured): ProblemParam {
   return p;
 }
 
-/** What a D-dimensional box's initial state is built from: the background density, the sound speed there (a barotropic gas), the box. */
-function hyperContext(spec: SetupSpec): { rho0: number; cs: number; box: number } {
+/**
+ * What a D-dimensional box's initial state is built from: the background density and pressure,
+ * the sound speed there (of a barotropic gas, sqrt(gamma K rho^(gamma - 1)); of an ideal one,
+ * sqrt(gamma p / rho)), the box.
+ */
+function hyperContext(spec: SetupSpec): { rho0: number; p0: number; cs: number; box: number } {
   const rho0 = spec.background?.rho ?? 1;
+  const p0 = spec.background?.p ?? 1;
   const e = spec.physics?.eosParams ?? {};
+  if ((spec.physics?.eos ?? 'ideal') === 'ideal') {
+    const gamma = e.gamma ?? 5 / 3;
+    return { rho0, p0, cs: Math.sqrt((gamma * p0) / rho0), box: boxOf(spec) };
+  }
   const gamma = e.gamma ?? 1;
   const K = e.K ?? 1;
-  return { rho0, cs: Math.sqrt(gamma * K * rho0 ** (gamma - 1)), box: boxOf(spec) };
+  return { rho0, p0, cs: Math.sqrt(gamma * K * rho0 ** (gamma - 1)), box: boxOf(spec) };
 }
 
 /** Compile a setup. The document must be whole: `extends` resolved (setup/codec.ts). */

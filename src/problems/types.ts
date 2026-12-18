@@ -16,11 +16,16 @@ export interface HyperSpec {
   /** Cells along each axis past z (default: the run's n). The cells are cubes, so the box is nw dx long along those. */
   nw?: number;
   /**
-   * The initial state at a cell center x (D coordinates, relative to the box center): its density
-   * and its velocity along each axis. Without it, the problem's own init along x, y and z, at
-   * rest along the others.
+   * How the state is stored: 'f32' (the default) or 'f16', half the memory, with every value
+   * rounded to half precision (an 11-bit significand) each step; the arithmetic is f32 either way.
    */
-  init?: (params: Record<string, number>) => (x: readonly number[]) => { rho: number; v: readonly number[] };
+  precision?: 'f32' | 'f16';
+  /**
+   * The initial state at a cell center x (D coordinates, relative to the box center): its density,
+   * its velocity along each axis and, for an ideal gas, its pressure. Without it, the problem's own
+   * init along x, y and z, at rest along the others.
+   */
+  init?: (params: Record<string, number>) => (x: readonly number[]) => { rho: number; v: readonly number[]; p?: number };
 }
 
 export interface Prim {

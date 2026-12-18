@@ -3,10 +3,17 @@
 import type { SimConfig } from '../sim';
 import type { HyperSpec } from '../problems/types';
 import type { SetupSpec } from '../setup/spec';
-import { MAX_DIMS, predFields, stateFields } from './gen';
+import { MAX_DIMS, predFields, stateFields, valueBytes, type StoreOpts } from './gen';
 
-/** Bytes a box of D dimensions and this many cells takes on the GPU: the state twice and the half step's primitives. */
-export const hyperBytes = (D: number, cells: number): number => 4 * cells * (2 * stateFields(D) + predFields(D));
+/**
+ * Bytes a box of D dimensions and this many cells takes on the GPU: the state twice and the half
+ * step's primitives, a barotropic gas at single precision unless `store` says otherwise.
+ */
+export const hyperBytes = (D: number, cells: number, store: StoreOpts = { energy: false, half: false }): number =>
+  valueBytes(store.half) * cells * (2 * stateFields(D, store.energy) + predFields(D, store.energy));
+
+/** How a run's state is kept: an energy equation for a gas with one (an ideal gas), and the precision of its storage. */
+export const hyperStore = (c: Pick<SimConfig, 'problem' | 'eos' | 'riemann'>): StoreOpts => ({ energy: c.eos !== 'barotropic', half: c.problem.hyper?.precision === 'f16', hll: c.riemann === 'hll' });
 
 /** Sides offered for a box of more than three dimensions (the menu's resolutions). */
 export const HYPER_RES = [8, 12, 16, 24, 32, 48, 64, 96, 128];
@@ -69,7 +76,11 @@ export function hyperUnsupported(c: SimConfig): string | null {
   if (!Number.isInteger(h.dims) || h.dims < 1 || h.dims > MAX_DIMS) return `a box of 1 to ${MAX_DIMS} dimensions, not ${h.dims}`;
   if (c.ndim !== Math.min(h.dims, 3)) return `a ${h.dims}-dimensional box runs with ${Math.min(h.dims, 3)} as the grid's dimensions`;
   if (hyperSides(c).some((n) => !Number.isInteger(n) || n < 4)) return 'every axis needs at least 4 cells';
-  if (c.eos !== 'barotropic') return 'only a barotropic (isothermal or polytropic) gas, so far';
+  if (c.eos !== 'barotropic' && c.eos !== 'ideal') return 'a barotropic (isothermal or polytropic) gas or an ideal gas only';
+  if (c.eos === 'ideal' && c.riemann !== 'hllc' && c.riemann !== 'hll') return 'the HLLC or HLL Riemann solver only';
+  if (h.precision !== undefined && h.precision !== 'f32' && h.precision !== 'f16') return `storage at f32 or f16, not ${h.precision}`;
+  // (Two values to a 4-byte word, written slab by slab: an even number along x.)
+  if (h.precision === 'f16' && hyperSides(c)[0] % 2) return 'half-precision storage needs an even number of cells along x';
   if (c.amrLevels > 0) return 'no adaptive mesh';
   if ([...c.bcLo, ...c.bcHi].some((b) => b !== 0)) return 'periodic faces only';
   if (c.gravity !== 'off' || c.gext.some((g) => g !== 0)) return 'no gravity';
