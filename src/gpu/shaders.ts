@@ -12,7 +12,7 @@ for (const [k, v] of Object.entries(raw)) shaderFiles[k.replace(/^\.\.\//, '').r
 
 const f32s = (v: number): string => (Number.isFinite(v) ? Math.fround(v).toExponential(9) : '1.0e30');
 /** A hole's metric as the shaders take it (gr/metric.wgsl): its mass and spin, its place from the grid's lower corner, and the radii inside and beyond which cells are held. */
-export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number; stored?: boolean; lapseMin?: number; evolving?: boolean; mirror?: readonly boolean[] }
+export interface MetricSlot { mass: number; spin: number; x0: readonly [number, number, number]; excise: number; outer: number; stored?: boolean; lapseMin?: number; air?: readonly [number, number, number]; evolving?: boolean; mirror?: readonly boolean[] }
 /** Where a stored metric's three textures are bound (gr/stored.ts; shared bindings, gpu/device.ts). */
 export const GR_STORED_BINDING = 90;
 /** And the three that hold how fast those change, where the metric evolves (gr/coupled.ts). */
@@ -22,10 +22,12 @@ export const GR_RATE_BINDING = 93;
  * and its cell c: (alpha - 1, beta^i), (gamma_xx - 1, gamma_yy - 1, gamma_zz - 1) and
  * (gamma_xy, gamma_xz, gamma_yz). Cells whose lapse is below lapseMin are held.
  */
-export function storedSlot(on: boolean, lapseMin: number, evolving = false, mirror: readonly boolean[] = [false, false, false]): string {
+export function storedSlot(on: boolean, lapseMin: number, evolving = false, mirror: readonly boolean[] = [false, false, false], air: readonly number[] = [0, 0, 0]): string {
   const head = `const GR_STORED = ${on};
 const GR_EVOLVING = ${on && evolving};
 const GR_LAPSE_MIN: f32 = ${f32s(lapseMin)};
+// The air about a star (SimConfig.metric.air): its density, its pressure, and the density under which gas is made air.
+const GR_AIR = vec3<f32>(${f32s(air[0])}, ${f32s(air[1])}, ${f32s(air[2])});
 struct GrSt { a: vec4<f32>, d: vec3<f32>, o: vec3<f32> }
 // On refined blocks (amr/gr.wgsl gr_block_at): the texels that hold the stored fields of the
 // block a pass works on, its lowest one and how many a side. None: the whole texture, a grid.
@@ -122,7 +124,7 @@ fn z4c_t(c: vec3i) -> Z4cT { return Z4cT(textureLoad(ZT0, c, 0), textureLoad(ZT1
 /** `field`: relativity with a magnetic field (mhd/rel.wgsl), whose stored energy holds the field's. */
 export function relativitySlot(sr: boolean, gr?: MetricSlot | null, field = false): string {
   const g = gr ?? { mass: 0, spin: 0, x0: [0, 0, 0], excise: 0, outer: Infinity };
-  return `${storedSlot(!!gr?.stored, gr?.lapseMin ?? 0, !!gr?.evolving, gr?.mirror)}const SR = ${sr};\nconst REL_B = ${sr && field};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
+  return `${storedSlot(!!gr?.stored, gr?.lapseMin ?? 0, !!gr?.evolving, gr?.mirror, gr?.air)}const SR = ${sr};\nconst REL_B = ${sr && field};\nconst GR = ${!!gr};\nconst GR_M: f32 = ${f32s(g.mass)};\nconst GR_A: f32 = ${f32s(g.spin)};\nconst GR_X0 = vec3<f32>(${g.x0.map(f32s).join(', ')});\nconst GR_RX: f32 = ${f32s(g.excise)};\nconst GR_ROUT: f32 = ${f32s(g.outer)};\n`;
 }
 
 // Slots most shaders never set: the composition (species/mixture.ts) is uniform unless a run's
@@ -139,7 +141,7 @@ const DEFAULT_SLOTS: Slots = {
   // No light particles in self-gravity's net force on the block grid (particles/self_force_on.wgsl) unless a run has them.
   pself: 'fn particle_mg() -> vec4<f32> { return vec4<f32>(0.0); }\n',
   // No sink particles in the second kick (particles/sinks_on.wgsl) unless a run has them.
-  psink: 'struct SinkLeft { u1: vec4<f32>, u2: vec4<f32>, }\nfn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft { return SinkLeft(u1, u2); }\n',
+  psink: 'struct SinkLeft { u1: vec4<f32>, u2: vec4<f32>, }\nfn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32, ga: vec3<f32>) -> SinkLeft { return SinkLeft(u1, u2); }\n',
   // An evolving metric's blocks (gr/z4c_blocks.ts): 16 cells a side unless a run says.
   metric_matter: matterSlot(false),
   metric_block: 'const BS = 16;\nconst PADW = 20;\n',
@@ -184,6 +186,8 @@ const DEFAULT_SLOTS: Slots = {
   // No limit on the block grid's step from the solved pressure, unless AmrSim says a gas has one.
   ap_acc: 'const AP_ACC = false;\nfn ap_pressure_accel(c: vec3<i32>, rho: f32, dx: f32) -> vec3<f32> { return vec3<f32>(0.0); }\n',
   volume: 'render/volume_uniform.wgsl',
+  // The volume view's rays are straight unless the renderer asks for light's paths (render/rays_kerr.wgsl).
+  rays: 'render/rays_off.wgsl',
   flag_species: 'fn species_indicator(c: vec3<i32>) -> f32 { return 0.0; }\n',
   flag_burn: 'fn burn_indicator(c: vec3<i32>, dx: f32) -> f32 { return 0.0; }\n',
   // Face mass flux records in one window (amr/species_index.wgsl) unless AmrSim splits them.

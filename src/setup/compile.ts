@@ -14,6 +14,7 @@ import type { MovingBody } from '../hydro/moving';
 import { MAX_BODIES } from '../problems/types';
 import { expandTunnel, tunnelDamping, tunnelForceRef, tunnelOf, tunnelPainter, tunnelParams } from './parts/tunnel';
 import { mirrorAxes } from '../domain';
+import { TOV_DEFAULTS, tovSetup } from './parts/tov';
 import { cosmoG, timeAtRedshift, type Cosmology } from '../cosmo';
 import { NET_SPECIES } from '../burn/network';
 import type { AnyBurnSpec } from '../burn/burn';
@@ -40,7 +41,7 @@ import { buildDisk, checkDiskFormulas, sumDisks, type BuiltDisk } from './parts/
 import { flowValues, type FaceFn, type FlowContext, type FlowDef, type FlowInitContext, type InitFn, type PotentialFn } from './parts/flow';
 import { bodySurfaces, obstacleDistances } from './parts/surfaces';
 import { bodyCenter, obstaclePainter, reachOf, regionPainter, shadowOf, type PaintContext } from './parts/region';
-import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type CompositionSpec, type ClusterPart, type DiskPart, type Featured, type FlowPart, type ObstaclePart, type PuncturePart, type SetupSpec } from './spec';
+import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type CompositionSpec, type ClusterPart, type DiskPart, type Featured, type FlowPart, type ObstaclePart, type PuncturePart, type TovPart, type SetupSpec } from './spec';
 import { unitSystem, unitsFollowParts } from './units';
 
 export interface Compiled {
@@ -321,11 +322,13 @@ function initOf(spec: SetupSpec, n: number, eos: Eos, ndim: 1 | 2 | 3, levels = 
 
   const pctx: PaintContext = { box, n, ndim, eos, fractions, levels };
   let body = 0;
+  const tovParts = (spec.parts ?? []).filter((p): p is TovPart => p.kind === 'tov');
   for (const p of spec.parts ?? []) {
     const paint =
       p.kind === 'region' ? regionPainter(p, pctx)
       : p.kind === 'obstacle' || p.kind === 'inflow' ? obstaclePainter(p, pctx, p.kind === 'obstacle' ? body++ : 0)
       : p.kind === 'tunnel' ? tunnelPainter(p, pctx)
+      : p.kind === 'tov' ? ((paintStar) => (w: Prim, x: number, y: number, z: number) => paintStar(x, y, z, w))(tovSetup(tovParts, eos.params.gamma).prims[tovParts.indexOf(p)])
       : null;
     if (!paint) continue;
     const under = at;
@@ -754,6 +757,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     id: spec.id ?? 'custom',
     label: spec.name ?? 'Custom setup',
     blurb: spec.blurb ?? '',
+    about: spec.about,
     eos: ph.eos ?? 'ideal',
     eosParams: { ...ph.eosParams },
     bcLo: d.bc?.lo ?? all(OUTFLOW),
@@ -806,8 +810,34 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('relativity', ph.relativity);
   // (General relativity's hole: the document's spin is a / M; 0 for either held radius means its default.)
   if (ph.relativity === 'general') over('metric', { mass: ph.metric?.mass ?? 1, spin: (ph.metric?.spin ?? 0) * (ph.metric?.mass ?? 1), pos: ph.metric?.pos, excise: ph.metric?.excise || undefined, outer: ph.metric?.outer || undefined });
-  // An evolving metric: black holes in vacuum (gr/metric_run.ts). The gas of the box drawn is not stepped.
-  if (ph.metric?.evolve) {
+  // An evolving metric with a star (parts/tov.ts): the gas on the metric the star starts with,
+  // which is evolved beside it on the same grid (gr/coupled.ts), a quarter of a cell a step.
+  const stars = parts.filter((p): p is TovPart => p.kind === 'tov');
+  const star = stars[0];
+  if (ph.metric?.evolve && star) {
+    const gamma = ph.eosParams?.gamma ?? defaultEosParams().gamma;
+    const t = tovSetup(stars, gamma);
+    over('relativity', 'general');
+    const blocks = (spec.domain?.amr ?? 0) > 0;
+    const K = star.K ?? TOV_DEFAULTS.K;
+    // (On refined blocks: the air about the star held at rest, as in the test nr-star-blocks.)
+    over('metric', {
+      mass: 0, pos: t.pos, stored: t.field, evolving: true, lapseFloor: 0.1, together: { data: t.data, gamma, courant: 0.25, velocity: t.velocity, keep: t.radius, track: t.track || undefined, prepare: t.prepare },
+      ...(blocks ? { air: { rho: t.air, p: K * t.air ** gamma, under: 100 * t.air } } : {}),
+    });
+    const pr = problem as unknown as Record<string, unknown>;
+    pr.rhoFloor ??= t.rhoFloor;
+    pr.pFloor ??= t.pFloor;
+    if (blocks) {
+      // Only the dense gas asks for refinement, and all of it is at the finest: the star, wherever it is.
+      const dense = 1e-3 * Math.min(...stars.map((q) => q.rhoC ?? TOV_DEFAULTS.rhoC));
+      pr.refineRho ??= dense;
+      pr.refineDense ??= dense;
+      over('refineHi', 2);
+      over('refineLo', 1);
+    }
+  } else if (ph.metric?.evolve) {
+    // Black holes in vacuum (gr/metric_run.ts). The gas of the box drawn is not stepped.
     const holes = parts.filter((p): p is PuncturePart => p.kind === 'puncture').map((p) => ({ m: p.mass ?? 1, at: p.pos ?? [0, 0, 0], p: p.momentum ?? [0, 0, 0], s: p.spin ?? [0, 0, 0] }));
     over('spacetime', { holes, extent: ph.metric.extent ?? 192, levels: ph.metric.levels ?? 7, zone: ph.metric.zone ?? 48, half: ph.metric.half ?? 'auto' });
   }
@@ -824,6 +854,8 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('refineLo', mesh.refineLo);
   over('refineRad', mesh.refineRad);
   over('timeBins', mesh.timeBins);
+  // (A star with its metric: every block on the one step the metric takes.)
+  if (ph.metric?.evolve && star) overrides.timeBins = 0;
   over('jeansRefine', mesh.jeansRefine);
   over('radLocalC', ph.radLocalC);
   over('radSolver', ph.radSolver);

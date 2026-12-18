@@ -404,8 +404,9 @@ function decodeRenamed(q: URLSearchParams, report?: LinkReport): LinkOverrides {
   // The profile lines, and the fields plotted along them: read whether or not there are lines
   // to plot them along, so that what comes without them is reported, not passed over.
   const prof = q.get('prof');
-  // (An (R, z) run's lines may cross the axis: R signed, from -1.)
-  const lines = prof ? decodeProfileLines(prof, out.ndim, out.ndim === 2 && problemOf(problem).geometry === 'cylindrical' ? -1 : 0) : null;
+  // (An (R, z) run's lines may cross the axis: R signed, from -1. And a mirrored run's its
+  // planes of symmetry: the page clips them to the run's own, setLinkProfiles.)
+  const lines = prof ? decodeProfileLines(prof, out.ndim, out.ndim === 2 && problemOf(problem).geometry === 'cylindrical' ? -1 : [-1, -1, -1]) : null;
   if (prof && !lines) rejected('prof', prof, `not ${out.ndim === 1 ? 'x0,x1' : out.ndim === 2 ? 'x0,y0,x1,y1' : 'x0,y0,z0,x1,y1,z1'} lines in fractions of the box, at most ${MAX_PROFILES}`);
   /** A list of the profile keys, each entry a whole number from 0 to `hi` or empty; null if malformed. */
   const list = (key: string, hi: number): (number | null)[] | undefined => {

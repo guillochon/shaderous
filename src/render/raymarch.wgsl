@@ -6,6 +6,8 @@
 // (render/volume_uniform.wgsl) or an adaptive mesh's leaf blocks (render/volume_atlas.wgsl).
 #include "render/camera.wgsl"
 #include <volume>
+// Light's paths in place of straight rays (render/rays_kerr.wgsl), where the view asks for them.
+#include <rays>
 
 // Field lines drawn as tubes before the gas (render/fieldtubes.wgsl): their color, and how far
 // along the ray they lie, in r (0 where there is none). The gas in front of a tube is drawn over it.
@@ -209,8 +211,145 @@ fn ball_lines(q: vec3<f32>, d: f32, rd: vec3<f32>) -> BallLine {
   return BallLine(1.0 - smoothstep(1.0, 2.0, x), 1.0 - smoothstep(2.0, 3.0, x), mix(level_color(lv, neg), vec3<f32>(1.0), 0.3));
 }
 
+// A march's isosurfaces: the last sample (its place, its value in level units, and whether there
+// is one: not before the first, nor across a stretch outside the box), and the last surface
+// drawn (where, its normal, and how close behind it, across it, another fades out).
+struct IsoMarch {
+  fprev: f32,
+  pprev: vec3<f32>,
+  have: bool,
+  hlast: vec3<f32>,
+  nlast: vec3<f32>,
+  gaplast: f32,
+}
+
+fn iso_start() -> IsoMarch {
+  return IsoMarch(0.0, vec3<f32>(0.0), false, vec3<f32>(1.0e30), vec3<f32>(0.0), 0.0);
+}
+
+// The isosurfaces between the march's last sample and this one, at p with the volume's texel s
+// there: lit as seen along rd (the ray's direction there: a lensed ray's is its chord's), drawn
+// over what the ray has gathered, alpha0 opaque. Returns the color to add and the opacity after.
+// The stretch between two samples is taken as straight, which a bent ray's is to well within a
+// cell.
+fn iso_step(im: ptr<function, IsoMarch>, p: vec3<f32>, s: vec4<f32>, rd: vec3<f32>, alpha0: f32) -> vec4<f32> {
+  var col = vec3<f32>(0.0);
+  var alpha = alpha0;
+  let zero = -C.sc.y / max(C.sc.z - C.sc.y, 1.0e-20);   // the color scale's value at zero
+  // Levels crossed since the last sample, in shown gas: each found by
+  // bisection, then lit. It lies in front of this sample's fog.
+  // (Smooth surfaces: on the value interpolated linearly, as they are placed, else a level
+  // crossed in the log may lie well away from where the smoothed value crosses it.)
+  let f = select(iso_of_lin(s.a), (s.b - C.k.y) * (C.k.x + 1.0) / max(C.k.z - C.k.y, 1.0e-6), C.o.x != 0.0);
+  let up = f > (*im).fprev;
+  // Each level crossed since the last sample, in the direction f went, nearest first (a step
+  // across a sharp edge may cross several, and may start far outside the range the levels
+  // divide).
+  var fcur = (*im).fprev;
+  for (var n = 0; n < MAX_LEVELS_PER_STEP; n++) {
+    let k = select(min(floor(fcur), C.k.x), max(floor(fcur) + 1.0, 1.0), up);
+    let crossed = select((f < k), (f >= k), up);
+    if (!((*im).have && s.g > 0.5 && crossed && k >= 1.0 && k <= C.k.x)) { break; }
+    // Past this one, for the next.
+    fcur = select(k - 0.5, k, up);
+    // Unless exact, the smoothed surface is sought instead, in the step either side as well
+    // (smoothing moves it by up to about half a cell).
+    var exact = C.o.x != 0.0;
+    var a = (*im).pprev;
+    var b = p;
+    var dir = up;
+    var kt = k;   // the value sought, in level units
+    var lin = false;   // bisect on the trilinear value rather than the smoothed one
+    // The values at a and b, as the bisection reads them.
+    var va = (*im).fprev;
+    var vb = f;
+    if (!exact) {
+      let d = p - (*im).pprev;
+      let fa = iso_smooth((*im).pprev - d);
+      let fb = iso_smooth(p + d);
+      // A jump across several levels within a few cells (a planet's edge, several decades
+      // within one): the levels below its middle are not placed by the cells, whose shares
+      // of it place only the half-way value; drawn there, they would follow the outline of
+      // the cells it touches. Each of its levels is drawn at the value half way between the
+      // gas either side of it (read farther out, where the smoothing has let go), so they
+      // fall together and are drawn once (ISO_GAP).
+      let la = lin_smooth((*im).pprev - JW * d);
+      let lb = lin_smooth(p + JW * d);
+      let fa3 = iso_of_lin(la);
+      let fb3 = iso_of_lin(lb);
+      // (In levels, or in decades: with few levels a cliff of many decades may span less
+      // than two of them.)
+      let decades = abs(log(max(lb, 1.0e-30)) - log(max(la, 1.0e-30))) * 0.4342944819;
+      let jump = abs(fb3 - fa3) >= 2.0 || decades >= JUMP_DECADES;
+      if (jump) {
+        // (It lies between the two reads, which may be farther than a step from this one.)
+        // Its other levels, crossed in the steps to come, are this same surface.
+        kt = iso_of_lin(0.5 * (la + lb));
+        a = (*im).pprev - JW * d;
+        b = p + JW * d;
+        dir = lb > la;
+        va = fa3;
+        vb = fb3;
+      } else if ((fa < kt) != (fb < kt)) {
+        a = (*im).pprev - d;
+        b = p + d;
+        dir = fb > fa;
+        va = fa;
+        vb = fb;
+      } else if ((fa3 < kt) != (fb3 < kt)) {
+        // Smoothing moved it farther than a step.
+        a = (*im).pprev - JW * d;
+        b = p + JW * d;
+        dir = fb3 > fa3;
+        va = fa3;
+        vb = fb3;
+      } else {
+        // The smoothed field does not cross the level near here (a ray grazing an edge the
+        // smoothing has moved): the linearly interpolated one, on which the crossing was
+        // found, does within the step.
+        lin = true;
+      }
+    }
+    // Bisection, then the crossing placed between the last two by their values (as good as
+    // two or three more halvings, the field being smooth over that short a stretch).
+    for (var j = 0; j < select(6, 4, exact); j++) {
+      let m = 0.5 * (a + b);
+      var fm: f32;
+      if (exact) { fm = iso_f(m); } else if (lin) { fm = iso_of_lin(vol_look(m).s.a); } else { fm = iso_smooth(m); }
+      if ((fm < kt) == dir) { a = m; va = fm; } else { b = m; vb = fm; }
+    }
+    let h = mix(a, b, select(0.5, clamp((kt - va) / (vb - va), 0.0, 1.0), abs(vb - va) > 1.0e-12));
+    // A surface close behind the last one drawn, across it (levels packed into one jump, or
+    // one lying just under it), fades out: at the gap (ISO_GAP, ISO_GAP_JUMP) it is drawn
+    // in full, at under half that not at all. Cut off sharply, which of them a pixel shows would turn on where
+    // its samples fall, and speckle. Across the surface, not along the ray, so the same
+    // from every side.
+    let c = vol_look(h).cell;
+    let nh = smooth_normal(h, c);
+    let dh = h - (*im).hlast;
+    var keep = smoothstep(0.5 * (*im).gaplast, (*im).gaplast, abs(dot(dh, (*im).nlast)));
+    if (dot(dh, dh) > 16.0 * (*im).gaplast * (*im).gaplast) { keep = 1.0; }
+    if (keep > 0.0) {
+      if (keep > 0.5) {
+        (*im).hlast = h;
+        (*im).nlast = nh;
+        (*im).gaplast = select(ISO_GAP, ISO_GAP_JUMP, kt != k) * c;
+      }
+      let neg = C.sc.x == 0.0 && s.r < zero;
+      let sa = C.fwd.w * keep;
+      col += (1.0 - alpha) * sa * iso_shade(h, rd, level_color(k, neg), C.o.x != 0.0, nh);
+      alpha += (1.0 - alpha) * sa;
+    }
+  }
+  (*im).fprev = f;
+  (*im).pprev = p;
+  (*im).have = true;
+  return vec4<f32>(col, alpha);
+}
+
 @fragment
 fn fs(in: VOut) -> @location(0) vec4<f32> {
+  if (LENSED) { return fs_lensed(in); }
   let ro = C.eye.xyz;
   let rd = normalize(C.fwd.xyz + in.uv.x * C.p.y * C.p.x * C.right.xyz + in.uv.y * C.p.x * C.up.xyz);
 
@@ -240,14 +379,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   var col = vec3<f32>(0.0);
   var alpha = 0.0;
   let iso = C.k.x > 0.0;
-  let zero = -C.sc.y / max(C.sc.z - C.sc.y, 1.0e-20);   // the color scale's value at zero
-  var fprev = 0.0;
-  var pprev = vec3<f32>(0.0);
-  var have = false;   // fprev, pprev hold the last sample
-  // The last isosurface drawn: where, and its normal.
-  var hlast = vec3<f32>(1.0e30);
-  var nlast = vec3<f32>(0.0);
-  var gaplast = 0.0;   // and how close behind it, across it, another fades out
+  var im = iso_start();
   // Each sample stands for the stretch of ray up to the next one, whose length depends on the
   // cell it is in (vol_step); the first is placed a random part of a step in, against banding.
   // Where the ray enters and leaves the tool's ball, if it meets it (the levels are drawn there,
@@ -276,114 +408,10 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
       break;
     }
     if (iso) {
-      // Levels crossed since the last sample, in shown gas: each found by
-      // bisection, then lit. It lies in front of this sample's fog.
-      // (Smooth surfaces: on the value interpolated linearly, as they are placed, else a level
-      // crossed in the log may lie well away from where the smoothed value crosses it.)
-      let f = select(iso_of_lin(s.a), (s.b - C.k.y) * (C.k.x + 1.0) / max(C.k.z - C.k.y, 1.0e-6), C.o.x != 0.0);
-      let up = f > fprev;
-      // Each level crossed since the last sample, in the direction f went, nearest first (a step
-      // across a sharp edge may cross several, and may start far outside the range the levels
-      // divide).
-      var fcur = fprev;
-      for (var n = 0; n < MAX_LEVELS_PER_STEP; n++) {
-        let k = select(min(floor(fcur), C.k.x), max(floor(fcur) + 1.0, 1.0), up);
-        let crossed = select((f < k), (f >= k), up);
-        if (!(have && s.g > 0.5 && crossed && k >= 1.0 && k <= C.k.x)) { break; }
-        // Past this one, for the next.
-        fcur = select(k - 0.5, k, up);
-        // Unless exact, the smoothed surface is sought instead, in the step either side as well
-        // (smoothing moves it by up to about half a cell).
-        var exact = C.o.x != 0.0;
-        var a = pprev;
-        var b = p;
-        var dir = up;
-        var kt = k;   // the value sought, in level units
-        var lin = false;   // bisect on the trilinear value rather than the smoothed one
-        // The values at a and b, as the bisection reads them.
-        var va = fprev;
-        var vb = f;
-        if (!exact) {
-          let d = p - pprev;
-          let fa = iso_smooth(pprev - d);
-          let fb = iso_smooth(p + d);
-          // A jump across several levels within a few cells (a planet's edge, several decades
-          // within one): the levels below its middle are not placed by the cells, whose shares
-          // of it place only the half-way value; drawn there, they would follow the outline of
-          // the cells it touches. Each of its levels is drawn at the value half way between the
-          // gas either side of it (read farther out, where the smoothing has let go), so they
-          // fall together and are drawn once (ISO_GAP).
-          let la = lin_smooth(pprev - JW * d);
-          let lb = lin_smooth(p + JW * d);
-          let fa3 = iso_of_lin(la);
-          let fb3 = iso_of_lin(lb);
-          // (In levels, or in decades: with few levels a cliff of many decades may span less
-          // than two of them.)
-          let decades = abs(log(max(lb, 1.0e-30)) - log(max(la, 1.0e-30))) * 0.4342944819;
-          let jump = abs(fb3 - fa3) >= 2.0 || decades >= JUMP_DECADES;
-          if (jump) {
-            // (It lies between the two reads, which may be farther than a step from this one.)
-            // Its other levels, crossed in the steps to come, are this same surface.
-            kt = iso_of_lin(0.5 * (la + lb));
-            a = pprev - JW * d;
-            b = p + JW * d;
-            dir = lb > la;
-            va = fa3;
-            vb = fb3;
-          } else if ((fa < kt) != (fb < kt)) {
-            a = pprev - d;
-            b = p + d;
-            dir = fb > fa;
-            va = fa;
-            vb = fb;
-          } else if ((fa3 < kt) != (fb3 < kt)) {
-            // Smoothing moved it farther than a step.
-            a = pprev - JW * d;
-            b = p + JW * d;
-            dir = fb3 > fa3;
-            va = fa3;
-            vb = fb3;
-          } else {
-            // The smoothed field does not cross the level near here (a ray grazing an edge the
-            // smoothing has moved): the linearly interpolated one, on which the crossing was
-            // found, does within the step.
-            lin = true;
-          }
-        }
-        // Bisection, then the crossing placed between the last two by their values (as good as
-        // two or three more halvings, the field being smooth over that short a stretch).
-        for (var j = 0; j < select(6, 4, exact); j++) {
-          let m = 0.5 * (a + b);
-          var fm: f32;
-          if (exact) { fm = iso_f(m); } else if (lin) { fm = iso_of_lin(vol_look(m).s.a); } else { fm = iso_smooth(m); }
-          if ((fm < kt) == dir) { a = m; va = fm; } else { b = m; vb = fm; }
-        }
-        let h = mix(a, b, select(0.5, clamp((kt - va) / (vb - va), 0.0, 1.0), abs(vb - va) > 1.0e-12));
-        // A surface close behind the last one drawn, across it (levels packed into one jump, or
-        // one lying just under it), fades out: at the gap (ISO_GAP, ISO_GAP_JUMP) it is drawn
-        // in full, at under half that not at all. Cut off sharply, which of them a pixel shows would turn on where
-        // its samples fall, and speckle. Across the surface, not along the ray, so the same
-        // from every side.
-        let c = vol_look(h).cell;
-        let nh = smooth_normal(h, c);
-        let dh = h - hlast;
-        var keep = smoothstep(0.5 * gaplast, gaplast, abs(dot(dh, nlast)));
-        if (dot(dh, dh) > 16.0 * gaplast * gaplast) { keep = 1.0; }
-        if (keep > 0.0) {
-          if (keep > 0.5) {
-            hlast = h;
-            nlast = nh;
-            gaplast = select(ISO_GAP, ISO_GAP_JUMP, kt != k) * c;
-          }
-          let neg = C.sc.x == 0.0 && v < zero;
-          let sa = C.fwd.w * keep;
-          col += (1.0 - alpha) * sa * iso_shade(h, rd, level_color(k, neg), C.o.x != 0.0, nh);
-          alpha += (1.0 - alpha) * sa;
-        }
-      }
-      fprev = f;
-      pprev = p;
-      have = true;
+      // (In front of this sample's fog.)
+      let r = iso_step(&im, p, s, rd, alpha);
+      col += r.rgb;
+      alpha = r.a;
     }
     if (C.sc.w != 0.0) {
       let tf = textureSampleLevel(TF, S, vec2<f32>(v, 0.5), 0.0);

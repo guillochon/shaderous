@@ -494,7 +494,7 @@ export const PARTICLE_TESTS: TestDef[] = [
     id: 'sink-collapse',
     name: 'Sinks: a singular isothermal sphere collapses onto one sink at the Shu rate (64^3, and blocks)',
     criterion:
-      'A singular isothermal sphere (cs = 0.1, out to r = 0.45, in a closed box) with a sink at its center holding the mass of its inner two cells, sinks at the Jeans density of four finest cells, to t = 3: the central sink holds over 90% of the sinks\u2019 mass and stays within two finest cells of the center; its accretion rate from t = 1 to 3 is between 0.8 and 1.4 times Shu\u2019s 0.975 cs^3 / G (Shu 1977, ApJ 214, 488; measured 1.33 at 64^3 and 1.22 on blocks, falling with resolution); gas plus particles keep their mass to 1e-4 and their momentum below 3e-2 of the mass times the sound speed (measured 1.5e-2; the gas a sink takes leaves before its second half kick, as a point mass\u2019s sink takes it); on the uniform grid (64^3) and on blocks (128 finest, the inner part refined)',
+      'A singular isothermal sphere (cs = 0.1, out to r = 0.45, in a closed box) with a sink at its center holding the mass of its inner two cells, sinks at the Jeans density of four finest cells, to t = 3: the central sink holds over 90% of the sinks\u2019 mass and stays within two finest cells of the center; its accretion rate from t = 1 to 3 is between 0.8 and 1.4 times Shu\u2019s 0.975 cs^3 / G (Shu 1977, ApJ 214, 488; measured 1.35 at 64^3 and 1.19 on blocks, falling with resolution); gas plus particles keep their mass to 1e-4 and their momentum below 1e-4 of the mass times the sound speed (measured 1.4e-6: the gas a sink takes carries the kicks it would have had); on the uniform grid (64^3) and on blocks (128 finest, the inner part refined)',
     async run(gpu) {
       const metrics: Record<string, number> = {};
       let pass = true;
@@ -526,7 +526,7 @@ export const PARTICLE_TESTS: TestDef[] = [
             [`${tag}_sinks`]: pt.sinks, [`${tag}_heaviest_share`]: h3.m / pt.sinkMass, [`${tag}_heaviest_r_cells`]: h3.r / dx,
             [`${tag}_rate_over_shu`]: rate / shu, [`${tag}_mass_change`]: Math.abs(m1 / m0 - 1), [`${tag}_momentum`]: mom, [`${tag}_steps`]: d.steps,
           });
-          pass &&= h3.m / pt.sinkMass > 0.9 && h3.r < 2 * dx && rate / shu > 0.8 && rate / shu < 1.4 && Math.abs(m1 / m0 - 1) < 1e-4 && mom < 3e-2;
+          pass &&= h3.m / pt.sinkMass > 0.9 && h3.r < 2 * dx && rate / shu > 0.8 && rate / shu < 1.4 && Math.abs(m1 / m0 - 1) < 1e-4 && mom < 1e-4;
         });
       }
       return { pass, metrics };

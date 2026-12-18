@@ -37,9 +37,24 @@ var<private> g_sr_shock: f32 = 0.0;
 // update's source leaves so.)
 fn sr_advance(u1: vec4<f32>, u2: vec4<f32>, dm: f32, dmom: vec3<f32>, de: f32, ds: f32, dsig: f32) -> NewState {
   let D = u1.x + dm;
-  let S = u1.yzw + dmom;
+  var S = u1.yzw + dmom;
   let tau = u2.x + de;
   let sc = u2.z + ds;
+  // With a metric that evolves (a star, gr/coupled.ts): no gas has more momentum than
+  // |S|^2 = tau (tau + 2 D) (its energy without heat, as the slices' observers count them).
+  // A thin cell beside a dense one can be handed more by the errors of the dense one's
+  // fluxes, and the recovery below, where the gas is cold, takes its speed from the momentum
+  // alone and rebuilds tau to match: at the speed limit that is 49 D of energy made from
+  // nothing, which the next step spreads (a star's air at 0.5 c went to a momentum of 1e3 D
+  // in two steps, and the star with it). The momentum is cut to what the energy has. (The
+  // margins: tau of slow cold gas is known to 3e-8 D in float32, a speed of 3e-4.)
+  if (GR_EVOLVING) {
+    let n = gr_normal(max(D, gr_rho_floor()), S, tau);
+    let q = max(n.tau, 0.0) / max(n.D, 1.0e-30);
+    let rmax = sqrt(q * (q + 2.0));
+    let rr = n.sn / max(n.D, 1.0e-30);
+    if (rr > 1.01 * rmax + 1.0e-3) { S *= rmax / rr; }
+  }
   var r = sr_recover(D, S, tau, u2.y);
   // Cold fast gas away from shocks: the pressure from the entropy carried with D. tau is then
   // rebuilt from the primitives, and the energy is not conserved in this cell.

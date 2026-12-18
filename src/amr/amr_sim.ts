@@ -15,7 +15,8 @@
 //
 // With self-gravity (3D, or 2D in (R, z)), the potential is solved on every tree level after the update
 // (src/amr/gravity.ts), and the second half of the gravity kick runs as its own pass.
-import { domainLo } from '../domain';
+import { lensCells, type LensSource } from '../render/lens_box';
+import { domainSide, domainLo } from '../domain';
 import { ParticleSet, particleMassMax, particleMassSum, type ParticleHost } from '../particles/particles';
 import { prepareEosTable } from '../eos/tables';
 import { assemble } from '../gpu/shaders';
@@ -45,7 +46,7 @@ import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
 import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { type MetricBoxes, fixedStep, CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, storedAt, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -192,7 +193,12 @@ export const VIEW_ONLY_REFUSAL = 'this checkpoint is open for viewing only: load
 
 export type { StreamPackPlan, StreamPackPlanner, StreamPacked } from '../stream/gpu_encode';
 
-import { StoredMetricTextures } from '../gr/stored';
+import { storedCells, StoredMetricTextures, type StoredMetric } from '../gr/stored';
+import { GasAndMetricBlocks, meshForGas } from '../gr/coupled';
+import { MetricBlocks } from '../gr/z4c_blocks';
+import { ball, buildMesh, type MetricMesh } from '../gr/z4c_mesh';
+import type { SnapshotSpacetime } from '../io/snapshot';
+import { horizon as findHorizon } from '../gr/z4c_holes';
 export class AmrSim implements Simulation {
   /** The damping zone's probe for the query readout, made on first use. */
   private dampProbe?: Promise<DampProbe>;
@@ -906,6 +912,7 @@ export class AmrSim implements Simulation {
   static async create(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: boolean } = {}): Promise<AmrSim> {
     // A tabulated equation of state needs its table on the device (eos/tables.ts).
     await prepareEosTable(gpu.device, cfg.eos, cfg.eosParams);
+    await cfg.metric?.together?.prepare?.();
     const why = refusal(cfg) ?? (implicitPressure(cfg) && implicitBlocksUnsupported(cfg) ? `Implicit pressure: ${implicitBlocksUnsupported(cfg)}` : null);
     if (why) throw new Error(why);
     let lastTried: number | null = null;
@@ -939,7 +946,15 @@ export class AmrSim implements Simulation {
       const invalid: GPUError | null = early ?? later;
       const oom = early ?? (await gpu.device.popErrorScope()) ?? later;
       if (early) await gpu.device.popErrorScope(); // the out-of-memory scope, still open
-      if (!oom && sim && !failure) return sim;
+      if (!oom && sim && !failure) {
+        try {
+          await sim.pairMetric();
+        } catch (e) {
+          sim.destroy();
+          throw e;
+        }
+        return sim;
+      }
       const tried = sim?.cap ?? slots;
       sim?.destroy();
       const next = Math.floor(tried * 0.85 ** cfg.ndim);
@@ -2258,6 +2273,18 @@ export class AmrSim implements Simulation {
     this.resetting = true;
     try {
       await this.resetState();
+      if (this.together) {
+        if (this.cfg.restart) {
+          // (From a saved state: back to it, the metric too.)
+          const saved = this.savedTogether();
+          this.flush();
+          this.together.metric.remesh(saved.mesh);
+          this.loadTogether(this.together.metric, saved);
+          this.together.resume(saved.steps, saved.t);
+        } else this.together.restart(this.cfg.metric!.together!.data);
+        this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
+        this.holeAt = null;
+      }
     } finally {
       this.resetting = false;
     }
@@ -2910,18 +2937,52 @@ export class AmrSim implements Simulation {
   }
 
   private meshVersion = 0;
-  private boxes: { version: number; boxes: Float32Array } | null = null;
+  private boxes: { version: number; boxes: Float32Array; metric?: MetricBoxes } | null = null;
   blockBoxes() {
-    if (this.boxes?.version !== this.meshVersion) {
+    // (The metric's mesh changes apart from the gas's.)
+    const version = this.meshVersion * 65536 + ((this.together?.remeshes ?? 0) % 65536);
+    if (this.boxes?.version !== version) {
       const leaves = this.tree.leaves();
       const out = new Float32Array(4 * leaves.length);
       leaves.forEach((b, i) => {
         const size = (BS * this.dx0) / (1 << b.level) / this.cfg.problem.box;
         out.set([b.c[0] * size, b.c[1] * size, b.c[2] * size, size], 4 * i);
       });
-      this.boxes = { version: this.meshVersion, boxes: out };
+      const metric = this.metricBoxes();
+      this.boxes = { version, boxes: out, ...(metric ? { metric } : {}) };
     }
     return this.boxes;
+  }
+  /**
+   * The blocks of a metric evolved with the gas (MetricBoxes): over a hole the gas's mesh
+   * coarsens while the metric's stays fine. Null without such a metric, or where its box is
+   * not the gas's cube.
+   */
+  private metricBoxes(): MetricBoxes | null {
+    const g = this.together;
+    const c = this.cfg;
+    if (!g || c.ndim !== 3) return null;
+    const side = c.problem.box;
+    const mesh = g.metric.mesh;
+    const ext = g.metric.extent;
+    const lo = domainLo(c);
+    const pos = c.metric?.pos ?? [0, 0, 0];
+    for (let a = 0; a < 3; a++) {
+      if (Math.abs(ext.lo[a] + pos[a] - lo[a]) > 1e-6 * side || Math.abs(ext.hi[a] - ext.lo[a] - side) > 1e-6 * side) return null;
+    }
+    const top = mesh.leaves.reduce((m, l) => Math.max(m, l.level), 0);
+    const n: [number, number, number] = [mesh.root[0] << top, mesh.root[1] << top, mesh.root[2] << top];
+    const spans = new Uint8Array(n[0] * n[1] * n[2]);
+    const boxes: number[] = [];
+    for (const l of mesh.leaves) {
+      const size = 1 / (mesh.root[0] << l.level);
+      boxes.push(l.x * size, l.y * size, l.z * size, size);
+      const w = 1 << (top - l.level);
+      for (let k = l.z * w; k < (l.z + 1) * w; k++) {
+        for (let j = l.y * w; j < (l.y + 1) * w; j++) spans.fill(top - l.level + 1, (k * n[1] + j) * n[0] + l.x * w, (k * n[1] + j) * n[0] + (l.x + 1) * w);
+      }
+    }
+    return { boxes: new Float32Array(boxes), n, spans };
   }
 
   private uploadTree() {
@@ -3071,6 +3132,7 @@ export class AmrSim implements Simulation {
    */
   encodeSteps(enc: GPUCommandEncoder, count: number, mayHold = false, speculate = 0, split = false): number {
     if (this.cfg.viewOnly) return 0; // a checkpoint to look at: the step's own atlases are not there
+    if (this.together && !this.togetherInside) return this.stepTogether(count);
     if (this.settling || this.compiling) return 0; // a star is still being settled, or the update pass compiling
     this.lastPasses = [];
     if (this.openCycle) {
@@ -3231,6 +3293,9 @@ export class AmrSim implements Simulation {
           this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
           this.encodeField(gp);
           this.encodeSelfForce(gp, 1 - p);
+          // Light particles: their closing half kick before the sinks take their gas (as on the
+          // uniform grid: particles/sinks_on.wgsl has why).
+          this.particles?.encodeKick(gp, true, 1 - p);
           this.particles?.encodeClaim(gp);
           gp.setPipeline(this.pCorrect);
           gp.setBindGroup(0, this.gCorrect[p]);
@@ -3240,8 +3305,8 @@ export class AmrSim implements Simulation {
           gp.end();
         } else {
           this.cur = 1 - p;
+          this.encodeParticleKick(enc, true);
         }
-        this.encodeParticleKick(enc, true);
         if (this.rad) {
           // The radiation's sweeps and their commit into the other parity, as for the gas alone
           // below; the leaves' faces follow the state there.
@@ -3335,7 +3400,10 @@ export class AmrSim implements Simulation {
         this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
         this.encodeField(gp);
         this.encodeSelfForce(gp, 1 - p);
-        // Sinks claim the cells they take gas from, take it in the second kick, and are given it after.
+        // Light particles: their accelerations in the new field and the closing half kick, before
+        // the sinks take their gas (as on the uniform grid: particles/sinks_on.wgsl has why). Then
+        // sinks claim the cells they take gas from, take it in the second kick, and are given it after.
+        this.particles?.encodeKick(gp, true, 1 - p);
         this.particles?.encodeClaim(gp);
         gp.setPipeline(this.pCorrect);
         gp.setBindGroup(0, this.gCorrect[p]);
@@ -3345,8 +3413,8 @@ export class AmrSim implements Simulation {
       } else {
         this.cur = 1 - p;
       }
-      // Light particles: their accelerations in the new field, and the closing half kick.
-      this.encodeParticleKick(enc, true);
+      // Light particles otherwise: their accelerations in the new field, and the closing half kick.
+      if (this.prs || !this.fieldOn) this.encodeParticleKick(enc, true);
       if (this.rad) {
         // The radiation's sweeps on the gas as the step left it, and their commit into the other
         // parity (amr/radiation.ts), as on the uniform grid.
@@ -3987,21 +4055,28 @@ export class AmrSim implements Simulation {
         const [v] = await readTexels(this.device, [this.bakedTex], bk);
         return { pos, index, dx, u1: [v[1], 0, 0, 0], u2: [0, 0, 0, 0], held: { value: v[0], rho: v[1] }, block: block() };
       }
-      const [u1, u2] = await readTexels(this.device, this.state[this.cur], at);
+      // (A stored metric, where one evolves on blocks beside the gas: laid out as the state is.)
+      const sm = this.storedMetric && this.together ? this.storedMetric : null;
+      const [u1, u2, ...mt] = await readTexels(this.device, [...this.state[this.cur], ...(sm ? sm.fields : [])], at);
       // The neighbors within the block: its ghosts may be from before the last step.
       const stencil = opts?.stencil
         ? await readStencil(this.device, this.state[this.cur], at, o, [o[0] + BS - 1, o[1] + BS - 1, three ? o[2] + BS - 1 : o[2]], {
             gfield: this.gfield, heat: this.heat, rad: this.rad?.R[this.rad.cur], faces: this.mhd?.faces[this.cur],
             species: this.speciesGroups > 0 ? { texture: this.species[this.speciesCur], count: this.cfg.problem.species?.length ?? 0, offset: (g) => speciesGroupOffset(g, this.speciesDepth) } : null,
-            bh: this.bh,
+            bh: this.bh, metric: sm?.targets,
           })
         : undefined;
       if (stencil && this.cfg.problem.damping) {
         this.dampProbe ??= DampProbe.create(this.device, hydroSlots(this.cfg), this.params, this.clock);
         stencil.damp = await (await this.dampProbe).at(pos, dx);
       }
+      // A metric that evolves beside the gas: its own fields about the cell, on its own blocks.
+      const mp = this.cfg.metric?.pos ?? [0, 0, 0];
+      const about = stencil && this.together ? await this.together.metric.about([pos[0] - mp[0], pos[1] - mp[1], pos[2] - mp[2]]) : null;
       return {
         pos, index, dx, u1: [...u1], u2: [...u2], stencil,
+        ...(mt.length === 3 ? { metric: storedAt(mt[0], mt[1], mt[2]) } : {}),
+        ...(about ? { spacetime: about } : {}),
         // A block that has been split or merged since the read would show another's state.
         block: block(),
       };
@@ -4193,6 +4268,223 @@ export class AmrSim implements Simulation {
     this.device.queue.submit([enc.finish()]);
   }
 
+  /** A star (cfg.metric.together): the metric on blocks of its own, evolved beside the gas (gr/coupled.ts). */
+  together?: GasAndMetricBlocks;
+  /** The metric a lensed volume view bends its rays through: the star's, resampled from its blocks (Simulation.lensSource). */
+  lensSource(): LensSource | null {
+    const g = this.together;
+    const c = this.cfg;
+    if (!g || c.ndim !== 3 || c.symmetry.some((s) => s)) return null;
+    const side = c.problem.box;
+    if (Math.abs(domainSide(c, 1) - side) > 1e-9 * side || Math.abs(domainSide(c, 2) - side) > 1e-9 * side) return null;
+    const lo = domainLo(c);
+    const pos = c.metric?.pos ?? [0, 0, 0];
+    return {
+      version: g.steps + 1e-3 * g.remeshes,
+      fill: (out, n, at) => {
+        const { first, cell } = lensCells([lo[0] - pos[0], lo[1] - pos[1], lo[2] - pos[2]], side, n, at);
+        return g.metric.lens(out, first, cell, [n, n, n]);
+      },
+    };
+  }
+  private togetherInside = false;
+  private togetherTallies: { ham: number; mom: number; lapseMin: number; finite: boolean; ham0: number; horizon: { mass: number; shape: Float64Array; center: [number, number, number] } | null; horizonAt: number; guess: Float64Array | null } =
+    { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
+  /** The horizon of a collapsed star, to draw (as MetricRun's). */
+  get starHorizon(): { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null {
+    const h = this.togetherTallies.horizon;
+    return h ? { center: h.center, shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
+  }
+  /**
+   * Several stars (together.track): where the lapse is least, once it has collapsed (read with
+   * the tallies, from the metric the gas's leaves hold). Until then nowhere: the dense gas
+   * keeps both meshes fine where the stars are.
+   */
+  private holeAt: [number, number, number] | null = null;
+  private async leastLapseAt(): Promise<[number, number, number]> {
+    this.flush();
+    const leaves = this.tree.leaves();
+    const a = await this.readBoxes(this.storedMetric!.fields[0], leaves, 4);
+    let best = Infinity, at = 0;
+    for (let q = 0; q < a.length; q += 4) if (a[q] < best) { best = a[q]; at = q / 4; }
+    const cell = BS ** 3;
+    const b = leaves[Math.floor(at / cell)];
+    const i = at % cell;
+    const ijk = [i % BS, Math.floor(i / BS) % BS, Math.floor(i / (BS * BS))];
+    const dx = this.meshTables.dx0 / 2 ** b.level;
+    const lo = domainLo(this.cfg);
+    const pos = this.cfg.metric?.pos ?? [0, 0, 0];
+    return [0, 1, 2].map((k) => lo[k] - pos[k] + (b.c[k] * BS + ijk[k] + 0.5) * dx) as [number, number, number];
+  }
+  /** Where the star is now, from the metric's center: it moves as it started. */
+  private starAt(): [number, number, number] {
+    if (this.cfg.metric?.together?.track) return this.holeAt ?? [NaN, NaN, NaN];
+    const v = this.cfg.metric?.together?.velocity ?? [0, 0, 0];
+    const t = this.together?.t ?? 0;
+    return [v[0] * t, v[1] * t, v[2] * t];
+  }
+  private async pairMetric(): Promise<void> {
+    const cfg = this.cfg;
+    const tg = cfg.metric?.together;
+    if (!tg) return;
+    await this.compiled;
+    await this.settled;
+    this.flush();
+    const { roots, dx0 } = this.meshTables;
+    const lo = domainLo(cfg);
+    const pos = cfg.metric?.pos ?? [0, 0, 0];
+    const origin: [number, number, number] = [lo[0] - pos[0], lo[1] - pos[1], lo[2] - pos[2]];
+    // The metric stays at its finest over where the star is, whatever the gas's blocks: once the
+    // gas has fallen into a black hole its blocks coarsen, and the hole is what needs the cells.
+    const also = tg.keep ? (l: number, x: number, y: number, z: number) => ball(this.starAt(), tg.keep!, this.levels, dx0, origin)(l, x, y, z) : undefined;
+    // From a saved state (saveTogether): the metric's mesh as it was, its fields and the gas's leaves as they were.
+    const saved = cfg.restart ? this.savedTogether() : null;
+    const mesh = saved ? saved.mesh : meshForGas(this.tree, roots, this.levels, also);
+    const metric = await MetricBlocks.create(this.device, {
+      dx0, origin, edges: ['outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing', 'outgoing'],
+      capacity: Math.max(64, 4 * mesh.leaves.length), matter: true,
+    }, mesh);
+    if (!saved) metric.set(tg.data);
+    else this.loadTogether(metric, saved);
+    this.together = await GasAndMetricBlocks.create(this, metric, fixedStep(cfg)!, tg.gamma, this.levels, also);
+    if (saved) this.together.resume(saved.steps, saved.t);
+  }
+  /**
+   * A star's run to go on from (Snapshot.spacetime, in the black holes' layout so that files
+   * hold it the same way): the metric's leaves and their fields, then the gas's conserved
+   * state leaf by leaf as the atlas holds it, packed into blocks of the metric's size
+   * (level -1), the gas's leaves listed in `info`.
+   */
+  async saveTogether(): Promise<SnapshotSpacetime> {
+    const g = this.together!;
+    const ml = g.metric.mesh.leaves;
+    const mf = await g.metric.read();
+    const per = mf.length / ml.length;
+    const { u1, u2 } = await this.readLeaves();
+    const leaves = this.tree.leaves();
+    const cell = BS ** 3;
+    const pack = Math.floor(per / (8 * cell));
+    const ng = Math.ceil(leaves.length / pack);
+    const fields = new Float32Array((ml.length + ng) * per);
+    fields.set(mf, 0);
+    leaves.forEach((_, q) => {
+      const to = (ml.length + Math.floor(q / pack)) * per + (q % pack) * 8 * cell;
+      fields.set(u1.subarray(4 * cell * q, 4 * cell * (q + 1)), to);
+      fields.set(u2.subarray(4 * cell * q, 4 * cell * (q + 1)), to + 4 * cell);
+    });
+    const levels = new Int32Array(ml.length + ng).fill(-1);
+    const locations = new Int32Array(3 * (ml.length + ng));
+    ml.forEach((l, b) => {
+      levels[b] = l.level;
+      locations.set([l.x, l.y, l.z], 3 * b);
+    });
+    return { levels, locations, perBlock: per, fields, info: { kind: 'star-blocks', metricBlocks: ml.length, gas: leaves.map((b) => [b.level, b.c[0], b.c[1], b.c[2]]), steps: g.steps, t: g.t } };
+  }
+  /** The saved state a run goes on from (cfg.restart, saveTogether): the metric's mesh as it was, and where each of its leaves is in the file. */
+  private savedTogether(): { from: SnapshotSpacetime; mesh: MetricMesh; at: Map<string, number>; gas: number[][]; blocks: number; steps: number; t: number } {
+    const from = this.cfg.restart?.spacetime;
+    const info = from?.info as { kind?: string; metricBlocks?: number; gas?: number[][]; steps?: number; t?: number } | undefined;
+    if (!from || info?.kind !== 'star-blocks' || !info.gas || !info.metricBlocks) throw new Error('This saved state does not hold the metric of its star (it was written before that was kept): the run cannot go on from it');
+    const blocks = info.metricBlocks;
+    if (from.perBlock * blocks > from.fields.length) throw new Error('The saved state\u2019s metric is cut short');
+    const key = (l: number, x: number, y: number, z: number) => `${l},${x},${y},${z}`;
+    const at = new Map<string, number>();
+    const split = new Set<string>();
+    for (let b = 0; b < blocks; b++) {
+      let [l, x, y, z] = [from.levels[b], from.locations[3 * b], from.locations[3 * b + 1], from.locations[3 * b + 2]];
+      at.set(key(l, x, y, z), b);
+      while (l > 0) split.add(key(--l, (x >>= 1), (y >>= 1), (z >>= 1)));
+    }
+    const roots = this.meshTables.roots;
+    const mesh = buildMesh([roots, roots, roots], this.levels, (l, x, y, z) => split.has(key(l, x, y, z)));
+    if (mesh.leaves.length !== blocks || mesh.leaves.some((l) => !at.has(key(l.level, l.x, l.y, l.z)))) throw new Error('The saved state\u2019s metric is not on a mesh this run can hold');
+    return { from, mesh, at, gas: info.gas, blocks, steps: info.steps ?? 0, t: info.t ?? 0 };
+  }
+  /**
+   * The saved fields onto `metric` (on the saved mesh), and the gas's leaves written over what
+   * the file's primitives gave (single-precision primitives turned back into a state would not
+   * be the same run).
+   */
+  private loadTogether(metric: MetricBlocks, saved: ReturnType<AmrSim['savedTogether']>): void {
+    const key = (l: number, x: number, y: number, z: number) => `${l},${x},${y},${z}`;
+    const { from } = saved;
+    metric.load(from.fields, (l) => saved.at.get(key(l.level, l.x, l.y, l.z))!);
+    const cell = BS ** 3;
+    const pack = Math.floor(from.perBlock / (8 * cell));
+    const at = new Map(saved.gas.map((g, q) => [key(g[0], g[1], g[2], g[3]), q] as const));
+    this.flush();
+    for (const b of this.tree.leaves()) {
+      const q = at.get(key(b.level, b.c[0], b.c[1], b.c[2]));
+      if (q === undefined) throw new Error('The saved state\u2019s gas is not on the mesh the file gives');
+      const o = (saved.blocks + Math.floor(q / pack)) * from.perBlock + (q % pack) * 8 * cell;
+      for (let u = 0; u < 2; u++) {
+        this.device.queue.writeTexture({ texture: this.state[this.cur][u], origin: this.origin(b.slot) }, from.fields.subarray(o + 4 * cell * u, o + 4 * cell * (u + 1)) as Float32Array<ArrayBuffer>, { bytesPerRow: 16 * BS, rowsPerImage: BS }, [BS, BS, BS]);
+      }
+    }
+  }
+  /** As Sim.stepTogether: steps of the gas with the metric, submitted here, to the end time, a stop or a movie's frame. */
+  private stepTogether(count: number): number {
+    const g = this.together!;
+    const c = this.cfg;
+    if (this.stepsResume()) return 0;
+    this.togetherInside = true;
+    try {
+      const stop = Math.min(c.tEnd, c.tStop ?? Infinity);
+      const left = stop - g.t;
+      const toFrame = c.tFrame === undefined ? Infinity : Math.max(0, Math.ceil((c.tFrame - g.t) / g.dt - 0.5));
+      const whole = Math.min(count, Math.floor(left / g.dt + 1e-6), toFrame, this.togetherTallies.finite ? Infinity : 0);
+      let taken = 0;
+      if (whole > 0) {
+        while (taken < whole && g.stepNow()) taken++;
+        return taken;
+      }
+      if (toFrame > 0 && this.togetherTallies.finite && left > 1e-6 * Math.abs(stop)) return g.stepNow(left) ? 1 : 0;
+      // (Held: the clock then reads dt = 0.)
+      return this.step(1);
+    } finally {
+      this.togetherInside = false;
+    }
+  }
+  /** The metric's tallies, read now. */
+  private async readTogether(): Promise<void> {
+    const g = this.together!;
+    const m = this.togetherTallies;
+    const n = await g.metric.norms();
+    if (this.destroyed || g !== this.together) return;
+    m.ham = n.ham;
+    m.mom = n.mom;
+    m.lapseMin = n.alphaMin;
+    m.finite = n.finite;
+    if (g.steps === 0 || !(m.ham0 > 0)) m.ham0 = n.ham;
+    // A horizon, looked for once the lapse has collapsed, every 0.5 of time, about where the star is.
+    if (n.finite && n.alphaMin < 0.15 && Math.abs(g.t - m.horizonAt) >= 0.5) {
+      m.horizonAt = g.t;
+      const h = g.metric.dxFinest;
+      if (this.cfg.metric?.together?.track) {
+        // The center is kept while the least lapse is within two cells of it, or half the
+        // horizon's radius once there is one: the least lapse is read off the gas's cells, which
+        // coarsen over a hole, and a surface is about its center. Moved, the last surface is no start.
+        const at = await this.leastLapseAt();
+        if (this.destroyed || g !== this.together) return;
+        const near = Math.max(2 * h, m.horizon ? (0.5 * m.horizon.shape[0]) / Math.sqrt(4 * Math.PI) : 0);
+        if (!this.holeAt || Math.hypot(at[0] - this.holeAt[0], at[1] - this.holeAt[1], at[2] - this.holeAt[2]) > near) {
+          this.holeAt = at;
+          m.guess = null;
+        }
+      }
+      const center = this.starAt();
+      const reach = 0.2 * this.cfg.problem.box;
+      let hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12, m.guess ? { guess: m.guess } : {});
+      if (!hz.converged && m.guess) hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12);
+      if (this.destroyed || g !== this.together) return;
+      const pos = this.cfg.metric?.pos ?? [0, 0, 0];
+      // (Several stars: only a surface converged on. Two stars just met are far from round, and the look along radii alone misjudges the area.)
+      const ok = hz.found > 0.5 && hz.mass > 0 && (hz.converged || !this.cfg.metric?.together?.track);
+      m.guess = hz.converged && hz.shape ? hz.shape : null;
+      m.horizon = ok ? { mass: hz.mass, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]), center: [pos[0] + center[0], pos[1] + center[1], pos[2] + center[2]] } : null;
+    }
+  }
+
   stepsResume(): Promise<void> | null {
     if (this.compiling) return this.compiled.catch(() => {});
     const waits: Promise<void>[] = [];
@@ -4305,7 +4597,17 @@ export class AmrSim implements Simulation {
       }
       if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
       if (this.particles && !this.destroyed && !this.particles.empty) diag.particles = (await this.particles.readTotals()) ?? undefined;
-      return unfoldDiagnostics(diag, this.cfg.symmetry);
+      const out = unfoldDiagnostics(diag, this.cfg.symmetry);
+      if (this.together && !this.destroyed) {
+        await this.readTogether();
+        const m = this.togetherTallies;
+        const h = this.starHorizon;
+        out.spacetime = {
+          t: this.together.t, steps: this.together.steps, blocks: this.together.metric.mesh.leaves.length, capacity: this.together.metric.capacity, finestCell: this.together.metric.dxFinest, ham: m.ham, mom: m.mom, lapseMin: m.lapseMin, finite: m.finite, holes: [],
+          horizons: h ? [{ center: h.center, mass: h.mass, spin: NaN, common: false }] : [], mergedAt: null, waveRadius: NaN, psi4: NaN, psi4Re: NaN, psi4Im: NaN, radiated: NaN, mass: NaN, full: false, secondsPerM: 0,
+        };
+      }
+      return out;
     } finally {
       this.stagingBusy = false;
     }
@@ -4708,6 +5010,14 @@ export class AmrSim implements Simulation {
 
   status(): string {
     const s = this.tree.stats();
+    if (this.together) {
+      const m = this.togetherTallies;
+      const parts = [`${s.leaves} blocks of gas, ${this.together.metric.mesh.leaves.length} of the metric`];
+      if (m.horizon) parts.push(`a black hole of mass ${m.horizon.mass.toFixed(3)}`);
+      if (!m.finite) parts.push('stopped: a field is no longer finite');
+      else if (m.ham > m.ham0 * 30 && m.ham > 1e-2) parts.push('the constraints have grown: the run is going wrong (more cells across the star)');
+      return parts.join(', ');
+    }
     const full = this.tree.levelLimit < this.levels
       ? `, block budget limits refinement to ${this.tree.levelLimit} of ${this.levels} levels`
       : this.tree.freeSlots < this.tree.nchild ? `, block budget full (${this.cap} with their parents)` : '';
@@ -4818,6 +5128,13 @@ export class AmrSim implements Simulation {
   }
 
   /** The radiation (E, F) of every leaf cell, four numbers each, the cells in the order of readLeaves(). */
+  /** The stored metric of every leaf's cells (a star's, as the metric beside it last wrote it), in the order of readLeaves(). */
+  async readLeafMetric(): Promise<(o: number) => StoredMetric> {
+    this.flush();
+    const leaves = this.tree.leaves();
+    const [t0, t1, t2] = await Promise.all(this.storedMetric!.fields.map((t) => this.readBoxes(t, leaves, 4)));
+    return storedCells(t0, t1, t2);
+  }
   async readLeafRadiation(): Promise<Float32Array> {
     this.closeCycle();
     this.flush();
@@ -5124,6 +5441,7 @@ export class AmrSim implements Simulation {
   }
 
   destroy() {
+    this.together?.metric.destroy();
     this.storedMetric?.destroy();
     this.walls?.destroy();
     this.li?.destroy();

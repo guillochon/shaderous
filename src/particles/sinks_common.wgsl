@@ -6,18 +6,21 @@
 //   the sink list, SP.c.x words: the particle index of each sink, in the order they were made
 //          (HEAD[PH_SINKS] of them)
 //   the sums, SACC_WORDS words a sink: what each sink takes in a step, before its particle is given
-//          it: 64-bit fixed-point sums (low, high) of the mass and of each momentum component's
-//          positive and negative parts (particles/sink_finalize.wgsl)
+//          it: 64-bit fixed-point sums (low, high) of the mass, of each momentum component's
+//          positive and negative parts, and likewise of the mass times the acceleration the gas
+//          had where it was taken (particles/sink_finalize.wgsl)
 //   the sinks as the kick sees them, INFO_WORDS words a sink (f32 bits): position, mass, velocity,
 //          and 1 for a sink made this step whose particle is still to be made, else 0. Written by
 //          the claim pass for every sink, and by the kick for a sink it makes.
 //   the candidates, CAND_MAX of CAND_WORDS words: the sinks the kick would make this step, each a
-//          cell's key, its position, and the mass and momentum it takes (f32 bits), HEAD[PH_CAND]
+//          cell's key, its position, the mass and momentum it takes and the gas's acceleration
+//          there (f32 bits), HEAD[PH_CAND]
 //          of them. They are made into sinks after the kick, in the order of their keys, by one
 //          thread (particles/sink_finalize.wgsl args), so a sink's slot and its particle's place do
 //          not depend on the order the cells ran in, and a run is the same every time.
 //   the stars, STAR_MAX of STAR_WORDS words: the star particles the kick makes this step by the
-//          Schmidt law (particles/sinks_on.wgsl), each its position, mass and momentum (f32 bits),
+//          Schmidt law (particles/sinks_on.wgsl), each its position, mass, momentum, the time it
+//          formed and the gas's acceleration there (f32 bits),
 //          HEAD[PH_STARS] of them, made into particles after it (particles/sink_finalize.wgsl stars)
 //   the claims, one word a cell: the nearest sink within its accretion radius (particles/sink_claim.wgsl),
 //          as (distance in 2^-20 of the accretion radius << 12) | sink; SINK_NONE for none. The kick
@@ -35,15 +38,15 @@ const PH_NEXT_ID_S = 7u;
 const PH_SINKS = 8u;
 const SINK_NONE = 0xffffffffu;
 const SINK_MAX = 4096u;        // 12 bits of the claim word
-const SACC_WORDS = 16u;
+const SACC_WORDS = 28u;
 const INFO_WORDS = 8u;
 const PH_CAND = 9u;
 const CAND_MAX = 64u;
-const CAND_WORDS = 8u;
+const CAND_WORDS = 12u;
 const PH_STARS = 10u;       // stars recorded this step
 const PH_STARS_MADE = 11u;  // stars made since the run started
 const STAR_MAX = 8192u;
-const STAR_WORDS = 8u;
+const STAR_WORDS = 12u;
 
 struct SinkParams {
   a: vec4<f32>,   // (threshold density, accretion radius, G, finest cell size)
@@ -131,13 +134,16 @@ fn sacc_add(w: u32, v: f32) {
   if (carry != 0u) { atomicAdd(&SB[sacc_base() + w + 1u], carry); }
 }
 
-// What a sink takes from a cell: mass dm with momentum dp.
-fn sink_give(s: u32, dm: f32, dp: vec3<f32>) {
+// What a sink takes from a cell: mass dm with momentum dp, where the gas's acceleration was ga
+// (summed as dm ga, in the momentum's units).
+fn sink_give(s: u32, dm: f32, dp: vec3<f32>, ga: vec3<f32>) {
   let o = s * SACC_WORDS;
   sacc_add(o, dm * SP.b.x);
   for (var a = 0u; a < 3u; a++) {
     let q = dp[a] * SP.b.y;
     if (q > 0.0) { sacc_add(o + 2u + 4u * a, q); } else { sacc_add(o + 4u + 4u * a, -q); }
+    let r = dm * ga[a] * SP.b.y;
+    if (r > 0.0) { sacc_add(o + 14u + 4u * a, r); } else { sacc_add(o + 16u + 4u * a, -r); }
   }
 }
 

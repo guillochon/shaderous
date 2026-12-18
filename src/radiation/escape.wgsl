@@ -50,10 +50,11 @@ fn main(@builtin(local_invocation_index) lix: u32) {
   for (var i = 0u; i < 256u; i++) { sum += part[i]; }
   // (A 1D run's faces are of unit area: its cells are per unit area across x.)
   let lum = sum * select(select(P.dx * P.dx, P.dx, flat), 1.0, n.y == 1);
-  let y = lum * clock.dt - ESC[1];
-  let t = ESC[0] + y;
-  ESC[1] = (t - ESC[0]) - y;
-  ESC[0] = t;
+  // (Through kahan1's opaque() barriers: written out plainly, (t - ESC[0]) - y was simplified to
+  // zero on Metal, and the sum was a plain float32 one.)
+  let k = kahan1(ESC[0], ESC[1], lum * clock.dt);
+  ESC[0] = k.x;
+  ESC[1] = k.y;
   ESC[2] = lum;
   // The time this total is of: the end of the step (the clock banks it at the next). A readout
   // made while the run goes on reads the clock and this record some steps apart.

@@ -64,7 +64,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   {
     // Sink particles take theirs, and new ones are made (particles/sinks_on.wgsl; none without).
-    let left = light_sinks(u1, u2 - vec4<f32>(emag, 0.0, 0.0, 0.0), c, -1, c, cell_pos(c), P.dx, clock.dt);
+    // (With the acceleration the kick below gives the gas, which the gas they take carries with it.)
+    let ga = g_self(c) + ext_accel_wb(cell_pos(c), P.dx);
+    let left = light_sinks(u1, u2 - vec4<f32>(emag, 0.0, 0.0, 0.0), c, -1, c, cell_pos(c), P.dx, clock.dt, ga);
     u1 = left.u1;
     u2 = left.u2 + vec4<f32>(emag, 0.0, 0.0, 0.0);
   }

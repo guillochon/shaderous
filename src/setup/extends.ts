@@ -25,5 +25,8 @@ export function resolveExtends(spec: SetupSpec, find: (id: string) => SetupSpec 
   if (!parent) throw new Error(`setup: extends "${spec.extends}", which this build does not have`);
   const whole = resolveExtends(parent, find, depth + 1);
   const { extends: _drop, ...own } = spec;
-  return merge(cloneSetup(whole), cloneSetup(own)) as SetupSpec;
+  const out = merge(cloneSetup(whole), cloneSetup(own)) as SetupSpec;
+  // A long description is about one setup: a variant without its own has none.
+  if (own.about === undefined) delete out.about;
+  return out;
 }

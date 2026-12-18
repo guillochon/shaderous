@@ -138,6 +138,8 @@ export const SPACETIME_GROUP = 'Spacetime';
 export const PHASE_FIELD = 50;
 export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18, 20];
 export const QUANTUM_GROUP = 'Wavefunction';
+/** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
+export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];
 /** ANEOS materials (eos/aneos_diag.ts): the specific entropy in J/(kg K) and the mass fraction in vapor. Shown only for an ANEOS run. */
 export const ANEOS_FIELDS: readonly number[] = [38, 39];
 /**
@@ -277,6 +279,8 @@ export interface Problem {
   forceRef?: ForceRef | ((ndim: 1 | 2 | 3, n: number, params?: Record<string, number>) => ForceRef | undefined);
   label: string;
   blurb: string;
+  /** the long description, in paragraphs (SetupSpec.about) */
+  about?: string[];
   eos: EosKind;
   eosParams: Partial<EosParams>;
   bcLo: Bc3;
@@ -523,7 +527,7 @@ export interface Problem {
    */
   toolScale?: { rho: number; v: number };
   /** Default view; `axis` is the slice normal in 3D (0 x, 1 y, 2 z), `pitch` the camera elevation in radians. */
-  view?: { field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; colormap?: string; invert?: boolean; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
+  view?: { field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
   /**
    * A magnetic field, which makes the run ideal MHD (mhd/mhd.ts). Units: the magnetic pressure
    * is B^2 / 2, so plasma beta is 2 p / B^2.

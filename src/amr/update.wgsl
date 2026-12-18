@@ -595,6 +595,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     let fs = sr_state(gr_rho_floor(), vec3<f32>(0.0), gr_p_floor());
     nw = NewState(vec4<f32>(fs.D, fs.S), vec4<f32>(fs.tau, fs.e, fs.D * sr_entropy(gr_rho_floor(), gr_p_floor()), nw.u2.w));
   }
+  // The air about a star (SimConfig.metric.air): gas thinner than its limit is brought to rest
+  // and made cold. Left alone it falls onto the star at 0.5 c and is shocked; the hot thin gas
+  // that leaves spreads, reaches the speed limit, and whether a run then lived was chance.
+  if (GR_EVOLVING && GR_AIR.z > 0.0) {
+    gr_at(gr_cell_x(c));
+    if (!(nw.u1.x * g_m_al >= GR_AIR.z * g_m_sg)) {
+      // (Its own density, so that no mass is made or lost, on the air's adiabat.)
+      let ra = max(nw.u1.x * g_m_al / g_m_sg, gr_rho_floor());
+      let sa = sr_entropy(GR_AIR.x, GR_AIR.y);
+      let pa = max(sa * pow(ra, sr_gamma()), gr_p_floor());
+      let fs = sr_state(ra, vec3<f32>(0.0), pa);
+      nw = NewState(vec4<f32>(fs.D, fs.S), vec4<f32>(fs.tau, fs.e, fs.D * sa, nw.u2.w));
+    }
+  }
   if (g_deposit) {
     // The kicks, sources and cooling of this step were applied when it started.
     textureStore(O1, c, nw.u1);

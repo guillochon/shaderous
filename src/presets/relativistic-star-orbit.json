@@ -1,0 +1,90 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "relativistic-star-orbit",
+  "name": "Relativistic star",
+  "group": "General relativity",
+  "family": "relativistic-star",
+  "familyName": "Relativistic star (evolving metric)",
+  "variant": "Two stars in orbit",
+  "blurb": "Two neutron stars of 1.4 solar masses each, 30 apart (44 km), moving past each other at 0.137 of the speed of light, their gas and the metric of spacetime evolved together (G = c = solar mass = 1: lengths of 1.48 km, times of 4.9 µs). The starting metric is solved for with both stars there, so that the constraints hold, and the speed is the one at which the orbit starts nearly round. They go round each other once in about 700 (3.4 ms), drawing closer by a little over 1 each turn as they give off gravitational waves: 23 apart after three and a half turns, at 2400. The gas is on an adaptive mesh, cells of 0.375 where the stars are in a box of 192, and the metric on blocks of its own. Of the metric, the lapse, χ and the shift are among the fields to draw.",
+  "about": [
+    "Two neutron stars, each about one and a half times as heavy as the Sun, go round each other with 44 kilometres between their centres. As they orbit they shake space itself, sending out ripples that carry energy away, so they draw gradually closer, a little over one unit of distance each turn, and in the long run they would collide. They go round about three and a half times in the time shown, so the beginning of the spiral can be watched. Both the gas of the stars and the shape of space are computed together, in a box with finely drawn cells only where the stars are. This is the opening phase of what LIGO and Virgo observed in 2017 in the merger of two neutron stars.",
+    "Units $G = c = M_\\odot = 1$ (1.48 km, 4.9 $\\mu$s). Each star is that of the ringing-star preset ($\\rho_c = 1.28 \\times 10^{-3}$, $K = 100$, $\\gamma = 2$, mass 1.400, isotropic radius 8.125, pressure at equilibrium), centred at $x = \\mp 15$ (30 apart) and moving at $v_y = \\pm 0.137$ with a small inward speed of $0.00115$ along $x$. The starting metric is solved for with both stars there (conformal thin sandwich with $\\psi^4\\delta_{ij}$ and $K = 0$, as for the collision), but the stars are not deformed by each other nor is their gas set in balance on the orbit, so no condition on the data alone gives the speed: it was tuned by runs, as the eccentricity of such data is in the literature. At 0.14 (in a box of 96) the stars fell together after a turn; at 0.1445, where the balance of a star in equilibrium on the orbit would be, they swung out to past 41 apart; 0.137 gives a nearly round orbit. The gas is an ideal gas with $\\gamma = 2$ and the star is the equilibrium of the polytrope $p = K\\rho^2$ with $K = 100$, solved in float64 in isotropic coordinates (Tolman-Oppenheimer-Volkoff). Gas and metric are evolved together on the run's own grid: the Z4c metric (1+log slicing, Gamma-driver shift, fourth-order differences) is stored on the same cells, and the gas takes a whole step on the metric of mid-step between two half steps of the metric (second order), at a fixed step of a quarter of a cell; the gas's energy and momentum are the metric's sources, with $8\\pi$ in $G = c = 1$. The preset asks for HLLC with the monotonized-central limiter. Cells where the lapse has fallen below 0.1 are held. The box has side 192, the gas on an adaptive mesh of 512 cells at the finest and three levels (cells of $0.375$ at the stars), and the metric on blocks of its own. In the validation (to $t = 2400$) the stars go round 3.66 times, a turn taking 770 at first and 550 by the end, with the separation 27.1 to 28.7 over the first turn and 23 at the end, closing by a little over 1 a turn; the rest mass holds to $4 \\times 10^{-5}$, the Hamiltonian constraint grows from $3 \\times 10^{-6}$ to $6 \\times 10^{-5}$ and the central density is 5% under its start (the cells' own smoothing of the star). The coordinates draw in by a few percent over the first 150 whatever the speed, so that stretch's rate and separation are the coordinates', not the orbit's. The box edge, 96 from the centre, is well inside one gravitational wavelength (several hundred), so the run shows the near field and the inspiral but not the waveform. Left out are tidal deformation, spin, a magnetic field and a realistic equation of state. The run goes to $t = 3000$.",
+    "**Physics:** [Neutron star](https://en.wikipedia.org/wiki/Neutron_star) on Wikipedia; [Tolman-Oppenheimer-Volkoff equation](https://en.wikipedia.org/wiki/Tolman%E2%80%93Oppenheimer%E2%80%93Volkoff_equation) on Wikipedia, the structure of a star in general relativity. **Numerics and code:** Gourgoulhon, [3+1 Formalism and Bases of Numerical Relativity](https://arxiv.org/pdf/gr-qc/0703035#page=181) (lecture notes: [1+log slicing, p. 161](https://arxiv.org/pdf/gr-qc/0703035#page=161), [Gamma drivers, p. 170](https://arxiv.org/pdf/gr-qc/0703035#page=170), [BSSN, p. 181](https://arxiv.org/pdf/gr-qc/0703035#page=181)); Duez & Zlochower (2018), [Numerical Relativity of Compact Binaries in the 21st Century](https://arxiv.org/abs/1808.06011), a review of the methods (gas and metric evolved together, atmospheres, initial data); Bernuzzi & Hilditch (2010), [Constraint violation in free evolution schemes: comparing BSSNOK with a conformal decomposition of Z4](https://arxiv.org/abs/0912.2920), the Z4c equations used here; Stone et al. (2020), [The Athena++ Adaptive Mesh Refinement Framework](https://arxiv.org/abs/2005.06651), block-structured refinement in a code that also runs GRMHD. **Research:** Font et al. (2002), [Three-dimensional general relativistic hydrodynamics II: long-term dynamics of single relativistic stars](https://arxiv.org/abs/gr-qc/0110047), the single-star tests this star is compared with (oscillation frequencies in full relativity and in a fixed spacetime); Baiotti & Rezzolla (2017), [Binary neutron-star mergers: a review of Einstein's richest laboratory](https://arxiv.org/abs/1607.03540), what happens when two neutron stars meet and orbit."
+  ],
+  "domain": {
+    "ndim": 3,
+    "n": 512,
+    "amr": 3,
+    "box": 192,
+    "supports2d": false,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off",
+    "G": 0,
+    "riemann": "hllc",
+    "limiter": "mc",
+    "cfl": 0.8,
+    "metric": {
+      "evolve": true
+    }
+  },
+  "parts": [
+    {
+      "kind": "tov",
+      "id": "star-a",
+      "rhoC": 0.00128,
+      "K": 100,
+      "pressure": 1,
+      "pos": [
+        -15,
+        0,
+        0
+      ],
+      "vy": -0.137,
+      "vx": 0.00115
+    },
+    {
+      "kind": "tov",
+      "id": "star-b",
+      "rhoC": 0.00128,
+      "K": 100,
+      "pressure": 1,
+      "pos": [
+        15,
+        0,
+        0
+      ],
+      "vy": 0.137,
+      "vx": -0.00115
+    }
+  ],
+  "run": {
+    "tEnd": 3000,
+    "checkpointDt": 25
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "slice",
+    "lo": 2.5e-8,
+    "hi": 2.5e-3
+  }
+}

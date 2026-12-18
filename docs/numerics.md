@@ -3390,12 +3390,19 @@ mass to $`10^{-8}`$.
 and tidal increments to velocities of the order of the shear speed, and in a steady state the
 rounding of those additions is the same every step, so it adds up, to about $`10^{-4}`$ of the
 shear speed an orbit. Orbital advection (evolving the departure from the background) would
-remove it and the shear speed's limit on the timestep; it is not implemented yet. A density
-that sits on a power of two is a trap of the same kind: float32 spacing is $`6\times10^{-8}`$
-just below 1 and $`1.2\times10^{-7}`$ just above, so a small flux increment survives rounding
-on one side and is lost on the other, a one-sided drain. A uniform sheet at density and
-pressure 1 lost $`2.3\times10^{-6}`$ of its mass over ten orbits on Metal; at 1.3, 1.4 or 1.75
-(the same sound speed and steps) it keeps it to $`10^{-7}`$, so the test runs at 1.4. The Coriolis
+remove it and the shear speed's limit on the timestep; it is not implemented yet. The mass is
+held only to rounding of the same kind, though its fluxes agree on every face. For its first
+orbits a uniform sheet is the same along $`y`$ to the bit and mirror-symmetric in $`x`$; its $`x`$
+mass fluxes, from the rounding of the velocity, are of order $`10^{-7}`$, so each cell's
+increment is a fraction of a float32 spacing ($`+0.43`$, $`-0.54`$, ... of one at step 8), which
+rounds to nothing or to a whole spacing for every cell of a column at once, and the columns
+change by $`2\times64`$ spacings at a time. Which way they round is a matter of the bits: over ten
+orbits on Metal the mass changed by $`1.5\times10^{-7}`$ to $`9.9\times10^{-6}`$ over eight
+densities within $`10^{-5}`$ of 1.4, by $`-7.4\times10^{-6}`$ at 1.1 and $`1.2\times10^{-5}`$ at 1.3. HLLC's
+star state formed as $`\rho(S - u)/(S - S^*) - \rho`$, before it was made exact at rest
+([§7](#7-robustness-in-single-precision)), carried noise of $`10^{-7}`$ of the flux that broke the pattern up (within
+$`7\times10^{-7}`$ near 1.4), but it was a lottery too: $`3.1\times10^{-6}`$ at 1.1, $`1.4\times10^{-6}`$ at 1.2 and
+$`-2.1\times10^{-6}`$ at 1.3. Storing the density with a compensated remainder would remove it. The Coriolis
 turn takes its sines from their series for small angles: the GPU's `sin` is accurate in absolute
 terms only, and its error over the small angle of one step was biased enough to shift the phase
 of the rotating-frame test by $`7\times10^{-6}`$ (now $`3\times10^{-7}`$).
@@ -3419,10 +3426,10 @@ The first version runs on a uniform grid, periodic along $`y`$ (and $`z`$ unless
 blocks (whose neighbors across the boundary change with time), self-gravity and diffusion are
 refused. The `shearing-wave` preset swings a leading density wave round to trailing; `mri-box`
 grows the magnetorotational instability from noise in a vertical field. Tests: the background
-over ten orbits at density 1.4 (`shear-steady`: velocity within $`8.8\times10^{-4}`$ of the
-shear speed, density within $`2.4\times10^{-4}`$, mass kept to $`3.3\times10^{-7}`$, summed in
-float64 on Direct3D, all of it gained in the first 200 steps; the test
-asks for $`2\times10^{-3}`$, $`10^{-3}`$ and $`10^{-6}`$), the blob, epicycles at
+over ten orbits at density 1.4 (`shear-steady`: velocity within $`9.9\times10^{-4}`$ of the
+shear speed, density within $`2.3\times10^{-4}`$, mass kept to $`2.2\times10^{-6}`$, summed in
+float64 on Metal, nearly all of it in the first three orbits; the test asks for
+$`2\times10^{-3}`$, $`10^{-3}`$ and $`3\times10^{-5}`$), the blob, epicycles at
 $`\kappa = \sqrt{2(2 - q)}\,\Omega`$ (back to $`5\times10^{-5}`$ after one, epicyclic energy to
 $`5\times10^{-5}`$); the compressive shearing wave of
 [Johnson & Gammie (2005)](https://doi.org/10.1086/426637) at $`128^2`$, projected on the sheared
@@ -4905,13 +4912,23 @@ bound tests at creation). Each step:
    are made into sinks by one thread in the order of their cells, so a run makes the same sinks
    every time.
 
+The particles take their closing half kick before the sinks take their gas, in a field that
+holds that gas too, and the gas taken leaves before the gas's own closing kick. So the gas taken
+carries the momentum that kick would have given it, and the sink's stored acceleration, which the
+next opening kick uses, becomes the mass-weighted mean of its own and the gas's where it was
+taken (and a sink or star made from a cell starts with that cell's): each pair's pull then reaches
+both sides in both half kicks. Without this the pull of the gas a sink took went to the sink
+alone; a sink in a collapsing core, nudged off center by rounding, gained momentum that nothing
+lost, and the offset grew.
+
 On blocks the leaves near a sink are flagged for the finest level. Sinks interact with one another
 through the mesh alone, softened at about two cells; close binaries need point masses. A
-singular isothermal sphere with a central sink accreted at 1.33 (64³) and 1.22 (blocks, 128
+singular isothermal sphere with a central sink accreted at 1.35 (64³) and 1.19 (blocks, 128
 finest) times [Shu (1977)][Shu1977]'s $`0.975\,c_s^3/G`$, gas plus particles keeping their mass to
-$`5\times10^{-7}`$ (`sink-collapse`; the total momentum drifted by $`1.5\times10^{-2}`$ of the mass
-times the sound speed, most likely because the gas a sink takes leaves before its second half
-kick, as a point mass's sink takes it; not confirmed).
+$`2\times10^{-7}`$ and their momentum to $`1.4\times10^{-6}`$ of the mass times the sound speed,
+the sink within 0.01 cells of the center (`sink-collapse`; before the gas taken carried its kicks,
+$`4\times10^{-2}`$ on the grid and $`6\times10^{-2}`$ on blocks, the sink a cell or more off
+center).
 
 **The tools' tracers.** Every Cartesian run in 2D or 3D carries a particle set: its setup's, or
 else one of 4096 slots for the tools, with no deposit and no sinks. The query tool's pin lets go a
@@ -5344,6 +5361,14 @@ $`f(z) = z - r/h`$, whose root lies between $`z(k/2)`$ and $`z(k)`$, $`k = r/(1 
 safeguarded Newton steps (bisection in $`\log z`$ where a step leaves the bracket; the bracket's
 ends count as inside), started from the closed form with the cell's $`e`$ from before. A cell
 faster than $`W_\max = 50`$ is held there with its $`\tau`$, $`|\mathbf{S}|`$ reduced to match.
+The density's floor is the rest frame's, $`\rho = D/W \ge \rho_\text{floor}`$: where the root
+falls below it, rest mass is added at rest to the frame the state is counted in, $`D`$ raised to
+$`\rho_\text{floor} W`$ with $`\mathbf{S}`$ and $`\tau`$ as they were (mass at rest adds as much
+to $`E`$ as to $`D`$), and the root found again, slower for the added weight. (Taking the speed
+first and then the floor's density at that speed, as this first did, multiplied the cell's
+momentum by $`\rho_\text{floor} W/D`$ each time: a cell held at the floor beside a hole's
+horizon gained momentum each step until it reached $`W_\max`$, and its energy, $`W^2`$ times
+the floor's, blew the torus of `gr-rz-floors` apart.) The recovery from the entropy does the same.
 
 **Single precision's limits** (measured on the float64 code with every operation rounded):
 $`\varepsilon`$ comes out of the recovery with an absolute error near $`1.5\times10^{-7}u^2`$, so
@@ -5467,6 +5492,16 @@ bit, where it kept them to about $`10^{-5}`$. The magnetic field's sums are not 
 [MM1994]: https://doi.org/10.1017/S0022112094003344
 [Pons2000]: https://doi.org/10.1017/S0022112000001439
 [MM2003]: https://doi.org/10.12942/lrr-2003-7
+
+### The query readout of relativistic runs
+
+In a relativistic run the state is $`(D, S_i, E)`$, not $`(\rho, \rho v, E)`$, so the readout forms the gas from it on the cell's metric (`src/ui/rel_cell.ts`) as every load of a cell in the shaders does: the pressure from the stored proper internal energy, the velocity in closed form from the normal observer's state, and with a magnetic field the root find of `reference/grmhd.ts`. The metric is flat space, the hole's Kerr-Schild form at the cell (float64), or the stored metric's texels, which the probe reads with the state (`readStencil`: its fields in every slot of the stencil, and their rates at the cell where the metric evolves). The rows are the proper density, the velocity the slicing's observers see and its Lorentz factor, the Mach number as the field has it, pressure, temperature, the lapse and shift, $`-u_t`$ and, about a fixed hole, $`u_\phi`$, then the stored $`D`$ and $`E`$ (or $`\tau`$).
+
+The equations are those the solver takes (`src/ui/terms_rel.ts`): $`\partial_t D = -\nabla\cdot(D V)`$, $`\partial_t S_i = -\nabla\cdot(S_i V) - \partial_i(\sqrt{-g}P) - \nabla\cdot T_B + \tfrac12\sqrt{-g}\,T^{\mu\nu}\partial_i g_{\mu\nu}`$ and $`\partial_t E = -\nabla\cdot[(E + \sqrt{-g}P)V] - \nabla\cdot F_B - \tfrac12\sqrt{-g}\,T^{\mu\nu}\partial_t g_{\mu\nu}`$, with $`V = \alpha v - \beta`$ the velocity through the grid and the last term only where the metric changes in time; the induction equation carries $`V`$ too. Each term is a centered difference over the stencil, as the Newtonian breakdown's, so a torus in equilibrium or a star at rest shows the pressure gradient and the metric's pull cancelling to about a percent. In $`(R, z)`$ the metric is the hole's at $`(R, 0, z)`$ with its components permuted to $`(R, z, \phi)`$, the $`R`$ momentum gains $`-T_{\phi\phi}/R`$ and the $`\phi`$ momentum is the angular momentum's flux alone. Black holes in vacuum have no gas: the readout gives the lapse, $`\chi`$, $`K`$ and the shift's size at the cell, with $`\Theta`$ and the Hamiltonian constraint once the cell is pinned. There the field menu, and so the profile's, offers only the metric's fields; the wave and the constraint are formed while the view or a profile plots one.
+
+A profile line in a run with planes of symmetry may cross them where the view shows the mirror images: its ends are then negative along the mirrored axes (from $`-1`$, as an $`(R, z)`$ run's $`R`$), and its samples are taken at their images in the part the run computes, with the values as the view draws them (no sign flipped).
+
+**The metric's equations.** Where the metric evolves (black holes in vacuum, a star or two with their metric) a pinned cell also shows the Z4c equations term by term (`src/ui/terms_z4c.ts`): the lapse's ($`-2\alpha\hat K`$, 1+log), the shift's (the Gamma driver and its damping), and those of $`\chi`$, $`\tilde\gamma_{ij}`$, $`\hat K`$, $`\Theta`$, $`\tilde A_{ij}`$ and $`\tilde\Gamma^i`$, each with its advection by the shift and the Kreiss-Oliger dissipation as terms of their own, and in a run with gas the gas's: $`4\pi\alpha(\rho + S)`$, $`-8\pi\alpha\rho`$, $`-8\pi\alpha\chi[S_{ij}]^\text{TF}`$, $`-16\pi\alpha\tilde\gamma^{ij}S_j`$, from the cell's own gas in float64. The probe reads the metric's 22 fields on the $`5^3`$ of its own cells about the queried one (`src/gr/about.ts`): on blocks, the cells of the finest leaf over the point, those past the leaf interpolated as the probe does; on a uniform grid, the state's texels; past a mirror or the half turn, the image with each component's sign. The terms are not a second copy of the arithmetic: the reference kernel's `cell` (float64, the function the shaders are generated from) is run on those cells and its intermediate pieces (the differences, the Christoffel symbols, the Ricci tensor, the lapse's second derivatives) are read back, and a unit test holds every equation's terms to the kernel's rate, to rounding. Decisions: tensors' terms are sized by their norm over all components; the Hamiltonian balance is shown as $`\Theta`$'s own terms ($`\tfrac12\alpha R`$ against the extrinsic curvature and $`8\pi\alpha\rho`$) rather than as a ninth line; what the step does besides the rate (the algebraic constraints enforced, the outgoing-wave rule on the box's last cells) is not shown. A static star shows $`D^2\alpha`$ against $`4\pi\alpha(\rho + S)`$ and $`R`$ against $`16\pi\rho`$ cancelling to a fraction of a percent. An equation too long for the panel wraps onto further rows, term by term.
 
 ### The network graph in the query readout
 
@@ -5599,8 +5634,9 @@ $`\lambda = \lambda'/s - \beta^n`$, $`\lambda'`$ the normal observer's with $`\g
 it. The source is added from the half-step state at the cell's center, and half a step of it in
 the predictor. The step's limit takes $`M/r^2`$ as gravity's acceleration.
 
-**Excision.** Cells with $`r`$ below `physics.metric.excise` (0.6 of the horizon's radius
-unless given; it must be more than a cell) are held at their initial state: inside the horizon
+**Excision.** Cells with $`r`$ below `physics.metric.excise` (0.8 of the horizon's radius
+unless given: hot thin gas falling in, a blast's cavity, failed in the band from 0.6 to 0.8 of
+it; it must be more than a cell) are held at their initial state: inside the horizon
 every characteristic points inward, so what they hold does not reach the gas outside. Cells
 beyond `physics.metric.outer`, if given, are held too, which feeds a steady inflow.
 
@@ -5777,6 +5813,124 @@ the slice's plane, and a perspective view the equator and two meridians. A saved
 $`	ilde u/W`$ of the slicing's observers, recovered in float64 with each cell's metric and
 field; `grmhd-rz-bondi` finds them within 0.012% and 0.018% of the flow's.
 
+**The lensed view** (the view option `lensed`; `render/rays_kerr.wgsl`, float64 mirror
+`src/reference/lensing.ts`; `plans/lensed-view.md`). The volume view's rays may be the paths
+light takes in place of straight lines: the hole then shows its shadow, the far side of a
+disk is seen lifted over the hole and its underside below, and the sky behind is turned and
+mirrored about it. Light is followed in 3+1 form, the coordinate time its parameter and the
+covariant momentum $`p_i`$ the unknown beside the position:
+
+```math
+\frac{dx^i}{dt} = \alpha\,\frac{\gamma^{ij} p_j}{|p|} - \beta^i,\qquad
+\frac{dp_i}{dt} = -|p|\,\partial_i\alpha + p_j\,\partial_i\beta^j
+  - \frac{\alpha}{2|p|}\,p_j p_k\,\partial_i\gamma^{jk},\qquad |p|^2 = \gamma^{jk}p_j p_k .
+```
+
+No energy is solved for, so rounding cannot take a ray off the light cone, and the size of
+$`p`$ does not matter: it is set to 1 after each step. On Kerr-Schild, with $`h = 2H`$,
+$`s^2 = 1 + h`$, $`q = h/s^2`$, $`\lambda = l\cdot p`$ and $`w_i = p_j\partial_i l_j`$,
+
+```math
+|p|^2 = p\cdot p - q\lambda^2,\qquad
+\frac{dx}{dt} = \frac{p - q\lambda\,l}{s|p|} - q\,l,\qquad
+\frac{dp_i}{dt} = \partial_i h\left[\frac{|p|}{2s^3} + \frac{\lambda}{s^4} + \frac{\lambda^2}{2s^5|p|}\right]
+  + q\,w_i\left(1 + \frac{\lambda}{s|p|}\right),
+```
+
+with the $`\partial_i H`$ and $`\partial_i l_j`$ of the gas's source. A ray is followed
+backward from the eye by fourth-order steps, each as long as two limits allow: $`p`$ turning
+by 0.1 of its size, and 0.3 of the distance from the hole. The gas is sampled along the
+chord of each step exactly as the straight march samples its ray, so far from the hole a
+step of the ray carries many samples and the bending costs little. A ray ends in the hole
+inside 1.03 horizon radii (followed backward it never crosses the horizon: it stalls just
+outside), or on the sky once 30 box lengths away and going out; the closed form holds
+everywhere, so rays are bent between the eye and the box too. The eye's pixel directions are
+taken as $`p_i`$ in the flat frame, which is right to $`M/r`$ at the eye. The view option
+`sky` says what a ray that leaves shows: the background, a grid of latitude and longitude
+(each quadrant of each hemisphere its own tint, so that an image turned or mirrored reads as
+one), or stars; rays that turn more than a turn and a half about the hole lose the lines and
+stars, whose images there are closer than pixels.
+
+With these steps the reference (`tests/unit/lensing.test.ts`) places the edge of the shadow
+within $`0.001\,M`$ of $`3\sqrt3\,M`$ without spin, and for $`a = 0.9`$ seen from the
+equator within $`0.001\,M`$ of the two orbits of light ($`L_z/E = 2.845`$ and $`-6.832`$);
+turns a ray passing at $`100\,M`$ by $`4M/b + (15\pi/4)(M/b)^2`$ to $`5\times10^{-5}`$
+radians; keeps $`L_z/E`$ to $`5\times10^{-4}`$ and Carter's constant over $`E^2`$ to
+$`5\times10^{-3}`$ on rays passing at 4 to 12 $`M`$, the same in single precision; and ends
+every ray of a picture within 256 steps (a ray that nearly circles the hole takes some 140,
+the midpoint rule with the same steps put the edge $`0.35\,M`$ out). In the page the shadow
+of the hole without spin, seen from 166 and 64 $`M`$, is 66.6 and 167.7 pixels across in a
+picture of 800 (from its area) against 66.8 and 167.7 expected. On an RTX A5000 the lensed
+picture costs 2.3 ms more per million pixels than the straight one on the uniform grid, and
+2.7 ms on the adaptive mesh.
+
+What it is not: each frame is one moment of the run, as if the gas stood still while the
+light crossed it; and the colors are the transfer function's, with no Doppler or
+gravitational shift. Field lines, particles, the picking of a point, the levels on a tool's
+ball and the outline of the horizon are not drawn bent, and are left out. Isosurfaces are
+drawn by the march itself, as the straight one draws them (`iso_step` in
+`render/raymarch.wgsl`, which both call): each sample along a chord is the next sample of
+the surfaces' search, the stretch from the last one taken as straight (a ray turns by at
+most a tenth of a radian over a whole step of its path, of which a sample's stretch is a
+small part), and a surface is lit by the direction of the chord that meets it, so the far
+side of a star or the surface of constant lapse about a hole shows where its light comes
+from. A ray that leaves the box and comes back starts the search again. The blocks of an
+adaptive mesh are outlined by the march too: the path is taken a piece at a time (a face of the box or
+a chord's start to the first sample, each sample to the next, the last to the face or the
+chord's end), and a piece draws a line a pixel or two wide where it holds the path's nearest
+point to an edge of the block there, so each line is drawn once, whole. A metric
+evolved with the gas has blocks of its own, outlined in teal, and the gas's blocks are drawn
+in gray-blue only where they are others (the two meshes start the same; over a hole the
+gas's coarsens once the gas has gone in, and the metric's stays fine): straight, as lines,
+and lensed, by the same march, from a small grid over the box that says how large the
+metric's block is at each place. A chip over
+the view, and on screenshots and movies, says that a lensed picture is approximate.
+
+**Lensed, with a metric that is stored or evolves** (`render/lens_box.ts`,
+`render/lens_box.wgsl`, `render/rays_box.wgsl`; `gr/z4c_blocks_lens.wgsl`). Stars with their
+metric and black holes in vacuum have no closed form: the rays read the metric from a *lens
+box*, a copy over the view's box of at most 128 cells a side. It holds $`\alpha - 1`$,
+$`\beta^i`$ and the inverse metric $`\gamma^{ij} - \delta^{ij}`$ at cell centers, each with
+its gradient there by central differences, ten quantities of four half-floats in one
+texture; the rays sample values and gradients with the GPU's linear filter (ten lookups an
+evaluation, forty a step). It is filled from the gas's stored metric on a uniform grid (the
+mean of the grid's cells where the grid is finer; an octant above three planes of symmetry
+is unfolded into the whole), or from the metric's own blocks, the finest leaf over each
+point read linearly with $`\gamma^{ij} = \chi\,\tilde\gamma^{ij}`$ and the mirrors and
+the half turn unfolded; again whenever the metric has stepped. Steps are of fourth order as
+on Kerr, limited by the same turn of $`p`$ and to four cells of the box. A ray ends in a
+hole where the lapse is below 0.3 or where light all but stands still (speed under 0.05:
+followed backward it stalls at a horizon).
+
+Outside the box the metric is taken as one mass's at the box's middle, in isotropic
+coordinates with no shift ($`\psi = 1 + M/2r`$, $`\alpha = (1 - M/2r)/\psi`$), where
+
+```math
+\frac{dx}{dt} = \frac{\alpha}{\psi^2}\frac{p}{|p|},\qquad
+\frac{dp}{dt} = -|p|\,\frac{M x}{r^3}\left(\frac{1}{\psi^4} + \frac{\alpha}{\psi^3}\right)
+```
+
+($`|p|`$ the flat size), the mass the one that gives the lapse the box has at the middles of
+its faces. So light is bent on its way to the box and after it, as it is by Kerr's closed
+form; without this a box of half-width $`R`$ leaves out a turn of about $`2M/R`$, a quarter
+of the whole for a ray passing at $`R/2`$.
+
+The reference (`latticeSlice`) follows rays through exact Kerr read this way: of second
+order in the cell, a ray passing at $`8\,M`$ leaves $`1.4\times10^{-3}`$ radians off at
+cells of $`M/2`$ and $`5\times10^{-4}`$ at $`M/4`$; one at $`6.5\,M`$, $`10^{-2}`$ and
+$`3\times10^{-3}`$. What this picture is not, beyond the list above: the box is coarser
+than the run near a star, and near a hole but for a finer box about each of up to two holes
+the run tracks (black holes in vacuum: 64 cells across three of the hole's masses to a side,
+no less than eight cells of the lens box and no more than a quarter of it, in a second
+texture laid out the same; a point inside one is read from it, and steps there are of four
+of its cells; the two holes' box of 24 has cells of 0.19, the finer boxes of 0.05), so a
+shadow's size is uncertain by a cell of what is read there, and the metric steps a little
+where a ray passes from one box to the other;
+the far field is one mass's, at rest at the middle, whatever the run has there (two bodies,
+a moving one, a gauge other than the isotropic one, so the metric steps a little at the
+faces); and the lapse at which a ray is ended is a choice, not a horizon found. On an RTX
+A5000 the picture costs some 10 ms more per million pixels than the straight one.
+
 **Axisymmetric (R, z)** (`gr/metric.wgsl` `gr_xc`). An (R, z) run is the
 plane $`y = 0`$ of the Cartesian Kerr-Schild coordinates: there the components of a vector
 along $`(x, y, z)`$ are its components along the unit vectors of $`(R, \phi, z)`$, and a
@@ -5807,7 +5961,7 @@ with the mass it loses after $`1000M`$ (0.086 per $`M`$) matching the tally thro
 | run | result |
 |---|---|
 | `gr-rz-bondi`: the Bondi-Michel flow of `gr-bondi`, to $`R = 16M`$, $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.034% at 64 cells, 0.0085% at 128 (ratio 4.0; the 3D run at the cell of the first: 0.039%); $`\dot M`$ through the horizon within 0.82% and 0.08%, $`\dot E/\dot M`$ within 0.012% |
-| `srmhd-rz-pinch`: flat space; a z-pinch ($`B_\phi = 0.8R`$ in its rest frame, $`p = 1 - 0.64R^2`$, uniform $`B_z`$) moving at $`0.5c`$ along its axis, to $`t = 0.3`$ | over $`R < 0.6`$ the pressure within $`6\times10^{-7}`$ of its start in the mean at 128 cells, $`B_\phi`$ within $`2.7\times10^{-5}`$ (3.8 times less than at 64); radial $`u`$ $`10^{-5}`$ |
+| `srmhd-rz-pinch`: flat space; a z-pinch ($`B_\phi = 0.8R`$ in its rest frame, $`p = 1 - 0.64R^2`$, uniform $`B_z`$) moving at $`0.5c`$ along its axis, to $`t = 0.3`$ | over $`R < 0.6`$ the pressure within $`6\times10^{-7}`$ of its start in the mean at 128 cells, $`B_\phi`$ within $`2.7\times10^{-5}`$ (3.8 times less than at 64); radial $`u`$ $`10^{-5}`$; the pressure's error, near float32's rounding over the run, falls 3.9, 2.9 and 1.8 times from 32 to 256 cells, so the convergence asked is $`B_\phi`$'s |
 | `grmhd-rz-bondi`: the inflow along a monopole of `grmhd-bondi` ($`\beta = 1`$ at $`3M`$) | mean density error 0.050% at 64 cells, 0.012% at 128 (ratio 4.1); the radial field within 0.016%; $`\dot M`$ and $`\Phi`$ through the horizon within 0.06% and 0.01% |
 | `grmhd-rz-torus`: the magnetized torus of `grmhd-torus`, 128 cells, one orbit | magnetic energy grown 27 times; mass $`-2\times10^{-6}`$; angular momentum about the axis, gas and field, $`-5\times10^{-7}`$; $`\nabla\cdot B`$ $`4\times10^{-8}`$ |
 | `gr-rz-torus`: the torus of `gr-torus` (spin 0.9375), to $`R = 48M`$, one orbit of the peak | density change over the volume 7.2% of the mass at 64 cells, 1.4% at 128 (ratio 5.2); mass $`-6\times10^{-5}`$; angular momentum about the axis $`-2\times10^{-9}`$; no floors |
@@ -5820,7 +5974,10 @@ numbers then serves the funnel at the horizon and the air at the edge of the box
 is the torus of `gr-rz-torus` with floors of $`3\times10^{-7}`$ and $`3\times10^{-10}`$, a
 third of its air at $`r = M`$: after an orbit the air beyond $`30M`$ is at 0.97 of its start in
 the mean (floors of one value raised it 370 times and the run lost its torus), the torus has
-changed by 1.4% of its mass as without, and 224 cells are on a floor.
+changed by 1.4% of its mass as without, and 301 cells are on a floor. (It needs the floor's mass
+added at rest, as the recovery above adds it: with the floor's density taken at the speed the
+momentum gave, a cell at the floor just outside the horizon ran to $`W = 50`$ within $`6M`$ and
+the torus lost 82% of its mass in the orbit.)
 
 **The adaptive mesh** (`amr/gr.wgsl`). The metric is a function of
 position, so on refined blocks each pass names the block whose cells it addresses (`gr_block`)
@@ -5997,8 +6154,15 @@ the energy radiated (0.0546% of the mass against the published 0.0553%) and the 
 ($`M\omega = 0.376 - 0.0881\,i`$ against $`0.3737 - 0.0890\,i`$). Ghost cells at a refinement
 boundary are filled by a fifth-degree polynomial through $`6^3`$ cells of the other level, one
 order above the scheme's, which the second derivatives need: a smooth wave crossing a
-boundary converges at the fourth order of the uniform grid. The wave of two holes converges
-at about order 2.8; what holds it there is not found.
+boundary converges at the fourth order of the uniform grid. For two holes colliding, the
+lapse and $`\chi`$ converge at order 3.8 and the wave, while it passes, faster than
+fourth order between cells of $`M/16`$, $`M/24`$ and $`M/32`$ (the finer two within 0.2%).
+After it comes a wave of $`10^{-5}`$ in $`\psi_4`$ and period 3 to 6 that differs between
+resolutions: where the wave has decayed it is 3% of it, and the order measured over all
+$`70M`$ (2.8) is its. It is made at the refinement boundaries 2 to 8 $`M`$ from the holes:
+with every level half again as wide it falls by 4 to 10 and the finer two runs differ by
+0.6% for 1.5%, at 2.4 times the blocks. More dissipation also removes it, at the price of
+a larger error that converges.
 
 Black holes in vacuum run on the page (`physics.metric.evolve`, the part `puncture`, the
 presets under Black holes): the metric's run (`src/gr/metric_run.ts`) goes beside a uniform
@@ -6009,16 +6173,115 @@ carried off among the diagnostics. Two equal holes that are each other's half tu
 are evolved in half of space (the face between the halves is filled from the block's own
 other side, turned). Ghost cells are held for a window of blocks at a time, so that the
 orbit and merger of two holes (cells of $`M/32`$, box $`192M`$ away) takes 2.2 GB and runs
-at about 2 s per $`M`$ on an RTX A5000. Gas with an evolving metric is in the tests only
-(`nr-star-*`).
+at about 2 s per $`M`$ on an RTX A5000.
 
-Thin gas about a star that moves is driven to the speed limit at the star's surface, where
-float32 no longer holds its state (momentum thousands of times the density). What the gas
-weighs in the metric therefore divides $`S_i S_j`$ by no less than $`|S|`$
-(`gr/z4c_blocks_stress.wgsl`): a gas slower than light has no more, and one such cell
-otherwise weighed as much as the star. The gas itself is not cured: `nr-star-moving` passes
-as written, and a star started $`10^{-3}`$ of a unit elsewhere may not cross the box
-(`plans/evolving-metric.md`, the moving star's air).
+A star with its gas runs on the page too (the part `tov` with `physics.metric.evolve`, the
+presets under Relativistic star): a star in equilibrium of $`p = K\rho^\gamma`$
+(`reference/tov.ts`, in isotropic coordinates, $`G = c = 1`$) on the run's own uniform grid,
+the gas on a stored metric that the Z4c equations evolve beside it on the same cells
+(`gr/coupled.ts`: the metric half a step, the gas a whole one, the metric half a step, at a
+fixed step of a quarter of a cell). `Sim.encodeSteps` takes those steps itself, to the end
+time, a stop or a movie's frame as the gas's clock holds there, so the page's loop, pause,
+restart and recording work as for any run. With the box's mirrors one octant is computed.
+Cells whose lapse is under 0.1 are held. The diagnostics give the constraints' norms and
+the least lapse, and once the lapse is under 0.15 a horizon is looked for every 0.5 of time,
+outlined where it is found, its mass among the diagnostics. Measured on the page (RTX A5000,
+$`64^3`$, 22 steps a second): the star of 1.4 solar masses with 1% less pressure rings with
+the period of 140 of its radial mode, its rest mass the same to five digits after 140; the
+star of central density $`8\times10^{-3}`$ with 2% less pressure has a horizon by
+$`t = 54`$, of mass 1.43 to 1.45 from then to 100 (the star's is 1.447), in 145 s. With an
+adaptive mesh (`domain.amr`, a whole box) the gas is on its refined blocks and the metric on
+blocks of its own (`GasAndMetricBlocks`, as the tests `nr-star-blocks` and `nr-star-moving`):
+`AmrSim.encodeSteps` hands the steps to `stepTogether` as the uniform grid does, one
+submission a step, none while the gas awaits a refinement check's answer. The gas denser
+than a thousandth of the central density is kept at the finest level, the air about the
+star is held at rest, and the metric stays at its finest within the star's radius of where
+the star is, whatever the gas's blocks (once the gas has fallen into a hole they coarsen).
+The star may start anywhere (`pos`) and move along x (`vx`: the star and its metric
+boosted, `reference/tov.ts` `boostedStar`); the preset Moving does, at 0.1. Measured on
+the page (RTX A5000, box 96, cells of 0.375 at the star, 176 blocks of each mesh, 13 steps
+a second): at rest the rest mass is the same to seven digits after 107 steps; moving at
+0.1 from $`x = -10`$ the mesh follows (204 blocks, 232 by $`t = 40`$) and the rest mass
+holds to seven digits; the collapse (box 48, cells of 0.19) has a horizon at $`t = 75`$,
+of mass 1.443 to 1.446 from then to 100. A saved state on blocks holds the
+metric's leaves and the gas's conserved leaves as they are (`AmrSim.saveTogether`), and a run
+goes on from them: a star moving at 0.2 saved at 10 and run to 20 has the constraint of the
+run never stopped to every digit and the energy to $`2\times10^{-7}`$. Two stars
+(with the adaptive mesh) start on data solved for with both there
+(`reference/star_pair.ts`): the conformal thin-sandwich equations with a conformally flat
+metric $`\psi^4\delta_{ij}`$ and $`K = 0`$, which are the Hamiltonian constraint for
+$`\psi`$, the condition that $`K`$ stays zero for $`\alpha\psi`$, and the momentum
+constraint for the shift, the gas of each star moving as a whole at its velocity (any
+direction: `vx`, `vy`, `vz`), seen by the slice's observers at
+$`(V^i + \beta^i)/\alpha`$. In the other's field, which across a star is nearly a constant
+added to $`\psi`$, a star in balance is the same star in coordinates $`c^2`$ times smaller,
+$`\psi = c\,\psi_0(c^2 r)`$, with the same rest mass; so each star is laid down with its
+own $`c`$ (found with the solution: 1.033 for two of 1.4, 24 apart), and only what the
+stars' own fields leave over is solved for, on the lattice of the black holes' data (spacing
+1 over the stars, each Laplacian solved directly, ten passes, 7 s in a worker). Left out:
+the flattening of a moving star and whatever else is of order $`v^2`$ in the metric. One
+star moving off the x axis is the boosted star itself (`reference/tov.ts` `boostedStars`).
+A hole is looked for where the lapse is least (read off the gas's cells once it is below
+0.15), and the metric is kept fine there; only a surface the search converged on is
+reported. The preset Two stars colliding (1.4 each, 24 apart, at 0.15 toward each other; 288
+blocks of each mesh, 8 steps a second on an RTX A5000, 20 s to load): the rest mass is
+3.027 for two stars of 1.506 (their sum with each star's metric merely added: 3.376), the
+Hamiltonian constraint starts at $`4.4\times10^{-5}`$ (added: $`2.5\times10^{-4}`$) and
+the momentum constraint at $`3\times10^{-6}`$; evolved, the grid's own error takes over
+($`4\times10^{-4}`$ at $`t = 2`$, falling to $`1\times10^{-4}`$ by 40). The central
+density falls 4% by $`t = 40`$ as the stars near each other, the lapse is below 0.1 by 74,
+and a horizon is converged on by 100, of mass 2.788, 2.792, 2.797 at 100, 110, 120, against
+a total mass of 2.783 from the solve.
+The preset Two stars in orbit (30 apart, at 0.137 across the line between them and
+0.00115 toward each other, in a box of 192 on three levels, cells of 0.375 at the stars):
+the stars go round 3.66 times by $`t = 2400`$ (a turn in 770 at first, 550 by the end), the
+separation 27.1 to 28.7 over the first turn and 23 by the end, closing by a little over 1 a
+turn; the rest mass holds to $`4\times10^{-5}`$, the Hamiltonian constraint grows from
+$`3\times10^{-6}`$ to $`6\times10^{-5}`$, and the central density is 5% under its start
+(the cells' own smoothing of the star). The speed is tuned by runs, as the eccentricity of
+such data is in the literature (Pfeiffer et al. 2007): the stars are not deformed by each
+other nor their gas set in balance on the orbit, so no condition on the data alone gives
+it. Three were tried. At 0.14 (in the box of 96 this preset had, the edge 48 from the
+middle) the separation stayed between 28.1 and 30.7 for a turn, then the stars fell
+together: in contact by 900, a horizon at 1224. At 0.1445, the speed at which
+$`\alpha^2 - \psi^4|\beta + \Omega\times r|^2`$ has no gradient at each star's center (the
+balance of a star whose gas is in equilibrium on the orbit, which these are not), the stars
+swing out from 28.9 to past 41 in half a turn. At 0.137 the orbit is the round one above;
+the post-Newtonian rate at this separation, $`\Omega^2 = (M/r^3)(1 - (3-\nu)M/r + (6 +
+41\nu/4 + \nu^2)(M/r)^2)`$, is 0.0092, a speed of 0.138. The coordinates draw in by a few
+percent over the first 150 whatever the speed (the shift leaving the starting data's for the
+driver's), which the lapse at the stars' centers does not follow: the turn rate and the
+separation of that stretch are the coordinates', not the orbit's. Not separated: how much of
+the old preset's early merger was its speed and how much the near edge. Kepler's rate at
+that separation is 0.0104.
+Released from rest 30 apart, the stars are 22.5 apart
+at $`t = 100`$, where Newton has them merged at 87: a body falling into a mass of 2.8 from
+there takes about a fifth longer by the far clock, and these fall a third longer.
+Not yet on blocks: mirrors. Of the metric the lapse,
+$`\chi`$ and the size of the shift are fields to draw (from the metric the gas is on); $`K`$,
+the constraint and the wave are not formed for a star. A saved state or checkpoint holds
+the metric's fields and the gas's conserved state as the textures have them
+(`Sim.saveTogether`, in the file's `ShaderousMetric` dataset as one block of the whole
+grid), and a run goes on from those: the collapse saved at 30 and run to 40 has the energy
+of the run never stopped to $`10^{-7}`$ and the constraint to $`10^{-5}`$. The primitives of
+such a file, and of `stats`, `slice` and `probe`, are the gas's proper density and
+pressure and its velocity to the slicing's observers, recovered with each cell's stored
+metric as the textures hold it (`gr/stored.ts` `storedPrim`).
+
+Thin gas about a star needs three guards, without which whether the star of
+`nr-star-moving` crossed its box depended on where it started to one part in $`10^4`$. The
+air falls onto the star at half the speed of light and is shocked; behind a moving star
+the hot gas spreads into air a hundred times thinner, and tens of thousands of cells end
+with momenta of 100 times their density and more. (1) Gas thinner than a limit is brought
+to rest after every update, at its own density and on the air's adiabat
+(`SimConfig.metric.air`: the air's density and pressure and the limit, 100 times the air's
+density unless given), so that no mass is made or lost. (2) A cell's momentum is cut to
+what its energy has, $`|S|^2 \le \tau(\tau + 2D)`$ as the slices' observers count them
+(`hydro/advance.wgsl`): the recovery otherwise rebuilt such a cell at the speed limit, with
+$`49D`$ of energy it never had. (3) What the gas weighs in the metric divides $`S_i S_j`$
+by no less than $`|S|`$ (`gr/z4c_blocks_stress.wgsl`): one cell at the speed limit
+otherwise weighed as much as the star. With them the star crosses from seven starting
+places, its rest mass within $`2\times10^{-6}`$.
 
 A saved state or checkpoint of such a run (`.athdf`) holds the metric's own run beside the
 picture's cells: every leaf's fields (`ShaderousMetric`, a row a leaf), the leaves' levels and
@@ -6062,8 +6325,8 @@ mean of two cells on each side and the source fourth-order differences of the fi
 state and the fluxes are this section's times $`\sqrt{-g}`$, which is no longer 1. Sampled from
 Kerr-Schild, the Bondi inflow and the torus come out as on the closed form (errors 0.0388%
 against 0.0387%, and 4.44% against 4.42%: `gr-stored-bondi`, `gr-stored-torus`). A star of
-1.4 solar masses in its own metric (`gr-tov`) keeps its central density within 1% at $`128^3`$
-and rings at 2.66 kHz, where [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024)
+1.4 solar masses in its own metric (`gr-tov`) keeps its central density within 1.1% at $`128^3`$
+and rings at 2.69 kHz at $`64^3`$ and 2.64 kHz at $`128^3`$ (over 8 and 4 periods), where [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024)
 find 2.696 kHz for the same star in a fixed spacetime. Without a magnetic field, and from
 `SimConfig` only, so far.
 

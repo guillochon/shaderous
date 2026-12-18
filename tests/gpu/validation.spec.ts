@@ -8,13 +8,13 @@ const TESTS = [
   'rot-off', 'rot-inertial', 'rot-balance', 'rot-blob', 'rot-binary', 'rot-follow', 'rot-mhd', 'rot-star',
   'sym-flux', 'sym-sedov', 'sym-half', 'sym-sphere', 'sym-ellipsoid', 'sym-polytrope', 'sym-evrard', 'sym-mhd', 'sym-stars', 'sym-mass',
   'cosmo-gasrad-range', 'cosmo-a', 'cosmo-drift', 'cosmo-cool', 'cosmo-eos', 'cosmo-wave', 'cosmo-growth', 'cosmo-pancake', 'cosmo-layzer-irvine', 'cosmo-pancake-radiation', 'cosmo-jeans', 'cosmo-wave-53', 'cosmo-wave-43', 'cosmo-wave-critical', 'cosmo-wave-travel', 'cosmo-wave-alfven', 'cosmo-wave-mhd', 'cosmo-wave-viscous', 
-  'shear-steady', 'shear-mass', 'shear-wave', 'shear-flux', 'shear-mri', 'shear-epicycle',
+  'shear-steady', 'shear-clock', 'shear-mass', 'shear-wave', 'shear-flux', 'shear-mri', 'shear-epicycle',
   'cyl-rest', 'cyl-conserve', 'cyl-sedov', 'cyl-sink', 'cyl-blocks', 'cyl-sphere', 'cyl-evrard', 'cyl-sphere-blocks', 'cyl-evrard-blocks', 'cyl-mirror', 'cyl-species', 'cyl-noh', 'cyl-bondi', 'cyl-torus', 'cyl-mhd', 'cyl-viscous', 'cyl-resistive', 'cyl-mhd-blocks', 'cyl-column', 'cyl-star', 'cyl-swirl',
   'sph-rest', 'sph-conserve', 'sph-sedov', 'sph-species', 'sph-polytrope', 'sph-order', 'sph-bondi', 'sph-blocks', 'sph-polytrope-blocks', 'sph-restart', 'sph-swirl', 'sph-second-collapse', 'sph3d-rest', 'sph3d-blast', 'sph3d-offcenter', 'sph3d-blocks', 'sph3d-sr-blast', 'sph3d-jet-breakout',
   'exact-riemann', 'exact-noh', 'exact-noh-cartesian', 'exact-uniform-collapse', 'exact-coggeshall', 'exact-detonation',
   'sr-recovery', 'sr-sod', 'sr-blast-1', 'sr-blast-2', 'sr-diagonal', 'sr-transverse', 'sr-newtonian', 'sr-advection', 'sr-conservation', 'sr-reference', 'sr-blast-2d', 'sr-cold-beam', 'sr-hllc', 'sr-cooling', 'sr-amr-unrefined', 'sr-amr-blast', 'sr-amr-bins', 'sr-amr-conservation', 'sr-amr-blast-2d', 'sr-sph-rest', 'sr-sph-blast', 'sr-jet-axisymmetric', 'sr-jet-breakout-cooling', 'sr-jet-breakout', 'sr-sph-amr-blast', 'sr-jet-breakout-amr', 'sr-wall', 'sr-wall-obstacle', 'sr-wave', 'sr-species', 'sr-cyl-rest', 'sr-cyl-blast', 'sr-cyl-swirl', 'sr-cyl-balance',
   'gr-bondi', 'gr-rz-bondi', 'gr-rz-torus', 'gr-amr-bondi', 'grmhd-amr-bondi', 'grmhd-amr-bins', 'gr-hllc', 'gr-cooling', 'gr-rz-floors', 'grmhd-hlld', 'grmhd-rz-bondi', 'grmhd-rz-torus', 'grmhd-rz-mri', 'grmhd-bondi', 'grmhd-torus', 'gr-torus', 'gr-stored-bondi', 'gr-stored-torus', 'gr-tov', 'srmhd-rz-pinch', 'srmhd-balsara-1', 'srmhd-alfven', 'srmhd-amr-alfven', 'srmhd-cooling', 'srmhd-orszag-tang', 'srmhd-amr-bins', 'srmhd-hlld',
-  'nr-reference', 'nr-gauge-wave', 'nr-linear-wave', 'nr-robust', 'nr-puncture', 'nr-speed', 'nr-blocks-uniform', 'nr-blocks-convergence', 'nr-blocks-hole', 'nr-blocks-push', 'nr-bins-hole', 'nr-head-on', 'nr-bins-head-on', 'nr-spin', 'nr-boost', 'nr-puncture-worker', 'nr-half-turn', 'nr-orbit-half', 'nr-ghost-columns', 'nr-profile', 'nr-orbit', 'nr-orbit-fine', 'nr-wave-convergence', 'nr-star', 'nr-star-blocks', 'nr-star-moving', 'nr-star-collapse', 'nr-star-collapse-resolutions',
+  'nr-reference', 'nr-gauge-wave', 'nr-linear-wave', 'nr-robust', 'nr-puncture', 'nr-speed', 'nr-blocks-uniform', 'nr-blocks-convergence', 'nr-blocks-hole', 'nr-bins-hole', 'nr-blocks-push', 'nr-head-on', 'nr-bins-head-on', 'nr-wave-convergence', 'nr-spin', 'nr-boost', 'nr-half-turn', 'nr-puncture-worker', 'nr-ghost-columns', 'nr-profile', 'nr-orbit', 'nr-orbit-fine', 'nr-star', 'nr-star-blocks', 'nr-star-moving', 'nr-star-collapse', 'nr-star-collapse-resolutions',
   'liquid-eos', 'liquid-gresho', 'liquid-taylor-green', 'liquid-cavity', 'liquid-amr',
   'aneos-eos', 'planet-rest', 'planet-settled', 'planet-jeans-floor', 'giant-impact', 'aneos-sliding-interface', 'aneos-sliding-interface-mhd', 'aneos-moving-rock', 'aneos-hugoniot',
   'psplit-solver', 'psplit-gresho', 'psplit-2d-3d', 'psplit-taylor-green', 'psplit-cavity', 'psplit-obstacle', 'psplit-balance', 'psplit-acoustic', 'psplit-amr-unrefined', 'psplit-amr-gresho', 'psplit-amr-regrid', 'psplit-amr-3d', 'psplit-amr-shear', 'psplit-gas-gresho', 'psplit-amr-gas', 'psplit-sod', 'psplit-amr-sod', 'psplit-moving-jump', 'psplit-amr-balance', 'psplit-amr-field', 'psplit-species', 'psplit-species-eos', 'psplit-gas-balance', 'psplit-gas-polytrope', 'psplit-gas-star-vacuum', 'psplit-gas-star-moving', 'psplit-amr-polytrope', 'psplit-masses', 'psplit-amr-wake',
@@ -44,13 +44,17 @@ test('the page lists the same tests as this file', async ({ page }) => {
  * (mhd-near-vacuum, its time bins and rad-blocks-star take about a minute on a desktop but are bound
  * by the CPU, not the GPU: on a cluster node's slower cores, 3 to 5 minutes, at 10% GPU use.)
  */
-const SLOW: Record<string, number> = { 'nr-star': 40, 'nr-star-collapse': 40, 'nr-star-collapse-resolutions': 90, 'nr-star-blocks': 40, 'nr-star-moving': 40, 'nr-head-on': 15, 'nr-bins-head-on': 15, 'nr-orbit': 180, 'nr-orbit-half': 120, 'nr-orbit-fine': 240, 'nr-spin': 30, 'nr-boost': 20, 'nr-bins-hole': 15, 'nr-wave-convergence': 30, 'mhd-near-vacuum': 15, 'mhd-near-vacuum-bins': 15, 'rad-blocks-star': 15, 'cylinder-forces': 20, 'sphere-drag': 30, 'cut-airfoil': 30, 'cut-cylinder-re40': 30, 'cut-sphere-re100': 60, 'cut-turbine-span': 60, 'cut-turbine': 300, 'cut-turbine-sense': 30, 'cut-sections-check': 30, 'cut-sections': 360, 'cut-sections-box': 60, 'cut-sections-dt': 120 };
+const SLOW: Record<string, number> = { 'nr-star': 40, 'nr-star-collapse': 40, 'nr-star-collapse-resolutions': 10, 'nr-star-blocks': 40, 'nr-star-moving': 40, 'nr-head-on': 15, 'nr-bins-head-on': 15, 'nr-orbit': 40, 'nr-orbit-fine': 60, 'nr-spin': 30, 'nr-boost': 20, 'nr-bins-hole': 15, 'nr-wave-convergence': 30, 'mhd-near-vacuum': 15, 'mhd-near-vacuum-bins': 15, 'rad-blocks-star': 15, 'cylinder-forces': 20, 'sphere-drag': 30, 'cut-airfoil': 30, 'cut-cylinder-re40': 30, 'cut-sphere-re100': 60, 'cut-turbine-span': 30, 'cut-turbine': 10, 'cut-turbine-sense': 30, 'cut-sections-check': 30, 'cut-sections': 40, 'cut-sections-box': 60, 'cut-sections-dt': 25 };
 
 /**
  * Tests that fail until the fix they were written for lands (each with its plan), run as expected
  * failures: one that starts to pass is reported, to be moved out of here.
  */
-const KNOWN_FAILING = new Set<string>([]);
+const KNOWN_FAILING = new Set<string>([
+  // Moving bodies on the staircase: the wall jumps a cell at a time, so the moving cylinder's drag is
+  // not the resting one's; the cure is cut cells for moving bodies (plans/wind-tunnel.md 6.7, 8.1).
+  'galilean-drag',
+]);
 
 for (const id of TESTS) {
   test(id, async ({ page }) => {

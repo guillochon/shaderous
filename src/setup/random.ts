@@ -395,11 +395,11 @@ interface PartOpts {
   flow?: string;
 }
 
-/** Makes the document black holes in vacuum with the metric evolved (or takes that away). */
+/** Makes the document black holes in vacuum with the metric evolved, or one relativistic star if it has one (or takes that away). */
 function vacuum(doc: SetupSpec, want: boolean, ctx: Ctx): boolean {
   const ph = (doc.physics ??= {});
   if (!want) {
-    removeWhere(doc, (p) => p.kind === 'puncture');
+    removeWhere(doc, (p) => p.kind === 'puncture' || p.kind === 'tov');
     if (ph.metric) for (const k of ['evolve', 'extent', 'levels', 'zone', 'half'] as const) delete ph.metric[k];
     return true;
   }
@@ -408,9 +408,17 @@ function vacuum(doc: SetupSpec, want: boolean, ctx: Ctx): boolean {
   setGrid(doc, ctx.g, 0);
   setEos(doc, 'ideal', ctx.g);
   for (const k of ['gravity', 'burn', 'radiation', 'cooling', 'coolParams', 'driving', 'shear', 'cosmology', 'cutCells', 'species', 'relativity', 'rotation', 'frame', 'startDamping'] as const) delete (ph as Record<string, unknown>)[k];
-  removeWhere(doc, (p) => p.kind !== 'puncture');
+  // (A star, if the document has one: it alone, its gas at gamma = 2 in a box of four of its radii.)
+  const star = (doc.parts ?? []).find((p) => p.kind === 'tov');
+  removeWhere(doc, (p) => (star ? p !== star : p.kind !== 'puncture'));
   if (doc.background) delete doc.background.X;
   ph.metric = { half: 'auto', ...ph.metric, evolve: true, extent: 64, levels: 3, zone: 8 };
+  if (star) {
+    ph.eosParams = { ...ph.eosParams, gamma: 2 };
+    delete ph.floors;
+    doc.domain = { ...doc.domain, box: 32 };
+    return true;
+  }
   if (!(doc.parts ?? []).some((p) => p.kind === 'puncture')) (doc.parts ??= []).push({ kind: 'puncture', id: newId(doc, 'puncture'), mass: 1, pos: [0, 0, 0] });
   doc.domain = { ...doc.domain, box: 16 };
   return true;
@@ -475,6 +483,8 @@ function makePart(doc: SetupSpec, kind: PartKind, ctx: Ctx, opts: PartOpts = {})
     case 'puncture':
       // (One hole at rest at the center: the data are then closed-form, and the run is small.)
       return { kind, id, mass: 1, pos: [0, 0, 0] };
+    case 'tov':
+      return { kind, id, rhoC: 1.28e-3, K: 100, pressure: 1 };
   }
 }
 
@@ -588,6 +598,21 @@ function liquidRho(doc: SetupSpec): number | undefined {
 const HINTS: Record<string, (g: Rng, doc: SetupSpec, part?: Part) => unknown> = {
   'domain.amr': (g) => g.int(1, 7),
   'domain.box': (g) => g.pick([0.5, 2]),
+  // A black hole the box holds: its mass an eighth to a 32nd of the box, its excised sphere inside
+  // its horizon, its outer held radius inside the box, and the hole near the middle (on the axis in (R, z)).
+  'physics.metric.mass': (g, doc) => r3((doc.domain?.box ?? 1) / g.pick([8, 16, 32])),
+  'physics.metric.excise': (g, doc) => {
+    const m = doc.physics?.metric ?? {};
+    // (The hole the relativity fixer makes, if there is none yet: the value is drawn before the rules are met.)
+    const M = m.mass ?? (doc.domain?.box ?? 1) / 16;
+    const a = Math.min(Math.abs(m.spin ?? 0), 0.998);
+    return r3(g.L(0.5, 0.9) * M * (1 + Math.sqrt(1 - a * a)));
+  },
+  'physics.metric.outer': (g, doc) => r3((doc.domain?.box ?? 1) * g.pick([0.3, 0.4, 0.45])),
+  'physics.metric.pos': (g, doc) => {
+    const b = (doc.domain?.box ?? 1) / 8;
+    return doc.domain?.geometry === 'cylindrical' ? [0, g.pick([-b, b]), 0] : g.pick([[b, 0, 0], [0, -b, 0], [0, 0, b]]);
+  },
   'domain.rMin': (g) => g.pick([0.005, 0.02, 0.05]),
   'physics.eosParams.gamma': (g) => g.pick([1.1, 1.3, 1.4, 5 / 3]),
   'physics.eosParams.K': (g) => r3(g.L(0.1, 1)),
@@ -764,6 +789,20 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
   'metric.evolve': (doc, want, _v, ctx) => vacuum(doc, want, ctx),
   'parts.puncture': (doc, want, _v, ctx) => vacuum(doc, want, ctx),
   'metric.blocked': (doc, want) => !want && !doc.physics?.metric?.evolve,
+  // A black hole's metric runs on a 3D Cartesian grid or in (R, z): one of those, the latter now and then.
+  'relativity.grid': (doc, want, _v, ctx) => {
+    if (want) return false;
+    const d = (doc.domain ??= {});
+    if (ctx.g.rnd() < 0.3) {
+      d.supports2d = true;
+      setGeometry(doc, 'cylindrical', ctx.g);
+      if (setNdim(doc, 2, ctx)) return setGrid(doc, ctx.g, 0), true;
+    }
+    setGeometry(doc, 'cartesian', ctx.g);
+    if (!setNdim(doc, 3, ctx)) return false;
+    setGrid(doc, ctx.g, 0);
+    return true;
+  },
   // Special relativity, with what it needs itself: the ideal gas with gamma at most 2, and no gravity.
   'physics.relativity': (doc, want, value, ctx) => {
     const ph = (doc.physics ??= {});
@@ -771,8 +810,11 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
     // General relativity: a hole the grid resolves (its horizon an eighth of the box across the
     // radius), on the uniform 3D Cartesian grid, without cooling.
     if (value === 'general') {
-      setGeometry(doc, 'cartesian', ctx.g);
-      if (!setNdim(doc, 3, ctx)) return false;
+      // (3D Cartesian, or (R, z) where the document is already axisymmetric 2D.)
+      if (!(doc.domain?.geometry === 'cylindrical' && ndimOf(doc) === 2)) {
+        setGeometry(doc, 'cartesian', ctx.g);
+        if (!setNdim(doc, 3, ctx)) return false;
+      }
       setGrid(doc, ctx.g, 0);
       ph.relativity = 'general';
       setEos(doc, 'ideal', ctx.g);
@@ -781,6 +823,13 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
       delete ph.cooling;
       delete ph.coolParams;
       ph.metric = { mass: (doc.domain?.box ?? 1) / 16, ...ph.metric };
+      // (About a fixed hole every face is open: sim.ts relativityUnsupported. The (R, z) axis is
+      // set apart by the grid.)
+      if (!ph.metric.evolve) {
+        const bc = (doc.domain ??= {}).bc ?? { lo: [1, 1, 1], hi: [1, 1, 1] };
+        const open = (b: number) => (b === 1 || b === 3 ? b : 1);
+        doc.domain.bc = { lo: bc.lo.map(open) as typeof bc.lo, hi: bc.hi.map(open) as typeof bc.hi };
+      }
       return true;
     }
     delete ph.metric;
@@ -1126,6 +1175,10 @@ function optionHooks(doc: SetupSpec, path: string, value: Value | Record<string,
       return false;
     case 'physics.radiation':
       return FIXERS.radiation(doc, value !== 'off', true, ctx);
+    // (Relativity chosen for itself, as when a rule asks for it: general relativity's hole sized to
+    // the box. Set alone, the hole was of mass 1 in a box of 1, every cell inside its excised sphere.)
+    case 'physics.relativity':
+      return FIXERS['physics.relativity'](doc, value !== 'off', value as Value, ctx) || true;
     case 'physics.pressure':
       if (value === 'implicit') delete doc.mesh?.timeBins;
       return false;
@@ -1324,6 +1377,9 @@ export function closedBox(doc: SetupSpec): boolean {
   const shut = new Set(BOUNDARIES.filter((b) => b.periodic || b.wall).map((b) => b.code));
   if (!faces(doc).every((b) => shut.has(b))) return false;
   if ((doc.physics?.fluff?.va ?? 0) > 0) return false;
+  // (A black hole takes gas through its horizon into the held cells, and its floor, rising inward,
+  // adds it: random test seeds 61000 to 61005.)
+  if (doc.physics?.relativity === 'general') return false;
   // (A flow whose cells are held drives gas from them: the jet's nozzle, seed 30030.)
   return !(doc.parts ?? []).some((p) => (p.kind === 'mass' && (p.sink ?? 1) > 0) || (p.kind === 'star' && !!p.core) || p.kind === 'inflow' || p.kind === 'tunnel' || (p.kind === 'disk' && !!p.damp) || (p.kind === 'flow' && p.name === 'jet-breakout'));
 }

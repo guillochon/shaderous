@@ -360,9 +360,11 @@ export function leafState(x: FillContext, b: BlockAt): LeafState {
           // (The cell's field as the solver takes it: in (R, z) the radial faces weighed by their radii, hydro/common.wgsl cyl_bcell_r.)
           const ig = b.c[0] * BS + i;
           const Bq: [number, number, number] = faces && cyl ? [(ig * f(0, i, j, k) + (ig + 1) * f(0, i + 1, j, k)) / (2 * ig + 1), Bc[1], Bc[2]] : Bc;
-          const vx = w.vx * go;
-          const vy = w.vy * go;
-          const vz = w.vz * go;
+          let vx = w.vx * go;
+          let vy = w.vy * go;
+          let vz = w.vz * go;
+          // (Inside the excised sphere, held: gas faster than the slicing's observers can see is held at rest to them, as sim.ts.)
+          if (gm && mark === -1 && gm.r < hole!.excise && !(vx * vx + vy * vy + vz * vz + 2 * gm.H * (gm.l[0] * vx + gm.l[1] * vy + gm.l[2] * vz) ** 2 < 1)) vx = vy = vz = 0;
           const v2 = vx * vx + vy * vy + vz * vz;
           if (!(v2 < 1)) throw new Error(`Special relativity: gas moves at ${Math.sqrt(v2).toPrecision(4)}, not below the speed of light (1 in code units)`);
           const Wl = 1 / Math.sqrt(1 - v2);

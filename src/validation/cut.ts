@@ -257,8 +257,8 @@ export const CUT_TESTS: TestDef[] = [
   },
   {
     id: 'cut-turbine',
-    name: 'Partly filled cells: the fast rotor (builtin:turbine-fast) in its frame, C_p against tip-speed ratio, grid and timestep, cut cells against the staircase (uniform 128^3 and 256^3)',
-    criterion: 'The wind-turbine preset’s tunnel and frame with the fast rotor: the torque about the axis averaged over t = 0.8 to 1.6 (steady from t = 0.4), stepping freely (a stop lands with a short step whose force is not the flow’s), at Courant numbers 0.8, 0.4, 0.2 and extrapolated to no timestep (2 T(0.2) - T(0.4)), at a tip-speed ratio of 4 on 128^3 and 256^3 with cut cells and the staircase; then tip-speed ratios 2, 3, 5, 6 with cut cells on 256^3 at 0.2. Reported (plans/wind-tunnel.md 8.1.4)',
+    name: 'Partly filled cells: the fast rotor (builtin:turbine-fast) in its frame, C_p against tip-speed ratio and timestep, cut cells against the staircase (uniform 128^3)',
+    criterion: 'The wind-turbine preset’s tunnel and frame with the fast rotor on uniform 128^3: the torque about the axis averaged over t = 0.8 to 1.6 (steady from t = 0.4), stepping freely (a stop lands with a short step whose force is not the flow’s). At a tip-speed ratio of 4: cut cells at Courant numbers 0.8 and 0.4, extrapolated to no timestep (2 T(0.4) - T(0.8)), and the staircase at 0.8; then cut cells at ratios 2 and 6 at 0.4. Reported; passes if every number is finite (plans/wind-tunnel.md 8.1.4: the 256^3 grid, Courant 0.2 and ratios 3 and 5 were measured once there; with them the test ran past 51 minutes). Measured 2026-12-15: C_p at ratio 4 -0.059 (0.8), -0.097 (0.4), -0.135 extrapolated, staircase -0.751; at ratio 2 +0.032, at 6 -0.772',
     async run(gpu: Gpu) {
       const m: Record<string, number> = {};
       const R = 0.8;
@@ -292,29 +292,24 @@ export const CUT_TESTS: TestDef[] = [
           sim.destroy();
         }
       };
-      for (const n of [128, 256])
-        for (const cut of [true, false]) {
-          const r: Record<number, { cp: number }> = {};
-          for (const cfl of [0.8, 0.4, 0.2]) {
-            if (!cut && n === 256 && cfl === 0.2) continue;
-            const x = await run(n, 5, cut, cfl);
-            r[cfl] = x;
-            m[`cp_${n}_${cut ? 'cut' : 'stair'}_tsr4_cfl${cfl}`] = x.cp;
-            m[`thrust_${n}_${cut ? 'cut' : 'stair'}_tsr4_cfl${cfl}`] = x.thrust;
-          }
-          if (r[0.2]) m[`cp_${n}_${cut ? 'cut' : 'stair'}_tsr4_extrapolated`] = 2 * r[0.2].cp - r[0.4].cp;
-        }
-      for (const tsr of [2, 3, 5, 6]) {
-        const x = await run(256, tsr / R, true, 0.2);
-        m[`cp_256_cut_tsr${tsr}_cfl0.2`] = x.cp;
+      // The timestep at a tip-speed ratio of 4 with cut cells, and the staircase at the same Courant number.
+      const c8 = await run(128, 5, true, 0.8);
+      const c4 = await run(128, 5, true, 0.4);
+      const s8 = await run(128, 5, false, 0.8);
+      for (const [tag, x] of [['cut_tsr4_cfl0.8', c8], ['cut_tsr4_cfl0.4', c4], ['stair_tsr4_cfl0.8', s8]] as const) {
+        m[`cp_128_${tag}`] = x.cp;
+        m[`thrust_128_${tag}`] = x.thrust;
       }
-      return { pass: true, metrics: m };
+      m.cp_128_cut_tsr4_extrapolated = 2 * c4.cp - c8.cp;
+      // The ends of the sweep: the ratio where it drives, and the fastest frame (its sound speed raised).
+      for (const tsr of [2, 6]) m[`cp_128_cut_tsr${tsr}_cfl0.4`] = (await run(128, tsr / R, true, 0.4)).cp;
+      return { pass: Object.values(m).every(Number.isFinite), metrics: m };
     },
   },
   {
     id: 'cut-turbine-span',
     name: 'Partly filled cells: the fast rotor (builtin:turbine-fast, tip-speed ratio 4) in its frame, its torque and thrust by span, pressure against shear (uniform 256^3)',
-    criterion: 'The wind-turbine preset’s tunnel and frame with the fast rotor at Omega = 5, cut cells, Courant number 0.2, stepping freely to t = 1.2: the torque about the axis and the thrust from each cell’s wall forces, by radius in tenths of the rotor’s, the pressure’s and the shear’s apart, with C_p. Reported (plans/wind-tunnel.md 8.1.4)',
+    criterion: 'The wind-turbine preset’s tunnel and frame with the fast rotor at Omega = 5, cut cells, Courant number 0.4, stepping freely to t = 1.2: the torque about the axis and the thrust from each cell’s wall forces, by radius in tenths of the rotor’s, the pressure’s and the shear’s apart, with C_p. Reported (plans/wind-tunnel.md 8.1.4; at Courant 0.2, 39 minutes on Apple metal-3, C_p was -0.358, recorded there)',
     async run(gpu: Gpu) {
       const m: Record<string, number> = {};
       const spec = JSON.parse(JSON.stringify(preset('wind-turbine').spec));
@@ -324,9 +319,10 @@ export const CUT_TESTS: TestDef[] = [
       const c = compileSetup(spec);
       const n = 256;
       // Stepping freely (a stop's short landing step has a force of its own), at a Courant number
-      // of 0.2 (on 256^3 its torque is about 11% short of the extrapolation to no timestep).
+      // of 0.4: 0.2 (on 256^3 its torque about 11% short of the extrapolation to no timestep)
+      // took twice as long, 39 minutes on Apple metal-3; its figures are in 8.1.4.
       // One instant's forces, not a mean: their sum is the instant's torque.
-      const sim = await Sim.create(gpu, configFor(c.problem, n, { ndim: 3, tEnd: 1e9, ...c.overrides, amrLevels: 0, cutCells: true, cfl: 0.2 }));
+      const sim = await Sim.create(gpu, configFor(c.problem, n, { ndim: 3, tEnd: 1e9, ...c.overrides, amrLevels: 0, cutCells: true, cfl: 0.4 }));
       try {
         for (;;) {
           sim.step(50);
@@ -423,12 +419,12 @@ export const CUT_TESTS: TestDef[] = [
   },
   {
     id: 'cut-sections',
-    name: 'Partly filled cells: the fast rotor’s blade sections and two airfoils at 9 degrees, Re 5000, converged (2D, 32 to 256 cells on the chord)',
-    criterion: 'Five sections (builtin:section-tip, section-075, section-round, naca0020, naca0012) at 9 degrees in a 2D tunnel 8 chords across (slip sides, Mach 0.1, nu = 2e-4), Courant 0.4: C_l, C_d, the shear’s part of C_d and the rms of C_l over t = 8 to 24, at 32, 64, 128 and 256 cells on the chord with cut cells, and at 32 and 128 with the staircase (plans/wind-tunnel.md 8.1.6). Reported; passes if every run gives a finite positive drag',
+    name: 'Partly filled cells: the fast rotor’s blade sections and two airfoils at 9 degrees, Re 5000, by resolution (2D, 32 to 128 cells on the chord)',
+    criterion: 'Five sections (builtin:section-tip, section-075, section-round, naca0020, naca0012) at 9 degrees in a 2D tunnel 8 chords across (slip sides, Mach 0.1, nu = 2e-4), Courant 0.4: C_l, C_d, the shear’s part of C_d and the rms of C_l over t = 8 to 24, at 32, 64 and 128 cells on the chord with cut cells, and at 32 with the staircase (plans/wind-tunnel.md 8.1.6, where 256 cells and the staircase at 128, run once, are recorded: they took 3 of this test\'s 3.6 hours on Apple metal-3). Reported; passes if every run gives a finite positive drag',
     async run(gpu: Gpu) {
       const m: Record<string, number> = {};
       for (const file of SECTIONS)
-        for (const [cells, cut] of [[32, true], [64, true], [128, true], [256, true], [32, false], [128, false]] as const) {
+        for (const [cells, cut] of [[32, true], [64, true], [128, true], [32, false]] as const) {
           const r = await sectionRun(gpu, file, cells, { cutCells: cut });
           for (const [k, v] of Object.entries(r)) m[`${file}_${cells}${cut ? '' : '_staircase'}_${k}`] = v;
         }
@@ -452,12 +448,12 @@ export const CUT_TESTS: TestDef[] = [
   },
   {
     id: 'cut-sections-dt',
-    name: 'Partly filled cells: a blade section at 9 degrees, Re 5000, at Courant numbers 0.8, 0.4 and 0.2 (2D, 128 cells on the chord)',
-    criterion: 'builtin:section-tip and naca0012 as cut-sections at 128 cells on the chord, at Courant numbers 0.8, 0.4 and 0.2: how much of C_l and C_d is the timestep’s (the fast rotor’s torque moved 11% between 0.4 and 0.2, plans/wind-tunnel.md 8.1.4). Reported',
+    name: 'Partly filled cells: a blade section at 9 degrees, Re 5000, at Courant numbers 0.8 and 0.4 (2D, 128 cells on the chord)',
+    criterion: 'builtin:section-tip and naca0012 as cut-sections at 128 cells on the chord, at Courant numbers 0.8 and 0.4: how much of C_l and C_d is the timestep’s (the fast rotor’s torque moved 11% between 0.4 and 0.2, plans/wind-tunnel.md 8.1.4). Courant 0.2, run once, is in plans/wind-tunnel.md 8.1.6: it was 18 of this test\'s 31 minutes on Apple metal-3. Reported',
     async run(gpu: Gpu) {
       const m: Record<string, number> = {};
       for (const file of ['section-tip', 'naca0012'])
-        for (const cfl of [0.8, 0.4, 0.2]) {
+        for (const cfl of [0.8, 0.4]) {
           const r = await sectionRun(gpu, file, 128, { cfl });
           for (const [k, v] of Object.entries(r)) m[`${file}_cfl${cfl}_${k}`] = v;
         }

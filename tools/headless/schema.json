@@ -558,7 +558,7 @@
   {
    "key": "blocks",
    "group": "view",
-   "about": "Outline the blocks of an adaptive mesh"
+   "about": "Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others"
   },
   {
    "key": "parts",
@@ -578,7 +578,7 @@
   {
    "key": "fog",
    "group": "view",
-   "about": "Volume view: draw the gas as fog (off leaves the isosurfaces alone)"
+   "about": "Volume view: with contours on, draw the gas as fog too (off, the default, leaves the isosurfaces alone; without contours the fog is always drawn)"
   },
   {
    "key": "isoa",
@@ -624,6 +624,16 @@
    "key": "turn",
    "group": "view",
    "about": "Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind)"
+  },
+  {
+   "key": "lens",
+   "group": "view",
+   "about": "Volume view of a run in general relativity (gas on a black hole’s Kerr metric; a stored metric or one that evolves, as stars’ and black holes’ in orbit, on a cubic box): the picture’s rays are the paths light takes, so a hole shows its shadow and the far side of a disk is seen over it. The picture is approximate, and a chip over it and on screenshots and movies says so: an evolving metric is read from a copy of at most 128 cells across the box, and continued outside it as one mass’s. The gas is drawn as fog, with its isosurfaces where `contours` is on; field lines, particles and the outline of the horizon are not drawn (the blocks of an adaptive mesh are outlined along the bent rays). Each frame is one moment of the run, as if it stood still while the light crossed it"
+  },
+  {
+   "key": "sky",
+   "group": "view",
+   "about": "With `lensed`: what a ray that leaves the box shows. 0 the background, 1 (the default) a grid of latitude and longitude lines 15° apart with each quadrant of each hemisphere in its own tint, 2 stars"
   },
   {
    "key": "cmap",
@@ -806,7 +816,7 @@
    "key": "showBlocks",
    "link": "blocks",
    "type": "boolean",
-   "about": "Outline the blocks of an adaptive mesh"
+   "about": "Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others"
   },
   {
    "key": "showParticles",
@@ -832,7 +842,7 @@
    "key": "fog",
    "link": "fog",
    "type": "boolean",
-   "about": "Volume view: draw the gas as fog (off leaves the isosurfaces alone)"
+   "about": "Volume view: with contours on, draw the gas as fog too (off, the default, leaves the isosurfaces alone; without contours the fog is always drawn)"
   },
   {
    "key": "surfaceOpacity",
@@ -893,6 +903,20 @@
    "link": "turn",
    "type": "boolean",
    "about": "Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind)"
+  },
+  {
+   "key": "lensed",
+   "link": "lens",
+   "type": "boolean",
+   "about": "Volume view of a run in general relativity (gas on a black hole’s Kerr metric; a stored metric or one that evolves, as stars’ and black holes’ in orbit, on a cubic box): the picture’s rays are the paths light takes, so a hole shows its shadow and the far side of a disk is seen over it. The picture is approximate, and a chip over it and on screenshots and movies says so: an evolving metric is read from a copy of at most 128 cells across the box, and continued outside it as one mass’s. The gas is drawn as fog, with its isosurfaces where `contours` is on; field lines, particles and the outline of the horizon are not drawn (the blocks of an adaptive mesh are outlined along the bent rays). Each frame is one moment of the run, as if it stood still while the light crossed it"
+  },
+  {
+   "key": "sky",
+   "link": "sky",
+   "type": "int",
+   "min": 0,
+   "max": 2,
+   "about": "With `lensed`: what a ray that leaves the box shows. 0 the background, 1 (the default) a grid of latitude and longitude lines 15° apart with each quadrant of each hemisphere in its own tint, 2 stars"
   },
   {
    "key": "colormap",
@@ -1386,7 +1410,7 @@
     {
      "name": "changes",
      "type": "object",
-     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, invert, tf, autoRange"
+     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
     }
    ],
    "changesRun": false
@@ -2307,7 +2331,7 @@
    "name": "screenshot",
    "method": "screenshot",
    "brief": "Returns a PNG image of the view, optionally changing the `view` first and saving to `save_path`",
-   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, invert, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
+   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2373,7 +2397,7 @@
     "properties": {
      "changes": {
       "type": "object",
-      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, colormap, invert, tf, autoRange"
+      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
      }
     },
     "required": [

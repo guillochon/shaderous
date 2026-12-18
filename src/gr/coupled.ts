@@ -14,6 +14,7 @@
 // Both take the same fixed step: the metric's stencils set it (a fraction of a cell, at the
 // speed of light), and no gas is faster, so SimConfig.dtMax holds the gas to it.
 import type { AmrSim } from '../amr/amr_sim';
+import type { Data } from '../reference/z4c';
 import type { BlockTree } from '../amr/tree';
 import type { Sim } from '../sim';
 import type { MetricGpu } from './z4c';
@@ -24,8 +25,10 @@ export class GasAndMetric {
   /** Steps taken, and the time they reach. */
   steps = 0;
   get t(): number {
-    return this.steps * this.dt;
+    return this.steps * this.dt + this.extra;
   }
+  /** Time taken in steps shorter than dt (stepShort: a run brought to a stop at a time between steps). */
+  private extra = 0;
 
   private constructor(readonly sim: Sim, readonly metric: MetricGpu, readonly dt: number) {}
 
@@ -58,6 +61,35 @@ export class GasAndMetric {
     // (What the gas's diagnostics and held cells read between calls: the metric of this time.)
     metric.exportTo(sim.storedMetric!.targets);
     this.steps += count;
+  }
+
+  /** One step shorter than dt, of `rest`: the gas's clock shortens its own to the stop it nears (hydro/clock.wgsl). */
+  stepShort(rest: number): void {
+    const { sim, metric } = this;
+    metric.step(0.5 * rest);
+    metric.exportTo(sim.storedMetric!.targets);
+    sim.step(1);
+    metric.step(0.5 * rest);
+    metric.exportTo(sim.storedMetric!.targets);
+    this.extra += rest;
+  }
+
+  /** After the metric and the gas are given a saved state's fields: where that run stood. */
+  resume(steps: number, extra: number): void {
+    this.steps = steps;
+    this.extra = extra;
+    this.metric.exportTo(this.sim.storedMetric!.targets);
+  }
+  /** What resume() takes, to save. */
+  get place(): { steps: number; extra: number } {
+    return { steps: this.steps, extra: this.extra };
+  }
+
+  /** After the metric is given its data again (MetricGpu.set) and the gas its own: the start. */
+  restart(): void {
+    this.steps = 0;
+    this.extra = 0;
+    this.metric.exportTo(this.sim.storedMetric!.targets);
   }
 }
 
@@ -121,6 +153,51 @@ export class GasAndMetricBlocks {
     const before = metric.mesh;
     metric.remesh(mesh);
     if (metric.mesh !== before) this.remeshes++;
+  }
+
+  /** The metric's half step taken, by this much, with the gas's step yet to come (stepNow). */
+  private half: number | null = null;
+  /**
+   * One step submitted now, for a loop that cannot wait (the page's): false, and nothing
+   * taken, while the gas awaits an answer (AmrSim.stepsResume). `dt` shorter than the run's
+   * lands on a stop the gas's clock holds at.
+   */
+  stepNow(dt = this.dt): boolean {
+    const { sim, metric } = this;
+    if (sim.stepsResume()) return false;
+    if (this.half === null) {
+      this.follow();
+      metric.step(0.5 * dt);
+      metric.exportTo(sim.storedMetric!.targets);
+      this.half = dt;
+    }
+    if (sim.step(1) < 1) return false;
+    metric.step(0.5 * this.half);
+    this.steps++;
+    this.t += this.half;
+    this.half = null;
+    metric.exportTo(sim.storedMetric!.targets);
+    return true;
+  }
+  /** After the metric and the gas are given a saved state's fields: where that run stood. */
+  resume(steps: number, t: number): void {
+    this.steps = steps;
+    this.t = t;
+    this.half = null;
+    this.seen = this.sim.regrids;
+    this.metric.exportTo(this.sim.storedMetric!.targets);
+  }
+  /** After the gas is given its start again (AmrSim.reset): the metric on the gas's mesh with `data`, the start. */
+  restart(data: Data): void {
+    const { sim, metric } = this;
+    sim.flush();
+    this.seen = sim.regrids;
+    metric.remesh(meshForGas(sim.tree, sim.meshTables.roots, this.maxLevel, this.also));
+    metric.set(data);
+    this.steps = 0;
+    this.t = 0;
+    this.half = null;
+    metric.exportTo(sim.storedMetric!.targets);
   }
 
   /** `count` steps of the gas, the metric with it. */

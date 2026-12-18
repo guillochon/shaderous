@@ -190,10 +190,12 @@ const inv3 = (g: number[]) => {
 /**
  * The conformal fields of a slice given its metric, extrinsic curvature, lapse and shift as
  * functions of position (Gamma~ by differencing the inverse conformal metric in float64).
+ * `metric`, when given, is the slice's metric alone, for that differencing (twelve more
+ * points a cell: a slice whose curvature is itself differenced is slow to ask them of).
  */
-export function conformal(slice: (x: V3) => { gam: number[]; K: number[]; alpha: number; beta: number[] }): Data {
+export function conformal(slice: (x: V3) => { gam: number[]; K: number[]; alpha: number; beta: number[] }, metric?: (x: V3) => number[]): Data {
   const gtu = (x: V3) => {
-    const { u, det } = inv3(slice(x).gam);
+    const { u, det } = inv3(metric ? metric(x) : slice(x).gam);
     const c = Math.cbrt(det);
     return u.map((v) => v * c);
   };

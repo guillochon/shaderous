@@ -49,14 +49,31 @@ fn toward_first_order(q: Q, pr: Q, w: f32) -> Q {
 // internal energy. No Jacobian, which in u couples every velocity component to the pressure. A
 // half step whose recovery had to floor or limit the speed is first order. The passive scalar
 // is advected along v = u / W.
+//
+// A cell and its mirror image must round alike, and the image swaps the two faces. WGSL lets a
+// compiler fuse and reassociate (15.7.5), and Dawn compiles Metal shaders in relaxed math mode:
+// two inlined copies of sr_flux need not compile alike, a product may be fused into the
+// difference (fma(a, b, -c d)), and the three axes' differences may be regrouped across their
+// faces ((a - b) + (c - d) as (a + c) - (b + d)). So both faces' fluxes come from one call site
+// in a loop the compiler keeps (its bound is opaque), and the difference passes through opaque()
+// on both sides (hydro/common.wgsl). Without these, the 2D blast (sr-blast-2d) lost its mirror
+// symmetry by 5e-5 of the density by t = 0.15 (Chrome 159 on an Apple M4 Pro).
 fn sr_half(q: Q, s: Q, n: vec3<f32>) -> SrFlux {
-  // (On a metric each face state's flux takes the metric of its own face: the difference then
-  // holds the metric's gradient, which the source balances. g_gr_x is the cell's center.)
-  if (GR) { gr_at(g_gr_x + (0.5 * g_dx) * n); }
-  let fp = sr_flux(q.a.x + 0.5 * s.a.x, q.a.yzw + 0.5 * s.a.yzw, q.b.x + 0.5 * s.b.x, n);
-  if (GR) { gr_at(g_gr_x - (0.5 * g_dx) * n); }
-  let fm = sr_flux(q.a.x - 0.5 * s.a.x, q.a.yzw - 0.5 * s.a.yzw, q.b.x - 0.5 * s.b.x, n);
-  return SrFlux(fp.D - fm.D, fp.S - fm.S, fp.tau - fm.tau);
+  var fp: SrFlux;
+  var fm: SrFlux;
+  for (var k = 0; k < select(2, 0, P.dims.x == 0u); k++) {
+    let h = select(-0.5, 0.5, k == 0);
+    // (On a metric each face state's flux takes the metric of its own face: the difference then
+    // holds the metric's gradient, which the source balances. g_gr_x is the cell's center.)
+    if (GR) { gr_at(g_gr_x + (h * g_dx) * n); }
+    let f = sr_flux(q.a.x + h * s.a.x, q.a.yzw + h * s.a.yzw, q.b.x + h * s.b.x, n);
+    if (k == 0) { fp = f; } else { fm = f; }
+  }
+  return SrFlux(
+    opaque(opaque(fp.D) - opaque(fm.D)),
+    opaque3(opaque3(fp.S) - opaque3(fm.S)),
+    opaque(opaque(fp.tau) - opaque(fm.tau)),
+  );
 }
 fn sr_scale(f: SrFlux, k: f32) -> SrFlux { return SrFlux(f.D * k, f.S * k, f.tau * k); }
 // The entropy's difference across the cell along one axis, from the faces' density and pressure.

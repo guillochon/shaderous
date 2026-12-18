@@ -98,7 +98,7 @@ export interface TermInput {
 
 export interface Term {
   id: string;
-  /** the term as MathML (the content of an mrow), with its sign */
+  /** the term in TeX, with its sign */
   math: string;
   /** what it is, in words */
   label: string;
@@ -109,10 +109,12 @@ export interface Term {
 }
 
 export interface Equation {
-  id: 'mass' | 'momentum' | 'energy' | 'induction' | 'species' | 'rad-energy' | 'rad-flux';
+  id: 'mass' | 'momentum' | 'energy' | 'induction' | 'species' | 'rad-energy' | 'rad-flux'
+    // (an evolving metric's: ui/terms_z4c.ts)
+    | 'z-lapse' | 'z-shift' | 'z-chi' | 'z-metric' | 'z-K' | 'z-theta' | 'z-A' | 'z-gamma';
   /** the species an equation of the species is for */
   name?: string;
-  /** left-hand side as MathML */
+  /** left-hand side in TeX */
   lhs: string;
   terms: Term[];
   /** the sum of the terms (vector for momentum and induction) and its size */
@@ -122,22 +124,52 @@ export interface Equation {
   largest: number;
 }
 
-const mi = (s: string) => `<mi>${s}</mi>`;
-const mo = (s: string) => `<mo>${s}</mo>`;
-const mn = (s: string) => `<mn>${s}</mn>`;
-const bold = (s: string) => `<mi mathvariant="bold">${s}</mi>`;
-const sub = (a: string, b: string) => `<msub>${a}${b}</msub>`;
-const sup = (a: string, b: string) => `<msup>${a}${b}</msup>`;
-const frac = (a: string, b: string) => `<mfrac>${a}${b}</mfrac>`;
-const row = (...a: string[]) => `<mrow>${a.join('')}</mrow>`;
-const paren = (...a: string[]) => row(mo('('), ...a, mo(')'));
-const brack = (...a: string[]) => row(mo('['), ...a, mo(']'));
-const DIV = row(mo('∇'), mo('·'));
-const CURL = row(mo('∇'), mo('×'));
+// The equations are TeX, drawn by KaTeX (ui/readout_view.ts), built from these pieces: a symbol
+// is given as it reads (ρ, ∇, ×) and written as its TeX command.
+const TEX: Record<string, string> = {
+  'α': '\\alpha', 'β': '\\beta', 'Γ': '\\Gamma', 'ε': '\\varepsilon', 'η': '\\eta', 'Θ': '\\Theta', 'κ': '\\kappa', 'Λ': '\\Lambda',
+  'μ': '\\mu', 'ν': '\\nu', 'π': '\\pi', 'ρ': '\\rho', 'Φ': '\\Phi', 'χ': '\\chi', 'Ω': '\\Omega',
+  '−': '-', '·': '\\cdot', '×': '\\times', '∇': '\\nabla', '∂': '\\partial', '…': '\\ldots',
+  'Ẋ': '\\dot{X}', 'Ω̇': '\\dot{\\Omega}', '[': '[', ']': ']', '(': '(', ')': ')', '+': '+',
+};
+const GREEK = /^[Ͱ-Ͽ]$/;
+const tex = (s: string) => TEX[s] ?? s.replace(/[\\{}%#&_^$~]/g, (c) => `\\${c}`);
+/** a variable: one letter in italics, a word upright */
+export const mi = (s: string) => (TEX[s] ? TEX[s] : [...s].length > 1 ? `\\mathrm{${tex(s)}}` : tex(s));
+export const mo = (s: string) => tex(s);
+export const mn = (s: string) => s;
+export const bold = (s: string) => (GREEK.test(s) ? `\\boldsymbol{${mi(s)}}` : `\\mathbf{${tex(s)}}`);
+export const sub = (a: string, b: string) => `{${a}}_{${b}}`;
+export const sup = (a: string, b: string) => `{${a}}^{${b}}`;
+export const frac = (a: string, b: string) => `\\frac{${a}}{${b}}`;
+/** pieces one after another (no group: a sign keeps its spacing as an operator) */
+export const row = (...a: string[]) => a.join(' ');
+export const paren = (...a: string[]) => `\\left( ${row(...a)} \\right)`;
+export const brack = (...a: string[]) => `\\left[ ${row(...a)} \\right]`;
+/** The equation's first term without its leading plus: = curl(v x B), not = + curl(v x B). */
+const firstTerm = (math: string) => math.replace(/^\+\s*/, '');
+/**
+ * An equation's term as the readout draws it: in \htmlData, which marks it for its color and the
+ * hover. A term after the first starts with its sign: the {} before it keeps the sign an
+ * operator, spaced as one, inside the term's group.
+ */
+export const termTex = (e: Equation, i: number) => `\\htmlData{term=${e.terms[i].id}}{${i === 0 ? firstTerm(e.terms[i].math) : `{} ${e.terms[i].math}`}}`;
+/** An equation's left side and its equals sign, in \htmlClass{lhs} (drawn a little larger). */
+export const lhsTex = (e: Equation) => `\\htmlClass{lhs}{${e.lhs}} =`;
+/** KaTeX's options for the equations: the two HTML commands above, and nothing else, trusted. */
+export const EQUATION_KATEX = {
+  throwOnError: false,
+  strict: 'ignore',
+  output: 'html',
+  trust: (ctx: { command?: string }) => ctx.command === '\\htmlData' || ctx.command === '\\htmlClass',
+} as const;
+
+export const DIV = row(mo('∇'), mo('·'));
+export const CURL = row(mo('∇'), mo('×'));
 const V = bold('v');
 const B = bold('B');
 const RHO = mi('ρ');
-const dt = (q: string) => row(frac(row(mo('∂'), q), row(mo('∂'), mi('t'))));
+export const dt = (q: string) => row(frac(row(mo('∂'), q), row(mo('∂'), mi('t'))));
 
 interface Prim {
   rho: number;
@@ -195,7 +227,7 @@ function radPressure(rad: number[], c: number, a: number, b: number): number {
 const ROUNDOFF = 1e-5;
 export const diff = (a: number, b: number): number => (Math.abs(a - b) <= ROUNDOFF * (Math.abs(a) + Math.abs(b)) ? 0 : a - b);
 
-const slot = (o: number[]) => o[0] + 1 + 3 * (o[1] + 1) + 9 * (o[2] + 1);
+export const slot = (o: number[]) => o[0] + 1 + 3 * (o[1] + 1) + 9 * (o[2] + 1);
 
 /**
  * d f / dx along axis a at the center: centered, one-sided where a neighbor is missing, else 0.
@@ -209,12 +241,12 @@ function deriv(c: (Prim | null)[], f: (q: Prim) => number, a: number, dx: number
  * d f / d x along axis a at the center, where the cells at offsets -1, 0, +1 lie at coordinates
  * `xs` (not evenly, on a spherical grid), and f may depend on the offset (a metric factor).
  */
-function derivAlong(c: (Prim | null)[], a: number, f: (q: Prim, offset: number) => number, xs: readonly number[], usable: (q: Prim) => boolean = () => true): number {
+export function derivAlong<Q = Prim>(c: (Q | null)[], a: number, f: (q: Q, offset: number) => number, xs: readonly number[], usable: (q: Q) => boolean = () => true): number {
   const lo = [0, 0, 0];
   const hi = [0, 0, 0];
   lo[a] = -1;
   hi[a] = 1;
-  const pick = (q: Prim | null) => (q && usable(q) ? q : null);
+  const pick = (q: Q | null) => (q && usable(q) ? q : null);
   const m = pick(c[slot(lo)]);
   const z = c[13]!;
   const p = pick(c[slot(hi)]);
@@ -238,7 +270,7 @@ function deriv2(c: (Prim | null)[], f: (q: Prim) => number, a: number, dx: numbe
   return Math.abs(s) <= ROUNDOFF * (Math.abs(fp) + 2 * Math.abs(fz) + Math.abs(fm)) ? 0 : s / (dx * dx);
 }
 
-const norm = (v: number[]) => Math.hypot(...v);
+export const norm = (v: number[]) => Math.hypot(...v);
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: number[], b: number[]): [number, number, number] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
@@ -257,14 +289,14 @@ export function gravityAt(x: TermInput): [number, number, number] {
   return g;
 }
 
-function equation(id: Equation['id'], lhs: string, all: (Term | null)[]): Equation {
+export function equation(id: Equation['id'], lhs: string, all: (Term | null)[]): Equation {
   const terms = all.filter((t): t is Term => !!t);
   const n = terms[0].value.length;
   const net = Array.from({ length: n }, (_, i) => terms.reduce((s, t) => s + t.value[i], 0));
   return { id, lhs, terms, net, netSize: norm(net), largest: Math.max(0, ...terms.map((t) => t.size)) };
 }
 
-const term = (id: string, math: string, label: string, value: number[]): Term => ({ id, math, label, value, size: norm(value) });
+export const term = (id: string, math: string, label: string, value: number[]): Term => ({ id, math, label, value, size: norm(value) });
 
 /** The cell's equations and their terms; null for a solid cell or one without gas. */
 export function cellEquations(x: TermInput): Equation[] | null {

@@ -69,7 +69,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   {
     // Sink particles take theirs, and new ones are made (particles/sinks_on.wgsl; none without).
-    let left = light_sinks(u1, u2 - vec4<f32>(emag, 0.0, 0.0, 0.0), c, inv.slot, inv.l, blk_pos(inv.slot, inv.l), blk_dx(inv.slot), g_dt);
+    // (With the acceleration the kick below gives the gas, which the gas they take carries with it.)
+    let ga = P.gext.xyz + textureLoad(G, c, 0).xyz + ext_accel_wb(blk_pos(inv.slot, inv.l), blk_dx(inv.slot));
+    let left = light_sinks(u1, u2 - vec4<f32>(emag, 0.0, 0.0, 0.0), c, inv.slot, inv.l, blk_pos(inv.slot, inv.l), blk_dx(inv.slot), g_dt, ga);
     u1 = left.u1;
     u2 = left.u2 + vec4<f32>(emag, 0.0, 0.0, 0.0);
   }

@@ -221,17 +221,16 @@ With a magnetic field, passes 3 and 4 are the field's own two-stage step (`mhd/`
 `sim.profile()`, or **Time GPU passes** in the Performance panel, reports the GPU time of each
 pipeline from timestamp queries (`gpu/timing.ts`).
 
-### Interior and shell variants
+### One pipeline per pass
 
-The predictor and update are each compiled **twice from one source** (`hydro/region_pass.ts`):
-
-- an **interior** variant for cells at least two cells from every face, with the boundary
-  mapping compiled out (`INTERIOR = true`);
-- a **shell** variant in general form, dispatched as slabs whose workgroups are two cells thick,
-  so the shell launches no more invocations than it has cells.
-
-Fluxes on the seam between the two variants agree bit for bit; the flux-determinism test covers
-it.
+The predictor and update each run as **one pipeline over the whole grid**
+(`hydro/region_pass.ts`). A cell whose whole stencil lies inside the grid sets `g_inner`, and its
+loads skip the boundary mapping at run time; the rim of cells that can reach a face takes the
+mapping. They were once compiled twice, with the mapping compiled out for the interior and in
+general form for the shell, but two pipelines from one source need not round alike (below): in
+Chrome 159 on an Apple M4 Pro the two predictors did not, and a relativistic blast uniform along
+$`z`$ differed between its layers by $`7\times10^{-3}`$ of its density. One pipeline is no
+slower.
 
 ### Workgroup shapes
 
@@ -270,8 +269,8 @@ to round-off.
 The uniform grid stores no ghost cells. Every texture load goes through `bc_map`
 (`hydro/common.wgsl`), which maps an out-of-range cell index to the texel that holds its value,
 with the signs of its velocity and magnetic field components and, at a face that lets nothing
-in, the clamp on its normal velocity. Cells inside the grid return at once, and in the interior
-variant `bc_map` is compiled out. Obstacles are solid cells flagged in the state and treated as
+in, the clamp on its normal velocity. Cells inside the grid return at once, and so does every
+load of a cell whose whole stencil is inside (`g_inner`). Obstacles are solid cells flagged in the state and treated as
 reflecting (or no-slip, with viscosity) walls by the same functions.
 
 The kinds of box face are chosen per face: periodic, outflow, reflecting, outflow only, the
@@ -699,9 +698,14 @@ held bit for bit to the object it replaced before those objects were retired.
   shaders in relaxed math mode: on an Apple M4 Pro the gather's two call sites for a face (a
   cell's lower face and its neighbor's upper face) disagreed in the last bit on thousands of
   faces, and the flux checks of the validation suite failed. The tiled update instead computes
-  every shared face with the same code in one compiled pipeline (it is not split into interior
-  and shell pipelines like the other stencil passes), and every face agrees. This costs about
-  10% against splitting it, for the boundary mapping that runs at run time.
+  every shared face with the same code in one compiled pipeline, and every face agrees. The
+  predictor is one pipeline for the same reason. Symmetry needs more: a mirror image swaps the
+  two sides of a face, so a sum that weighs the sides (HLL's $`s_R F_L - s_L F_R`$, a cell's
+  difference across its faces) must not be fused or regrouped, and each side's arithmetic must
+  be the same instructions. The relativistic predictor and HLLE solver form both sides from one
+  call site in a loop the compiler keeps, and pass those sums' terms through `opaque()`; the
+  update's net inflow passes each axis's difference through it. Without them, from Chrome 159
+  on, the relativistic 2D blast lost its mirror symmetry by $`5\times10^{-5}`$ of its density.
 - Viscosity makes the flux update 1.6× (2D) to 1.8× (3D) as long, because of the extra diagonal
   loads. Conduction alone is not measurable.
 - Systematic throughput measurements (cell updates per second on named GPUs and browsers) have

@@ -59,11 +59,11 @@ export const VIEW_OPTIONS = [
   { key: 'zoom', link: 'zoom', type: 'number', min: 1, max: MAX_ZOOM_1D, doc: `Slice view: magnification (1 fits the box), up to ${MAX_ZOOM} (in 1D, up to cells / 4, at most ${MAX_ZOOM_1D})` },
   { key: 'cx', link: 'cx', type: 'number', min: 0, max: 1, doc: 'Slice view: the point at the center of the view, in fractions of the box' },
   { key: 'cy', link: 'cy', type: 'number', min: 0, max: 1, doc: 'The same, along the other axis of the slice' },
-  { key: 'showBlocks', link: 'blocks', type: 'boolean', doc: 'Outline the blocks of an adaptive mesh' },
+  { key: 'showBlocks', link: 'blocks', type: 'boolean', doc: 'Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others' },
   { key: 'showParticles', link: 'parts', type: 'boolean', doc: 'Draw the light particles over the gas' },
   { key: 'contours', link: 'contours', type: 'boolean', doc: 'Contour lines (isosurfaces in the volume view)' },
   { key: 'nContours', link: 'ncont', type: 'int', min: 1, max: MAX_CONTOURS, doc: 'How many contours' },
-  { key: 'fog', link: 'fog', type: 'boolean', doc: 'Volume view: draw the gas as fog (off leaves the isosurfaces alone)' },
+  { key: 'fog', link: 'fog', type: 'boolean', doc: 'Volume view: with contours on, draw the gas as fog too (off, the default, leaves the isosurfaces alone; without contours the fog is always drawn)' },
   { key: 'surfaceOpacity', link: 'isoa', type: 'number', min: 0.01, max: 1, doc: 'Volume view: how opaque the isosurfaces are' },
   { key: 'exact', link: 'exact', type: 'boolean', doc: 'Volume view: isosurfaces of the field’s log interpolated between cell centers (off, the default: of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces)' },
   { key: 'light', link: 'light', type: 'boolean', doc: 'A white background instead of the dark one' },
@@ -73,6 +73,8 @@ export const VIEW_OPTIONS = [
   { key: 'fieldLineFloor', link: 'flfloor', type: 'number', min: 0.00001, max: 0.5, doc: 'Field lines end where |B| falls below this fraction of the largest |B|, and start only where it is above twice that (default 0.01): lower it to follow a weak field farther out, such as to the surface of a star' },
   { key: 'mirrorImages', link: 'mirror', type: 'boolean', doc: 'Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane)' },
   { key: 'turnWithFrame', link: 'turn', type: 'boolean', doc: 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind)' },
+  { key: 'lensed', link: 'lens', type: 'boolean', doc: 'Volume view of a run in general relativity (gas on a black hole’s Kerr metric; a stored metric or one that evolves, as stars’ and black holes’ in orbit, on a cubic box): the picture’s rays are the paths light takes, so a hole shows its shadow and the far side of a disk is seen over it. The picture is approximate, and a chip over it and on screenshots and movies says so: an evolving metric is read from a copy of at most 128 cells across the box, and continued outside it as one mass’s. The gas is drawn as fog, with its isosurfaces where `contours` is on; field lines, particles and the outline of the horizon are not drawn (the blocks of an adaptive mesh are outlined along the bent rays). Each frame is one moment of the run, as if it stood still while the light crossed it' },
+  { key: 'sky', link: 'sky', type: 'int', min: 0, max: 2, doc: 'With `lensed`: what a ray that leaves the box shows. 0 the background, 1 (the default) a grid of latitude and longitude lines 15° apart with each quadrant of each hemisphere in its own tint, 2 stars' },
 ] as const satisfies readonly ViewOption[];
 
 /** What `shaderous.view()` takes besides: settings that are not part of the view's own state. */

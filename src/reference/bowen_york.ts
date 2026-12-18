@@ -89,7 +89,7 @@ export function bowenYorkA(holes: readonly Puncture[], x: number, y: number, z: 
 }
 
 /** The points along one axis: evenly spaced by h from lo - pad to hi + pad, placed so that the coordinate c falls half way between two, then wider by `stretch` each to past the edge. */
-function axis(lo: number, hi: number, c: number, h: number, pad: number, stretch: number, edge: number): Float64Array {
+export function latticeAxis(lo: number, hi: number, c: number, h: number, pad: number, stretch: number, edge: number): Float64Array {
   const below = Math.ceil((c - (lo - pad)) / h - 0.5);
   const above = Math.ceil((hi + pad - c) / h - 0.5);
   const xs: number[] = [];
@@ -167,7 +167,7 @@ export function tridiagonalEigen(d: Float64Array, e: Float64Array): { values: Fl
 }
 
 /** One axis of the solve: the second difference on its inner points, made symmetric by the points' weights and diagonalized. */
-interface Axis {
+export interface Axis {
   x: Float64Array;
   n: number;
   /** Weights of the inner points (half the distance between their neighbors) and their square roots. */
@@ -181,7 +181,7 @@ interface Axis {
   hi: number;
 }
 
-function prepare(x: Float64Array): Axis {
+export function prepareAxis(x: Float64Array): Axis {
   const n = x.length - 2;
   const w = new Float64Array(n);
   const rw = new Float64Array(n);
@@ -200,7 +200,7 @@ function prepare(x: Float64Array): Axis {
 }
 
 /** Along one axis of a box of values (stride `st`, `n` long, `lines` of them given by the two other strides): each line times Q, or times its transpose. */
-function change(v: Float64Array, a: Axis, st: number, n1: number, s1: number, n2: number, s2: number, transpose: boolean): void {
+export function changeBasis(v: Float64Array, a: Axis, st: number, n1: number, s1: number, n2: number, s2: number, transpose: boolean): void {
   const n = a.n;
   const q = a.q;
   const line = new Float64Array(n);
@@ -231,7 +231,7 @@ function change(v: Float64Array, a: Axis, st: number, n1: number, s1: number, n2
 }
 
 /** The weights of the polynomial through the six points about x on an axis (fewer are not needed: the edge is far from where anything is read), and the first of them. */
-function weights(xs: Float64Array, x: number, out: Float64Array): number {
+export function latticeWeights(xs: Float64Array, x: number, out: Float64Array): number {
   let lo = 0, hi = xs.length - 1;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
@@ -279,7 +279,7 @@ export function solvePunctures(holes: readonly Puncture[], o: PunctureOptions = 
   const ax: Axis[] = [];
   for (let a = 0; a < 3; a++) {
     const cs = holes.map((p) => p.at[a]);
-    ax.push(prepare(axis(Math.min(...cs), Math.max(...cs), cs[0], h, pad, stretch, edge)));
+    ax.push(prepareAxis(latticeAxis(Math.min(...cs), Math.max(...cs), cs[0], h, pad, stretch, edge)));
   }
   const [X, Y, Z] = ax;
   const nx = X.n, ny = Y.n, nz = Z.n;
@@ -355,9 +355,9 @@ export function solvePunctures(holes: readonly Puncture[], o: PunctureOptions = 
         for (let k = 0; k < nz; k++) f[row + k] *= s * Z.rw[k];
       }
     }
-    change(f, X, sx, ny, sy, nz, sz, true);
-    change(f, Y, sy, nx, sx, nz, sz, true);
-    change(f, Z, sz, nx, sx, ny, sy, true);
+    changeBasis(f, X, sx, ny, sy, nz, sz, true);
+    changeBasis(f, Y, sy, nx, sx, nz, sz, true);
+    changeBasis(f, Z, sz, nx, sx, ny, sy, true);
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < ny; j++) {
         const l = X.values[i] + Y.values[j];
@@ -365,9 +365,9 @@ export function solvePunctures(holes: readonly Puncture[], o: PunctureOptions = 
         for (let k = 0; k < nz; k++) f[row + k] /= l + Z.values[k];
       }
     }
-    change(f, X, sx, ny, sy, nz, sz, false);
-    change(f, Y, sy, nx, sx, nz, sz, false);
-    change(f, Z, sz, nx, sx, ny, sy, false);
+    changeBasis(f, X, sx, ny, sy, nz, sz, false);
+    changeBasis(f, Y, sy, nx, sx, nz, sz, false);
+    changeBasis(f, Z, sz, nx, sx, ny, sy, false);
     delta = 0;
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < ny; j++) {
@@ -395,7 +395,7 @@ export function punctureData(sol: PunctureSolution): PunctureData {
   const mt = holes.reduce((s, p) => s + p.m, 0);
   const wx = new Float64Array(6), wy = new Float64Array(6), wz = new Float64Array(6);
   const uAt = (x: number, y: number, z: number): number => {
-    const i0 = weights(xi, x, wx), j0 = weights(yi, y, wy), k0 = weights(zi, z, wz);
+    const i0 = latticeWeights(xi, x, wx), j0 = latticeWeights(yi, y, wy), k0 = latticeWeights(zi, z, wz);
     let s = 0;
     for (let a = 0; a < 6; a++) {
       for (let b = 0; b < 6; b++) {

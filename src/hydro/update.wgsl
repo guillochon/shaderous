@@ -44,8 +44,10 @@
 
 // Half-step state of a cell. A cell beyond a boundary takes the state of the cell it maps to
 // (mirrored if reflecting).
+// This and load_vel have no separate g_inner path: bc_map already returns the identity mapping
+// for an inner cell (scale 1, offset 0, the same values), and a second copy of the loads cost
+// the 128^3 wind turbine's update 0.4 ms of its 12.3 (Apple M4 Pro, Chrome 159).
 fn load_pred(c: vec3<i32>) -> Q {
-  if (INTERIOR) { return Q(textureLoad(PA, c, 0), textureLoad(PB, c, 0)); }
   // (The half-step state: a shearing box's offset half a step on.)
   let g0 = g_shear;
   g_shear = g_shear_h;
@@ -66,11 +68,6 @@ fn load_pred(c: vec3<i32>) -> Q {
 // equation of state. A solid cell is at rest, but in a moving body (hydro/moving.ts), whose
 // velocity its momentum holds.
 fn load_vel(c: vec3<i32>) -> vec3<f32> {
-  if (INTERIOR) {
-    if (!MOVING && has_solids() && textureLoad(U2, c, 0).w > 0.5) { return vec3<f32>(0.0); }
-    let u = textureLoad(U1, c, 0);
-    return u.yzw / max(u.x, P.rho_floor);
-  }
   let m = bc_map(c);
   if (!MOVING && has_solids() && textureLoad(U2, m.c, 0).w > 0.5) { return vec3<f32>(0.0); }
   let u = textureLoad(U1, m.c, 0);
@@ -199,7 +196,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     g_shear_h = shear_half(clock.shear, clock.dt) / P.dx;
   }
   // The whole workgroup computes the faces of its box, before any invocation can leave.
-  if (tiled()) { tile_fluxes(vec3<i32>(wid * vec3<u32>(WGX, WGY, WGZ) + REGION.origin), li); }
+  if (tiled()) { tile_fluxes(vec3<i32>(wid * vec3<u32>(WGX, WGY, WGZ)), li); }
   let rc = region_cell(gid);
   if (!rc.mine) { return; }
   let c = rc.c;
@@ -439,6 +436,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     gr_at(gr_cell_x(c));
     let fs = sr_state(gr_rho_floor(), vec3<f32>(0.0), gr_p_floor());
     nw = NewState(vec4<f32>(fs.D, fs.S), vec4<f32>(fs.tau, fs.e, fs.D * sr_entropy(gr_rho_floor(), gr_p_floor()), nw.u2.w));
+  }
+  // The air about a star (SimConfig.metric.air): gas thinner than its limit is brought to rest
+  // and made cold. Left alone it falls onto the star at 0.5 c and is shocked; the hot thin gas
+  // that leaves spreads, reaches the speed limit, and whether a run then lived was chance.
+  if (GR_EVOLVING && GR_AIR.z > 0.0) {
+    gr_at(gr_cell_x(c));
+    if (!(nw.u1.x * g_m_al >= GR_AIR.z * g_m_sg)) {
+      // (Its own density, so that no mass is made or lost, on the air's adiabat.)
+      let ra = max(nw.u1.x * g_m_al / g_m_sg, gr_rho_floor());
+      let sa = sr_entropy(GR_AIR.x, GR_AIR.y);
+      let pa = max(sa * pow(ra, sr_gamma()), gr_p_floor());
+      let fs = sr_state(ra, vec3<f32>(0.0), pa);
+      nw = NewState(vec4<f32>(fs.D, fs.S), vec4<f32>(fs.tau, fs.e, fs.D * sa, nw.u2.w));
+    }
   }
   if (has_sources()) { nw = apply_sources(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt); }
   nw = apply_damping(nw, (vec3<f32>(c) + 0.5) / vec3<f32>(P.dims.xyz), clock.dt, clock.t);

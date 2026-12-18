@@ -16,6 +16,8 @@ struct Cam {
   o: vec4<f32>,   // x: volume view, 1 for isosurfaces of the trilinear log field (exact), 0 of the value smoothed by a cubic B-spline; y: a pixel's height over its distance
   tb: vec4<f32>,  // volume view: the ball of the tool in hand (center in the view's box, [-0.5, 0.5]^3; radius, 0 for none): the contour levels are drawn on its surface
   cy: vec4<f32>,  // an (R, z) run (renderer.ts cylCam): x 1 for the slice mirrored across the axis, 2 for the volume revolved about it; y 1 for a field odd across the axis
+  gh: vec4<f32>,  // volume view, lensed (render/rays_kerr.wgsl; renderer.ts lensOf): the hole's place in the view's box, and its mass in the box's units
+  gl: vec4<f32>,  // ... its spin (a, in the box's units), the sky (0 none, 1 a grid, 2 stars), 1 where the rays are light's paths
 }
 
 // The mirrored slice of an (R, z) run (C.cy.x == 1): the point sd of the view's square (R from

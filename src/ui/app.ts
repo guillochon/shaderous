@@ -1,4 +1,5 @@
 // Interactive front end: controls, frame loop with adaptive substepping, diagnostics panel.
+import { LENS_MAX } from '../render/lens_box';
 import { BUILD, reportError, setAdapterInfo } from './errors';
 import { decodeLink, DEFAULT_SETUP, encodeLink, snapshotSettings, viewDefaults, MAX_CONTOURS, MAX_DIST, MAX_ZOOM, MAX_ZOOM_1D, MIN_DIST, type LinkOverrides, type LinkProfiles } from './link';
 import { initGpu, type Gpu } from '../gpu/device';
@@ -21,16 +22,20 @@ import { initialFaces } from '../mhd/mhd';
 import { blockFaces } from '../mhd/amr_mhd';
 import type { Block } from '../amr/tree';
 import { boxFrac, fracPos, gridDims } from '../domain';
-import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
+import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, profileMirrorFold, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, type TermCylinder, type TermSphere } from './terms';
+import { relEquations, relNote, type RelInput } from './terms_rel';
+import { admMatter, FLAT_METRIC, holeMetric, relPrim, relSound, relState } from './rel_cell';
+import { z4cEquations, z4cNote, type Z4cCell } from './terms_z4c';
 import { opacity as meanOpacity } from '../opacity/opacity';
 import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR, PF_WITH_GAS } from '../particles/particles';
-import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical } from '../sim';
+import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical, relativistic } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
 import { mixMoments, problemCoefficients, speciesNuclides } from '../species/mixture';
 import { burnRates } from './burn_rates';
+import { hasAbout, moreButton, openAbout } from './about';
 import { ReadoutView, type Row } from './readout_view';
 import { BurnGraphView, cellReactions } from './burn_graph';
 import { hubble } from '../cosmo';
@@ -40,10 +45,10 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { horizonRadius } from '../gr/metric_run';
-import { ANEOS_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
-import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
+import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, lensKind, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
 import type { MhdSpec, PointMass } from '../problems/types';
@@ -103,6 +108,33 @@ function oneDChip(c: SimConfig | undefined): { text: string; title: string } | n
   if (g === 'cylindrical') return { text: 'cylindrically symmetric', title: 'A 1D run: only R is simulated. The view repeats each radius around the polar angle, as rings' };
   return { text: 'repeated along y', title: 'A 1D run: only x is simulated. The view repeats the row of cells along y, which is not part of the run' };
 }
+/**
+ * The chip over the view, and on screenshots and movies: a 1D run's, or a lensed view's, which
+ * says that its picture is approximate and (in its tip) in what.
+ */
+function viewChip(): { tag: string; text: string; title: string } | null {
+  const one = oneDChip(cfg);
+  if (one) return { tag: '1D', ...one };
+  const kind = cfg && view.lensed ? lensKind(cfg, view) : null;
+  if (!kind) return null;
+  // (Paragraphs: the browser's tip keeps a title's line breaks.)
+  const paras = ['The rays of this picture follow the paths light takes, bent by gravity, with approximations.'];
+  if (view.sky === 1) {
+    paras.push(
+      'The colors behind the gas are the sky, not the data: a ray that leaves the box lands on a far sphere painted to show how the picture is bent. Each quarter of longitude in each hemisphere has its own tint (the northern ones brighter), so you can tell which part of the sky an image is of and whether it is turned or mirrored. The amber curves are lines of latitude and longitude 15° apart (the blocks’ outline is gray-blue): they are thick where the sky is magnified, thin and dotted where it is squeezed, and speckle next to a shadow, where their images crowd together. The color scale colors only the gas.',
+    );
+  } else if (view.sky === 2) {
+    paras.push('The points of light behind the gas are a painted sky of stars, not data: a ray that leaves the box lands on it, so the stars show how the picture is bent. They crowd into arcs and rings near a shadow.');
+  }
+  paras.push('Black is where light’s path ends in a hole: its shadow. A hole behind another can show as a black ring around the nearer one’s shadow, with sky between them.');
+  paras.push(
+    kind === 'kerr'
+      ? 'Approximate in this: each frame is one moment of the run, as if nothing moved while the light crossed it. Brightness and color are the color scale’s, with no Doppler or gravitational shift. The camera’s directions are those of flat space, right only far from the hole.'
+      : `Approximate in this: the metric is read from a copy of at most ${LENS_MAX} cells across the box, coarser than the run’s own near a star, and near a black hole but for a finer copy about each of up to two holes, so a shadow’s size is uncertain by a cell of the copy. Outside the box space is taken as one mass’s at the box’s middle. Each frame is one moment of the run, as if nothing moved while the light crossed it. Brightness and color are the color scale’s, with no Doppler or gravitational shift. The camera’s directions are those of flat space.`,
+  );
+  if (view.sky !== 0) paras.push('Sky, in the View panel, changes or removes the painted sky.');
+  return { tag: 'Lensed', text: 'approximate', title: paras.join('\n\n') };
+}
 /** The deepest the slice view zooms: a 1D run's down to some 4 cells across (MAX_ZOOM_1D). */
 function maxZoom(): number {
   return cfg?.ndim === 1 ? Math.min(MAX_ZOOM_1D, Math.max(MAX_ZOOM, cfg.n / 4)) : MAX_ZOOM;
@@ -139,7 +171,7 @@ side.innerHTML = `
       <span id="pparams"></span>
       <span id="pfeatured"></span>
     </div>
-    <p class="blurb" id="blurb"></p>
+    <div class="blurb-wrap" id="blurb-wrap"><p class="blurb" id="blurb"></p></div>
     <div id="setup-sum" title="The grid and the gas of this run"></div>
     <div class="setup-row"><button id="setup" title="Every setting of the simulation: the grid, the gas, gravity, the boundaries, the solver and the objects in the box. Presets and your own setups are files that fill it in">Setup…</button><button id="run" title="Run or pause the simulation (space)">Pause</button></div>
     <div class="buttons"><button id="step" title="Pause and take a single step">Step</button><button id="reset" title="Start the run again from its initial conditions">Reset</button><button id="record" hidden title="Record the run from here as an MP4 movie (settings under Movie); press again to stop and save it. The run is 2-3 times slower while recording">Record</button><button id="share" title="Copy a link that opens the simulator with these settings">Share</button><button id="load" hidden title="Autoload is off: load the changes that wait (problem, grid, initial conditions), paused. Run loads them and plays">Load</button></div>
@@ -204,6 +236,8 @@ side.innerHTML = `
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
       ${field('Contours', number('ncont', `min="1" max="${MAX_CONTOURS}" step="1"`), 'row-ncont', 'How many contour lines the slice and projection views draw, or isosurfaces the volume view draws, when Contours is on (beside the color bar): evenly spaced in log |value| between the ends of the displayed range, the ends themselves left out. A range reaching zero or below is contoured in |value| over the four decades under its largest magnitude')}
       ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)')}
+      ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of a run in general relativity (gas around a black hole, or a metric that evolves: stars, black holes in orbit): follow the paths light takes, bent by gravity, in place of straight lines. A hole shows its shadow, and the far side of a disk is seen over and under it. The picture is approximate, and a chip over the view says so. The gas is drawn as fog, and with Contours on its isosurfaces, where the bent rays meet them; field lines, particles, the levels on a tool’s ball and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it')}
+      ${field('Sky', select('sky', opt(1, 'Grid') + opt(2, 'Stars') + opt(0, 'None')), 'row-sky', 'Lensed view: what is seen where a ray leaves the box. Grid: lines of latitude and longitude 15° apart, each quadrant of each hemisphere in its own tint, which shows how the hole turns and mirrors what lies behind it. Stars: points of light. None: the background')}
       ${field('Surface opacity', '<input id="isoa" type="range" min="0" max="1" step="0.005" />', 'row-isoa', 'Volume view, with Contours on: how opaque each isosurface is. Below 1 the surfaces behind show through')}
       ${field('Field lines', number('nflines', `min="1" max="${MAX_FIELD_LINES}" step="1"`), 'row-nflines', 'A run with a magnetic field, with Field lines on (beside the color bar): how many lines. In 2D they are contours of the flux function, this many levels: the same magnetic flux passes between any two, so they crowd where the field is strong. In 3D, this many lines traced from seeds that move with the gas, so each stays the same line as the field evolves: thin tubes in the volume view, lines along the field in the plane in the slice view. Colored by the magnetic pressure B^2/2 on a log scale over up to six decades below the strongest, as Guillochon & McCourt (2017) drew theirs: red weak, then yellow, green, cyan, blue, magenta strong')}
     </div>
@@ -282,9 +316,9 @@ $('colorbar').innerHTML = `
   <label class="scrub" title="Opacity of the gas in the volume view"><input id="opacity" type="range" min="0" max="1" step="0.005" aria-label="Opacity" /><span>Opac<output id="opacity-out"></output></span></label>
   <div class="cb-checks">
     <label class="check" title="Logarithmic color scale"><input id="log" type="checkbox" />Log</label>
-    <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view"><input id="blocks" type="checkbox" checked />Blocks</label>
+    <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view. In the volume view, a metric evolved with the gas has its own blocks outlined in teal, and the gas’s are gray-blue where they are others"><input id="blocks" type="checkbox" checked />Blocks</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
-    <label class="check sub" id="fog-check" title="Volume view: draw the gas as a glowing fog. Off, the isosurfaces show alone"><input id="fog" type="checkbox" checked />Fog</label>
+    <label class="check sub" id="fog-check" title="Volume view: draw the gas as a glowing fog as well as the isosurfaces. Off (the default), the isosurfaces show alone"><input id="fog" type="checkbox" />Fog</label>
     <label class="check sub" id="exact-check" title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>
     <label class="check" title="Volume view: outline the box"><input id="box" type="checkbox" checked />Box</label>
     <label class="check" id="mirror-check" title="Show the whole configuration: an axisymmetric (R, z) run’s slice across its axis, R from −R_max to R_max (v_R, v_φ, B_R and B_φ change sign there, as the components in the plane); a mirror-symmetric run’s computed part with its mirror images"><input id="mirror" type="checkbox" checked />Mirror</label>
@@ -324,6 +358,40 @@ function showOwnSetups(following?: string) {
  * Show a preset (or the custom setup) in the problem and variant menus; or, while a run is
  * followed live (`following`, its name), that run.
  */
+/** The setup whose description the blurb's "Click for more" opens. */
+let blurbAbout: { title: string; about: readonly string[] } | null = null;
+const openBlurbAbout = () => { if (blurbAbout) openAbout(blurbAbout.title, blurbAbout.about); };
+
+/**
+ * The two lines under the preset menu. A setup with a long description adds "Click for more"
+ * at their lower right; a click on either opens the description in a dialog of its own.
+ */
+function showBlurb(text: string, about?: readonly string[], title = '') {
+  const wrap = $('blurb-wrap');
+  const blurb = $('blurb');
+  blurb.textContent = text;
+  const has = hasAbout(about);
+  blurbAbout = has ? { title, about: about! } : null;
+  wrap.classList.toggle('has-about', has);
+  if (has) {
+    blurb.setAttribute('role', 'button');
+    blurb.tabIndex = 0;
+    blurb.title = 'Click for the full description';
+  } else {
+    blurb.removeAttribute('role');
+    blurb.removeAttribute('tabindex');
+    blurb.title = '';
+  }
+}
+{
+  const blurb = document.getElementById('blurb')!;
+  document.getElementById('blurb-wrap')!.append(moreButton(openBlurbAbout));
+  blurb.addEventListener('click', openBlurbAbout);
+  blurb.addEventListener('keydown', (e) => {
+    if (blurbAbout && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openBlurbAbout(); }
+  });
+}
+
 function showProblem(id: string, following?: string) {
   showOwnSetups(following);
   if (following !== undefined) {
@@ -381,7 +449,7 @@ installSetupSearch(
 // The page opens on the preset it is about to load, not on the first in the menu.
 const firstLink = decodeLink(new URLSearchParams(location.search));
 showProblem(firstLink.problem);
-$('blurb').textContent = problemOf(firstLink.problem).blurb;
+showBlurb(problemOf(firstLink.problem).blurb, problemOf(firstLink.problem).about, problemOf(firstLink.problem).label);
 
 // Enter in a field to type in applies the value and lets go of the field: leaving it fires the
 // change the browser has not fired yet, and the page's keys (space runs) work again.
@@ -1542,11 +1610,11 @@ function bindRecord() {
 function syncControls() {
   const two = cfg.ndim < 3;
   // A 1D run says so over the view.
-  const chip = oneDChip(cfg);
+  const chip = viewChip();
   const chipEl = $('oned-chip');
   chipEl.hidden = !chip;
   if (chip) {
-    chipEl.innerHTML = `<b>1D</b> · ${chip.text}`;
+    chipEl.innerHTML = `<b>${chip.tag}</b> · ${chip.text}`;
     chipEl.title = chip.title;
   }
   // A screenshot of the volume is of the view as it is: no region to choose.
@@ -1580,6 +1648,13 @@ function syncControls() {
   $('row-turnframe').hidden = !frameOmega();
   $<HTMLInputElement>('turnframe').checked = view.turnWithFrame;
   $<HTMLInputElement>('turnframe').disabled = !marching;
+  // Lensed: a run on the fixed Kerr metric, in the volume view.
+  const lensable = lensKind(cfg, { mode: 'volume', mirrorImages: view.mirrorImages }) !== null;
+  $('row-lensed').hidden = !lensable;
+  $('row-sky').hidden = !lensable || !view.lensed;
+  $<HTMLInputElement>('lensed').checked = view.lensed;
+  $<HTMLInputElement>('lensed').disabled = $<HTMLSelectElement>('sky').disabled = !marching;
+  $<HTMLSelectElement>('sky').value = String(view.sky);
   $<HTMLInputElement>('isoa').value = String(logPos(view.surfaceOpacity, SURFACE_RANGE));
   $<HTMLInputElement>('isoa').disabled = !marching || !view.contours;
   // Field lines: only with a magnetic field, and not through a projection.
@@ -1627,7 +1702,7 @@ function syncControls() {
   if (noField(view.field)) view.field = 0;
   syncSpeciesFields(fieldSel);
   for (const g of fieldSel.querySelectorAll('optgroup')) {
-    if (g.label !== 'Magnetic field' && g.label !== 'Radiation') g.hidden = [...g.children].every((o) => (o as HTMLOptionElement).hidden);
+    if (g.label !== 'Magnetic field' && g.label !== 'Radiation' && g.label !== SPACETIME_GROUP) g.hidden = !!cfg.spacetime || [...g.children].every((o) => (o as HTMLOptionElement).hidden);
   }
   $<HTMLInputElement>('log').disabled = LINEAR_FIELDS.has(view.field);
   const unitSel = $<HTMLSelectElement>('units');
@@ -1638,13 +1713,14 @@ function syncControls() {
   $('sum-view').textContent = unitLabel ? `${fieldName}, ${unitLabel}` : fieldName;
   showRange();
   $<HTMLInputElement>('tend').value = Number.isFinite(cfg.tEnd) ? String(cfg.tEnd) : '';
-  $('blurb').textContent = follower
+  const blurb = follower
     ? `A run going on elsewhere, streamed live through a relay: each frame is shown as it comes. Picking a preset stops following it.`
     : pending
     ? pending.pick
       ? `Not loaded yet: press Run to load ${gProblem.label}.`
       : 'Changed, not loaded yet: press Run to start again with the new parameters.'
-    : cfg.restart ? `${cfg.restart.tool ? 'A star’s magnetic field was added' : 'Loaded from a file'}, at t = ${num(cfg.restart.time)}. Reset returns to that state.` : cfg.problem.blurb;
+    : cfg.restart ? `${cfg.restart.tool ? 'A star’s magnetic field was added' : 'Loaded from a file'}, at t = ${num(cfg.restart.time)}. Reset returns to that state.` : null;
+  showBlurb(blurb ?? cfg.problem.blurb, blurb === null ? cfg.problem.about : undefined, cfg.problem.label);
   $<HTMLSelectElement>('mode').value = two ? (marching ? 'volume' : 'slice') : view.mode;
   $<HTMLSelectElement>('field').value = view.field === MASS_FRACTION_FIELD ? `${MASS_FRACTION_FIELD}:${view.species}` : String(view.field);
   $<HTMLSelectElement>('axis').value = String(two ? 2 : view.sliceAxis);
@@ -1991,6 +2067,21 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       // A setup that names a color ramp opens with it (the user's choice stands where it does not).
       if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
       Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
+      // A setup's own color range is held (Auto off) while its opening field is shown; the
+      // next setup's is fitted again.
+      const pv = problem.view;
+      // (A link that gives a range of its own keeps it; one that opens on another field has that field's fitted.)
+      const opening = link?.view.field === undefined || link.view.field === dv.field;
+      if (opening && link?.auto !== false && pv?.lo !== undefined && pv.hi !== undefined && pv.hi > pv.lo) {
+        view.lo = pv.lo;
+        view.hi = pv.hi;
+        $<HTMLInputElement>('auto').checked = false;
+        heldRangeField = view.field;
+        rangeSet();
+      } else if (heldRangeField !== null && !link) {
+        $<HTMLInputElement>('auto').checked = true;
+        heldRangeField = null;
+      }
     }
     if (params && !(keepPhysics && cfg && cfg.problem.id === problem.id)) {
       // Parameters set while the preset waited for Run (Autoload off).
@@ -3360,6 +3451,14 @@ function bind() {
   on('box', (el) => (view.box = el.checked));
   on('mirror', (el) => (view.mirrorImages = el.checked));
   on('turnframe', (el) => (view.turnWithFrame = el.checked));
+  on('lensed', (el) => {
+    view.lensed = el.checked;
+    syncControls();
+  });
+  on('sky', (el) => {
+    view.sky = +el.value;
+    syncControls();
+  });
   on('isoa', (el) => (view.surfaceOpacity = logAt(+el.value, SURFACE_RANGE)), 'input');
   // The lines follow the count as it is typed or stepped; leaving the field tidies what it shows.
   const contourCount = (el: HTMLInputElement) => Math.min(MAX_CONTOURS, Math.max(1, Math.round(numOr(el, view.nContours))));
@@ -3537,6 +3636,11 @@ function bind() {
     const [f, sp] = el.value.split(':');
     view.field = +f;
     if (sp !== undefined) view.species = +sp;
+    // (A setup's color range was for its opening field: another's is fitted.)
+    if (heldRangeField !== null && view.field !== heldRangeField) {
+      $<HTMLInputElement>('auto').checked = true;
+      heldRangeField = null;
+    }
     // A density gradient spans decades (shocks against smooth flow), so it reads best on a log
     // scale; refinement levels are a handful of integers.
     if (view.field === 13 || view.field === 18) view.log = true;
@@ -4084,7 +4188,11 @@ function profilePoint(px: number, py: number, depth: number): Vec3 {
     const e = facingMeridian();
     return [2 * ((v[0] - 0.5) * e[0] + (v[1] - 0.5) * e[1]), 2 * v[2] - 0.5, 0];
   }
-  const p = locate(px, py, depth).pos;
+  // With mirror images shown: the point of the whole configuration, negative along a mirrored
+  // axis in the image (a fraction f of the computed box is at 0.5 + f / 2 of the view's), so a
+  // line may cross the planes of symmetry (profileLine folds its samples back).
+  const lo = profileXLo(true);
+  const p = lo.some((v) => v < 0) ? (locateInView(px, py, depth).pos.map((v, a) => (lo[a] < 0 ? 2 * v - 1 : v)) as Vec3) : locate(px, py, depth).pos;
   if (cfg.ndim < 3) p[2] = 0;
   return p;
 }
@@ -4191,7 +4299,7 @@ function profileMove(e: PointerEvent, pressed: number): boolean {
   if (g && l && g.id === e.pointerId) {
     const [x, y] = e.shiftKey && cfg.ndim > 1 ? snapFrom(l, g.end, px, py) : [px, py];
     const p = profilePoint(x, y, g.depth);
-    const c = clipSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), cfg.ndim, profileXLo());
+    const c = clipSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), cfg.ndim, profileXLo(true));
     if (c) {
       l.a = c[0];
       l.b = c[1];
@@ -4237,7 +4345,7 @@ function finishDraft() {
   }
   profileDraft = null;
   const b = d.alt ?? profilePoint(d.x, d.y, d.depth);
-  const c = clipSegment(...lockedLine(d.a, b), cfg.ndim, profileXLo());
+  const c = clipSegment(...lockedLine(d.a, b), cfg.ndim, profileXLo(true));
   if (!c) {
     notice('That line does not cross the box');
     drawProfileLine();
@@ -4299,10 +4407,11 @@ function closeProfile() {
  */
 function setLinkProfiles(lp: LinkProfiles, c: SimConfig) {
   // (A 1D run's lines made horizontal or radial, as it draws them: lockedLine.)
-  profiles = lp.lines.slice(0, MAX_PROFILES).map(([a, b], i) => {
-    const [la, lb] = lockedLine([...a] as Vec3, [...b] as Vec3, 1, c);
-    return { a: la, b: lb, dims: c.ndim, color: i, data: [] };
-  });
+  // (And clipped to the run's own box: a link's line may reach into mirror images it has not.)
+  profiles = lp.lines.slice(0, MAX_PROFILES).flatMap(([a, b]) => {
+    const cl = clipSegment(...lockedLine([...a] as Vec3, [...b] as Vec3, 1, c), c.ndim, profileXLo(false, c));
+    return cl ? [cl] : [];
+  }).map(([la, lb], i) => ({ a: la, b: lb, dims: c.ndim, color: i, data: [] }));
   profileFields = lp.fields?.length ? lp.fields.map((f) => ({ field: f.field, species: f.species ?? 0, log: f.log ?? null })) : [{ field: view.field, species: view.species, log: null }];
   profileRanges = [];
   profileHover = null;
@@ -4436,8 +4545,18 @@ function requestProfile() {
 }
 
 /** The points along a line, and their distances from its start in code length: `n`, or two a finest cell. */
-/** Where a profile line may start along x: -1 in an (R, z) run, whose lines may cross the axis (R signed), else 0. */
-const profileXLo = () => (cfg && revolvable(cfg) ? -1 : 0);
+/**
+ * Where a profile line may start along each axis: -1 along x in an (R, z) run, whose lines may
+ * cross the axis (R signed), and along the axes a run mirrors (`shown`: only where the view
+ * shows the images, as lines drawn in it go), else 0.
+ */
+const profileXLo = (shown = false, c: SimConfig = cfg): number[] => {
+  if (!c) return [0, 0, 0];
+  if (revolvable(c)) return [-1, 0, 0];
+  if (c.problem.geometry === 'spherical' || c.problem.geometry === 'cylindrical') return [0, 0, 0];
+  const mir = shown ? mirrorShown(c, view) : [0, 1, 2].map((a) => a < c.ndim && !!c.symmetry?.[a]);
+  return mir.map((m) => (m ? -1 : 0));
+};
 
 /** A profile's values as sampled at a line's points (profileLine): an (R, z) run's odd fields with their sign flipped across the axis. */
 const axisSigned = (values: Float32Array, line: { neg?: Uint8Array }, field: number) => profileAxisSigned(values, line.neg, AXIS_ODD_FIELDS.has(field));
@@ -4468,6 +4587,8 @@ function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<Array
   const [pa, pb] = [a, b].map((f) => axes.map((k) => fracPos(cfg, f[k], k)));
   // An (R, z) run: the points across the axis sampled at their mirror images.
   const neg = revolvable(cfg) ? profileAxisFold(points) : undefined;
+  // A mirrored run: the points in the mirror images sampled where the run computes them.
+  if (!neg && cfg.symmetry?.some(Boolean)) profileMirrorFold(points, cfg.symmetry);
   return { points, s: distances(pa, pb, count), neg };
 }
 
@@ -4960,6 +5081,8 @@ async function apiProfile(o: { from?: number[]; to?: number[]; field?: string | 
     projection = o.projection;
   }
   if (o.show === 'add' && profiles.length >= MAX_PROFILES) throw new Error(`profile: at most ${MAX_PROFILES} lines on show at once`);
+  // (Black holes in vacuum: the wave and the constraint are formed only when asked for.)
+  if (SPACETIME_DERIVED.includes(f.field)) s.spacetimeNeeds?.(true);
   const r = await profileOf(s, a, b, { ...f, projection }, o.n);
   if (o.show) {
     // On show alone: its field alone. Added: its field first, the panel's others kept, and the
@@ -5193,7 +5316,7 @@ async function runQuery() {
     const thing = thingAt(px, py);
     const f = thing ? thingPos(thing) : await boxPointAt(px, py);
     // The network's graph needs the cell's species, which come with its stencil.
-    let c = f ? await probeAt(s, f, netGraphShown()) : null;
+    let c = f ? await probeAt(s, f, netGraphShown() || (relativistic(cfg) && !!cfg.problem.mhd)) : null;
     if (s !== sim || !queryPoint || tool !== 'query' || pin) return;
     // An (R, z) run across its axis: the cell's mirror image there, at -R with v_R and v_phi
     // (B_R and B_phi) the other way, as the components in the plane.
@@ -5387,7 +5510,7 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
           num('m-speed', 'Speed', Math.hypot(...st.vel.slice(0, dims)), 'velocity');
         }
       }
-      if (c) txt('head', 'Gas there', '', 'head');
+      if (c) txt('head', cfg.spacetime ? 'Metric there' : 'Gas there', '', 'head');
       owner = '';
     }
     if (!('star' in thing)) {
@@ -5420,7 +5543,7 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
         else num('s-rate', 'Density fed in', source.rate, [1, -3, -1] as unknown as Measure);
         if (!m && Math.hypot(...source.vel) > 0) num('s-vel', 'Gas leaves at', source.vel, 'velocity');
       }
-      if (c) txt('head', 'Gas there', '', 'head');
+      if (c) txt('head', cfg.spacetime ? 'Metric there' : 'Gas there', '', 'head');
       owner = '';
     }
   }
@@ -5440,6 +5563,91 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
       num('held', name, c.held.value, fieldMeasure(view.field, cfg.eosParams.gamma));
     }
     txt('held-note', 'Held', 'only the field shown and density');
+  } else if (c && cfg.spacetime) {
+    // Black holes in vacuum: the cell holds the metric's fields as the view draws them
+    // (gr/z4c_blocks_show.wgsl), and no gas.
+    if (!thing) num('pos', 'Position', c.pos, 'length');
+    num('dx', 'Cell size', c.dx, 'length');
+    num('st-lapse', 'Lapse α', c.u1[0], null);
+    num('st-chi', 'Conformal factor χ', c.u1[1], null);
+    num('st-k', 'Mean curvature K', c.u1[2], null);
+    num('st-shift', 'Shift |β|', c.u2[2], null);
+    // (The wave and the constraint are formed only while one of them is the field shown.)
+    if (SPACETIME_DERIVED.includes(view.field)) {
+      num('st-psi4', 'Wave r ψ4 (Re, Im)', [c.u2[0], c.u2[1]], null, `(${fmt3(c.u2[0])}, ${fmt3(c.u2[1])})`);
+      num('st-ham', 'Hamiltonian constraint', c.u1[3], null);
+    }
+    // (With the metric's own cells read, for a pinned cell: what the constraints leave there.)
+    const z = metricCell(c);
+    if (z) {
+      num('st-theta', 'Θ', z.theta, null);
+      if (!SPACETIME_DERIVED.includes(view.field)) num('st-ham', 'Hamiltonian constraint', z.ham, null);
+    }
+    txt('st-note', 'Gas', 'none: vacuum');
+  } else if (c && relativistic(cfg)) {
+    // Relativistic gas: the state is (D, S, E), and the gas itself comes from it on the cell's
+    // metric (ui/rel_cell.ts), as the view's fields do.
+    const gamma = cfg.eosParams.gamma;
+    const rel = relInput(c);
+    const m = rel?.metric[13] ?? null;
+    const b = c.u2[3] === -1 ? null : c.stencil?.b?.[13];
+    const q = m ? relPrim(c.u1, c.u2, m, gamma, b ? [b[0], b[1], b[2]] : null, rel?.ks?.[13] ?? null) : null;
+    if (!thing) num('pos', 'Position', c.pos, 'length');
+    num('dx', 'Cell size', c.dx, 'length');
+    if (c.block) {
+      const bk = c.block;
+      num('level', 'Level', bk.level, null, `${bk.level} of ${cfg.amrLevels}`);
+      txt('block', 'Block', `(${bk.coords.join(', ')}), slot ${bk.slot}`);
+      if (bk.indicator === null) txt('indicator', 'Indicator', 'not yet read');
+      else num('indicator', 'Indicator', bk.indicator, null, `${fmt3(bk.indicator)} (split ${cfg.refineHi}, merge ${cfg.refineLo})`);
+    }
+    if (c.u2[3] > 0.5) txt('solid', 'Obstacle', 'solid cell; gas held for later', 'solid');
+    if (!q || !m) txt('rel-none', 'Gas', m ? 'none here' : 'its metric is not at hand');
+    else {
+      const g = relState(q, m, gamma);
+      const eos = cellEos(c).eos;
+      const eint = q.p / (gamma - 1);
+      const cs = relSound(g, gamma);
+      num('rho', 'Density', g.rho, 'density');
+      num('vel', 'Velocity', g.v, 'velocity');
+      // (An (R, z) run's third component is the one about the axis, where the orbit is.)
+      if (cylindrical(cfg)) num('vel-phi', 'Velocity φ', g.v[2], 'velocity');
+      num('speed', 'Speed', g.speed, 'velocity');
+      num('lorentz', 'Lorentz factor', g.W, null);
+      // (W v over the sound's own W_s c_s, as the Mach number field has it.)
+      num('mach', 'Mach number', cs > 0 ? (g.W * g.speed * Math.sqrt(Math.max(1 - cs * cs, 0))) / cs : 0, null);
+      num('p', 'Pressure', g.p, 'pressure');
+      num('T', 'Temperature', eos.temperature(g.rho, eint), 'temperature');
+      num('cs', 'Sound speed', cs, 'velocity');
+      if (u.label('specificEnergy')) num('e', 'Internal energy', eint / g.rho, 'specificEnergy');
+      else num('e', 'Internal energy', eint / g.rho, null, `${fmt3(eint / g.rho)} per mass`);
+      if (g.B) {
+        num('rel-b', 'Field in the gas’s frame', Math.sqrt(Math.max(g.b2, 0)), null);
+        num('rel-sigma', 'Magnetization σ', g.b2 / g.rho, null);
+      }
+      if (rel!.curved) {
+        num('rel-lapse', 'Lapse α', g.alpha, null);
+        num('rel-shift', 'Shift β', [...m.beta], null);
+        num('rel-en', 'Energy −u_t', -g.ult, null);
+        // A metric that evolves beside the gas, its own cells read (a pinned cell).
+        const z = metricCell(c);
+        if (z) {
+          num('st-chi', 'Conformal factor χ', z.chi, null);
+          num('st-k', 'Mean curvature K', z.K, null);
+          num('st-ham', 'Hamiltonian constraint', z.ham, null);
+        }
+        const hole = metricOf(cfg);
+        if (hole && !cfg.metric?.together) {
+          // About the hole's axis, per unit rest mass: x u_y - y u_x, or R u_phi in (R, z).
+          const x = c.pos.map((v, a) => v - hole.pos[a]);
+          num('rel-l', 'Angular momentum u_φ', cylindrical(cfg) ? x[0] * g.ul[2] : x[0] * g.ul[1] - x[1] * g.ul[0], null);
+        }
+      }
+      // What the run stores, per unit of the grid's volume.
+      num('rel-d', 'Rest mass D', c.u1[0], 'density');
+      num('E', rel!.curved ? 'Energy E' : 'Energy τ', c.u2[0], null, `${fmt3(c.u2[0])} per volume`);
+      num('scalar', 'Scalar', c.u2[2] / c.u1[0], null);
+    }
   } else if (c) {
     const eos = cellEos(c).eos;
     const rho = c.u1[0];
@@ -5483,7 +5691,12 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
   cellPop.querySelector('.title')!.textContent = title;
   const pinned = !!pin;
   queryView.setRows(rows, pinned);
-  if (pinned && c?.stencil) setEquations(c);
+  if (pinned && c?.stencil && cfg.spacetime) {
+    // Black holes in vacuum: the metric's own equations, on its own cells about this one.
+    if (c.spacetime) queryView.setEquations(metricCell(c)!.equations, `No gas here: the metric itself evolves. ${z4cNote(c.spacetime, false)}`);
+    else queryView.setEquations(null, 'No gas here: the metric itself evolves, by the Z4c form of Einstein’s equations with the moving-puncture gauge. Its cells here are not at hand.');
+  }
+  else if (pinned && c?.stencil) setEquations(c);
   else queryView.setEquations(null);
   showNetGraph(c?.held ? null : c);
   // A new reading of the pinned cell: add it to the series.
@@ -5663,6 +5876,45 @@ function massSinkRate(pos: number[]): number {
   return k;
 }
 
+/**
+ * A relativistic run's metric about a cell, for its primitives and its equations (ui/terms_rel.ts):
+ * flat space, a black hole's closed form at each place, or the stored metric the probe read
+ * (the cell's alone without a stencil). Null where a stored metric was not read.
+ */
+function relInput(c: CellProbe): RelInput | null {
+  const gamma = cfg.eosParams.gamma;
+  const hole = metricOf(cfg);
+  if (!hole) return { gamma, metric: new Array(27).fill(FLAT_METRIC), curved: false, unit: true, exact: true };
+  if (hole.stored) {
+    if (!c.metric) return null;
+    const metric = c.stencil?.metric ?? new Array(27).fill(null);
+    if (!metric[13]) metric[13] = c.metric;
+    return { gamma, metric, curved: true, unit: false, exact: false, rate: hole.evolving ? (c.stencil?.metricRate ?? null) : null };
+  }
+  // (As the shaders: inside a least radius the metric is that radius's, gr/metric.wgsl gr_rmin.)
+  const rz = cylindrical(cfg);
+  const rMin = Math.max(0.25 * hole.excise, 0.05 * hole.mass);
+  const at = Array.from({ length: 27 }, (_, n) => {
+    const o = [(n % 3) - 1, (Math.floor(n / 3) % 3) - 1, Math.floor(n / 9) - 1];
+    return holeMetric({ mass: hole.mass, spin: hole.spin }, [0, 1, 2].map((a) => c.pos[a] + (a < cfg.ndim ? o[a] * c.dx : 0) - hole.pos[a]), rz, rMin);
+  });
+  return { gamma, metric: at.map((m) => m.stored), ks: at.map((m) => m.ks), curved: true, unit: true, exact: true };
+}
+
+/**
+ * A metric that evolves, at a cell whose probe read its fields (CellProbe.spacetime): its
+ * equations and a few of its numbers (ui/terms_z4c.ts), with what the cell's gas weighs in them
+ * where the run has gas. Null where the metric's cells were not read.
+ */
+function metricCell(c: CellProbe): Z4cCell | null {
+  if (!c.spacetime) return null;
+  if (cfg.spacetime) return z4cEquations(c.spacetime);
+  const m = c.metric ?? null;
+  const gamma = cfg.eosParams.gamma;
+  const q = m && c.u2[3] <= 0.5 ? relPrim(c.u1, c.u2, m, gamma) : null;
+  return z4cEquations(c.spacetime, q && m ? admMatter(relState(q, m, gamma), m) : { rho: 0, S: [0, 0, 0], Sij: [0, 0, 0, 0, 0, 0] });
+}
+
 /** The pinned cell's equations, to the queryView. */
 function setEquations(c: CellProbe) {
   const ce = cellEos(c);
@@ -5689,6 +5941,21 @@ function setEquations(c: CellProbe) {
   const omega = [rot[0], rot[1], fd ? fd.omega : rot[2]];
   const shear = cfg.problem.shear;
   const cosmo = cosmologyOf(cfg);
+  const rel = relativistic(cfg) ? relInput(c) : null;
+  if (relativistic(cfg)) {
+    const list = rel
+      ? relEquations({ ndim: cfg.ndim, sph, cyl, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, gext: [0, 0, 0], masses: [], cooling: cfg.cooling, coolParams: cfg.coolParams, calm: 0, species: cfg.problem.species?.length ? { names: cfg.problem.species } : null }, rel)
+      : null;
+    // A metric that evolves beside the gas: its equations too, with what the cell's gas weighs in them.
+    const st = c.spacetime;
+    const z = metricCell(c);
+    if (st && z) {
+      queryView.setEquations([...(list ?? []), ...z.equations], `${list && rel ? `${relNote(rel, !!cfg.problem.mhd)} ` : ''}${z4cNote(st, true)}`);
+      return;
+    }
+    queryView.setEquations(list, list && rel ? relNote(rel, !!cfg.problem.mhd) : '');
+    return;
+  }
   const list = cellEquations({
     ndim: cfg.ndim, sph, cyl, dx: c.dx, stencil: c.stencil!, pos: c.pos, eos: ce.eos, eosAt: ce.at, gext: cfg.gext,
     masses: sph ? [] : massesNow().filter((m) => !m.massless).map((m) => ({ gm: m.gm, pos: m.pos, soft: m.soft })),
@@ -5967,6 +6234,8 @@ const VEL_ARROW = 48;
 function holeOutlines(): string {
   const m = cfg ? metricOf(cfg) : null;
   if (!m) return '';
+  // (A lensed view shows the hole's shadow: the outline, drawn straight, would be in the wrong place.)
+  if (view.lensed && lensKind(cfg, view)) return '';
   const at = projector();
   const a = m.spin;
   const rH = horizon(m);
@@ -6027,13 +6296,16 @@ function holeOutlines(): string {
  * equator and two meridians. One around both holes, once there is one, is drawn alone.
  */
 function spacetimeOutlines(): string {
-  const run = sim?.spacetime;
-  if (!run || !cfg) return '';
+  const star = sim?.starHorizon;
+  const horizons = sim?.spacetime?.tallies.horizons ?? (star ? [star] : []);
+  if (!horizons.length || !cfg) return '';
+  // (A lensed view shows a hole's shadow: the horizon, drawn straight, would be in the wrong place.)
+  if (view.lensed && lensKind(cfg, view)) return '';
   const at = projector();
   const N = 96;
   const flat = flatView();
   let out = '';
-  for (const h of run.tallies.horizons) {
+  for (const h of horizons) {
     // The surface along the unit vectors e1, e2 from its center.
     const curve = (e1: number[], e2: number[]) => {
       let d = '';
@@ -7085,13 +7357,19 @@ function syncSpeciesFields(sel: HTMLSelectElement) {
   const radGroup = [...sel.querySelectorAll('optgroup')].find((g) => g.label === 'Radiation');
   if (radGroup) radGroup.hidden = !rad;
   // An evolving metric shows its own fields, and no gas.
+  // (A star with its metric shows the gas, and of the metric the lapse, chi and the shift.)
   const st = !!cfg.spacetime;
+  const star = !!cfg.metric?.together;
   for (const g of sel.querySelectorAll('optgroup')) {
-    if (g.label === SPACETIME_GROUP) g.hidden = !st;
-    else if (st) g.hidden = true;
+    if (g.label === SPACETIME_GROUP) {
+      g.hidden = !st && !star;
+      for (const o of g.querySelectorAll('option')) o.hidden = star && !SPACETIME_STAR_FIELDS.includes(Number(o.value));
+    } else if (st) g.hidden = true;
     else if (g !== radGroup && g.label !== 'Magnetic field') g.hidden = false;
   }
-  if (st !== SPACETIME_FIELDS.includes(view.field)) view.field = st ? SPACETIME_FIELDS[0] : 0;
+  if (star) {
+    if (SPACETIME_FIELDS.includes(view.field) && !SPACETIME_STAR_FIELDS.includes(view.field)) view.field = 0;
+  } else if (st !== SPACETIME_FIELDS.includes(view.field)) view.field = st ? SPACETIME_FIELDS[0] : 0;
   if (!rad && RADIATION_FIELDS.includes(view.field)) view.field = 0;
   // The Lorentz factor, only for a relativistic run.
   const sr = cfg.relativity === 'special' || cfg.relativity === 'general';
@@ -7169,6 +7447,8 @@ function updateRange(d: Diagnostics) {
 
 /** The field and scale the view's lo and hi were last set for (rangeSet), as rangeKeyNow() says it. */
 let rangedFor = '';
+/** The field a setup's own color range (its view.lo and view.hi) is held for, while it is. */
+let heldRangeField: number | null = null;
 const rangeKeyNow = () => `${view.field}|${view.species}|${view.log && !LINEAR_FIELDS.has(view.field)}`;
 /** The view's lo and hi were just set for the field shown. */
 function rangeSet() {
@@ -7229,9 +7509,9 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['★ max', 'Mass of the most massive star', 'star_mass_max'],
   ['H', 'An evolving metric: the Hamiltonian constraint left over, as a norm over the metric’s cells (read every 1 M). The true metric keeps it at zero; it is the error of the run, and one that grows without end is a run going wrong', 'metric_ham'],
   ['M', 'An evolving metric: the momentum constraint left over, as a norm over the metric’s cells', 'metric_mom'],
-  ['α min', 'An evolving metric: the least lapse, at a puncture: it falls from its start to about 0.02 to 0.1 and stays there', 'metric_lapse_min'],
+  ['α min', 'An evolving metric: the least lapse. At a puncture it falls from its start to about 0.02 to 0.1 and stays there; at the center of a star it is 0.67 for 1.4 solar masses, and falls toward 0 as one collapses', 'metric_lapse_min'],
   ['blocks', 'An evolving metric: blocks of 16³ cells in its mesh now', 'metric_blocks', true],
-  ['M hole 1', 'An evolving metric: the mass of the first hole, from its horizon’s area and spin (found every 2 M); once the two are within one horizon, that one’s', 'metric_mass_1'],
+  ['M hole 1', 'An evolving metric: the mass of the first hole, from its horizon’s area and spin (found every 2 M); once the two are within one horizon, that one’s. With a star: the mass of the hole it collapsed to, once a horizon is found', 'metric_mass_1'],
   ['M hole 2', 'An evolving metric: the mass of the second hole, from its horizon', 'metric_mass_2'],
   ['a hole 1', 'An evolving metric: the first hole’s spin J / M² along z, from its horizon (the merged hole’s once there is one)', 'metric_spin_1'],
   ['sep', 'An evolving metric: the coordinate distance between the two punctures', 'metric_separation'],
@@ -7533,8 +7813,9 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     else if (c.col === LI_COL) show = !!cfg && cosmologyOf(cfg) !== null && !cfg.problem.mhd;
     else if (radCol(c.col)) show = rad;
     else if (starCol(c.col)) show = hasStars() && (c.col !== STAR_LUM_COL || starLight() > 0);
-    else if (holeCol(c.col)) show = cfg?.relativity === 'general';
-    else if (stCol(c.col)) show = !!cfg?.spacetime;
+    else if (holeCol(c.col)) show = cfg?.relativity === 'general' && !cfg.metric?.together;
+    // (A star with its metric: the constraints, the least lapse and the mass of the hole it may leave.)
+    else if (stCol(c.col)) show = !!cfg?.spacetime || (!!cfg?.metric?.together && [0, 1, 2, 4].includes(c.col - ST_COL));
     // (An evolving metric has no gas: its tallies are not shown.)
     else if (fdm && c.col >= 4 && c.col <= 6) show = false;
     else if (c.col >= 3 && c.col < BURN_COL) show = !cfg?.spacetime;
@@ -7597,6 +7878,9 @@ const setHud = liveText(hud);
 
 /** The popup with column `col`'s whole run, beside its number. */
 function showDiagPlot(col: number, anchor: HTMLElement) {
+  // No run built yet (the first still loading, or no WebGPU adapter): nothing to plot, and no
+  // units to plot it in.
+  if (!cfg) return;
   diagHover = col;
   diagPop.hidden = false;
   const r = anchor.getBoundingClientRect();
@@ -7620,7 +7904,7 @@ function hideDiagPlot() {
   diagPop.hidden = true;
 }
 function drawDiagPlot() {
-  if (diagHover < 0) return;
+  if (diagHover < 0 || !cfg) return;
   const c = DIAG_COLS[diagHover];
   const rows = diagHistory.rows;
   const u = units();
@@ -8114,7 +8398,8 @@ function tick(now: number) {
     refreshContourHover();
     renderer.densityCut = densityCut();
     renderer.slice = sliceLayout();
-    s.spacetimeNeeds?.(SPACETIME_DERIVED.includes(view.field));
+    // (The wave and the constraint are formed for the view, or for a profile that plots one.)
+    s.spacetimeNeeds?.(SPACETIME_DERIVED.includes(view.field) || (profiles.length > 0 && profileFields.some((f) => SPACETIME_DERIVED.includes(f.field))));
     // A range the user fixed is not found anew (updateRange reads it only with Auto on).
     renderer.wantRange = autoEl.checked;
     syncFrameTurn();
@@ -8505,7 +8790,8 @@ const api = installApi(
         twoD: cfg.ndim < 3,
         light: view.light,
         status: sim ? statusLine(sim, false) : '',
-        oneD: oneDChip(cfg)?.text,
+        oneD: viewChip()?.text,
+        chipTag: viewChip()?.tag,
       };
     },
     setRecording(size) {

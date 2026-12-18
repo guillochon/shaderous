@@ -16,9 +16,17 @@ import { meshFilesFor } from '../geometry/store';
 import type { SetupSpec } from '../setup/spec';
 import type { SimConfig } from '../sim';
 import type { BlockAt, LeafState } from './init_cpu';
+import { starsKept } from '../gr/star_pair_solve';
+import type { StarsSolution } from '../reference/star_pair';
 
 export type InitRequest =
-  | { kind: 'setup'; key: string; job: number; setup: SetupSpec; box: number; cfg: Omit<SimConfig, 'problem'>; n: number; dx0: number; levels: number; meshes: Record<string, Uint8Array> }
+  | {
+      kind: 'setup'; key: string; job: number; setup: SetupSpec; box: number; cfg: Omit<SimConfig, 'problem'>; n: number; dx0: number; levels: number; meshes: Record<string, Uint8Array>;
+      /** The run's metric holds functions (a star's, setup/parts/tov.ts): the worker takes the metric its own compiling of the setup gives. */
+      metricFromSetup?: boolean;
+      /** Several stars' solved data (gr/star_pair_solve.ts), so that no worker solves them again. */
+      stars?: { key: string; solution: StarsSolution }[];
+    }
   | { kind: 'indicators'; key: string; job: number; blocks: (BlockAt & { sub: number })[] }
   | { kind: 'leaves'; key: string; job: number; blocks: (BlockAt & { index: number })[] };
 
@@ -46,9 +54,18 @@ const STALL_MS = 60_000;
 
 let pool: Worker[] | null | undefined;
 let runs = 0;
+/**
+ * Pools dropped after a failure. A pool that failed is made anew at the next start, up to this
+ * many times a page: a worker's module that did not load once (a dev server answering a dozen
+ * workers' first imports at once) had every later start of the page built on it, at minutes
+ * each for a large one (random test seeds 60049 and 60072).
+ */
+let failures = 0;
+const MAX_FAILURES = 3;
 
 /** The workers, made on first use; null where there are none to be had or too few cores to gain. */
 function workers(): Worker[] | null {
+  if (pool === null && failures > 0 && failures < MAX_FAILURES) pool = undefined;
   if (pool !== undefined) return pool;
   pool = null;
   try {
@@ -67,13 +84,17 @@ function workers(): Worker[] | null {
 
 /** Drop the pool after a failure, so the next run builds on the page. */
 function disable(why: string) {
-  console.warn(`initial state: workers failed (${why}); building on the page`);
+  failures++;
+  console.warn(`initial state: workers failed (${why}); building on the page${failures < MAX_FAILURES ? ', and a new pool tried next time' : ''}`);
   for (const w of pool ?? []) w.terminate();
   pool = null;
 }
 
+/** What a worker's error event says: a plain Event (no message) is a script that did not load. */
+const workerError = (e: Event) => new Error((e as ErrorEvent).message || 'a worker’s script did not load, or the worker was stopped');
+
 /** The configuration without what cannot cross to a worker, or null if a worker could not rebuild it. */
-function shareable(cfg: SimConfig): { plain: Omit<SimConfig, 'problem'>; setup: SetupSpec } | null {
+function shareable(cfg: SimConfig): { plain: Omit<SimConfig, 'problem'>; setup: SetupSpec; metricFromSetup: boolean } | null {
   try {
     const setup = cfg.problem.setup;
     if (cfg.restart || !setup) return null;
@@ -83,9 +104,18 @@ function shareable(cfg: SimConfig): { plain: Omit<SimConfig, 'problem'>; setup: 
     const keys = new Set([...Object.keys(base), ...Object.keys(mine)]);
     for (const k of keys) if (k !== 'box' && base[k] !== mine[k]) return null;
     const plain = Object.fromEntries(Object.entries(cfg).filter(([k, v]) => k !== 'problem' && typeof v !== 'function'));
+    // A metric that holds functions (a star's): shared if it is the one the setup compiles to,
+    // which a worker then makes for itself.
+    let metricFromSetup = false;
+    if (typeof cfg.metric?.stored === 'function') {
+      const made = compiledFrom(setup).overrides.metric;
+      if (!made || made.stored !== cfg.metric.stored || made.together?.data !== cfg.metric.together?.data || JSON.stringify(made) !== JSON.stringify(cfg.metric)) return null;
+      delete plain.metric;
+      metricFromSetup = true;
+    }
     structuredClone(plain);
     structuredClone(setup);
-    return { plain: plain as Omit<SimConfig, 'problem'>, setup };
+    return { plain: plain as Omit<SimConfig, 'problem'>, setup, metricFromSetup };
   } catch {
     return null;
   }
@@ -101,21 +131,27 @@ export class InitRun {
 
   /** Set the workers up for this run, or null to build on the page. */
   static async start(cfg: SimConfig, n: number, dx0: number, levels: number): Promise<InitRun | null> {
-    const ws = workers();
-    const share = ws && shareable(cfg);
-    if (!ws || !share) return null;
-    const key = `run${++runs}`;
-    const run = new InitRun(ws, key);
-    try {
-      await run.all((w, job) => {
-        // (The mesh files the setup refers to: a worker compiles the setup itself. Each builds its own distance field.)
-        w.postMessage({ kind: 'setup', key, job, setup: share.setup, box: cfg.problem.box, cfg: share.plain, n, dx0, levels, meshes: meshFilesFor(share.setup) } satisfies InitRequest);
-        return (m) => m.kind === 'ready';
-      }, READY_MS);
-      return run;
-    } catch (e) {
-      disable(String(e));
-      return null;
+    // (A pool whose workers did not come up is made anew once, here: workers() then gives a fresh one.)
+    for (let tries = 0; ; tries++) {
+      const ws = workers();
+      const share = ws && shareable(cfg);
+      if (!ws || !share) return null;
+      const key = `run${++runs}`;
+      const run = new InitRun(ws, key);
+      try {
+        await run.all((w, job) => {
+          // (The mesh files the setup refers to: a worker compiles the setup itself. Each builds its own distance field.)
+          w.postMessage({
+            kind: 'setup', key, job, setup: share.setup, box: cfg.problem.box, cfg: share.plain, n, dx0, levels, meshes: meshFilesFor(share.setup),
+            metricFromSetup: share.metricFromSetup, stars: cfg.metric?.together?.prepare ? starsKept() : undefined,
+          } satisfies InitRequest);
+          return (m) => m.kind === 'ready';
+        }, READY_MS);
+        return run;
+      } catch (e) {
+        disable(String(e));
+        if (tries >= 1) return null;
+      }
     }
   }
 
@@ -140,7 +176,7 @@ export class InitRun {
           if (m.kind === 'error') return finish(new Error(m.message));
           if (accept(m) && --left === 0) finish();
         };
-        const onErr = (e: ErrorEvent) => finish(new Error(e.message || 'worker error'));
+        const onErr = (e: Event) => finish(workerError(e));
         w.addEventListener('message', onMsg);
         w.addEventListener('error', onErr);
         off.push(() => {
@@ -205,9 +241,9 @@ export class InitRun {
             feed(w);
           }
         };
-        const onErr = (e: ErrorEvent) => {
+        const onErr = (e: Event) => {
           failed = true;
-          finish(new Error(e.message || 'worker error'));
+          finish(workerError(e));
         };
         // A reply that could not be read on this side: its chunk would never be answered.
         const onBadMsg = () => {

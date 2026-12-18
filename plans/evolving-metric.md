@@ -11,8 +11,8 @@ black hole of its mass. Two black holes with momentum (Bowen-York data,
 `src/reference/bowen_york.ts`) orbit twice and merge: the energy radiated and the final spin
 are within 2% of the published run at cells of $`M/32`$ and within 0.6% at $`M/64`$, the
 merger 14% and 6% late (section 9).
-Open: the wave of two holes converges at about order 2.8 (section 6); no magnetic field on a
-stored or evolving metric (sections 7, 8). Nothing is offered as an option or a preset yet (stage 7).
+The wave of two holes converges (its 2.8 over 70 M was noise trailing the wave: section 10). Open: no magnetic field on a
+stored or evolving metric (sections 7, 8). Black holes in vacuum and a star with its gas are options and presets (stage 7, section 10).
 
 ## 1. Goal
 
@@ -26,7 +26,7 @@ docs/numerics.md section 31 stays as it is, for runs whose gas is too light to m
 |---|---|---|
 | 1 | Done. Float64 reference of the metric's evolution and the standard testbeds; the same rounded to float32. Decided that the plan goes on | Medium |
 | 2 | Done. Vacuum on the GPU, uniform grid: the testbeds, one black hole held for $`1000M`$ | Large |
-| 3 | Done; refinement boundaries are fourth order, the wave of two holes converges at about order 2.8. Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
+| 3 | Done; refinement boundaries are fourth order, the wave of two holes converges (its 2.8 over 70 M was noise trailing the wave, section 10). Vacuum on blocks: refinement that follows the holes, outgoing-wave edges, two holes head-on, the wave and the ring-down | Large |
 | 4 | Done, without a magnetic field. Gas on a stored metric that does not evolve: the fixed-metric tests of section 31 again, a star in a frozen metric | Medium |
 | 5 | Done on the uniform grid; not on refined blocks, no moving star. Gas and metric together: a star at rest, its oscillations, its collapse to a black hole | Medium |
 | 6 | Orbiting black holes: initial data with spin and momentum, the metric on per-block timesteps, a few orbits and a merger | Large |
@@ -375,7 +375,7 @@ Results (2026-12-11, RTX 3080, Chrome):
   "Refinement boundaries" below; the box's edges as on the uniform grid), rate, and sums. One timestep
   for all blocks, half the finest cell. A re-mesh is the fill pass reading the old tree and
   writing the new leaves. 571 bytes a cell (four state sets and the ghosted one).
-- **One level is the uniform grid** (`nr-blocks-uniform`): the same bits after 20 steps.
+- **One level is the uniform grid** (`nr-blocks-uniform`): the same bits after 20 steps, when measured. On Chrome 159 and Apple metal-3 (relaxed math, 2026-12) the two modules round the same text differently: under 1 unit of float32 rounding after 1 step, spread evenly over every distance from a face between blocks, 24.5 after 20. The test now looks for a wrong ghost where one would show, at the faces after 1 step.
 - **One hole on six levels** (`nr-blocks-hole`, an octant of side $`128M`$, cells of $`4M`$ at
   the edge and $`M/8`$ at the hole, 43 blocks, $`200M`$ in 20 s): the Hamiltonian constraint
   beyond $`2M`$ at most $`10.8\times10^{-6}`$, the horizon's mass within 0.88% of 1 throughout.
@@ -433,7 +433,7 @@ Results (2026-12-11, RTX 3080, Chrome):
   theirs. The single hole runs at 27 million cells a second, against 29 million before (a
   ghost reads 216 cells where it read 64 or 8, and looks its leaf up once a block, not once a
   cell).
-- **Convergence of the wave of two holes: about order 2.8** (`nr-wave-convergence`; holes
+- **Convergence of the wave of two holes: about order 2.8 over 70 M** (since found to be noise trailing the wave, section 10: "The order of the two holes' wave") (`nr-wave-convergence`; holes
   $`2.303M`$ apart, $`\psi_4`$ at $`20M`$ for $`70M`$). The test as first written compared
   three meshes that were not the same shape: with blocks of 16 cells and 2, 3 and 4 root
   blocks, each mesh refined different regions, and the ratio of the differences was 2.38. It
@@ -600,6 +600,10 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
   against the published 1.450** ([Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024),
   table II; the same star in a fixed metric, stage 4, rings at 2.66 kHz, so this tests the
   coupling).
+  Since 2026-12-16 the test runs the star at rest to $`t = 300`$ and pushed to 900 (the two
+  runs to 1200 took 50 minutes on Apple metal-3, 116 ms a step; now 24.8): at rest the drift
+  is at most 2.6%, the rest mass within 3e-6, the constraint 2.1e-4 to 3.1e-5; pushed, the
+  fundamental mode is still at 1.441 kHz.
 - **The box must be large.** The same star in a box that ends 1.5 radii from the center, at
   either resolution tried (21.7 and 43 cells a radius, whole or as an octant), rings louder
   and louder: the fundamental mode grows from 6% to 12% in $`t = 1000`$ and the run then
@@ -675,6 +679,9 @@ Done on the uniform grid, `MetricGpu` with a `Sim` on the same cells (`src/gr/co
   0.33%, 0.59%: not falling with the cell, so what is left is not resolution alone), and at
   $`t = 100`$ 1.429, 1.424, 1.425. The largest Hamiltonian constraint, at the center where
   the slices stretch, rises with resolution (0.021, 0.028, 0.038).
+  Since 2026-12-16 the test runs 32^3 alone (1 minute; a horizon at 57.5, mass at its largest
+  1.459, at the end 1.424): 128^3 took about 1.8 hours on Apple metal-3, and the multigrid
+  wants a power of two, so nothing between 64 and 128.
 - **Not done.** A magnetic field with an evolving metric (none on a stored metric yet:
   section 7). The Valencia $`\tau`$ (see above). The migration of an unstable star to the
   stable branch. Two stars, or stars superposed. A star crossing a fixed boundary between
@@ -944,6 +951,20 @@ whole face, so it is not done.
   textures for 888, **1.76 GB**, 643 s for 300 M where the whole space took 1085 s. Radiated 3.59% (whole space 3.52%), angular momentum inside
   radius 8 0.627, two orbits, common horizon at 180, final mass 0.9561 and spin 0.6860
   (0.9560 and 0.6865), Hamiltonian constraint at most 3.5e-5.
+  On Apple metal-3 (2026-12) the run was not finite at t = 290: the hole followed after the
+  merger wandered a few hundredths about the axis of the turn, its cubes and its twin's took a
+  block more on one side or the other, and the mesh was built again almost every advance (348
+  re-meshes, 44 before the merger); the blocks at the corners of the levels about it (4 and 8
+  from the axis) were each time formed again from coarser ones, and the constraints grew there
+  from t = 235. A hole nearer its twin than the finest cell is now put on the axis
+  (`Holes.advance`): 44 re-meshes, constraint at most 5.0e-5, radiated 3.589%, final spin
+  0.6871, 28.0 minutes.
+  Since then `nr-orbit` and `nr-orbit-fine` run in half the space, and `nr-orbit-half`, the
+  same run, is gone: on Apple metal-3 the whole space took 57.7 minutes and 1.6 hours, the half
+  27.9 and 46.1. `nr-orbit`: 2.00 orbits, radiated 3.589%, J inside 8 0.628, spin from it
+  0.681, from the ring-down 0.673, of the horizon 0.687. `nr-orbit-fine`: 1.84 orbits to the
+  lapse below 0.3 at 160.5, the peak of psi4_22 at 216.5, radiated 3.537%, J inside 8 0.6336,
+  spin from it 0.687, from the ring-down 0.670; constraint at most 1.2e-3, 5.7e-6 at the end.
 - **Not measured.** The cost of the windows in time on its own (the half-space orbit takes
   0.59 of the whole one's time for half its blocks, so it is not large).
 
@@ -1020,30 +1041,51 @@ cancels), and two things then go wrong:
   than light can have. With that alone the two-step run at -9.99 passed; -10.001 still
   failed both ways, in the gas itself: a cell's momentum went from 7e-9 to 1e-5 to 3e3 in
   two steps, the metric finite until the gas was not.
-- **The gas itself**, which is not cured. Tried and not kept: gas thinner than a limit
-  made air at rest after every update, as codes for neutron stars do (an option
-  `metric.air`, in `amr/update.wgsl`). With the limit at 1e-6 of the central density all
-  six runs (three places, both ways of forming ghost cells) were finite at 90, but the test
-  itself (to 200) then failed at 131, where without it it passes; with the limit at 1e-5
-  and 1e-4 the three places failed at 127, 7 and 19, and at 45, 127 and 45. Gas denser than
-  the limit reaches the speed limit as well, and the limit's edge is one more jump.
+- **The gas itself**: a first reset to air (every thin cell replaced by air of the air's
+  density) was not a cure: at a limit of 1e-6 of the central density six runs were finite
+  at 90 but the test (to 200) failed at 131, and at 1e-5 and 1e-4 runs failed sooner.
 
-So: `nr-star-moving` passes as it is written (x0 = -10, either way of forming ghost cells
-to 90, the direct way to 200, rerun with the change above), and whether a star started
-elsewhere crosses the box is chance. What would cure it is not known. The likely source is
-float32 at the star's edge: the last cell of the star has 5% of the central density and the
-next 1e-8 of it, so the rounding of the star's fluxes (1e-7 of them) is many times the
-air's own energy, and its tau says it is fast and hot. Candidates not tried: a floor on
-tau from the gas's own internal energy (the dual energy the Newtonian solver has), air much
-denser than 1e-8, the limit made part of the recovery of primitives and not a reset after.
+**What the thin gas does** (measured: the largest |S|/D and heat over D of any cell, with
+where, every 40 steps; a star at rest for comparison). The air is at rest and the star's
+gravity is a neutron star's: it falls in, |S|/D rising by 0.017 a unit of time (M/R^2) to
+0.5 at the surface, where it is shocked to a heat of 0.1 to 0.3 of its rest mass. That
+much is physics, and the star at rest has it too, without harm (|S|/D under 2). Behind a
+moving star the hot gas is left as an outflow from the surface (0.4 c in cells of 6e-9),
+it is in pressure balance with air a hundred times thinner, whose heat per mass is then a
+hundred times more, and from t = 30 on tens of thousands of cells have |S| over D of 100 and
+more and heat of 10 D. A cell handed more momentum than its energy has (|S|^2 over
+tau (tau + 2D), which no gas has) is rebuilt by the recovery at the speed limit, where it
+holds 49 D of energy it never had: the last step to a failure. The Riemann solver (HLL for
+HLLC), the limiter (minmod for MC) and denser air (1e-6, 1e-4 for 1e-8) change when, not
+whether: all three have thousands of cells over |S| = D by t = 45.
 
-Rerun with this in (2026-12-12): `nr-head-on`, `nr-spin`, `nr-orbit`, `nr-star`,
-`nr-star-collapse`, `nr-star-moving`, all passing (`nr-star-blocks` passed with the air
-option set, and was not run again without it).
+**Two changes cure it** (2026-12-12):
 
-Not done: the direct way is still the default with gas. The uniform grid's tests
-(`nr-star`, the collapses) have the same air and were not tried with the star started
-elsewhere.
+- `hydro/advance.wgsl`, with an evolving metric: a cell's momentum is cut to what its
+  energy has, |S|^2 <= tau (tau + 2 D) as the slices' observers count them (with margins
+  for float32: 1% and a speed of 1e-3). Alone: two of three starting places ran to 200, the
+  third failed at 67, and the fast hot gas was there as before.
+- `SimConfig.metric.air` (`{ rho, p, under }`; `GR_AIR` in the relativity slot,
+  `amr/update.wgsl` and `hydro/update.wgsl`): gas whose density (rho W) is under `under` is
+  brought to rest after every update **at its own density**, on the air's adiabat. No mass
+  is made or lost, the air no longer falls, and nothing thin is hot. `starBlocksRun` sets
+  it at 1e-6 of the central density (100 times the air's).
+
+With both, seven runs to 200 (x0 = -10.001, -9.99, -10, -10.3, -9.7 the direct way;
+-10.001 and -9.99 with ghost cells in two steps): all finite, the largest constraint
+6.8e-4 and 1.0e-4 at the end in each, the star moved 12.0, its rest mass within 2e-6, and
+|S|/D at 0.5 (the fall of gas just above the limit) but for moments at 1 to 2 in a few
+hundred cells. With the first kind of reset in place of this one (and the cut) three runs
+were finite too, but the star lost 2e-4 of its mass and cells at |S| = 100 D came and went.
+
+Rerun with these in: `nr-star`, `nr-star-blocks`, `nr-star-moving`, `nr-star-collapse`, all
+passing.
+
+Not done: the direct way is still the default with gas (the two steps could be again);
+the reset without the cut was not run; the uniform grid's tests (`nr-star`, the collapses)
+get the cut but set no air, and were not tried with the star started elsewhere; the cut
+applies only with an evolving metric, though special relativity's recovery rebuilds at the
+speed limit the same way.
 
 ### The order of the two holes' wave, looked at again (2026-12-12)
 
@@ -1059,8 +1101,57 @@ neither is the cause:
   0.07158 and 0.07183% (differences in the ratio 4.9, order about 3.5), where the default
   place gives 0.0747, 0.0738, 0.0740, not even in order.
 
-Still not found. Not tried: the ratio by time window (the burst of junk radiation against
-the wave after it), and a fourth, finer resolution.
+**Found (2026-12-12): the scheme converges; the 2.8 is noise that trails the wave.** The
+three runs again with the whole series kept (the wave at r = 6, 9, 12, 16, 20 and 22, and
+the lapse, chi and K at four points from (1,1,1) to (12,12,12)):
+
+- **The lapse and chi converge at order 3.75 to 3.8** at all four points and in every span
+  of time (ratios of 5.4 to 5.5, fourth order being 5.94); K at 3.2 to 3.5.
+- **The wave itself converges faster than fourth order between these three.** At r = 20
+  over t = 25 to 45 the waves differ by 2.0% and 0.21%, a ratio of 9.5 (the coarsest, with
+  holes 8 cells across, is not yet in the regime where the ratio means an order); at every
+  radius the finer two agree to 0.1 to 0.2% while the wave passes.
+- **After the wave, noise.** The difference of the finer two then rises to about 1e-5 at
+  every radius alike (the wave falls as 1/r, this does not), irregular from one sample to
+  the next, and later the farther out: above 4e-6 at t = 32, 37, 46 and 53 for r = 9, 12,
+  16 and 22 (read then as a speed of 0.6 and waves a few cells long; neither is so, see
+  below). At r = 20 over t = 45 to 70, where the
+  wave has decayed, the differences are 10.6% and 2.9% of it, ratio 3.6. The ratio over all
+  70 M (3.78) is this, not the scheme's order.
+- **Dissipation decides it.** At 0.05, 0.2 and 0.5 the ratio over 70 M is 3.77, 3.78 and
+  7.44 (orders 2.8, 2.8, 4.6) and the differences 7.9 and 2.1%, 5.5 and 1.46%, 15.2 and
+  2.05%: more dissipation removes the noise (its irregular part falls by 2 to 3) and adds
+  an error of its own that converges; less leaves more noise. 0.2 has the smallest errors
+  and stays.
+
+`nr-wave-convergence` now also asks for the ratio over the wave (t = 25 to 45) to be above
+fourth order's and the finer two to agree there within 0.4%, and reports the span after.
+
+**Where the noise is made (2026-12-12): at the refinement boundaries near the holes.**
+Looked at more closely it is not waves a few cells long, and the 0.6 above was wrong:
+
+- The fourth difference of A_xx and K within every leaf, by radius and time (blocks of
+  12), shows nothing after the wave inside r = 24: it stays at float32's floor (5e-7 at
+  r = 16 to 24) from t = 2 to 70. The only thing that moves is the first burst, at the
+  speed of light.
+- The spectrum of the finer two's difference over t = 38 to 70 has two parts: one at the
+  wave's own period (16; a shift in time of the ring-down, 60 to 70% of it at r = 6 and
+  9), and one of period 3 to 6, 9 to 18 cells long, which is most of it from r = 12 out
+  (8e-6 of 1.06e-5 at r = 16). That part at one radius matches the same at the next
+  2.5 and 3.5 later for radii 3 and 4 apart: it travels outward at the speed of light. It
+  is a resolved wave that differs between resolutions, small at r = 6 and present from
+  r = 9: outside where level 3 ends.
+- **With every level about a hole half again as wide** (reach of 6 blocks for 4: the
+  levels end 3, 6 and 12 from a hole for 2, 4 and 8; 1387 blocks for 589) that part falls
+  by 4 to 10 at r = 12, 16 and 22 (at r = 16, 8.1e-6 to 6.7e-7 in the band of periods 4 to
+  5), no tone appears at a longer period, and the finer two differ at r = 20 by 0.61% over
+  70 M for 1.46%, by 1.19% for 2.94% after t = 45, and by 0.16% for 0.21% over the wave.
+
+So the trailing wave is made where the field near the merged hole crosses from one level
+to the next, 2 to 8 M from the holes, and what is left with wider levels is mostly the
+ring-down's shift in time. Not done: which of the three boundaries (the mesh has one reach
+for all); the coarsest run with wide levels, so no ratio; the presets keep their reach
+(wider costs 2.4 times the blocks). A finer fourth resolution was not run.
 
 ### Done (2026-12-12): files
 
@@ -1072,11 +1163,228 @@ at 20, loaded, run to 30: constraint 1.13484e-4 against 1.13484e-4 never stopped
 1.7228e-4 against 1.7223e-4. Not tested: the orbit preset's file (about 320 MB), a file
 written compressed from the page, the headless runner.
 
+### Done (2026-12-12): a star with its gas on the page
+
+- **How it sits in the page.** The uniform grid's pair of the tests (`GasAndMetric`: a `Sim`
+  whose gas is on a stored metric, and a `MetricGpu` on the same cells) is made by
+  `Sim.create` when `SimConfig.metric.together` is given (the metric's data, the gas's
+  gamma, the step in cells). `Sim.encodeSteps` then hands the steps to `stepTogether`, which
+  submits them itself: whole steps up to the end time, a stop (`tStop`) or a movie's frame
+  (the nearest step boundary, as `hydro/clock.wgsl` holds there), one shorter step to land on
+  a stop (`GasAndMetric.stepShort`: the metric by the two halves of what is left), and after
+  that the gas's own held step, so the clock reads dt = 0 as for any run. It returns the
+  steps submitted, never 0: the API's `run` reads the clock only after steps it was told of
+  (returning 0 at a stop hung `runTo`). `reset` gives the metric its data again.
+- **Setup.** The part `tov` (central density, K, starting pressure as a fraction of the
+  balanced one; at the origin; `setup/parts/tov.ts`) with `physics.metric.evolve`, at most
+  one, not beside punctures. `physics.relativity` stays off in the document: compiling sets
+  general relativity, the stored metric of the star, a lapse floor of 0.1, the air (1e-8 of
+  the central density) and floors under it. The rules that keep gas physics, gravity,
+  fields, the adaptive mesh and other parts out are the black holes' (`metric.blocked`).
+  The random tests can draw one (a full box of 32).
+- **Presets** (group General relativity, family Relativistic star): the star of 1.4 solar
+  masses ringing (1% less pressure, octant of side 24 at 64^3, to 1200), and the collapse
+  (central density 8e-3, 2% less pressure, octant of side 8 at 64^3, to 100).
+- **Tallies and picture.** `Diagnostics.spacetime` with the constraints, the least lapse and
+  the horizon's mass (the panel shows those four rows beside the gas's own; the hole's
+  accretion rows of a fixed metric are hidden). The horizon is looked for from the page's
+  diagnostics reads once the lapse is under 0.15, every 0.5 of time at most, and outlined
+  like the black holes'. The status line names the hole's mass, a constraint grown
+  thirtyfold past 0.01, and a field no longer finite (the run then stops stepping).
+- **Measured on the page** (RTX A5000, 64^3, 22 steps a second in both). Ringing: rest mass
+  1.50617 at t = 35, 70, 105 and 140; the largest density (as D) 3.755e-3, 3.897e-3,
+  3.759e-3, 3.632e-3 (the mode's period is 140); least lapse 0.669, 0.665, 0.669, 0.673; the
+  Hamiltonian constraint 2.1e-4 at the start, 2.0e-5 at 140; 140 in 64 s. Collapse: least
+  lapse 0.274 at 0, 0.160 at 40, 0.099 at 50; a horizon at the reads of t = 54, 58, 62, 70,
+  85 and 100 of mass 1.426, 1.453, 1.448, 1.436, 1.449, 1.424 (the star's is 1.447; the
+  test `nr-star-collapse`, which looks at every step, first finds it at 51 to 52, and takes 124 s for the same steps: the page adds no cost of its own); 100 in 145 s. A full box (no mirrors,
+  side 40, 64^3) to t = 8: rest mass 1.50612, momentum 1e-6. Restart and play checked.
+
+### Done (2026-12-12): a star's metric as pictures, and in saved states
+
+- **Pictures.** For a star run the field menu's Spacetime group offers the lapse, chi and the
+  size of the shift beside the gas's fields. They come from the stored metric the gas is on,
+  which `gr_at` has set for the cell (`render/field_value.wgsl`, `GR_STORED`): the lapse,
+  (sqrt(gamma))^(-2/3), |beta|. K, the constraint and psi4 are not offered (nothing forms
+  them on the uniform grid). Found on the way: the Spacetime group was offered in every
+  run's menu (the rule that hides a group with nothing left in it showed it again); it is
+  now hidden but for black holes and stars.
+- **Saved states.** `Sim.saveTogether` puts the metric's 22 fields and the gas's two state
+  textures, as they are, in `Snapshot.spacetime` (the black holes' layout with one block:
+  the whole grid; `info.kind` is `star`, with the steps taken), so files and checkpoints
+  hold them with no new format. `Sim.create` with a restart loads both
+  (`MetricGpu.load`, the state textures written over what the file's primitives gave) and
+  refuses a state without them. Measured on the page: the collapse saved at t = 30 (a file
+  of 30 MB), run to 40; loaded, the diagnostics at 30 are the same numbers, and at 40 the
+  energy is -0.72493963 against -0.72493970 never stopped, the constraint 2.23982e-3
+  against 2.23984e-3, the least lapse the same to every digit shown.
+- **The primitives of a file, `stats`, `slice` and `probe`** (fixed 2026-12-12). They were
+  converted as in flat space (`io/capture.ts` gave `metricAt` a hole of mass 0), so the
+  density was the conserved one: 3.7e-3 at the center of the star of 1.28e-3. Now
+  `capture.ts` reads the stored metric's three textures (`StoredMetricTextures.read`) and
+  `primitivesFrom` recovers each cell with its own (`storedPrim`: the normal observers'
+  state from the densitized one, then the recovery of `reference/sr.ts`; a unit test takes
+  `storedCons` there and back). On the page: `stats` gives a largest density of 1.2799e-3
+  at t = 20 and `probe` 1.2746e-3 at the center cell at t = 0, with the pressure
+  1.608e-4 = 0.99 * 100 rho^2. A run with a magnetic field on a stored metric (none is
+  offered) keeps the old route.
+
+### Done (2026-12-12): a star on the adaptive mesh, on the page
+
+- **The pair.** `AmrSim.create` makes it once the gas is built (`pairMetric`): a
+  `MetricBlocks` on `meshForGas` of the gas's tree, over the same box and root blocks, its
+  origin the box's low corner from the star's place, outgoing faces, `tg.data` set on it, and
+  `GasAndMetricBlocks`. `encodeSteps` hands the steps to `stepTogether` (as `Sim`'s: whole
+  steps to the end, a stop or a movie's frame, one shorter to land on a stop, then the gas's
+  own held step). Each step is `GasAndMetricBlocks.stepNow`: nothing while the gas awaits an
+  answer (`stepsResume`; `encodeSteps` then returns 0 and the callers wait, as for any
+  adaptive run); else the metric's half, the gas's step, the metric's half. Should the gas
+  take no step after the metric's first half, the half is remembered and not taken again.
+  `reset` re-meshes the metric to the gas's new tree and sets its data again.
+- **Setup.** `physics.metric.evolve` with a `tov` part now takes `domain.amr` (not with
+  mirrors or per-block timesteps: the option rule says so; holes still refuse it). Compiling
+  sets the air (`metric.air`, as the test's), `refineRho` and `refineDense` at a thousandth
+  of the central density, `refineHi` 2, `refineLo` 1, and no per-block timesteps. The part
+  has `pos` and `vx` (the boost of `reference/tov.ts`, along x only), on the uniform grid too.
+  `SimConfig.metric.together` carries the velocity (where the horizon is looked for: the
+  start plus velocity times time) and `keep`, the star's radius.
+- **The metric's mesh about the hole.** In the first collapse on blocks the gas's blocks
+  coarsened once the gas had fallen in, the metric's followed, and the least lapse rose
+  from 0.053 to 0.105 between t = 80 and 90 on cells of 0.75. The metric now stays at its
+  finest within the star's radius of where the star is (`GasAndMetricBlocks.also`): 176
+  blocks of the metric over 64 of gas, the least lapse 0.030 at 85 and 0.028 at 100, the
+  horizon's mass 1.4452, 1.4459, 1.4460 at 76, 85, 100. The mesh is rebuilt only when the
+  gas's is, so a hole that goes on moving after its gas is gone would leave that zone: not
+  looked at.
+- **Tallies, picture, numbers.** `Diagnostics.spacetime` as the uniform grid's, with the
+  metric's blocks; the horizon by `z4c_holes.ts` `horizon` on the blocks; the status line
+  names both meshes' blocks. The lapse, chi and shift pictures needed nothing (the gas's
+  atlas holds the stored metric). `capture.ts` reads the stored metric of the leaves
+  (`AmrSim.readLeafMetric`) for the primitives: `stats` gives 7.86e-3 for the star of 8e-3.
+- **Measured on the page** (RTX A5000): see docs/numerics.md. The boosted star's data take
+  21 s to set up (the extrinsic curvature is differenced at every cell on the page's
+  thread), against 4 s at rest. The page's own play loop was run for 271 steps.
+- **Not run:** the GPU tests `nr-star-blocks` and `nr-star-moving` (their path,
+  `GasAndMetricBlocks.step`, is unchanged).
+
+### Done (2026-12-12): saved states of a star on the adaptive mesh
+
+- **What is saved** (`AmrSim.saveTogether`, in `Snapshot.spacetime`, so files and
+  checkpoints hold it with no new format): the metric's leaves (level, place) and their 22
+  fields, as the black holes' run saves its own; then the gas's two state textures leaf by
+  leaf, two leaves packed into each further "block" of the metric's size (level -1), the
+  gas's leaves listed in `info` (`kind: 'star-blocks'`, with the steps and the time).
+- **Going on.** The gas's tree is the file's (`levelAt`, as any adaptive restart). The
+  metric's mesh is built from the saved leaves (every ancestor of one is split), its fields
+  loaded (`MetricBlocks.load`), and the gas's leaves written into the atlas over what the
+  file's primitives gave. A file without them is refused.
+- **Reset after loading** returned the gas to the file's state and the metric to the
+  star's starting data, on the uniform grid too (not looked at when that was written). Both
+  now return the metric to the saved state.
+- **Measured on the page** (box 48, 128 cells finest, a star moving at 0.2 from x = -6;
+  file of 61 MB): saved at 10, run to 20; loaded, the diagnostics at 10 are the same
+  numbers; at 20 the constraint 3.4880196e-3 and the least lapse are the same to every
+  digit, the energy -0.31600171 against -0.31600178. Loaded, run to 13, reset, run to 16:
+  the constraint 3.901325e-3 against 3.901324e-3 never stopped. The same on the uniform
+  grid: 9.134545e-5 against 9.134748e-5.
+
+### Done (2026-12-12): two stars, and a star moving any way
+
+- **The data** (`reference/tov.ts` `boostedStars`): gamma_ij - delta_ij, beta^i and the
+  lapse less 1 of each star (boosted along its own velocity, any direction) summed; K_ij from
+  the time derivative of that sum, each star's part carried at its velocity. One star gives
+  `boostedStar`'s slice (unit test), which is how `vy` and `vz` are done. `conformal()` takes
+  the metric alone for its differencing, so the curvature's own differences are not repeated
+  twelve times a cell: two stars on 288 blocks set up in 24 s.
+- **Not a solution of the constraints** (and since replaced for two stars: next section).
+  The Hamiltonian constraint starts at 2.5e-4 (norm). Each star is in the other's psi, and
+  its rest mass with it: 3.376 for two stars of 1.506, 24 apart.
+- **Setup.** Two `tov` parts with `domain.amr` (the rule refuses two on the uniform grid:
+  the hole's place is read off the adaptive mesh's leaves). Each is painted where it is
+  denser than what is under it, its velocity the slice's observers' ((v + beta) / lapse with
+  the summed shift and lapse). The air is the denser star's, K the first's.
+- **Where the hole is** (`together.track`, `AmrSim.holeAt`): nowhere until the least lapse
+  is below 0.15 (the dense gas keeps both meshes fine), then the cell of least lapse among
+  the gas's leaves, kept while the least lapse stays within two cells of it or half the
+  horizon's radius (the gas's cells coarsen over the hole). The metric's fine zone and the
+  horizon search are about it. Only a converged surface is reported: just after the stars
+  meet the look along radii alone gave 3.66 and 3.38 before settling at 3.085.
+- **Measured on the page**: see docs/numerics.md. The gas's mass goes from 3.376 at 66 to
+  3e-4 at 90 (the gas inside the lapse's floor is let go, as in one star's collapse). A
+  single star along y at 0.2 (128 cells, box 48): the constraint at 10 is 5.16e-3, the same
+  as along x.
+- **Not looked at:** stars passing off-center or in orbit, unequal stars, a saved state of
+  two, two holes at once (one place is tracked: the least lapse's).
+
+### Done (2026-12-12): two stars' data solved for
+
+- **The equations** (`reference/star_pair.ts`, float64): conformal thin-sandwich, conformally
+  flat, K = 0. Laplacian(psi) = -2 pi psi^5 E - psi^-7 A^2 / 8; Laplacian(lapse psi) = lapse
+  psi (2 pi psi^4 (E + 2 S) + 7 psi^-8 A^2 / 8); the vector Laplacian of the shift = 16 pi
+  lapse psi^4 S^i + 2 A_ij d_j (lapse psi^-6), with A_ij = psi^6 (L beta)_ij / (2 lapse).
+  Each star's gas moves as a whole at its velocity V: v^i = (V^i + beta^i) / lapse.
+- **Each star keeps its balance and its rest mass.** A constant added to psi across a star
+  is the star in coordinates c^2 times smaller: psi = c psi_0(c^2 r), lapse psi = a c (lapse
+  psi)_0(c^2 r), rho = rho_0(c^2 r), exactly a solution again. Each star gets its c and a
+  from the fields at its center, each pass.
+- **Only the remainder is on the lattice.** psi = 1 + sum of c (psi_0 - 1) + u, and the same
+  for lapse psi with w: the stars' own parts, whose sources are large and end in a corner at
+  the surface, are exact, and u, w (5.7e-3 and 1.6e-2 at most for the preset) are smooth.
+  The lattice and its direct Laplacian solve are the black holes' (`bowen_york.ts`, now
+  exported); the shift by Bowen's potentials (four Laplacians, compact sources); derivatives
+  by three-point differences. Spacings of 1, 0.75 and 0.5 agree to 1e-5 in c, 3e-4 in the
+  total mass, 1e-4 in the gas's velocity; the run uses 1 (302,400 points, ten passes).
+- **Unit test** (`star_pair.test.ts`): one star at rest leaves nothing to solve; for two,
+  the Hamiltonian and momentum constraints are differenced between the lattice's points from
+  what a run is given, and hold to 3% and 5% of their largest terms on a lattice of 1.5.
+- **On the page.** `prepareStars` (gr/star_pair_solve.ts) solves in a worker, 7 s, awaited
+  by `AmrSim.create` before the gas is laid down; the result is kept by what was asked, so
+  the setup compiled again finds it. Asked for without that, it is solved where it is asked
+  for. The fields are read by the cubic through four points (the six of the holes' data cost
+  45 s of the load on the page's thread; now 30 s in all, of which the solve is 7).
+- **Measured:** see docs/numerics.md. Rest mass 3.027 (added metrics: 3.376; two stars
+  alone: 3.012, the 0.5% being the gas's Lorentz factor on a star that is not flattened).
+  Hamiltonian constraint at the start 4.4e-5 against 2.5e-4. Horizon 2.79 against the
+  solve's total mass 2.783 (added metrics: 3.09).
+- **Not looked at:** the central density's fall of 4% before the stars touch (tides, or the
+  grid: one moving star was not run as long on this mesh); stars in orbit or passing
+  off-center; unequal stars; a spacing-of-lattice study in the run itself. 
+- **The load, faster (2026-12-13).** Of 31 s, 15.6 s were the gas laid down on the page's
+  thread (6.7 million samples of the setup, indicators and leaves): the initial-state
+  workers (amr/init_pool.ts) refused a configuration whose metric holds functions. They now
+  take it when the metric is the one the setup compiles to (each worker makes it for
+  itself), and are sent the solved stars so that none solves again. In a built page: 20 s
+  (solve 7.1, pipelines 2.3, gas 5.6, the metric's fields 3.2 on the page, the rest 1.5),
+  the start the same to every digit. One star's runs take the workers too. Under the
+  development server eleven workers started at once all fail to load (a single one loads),
+  so there the gas is still laid down on the page: not looked into.
+
+### Done (2026-12-13): two stars in orbit
+
+- **Preset** `relativistic-star-orbit` (2026-12-13: now 0.137 with 0.00115 inward, box 192 on three levels; at 0.14 in the box of 96 the stars merged after one turn; docs/numerics.md has the runs. What follows is the first version): 1.4 each, 30 apart, vy of -0.14 and 0.14. Numbers in
+  docs/numerics.md: half a turn in 432, a turn in about 870, 28.1 to 30.7 apart, followed
+  to t = 525 on the page (45 s for 25 of time, 428 blocks of the metric).
+- **The start is slow in coordinates**: 7.3 degrees in the first 25, 8.7 in the next, 10 and
+  more after 75. The data's shift is opposite to a star's motion and most of it (0.11 of
+  0.15 at the center of one star), so the gas is nearly at rest to the slice's observers;
+  the run's shift condition (damping 2) drops the data's shift within a time of 1 and
+  builds its own. Not tried: starting the shift's own variable so that the data's shift
+  stays.
+- **Slower than Newton, as it should be.** From rest at 30 the stars reach 22.5 at t = 100
+  (Newton: merged by 87). Total mass over separation is 0.09 to 0.17 on the way, so the
+  far clock's time is a fifth to a third longer; no missing factor.
+- **Not done:** more than 0.6 of a turn; a circular start (0.14 was a guess: the orbit goes
+  in to 28 a quarter turn on and out to 30.7 at half a turn); the waves; the mesh following
+  the stars was not looked at beyond the count of blocks; an inspiral to merger (thousands
+  of time units from 30 apart).
+
 ### Not done
 
-- **Gas with the evolving metric on the page**: the `tov` part and the star presets
-  (ringing, collapsing). `coupled.ts` runs them in the tests only; the page's adaptive mesh
-  would have to be the one the metric follows.
+- **Mirrors with the adaptive mesh.**
+- **K, the constraint and the wave as pictures** for a star run.
+- **Speed**: 22 steps a second at 64^3, the same as the test's; what it is made of was not looked at.
+- **The random GPU tests** were not run with the new part (the unit test that every feature
+  can be placed passes).
 - **The picture is a resample** on a uniform grid of the box drawn (128 cells across by
   default): the fine cells at a hole are not seen, and the blocks of the metric's mesh are
   not drawn. Probes, profiles and statistics read that grid.

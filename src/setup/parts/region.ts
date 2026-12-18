@@ -201,15 +201,18 @@ export function regionPainter(part: RegionPart, ctx: PaintContext): Painter {
   let pEnergy: ((rho: number) => number) | null = null;
   if (part.energy !== undefined) {
     if (part.shape.type !== 'sphere') throw new Error('a region with a total energy must be a sphere');
+    // The cells counted along the grid's own axes: a line in 1D, a disk in 2D, a ball in 3D.
     const reach = Math.ceil(radius / dx) + 1;
-    const flat = ctx.ndim === 2;
     const [i0, j0, k0] = center.map((c) => Math.floor(c / dx));
+    const span = (axis: number) => (ctx.ndim > axis ? reach : 0);
     let count = 0;
-    for (let k = flat ? 0 : -reach; k < (flat ? 1 : reach); k++)
-      for (let j = -reach; j < reach; j++)
+    for (let k = -span(2); k < Math.max(span(2), 1); k++)
+      for (let j = -span(1); j < Math.max(span(1), 1); j++)
         for (let i = -reach; i < reach; i++) {
-          const [a, b, c] = [i0 + i + 0.5, j0 + j + 0.5, flat ? 0 : k0 + k + 0.5];
-          if (Math.hypot(a - center[0] / dx, b - center[1] / dx, flat ? 0 : c - center[2] / dx) * dx < radius) count++;
+          const a = i0 + i + 0.5 - center[0] / dx;
+          const b = ctx.ndim > 1 ? j0 + j + 0.5 - center[1] / dx : 0;
+          const c = ctx.ndim > 2 ? k0 + k + 0.5 - center[2] / dx : 0;
+          if (Math.hypot(a, b, c) * dx < radius) count++;
         }
     const eDep = part.energy / (Math.max(count, 1) * dx ** ctx.ndim);
     pEnergy = (rho) => ctx.eos.pressure(rho, eDep);

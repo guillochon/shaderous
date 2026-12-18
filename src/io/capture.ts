@@ -171,6 +171,9 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
       return cyl ? { ...m, l: [m.l[0], m.l[2], m.l[1]] } : m;
     };
   }
+  // A stored metric (a star's, evolving beside the gas): each cell's as the textures hold it now.
+  if (sim instanceof Sim && sim.storedMetric) rel.stored = await sim.storedMetric.read([sim.n, sim.ny, sim.nz]);
+  if (sim instanceof AmrSim && sim.storedMetric && sim.together) rel.stored = await sim.readLeafMetric();
   // Radiation (radiation/passes.ts): its energy and flux, in the gas's frame, as Er and Fr1-3.
   const rad: Record<string, Float32Array> = {};
   if ((sim instanceof Sim || sim instanceof AmrSim) && sim.rad) {
@@ -203,7 +206,8 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
   // 6 million cells, all that time on the page's one thread, which drives the run too.
   const defer = !!opts.deferPressure && cfg.relativity !== 'special' && eosSolves(cfg.eos);
   // Black holes with the metric evolved: the metric's own run (the cells above are its picture).
-  const spacetime = sim instanceof Sim && sim.spacetime ? await sim.spacetime.save() : undefined;
+  // (A star whose metric evolves beside it: the metric and the gas's state as it is, Sim.saveTogether.)
+  const spacetime = sim instanceof Sim && sim.spacetime ? await sim.spacetime.save() : (sim instanceof Sim || sim instanceof AmrSim) && sim.together ? await sim.saveTogether() : undefined;
   // Fuzzy dark matter: the wavefunction itself (the cells above are its fluid fields).
   const quantum = sim instanceof Sim && sim.quantum ? await sim.quantum.readPsi() : undefined;
   const prim = primitivesFrom(cfg, u1, u2, X, opts.lazyPressure || defer, rel);

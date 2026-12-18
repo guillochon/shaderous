@@ -66,9 +66,33 @@ export function bondi(bh: BlackHole, o: BondiOptions): (x: V3) => GrPrim {
     }
     return Math.exp(0.5 * (lo + hi));
   };
+  // T depends on r alone, and each solve above takes some 400 evaluations of f: the start of a
+  // run on blocks samples the flow hundreds of millions of times (minutes on one thread; random
+  // test seed 60049, gr-bondi on 256^3 blocks, never loaded). So ln T is solved on a grid in
+  // ln r, filled as it is reached, and read between its nodes by the cubic through four of
+  // them: an error of order STEP^4, some 1e-12.
+  const STEP = 1 / 1024;
+  const nodes = new Map<number, number>();
+  const node = (i: number) => {
+    let v = nodes.get(i);
+    if (v === undefined) nodes.set(i, (v = Math.log(temperature(Math.exp(i * STEP)))));
+    return v;
+  };
+  const tabulated = (r: number): number => {
+    const s = Math.log(r) / STEP;
+    if (!Number.isFinite(s)) return temperature(r);
+    const i = Math.floor(s);
+    const t = s - i;
+    const [a, b, c, d] = [node(i - 1), node(i), node(i + 1), node(i + 2)];
+    if (!Number.isFinite(a + b + c + d)) return temperature(r);
+    // (Lagrange's cubic through the nodes at -1, 0, 1, 2.)
+    return Math.exp(
+      (-t * (t - 1) * (t - 2) * a) / 6 + ((t + 1) * (t - 1) * (t - 2) * b) / 2 - ((t + 1) * t * (t - 2) * c) / 2 + ((t + 1) * t * (t - 1) * d) / 6,
+    );
+  };
   return (x: V3): GrPrim => {
     const r = Math.hypot(x[0], x[1], x[2]);
-    const T = temperature(r);
+    const T = tabulated(r);
     const rho = Math.pow(T / o.K, n);
     const ur = -C1 / (r * r * Math.pow(T, n));
     const k = (2 * M) / r;

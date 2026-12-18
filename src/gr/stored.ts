@@ -3,8 +3,9 @@
 // from flat space, in three textures every pass of the run reads. Filled once here from a
 // function of position; stage 5 fills them from the evolved fields instead.
 import { GR_RATE_BINDING, GR_STORED_BINDING } from '../gpu/shaders';
-import { setSharedBinding, tex3d, writeTexture } from '../gpu/device';
+import { readTexture, setSharedBinding, tex3d, writeTexture } from '../gpu/device';
 import { ksRadius, type BlackHole, type V3 } from '../reference/gr_metric';
+export { storedPrim } from './stored_prim';
 
 /** A metric at a point: alpha - 1, beta^i, and gamma_ij - delta_ij as (xx, xy, xz, yy, yz, zz). */
 export interface StoredMetric {
@@ -77,6 +78,15 @@ export function storedCons(rho: number, v: V3, p: number, m: StoredMetric, gamma
   return { D: sg * D, S: [sg * (rho + e + p) * ut * ul[0], sg * (rho + e + p) * ut * ul[1], sg * (rho + e + p) * ut * ul[2]], E: sg * (D * en1 + (e + p) * ut * en - p) };
 }
 
+/** Each cell's metric from the three textures' numbers, cell o at 4 * o of each. */
+export function storedCells(t0: Float32Array, t1: Float32Array, t2: Float32Array): (o: number) => StoredMetric {
+  return (o) => ({
+    alpha1: t0[4 * o],
+    beta: [t0[4 * o + 1], t0[4 * o + 2], t0[4 * o + 3]],
+    gamma: [t1[4 * o], t2[4 * o], t2[4 * o + 1], t1[4 * o + 1], t2[4 * o + 2], t1[4 * o + 2]],
+  });
+}
+
 /** The textures of a run's stored metric, shared with every pass that reads the slot. */
 export class StoredMetricTextures {
   private tex: GPUTexture[];
@@ -131,6 +141,16 @@ export class StoredMetricTextures {
     m.rate = [0, 1, 2].map((q) => make(`stored metric rate ${q} (blocks)`));
     m.share();
     return m;
+  }
+  /** The metric of each cell as the textures hold it now (a uniform grid's; cell o of nx * ny * nz). */
+  async read(dims: [number, number, number]): Promise<(o: number) => StoredMetric> {
+    const [nx, ny, nz] = dims;
+    const [t0, t1, t2] = await Promise.all(this.tex.map((t) => readTexture(this.device, t, nx, 4, nz, ny)));
+    return storedCells(t0, t1, t2);
+  }
+  /** The fields' three textures (alpha - 1 and beta; gamma's diagonal; the rest of gamma), to read. */
+  get fields(): readonly GPUTexture[] {
+    return this.tex;
   }
   /** The six textures a metric that evolves writes: the fields' three, their rates' three. */
   get targets(): readonly GPUTexture[] {

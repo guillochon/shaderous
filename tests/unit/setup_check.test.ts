@@ -109,11 +109,45 @@ describe('checkSetup', () => {
   it('finds a flow whose gas all starts below the density floor, where asked (random test seed 32147)', () => {
     // A first core of 1e-10.8 g/cm3 in units of 1 g/cm3, under the floor of 1e-10.
     const units = { length: { unit: 'pc', value: 1 }, density: { unit: 'g/cm3', value: 1 }, velocity: { unit: 'km/s', value: 1 } };
-    const doc = setup({ domain: { ndim: 3, n: 64, amr: 0, box: 1, units: units as never }, physics: { eos: 'ideal', eosParams: { gamma: 1.1 }, gravity: 'off' } }, [{ kind: 'flow', name: 'first-core', logrhoc: -10.8 } as Part]);
+    const doc = setup({ domain: { ndim: 3, n: 64, amr: 0, box: 1, units: units as never }, physics: { eos: 'ideal', eosParams: { gamma: 1.1 }, gravity: 'isolated' } }, [{ kind: 'flow', name: 'first-core', logrhoc: -10.8 } as Part]);
     expect(has(texts(doc, 'error', { sampleFloor: true }), /All the gas starts at or below the density floor/)).toBe(true);
     // Not on the page's own check, which does not build the state; nor for an empty box, which has no flow.
     expect(has(texts(doc, 'error'), /density floor/)).toBe(false);
     expect(has(texts(presetSpec('empty')!, 'error', { sampleFloor: true }), /density floor/)).toBe(false);
+  });
+
+  it('finds Rayleigh-Taylor layers whose pressure goes negative in the box (random test seed 60191)', () => {
+    const rt = (box: number) => setup({ domain: { ndim: 3, n: 64, amr: 0, box } }, [{ kind: 'flow', name: 'rayleigh-taylor', p0: 3.91 } as Part]);
+    expect(has(texts(rt(160), 'error'), /pressure falls to/)).toBe(true);
+    expect(has(texts(rt(1), 'error'), /pressure falls to/)).toBe(false);
+  });
+
+  it('finds gas moving faster than light to the observers of a hole’s slicing (random test seed 60220)', () => {
+    // A region moving at 0.71 beside a spinning hole: past light in the metric's norm within r = 1.8 M,
+    // outside the excised sphere (r = 1), which the page threw on as it built the state.
+    const near = (v: number[]) => setup(
+      { domain: { ndim: 3, n: 128, amr: 0, box: 48 }, physics: { eos: 'ideal', eosParams: { gamma: 4 / 3 }, gravity: 'off', relativity: 'general', metric: { mass: 1, spin: 0.9375, excise: 1 } } as never },
+      [{ kind: 'flow', name: 'gr-torus', rIn: 5, peak: 1.8 } as Part, { kind: 'region', shape: { type: 'half', normal: [0, 0, 1], at: -0.223 }, rho: 18.8, v } as Part],
+    );
+    expect(has(texts(near([0.0228, -0.505, 0.498]), 'error'), /General relativity: the gas .* moves at/)).toBe(true);
+    expect(has(texts(near([0, -0.05, 0.05]), 'error'), /General relativity: the gas/)).toBe(false);
+  });
+
+  it('finds a field too strong for relativistic gas (random test seed 61046)', () => {
+    const tube = (bx: number, relativity: string) => setup({ domain: { ndim: 3, n: 64, amr: 0, box: 1, bc: { lo: [2, 2, 2], hi: [2, 2, 2] } }, physics: { eos: 'ideal', eosParams: { gamma: 1.4 }, relativity } as never }, [{ kind: 'flow', name: 'brio-wu', bx } as Part]);
+    expect(has(texts(tube(71.7, 'special'), 'error'), /field is too strong for its gas/)).toBe(true);
+    expect(has(texts(tube(0.75, 'special'), 'error'), /field is too strong/)).toBe(false);
+    // (Newtonian MHD has no such limit.)
+    expect(has(texts(tube(71.7, 'off'), 'error'), /field is too strong/)).toBe(false);
+    for (const id of ['gr-torus-field', 'gr-torus-field-rz', 'gr-torus-field-amr']) expect(has(texts(presetSpec(id)!, 'error'), /field is too strong/)).toBe(false);
+  });
+
+  it('finds a first core without self-gravity (random test seed 60153)', () => {
+    // A relativistic star's preset (gravity off, G = 0) given a first core: no pressure, every cell on the floor.
+    const units = { length: { unit: 'au', value: 1 }, mass: { unit: 'Msun', value: 1 } };
+    const core = (gravity: string) => setup({ domain: { ndim: 3, n: 64, amr: 0, box: 8, units: units as never }, physics: { eos: 'ideal', eosParams: { gamma: 2 }, gravity } as never }, [{ kind: 'flow', name: 'first-core', logrhoc: -9.25 } as Part]);
+    expect(has(texts(core('off'), 'error'), /self-gravity/i)).toBe(true);
+    expect(has(texts(core('isolated'), 'error'), /self-gravity/i)).toBe(false);
   });
 
   it('finds units that put white dwarf matter of density 1 past its table (random test seed 32455)', () => {

@@ -184,6 +184,64 @@ struct SrRecovered { rho: f32, u: vec3<f32>, p: f32, e: f32, floored: bool }
 // z(v) = v / sqrt(1 - v^2).
 fn sr_zv(v: f32) -> f32 { return v / sqrt(max(1.0 - v * v, 1.0e-30)); }
 
+struct SrRoot { z: f32, W: f32, eps: f32, capped: bool }
+
+// The root of sr_recover for (D, |S|, tau) in the normal observer's frame, D above its floor:
+// z = W v, W, eps, and whether the speed limit held it.
+fn sr_root(D: f32, sn: f32, tau: f32, e0: f32) -> SrRoot {
+  let g = sr_gamma();
+  let q = tau / D;
+  let r = sn / D;
+  let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
+  let k = r / (1.0 + q);
+  // (Widened a little: cold gas has its root at z(k) itself.)
+  var lo = min(sr_zv(0.5 * k) * (1.0 - 1.0e-6), zmax);
+  var hi = select(zmax, min(sr_zv(k) * (1.0 + 1.0e-6), zmax), k < 1.0);
+  var z: f32;
+  var W: f32;
+  var eps: f32;
+  var capped = false;
+  // The speed limit: the root beyond z_max. Held at W_max, the caller rebuilding its state from
+  // these primitives, with the lesser of two heats: the one that keeps its tau (|S| reduced to
+  // match: eps (1 + gamma z^2) = W q - z^2 W / (1 + W)) and the internal energy it had before
+  // (e0), so that the limit only ever takes energy away. With tau's alone, as this first did,
+  // the kinetic energy above the limit became heat: in the emptied center of a 2D blast, where
+  // the gas runs into the limit, hot spots that went off as small blasts. With e0's alone, gas
+  // that had been slower and hotter took its heat to W = 50, where tau holds e W^2: pressures of
+  // 1e17.
+  let Wm = SR_W_MAX;
+  let em = max(Wm * q - zmax * r + zmax * zmax / (1.0 + Wm), 0.0);
+  if (hi >= zmax && zmax - r / (1.0 + g * em) < 0.0) {
+    z = zmax;
+    W = Wm;
+    let etau = max((Wm * q - zmax * zmax * Wm / (1.0 + Wm)) / (1.0 + g * zmax * zmax), 0.0);
+    eps = min(etau, max(e0, 0.0) / max(D / Wm, gr_rho_floor()));
+    capped = true;
+  } else {
+    // Start: the closed form with the internal energy from before.
+    let pg = (g - 1.0) * max(e0, 0.0);
+    let Q = tau + D + pg;
+    let zg = sn / sqrt(max((Q - sn) * (Q + sn), 1.0e-30));
+    z = select(select(0.5 * (lo + hi), sqrt(lo * hi), lo > 0.0), zg, zg > lo && zg < hi);
+    for (var i = 0; i < SR_ITERS; i++) {
+      let Wi = sqrt(1.0 + z * z);
+      let ei = max(Wi * q - z * r + z * z / (1.0 + Wi), 0.0);
+      let h = 1.0 + g * ei;
+      let f = z - r / h;
+      if (f > 0.0) { hi = z; } else { lo = z; }
+      // f' = 1 + r h' / h^2, h' = gamma (q z / W - r + d/dz[z^2 / (1 + W)]).
+      var de = q * z / Wi - r + (2.0 * z * (1.0 + Wi) - z * z * z / Wi) / ((1.0 + Wi) * (1.0 + Wi));
+      if (ei <= 0.0) { de = 0.0; }
+      var zn = z - f / (1.0 + r * g * de / (h * h));
+      if (!(zn >= lo && zn <= hi)) { zn = select(0.5 * (lo + hi), sqrt(lo * hi), lo > 0.0); }
+      z = zn;
+    }
+    W = sqrt(1.0 + z * z);
+    eps = max(W * q - z * r + z * z / (1.0 + W), 0.0);
+  }
+  return SrRoot(z, W, eps, capped);
+}
+
 // Recovery from (D, S, tau) alone (2.4; Galeazzi et al. 2013, appendix C). Unknown z = W v; with
 // q = tau / D, r = |S| / D: W = sqrt(1 + z^2), eps = W q - z r + z^2 / (1 + W), h = 1 + gamma eps,
 // f(z) = z - r / h. The root lies in [z(k/2), z(k)], k = r / (1 + q), capped at the speed limit;
@@ -207,54 +265,23 @@ fn sr_recover(D0: f32, S0: vec3<f32>, tau0: f32, e0: f32) -> SrRecovered {
   if (!(D >= gr_rho_floor())) { D = gr_rho_floor(); floored = true; }
   let tmin = gr_p_floor() / (g - 1.0);
   if (!(tau >= tmin)) { tau = tmin; floored = true; }
-  let q = tau / D;
-  let r = sn / D;
-  let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
-  let k = r / (1.0 + q);
-  // (Widened a little: cold gas has its root at z(k) itself.)
-  var lo = min(sr_zv(0.5 * k) * (1.0 - 1.0e-6), zmax);
-  var hi = select(zmax, min(sr_zv(k) * (1.0 + 1.0e-6), zmax), k < 1.0);
-  var z: f32;
-  var W: f32;
-  var eps: f32;
-  // The speed limit: the root beyond z_max. Held at W_max, the caller rebuilding its state from
-  // these primitives, with the lesser of two heats: the one that keeps its tau (|S| reduced to
-  // match: eps (1 + gamma z^2) = W q - z^2 W / (1 + W)) and the internal energy it had before
-  // (e0), so that the limit only ever takes energy away. With tau's alone, as this first did,
-  // the kinetic energy above the limit became heat: in the emptied center of a 2D blast, where
-  // the gas runs into the limit, hot spots that went off as small blasts. With e0's alone, gas
-  // that had been slower and hotter took its heat to W = 50, where tau holds e W^2: pressures of
-  // 1e17.
-  let Wm = SR_W_MAX;
-  let em = max(Wm * q - zmax * r + zmax * zmax / (1.0 + Wm), 0.0);
-  if (hi >= zmax && zmax - r / (1.0 + g * em) < 0.0) {
-    z = zmax;
-    W = Wm;
-    let etau = max((Wm * q - zmax * zmax * Wm / (1.0 + Wm)) / (1.0 + g * zmax * zmax), 0.0);
-    eps = min(etau, max(e0, 0.0) / max(D / Wm, gr_rho_floor()));
+  var s = sr_root(D, sn, tau, e0);
+  // The density's floor is the rest frame's: where D / W falls below it, the gas is given rest
+  // mass at rest to the normal observers (D to floor W; S and tau as they were: mass at rest
+  // adds as much to E as to D) and its speed solved again, slower for the weight. Taking the
+  // speed first and the floor's density at it, as this did, multiplied the momentum by
+  // floor W / D: a cell held at the floor beside the horizon gained momentum each step until it
+  // reached the speed limit, and its energy (W^2 times the floor's) blew a torus apart
+  // (gr-rz-floors, floors 3e-7 at r = M).
+  if (D < gr_rho_floor() * s.W) {
+    D = gr_rho_floor() * s.W;
     floored = true;
-  } else {
-    // Start: the closed form with the internal energy from before.
-    let pg = (g - 1.0) * max(e0, 0.0);
-    let Q = tau + D + pg;
-    let zg = sn / sqrt(max((Q - sn) * (Q + sn), 1.0e-30));
-    z = select(select(0.5 * (lo + hi), sqrt(lo * hi), lo > 0.0), zg, zg > lo && zg < hi);
-    for (var i = 0; i < SR_ITERS; i++) {
-      let Wi = sqrt(1.0 + z * z);
-      let ei = max(Wi * q - z * r + z * z / (1.0 + Wi), 0.0);
-      let h = 1.0 + g * ei;
-      let f = z - r / h;
-      if (f > 0.0) { hi = z; } else { lo = z; }
-      // f' = 1 + r h' / h^2, h' = gamma (q z / W - r + d/dz[z^2 / (1 + W)]).
-      var de = q * z / Wi - r + (2.0 * z * (1.0 + Wi) - z * z * z / Wi) / ((1.0 + Wi) * (1.0 + Wi));
-      if (ei <= 0.0) { de = 0.0; }
-      var zn = z - f / (1.0 + r * g * de / (h * h));
-      if (!(zn >= lo && zn <= hi)) { zn = select(0.5 * (lo + hi), sqrt(lo * hi), lo > 0.0); }
-      z = zn;
-    }
-    W = sqrt(1.0 + z * z);
-    eps = max(W * q - z * r + z * z / (1.0 + W), 0.0);
+    s = sr_root(D, sn, tau, e0);
   }
+  if (s.capped) { floored = true; }
+  let W = s.W;
+  let z = s.z;
+  let eps = s.eps;
   let rho = max(D / W, gr_rho_floor());
   var p = (g - 1.0) * rho * eps;
   if (!(p >= gr_p_floor())) { p = gr_p_floor(); floored = true; }
@@ -291,31 +318,40 @@ fn sr_recover_entropy(D0: f32, S0: vec3<f32>, sigma: f32, z0: f32) -> SrRecovere
     S = n.up;
     sn = n.sn;
   }
-  let D = max(Dn, gr_rho_floor());
-  let r = sn / D;
+  var D = max(Dn, gr_rho_floor());
   // (Capped at the speed limit, as sr_recover is: a root beyond z_max is held there, the state
   // then rebuilt from the primitives by the caller. Without the cap, emptied gas at the center of
   // a blast reached W = 75.)
   let zmax = sqrt(SR_W_MAX * SR_W_MAX - 1.0);
-  var lo = min(r / (1.0 + k * sigma * pow(D, g - 1.0)), zmax);
-  var hi = min(r, zmax);
-  var z = select(0.5 * (lo + hi), z0, z0 > lo && z0 < hi);
-  for (var i = 0; i < SR_ITERS; i++) {
-    let W = sqrt(1.0 + z * z);
-    let rho = D / W;
-    let h = 1.0 + k * sigma * pow(rho, g - 1.0);
-    let f = z - r / h;
-    if (f > 0.0) { hi = z; } else { lo = z; }
-    let dh = -g * sigma * pow(rho, g - 2.0) * D * z / (W * W * W);
-    var zn = z - f / (1.0 + r * dh / (h * h));
-    if (!(zn >= lo && zn <= hi)) { zn = 0.5 * (lo + hi); }
-    z = zn;
+  var z = 0.0;
+  var W = 1.0;
+  var added = false;
+  // (Twice where D / W falls below the floor: the floor's mass added at rest, as sr_recover adds it.)
+  for (var round = 0; round < 2; round++) {
+    let r = sn / D;
+    var lo = min(r / (1.0 + k * sigma * pow(D, g - 1.0)), zmax);
+    var hi = min(r, zmax);
+    z = select(0.5 * (lo + hi), z0, z0 > lo && z0 < hi);
+    for (var i = 0; i < SR_ITERS; i++) {
+      let Wi = sqrt(1.0 + z * z);
+      let rho = D / Wi;
+      let h = 1.0 + k * sigma * pow(rho, g - 1.0);
+      let f = z - r / h;
+      if (f > 0.0) { hi = z; } else { lo = z; }
+      let dh = -g * sigma * pow(rho, g - 2.0) * D * z / (Wi * Wi * Wi);
+      var zn = z - f / (1.0 + r * dh / (h * h));
+      if (!(zn >= lo && zn <= hi)) { zn = 0.5 * (lo + hi); }
+      z = zn;
+    }
+    W = sqrt(1.0 + z * z);
+    if (round == 1 || D >= gr_rho_floor() * W) { break; }
+    D = gr_rho_floor() * W;
+    added = true;
   }
-  let W = sqrt(1.0 + z * z);
   let rho = max(D / W, gr_rho_floor());
   let p = max(sigma * pow(rho, g), gr_p_floor());
   let u = select(vec3<f32>(0.0), S * (z / sn), sn > 0.0);
-  return SrRecovered(rho, u, p, p / (g - 1.0), z >= zmax * 0.9999);
+  return SrRecovered(rho, u, p, p / (g - 1.0), added || z >= zmax * 0.9999);
 }
 
 // Stage 4 (docs/numerics.md section 29): a state the block grid made by interpolation or

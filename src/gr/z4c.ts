@@ -13,6 +13,7 @@ import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTex
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { METRIC_MATTER_BINDING, assemble, matterSlot } from '../gpu/shaders';
 import { DEFAULTS, NF, type Data, type Edge, type Params } from '../reference/z4c';
+import { ABOUT_CELLS, ABOUT_REACH, ABOUT_SIDE, fieldSign, type MetricAbout } from './about';
 
 const TEX = 6;
 const EDGE: Record<Edge, number> = { periodic: 0, mirror: 1, outgoing: 2 };
@@ -169,6 +170,21 @@ export class MetricGpu {
     pass.dispatchWorkgroups(...this.dispatch);
   }
 
+  /** Sets every cell from fields as read() gives them (a saved state's), as they are. */
+  load(fields: Float32Array): void {
+    const [nx, ny, nz] = this.cfg.n;
+    const cells = nx * ny * nz;
+    if (fields.length !== NF * cells) throw new Error(`MetricGpu: ${fields.length} numbers for ${NF} fields of ${cells} cells`);
+    const [U] = this.order;
+    for (let q = 0; q < TEX; q++) {
+      const d = new Float32Array(4 * cells);
+      for (let f = 4 * q; f < Math.min(NF, 4 * q + 4); f++) for (let c = 0; c < cells; c++) d[4 * c + (f & 3)] = fields[f * cells + c];
+      writeTexture(this.device, this.sets[U][q], nx, 4, d, nz, ny);
+    }
+    this.t = 0;
+    this.steps = 0;
+  }
+
   /** Which of the four sets holds the state; the other three in the order a step uses them. */
   private order = [0, 1, 2, 3];
 
@@ -289,6 +305,46 @@ export class MetricGpu {
       for (let c = 0; c < cells; c++) out[f * cells + c] = d[4 * c + (f & 3)];
     }
     return out;
+  }
+
+  /**
+   * The fields on the cells about cell `c`, for the query readout's equations (gr/about.ts):
+   * read from the state's textures, a cell past a mirror its image with each component's sign
+   * there, one past another face the last cell inside (the rate there is the face's own rule).
+   */
+  async about(c: readonly [number, number, number]): Promise<MetricAbout> {
+    const { n, dx, origin, edges } = this.cfg;
+    const R = ABOUT_REACH;
+    const lo = c.map((v, a) => Math.max(0, Math.min(n[a] - 1, v - R)));
+    const hi = c.map((v, a) => Math.max(0, Math.min(n[a] - 1, v + R)));
+    const w = lo.map((v, a) => hi[a] - v + 1);
+    const perImage = 256 * w[1];
+    const size = perImage * w[2];
+    const d = this.device;
+    const buf = d.createBuffer({ size: 6 * size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = d.createCommandEncoder();
+    this.sets[this.order[0]].forEach((t, q) => enc.copyTextureToBuffer({ texture: t, origin: lo as [number, number, number] }, { buffer: buf, offset: q * size, bytesPerRow: 256, rowsPerImage: w[1] }, w as [number, number, number]));
+    d.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const raw = new Float32Array(buf.getMappedRange().slice(0));
+    buf.unmap();
+    buf.destroy();
+    const u = new Float32Array(NF * ABOUT_CELLS);
+    const at = [0, 0, 0];
+    const sign: [number, number, number] = [1, 1, 1];
+    for (let p = 0; p < ABOUT_CELLS; p++) {
+      const o = [p % ABOUT_SIDE, Math.floor(p / ABOUT_SIDE) % ABOUT_SIDE, Math.floor(p / (ABOUT_SIDE * ABOUT_SIDE))];
+      for (let a = 0; a < 3; a++) {
+        let i = c[a] + o[a] - R;
+        sign[a] = 1;
+        if (i < 0 && edges[2 * a] === 'mirror') [i, sign[a]] = [-1 - i, -1];
+        else if (i >= n[a] && edges[2 * a + 1] === 'mirror') [i, sign[a]] = [2 * n[a] - 1 - i, -1];
+        else if (edges[2 * a] === 'periodic') i = ((i % n[a]) + n[a]) % n[a];
+        at[a] = Math.max(lo[a], Math.min(hi[a], i)) - lo[a];
+      }
+      for (let f = 0; f < NF; f++) u[f * ABOUT_CELLS + p] = fieldSign(f, sign) * raw[(f >> 2) * (size / 4) + (perImage / 4) * at[2] + 64 * at[1] + 4 * at[0] + (f & 3)];
+    }
+    return { u, dx, at: [origin[0] + (c[0] + 0.5) * dx, origin[1] + (c[1] + 0.5) * dx, origin[2] + (c[2] + 0.5) * dx], params: this.params };
   }
 
   /**

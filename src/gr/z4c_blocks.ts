@@ -14,6 +14,8 @@ import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource, metricSpan } from '../gpu/shaders';
 import { AL, BX, CHI, DEFAULTS, KH, NF, TH, type Data, type Edge, type Params } from '../reference/z4c';
 import type { MetricNorms } from './z4c';
+import { fieldsAbout, type MetricAbout } from './about';
+import { fold } from './z4c_holes';
 import { BLOCK, fieldsOnLeaves, sameMesh, type BlockLayout, type MetricMesh } from './z4c_mesh';
 
 const TEX = 6;
@@ -357,6 +359,28 @@ const PADW = ${PAD};
   /** Sets every cell of every leaf from `data` (rounded to float32) and enforces the algebraic constraints. */
   set(data: Data): void {
     this.setTextures(fieldsOnLeaves(this.layout, NF, data));
+  }
+
+  /** Sets every leaf from fields as read() gave them on some mesh with these leaves: leaf l from block blockOf(l) of `fields`. */
+  load(fields: Float32Array, blockOf: (l: MetricMesh['leaves'][number]) => number): void {
+    const { atlas: A, layers: Lz, block: B } = this;
+    const nx = A * B;
+    const B3 = B ** 3;
+    const tex = Array.from({ length: TEX }, () => new Float32Array(4 * nx * nx * Lz * B));
+    this.mesh.leaves.forEach((l, slot) => {
+      const b = blockOf(l);
+      const sx = slot % A, sy = Math.floor(slot / A) % A, sz = Math.floor(slot / (A * A));
+      for (let f = 0; f < NF; f++) {
+        const src = fields.subarray((b * NF + f) * B3, (b * NF + f + 1) * B3);
+        const t = tex[f >> 2];
+        for (let k = 0; k < B; k++) for (let j = 0; j < B; j++) {
+          const row = 4 * (sx * B + nx * (sy * B + j + nx * (sz * B + k))) + (f & 3);
+          const o = B * (j + B * k);
+          for (let i = 0; i < B; i++) t[row + 4 * i] = src[o + i];
+        }
+      }
+    });
+    this.setTextures(tex);
   }
 
   /** As set(), from fields already sampled on this mesh's leaves (fieldsOnLeaves of `layout`, in a worker say). */
@@ -926,6 +950,24 @@ const PADW = ${PAD};
   }
 
   /**
+   * The fields on the cells about a point, for the query readout's equations (gr/about.ts): the
+   * cells of the finest leaf over the point (its image, past a mirror or the half turn), those
+   * beyond the leaf interpolated as `probe` does. Null outside the box.
+   */
+  async about(p: readonly [number, number, number]): Promise<MetricAbout | null> {
+    const q = fold(this, [p]).inside[0];
+    const { origin, dx0 } = this.cfg;
+    const leaf = this.mesh.leaves.find((l) => {
+      const w = (this.block * dx0) / 2 ** l.level;
+      return [l.x, l.y, l.z].every((b, a) => q[a] >= origin[a] + b * w && q[a] < origin[a] + (b + 1) * w);
+    });
+    if (!leaf) return null;
+    const dx = dx0 / 2 ** leaf.level;
+    const at = q.map((v, a) => origin[a] + (Math.floor((v - origin[a]) / dx) + 0.5) * dx) as [number, number, number];
+    return { u: await fieldsAbout(this, at, dx), dx, at, params: this.params };
+  }
+
+  /**
    * The Weyl tensor at points: 12 numbers a point, the electric part (xx, xy, xz, yy, yz, zz)
    * then the magnetic. Formed on every leaf's cells (into textures the step uses as scratch),
    * then interpolated as `probe` does.
@@ -1007,6 +1049,43 @@ const PADW = ${PAD};
     this.device.queue.submit([enc.finish()]);
   }
 
+  private lenser?: { pipe: GPUComputePipeline; uniform: GPUBuffer };
+  private lenserWait?: Promise<void>;
+
+  /**
+   * The metric as a lensed view's rays need it (gr/z4c_blocks_lens.wgsl; render/lens_box.ts),
+   * at the centers of the n cells of a uniform box, the first at `lo` and cells of `cell`, into
+   * three rgba32float textures. False, and nothing written, while its pass compiles (the
+   * first call starts that).
+   */
+  lens(out: readonly [GPUTexture, GPUTexture, GPUTexture], lo: readonly [number, number, number], cell: number, n: readonly [number, number, number]): boolean {
+    const ls = this.lenser;
+    if (!ls) {
+      this.lenserWait ??= computePipeline(this.device, assemble('gr/z4c_blocks_lens.wgsl', this.slots), 'metric blocks for a lensed view')
+        .then((pipe) => {
+          this.lenser = { pipe, uniform: this.device.createBuffer({ label: 'metric blocks for a lensed view: the box', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) };
+        })
+        .catch((e) => console.warn('lensed view:', e));
+      return false;
+    }
+    const [U] = this.order;
+    const t = this.tables[this.now];
+    const b = new ArrayBuffer(32);
+    new Float32Array(b, 0, 4).set([lo[0], lo[1], lo[2], cell]);
+    new Int32Array(b, 16, 4).set([n[0], n[1], n[2], this.mesh.leaves.reduce((m, l) => Math.max(m, l.level), 0)]);
+    this.device.queue.writeBuffer(ls.uniform, 0, b);
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(ls.pipe);
+    pass.setBindGroup(0, bindGroupUsed(this.device, ls.pipe, {
+      0: t.uniform, ...this.views(this.sets[U], 1), 7: t.leaf, 8: t.nodes, 13: out[0].createView(), 14: out[1].createView(), 15: out[2].createView(), 19: ls.uniform,
+    }, 'metric blocks for a lensed view'));
+    pass.dispatchWorkgroups(Math.ceil(n[0] / 4), Math.ceil(n[1] / 4), Math.ceil(n[2] / 4));
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    return true;
+  }
+
   /** The most blocks the textures hold. */
   get capacity(): number {
     return this.atlas ** 2 * this.layers;
@@ -1023,5 +1102,6 @@ const PADW = ${PAD};
     for (const t of this.tables) for (const b of [t.leaf, t.nodes, t.uniform, ...t.windows]) b.destroy();
     for (const b of [this.moveUniform, this.sumUniform, ...this.sums]) b.destroy();
     this.shower?.uniform.destroy();
+    this.lenser?.uniform.destroy();
   }
 }

@@ -82,6 +82,7 @@ const PART_SCHEMAS: Record<string, Record<string, Schema>> = {
   inflow: { shape: SHAPE },
   field: { b: 'vec3', up: 'number' },
   puncture: { mass: 'number', pos: 'vec3', momentum: 'vec3', spin: 'vec3' },
+  tov: { rhoC: 'number', K: 'number', pressure: 'number', pos: 'vec3', vx: 'number', vy: 'number', vz: 'number' },
   tunnel: { speed: 'number', axis: partChoice('tunnel', 'axis'), floor: partChoice('tunnel', 'floor'), sides: partChoice('tunnel', 'sides'), sponge: 'number', mach: 'number', rho: 'number', inlet: 'int', area: 'number', length: 'number', rotor: 'number' },
 };
 
@@ -92,7 +93,7 @@ const FEATURED: Schema = { any: ['string', obj({
 })] };
 
 const DOCUMENT: Record<string, Schema> = {
-  format: 'string', version: 'int', id: 'string', name: 'string', group: 'string', family: 'string', familyName: 'string', variant: 'string', blurb: 'string', extends: 'string',
+  format: 'string', version: 'int', id: 'string', name: 'string', group: 'string', family: 'string', familyName: 'string', variant: 'string', blurb: 'string', about: { array: 'string', max: 8 }, extends: 'string',
   domain: obj({ ndim: choice('domain.ndim'), n: 'int', amr: 'int', box: 'number', supports2d: 'boolean', supports1d: 'boolean', symmetric: choice('domain.symmetric'), symmetricField: 'boolean', mirror: choice('domain.mirror'), geometry: choice('domain.geometry'), rMin: 'number', logR: 'boolean', thetaCut: 'number', bc: FACES, bc2d: FACES, wallVelocity: obj({ xlo: 'vec3', xhi: 'vec3', ylo: 'vec3', yhi: 'vec3', zlo: 'vec3', zhi: 'vec3' }), units: obj({ name: 'string', length: UNIT, mass: UNIT, density: UNIT, velocity: UNIT }) }),
   physics: obj({
     eos: choice('physics.eos'),
@@ -112,7 +113,7 @@ const DOCUMENT: Record<string, Schema> = {
   mesh: obj({ zones: { array: obj({ shape: { enum: ['sphere', 'cone'] }, at: 'string', r: 'number', rIn: 'number', radii: 'boolean', from: obj({ at: 'string', r: 'number', radii: 'boolean' }), to: obj({ at: 'string', r: 'number', radii: 'boolean' }), tier: 'number', below: obj({ x: 'number', y: 'number', z: 'number' }), above: obj({ x: 'number', y: 'number', z: 'number' }), name: 'string' }), max: 16 }, refineHi: 'number', refineLo: 'number', refineMasses: 'boolean', refineDense: 'number', refineRho: 'number', refineRad: 'number', timeBins: choice('mesh.timeBins'), jeansRefine: 'number' }),
   background: obj({ rho: 'number', p: 'number', v: 'vec3', s: 'number', X: 'fractions', cut: 'number', relativeTo: 'string' }),
   run: obj({ tEnd: { nullable: 'number' }, checkpointDt: 'number', tDyn: 'number', startPaused: 'boolean' }),
-  view: obj({ field: 'int', log: 'boolean', mode: choice('view.mode'), axis: choice('view.axis'), pitch: 'number', colormap: choice('view.colormap'), invert: 'boolean', dist: 'number', minRho: 'number', opacity: 'number', contours: 'boolean', nContours: 'int', surfaceOpacity: 'number', fog: 'boolean' }),
+  view: obj({ field: 'int', log: 'boolean', mode: choice('view.mode'), axis: choice('view.axis'), pitch: 'number', colormap: choice('view.colormap'), invert: 'boolean', lo: 'number', hi: 'number', dist: 'number', minRho: 'number', opacity: 'number', contours: 'boolean', nContours: 'int', surfaceOpacity: 'number', fog: 'boolean' }),
   featured: { array: FEATURED, max: 32 },
 };
 

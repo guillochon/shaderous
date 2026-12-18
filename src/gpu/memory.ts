@@ -147,9 +147,20 @@ export function setUserBudget(bytes: number | null) {
   set(USER_KEY, bytes && bytes > 0 ? String(Math.round(bytes)) : null);
 }
 
+/**
+ * A budget that overrides both the user's and the learned one, for the page's life (not stored).
+ * The validation page pins the device's default: its tests were measured on meshes that budget
+ * holds, and a ceiling learned from a crash in the simulator on the same site (down to FLOOR, 128
+ * MB) left the AMR tests too few blocks to refine at all.
+ */
+let pinned: number | null = null;
+export function pinBudget(bytes: number | null) {
+  pinned = bytes && bytes > 0 ? bytes : null;
+}
+
 /** Bytes a simulation may take on this device. */
 export function memoryBudget(): number {
-  return userBudget() ?? autoBudget().bytes;
+  return pinned ?? userBudget() ?? autoBudget().bytes;
 }
 
 /** The page died last time, holding this many bytes (0 if it did not). */

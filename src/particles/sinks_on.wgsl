@@ -30,6 +30,16 @@
 // step's radiation sweeps): the light of the protostar the sink stands for, released where its
 // gas came from, as Offner et al. (2009, ApJ 703, 131) release it about the sink.
 //
+// The gas a sink or a star takes leaves before the kick, but with the momentum the kick would have
+// given it (ga, the acceleration the closing half kick gives the cell's gas, from its caller): the
+// particles had their closing kick before this pass (src/sim.ts, amr/amr_sim.ts), in the field of
+// the gas they now take too, so that gas's own half of each pair's pull goes with it. And its pull
+// in the next opening kick, which reuses this field: the particle's acceleration becomes the
+// mass-weighted mean of its own and that of the gas it took (particles/sink_finalize.wgsl), not
+// its own alone. Without either, the pull of the gas a sink took went to the sink alone: a sink off
+// the center of a collapsing core gained momentum that nothing lost, 6e-2 of the mass times the
+// sound speed by t = 3 on blocks in sink-collapse.
+//
 // What a sink takes is summed in fixed point (sink_give) and handed to its particle after the pass
 // (particles/sink_finalize.wgsl), so mass and momentum are conserved to that rounding whatever
 // order the cells run in. A sink made here is only recorded (its copy, particles/sinks_common.wgsl):
@@ -76,7 +86,7 @@ fn sk_rand(a: u32, b: u32) -> f32 {
 }
 
 // A star by the Schmidt law in the cell, and its supernovae's heat (above): what is left of its state.
-fn sk_star(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
+fn sk_star(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32, ga: vec3<f32>) -> SinkLeft {
   var out = SinkLeft(u1, u2);
   let rho = u1.x;
   if (!(SP.d.x > 0.0) || !(rho > SP.d.x)) { return out; }
@@ -94,7 +104,7 @@ fn sk_star(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, 
   let k = atomicAdd(&HEAD[PH_STARS], 1u);
   if (k >= STAR_MAX) { return out; }
   let o = star_base() + k * STAR_WORDS;
-  let mom = u1.yzw * (m / rho);
+  let mom = (u1.yzw + 0.5 * dt * u1.x * ga) * (m / rho);
   atomicStore(&SB[o], bitcast<u32>(x.x));
   atomicStore(&SB[o + 1u], bitcast<u32>(x.y));
   atomicStore(&SB[o + 2u], bitcast<u32>(x.z));
@@ -102,6 +112,7 @@ fn sk_star(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, 
   atomicStore(&SB[o + 4u], bitcast<u32>(mom.x));
   atomicStore(&SB[o + 5u], bitcast<u32>(mom.y));
   atomicStore(&SB[o + 6u], bitcast<u32>(mom.z));
+  for (var a = 0u; a < 3u; a++) { atomicStore(&SB[o + 8u + a], bitcast<u32>(ga[a])); }
   let f = 1.0 - m / cellMass;
   out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
   out.u2 = vec4<f32>(u2.x * f, u2.y * f, u2.z * f, u2.w);
@@ -129,8 +140,8 @@ fn sk_heat(u1: vec4<f32>, u2: vec4<f32>, esn: f32, key: u32, steps: u32) -> vec4
 
 // The cell at texel c (leaf `slot`, cell l of it; on the uniform grid slot is -1 and l is c), at x,
 // of size h, in a step of dt: what is left of its state (u2's E without the field's energy).
-fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
-  var out = sinks_take(u1, u2, c, slot, l, x, h, dt);
+fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32, ga: vec3<f32>) -> SinkLeft {
+  var out = sinks_take(u1, u2, c, slot, l, x, h, dt, ga);
   // Delayed supernovae: the mass the cell's stars returned this step and the energy they released
   // (particles/sink_claim.wgsl sn). The mass comes first, at the cell's own velocity (its gas's
   // velocity and heat per unit volume unchanged: the returned gas starts cold), so the energy heats
@@ -159,14 +170,14 @@ fn light_sinks(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i3
 }
 
 // What the sinks take and make, and the stars made, in the cell (above).
-fn sinks_take(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32) -> SinkLeft {
+fn sinks_take(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32>, x: vec3<f32>, h: f32, dt: f32, ga: vec3<f32>) -> SinkLeft {
   let claim = atomicExchange(&SB[claim_word(sk_key(slot, l))], SINK_NONE);
   var out = SinkLeft(u1, u2);
   if (!(dt > 0.0)) { return out; }
   let rho = u1.x;
   let thr = SP.a.x;
   // Below the sinks' threshold (or without sinks): a star by the Schmidt law, if any.
-  if (!(rho > thr)) { return sk_star(u1, u2, c, slot, l, x, h, dt); }
+  if (!(rho > thr)) { return sk_star(u1, u2, c, slot, l, x, h, dt, ga); }
   let excess = rho - thr;
   let flat = SP.b.w < 3.0;
   let vol = h * h * select(h, 1.0, flat);
@@ -198,7 +209,7 @@ fn sinks_take(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32
       if (k < CAND_MAX) {
         let o = cand_base() + k * CAND_WORDS;
         let dm = excess * vol;
-        let dp = u1.yzw * (excess / rho) * vol;
+        let dp = (u1.yzw + 0.5 * dt * u1.x * ga) * (excess / rho) * vol;
         atomicStore(&SB[o], sk_key(slot, l));
         atomicStore(&SB[o + 1u], bitcast<u32>(x.x));
         atomicStore(&SB[o + 2u], bitcast<u32>(x.y));
@@ -207,6 +218,7 @@ fn sinks_take(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32
         atomicStore(&SB[o + 5u], bitcast<u32>(dp.x));
         atomicStore(&SB[o + 6u], bitcast<u32>(dp.y));
         atomicStore(&SB[o + 7u], bitcast<u32>(dp.z));
+        for (var a = 0u; a < 3u; a++) { atomicStore(&SB[o + 8u + a], bitcast<u32>(ga[a])); }
         let f = thr / rho;
         out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
         out.u2 = vec4<f32>(u2.x * f, u2.y * f, u2.z * f, u2.w);
@@ -214,10 +226,10 @@ fn sinks_take(u1: vec4<f32>, u2: vec4<f32>, c: vec3<i32>, slot: i32, l: vec3<i32
       return out;
     }
   }
-  if (claim == SINK_NONE) { return sk_star(u1, u2, c, slot, l, x, h, dt); }
+  if (claim == SINK_NONE) { return sk_star(u1, u2, c, slot, l, x, h, dt, ga); }
   if (take > 0.0 && s != SINK_NONE) {
     let f = (rho - take) / rho;
-    sink_give(s, take * vol, u1.yzw * (take / rho) * vol);
+    sink_give(s, take * vol, (u1.yzw + 0.5 * dt * u1.x * ga) * (take / rho) * vol, ga);
     out.u1 = vec4<f32>(u1.x * f, u1.yzw * f);
     // The accretion energy per unit volume, G M (take) f_acc / R_*, as heat.
     let heat = SP.a.z * max(info_pm(s).w, 0.0) * take * bitcast<f32>(SP.c.z);

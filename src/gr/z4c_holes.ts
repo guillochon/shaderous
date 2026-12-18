@@ -32,7 +32,7 @@ export function turned(extent: { lo: Readonly<V3>; hi: Readonly<V3>; edges: read
 }
 
 /** Points brought inside the box through its mirrors and its half turn, and for each the sign a vector's component along each axis takes there. */
-function fold(m: Sampled, points: readonly Readonly<V3>[]): { inside: V3[]; sign: V3[] } {
+export function fold(m: Sampled, points: readonly Readonly<V3>[]): { inside: V3[]; sign: V3[] } {
   const { lo: low, hi: high, edges } = m.extent;
   const inside: V3[] = [];
   const sign: V3[] = [];
@@ -528,6 +528,21 @@ export class Holes {
       // (A hole that leaves through a half turn: its twin comes in, and is the one followed.)
       const t = turned(this.m.extent, p);
       if (t) p.splice(0, 3, ...t);
+      // A hole closer to its own twin than the finest cell is the two merged: by the symmetry it
+      // is on the axis of the turn, and is put there. Left a few hundredths off it, wandering by
+      // rounding, its cubes and its twin's took a block more on one side or the other each time,
+      // and the mesh was built again almost every advance after the merger: the blocks at the
+      // corners of the levels about it were each time formed again from coarser ones, and the
+      // constraints grew there from t = 235 until the orbit in half the space (nr-orbit) was not finite at 290.
+      const a = this.turn;
+      if (a >= 0) {
+        const b = 1 - a, e = this.m.extent;
+        const axis = (e.lo[b] + e.hi[b]) / 2;
+        if (2 * Math.hypot(p[a] - e.lo[a], p[b] - axis) < this.m.dxFinest) {
+          p[a] = e.lo[a];
+          p[b] = axis;
+        }
+      }
     });
     if (this.fixed) return;
     const mesh = Holes.mesh(this.m.mesh.root, this.at, this.maxLevel, this.reach, this.m.cfg.dx0, this.m.cfg.origin, this.also, this.m.block, this.turn);

@@ -18,6 +18,7 @@ import { MetricBlocks, type BlockEdge } from './z4c_blocks';
 import { Holes, geometry, harmonics, horizon, psi4, radiated, type Horizon, type V3 } from './z4c_holes';
 import { ball, buildMesh, fieldsOnLeaves, type MetricMesh } from './z4c_mesh';
 import type { SnapshotSpacetime } from '../io/snapshot';
+import type { MetricAbout } from './about';
 
 export interface MetricRunConfig {
   holes: Puncture[];
@@ -483,6 +484,11 @@ export class MetricRun {
     return out;
   }
 
+  /** The fields on the cells about a point, for the query readout's equations (MetricBlocks.about). */
+  async about(p: Readonly<V3>): Promise<MetricAbout | null> {
+    return this.destroyed ? null : this.m.about(p);
+  }
+
   /** The lapse at points (anywhere: the mirrors and the half turn are followed), for the page's probe. */
   async lapseAt(points: readonly Readonly<V3>[]): Promise<Float64Array> {
     return (await geometry(this.m, points)).alpha;
@@ -495,6 +501,11 @@ export class MetricRun {
   show(out: readonly [GPUTexture, GPUTexture], lo: Readonly<V3>, cell: number, n: Readonly<V3>, derived: boolean): void {
     if (this.destroyed) return;
     this.m.show(out, lo, cell, n, derived);
+  }
+
+  /** The metric for a lensed view's rays, on a uniform box (MetricBlocks.lens). False while its pass compiles. */
+  lens(out: readonly [GPUTexture, GPUTexture, GPUTexture], lo: Readonly<V3>, cell: number, n: Readonly<V3>): boolean {
+    return !this.destroyed && this.m.lens(out, lo, cell, n);
   }
 
   /** GPU memory of the metric, in bytes. */

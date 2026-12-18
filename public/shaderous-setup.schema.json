@@ -53,6 +53,14 @@
    "title": "Description",
    "description": "A sentence or two shown under the preset menu"
   },
+  "about": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "maxLength": 4000
+   },
+   "maxItems": 8
+  },
   "extends": {
    "type": "string",
    "maxLength": 4000
@@ -810,7 +818,7 @@
       "excise": {
        "type": "number",
        "title": "Excised radius",
-       "description": "Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.6 of the horizon’s radius",
+       "description": "Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.8 of the horizon’s radius",
        "minimum": 0,
        "maximum": 1000000
       },
@@ -823,8 +831,8 @@
       },
       "evolve": {
        "type": "boolean",
-       "title": "Evolving metric (black holes)",
-       "description": "Black holes in vacuum, with the metric itself evolved (the Z4c equations with moving punctures, G = c = 1): the setup’s black holes move, merge and ring, and the wave is read far out. There is no gas: the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes"
+       "title": "Evolving metric (black holes, or a star)",
+       "description": "The metric itself is evolved (the Z4c equations with moving punctures, G = c = 1). With black holes among the parts: holes in vacuum, which move, merge and ring, the wave read far out; there is no gas, and the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes. With a relativistic star among the parts: its gas and the metric together on the run’s own grid; the star holds itself up, rings, or collapses to a black hole"
       },
       "extent": {
        "type": "number",
@@ -1683,6 +1691,16 @@
      "type": "boolean",
      "title": "Invert the ramp",
      "description": "The color ramp runs from its top to its bottom"
+    },
+    "lo": {
+     "type": "number",
+     "title": "Color range from",
+     "description": "The lower end of a color range the setup opens with and holds, instead of one fitted to the data as the run goes (with the upper end; in code units, for the opening field)"
+    },
+    "hi": {
+     "type": "number",
+     "title": "Color range to",
+     "description": "The upper end of that color range: held only when it is above the lower end"
     },
     "dist": {
      "type": "number",
@@ -3444,6 +3462,75 @@
         "maxItems": 3,
         "title": "Spin",
         "description": "The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data)"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "object",
+      "title": "Relativistic star",
+      "properties": {
+       "kind": {
+        "const": "tov"
+       },
+       "id": {
+        "type": "string",
+        "description": "A name other parts refer to it by (an orbit’s `of`, a disk’s `about`)"
+       },
+       "rhoC": {
+        "type": "number",
+        "title": "Central density",
+        "description": "The rest-mass density at the center. With K = 100 and γ = 2: 1.28e-3 is a star of 1.4 solar masses and radius 9.6 (14 km); the mass is largest, 1.64, near 3.2e-3, and a star denser than that collapses",
+        "minimum": 0.000001,
+        "maximum": 1
+       },
+       "K": {
+        "type": "number",
+        "title": "K",
+        "description": "The constant of p = K ρ^γ",
+        "minimum": 0.001,
+        "maximum": 1000000
+       },
+       "pressure": {
+        "type": "number",
+        "title": "Starting pressure",
+        "description": "The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse",
+        "minimum": 0.5,
+        "maximum": 1.5
+       },
+       "pos": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "title": "Position",
+        "description": "Where the star’s center starts"
+       },
+       "vx": {
+        "type": "number",
+        "title": "Speed along x",
+        "description": "The star moving along x at this fraction of the speed of light: the star and its metric boosted. An adaptive mesh follows it",
+        "minimum": -0.5,
+        "maximum": 0.5
+       },
+       "vy": {
+        "type": "number",
+        "title": "Speed along y",
+        "description": "Its speed along y, as a fraction of light’s",
+        "minimum": -0.5,
+        "maximum": 0.5
+       },
+       "vz": {
+        "type": "number",
+        "title": "Speed along z",
+        "description": "Its speed along z, as a fraction of light’s",
+        "minimum": -0.5,
+        "maximum": 0.5
        }
       },
       "required": [

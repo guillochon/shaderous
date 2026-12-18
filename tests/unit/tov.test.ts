@@ -1,6 +1,6 @@
 // A star in equilibrium in general relativity (src/reference/tov.ts).
 import { describe, expect, it } from 'vitest';
-import { boostedStar, tov } from '../../src/reference/tov';
+import { boostedStar, boostedStars, tov } from '../../src/reference/tov';
 
 describe('the Tolman-Oppenheimer-Volkoff star', () => {
   // The model of Font et al. (2002): K = 100, Gamma = 2, central density 1.28e-3; M = 1.4, R = 14.15 km = 9.58 M_sun.
@@ -61,5 +61,36 @@ describe('the Tolman-Oppenheimer-Volkoff star', () => {
     const b = moving.slice([-2, 0.5, 0]).K[0];
     expect(Math.abs(a)).toBeGreaterThan(1e-6);
     expect(a).toBeCloseTo(-b, 9);
+  });
+
+  it('several stars: one is the boosted star, in any direction; two far apart are each its own', () => {
+    const p = [1.5, 2, -1];
+    const v = 0.2;
+    const one = boostedStar(star, v).slice(p);
+    const same = boostedStars([{ star, v: [v, 0, 0], at: [0, 0, 0] }]).slice(p);
+    for (let q = 0; q < 9; q++) {
+      expect(same.gam[q]).toBeCloseTo(one.gam[q], 12);
+      expect(same.K[q]).toBeCloseTo(one.K[q], 9);
+    }
+    expect(same.alpha).toBeCloseTo(one.alpha, 12);
+    expect(same.beta[0]).toBeCloseTo(one.beta[0], 12);
+    // Along y: the same slice with x and y exchanged.
+    const turned = boostedStars([{ star, v: [0, v, 0], at: [3, 0, 0] }]).slice([3 + p[1], p[0], p[2]]);
+    const swap = [1, 0, 2];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      expect(turned.gam[swap[i] * 3 + swap[j]]).toBeCloseTo(one.gam[i * 3 + j], 12);
+      expect(turned.K[swap[i] * 3 + swap[j]]).toBeCloseTo(one.K[i * 3 + j], 9);
+    }
+    expect(turned.beta[1]).toBeCloseTo(one.beta[0], 12);
+    // Two, 400 apart: at the first, the other adds its far field, M / r.
+    const two = boostedStars([{ star, v: [v, 0, 0], at: [0, 0, 0] }, { star, v: [-v, 0, 0], at: [400, 0, 0] }]);
+    const s2 = two.slice(p);
+    expect(Math.abs(s2.alpha - one.alpha)).toBeLessThan(1.2 * star.mass / 398);
+    expect(Math.abs(s2.alpha - one.alpha)).toBeGreaterThan(0.8 * star.mass / 400);
+    for (let q = 0; q < 9; q++) expect(Math.abs(s2.K[q] - one.K[q])).toBeLessThan(5e-4);
+    // Each star's gas moves its own way.
+    expect(two.gas(0, 1, 0, 0).v[0]).toBeGreaterThan(0.05);
+    expect(two.gas(1, 399, 0, 0).v[0]).toBeLessThan(-0.05);
+    expect(two.gas(1, 1, 0, 0).rho).toBe(0);
   });
 });

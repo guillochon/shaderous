@@ -31,11 +31,22 @@ error in the editor, where reading drops it with a note.
   "name": "Binary accretion",
   "group": "Accretion disks", "family": "binary", "familyName": "Binary accretion", "variant": "Standard",
   "blurb": "Two point masses orbiting inside a gas disk: …",
+  "about": ["What it is, for anyone …", "How it is set up and what it assumes …", "References, as [title](https://…) …"],
   "extends": "tidal-disruption",     // optional: give only the differences from a preset
   "domain": { … }, "physics": { … }, "mesh": { … }, "background": { … },
   "parts": [ … ], "run": { … }, "view": { … }, "featured": [ … ]
 }
 ```
+
+`about` is the long description: three paragraphs, opened in a dialog of its own by "Click for
+more" beside the blurb, under the page's preset menu and below the setup dialog's preset list. The
+first says in plain words what the setup is and why it is interesting; the second gives the
+technical setup (the box, boundaries, gas, initial state, perturbation, physics on and off) and
+what it assumes or leaves out; the third is further reading in labelled groups (Physics,
+Numerics and code, Research), with links written `[text](https://…)` and labels `**text**`.
+Math is TeX, drawn with KaTeX: `$…$` in the line, `$$…$$` on a line of its own (`\$` is a
+dollar sign). CLAUDE.md has the rules for choosing and checking the sources. It is not inherited through
+`extends`: a variant without its own has none, and shows its blurb.
 
 The sections below say what each part of the document is for. Every key, with what it may
 hold, its default and what it does, is listed under [Every key](#every-key), which is written
@@ -616,9 +627,9 @@ default, and what it does. A number out of its range is held to it when the file
 | `physics.metric.mass` | Black hole mass | a number, 0.000001 to 1000000. Default `1` | General relativity: the hole’s mass M, with G = c = 1. Its horizon is at r = M + (M² - a²)^½, 2 M without spin; times are in units of M too |
 | `physics.metric.spin` | Black hole spin | a number, -0.998 to 0.998. Default `0` | The hole’s spin a / M, along +z: 0 for a hole that does not turn, toward 1 for the fastest (negative: turning the other way) |
 | `physics.metric.pos` | Black hole position | `[x, y, z]`. Default `[0,0,0]` | Where the hole is, in the run’s coordinates (the box is centered on the origin) |
-| `physics.metric.excise` | Excised radius | a number, 0 to 1000000. Default `0` | Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.6 of the horizon’s radius |
+| `physics.metric.excise` | Excised radius | a number, 0 to 1000000. Default `0` | Cells within this radius of the hole are held at their initial state: nothing inside the horizon can reach the gas outside, and the center cannot be computed. More than a cell, and a few cells inside the horizon. 0: 0.8 of the horizon’s radius |
 | `physics.metric.outer` | Outer held radius | a number, 0 to 1000000000. Default `0` | Cells beyond this radius are held at their initial state too, which feeds a steady inflow from outside. 0: none (the box faces decide) |
-| `physics.metric.evolve` | Evolving metric (black holes) | `true` or `false`. Default `false` | Black holes in vacuum, with the metric itself evolved (the Z4c equations with moving punctures, G = c = 1): the setup’s black holes move, merge and ring, and the wave is read far out. There is no gas: the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes |
+| `physics.metric.evolve` | Evolving metric (black holes, or a star) | `true` or `false`. Default `false` | The metric itself is evolved (the Z4c equations with moving punctures, G = c = 1). With black holes among the parts: holes in vacuum, which move, merge and ring, the wave read far out; there is no gas, and the box drawn shows the metric’s fields, which live on a mesh of their own that follows the holes. With a relativistic star among the parts: its gas and the metric together on the run’s own grid; the star holds itself up, rings, or collapses to a black hole |
 | `physics.metric.extent` | Metric box half-width | a number, 64 to 1024. Default `192` | An evolving metric: how far its own box reaches from the holes’ center, in units of M (a multiple of 64). The waves leave through its faces; farther is cleaner and costs few blocks |
 | `physics.metric.levels` | Refinement about the holes | a whole number, 3 to 9. Default `7` | An evolving metric: levels of refinement about each hole below the coarsest cells of 4 M: 5 gives cells of M/8 at the holes, 7 of M/32 (a hole of mass 1/2 needs M/32 to keep its orbit) |
 | `physics.metric.zone` | Wave zone radius | a number, 8 to 256. Default `48` | An evolving metric: cells are of M/2 at least out to this radius, and the gravitational wave is read on the sphere at 5/6 of it |
@@ -673,6 +684,8 @@ default, and what it does. A number out of its range is held to it when the file
 | `view.axis` | Slice normal | `2`, `1`, `0`. Default `2` | The axis the opening slice is perpendicular to (0 x, 1 y, 2 z) |
 | `view.colormap` | Color ramp | `inferno`, `magma`, `plasma`, `viridis`, `cividis`, `turbo`, `cubehelix`, `hot`, `coolwarm`, `blue-red`, `spectral`, `twilight`, `jet`, `rainbow`, `bone`, `copper`, `rdbu`, `rdylbu`, `blues`, `ylgnbu`, `ylorrd`, `greens`, `puor`, `seismic`, `piyg`, `gray`. Default `inferno` | The color ramp the setup opens with |
 | `view.invert` | Invert the ramp | `true` or `false`. Default `false` | The color ramp runs from its top to its bottom |
+| `view.lo` | Color range from | a number | The lower end of a color range the setup opens with and holds, instead of one fitted to the data as the run goes (with the upper end; in code units, for the opening field) |
+| `view.hi` | Color range to | a number | The upper end of that color range: held only when it is above the lower end |
 | `view.pitch` | Camera elevation | a number, -1.5 to 1.5. Default `0.45` | Elevation of the volume view’s camera when the setup opens, in radians |
 | `view.dist` | Camera distance | a number, 0.05625 to 6. Default `2.6` | Distance of the volume view’s camera from the point it orbits when the setup opens, in box lengths |
 | `view.minRho` | Least density drawn | a number, 0 to 1. Default `0` | The volume view’s cut when the setup opens: density below this fraction of the way up the log range is not drawn |
@@ -915,6 +928,18 @@ A part's fields are given relative to the part (`soft` is `parts[i].soft`).
 | `pos` | Position | `[x, y, z]`. Default `[0,0,0]` | Where the hole starts, from the origin, in the plane z = 0 |
 | `momentum` | Momentum | `[x, y, z]`. Default `[0,0,0]` | The hole’s linear momentum, in the plane z = 0. Two holes’ momenta are to sum to zero, or the pair drifts off |
 | `spin` | Spin | `[x, y, z]`. Default `[0,0,0]` | The hole’s spin angular momentum J, along z (J / M² is below 0.93 for these data) |
+
+**`tov`** (Relativistic star). A star in equilibrium in general relativity, of the gas p = K ρ^γ (γ the ideal gas’s, at most 2), at the origin, in units with G = c = 1 (and the solar mass 1 for a neutron star: lengths of 1.48 km, times of 4.9 µs). Its gas and the metric are evolved together on the run’s grid, which needs some 20 cells across its radius. With the mirrors of the box, an octant is enough. Two stars (with an adaptive mesh) start on data solved for with both there, and may collide. At most 2
+
+| Key | In the dialog | Values | Meaning |
+| --- | --- | --- | --- |
+| `rhoC` | Central density | a number, 0.000001 to 1. Default `0.00128` | The rest-mass density at the center. With K = 100 and γ = 2: 1.28e-3 is a star of 1.4 solar masses and radius 9.6 (14 km); the mass is largest, 1.64, near 3.2e-3, and a star denser than that collapses |
+| `K` | K | a number, 0.001 to 1000000. Default `100` | The constant of p = K ρ^γ |
+| `pos` | Position | `[x, y, z]`. Default `[0,0,0]` | Where the star’s center starts |
+| `vx` | Speed along x | a number, -0.5 to 0.5. Default `0` | The star moving along x at this fraction of the speed of light: the star and its metric boosted. An adaptive mesh follows it |
+| `vy` | Speed along y | a number, -0.5 to 0.5. Default `0` | Its speed along y, as a fraction of light’s |
+| `vz` | Speed along z | a number, -0.5 to 0.5. Default `0` | Its speed along z, as a fraction of light’s |
+| `pressure` | Starting pressure | a number, 0.5 to 1.5. Default `1` | The pressure the run starts with, as a fraction of the balanced one. 1: at rest (the grid alone sets it ringing, faintly). A little less sets the star ringing in its radial mode; for a star past the largest mass, it tips it into collapse |
 
 **`field`** (Uniform magnetic field). A uniform field through the whole box, in units where the magnetic pressure is B² / 2
 
