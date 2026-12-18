@@ -41,6 +41,7 @@ import { hasAbout, moreButton, openAbout } from './about';
 import { ReadoutView, type Row } from './readout_view';
 import { BurnGraphView, cellReactions } from './burn_graph';
 import { hubble } from '../cosmo';
+import { SimN } from '../hyper/sim_n';
 import { amrFits, createSim, fieldShaderFor, gridBytes, maxAmrLevels, minAmrLevels, supportsAmr } from '../create';
 import { laneEmdenCached, polytropeMass } from '../problems/lane_emden';
 import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
@@ -239,6 +240,8 @@ side.innerHTML = `
       ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), '', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
+      ${['w', 'v', 'u'].map((a, j) => field(`Cut along ${a}`, `<input id="cut${a}" type="range" min="0" max="0.999" step="0.001" />`, `row-cut${a}`, `A box of ${j + 4} or more dimensions: where the three-dimensional cut the page shows sits along ${a}, the ${['fourth', 'fifth', 'sixth'][j]} axis, as a fraction of the box. It moves to the nearest cell, and changes only what is shown, so a paused run can be scrubbed through`)).join('\n      ')}
+      ${field('Tilt', '<input id="cuttilt" type="range" min="0" max="90" step="1" />', 'row-cuttilt', 'A box of four or more dimensions: turn the cut’s x axis toward w, about the middle of the box, by 0 to 90 degrees (at 90 the cut shows w, y and z at the middle of x). A tilted cut samples the cells between linearly, so it is a little smoother than the grid, and its velocities along x and w are along its own turned axes')}
       ${field('Contours', number('ncont', `min="1" max="${MAX_CONTOURS}" step="1"`), 'row-ncont', 'How many contour lines the slice and projection views draw, or isosurfaces the volume view draws, when Contours is on (beside the color bar): evenly spaced in log |value| between the ends of the displayed range, the ends themselves left out. A range reaching zero or below is contoured in |value| over the four decades under its largest magnitude')}
       ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)')}
       ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of a run in general relativity (gas around a black hole, or a metric that evolves: stars, black holes in orbit): follow the paths light takes, bent by gravity, in place of straight lines. A hole shows its shadow, and the far side of a disk is seen over and under it. The picture is approximate, and a chip over the view says so. The gas is drawn as fog, and with Contours on its isosurfaces, where the bent rays meet them; field lines, particles, the levels on a tool’s ball and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it')}
@@ -1182,6 +1185,19 @@ let sim: Simulation | undefined;
 let renderer: Renderer;
 let cfg: SimConfig;
 const view: ViewState = defaultView();
+/**
+ * A box of more than three dimensions: where the cut the page shows sits along w, v and u
+ * (fractions of the box) and how far its x is turned toward w (degrees). Display only, and kept
+ * when the run is built again.
+ */
+const hyperCut = { at: [0.5, 0.5, 0.5], tilt: 0 };
+/** Put the run's cut where hyperCut says (a box of four or more dimensions). */
+function placeHyperCut(s: Simulation | null | undefined) {
+  if (!(s instanceof SimN) || s.D <= 3) return;
+  s.tilt = Math.min(90, Math.max(0, hyperCut.tilt));
+  s.setCut(hyperCut.at);
+  renderer?.invalidate();
+}
 /** System the readouts are shown in, for a problem with physical units. */
 let unitSys: DisplaySystem = (() => {
   try {
@@ -1698,6 +1714,13 @@ function syncControls() {
   const noHeat = (i: number) => (ANEOS_FIELDS.includes(i) && cfg.eos !== 'aneos') || ((i === 1 || i === 9) && !eosHasEnergy(cfg.eos)) || (i === 10 && (cfg.cooling === 'off' || !eosHasEnergy(cfg.eos)));
   // (The velocity past z: along the axes the box has, w alone in 4D.)
   const extraAxes = Math.max(0, (cfg.problem.hyper?.dims ?? 3) - 3);
+  // (And the cut's place along those axes, and its tilt.)
+  ['w', 'v', 'u'].forEach((a, j) => {
+    $(`row-cut${a}`).hidden = j >= extraAxes;
+    $<HTMLInputElement>(`cut${a}`).value = String(hyperCut.at[j]);
+  });
+  $('row-cuttilt').hidden = extraAxes === 0;
+  $<HTMLInputElement>('cuttilt').value = String(hyperCut.tilt);
   const noField = (i: number) => (HYPER_VELOCITY_FIELDS.includes(i) && HYPER_VELOCITY_FIELDS.indexOf(i) >= extraAxes) || (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
     || (i === 15 && !pulled) || (i === 17 && !self) || noHeat(i)
     || (!!cfg.viewOnly && VIEW_LOST.has(i)) || (!!cfg.viewBaked && UNBAKEABLE.has(i));
@@ -2194,6 +2217,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     setLoadStage('Preparing the display');
     await renderer.attach(s).finally(() => setLoadStage(''));
     sim = s;
+    placeHyperCut(s);
     beginSession(!snap, snap ? 'the run started from an imported file' : undefined);
     // The page survived the allocation for a few seconds: it is safe (gpu/memory.ts).
     const gen = ++buildGen;
@@ -3652,6 +3676,15 @@ function bind() {
     syncControls();
   });
   on('axis', (el) => (view.sliceAxis = +el.value));
+  ['w', 'v', 'u'].forEach((a, j) =>
+    on(`cut${a}`, (el) => {
+      hyperCut.at[j] = +el.value;
+      placeHyperCut(sim);
+    }, 'input'));
+  on('cuttilt', (el) => {
+    hyperCut.tilt = +el.value;
+    placeHyperCut(sim);
+  }, 'input');
   on('slicepos', (el) => {
     if (marchedView(cfg, view)) {
       view.minRho = +el.value;
@@ -6921,6 +6954,7 @@ async function magnetizeStar(star: { n: number; K: number; rhoc: number; center:
     const s = await createSim(gpu, cfg, { deferUpdate: true });
     await renderer.attach(s);
     sim = s;
+    placeHyperCut(s);
     watchRegrids(s);
     finished = false;
     lastDiag = undefined;

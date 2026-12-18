@@ -38,6 +38,8 @@ export class SimN implements Simulation {
   readonly displayDims: [number, number, number];
   /** The cut's cell along each axis past z. */
   cutAt: number[];
+  /** How far the cut's x axis is turned toward w, in degrees (0 to 90): display only. */
+  tilt = 0;
 
   private params: GPUBuffer;
   private clock: GPUBuffer;
@@ -104,7 +106,7 @@ export class SimN implements Simulation {
     const rec = diagSums(this.D) + DIAG_MAXES;
     this.dg = d.createBuffer({ label: 'D-dim diagnostics', size: 4 * rec * this.diagGroups[0] * this.diagGroups[1], usage: storage });
     this.staging = d.createBuffer({ label: 'D-dim staging', size: CLOCK_BYTES + this.dg.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    this.cutUni = d.createBuffer({ label: 'D-dim cut', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.cutUni = d.createBuffer({ label: 'D-dim cut', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.mag = d.createBuffer({ label: 'D-dim (no field)', size: 16, usage: GPUBufferUsage.STORAGE });
     const tex = (label: string, size: [number, number, number]) =>
       d.createTexture({ label, size, dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
@@ -261,6 +263,12 @@ export class SimN implements Simulation {
     this.refreshCut();
   }
 
+  /** Turn the cut's x axis toward w, by `degrees` (0 to 90; a box of four or more dimensions). */
+  setTilt(degrees: number) {
+    this.tilt = this.D > 3 ? Math.min(90, Math.max(0, degrees)) : 0;
+    this.refreshCut();
+  }
+
   private refreshCut() {
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass();
@@ -270,8 +278,11 @@ export class SimN implements Simulation {
   }
 
   private encodeCut(pass: GPUComputePassEncoder) {
-    const u = new Uint32Array(4);
+    const u = new Uint32Array(8);
     u.set(this.cutAt.slice(0, 4));
+    const t = (this.tilt * Math.PI) / 180;
+    // (Exact at 0 and 90 degrees, so that the cut is the cells.)
+    new Float32Array(u.buffer, 16, 2).set(this.tilt === 0 ? [1, 0] : this.tilt === 90 ? [0, 1] : [Math.cos(t), Math.sin(t)]);
     this.device.queue.writeBuffer(this.cutUni, 0, u);
     pass.setPipeline(this.p.cut);
     pass.setBindGroup(0, this.g.cut[this.cur]);
@@ -453,8 +464,24 @@ export class SimN implements Simulation {
     const lo = domainLo(this.cfg);
     const pos = index.map((i, a) => (a < this.D ? (i + 0.5) * this.dx + lo[a] : 0)) as [number, number, number];
     const extra = this.cutAt.length;
-    const past = extra ? { pos: this.cutAt.map((c, j) => (c + 0.5 - this.grid.sides[3 + j] / 2) * this.dx), mom: [...u3].slice(0, extra) } : undefined;
-    return { pos, index: [...index.slice(0, Math.min(this.D, 3)), ...this.cutAt], dx: this.dx, u1: [...u1], u2: [...u2], ...(past ? { past } : {}) };
+    // (Tilted: the point the cut's cell samples, x and w turned about the middle cell, w wrapped
+    // into the box.)
+    const t = (this.tilt * Math.PI) / 180;
+    const sides = this.grid.sides;
+    const mid = Math.floor(sides[0] / 2);
+    const s = index[0] - mid;
+    if (this.tilt) pos[0] = (mid + 0.5 + s * Math.cos(t)) * this.dx + lo[0];
+    const wrap = (x: number, n: number) => ((((x + n / 2) % n) + n) % n) - n / 2;
+    const at = this.cutAt.map((c, j) => (j === 0 && this.tilt ? wrap(c + 0.5 - sides[3] / 2 + s * Math.sin(t), sides[3]) : c + 0.5 - sides[3 + j] / 2) * this.dx);
+    const past = extra ? { pos: at, mom: [...u3].slice(0, extra) } : undefined;
+    // (Tilted, the cell nearest the point: the sample is a blend of its neighbors.)
+    const cells = [...index.slice(0, Math.min(this.D, 3)), ...this.cutAt];
+    if (this.tilt) {
+      const n = (x: number, m: number) => ((Math.round(x) % m) + m) % m;
+      cells[0] = n(mid + s * Math.cos(t), sides[0]);
+      cells[3] = n(this.cutAt[0] + s * Math.sin(t), sides[3]);
+    }
+    return { pos, index: cells, dx: this.dx, u1: [...u1], u2: [...u2], ...(past ? { past } : {}) };
   }
 
   fieldResources(): Record<number, GPUBuffer | GPUTextureView> {
@@ -465,7 +492,8 @@ export class SimN implements Simulation {
   status(): string {
     if (this.D <= 3) return 'on the D-dimensional solver';
     const names = ['w', 'v', 'u'];
-    return `cut at ${this.cutAt.map((c, j) => `${names[j]} = ${((c + 0.5) / this.grid.sides[3 + j]).toFixed(3)}`).join(', ')}`;
+    const tilt = this.tilt ? `, x turned ${this.tilt.toFixed(this.tilt % 1 ? 1 : 0)}° toward w` : '';
+    return `cut at ${this.cutAt.map((c, j) => `${names[j]} = ${((c + 0.5) / this.grid.sides[3 + j]).toFixed(3)}`).join(', ')}${tilt}`;
   }
 
   destroy() {

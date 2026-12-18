@@ -146,25 +146,31 @@ for a `hyper` config.
 
 ## 5. Display
 
-`displayDims` is `[n, n, n]` (or the run's own sides for D <= 3). As built in stage 1, a cut pass
-after each batch of steps copies the 3D cut through the grid into two rgba32float textures laid
-out as the uniform grid's state (u1 = rho and the x, y, z momenta, u2 = E and rho e), and the
-renderer binds them to `render/field.wgsl` as it binds `Sim`'s: the view modes, probes and
-profiles need no change. The cut is at a cell along each extra axis (`SimN.setCut`). The tilted
-cut below is for later; it would sample the D-dimensional state at
+`displayDims` is `[n, n, n]` (or the run's own sides for D <= 3). A cut pass after each batch
+of steps copies the 3D cut through the grid into rgba32float textures laid out as the uniform
+grid's state (u1 = rho and the x, y, z momenta, u2 = E and rho e) and a third with the momenta
+along w, v, u. The renderer binds them to `render/field.wgsl` as it binds `Sim`'s (the third at
+binding 17, a 1-texel stand-in for other runs), so the view modes, probes and profiles work
+unchanged, and fields 50 to 52 (Velocity w, v, u) read the third.
+
+The cut sits at a cell along each extra axis (`SimN.setCut`, fractions of the box). The tilt
+(`SimN.setTilt`, 0 to 90 degrees) turns its x axis toward w about the middle cell along x: the
+cut's cell i samples
 
 ```
-p = origin + x e1 + y e2 + z e3,   origin = (0, 0, 0, cut[0], ..., cut[D-4])
+x = mid + (i - mid) cos(tilt),   w = cut_w + (i - mid) sin(tilt)
 ```
 
-where (e1, e2, e3) are x, y, z with x rotated by `tilt` towards the first extra axis (one angle
-to start; a full rotation, a D x 3 basis passed as a uniform, later if it earns its place).
-Sampling is trilinear along the cut, wrapping periodically.
+bilinearly in the (x, w) plane, wrapping periodically, and gives the momenta along the cut's own
+x and w (rotated). At 0 and 90 degrees the samples are cells: at 90 the cut shows w, y, z at the
+middle of x. A full rotation (a D x 3 basis passed as a uniform) is left for later, if it earns
+its place.
 
-Controls join the control list: one position slider per extra axis (`w`, and `v`, `u` for D = 5,
-6; 0 to 1) and `tilt` (0 to 90 degrees). The control list is built from the loaded config's `D`.
-All are display-only: they change no state, so a paused run can be scrubbed through the extra
-axes. A movie can sweep one by `control` calls between `record` frames.
+Controls (View panel, so also the API's control list): `cutw`, and `cutv`, `cutu` for D = 5, 6
+(0 to 0.999), and `cuttilt` (0 to 90), shown for the axes the loaded box has. All are
+display-only: they change no state, so a paused run can be scrubbed through the extra axes, and
+the page keeps them when the run is built again. A movie can sweep one by `control` calls
+between `record` frames. The status line says where the cut is and how far it is turned.
 
 ## 6. Driving, diagnostics, presets
 
@@ -202,6 +208,12 @@ validation tests `hyper-vs-sim` and `hyper-higher` (`src/validation/hyper.ts`) c
 
 A 64^4 isothermal box at rms Mach 1 takes 340 steps to t = 0.5 in 6 to 9 s on the 3080 (about
 20 ms a step), and the page draws its cut.
+
+Stage 2 (done 2026-12-18): the cut's sliders and tilt (section 5), checked in the page at 64^4.
+The untilted cut is unchanged, cell for cell. At 90 degrees the cut's cell (i, j, k) has the
+density of the untilted cut at w = cell i, read at x = mid, and its velocities along x and w
+are that cell's w velocity and minus its x velocity, all exactly. The query, the profile and
+the field menu agree on the velocity along w.
 
 1. `SimN` at D = 3 against `Sim` on the same setups (sound wave, Sod, a short isothermal
    turbulence run without driving): equal to rounding, cell by cell, wherever the schemes are
