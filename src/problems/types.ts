@@ -114,6 +114,7 @@ export const FIELDS = [
   'Specific entropy', 'Vapor fraction',
   'Magnetization σ', 'Energy at infinity −u_t', 'Angular momentum u_φ',
   'Lapse α', 'Conformal factor χ', 'Mean curvature K', 'Shift |β|', 'Gravitational wave r Re ψ4', 'Gravitational wave r Im ψ4', 'Hamiltonian constraint',
+  'Velocity w', 'Velocity v', 'Velocity u',
   'Phase',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
@@ -145,11 +146,16 @@ export const SPACETIME_FIELDS: readonly number[] = [43, 44, 45, 46, 47, 48, 49];
 export const SPACETIME_DERIVED: readonly number[] = [47, 48, 49];
 export const SPACETIME_GROUP = 'Spacetime';
 /**
+ * A box of more than three dimensions (Problem.hyper): the velocity along its axes past z, w,
+ * v and u in turn, at the cut the page shows. Shown only for the axes such a run has.
+ */
+export const HYPER_VELOCITY_FIELDS: readonly number[] = [50, 51, 52];
+/**
  * Fuzzy dark matter (Problem.quantum; fdm/fdm_run.ts): the phase of the wavefunction. Shown only for
  * such a run, which hides the fields a wavefunction does not have: temperature, the dye, pressure,
  * Mach number, entropy, heating, refinement, the Jeans length, the timestep limit and the shock flag.
  */
-export const PHASE_FIELD = 50;
+export const PHASE_FIELD = 53;
 export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18, 20];
 export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
@@ -162,7 +168,7 @@ export const ANEOS_FIELDS: readonly number[] = [38, 39];
  */
 export const FIELD_MENU: { group: string; fields: number[] }[] = [
   { group: 'Gas', fields: [0, 3, 1, 9, 38, 39, 10, 30, 2] },
-  { group: 'Flow', fields: [4, 5, 6, 7, 8, 37, 41, 42, 16] },
+  { group: 'Flow', fields: [4, 5, 6, 7, 50, 51, 52, 8, 37, 41, 42, 16] },
   { group: 'Derivatives', fields: [11, 12, 13, 20] },
   { group: 'Gravity', fields: [15, 17] },
   { group: 'Mesh and timestep', fields: [14, 21, 18] },
@@ -189,7 +195,7 @@ export const FIELD_TIPS = [
   '|\u2207\u03c1| / \u03c1, a numerical schlieren image: picks out shocks, contacts and waves',
   'Level of the adaptive mesh block that holds each cell (0 is the coarsest)',
   'Gravitational potential: self-gravity, point masses and any uniform field together (with an accelerating frame, its own potential too)',
-  'Kinetic energy per unit volume, \u03c1 v\u00b2 / 2',
+  'Kinetic energy per unit volume, \u03c1 v\u00b2 / 2 (in a box past three dimensions, v along every axis)',
   'Jeans length c_s (\u03c0 / G\u03c1)^\u00bd in cells. Below 4 a self-gravitating region can fragment artificially (Truelove et al. 1997)',
   'The step each cell would allow: CFL \u00d7 dx over its signal speed (|v| summed over the axes, the sound speed once per axis, diffusion), or over \u221a(dx / |g|) where gravity is stronger. The smallest sets the run\u2019s step (point-mass orbits can set it lower still)',
   'The share of the mass in one species, carried with the gas',
@@ -223,10 +229,13 @@ export const FIELD_TIPS = [
   'An evolving metric: the outgoing gravitational wave, the real part of the Weyl scalar ψ4 on the sphere about the origin through each point, times the radius (so that it holds its size as it leaves). It means the wave only far from the holes',
   'An evolving metric: the imaginary part of r ψ4, the wave’s other polarization',
   'An evolving metric: what is left of the Hamiltonian constraint, which the true metric keeps at zero: the error of the run, largest at the punctures and at jumps of the mesh',
+  'A box of more than three dimensions: the velocity along w, the fourth axis, signed, at the cut shown',
+  'A box of five or six dimensions: the velocity along v, the fifth axis, signed, at the cut shown',
+  'A box of six dimensions: the velocity along u, the sixth axis, signed, at the cut shown',
   'Fuzzy dark matter: the phase of the wavefunction, arg \u03c8, between \u2212\u03c0 and \u03c0. Its gradient is the velocity (times \u0127 / m)',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
-export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, PHASE_FIELD]);
+export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, 50, 51, 52, PHASE_FIELD]);
 /** Fields always shown on a linear scale: the signed ones, refinement levels, the potential and the shock flag. */
 export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41, 43, 44, 46]);
 

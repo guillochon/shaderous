@@ -19,8 +19,8 @@ test('the soliton merger steps to a time, keeps its mass and hides the gas tools
   expect(d0.dt).toBeCloseTo(s1.dt, 6);
   expect((await call(page, 'diagnostics')).t).toBeCloseTo(d0.dt, 6);
 
-  // Phase field (50) renders arg(psi) rather than zero: the binary starts with delta = pi on the left and 0 on the right.
-  const prof = await call(page, 'profile', { from: [0.1, 0.5, 0.5], to: [0.9, 0.5, 0.5], field: 50, n: 17 });
+  // Phase field (53) renders arg(psi) rather than zero: the binary starts with delta = pi on the left and 0 on the right.
+  const prof = await call(page, 'profile', { from: [0.1, 0.5, 0.5], to: [0.9, 0.5, 0.5], field: 53, n: 17 });
   expect(Math.abs(prof.values[0])).toBeGreaterThan(2.5);
   expect(Math.abs(prof.values[prof.values.length - 1])).toBeLessThan(0.2);
 
@@ -60,12 +60,12 @@ test('the soliton merger steps to a time, keeps its mass and hides the gas tools
 
   // The phase is on offer and a gas's temperature is not; of the tools, only those that read.
   const hidden = (sel: string) => page.evaluate((s) => (document.querySelector(s) as HTMLElement | null)?.hidden ?? null, sel);
-  expect(await hidden('#field option[value="50"]')).toBe(false);
+  expect(await hidden('#field option[value="53"]')).toBe(false);
   expect(await hidden('#field option[value="1"]')).toBe(true);
   expect(await hidden('#field option[value="20"]')).toBe(true);
   expect(await hidden('#tool-mass')).toBe(true);
   expect(await hidden('#tool-query')).toBe(false);
-  await call(page, 'view', { field: 50 });
+  await call(page, 'view', { field: 53 });
 
   // Switching to a gas preset restores gas field options cleanly without leaving visible disabled ones.
   await call(page, 'load', { problem: 'sod-x', n: 64 });
@@ -73,6 +73,6 @@ test('the soliton merger steps to a time, keeps its mass and hides the gas tools
     [...document.querySelectorAll<HTMLOptionElement>('#field option')].filter((o) => !o.hidden && o.disabled).map((o) => o.value),
   );
   expect(leakedDisabled).toEqual([]);
-  expect(await hidden('#field option[value="50"]')).toBe(true);
+  expect(await hidden('#field option[value="53"]')).toBe(true);
   expect(await call(page, 'errors')).toEqual([]);
 });

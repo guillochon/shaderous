@@ -90,6 +90,7 @@ export const BIND = {
   cut1: 43,
   cut2: 44,
   cutAt: 45,
+  cut3: 46,
 } as const;
 
 const LANES = 'xyzw';
@@ -465,31 +466,67 @@ ${channels.map(([c, op], i) => `  let r${i} = wg_reduce(${c}, lix, ${op === 'max
 `;
 
   // --- The 3D cut the page shows, in the uniform grid's layout (u1 = (rho, rho v), u2 = (E, rho e, 0, 0)) ---
+  // CUT[0]: the cut's cell along each axis past z. CUT[1].xy: the tilt's cosine and sine, as bits:
+  // x turned toward w about the middle cell along x. A tilted cut samples bilinearly in the (x, w) plane,
+  // wrapping periodically, and gives the momenta along its own x and w; untilted, it is the cells.
   const extra = axes.slice(3);
-  const cutIndex = sum([
-    'c.x',
+  const rest = sum([
     ...(D > 1 ? [`c.y * ${strides[1]}u`] : []),
     ...(D > 2 ? [`c.z * ${strides[2]}u`] : []),
-    ...extra.map((a, j) => `CUT[${j >> 2}].${LANES[j & 3]} * ${strides[a]}u`),
-  ]);
+    ...extra.slice(D > 3 ? 1 : 0).map((a) => { const j = a - 3; return `CUT[${j >> 2}].${LANES[j & 3]} * ${strides[a]}u`; }),
+  ].concat(D > 3 ? [] : ['0u']));
+  const nf = stateFields(D);
+  const corners = ['00', '10', '01', '11'];
+  const gather = D > 3
+    ? `  let ct = bitcast<f32>(CUT[1].x);
+  let st = bitcast<f32>(CUT[1].y);
+  // (About the middle cell along x, so that at 0 and 90 degrees the samples are cells.)
+  let s = f32(c.x) - ${f(Math.floor(sides[0] / 2))};
+  let a0 = ${f(Math.floor(sides[0] / 2))} + s * ct;
+  let a3 = f32(CUT[0].x) + s * st;
+  let i0 = floor(a0);
+  let i3 = floor(a3);
+  let f0 = a0 - i0;
+  let f3 = a3 - i3;
+  let base = ${rest};
+  let x0 = wrap_i(i32(i0), ${sides[0]});
+  let x1 = wrap_i(i32(i0) + 1, ${sides[0]});
+  let w0 = wrap_i(i32(i3), ${sides[3]}) * ${strides[3]}u;
+  let w1 = wrap_i(i32(i3) + 1, ${sides[3]}) * ${strides[3]}u;
+  let i00 = base + x0 + w0;
+  let i10 = base + x1 + w0;
+  let i01 = base + x0 + w1;
+  let i11 = base + x1 + w1;
+  let k00 = (1.0 - f0) * (1.0 - f3);
+  let k10 = f0 * (1.0 - f3);
+  let k01 = (1.0 - f0) * f3;
+  let k11 = f0 * f3;
+${[...Array(nf).keys()].map((q) => `  var u${q} = ${corners.map((k) => `k${k} * ${U(q, `i${k}`)}`).join(' + ')};`).join('\n')}
+  // (The momenta along the cut's own x and w.)
+  let mx = ct * u1 + st * u4;
+  u4 = -st * u1 + ct * u4;
+  u1 = mx;`
+    : `  let id = c.x + ${rest};
+${[...Array(nf).keys()].map((q) => `  let u${q} = ${U(q, 'id')};`).join('\n')}`;
   const cut = `${head}
 ${stateDecl}
 @group(0) @binding(${BIND.cut1}) var C1: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(${BIND.cut2}) var C2: texture_storage_3d<rgba32float, write>;
-// The cut's cell along each axis past z.
-@group(0) @binding(${BIND.cutAt}) var<uniform> CUT: array<vec4<u32>, 1>;
-${loadQ}
+// The momenta along w, v and u (render/field.wgsl binding 17).
+@group(0) @binding(${BIND.cut3}) var C3: texture_storage_3d<rgba32float, write>;
+@group(0) @binding(${BIND.cutAt}) var<uniform> CUT: array<vec4<u32>, 2>;
+fn wrap_i(i: i32, n: i32) -> u32 { return u32(((i % n) + n) % n); }
 @compute @workgroup_size(8, 8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (any(gid >= vec3<u32>(${display.join('u, ')}u))) { return; }
   let c = gid;
-  let id = ${cutIndex};
-  let rho = ${U(0, 'id')};
-  let q = load_q(id);
-  let ei = eos_eint_from_p(q.${lane(RHO)}, eos_pressure(q.${lane(RHO)}, 0.0));
-  let ke = 0.5 * (${sum(axes.map((a) => `${U(1 + a, 'id')} * ${U(1 + a, 'id')}`))}) / q.${lane(RHO)};
-  textureStore(C1, c, vec4<f32>(rho, ${[0, 1, 2].map((a) => (a < D ? U(1 + a, 'id') : '0.0')).join(', ')}));
+${gather}
+  let rho = u0;
+  let ei = eos_eint_from_p(rho, eos_pressure(rho, 0.0));
+  let ke = 0.5 * (${sum(axes.map((a) => `u${1 + a} * u${1 + a}`))}) / rho;
+  textureStore(C1, c, vec4<f32>(rho, ${[0, 1, 2].map((a) => (a < D ? `u${1 + a}` : '0.0')).join(', ')}));
   textureStore(C2, c, vec4<f32>(ke + ei, ei, 0.0, 0.0));
+  textureStore(C3, c, vec4<f32>(${[3, 4, 5].map((a) => (a < D ? `u${1 + a}` : '0.0')).join(', ')}, 0.0));
 }
 `;
   return { rates, reduce, predict, update, diag, cut };
