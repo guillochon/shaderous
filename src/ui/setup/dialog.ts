@@ -7,6 +7,7 @@
 //
 // A setting that costs a running simulation nothing (`live`) is applied as it is changed;
 // everything else waits for Apply, whose label says what it will do.
+import { GB } from '../../gpu/memory';
 import { gridSize, HYPER_RES, setSpecDims, specDims } from '../../hyper/shape';
 import { MAX_AMR_LEVELS } from '../../amr/tree';
 import { extensionOf } from '../../geometry';
@@ -646,8 +647,19 @@ function build() {
   type Grids = ReturnType<SetupHost['grids']>;
   const levelsLabel = (l: number) => (l === 0 ? 'Uniform' : `${l} level${l > 1 ? 's' : ''}`);
   const cellsLabel = (n: number, ndim: 1 | 2 | 3) => (ndim === 1 ? `${n}` : `${n}${ndim === 2 ? '²' : '³'}`);
+  // (In the GPU memory setting's GB, 1024^3 bytes.)
+  const gb = (bytes: number) => `${(bytes / GB).toFixed(bytes < 10 * GB ? 2 : 0)} GB`;
+  /** A grid's need past the GPU memory setting, said for the tooltip of a choice greyed out for it. */
+  // (Past 192 GB, more than one GPU holds: no setting brings it in.)
+  const memoryWhy = (need: number, budget: number) =>
+    need > 192 * GB
+      ? `Needs ${gb(need)} of GPU memory, more than one GPU holds`
+      : `Needs ${gb(need)} of GPU memory, more than the ${gb(budget)} the GPU memory setting allows. Raise GPU memory (GB) in the Performance panel to choose it`;
   const resList = (g: Grids, ndim: 1 | 2 | 3) => (ndim === 1 ? g.res1d : ndim === 2 ? g.res2d : g.res3d);
-  const mostLevels = (g: Grids, n: number) => Math.max(0, safe(() => g.maxLevels(n), 0));
+  // (None where the setup cannot refine: the Refinement row is off for it, a reference state or
+  // the spectral solver.)
+  const canRefine = () => unavailable(optionAt(draft, 'domain.amr') ?? {}, factsOf(draft)).length === 0;
+  const mostLevels = (g: Grids, n: number) => (canRefine() ? Math.max(0, safe(() => g.maxLevels(n), 0)) : 0);
   const fits = (g: Grids, n: number, ndim: 1 | 2 | 3, l: number) => l <= mostLevels(g, n) && safe(() => g.fits(n, ndim, l), true);
 
   /**
@@ -674,14 +686,23 @@ function build() {
     return n;
   }
 
-  /** The sides a box past three dimensions is offered at: those whose grid fits in the GPU memory (the smallest at least). */
+  /** The sides a box past three dimensions can take: those whose grid fits in the GPU memory (the smallest at least). */
   function hyperRes(): number[] {
-    const fit = HYPER_RES.filter((n) => {
-      const m = safe(() => host.memory({ ...draft, domain: { ...draft.domain, n } }), null);
-      return !m || m.need <= m.budget;
-    });
+    const fit = HYPER_RES.filter((n) => !tooLarge(n));
     return fit.length ? fit : HYPER_RES.slice(0, 1);
   }
+
+  /**
+   * Why the grid at side n (and `amr` levels) does not fit the GPU memory, for the greyed-out
+   * choice's tooltip; undefined where it fits or the need is not known.
+   */
+  function tooLarge(n: number, amr?: number): { why: string; need: string } | undefined {
+    const m = safe(() => host.memory({ ...draft, domain: { ...draft.domain, n, ...(amr === undefined ? {} : { amr }) } }), null);
+    if (!m || m.need <= m.budget) return undefined;
+    return { why: memoryWhy(m.need, m.budget), need: gb(m.need) };
+  }
+  /** A side greyed out for want of memory: its label says the need too, its tooltip why. */
+  const offChoice = (n: number, label: string, big: { why: string; need: string }): FormChoice => ({ value: n, label: `${label} (needs ${big.need})`, off: big.why });
 
   /** The grids on offer as menus, as the side bar's Resolution and Refinement are. */
   function gridControl(_o: Option, path: string): Control | undefined {
@@ -689,13 +710,32 @@ function build() {
     const g = safe(() => host.grids(), null);
     if (!g) return undefined;
     const hyper = draft.domain?.hyper;
-    if (hyper && path === 'domain.n') return { type: 'select', choices: hyperRes().map((n) => ({ value: n, label: gridSize(n, hyper.dims, hyper.nw) })) };
+    // Every side, those too large for the GPU memory greyed out with the reason (forms.ts draws
+    // a choice with `off` disabled, its reason the tooltip).
+    if (hyper && path === 'domain.n') {
+      const fit = hyperRes();
+      return {
+        type: 'select',
+        choices: HYPER_RES.map((n): FormChoice => {
+          const label = gridSize(n, hyper.dims, hyper.nw);
+          const big = fit.includes(n) ? undefined : tooLarge(n);
+          return big ? offChoice(n, label, big) : { value: n, label };
+        }),
+      };
+    }
     const ndim = draft.domain?.ndim ?? 3;
     const amr = draft.domain?.amr ?? 0;
     if (path === 'domain.n') {
       const choices: FormChoice[] = resList(g, ndim).map((n) => {
         const l = levelsFor(g, n, ndim, amr);
         const label = cellsLabel(n, ndim);
+        // No count of levels it can take fits the GPU memory: greyed out, with the reason.
+        if (!fits(g, n, ndim, l)) {
+          const most = mostLevels(g, n);
+          const big = tooLarge(n, most);
+          if (big) return offChoice(n, label, most > 0 ? { ...big, why: `${big.why} (with ${levelsLabel(most).toLowerCase()} of refinement, the most it takes)` } : big);
+          if (most === 0) return { value: n, label, off: `Too large for a uniform grid in ${ndim}D on this GPU` };
+        }
         if (l === amr) return { value: n, label };
         const why = l < amr ? `${label} leaves a 16-cell root block a side for at most ${l} level${l === 1 ? '' : 's'}` : `the GPU memory holds ${label} only with more refinement`;
         return { value: n, label: `${label} *`, tip: `Changes the refinement to ${levelsLabel(l).toLowerCase()}: ${why}` };
