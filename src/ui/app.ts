@@ -241,6 +241,9 @@ side.innerHTML = `
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
       ${['w', 'v', 'u'].map((a, j) => field(`Cut along ${a}`, `<input id="cut${a}" type="range" min="0" max="0.999" step="0.001" />`, `row-cut${a}`, `A box of ${j + 4} or more dimensions: where the three-dimensional cut the page shows sits along ${a}, the ${['fourth', 'fifth', 'sixth'][j]} axis, as a fraction of the box. It moves to the nearest cell, and changes only what is shown, so a paused run can be scrubbed through`)).join('\n      ')}
+      ${field('Hypervolume', '<input id="hypervol" type="checkbox" />', 'row-hypervol', 'A box of four or more dimensions: show every axis past z at once instead of one cut. Each point of the box shows the cell where the chosen quantity peaks along w (and v and u), and the volume view colors it by where along w that peak lies, round the color wheel; brightness is the field shown')}
+      ${field('Peak of', select('hvpeak', opt('density', 'Density') + opt('specific', 'Temperature') + opt('internal', 'Pressure') + opt('speed', 'Speed') + opt('mach', 'Mach number') + opt('kinetic', 'Kinetic energy')), 'row-hvpeak', 'Hypervolume: the quantity whose largest value along w (and v and u) picks the cell each point shows. An ideal gas’s pressure and temperature go as its internal energy per volume and per mass')}
+      ${['x', 'y', 'z'].map((a) => field(`Turn ${a}w`, `<input id="hvrot${a}" type="range" min="-90" max="90" step="1" />`, `row-hvrot${a}`, `Hypervolume: turn the box in the ${a}–w plane, by -90 to 90 degrees, so the peaks are taken along a turned direction of the four-dimensional box (at 90 the drawn ${a} axis is w). The cells nearest each point are read, without interpolation`)).join('\n      ')}
       ${field('Tilt', '<input id="cuttilt" type="range" min="0" max="90" step="1" />', 'row-cuttilt', 'A box of four or more dimensions: turn the cut’s x axis toward w, about the middle of the box, by 0 to 90 degrees (at 90 the cut shows w, y and z at the middle of x). A tilted cut samples the cells between linearly, so it is a little smoother than the grid, and its velocities along x and w are along its own turned axes')}
       ${field('Contours', number('ncont', `min="1" max="${MAX_CONTOURS}" step="1"`), 'row-ncont', 'How many contour lines the slice and projection views draw, or isosurfaces the volume view draws, when Contours is on (beside the color bar): evenly spaced in log |value| between the ends of the displayed range, the ends themselves left out. A range reaching zero or below is contoured in |value| over the four decades under its largest magnitude')}
       ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)')}
@@ -1197,10 +1200,13 @@ const view: ViewState = defaultView();
  * when the run is built again.
  */
 const hyperCut = { at: [0.5, 0.5, 0.5], tilt: 0 };
+/** The hypervolume (SimN.hypervolume): every axis past z at once, in place of the cut. Display only, kept when the run is built again. */
+const hyperVol: SimN['hypervolume'] = { on: false, rotation: [0, 0, 0], peak: 'density' };
 /** Put the run's cut where hyperCut says (a box of four or more dimensions). */
 function placeHyperCut(s: Simulation | null | undefined) {
   if (!(s instanceof SimN) || s.D <= 3) return;
   s.tilt = Math.min(90, Math.max(0, hyperCut.tilt));
+  s.hypervolume = { ...hyperVol, rotation: [...hyperVol.rotation] };
   s.setCut(hyperCut.at);
   renderer?.invalidate();
 }
@@ -1496,6 +1502,35 @@ function syncCmap() {
   }
 }
 
+/** The color bar is two (OpacityEditor.split): a box past three dimensions' hypervolume in the volume view. */
+function hueBars(): boolean {
+  return hyperVol.on && (cfg?.problem.hyper?.dims ?? 3) > 3 && marchedView(cfg, view);
+}
+
+/**
+ * The hypervolume's color map (the hue wheel when it is turned on, the one before it given back
+ * when it is turned off), and the color bar as two bars where the volume view shows it.
+ */
+let colormapBeforeHyper: string | null = null;
+function syncHueBars(turned: boolean) {
+  if (turned && colormapBeforeHyper === null) {
+    colormapBeforeHyper = editor.colormap;
+    editor.colormap = 'hue';
+    syncCmap();
+    pushTransfer();
+  } else if (!turned && colormapBeforeHyper !== null) {
+    if (editor.colormap === 'hue') editor.colormap = colormapBeforeHyper;
+    colormapBeforeHyper = null;
+    syncCmap();
+    pushTransfer();
+  }
+  const split = hueBars();
+  if (editor.split !== split) {
+    editor.split = split;
+    editor.draw();
+  }
+}
+
 function pushTransfer() {
   renderer?.setTransfer(bakeTransfer(editor.colormap, editor.points, editor.invert));
 }
@@ -1725,7 +1760,19 @@ function syncControls() {
     $(`row-cut${a}`).hidden = j >= extraAxes;
     $<HTMLInputElement>(`cut${a}`).value = String(hyperCut.at[j]);
   });
-  $('row-cuttilt').hidden = extraAxes === 0;
+  $('row-cuttilt').hidden = extraAxes === 0 || hyperVol.on;
+  $('row-hypervol').hidden = extraAxes === 0;
+  syncHueBars(extraAxes > 0 && hyperVol.on);
+  $<HTMLInputElement>('hypervol').checked = hyperVol.on;
+  $('row-hvpeak').hidden = extraAxes === 0 || !hyperVol.on;
+  $<HTMLSelectElement>('hvpeak').value = hyperVol.peak;
+  ['x', 'y', 'z'].forEach((a, j) => {
+    $(`row-hvrot${a}`).hidden = extraAxes === 0 || !hyperVol.on;
+    $<HTMLInputElement>(`hvrot${a}`).value = String(hyperVol.rotation[j]);
+  });
+  ['w', 'v', 'u'].forEach((a, j) => {
+    if (hyperVol.on) $(`row-cut${a}`).hidden = true;
+  });
   $<HTMLInputElement>('cuttilt').value = String(hyperCut.tilt);
   const noField = (i: number) => (HYPER_VELOCITY_FIELDS.includes(i) && HYPER_VELOCITY_FIELDS.indexOf(i) >= extraAxes) || (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
     || (i === 15 && !pulled) || (i === 17 && !self) || noHeat(i)
@@ -3702,6 +3749,20 @@ function bind() {
   ['w', 'v', 'u'].forEach((a, j) =>
     on(`cut${a}`, (el) => {
       hyperCut.at[j] = +el.value;
+      placeHyperCut(sim);
+    }, 'input'));
+  on('hypervol', (el) => {
+    hyperVol.on = (el as HTMLInputElement).checked;
+    placeHyperCut(sim);
+    syncControls();
+  });
+  on('hvpeak', (el) => {
+    hyperVol.peak = el.value as SimN['hypervolume']['peak'];
+    placeHyperCut(sim);
+  });
+  ['x', 'y', 'z'].forEach((a, j) =>
+    on(`hvrot${a}`, (el) => {
+      hyperVol.rotation[j] = +el.value;
       placeHyperCut(sim);
     }, 'input'));
   on('cuttilt', (el) => {
@@ -8928,10 +8989,11 @@ const api = installApi(
       return {
         colormap: editor.colormap,
         invert: editor.invert,
+        wBar: hueBars(),
         lo: view.lo * k,
         hi: view.hi * k,
         log: view.log && !LINEAR_FIELDS.has(view.field),
-        title: unit ? `${name} (${unit})` : name,
+        title: `${unit ? `${name} (${unit})` : name}${hueBars() ? ', w in color' : ''}`,
         mode: marchedView(cfg, view) ? 'volume' : 'plane',
         sliceAxis: cfg.ndim < 3 ? 2 : view.sliceAxis,
         right,

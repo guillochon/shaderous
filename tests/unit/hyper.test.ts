@@ -60,6 +60,11 @@ describe('the generated passes', () => {
       const bytes = half ? 2 : 4;
       const code = hyperCode(g, packing(stateFields(D, energy), g.cells, 2 ** 28, bytes), packing(predFields(D, energy), g.cells, 2 ** 28, bytes), [8, D > 1 ? 8 : 1, D > 2 ? 8 : 1], { energy, half });
       for (const [name, src] of Object.entries(code)) {
+        // (The hypervolume only past three dimensions.)
+        if (name === 'project' && D <= 3) {
+          expect(src).toBe('');
+          continue;
+        }
         const out = assembleCode(src, { eos: energy ? 'eos/ideal.wgsl' : 'eos/barotropic.wgsl', limiter: 'hydro/limiters/koren.wgsl' });
         // (Half precision: the passes over the state enable f16, first.)
         if (half && name !== 'reduce' && name !== 'drive') expect(out.replace(/^\s*\/\/.*\n/gm, '').trimStart(), name).toMatch(/^enable f16;/);
@@ -86,6 +91,11 @@ describe('the passes with faces, obstacles and a field', () => {
       const bounds = { lo, hi, obstacles, dx: 1 / 8, gravity: true, painted: true };
       const code = hyperCode(g, packing(stateFields(D, energy), g.cells, 2 ** 28, 4), packing(predFields(D, energy), g.cells, 2 ** 28, 4), [8, D > 1 ? 8 : 1, D > 2 ? 8 : 1], { energy, half: false }, bounds);
       for (const [name, src] of Object.entries(code)) {
+        // (The hypervolume only past three dimensions.)
+        if (name === 'project' && D <= 3) {
+          expect(src).toBe('');
+          continue;
+        }
         const out = assembleCode(src, { eos: energy ? 'eos/ideal.wgsl' : 'eos/barotropic.wgsl', limiter: 'hydro/limiters/koren.wgsl' });
         expect(out, name).toMatch(/@compute/);
         expect(out, name).not.toMatch(/var\s+\w+\s*:\s*array</);
@@ -95,6 +105,7 @@ describe('the passes with faces, obstacles and a field', () => {
       expect(code.update).toMatch(/painted_u/);
       expect(code.brush).toMatch(/atomicOr/);
       expect(code.tracers).toMatch(/gas_vel/);
+      if (D > 3) expect(code.project).toMatch(/peak_of/);
     });
   }
 

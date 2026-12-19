@@ -13,6 +13,10 @@
 // along the ray they lie, in r (0 where there is none). The gas in front of a tube is drawn over it.
 @group(0) @binding(9) var TUBE: texture_2d<f32>;
 @group(0) @binding(10) var TUBE_T: texture_2d<f32>;
+// A box past three dimensions' hypervolume (src/hyper/sim_n.ts), where C.gl.w is 1: the hue of
+// each point, a direction round the color wheel (where along w its gas peaks) times how much it
+// shows. A 1-texel placeholder otherwise.
+@group(0) @binding(20) var HUE: texture_3d<f32>;
 
 // Isosurfaces closer together than this many cells, across the nearer one, fade into it: after a
 // jump the cells do not resolve (a level that near it is not told apart from it), and after any
@@ -347,6 +351,18 @@ fn iso_step(im: ptr<function, IsoMarch>, p: vec3<f32>, s: vec4<f32>, rd: vec3<f3
   return vec4<f32>(col, alpha);
 }
 
+// The fog's color at p in a hued volume, for the field's value x (0 to 1): its gray, tinted with
+// the color map at the place along w HUE gives, as much as that shows (the page's two bars).
+fn vol_hue(x: f32, p: vec3<f32>) -> vec3<f32> {
+  let gray = vec3<f32>(x);
+  let v = textureSampleLevel(HUE, S, p + 0.5, 0.0).xy;
+  let s = min(length(v), 1.0);
+  if (s < 1.0e-3) { return gray; }
+  let w = fract(atan2(v.y, v.x) * 0.1591549431 + 1.0);
+  let c = textureSampleLevel(TF, S, vec2<f32>(w, 0.5), 0.0).rgb;
+  return mix(gray, min(vec3<f32>(1.0), c * (0.2 + 1.2 * x)), s);
+}
+
 @fragment
 fn fs(in: VOut) -> @location(0) vec4<f32> {
   if (LENSED) { return fs_lensed(in); }
@@ -417,7 +433,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
       let tf = textureSampleLevel(TF, S, vec2<f32>(v, 0.5), 0.0);
       // g: 1 where the gas is at least the minimum density, 0 where it is hidden (render/field.wgsl).
       let a = (1.0 - exp(-tf.a * C.p.z * ds)) * s.g;
-      col += (1.0 - alpha) * a * tf.rgb;
+      col += (1.0 - alpha) * a * select(tf.rgb, vol_hue(v, p), C.gl.w != 0.0);
       alpha += (1.0 - alpha) * a;
     }
     if (alpha > 0.995) { break; }

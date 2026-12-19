@@ -819,6 +819,13 @@ export class Renderer {
     await Promise.all([this.fieldLines.init(), this.pathTube.init(this.cam)]);
   }
 
+  /** The volume view's hue (render/raymarch.wgsl HUE): the run's, or a placeholder. */
+  private hueOf(sim: Simulation): GPUTextureView {
+    this.noHue ??= this.device.createTexture({ label: 'no hue', size: [1, 1, 1], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
+    return (sim.hue ?? this.noHue).createView();
+  }
+  private noHue?: GPUTexture;
+
   /** Bind the volume view: its pipeline and resources, without tubes (9, 10) and with the field lines' when drawn. */
   private setVolume(pipe: GPURenderPipeline, res: Record<number, GPUBuffer | GPUTextureView | GPUSampler>) {
     this.volumePipe = pipe;
@@ -914,13 +921,13 @@ export class Renderer {
       d.queue.writeBuffer(this.atlasUni, 0, a);
       const bt = sim.fieldResources(0, 0)[30] as GPUBuffer;
       const res = { 0: this.cam, 1: this.atlas.tex.createView(), 2: this.tf.createView(), 3: this.sampler, 7: info.idx.createView(), 8: this.atlasUni, 30: bt };
-      volumeRes = res;
+      volumeRes = { ...res, 20: this.hueOf(sim) };
       this.gPick = bindGroup(d, this.pPickAtlas, { ...res, 4: this.pickIn, 5: this.pickOut });
     } else {
       this.atlas?.tex.destroy();
       this.atlas = null;
       const res = { 0: this.cam, 1: this.vol!.createView(), 2: this.tf.createView(), 3: this.sampler };
-      volumeRes = res;
+      volumeRes = { ...res, 20: this.hueOf(sim) };
       this.gPick = bindGroup(d, this.pPick, { ...res, 4: this.pickIn, 5: this.pickOut });
     }
     // The slice's and the projection's map: one texel per cell of the finest level, on either
@@ -1392,6 +1399,8 @@ export class Renderer {
         // The hole a lensed view bends its rays about, and the sky behind.
         ...(lens ? (hole ? [...hole.center, hole.mass, hole.spin, v.sky, 1, 0] : [0, 0, 0, 0, 0, v.sky, 1, 0]) : [0, 0, 0, 0, 0, 0, 0, 0]),
     ]);
+    // (gl.w: the gas hued by the run's hue texture, a box past three dimensions' hypervolume.)
+    cam[cam.length - 1] = marched && !lens && sim.hyperHue ? 1 : 0;
     const parity = 4 * (sim.radCur ?? 0) + 2 * sim.cur + sim.speciesCur;
 
     // Everything the picture is drawn from but the state itself. Field lines move with the gas,

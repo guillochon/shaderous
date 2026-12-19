@@ -700,6 +700,9 @@ export interface Simulation {
   readonly toolTracers?: boolean;
   /** The query tool's tracers where they are not light particles of the run's (a box past three dimensions: src/hyper/tools.ts). */
   readonly tools?: ToolTracers;
+  /** The volume view hues the gas by this texture (render/raymarch.wgsl HUE) while hyperHue holds: a box past three dimensions' hypervolume (src/hyper/sim_n.ts). */
+  readonly hue?: GPUTexture;
+  readonly hyperHue?: boolean;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
   /** Hold the tracer at this place among the run's masses where it is, or let it move, as gravity or (`withGas`) the gas takes it (writeTracerFixed). */

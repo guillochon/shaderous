@@ -789,6 +789,66 @@ export const HYPER_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'hyper-hypervolume',
+    name: 'D-dimensional solver: the hypervolume view in four and five dimensions',
+    criterion:
+      'gas at rest of density 1 with a ball of extra mass about a point off the center along x and w (16 cells a side): each texel of the hypervolume holds the largest density along w (and v in 5D) of its column, to 1e-6, and the peak\'s place along w; turned 90 degrees in the x-w plane, the texel at drawn x holds the column along grid x at w = that x',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const n = 16;
+      for (const D of [4, 5]) {
+        const p = boundedBox(D, { dims: D, init: () => () => ({ rho: 1, v: new Array(D).fill(0), p: 1 }) });
+        const sim = await SimN.create(gpu, configFor(p, n, { ndim: 3, tEnd: Infinity }));
+        try {
+          // The ball: about cell (4, 8, 8, 12[, 8]), 2.5 cells across, half the gas again.
+          sim.setCut([12.5 / n, 0.5]);
+          sim.encodeBrush(gpu.device.createCommandEncoder(), { kind: 'mass', pos: [4.5 / n, 0.5, 0.5], radius: 2.5 / n, softness: 0, amount: 0.5, vel: [0, 0, 0] });
+          const st = await sim.readState();
+          const id = (c: number[]) => c.reduce((a, x, j) => a + x * n ** j, 0);
+          // The largest density over w (and v) at (x, y, z), and the first w it is at.
+          const column = (x: number, y: number, z: number, w?: number) => {
+            let best = -Infinity;
+            let at = 0;
+            for (let k = 0; k < n; k++) for (let v = 0; v < (D > 4 ? n : 1); v++) {
+              const r = st[0][id(w === undefined ? [x, y, z, k, v].slice(0, D) : [k, y, z, w, v].slice(0, D))];
+              if (r > best) {
+                best = r;
+                at = w === undefined ? k : w;
+              }
+            }
+            return { best, at };
+          };
+          sim.setHypervolume({ on: true, rotation: [0, 0, 0], peak: 'density' });
+          let worst = 0;
+          let wrongW = 0;
+          for (const [x, y, z] of [[4, 8, 8], [5, 8, 8], [4, 9, 7], [3, 8, 8], [8, 8, 8], [0, 0, 0], [12, 8, 8]]) {
+            const c = column(x, y, z);
+            const q = (await sim.probe([(x + 0.5) / n, (y + 0.5) / n, (z + 0.5) / n]))!;
+            worst = Math.max(worst, Math.abs(q.u1[0] - c.best));
+            if (Math.abs(q.u2[2] - (c.at + 0.5) / n) > 1e-6) wrongW++;
+          }
+          m[`d${D}_rho_err`] = worst;
+          m[`d${D}_wrong_w`] = wrongW;
+          m[`d${D}_peak`] = column(4, 8, 8).best;
+          // Turned 90 degrees in x-w: drawn x is w; the column runs along grid x.
+          sim.setHypervolume({ rotation: [90, 0, 0] });
+          let turned = 0;
+          for (const [x, y, z] of [[12, 8, 8], [4, 8, 8], [12, 9, 8], [0, 8, 8]]) {
+            const c = column(0, y, z, x);
+            const q = (await sim.probe([(x + 0.5) / n, (y + 0.5) / n, (z + 0.5) / n]))!;
+            turned = Math.max(turned, Math.abs(q.u1[0] - c.best));
+          }
+          m[`d${D}_turned_err`] = turned;
+          pass &&= worst < 1e-6 && wrongW === 0 && turned < 1e-6 && m[`d${D}_peak`] > 1.4;
+        } finally {
+          sim.destroy();
+        }
+      }
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'hyper-pdf-mach',
     name: 'D-dimensional solver: the width of the log-density PDF against the Mach number, in 4D',
     criterion:

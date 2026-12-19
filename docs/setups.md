@@ -683,7 +683,7 @@ default, and what it does. A number out of its range is held to it when the file
 | `view.field` | Opening field | a whole number, 0 to 53. Default `0` | The quantity shown when the setup opens (the View panel’s Field, by its number) |
 | `view.log` | Logarithmic colors | `true` or `false`. Default `true` | The color scale the setup opens with |
 | `view.axis` | Slice normal | `2`, `1`, `0`. Default `2` | The axis the opening slice is perpendicular to (0 x, 1 y, 2 z) |
-| `view.colormap` | Color ramp | `inferno`, `magma`, `plasma`, `viridis`, `cividis`, `turbo`, `cubehelix`, `hot`, `coolwarm`, `blue-red`, `spectral`, `twilight`, `jet`, `rainbow`, `bone`, `copper`, `rdbu`, `rdylbu`, `blues`, `ylgnbu`, `ylorrd`, `greens`, `puor`, `seismic`, `piyg`, `gray`. Default `inferno` | The color ramp the setup opens with |
+| `view.colormap` | Color ramp | `inferno`, `magma`, `plasma`, `viridis`, `cividis`, `turbo`, `cubehelix`, `hot`, `coolwarm`, `blue-red`, `spectral`, `hue`, `twilight`, `jet`, `rainbow`, `bone`, `copper`, `rdbu`, `rdylbu`, `blues`, `ylgnbu`, `ylorrd`, `greens`, `puor`, `seismic`, `piyg`, `gray`. Default `inferno` | The color ramp the setup opens with |
 | `view.invert` | Invert the ramp | `true` or `false`. Default `false` | The color ramp runs from its top to its bottom |
 | `view.lo` | Color range from | a number | The lower end of a color range the setup opens with and holds, instead of one fitted to the data as the run goes (with the upper end; in code units, for the opening field) |
 | `view.hi` | Color range to | a number | The upper end of that color range: held only when it is above the lower end |

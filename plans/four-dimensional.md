@@ -25,6 +25,7 @@ and 6 are experimental, at small `n` (section 3, memory).
 | 5 | Checks: convergence, diagonal shock tube, density-PDF width against Mach (4D); a 4D shock tube and Kelvin-Helmholtz preset | Small |
 | 5b | Walls, obstacles and a uniform field (done 2026-12-19, section 3); presets `rayleigh-taylor-4d` and `hypersphere-4d` | Small |
 | 5c | The page's tools (done 2026-12-19, src/hyper/tools.ts): mass, velocity and temperature on a D-dimensional ball about the cut's point; obstacles drawn through x, y, z along the line of sight and through every axis past z (a bit mask of x, y, z); the query tool's tracers, held, carried by the gas or moved by the field | Small |
+| 5d | The hypervolume view (done 2026-12-19): every axis past z at once, each point of the drawn box showing the cell where a chosen quantity peaks along w (and v and u), the volume view drawing the field in gray, tinted by the color map (the hue wheel by default) at where along w that peak lies, as much as the peak stands out of its column; the color bar two bars, gray for the field and the color map for w; turns in the x-w, y-w and z-w planes | Small |
 | 6 | 128^4 production runs (locally at fp16, or fp32 on a Runpod pod); a 48^5 run if 4D works | Small |
 
 Roughly one to two weeks of sessions in all; being generic in D adds a day or two over a 4D-only
@@ -237,7 +238,7 @@ between `record` frames. The status line says where the cut is and how far it is
   back by `load`, if runs need restarting.
 - A power spectrum (an FFT over 128^4 is 268M points; a shell-binned estimate on the GPU may be
   enough).
-- A full rotation of the cut (section 5).
+- A full rotation of the cut (section 5). The hypervolume turns in x-w, y-w and z-w, the cut only x toward w.
 
 ## 8. Checks
 
@@ -337,3 +338,7 @@ Stage 5 (done 2026-12-18): checks 2, 3 and 5, and two presets.
    ball holds, the velocity tool sets theirs to 1e-8, a drawn disc's cells are solid and at rest
    and a flow past it keeps its mass, and a tracer carried by a uniform flow moves by v t along x
    and w to 2e-5 of a cell.
+9. The hypervolume (`hyper-hypervolume`, stage 5d): in 4D and 5D, with a ball of extra gas off
+   the center, each texel holds its column's largest density over w (and v) exactly, and the w
+   of the peak; turned 90 degrees in x-w, the texel at drawn x holds the column along grid x at
+   w = x, exactly.

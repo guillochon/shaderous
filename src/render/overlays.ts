@@ -15,6 +15,8 @@ export interface OverlayInfo {
   colormap: string;
   /** The ramp runs top to bottom. */
   invert?: boolean;
+  /** Two bars: the field in gray, labeled, and the color map for the place along w, 0 to 1 (a box past three dimensions' hypervolume). */
+  wBar?: boolean;
   /** The displayed range, in the displayed units. */
   lo: number;
   hi: number;
@@ -306,7 +308,7 @@ export function besideLayout(
   mapH: number,
   widths: { ticks: number; title: number; status: number },
   opts: OverlayOptions,
-  info: Pick<OverlayInfo, 'mode' | 'twoD'> = { mode: 'plane', twoD: false },
+  info: Pick<OverlayInfo, 'mode' | 'twoD' | 'wBar'> = { mode: 'plane', twoD: false },
 ): BesideLayout {
   const s = Math.max(mapH, 600);
   const px = textSize(s);
@@ -326,7 +328,8 @@ export function besideLayout(
     const barW = Math.max(6, Math.round(0.022 * s));
     const tick = Math.round(barW * 0.45);
     bar = { x: gx, y: top, w: barW, h: Math.round(0.6 * s) };
-    const labels = barW + tick + 0.35 * px + widths.ticks;
+    // (Two bars: the one along w between the field's and its labels.)
+    const labels = barW + tick + 0.35 * px + widths.ticks + (info.wBar ? barW + Math.round(barW / 3) : 0);
     colW = Math.max(labels, widths.title);
     // The title above, and the end labels half a line beyond the bar's ends.
     regions.push({ name: 'colorbar', x: gx, y: top - Math.ceil(2 * px), w: colW, h: bar.h + Math.ceil(2 * px) + Math.ceil(0.7 * px) });
@@ -423,29 +426,50 @@ function paintColorbar(g: CanvasRenderingContext2D, bar: Rect, labels: 'left' | 
   const { x: x0, y: y0, w: barW, h: barH } = bar;
   const x1 = x0 + barW;
   const y1 = y0 + barH;
+  // (Two bars: the field's gray, then beside it, away from the labels, the color map along w.)
+  const wx = info.wBar ? x1 + Math.round(barW / 3) : 0;
   for (let i = 0; i < barH; i++) {
-    const [r, gg, b] = sampleColormap(info.colormap, 1 - i / Math.max(barH - 1, 1), info.invert);
+    const t = 1 - i / Math.max(barH - 1, 1);
+    const [r, gg, b] = sampleColormap(info.colormap, t, info.invert);
     g.fillStyle = `rgb(${r | 0},${gg | 0},${b | 0})`;
+    if (info.wBar) {
+      g.fillRect(wx, y0 + i, barW, 1);
+      const k = Math.round(255 * t);
+      g.fillStyle = `rgb(${k},${k},${k})`;
+    }
     g.fillRect(x0, y0 + i, barW, 1);
   }
   g.lineWidth = Math.max(1, s / 900);
   g.strokeStyle = edge;
   g.strokeRect(x0 - 0.5, y0 - 0.5, barW + 1, barH + 1);
+  if (info.wBar) {
+    g.strokeRect(wx - 0.5, y0 - 0.5, barW + 1, barH + 1);
+    // Its ends, w = 1 and 0, inside it (the title names it).
+    const fp = Math.max(8, Math.round(Math.min(barW * 0.9, px * 0.75)));
+    g.font = `600 ${fp}px ${FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'top';
+    label(g, '1', wx + barW / 2, y0 + fp * 0.2, '#fff', 'rgba(0,0,0,0.75)', fp);
+    g.textBaseline = 'bottom';
+    label(g, '0', wx + barW / 2, y1 - fp * 0.2, '#fff', 'rgba(0,0,0,0.75)', fp);
+  }
 
   g.font = `${px}px ${FONT}`;
   const left = labels === 'left';
   g.textAlign = left ? 'right' : 'left';
   g.textBaseline = 'middle';
   const tick = Math.round(barW * 0.45);
+  // (Labels on the right of two bars: beyond the one along w.)
+  const tx1 = info.wBar && !left ? wx + barW : x1;
   for (const t of colorbarTicks(info.lo, info.hi, info.log)) {
     const y = Math.round(y1 - t.frac * barH);
     g.lineWidth = Math.max(1.5, s / 600);
     g.strokeStyle = ink;
     g.beginPath();
-    g.moveTo(left ? x0 - tick : x1 + tick, y);
-    g.lineTo(left ? x0 : x1, y);
+    g.moveTo(left ? x0 - tick : tx1 + tick, y);
+    g.lineTo(left ? x0 : tx1, y);
     g.stroke();
-    label(g, t.label, left ? x0 - tick - px * 0.35 : x1 + tick + px * 0.35, y, ink, edge, px);
+    label(g, t.label, left ? x0 - tick - px * 0.35 : tx1 + tick + px * 0.35, y, ink, edge, px);
   }
   g.textAlign = left ? 'right' : 'left';
   g.textBaseline = 'bottom';

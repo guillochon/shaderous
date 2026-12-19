@@ -65,7 +65,9 @@ export const COLORMAPS: Record<string, RGB[]> = {
     [216, 239, 155], [240, 249, 167], [255, 254, 190], [254, 235, 157], [254, 210, 127], [253, 179, 101],
     [248, 140, 81], [239, 102, 69], [220, 72, 76], [190, 37, 74], [158, 1, 66],
   ],
-  // Cyclic: the two ends meet, for angles and phases
+  // Cyclic: the two ends meet, for angles and phases. hue: the color wheel at full saturation
+  // (the hypervolume's place along w, src/hyper/sim_n.ts)
+  hue: [[255, 0, 0], [255, 255, 0], [0, 255, 0], [0, 255, 255], [0, 0, 255], [255, 0, 255], [255, 0, 0]],
   twilight: [
     [226, 217, 226], [215, 215, 221], [196, 206, 212], [172, 194, 204], [149, 181, 199], [129, 166, 195],
     [114, 151, 193], [104, 135, 190], [98, 118, 186], [95, 100, 181], [94, 81, 173], [93, 61, 161],
@@ -214,6 +216,11 @@ export class OpacityEditor {
   invert = false;
   /** The curve is drawn and can be edited (it matters only where the gas is drawn translucent). */
   editable = true;
+  /**
+   * Vertical, two bars side by side (a box past three dimensions' hypervolume): the field's value
+   * in gray on the left, under the curve, and the color map on the right, for the place along w.
+   */
+  split = false;
   private drag = -1;
 
   constructor(
@@ -276,13 +283,18 @@ export class OpacityEditor {
     const r = this.canvas.getBoundingClientRect();
     const u = (e.clientX - r.left) / r.width;
     const v = 1 - (e.clientY - r.top) / r.height;
-    const [x, a] = this.vertical ? [v, u] : [u, v];
+    const [x, a] = this.vertical ? [v, u / this.curveShare] : [u, v];
     return [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, a))];
+  }
+
+  /** The share of the width the curve spans: the gray bar's, when split. */
+  private get curveShare(): number {
+    return this.vertical && this.split ? 0.5 : 1;
   }
 
   /** A point of the curve in pixels from the canvas corner. */
   private at(p: OpacityPoint, w: number, h: number): [number, number] {
-    return this.vertical ? [p.a * w, (1 - p.x) * h] : [p.x * w, (1 - p.a) * h];
+    return this.vertical ? [p.a * w * this.curveShare, (1 - p.x) * h] : [p.x * w, (1 - p.a) * h];
   }
 
   private hit(e: PointerEvent | MouseEvent): number {
@@ -304,12 +316,33 @@ export class OpacityEditor {
     const g = c.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const len = this.vertical ? h : w;
+    const split = this.vertical && this.split;
+    // (Split: the gray bar, a gap, the color map's bar.)
+    const half = Math.floor(w / 2);
     for (let i = 0; i < len; i++) {
       const t = i / Math.max(len - 1, 1);
       const [r, gg, b] = sampleColormap(this.colormap, this.vertical ? 1 - t : t, this.invert);
       g.fillStyle = `rgb(${r | 0},${gg | 0},${b | 0})`;
-      if (this.vertical) g.fillRect(0, i, w, 1);
+      if (split) {
+        g.fillRect(half + 1, i, w - half - 1, 1);
+        const k = Math.round(255 * (1 - t));
+        g.fillStyle = `rgb(${k},${k},${k})`;
+        g.fillRect(0, i, half - 1, 1);
+      } else if (this.vertical) g.fillRect(0, i, w, 1);
       else g.fillRect(i, 0, 1, h);
+    }
+    if (split) {
+      g.clearRect(half - 1, 0, 2, h);
+      g.font = '600 11px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(0,0,0,0.7)';
+      g.fillStyle = '#fff';
+      for (const [text, y] of [['w', h / 2], ['1', 8], ['0', h - 8]] as const) {
+        g.strokeText(text, half + (w - half) / 2, y);
+        g.fillText(text, half + (w - half) / 2, y);
+      }
     }
     if (!this.editable) return;
     if (!this.vertical) {

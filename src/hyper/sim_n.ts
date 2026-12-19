@@ -18,7 +18,7 @@ import { writeDrive } from '../hydro/drive';
 import { domainLo } from '../domain';
 import type { HyperSpec } from '../problems/types';
 import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, uniformField, type BrushOp, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
-import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, HYPER_BRUSH_BYTES, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperBounds, type HyperGrid, type Packing, type StoreOpts } from './gen';
+import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, HYPER_BRUSH_BYTES, PEAK_KEYS, PROJECT_BYTES, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperBounds, type HyperGrid, type Packing, type StoreOpts } from './gen';
 import { hyperBrushes, HyperTracers, packHyperBrush, type CutGeometry } from './tools';
 import { fromHalfBits, toHalfBits } from './half';
 import { hyperBytes, hyperDims, hyperSides, hyperStore } from './shape';
@@ -98,8 +98,22 @@ export class SimN implements Simulation {
   private disp: [number, number];
   private diagGroups: [number, number];
 
-  private p!: { rates: Pipe; reduce: Pipe; predict: Pipe; update: Pipe; diag: Pipe; cut: Pipe; drive: Pipe; clock: Pipe; clockPreview: Pipe; brush: Pipe; tracers: Pipe };
-  private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; predict: GPUBindGroup[]; update: GPUBindGroup[]; diag: GPUBindGroup[]; cut: GPUBindGroup[]; drive: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; brush: GPUBindGroup[]; tracers: GPUBindGroup[] };
+  private p!: { rates: Pipe; reduce: Pipe; predict: Pipe; update: Pipe; diag: Pipe; cut: Pipe; drive: Pipe; clock: Pipe; clockPreview: Pipe; brush: Pipe; tracers: Pipe; project: Pipe | null };
+  private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; predict: GPUBindGroup[]; update: GPUBindGroup[]; diag: GPUBindGroup[]; cut: GPUBindGroup[]; drive: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; brush: GPUBindGroup[]; tracers: GPUBindGroup[]; project: GPUBindGroup[] };
+  /** The hypervolume's uniform: its rotation and the peak's key. */
+  private projUni: GPUBuffer;
+  /**
+   * The hypervolume (D > 3): the page's box shows every axis past z at once, each texel the cell
+   * where `peak` is largest along the fourth direction (turned by `rotation`, degrees in the xw,
+   * yw and zw planes) and over v and u, and the renderer hues it by where along w that lies.
+   */
+  hypervolume: { on: boolean; rotation: [number, number, number]; peak: (typeof PEAK_KEYS)[number] } = { on: false, rotation: [0, 0, 0], peak: 'density' };
+  /** The renderer hues the volume by the peak's place along w (render/raymarch.wgsl). */
+  get hyperHue(): boolean {
+    return this.D > 3 && this.hypervolume.on && !!this.p?.project;
+  }
+  /** The hypervolume's hue, as the drawn box (BIND.hue). */
+  readonly hue: GPUTexture;
   /** The drawn obstacles: a bit per cell of x, y and z (src/hyper/gen.ts BIND.mask). */
   private mask: GPUBuffer;
   /** The brush's uniform. */
@@ -162,6 +176,8 @@ export class SimN implements Simulation {
     this.none = tex('D-dim placeholder', [1, 1, 1]);
     const maskCells = this.grid.sides.slice(0, 3).reduce((p, n) => p * n, 1);
     this.mask = d.createBuffer({ label: 'D-dim drawn obstacles', size: 4 * Math.max(1, Math.ceil(maskCells / 32)), usage: storage });
+    this.hue = d.createTexture({ label: 'D-dim hypervolume hue', size: this.displayDims, dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    this.projUni = d.createBuffer({ label: 'D-dim hypervolume', size: PROJECT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.brushUni = d.createBuffer({ label: 'D-dim brush', size: HYPER_BRUSH_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.tools = new HyperTracers(d, () => this.geometry());
     this.writeParams();
@@ -227,7 +243,7 @@ export class SimN implements Simulation {
     const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims, this.store, bounds);
     const slots = { eos: EOS_MODULES[this.cfg.eos], limiter: `hydro/limiters/${this.cfg.limiter}.wgsl` };
     const pipe = (src: string, label: string) => computePipeline(d, assembleCode(src, slots), `${this.D}-dim ${label}`);
-    const [rates, reduce, predict, update, diag, cut, drive, clock, clockPreview, brush, tracers] = await Promise.all([
+    const [rates, reduce, predict, update, diag, cut, drive, clock, clockPreview, brush, tracers, project] = await Promise.all([
       pipe(code.rates, 'rates'),
       computePipeline(d, code.reduce, `${this.D}-dim rate reduction`),
       pipe(code.predict, 'predictor'),
@@ -240,9 +256,10 @@ export class SimN implements Simulation {
       computePipeline(d, assemble('hydro/clock.wgsl'), 'clock preview', { ADVANCE_DRIVE: 0 }),
       pipe(code.brush, 'brush'),
       pipe(code.tracers, 'tracers'),
+      code.project ? pipe(code.project, 'hypervolume') : Promise.resolve(null),
     ]);
     if (this.destroyed) return;
-    this.p = { rates, reduce, predict, update, diag, cut, drive, clock, clockPreview, brush, tracers };
+    this.p = { rates, reduce, predict, update, diag, cut, drive, clock, clockPreview, brush, tracers, project };
     const set = (bufs: GPUBuffer[], base: number) => Object.fromEntries(bufs.map((b, i) => [base + i, b]));
     const both = [0, 1];
     const common = { 0: this.params, [BIND.clock]: this.clock, [BIND.mask]: this.mask };
@@ -258,6 +275,7 @@ export class SimN implements Simulation {
       clockPreview: bindGroupUsed(d, clockPreview, { 0: this.params, 1: this.red, 2: this.clockPreview, 3: this.bh }),
       brush: both.map((q) => bindGroupUsed(d, brush, { ...common, ...set(this.U[q], BIND.u), [BIND.brush]: this.brushUni })),
       tracers: both.map((q) => bindGroupUsed(d, tracers, { ...common, ...set(this.U[q], BIND.u), [BIND.tracers]: this.tools.buffer })),
+      project: project ? both.map((q) => bindGroupUsed(d, project, { ...common, ...set(this.U[q], BIND.u), [BIND.cut1]: this.C1.createView(), [BIND.cut2]: this.C2.createView(), [BIND.cut3]: this.C3.createView(), [BIND.project]: this.projUni, [BIND.hue]: this.hue.createView() })) : [],
     };
     // (Brushes that waited for these passes: the drawn obstacles' first.)
     const waiting = this.waiting;
@@ -432,7 +450,44 @@ export class SimN implements Simulation {
     this.device.queue.submit([enc.finish()]);
   }
 
+  /** Show every axis past z at once, or the cut (D > 3): see `hypervolume`. */
+  setHypervolume(h: Partial<SimN['hypervolume']>) {
+    this.hypervolume = { ...this.hypervolume, ...h };
+    this.refreshCut();
+  }
+
+  /** The hypervolume's rotation: the xw, then yw, then zw turn (columns: the drawn axes and the fourth direction in the grid). */
+  static rotation(deg: readonly number[]): number[] {
+    let m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    // (m * the turn of axis a toward w, column-major.)
+    deg.forEach((g, a) => {
+      if (!g) return;
+      const t = (g * Math.PI) / 180;
+      const [c, s] = g === 90 ? [0, 1] : [Math.cos(t), Math.sin(t)];
+      const r = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      r[a * 4 + a] = c;
+      r[a * 4 + 3] = s;
+      r[12 + a] = -s;
+      r[15] = c;
+      const out = new Array(16).fill(0);
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) out[j * 4 + i] += m[k * 4 + i] * r[j * 4 + k];
+      m = out;
+    });
+    return m;
+  }
+
   private encodeCut(pass: GPUComputePassEncoder) {
+    if (this.hypervolume.on && this.p?.project) {
+      const b = new ArrayBuffer(PROJECT_BYTES);
+      new Float32Array(b, 0, 16).set(SimN.rotation(this.hypervolume.rotation));
+      new Uint32Array(b, 64, 1)[0] = Math.max(0, PEAK_KEYS.indexOf(this.hypervolume.peak));
+      this.device.queue.writeBuffer(this.projUni, 0, b);
+      pass.setPipeline(this.p.project);
+      pass.setBindGroup(0, this.g.project[this.cur]);
+      const [a, bb, c] = this.displayDims;
+      pass.dispatchWorkgroups(Math.ceil(a / 8), Math.ceil(bb / 8), Math.ceil(c / 4));
+      return;
+    }
     const u = new Uint32Array(8);
     u.set(this.cutAt.slice(0, 4));
     const t = (this.tilt * Math.PI) / 180;
@@ -632,6 +687,13 @@ export class SimN implements Simulation {
     const lo = domainLo(this.cfg);
     const pos = index.map((i, a) => (a < this.D ? (i + 0.5) * this.dx + lo[a] : 0)) as [number, number, number];
     const extra = this.cutAt.length;
+    if (this.hypervolume.on && this.p?.project) {
+      // The hypervolume: the peak's place along w is what the texel holds (u2.z); v and u are not
+      // kept, so the position stops at w (and, turned, it is the drawn box's, not the cell's).
+      const sides = this.grid.sides;
+      const k = Math.min(sides[3] - 1, Math.floor(u2[2] * sides[3]));
+      return { pos, index: [...index, k], dx: this.dx, u1: [...u1], u2: [...u2], past: { pos: [(k + 0.5 - sides[3] / 2) * this.dx], mom: [...u3].slice(0, extra) } };
+    }
     // (Tilted: the point the cut's cell samples, x and w turned about the middle cell, w wrapped
     // into the box.)
     const t = (this.tilt * Math.PI) / 180;
@@ -660,13 +722,19 @@ export class SimN implements Simulation {
   status(): string {
     if (this.D <= 3) return 'on the D-dimensional solver';
     const names = ['w', 'v', 'u'];
+    if (this.hypervolume.on) {
+      const r = this.hypervolume.rotation;
+      const turned = r.some((x) => x) ? `, turned ${r.map((x, a) => (x ? `${x}° in ${'xyz'[a]}w` : '')).filter(Boolean).join(', ')}` : '';
+      return `hypervolume: the peak ${this.hypervolume.peak === 'density' ? 'density' : 'of the field'} over every ${names.slice(0, this.D - 3).join(', ')}${turned}; color: where along w`;
+    }
     const tilt = this.tilt ? `, x turned ${this.tilt.toFixed(this.tilt % 1 ? 1 : 0)}° toward w` : '';
     return `cut at ${this.cutAt.map((c, j) => `${names[j]} = ${((c + 0.5) / this.grid.sides[3 + j]).toFixed(3)}`).join(', ')}${tilt}`;
   }
 
   destroy() {
     this.destroyed = true;
-    for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.hdrive, this.mag, this.mask, this.brushUni]) b.destroy();
+    for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.hdrive, this.mag, this.mask, this.brushUni, this.projUni]) b.destroy();
+    this.hue.destroy();
     this.tools.destroy();
     for (const t of [this.C1, this.C2, this.C3, this.none]) t.destroy();
   }

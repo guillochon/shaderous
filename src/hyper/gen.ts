@@ -172,7 +172,16 @@ export const BIND = {
   brush: 49,
   /** the tools' tracers */
   tracers: 50,
+  /** the hypervolume's rotation and peak (src/hyper/sim_n.ts setHypervolume) */
+  project: 51,
+  /** the hypervolume's hue: where along w each texel's peak lies, as a direction round the color wheel, times how far it stands out (render/raymarch.wgsl) */
+  hue: 52,
 } as const;
+
+/** What the hypervolume's peak is the largest of (src/hyper/sim_n.ts): the density, rho e / rho, rho e, v^2, v^2 / e, the kinetic energy. */
+export const PEAK_KEYS = ['density', 'specific', 'internal', 'speed', 'mach', 'kinetic'] as const;
+/** Bytes of the hypervolume's uniform: its rotation (a mat4x4, columns) and the peak's key. */
+export const PROJECT_BYTES = 80;
 
 /** Most tracers the tools place (src/hyper/tools.ts). */
 export const HYPER_TRACERS = 16;
@@ -199,6 +208,8 @@ export interface HyperCode {
   brush: string;
   /** the tools' tracers, moved over a step */
   tracers: string;
+  /** the hypervolume: every axis past z collapsed into the cut's textures (D > 3) */
+  project: string;
 }
 
 /**
@@ -1068,6 +1079,121 @@ ${[...Array(D).keys()].map((j) => `    let g${j} = hd_normal2(seed, t, m, ${j}u)
   if (lix == 0u) { HD.n.y = t + 1u; }
 }
 `;
+  // --- The hypervolume (D > 3): every axis past z collapsed, each texel of the drawn box taking the
+  // cell where a quantity peaks along the line through it in the fourth direction (turned by the
+  // rotation in the xw, yw and zw planes) and over all of v and u. Its state is written as the
+  // cut's (momenta along the turned axes), and the peak's place along w, from 0 to 1, in u2.z
+  // (the query tool's readout). The hue texture holds that place as a direction round the color
+  // wheel, times how far the peak stands above the column's mean (a quarter of the peak or more:
+  // all of it), so a column with no peak to speak of shows the colormap alone; a direction, so
+  // the hue blends between cells, w being periodic as often as not (render/raymarch.wgsl).
+  // Cells nearest each sample, no interpolation: at no rotation the samples are the cells.
+  const project = (() => {
+    if (D <= 3) return '';
+    const nw = sides[3];
+    const keyOf = energy
+      ? `  let rho = max(${U(0, 'i')}, P.rho_floor);
+  let ke = 0.5 * (${momSqOf((a) => U(1 + a, 'i'))}) / rho;
+  let ei = max(${U(EF, 'i')} - ke, 1.0e-30);
+  switch PJ.key.x {
+    case 1u: { return ei / rho; }
+    case 2u: { return ei; }
+    case 3u: { return 2.0 * ke / rho; }
+    case 4u: { return 2.0 * ke / ei; }
+    case 5u: { return ke; }
+    default: { return rho; }
+  }`
+      : `  let rho = max(${U(0, 'i')}, P.rho_floor);
+  let ke = 0.5 * (${momSqOf((a) => U(1 + a, 'i'))}) / rho;
+  switch PJ.key.x {
+    case 3u: { return 2.0 * ke / rho; }
+    case 4u: { return 2.0 * ke / rho; }
+    case 5u: { return ke; }
+    default: { return rho; }
+  }`;
+    const idx = (a: number, x: string) => {
+      const n = sides[a];
+      return periodic(a)
+        ? `  let i${a} = u32(((i32(floor(${x} + ${f(n / 2)})) % ${n}) + ${n}) % ${n});`
+        : `  let j${a} = i32(floor(${x} + ${f(n / 2)}));
+  if (j${a} < 0 || j${a} >= ${n}) { continue; }
+  let i${a} = u32(j${a});`;
+    };
+    const past = axes.filter((a) => a >= 4);
+    const open = past.map((a) => `    for (var i${a} = 0u; i${a} < ${sides[a]}u; i${a}++) {`).join('\n');
+    const close = past.map(() => '    }').join('\n');
+    const nf = stateFields(D, energy);
+    return `${head}
+${stateDecl}
+@group(0) @binding(${BIND.cut1}) var C1: texture_storage_3d<rgba32float, write>;
+@group(0) @binding(${BIND.cut2}) var C2: texture_storage_3d<rgba32float, write>;
+@group(0) @binding(${BIND.cut3}) var C3: texture_storage_3d<rgba32float, write>;
+@group(0) @binding(${BIND.hue}) var HUE: texture_storage_3d<rgba16float, write>;
+struct Proj { rot: mat4x4<f32>, key: vec4<u32> }
+@group(0) @binding(${BIND.project}) var<uniform> PJ: Proj;
+${solidFns}
+// The quantity the peak is the largest of, in cell i.
+fn peak_of(i: u32) -> f32 {
+${keyOf}
+}
+@compute @workgroup_size(8, 8, 4)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (any(gid >= vec3<u32>(${display.join('u, ')}u))) { return; }
+  let c = gid;
+  // The texel, in cells from the box's center.
+  let p = vec3<f32>(${[0, 1, 2].map((a) => `f32(c.${'xyz'[a]}) + 0.5 - ${f(sides[a] / 2)}`).join(', ')});
+  var best = -3.0e38;
+  var bid = 0u;
+  var bw = 0.0;
+  var found = false;
+  var total = 0.0;
+  var count = 0.0;
+  for (var k = 0u; k < ${nw}u; k++) {
+  let X = PJ.rot * vec4<f32>(p, f32(k) + 0.5 - ${f(nw / 2)});
+${idx(0, 'X.x')}
+${idx(1, 'X.y')}
+${idx(2, 'X.z')}
+${idx(3, 'X.w')}
+${open}
+    let i = ${axes.map((a) => `i${a}${strides[a] !== 1 ? ` * ${strides[a]}u` : ''}`).join(' + ')};${solids ? `
+    if (solid_c(${axes.map((a) => `i32(i${a})`).join(', ')})) { continue; }` : ''}
+    let q = peak_of(i);
+    total += q;
+    count += 1.0;
+    if (q > best) {
+      best = q;
+      bid = i;
+      bw = (f32(i3) + 0.5) / ${f(nw)};
+      found = true;
+    }
+${close}
+  }
+  if (!found) {
+    // (Solid all the way through: drawn as a body.)
+    textureStore(C1, c, vec4<f32>(1.0, 0.0, 0.0, 0.0));
+    textureStore(C2, c, vec4<f32>(1.0, 1.0, 0.0, 1.0));
+    textureStore(C3, c, vec4<f32>(0.0));
+    textureStore(HUE, c, vec4<f32>(0.0));
+    return;
+  }
+  let stand = clamp(4.0 * (best - total / count) / max(abs(best), 1.0e-30), 0.0, 1.0);
+  let ang = 6.283185307 * bw;
+  textureStore(HUE, c, vec4<f32>(stand * cos(ang), stand * sin(ang), 0.0, 0.0));
+${[...Array(nf).keys()].map((q) => `  let u${q} = ${U(q, 'bid')};`).join('\n')}
+  // The momenta along the turned axes.
+  let m4 = transpose(PJ.rot) * vec4<f32>(u1, u2, u3, u4);
+  let rho = u0;
+  let ke = 0.5 * (${sum(axes.map((a) => `u${1 + a} * u${1 + a}`))}) / rho;
+${energy
+    ? `  let ei = max(u${EF} - ke, eos_eint_floor(max(rho, P.rho_floor)));`
+    : '  let ei = eos_eint_from_p(rho, eos_pressure(rho, 0.0));'}
+  textureStore(C1, c, vec4<f32>(rho, m4.x, m4.y, m4.z));
+  textureStore(C2, c, vec4<f32>(ke + ei, ei, bw, 0.0));
+  textureStore(C3, c, vec4<f32>(m4.w, ${[4, 5].map((a) => (a < D ? `u${1 + a}` : '0.0')).join(', ')}, 0.0));
+}
+`;
+  })();
+
   // --- The tools: a brush on the state, and the tracers (src/hyper/tools.ts) ---
   // A brush is a soft-edged ball of D dimensions about a point of the box (the cut's place along
   // the axes past those drawn), which adds or removes gas, sets the velocity or scales the
@@ -1237,5 +1363,5 @@ ${axes.map((a) => `  ${keepIn(a, lanesOf('x', a))}`).join('\n')}
   TR[t].v = v;
 }
 `;
-  return { rates, reduce, predict, update, diag, cut, drive, brush, tracers };
+  return { rates, reduce, predict, update, diag, cut, drive, brush, tracers, project };
 }
