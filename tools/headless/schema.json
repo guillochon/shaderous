@@ -463,7 +463,7 @@
   {
    "key": "mode",
    "group": "view",
-   "about": "`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across)"
+   "about": "`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across). A box of four or more dimensions also takes `hypervolume`: the volume view of every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies, and obstacles as a gray fog as thick as the share of that line they fill"
   },
   {
    "key": "field",
@@ -676,7 +676,7 @@
    "key": "mode",
    "link": "mode",
    "type": "mode",
-   "about": "`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across)"
+   "about": "`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across). A box of four or more dimensions also takes `hypervolume`: the volume view of every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies, and obstacles as a gray fog as thick as the share of that line they fill"
   },
   {
    "key": "field",

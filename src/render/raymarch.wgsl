@@ -15,7 +15,8 @@
 @group(0) @binding(10) var TUBE_T: texture_2d<f32>;
 // A box past three dimensions' hypervolume (src/hyper/sim_n.ts), where C.gl.w is 1: the hue of
 // each point, a direction round the color wheel (where along w its gas peaks) times how much it
-// shows. A 1-texel placeholder otherwise.
+// shows, and in z the share of the point's line along w (and v and u) that is solid. A 1-texel
+// placeholder otherwise.
 @group(0) @binding(20) var HUE: texture_3d<f32>;
 
 // Isosurfaces closer together than this many cells, across the nearer one, fade into it: after a
@@ -353,9 +354,9 @@ fn iso_step(im: ptr<function, IsoMarch>, p: vec3<f32>, s: vec4<f32>, rd: vec3<f3
 
 // The fog's color at p in a hued volume, for the field's value x (0 to 1): its gray, tinted with
 // the color map at the place along w HUE gives, as much as that shows (the page's two bars).
-fn vol_hue(x: f32, p: vec3<f32>) -> vec3<f32> {
+fn vol_hue(x: f32, hv: vec4<f32>) -> vec3<f32> {
   let gray = vec3<f32>(x);
-  let v = textureSampleLevel(HUE, S, p + 0.5, 0.0).xy;
+  let v = hv.xy;
   let s = min(length(v), 1.0);
   if (s < 1.0e-3) { return gray; }
   let w = fract(atan2(v.y, v.x) * 0.1591549431 + 1.0);
@@ -423,6 +424,19 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
       alpha = 1.0;
       break;
     }
+    // A hypervolume: obstacles that fill part of the point's line along w, as a gray fog as thick
+    // as the share solid (a line solid throughout takes about two cells to hide what is behind),
+    // then the gas.
+    let hued = C.gl.w != 0.0;
+    var hv = vec4<f32>(0.0);
+    if (hued) {
+      hv = textureSampleLevel(HUE, S, p + 0.5, 0.0);
+      if (hv.z > 0.002) {
+        let a = 1.0 - exp(-0.8 * hv.z * C.q.z * ds);
+        col += (1.0 - alpha) * a * SOLID * (0.9 + 0.6 * hv.z) * (1.15 - 0.6 * (t - t0) / (t1 - t0));
+        alpha += (1.0 - alpha) * a;
+      }
+    }
     if (iso) {
       // (In front of this sample's fog.)
       let r = iso_step(&im, p, s, rd, alpha);
@@ -433,7 +447,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
       let tf = textureSampleLevel(TF, S, vec2<f32>(v, 0.5), 0.0);
       // g: 1 where the gas is at least the minimum density, 0 where it is hidden (render/field.wgsl).
       let a = (1.0 - exp(-tf.a * C.p.z * ds)) * s.g;
-      col += (1.0 - alpha) * a * select(tf.rgb, vol_hue(v, p), C.gl.w != 0.0);
+      col += (1.0 - alpha) * a * select(tf.rgb, vol_hue(v, hv), hued);
       alpha += (1.0 - alpha) * a;
     }
     if (alpha > 0.995) { break; }

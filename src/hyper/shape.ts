@@ -95,7 +95,13 @@ export function hyperUnsupported(c: SimConfig): string | null {
   const obs = h.obstacles ?? [];
   if (obs.length > HYPER_MAX_OBSTACLES) return `at most ${HYPER_MAX_OBSTACLES} obstacles`;
   for (const o of obs) {
-    if (o.shape === 'ball' ? !(o.radius > 0) || (o.center ?? []).some((x) => !Number.isFinite(x)) || (o.axes ?? []).some((a) => !Number.isInteger(a) || a < 0 || a >= D) : o.shape !== 'box') return 'obstacles are balls of a positive radius or boxes, along the box\'s axes';
+    const axisOk = (a: number) => Number.isInteger(a) && a >= 0 && a < D;
+    const plane = (p?: number[]) => p === undefined || (p.length === 2 && p.every(axisOk) && p[0] !== p[1]);
+    const ok = o.shape === 'ball' ? o.radius > 0 && (o.center ?? []).every(Number.isFinite) && (o.axes ?? []).every(axisOk)
+      : o.shape === 'torus' ? o.radius > 0 && o.tube > 0 && (o.radius2 === undefined || o.radius2 > 0) && (o.center ?? []).every(Number.isFinite) && plane(o.axes) && plane(o.axes2)
+        && (o.axes2 === undefined || !(o.axes ?? [0, 1]).some((a) => o.axes2!.includes(a)))
+      : o.shape === 'box';
+    if (!ok) return 'obstacles are balls of a positive radius, boxes along the box\'s axes, or tori of positive radii in planes of two different axes (two planes with no axis in common)';
   }
   if (c.viscosity > 0 || c.conductivity > 0 || c.resistivity > 0) return 'no viscosity, conduction or resistivity';
   if (c.cooling !== 'off') return 'no cooling';

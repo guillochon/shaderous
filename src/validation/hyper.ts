@@ -792,7 +792,7 @@ export const HYPER_TESTS: TestDef[] = [
     id: 'hyper-hypervolume',
     name: 'D-dimensional solver: the hypervolume view in four and five dimensions',
     criterion:
-      'gas at rest of density 1 with a ball of extra mass about a point off the center along x and w (16 cells a side): each texel of the hypervolume holds the largest density along w (and v in 5D) of its column, to 1e-6, and the peak\'s place along w; turned 90 degrees in the x-w plane, the texel at drawn x holds the column along grid x at w = that x',
+      'gas at rest of density 1 with a ball of extra mass about a point off the center along x and w (16 cells a side): each texel of the hypervolume holds the largest density along w (and v in 5D) of its column, to 1e-6, and the peak\'s place along w; turned 90 degrees in the x-w plane, the texel at drawn x holds the column along grid x at w = that x; with a box over the upper half of w and a Clifford torus, each texel\'s solid share is the share of its column\'s cells solid, to 2e-3',
     async run(gpu) {
       const m: Record<string, number> = {};
       let pass = true;
@@ -841,6 +841,34 @@ export const HYPER_TESTS: TestDef[] = [
           }
           m[`d${D}_turned_err`] = turned;
           pass &&= worst < 1e-6 && wrongW === 0 && turned < 1e-6 && m[`d${D}_peak`] > 1.4;
+        } finally {
+          sim.destroy();
+        }
+      }
+      // The share of each line that is solid: a box over the upper half of w (a half everywhere),
+      // and a Clifford torus (counted from the cell centers here).
+      {
+        const D = 4;
+        const torus = { shape: 'torus' as const, center: [0.1, 0, 0, 0], radius: 0.2, tube: 0.08, axes: [0, 1] as [number, number], radius2: 0.2, axes2: [2, 3] as [number, number] };
+        const p = boundedBox(D, { dims: D, obstacles: [{ shape: 'box', min: [null, null, null, 0] }, torus], init: () => () => ({ rho: 1, v: [0, 0, 0, 0], p: 1 }) });
+        const sim = await SimN.create(gpu, configFor(p, n, { ndim: 3, tEnd: Infinity }));
+        try {
+          sim.setHypervolume({ on: true, rotation: [0, 0, 0], peak: 'density' });
+          let worst = 0;
+          const at = (i: number) => (i + 0.5) / n - 0.5;
+          for (const [x, y, z] of [[0, 0, 0], [8, 8, 8], [3, 8, 8], [8, 11, 4], [12, 5, 10], [7, 3, 11]]) {
+            let solid = 0;
+            for (let k = 0; k < n; k++) {
+              const w = at(k);
+              const ring = (Math.hypot(at(x) - 0.1, at(y)) - 0.2) ** 2 + (Math.hypot(at(z), w) - 0.2) ** 2 < 0.08 ** 2;
+              if (w > 0 || ring) solid++;
+            }
+            const hue = await sim.readHue([x, y, z]);
+            worst = Math.max(worst, Math.abs(hue[2] - solid / n));
+          }
+          m.share_err = worst;
+          // (Half precision holds a share to about 1e-3.)
+          pass &&= worst < 2e-3;
         } finally {
           sim.destroy();
         }

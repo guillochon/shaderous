@@ -1,0 +1,117 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "torus-wind-4d",
+  "name": "Mach 3 wind past a ring and a Clifford torus",
+  "group": "Shocks and blasts",
+  "family": "hypersphere",
+  "familyName": "Mach 3 flow past a hypersphere",
+  "variant": "A ring and a Clifford torus",
+  "blurb": "A Mach 3 wind blows in from the low-x face of a four-dimensional box past a ring turned into w, with a ball at its center, and a Clifford torus, the product of two circles. Slide the cut along w, or turn on View, Hypervolume to see every w at once.",
+  "about": [
+    "A stream of gas at three times the speed of sound blows in from one face of a box of four dimensions and meets three solid bodies that only four dimensions can hold. First a ring, whose circle turns out of ordinary space into the fourth direction, w, with a ball at its center. Behind it a Clifford torus: a doughnut made of two circles at once, one in the x-y plane and one in the z-w plane, which has no hole in the usual sense and cannot be built in three dimensions. Curved shock waves, bow shocks, stand ahead of each body as one does ahead of a re-entry capsule or a meteor, and the gas behind them is churned into wakes. The screen shows a three-dimensional slice at one place along w: there the ring is two separate blobs with the ball between them, and the Clifford torus, which sits off that slice along w, is not there at all. Slide the cut along w and the blobs drift together and merge, and the torus comes into view as one doughnut that splits into two stacked one above the other, then merges back and fades. Turn on View, Hypervolume to see every w at once: the bodies show as gray shadows, as dense as the share of the fourth direction they fill, and the gas in the color of where along w its densest part lies.",
+    "The box is a unit 4-cube, $64^4$ cells (each $1/64$ a side, 1.3 GB of the GPU's memory), on the D-dimensional solver, with open (outflow) faces along x, y and z and periodic ones along w. An ideal gas with $\\gamma = 1.4$ fills it, moving with the stream from the start: $\\rho = 1.4$, $p = 1$ and $v_x = 3$, so that the sound speed is $c = \\sqrt{\\gamma p / \\rho} = 1$ and the Mach number 3. The face at $x = -0.5$ is open too, and serves as the inflow while nothing reaches it: the stream is supersonic, so no signal travels up it. Positions are relative to the box center. The ring is the set of points within 0.045 of a circle of radius 0.18 in the y-w plane centered at $(x, y, z, w) = (-0.22, 0, 0, 0)$:\n$$\\left(\\sqrt{y^2 + w^2} - 0.18\\right)^2 + (x + 0.22)^2 + z^2 < 0.045^2,$$\nwith a 4-ball of radius 0.06 at the same center. The Clifford torus is the set of points within 0.045 of the product of two circles of radius 0.12, one in the x-y plane and one in the z-w plane, centered at $(0.15, 0, 0, 0.2)$:\n$$\\left(\\sqrt{(x - 0.15)^2 + y^2} - 0.12\\right)^2 + \\left(\\sqrt{z^2 + (w - 0.2)^2} - 0.12\\right)^2 < 0.045^2.$$\nTheir cells are solid, tested from each cell's center, so the tubes are staircases about three cells in radius; the gas beside a solid cell sees there its own mirror image, which makes the surface a slip wall. The run ends at $t = 1$, three times the time the stream takes to cross the box. Viscosity, conduction, gravity and fields are off, so there is no boundary layer and no drag from friction, and the wakes are set by the solver's own dissipation. At this resolution the run shows the shapes of the shocks and wakes and how slices and projections through four dimensions show them, not converged standoff distances or drag.",
+    "**Physics:** [bow shock](https://en.wikipedia.org/wiki/Bow_shock), [four-dimensional space](https://en.wikipedia.org/wiki/Four-dimensional_space) and the [Clifford torus](https://en.wikipedia.org/wiki/Clifford_torus) on Wikipedia; Zingale, [shocks and the Rankine-Hugoniot jump conditions (section 7.2.2)](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=125), on what a shock does to the gas crossing it. **Numerics and code:** Zingale, [chapter 8](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=137), on the reconstruction, Riemann solvers and multidimensional update this code uses; Clawpack, [shock_forward_step.py](https://github.com/clawpack/pyclaw/blob/master/examples/euler_2d/shock_forward_step.py), a supersonic flow meeting a solid body set up with internal boundaries. **Research:** Moeckel (1949), [Approximate method for predicting form and location of detached shock waves ahead of plane or axially symmetric bodies](https://ntrs.nasa.gov/citations/19930082597) (NACA TN 1921), on how far a detached shock stands off a body against the Mach number; Zhang, Churazov, Forman & Jones (2019), [Standoff distance of bow shocks in galaxy clusters as proxy for Mach number](https://arxiv.org/abs/1808.02885), on how a body's shape changes the standoff distance."
+  ],
+  "domain": {
+    "box": 1,
+    "n": 64,
+    "bc": {
+      "lo": [
+        1,
+        1,
+        1
+      ],
+      "hi": [
+        1,
+        1,
+        1
+      ]
+    },
+    "hyper": {
+      "dims": 4,
+      "bc": {
+        "lo": [
+          0
+        ],
+        "hi": [
+          0
+        ]
+      },
+      "obstacles": [
+        {
+          "shape": "torus",
+          "center": [
+            -0.22,
+            0,
+            0,
+            0
+          ],
+          "radius": 0.18,
+          "tube": 0.045,
+          "axes": [
+            1,
+            3
+          ]
+        },
+        {
+          "shape": "ball",
+          "center": [
+            -0.22,
+            0,
+            0,
+            0
+          ],
+          "radius": 0.06
+        },
+        {
+          "shape": "torus",
+          "center": [
+            0.15,
+            0,
+            0,
+            0.2
+          ],
+          "radius": 0.12,
+          "tube": 0.045,
+          "axes": [
+            0,
+            1
+          ],
+          "radius2": 0.12,
+          "axes2": [
+            2,
+            3
+          ]
+        }
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.4
+    },
+    "gravity": "off",
+    "G": 0
+  },
+  "background": {
+    "rho": 1.4,
+    "p": 1,
+    "v": [
+      3,
+      0,
+      0
+    ]
+  },
+  "parts": [],
+  "run": {
+    "tEnd": 1,
+    "checkpointDt": 0.05
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "volume"
+  }
+}

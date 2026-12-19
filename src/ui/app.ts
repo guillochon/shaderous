@@ -235,13 +235,12 @@ side.innerHTML = `
   <details open>
     <summary title="How the gas is drawn">View<span class="sum" id="sum-view"></span></summary>
     <div class="g2">
-      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + '<option value="projection" id="mode-projection">Projection</option>'), '', 'Volume renders the gas as a glowing fog seen through the box (an axisymmetric (R, z) run revolved about its axis); Slice shows one plane of cells (an (R, z) run’s across its axis too, with Show mirror images); Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass')}
+      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + '<option value="projection" id="mode-projection">Projection</option><option value="hypervolume" id="mode-hyper">Hypervolume</option>'), '', 'Volume renders the gas as a glowing fog seen through the box (an axisymmetric (R, z) run revolved about its axis); Slice shows one plane of cells (an (R, z) run’s across its axis too, with Show mirror images); Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass. Hypervolume, for a box of four or more dimensions: every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies; obstacles as a gray fog as thick as the share of that line they fill')}
       ${field('Field', select('field', FIELD_MENU.map((g) => `<optgroup label="${g.group}">${g.fields.map((i) => `<option value="${i}" title="${FIELD_TIPS[i]}">${FIELDS[i]}</option>`).join('')}</optgroup>`).join('')), '', 'The quantity the colors show. Fields of either sign (velocity components, heating, vorticity, divergence) are shown on a linear scale centered on zero')}
       ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), '', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
       ${['w', 'v', 'u'].map((a, j) => field(`Cut along ${a}`, `<input id="cut${a}" type="range" min="0" max="0.999" step="0.001" />`, `row-cut${a}`, `A box of ${j + 4} or more dimensions: where the three-dimensional cut the page shows sits along ${a}, the ${['fourth', 'fifth', 'sixth'][j]} axis, as a fraction of the box. It moves to the nearest cell, and changes only what is shown, so a paused run can be scrubbed through`)).join('\n      ')}
-      ${field('Hypervolume', '<input id="hypervol" type="checkbox" />', 'row-hypervol', 'A box of four or more dimensions: show every axis past z at once instead of one cut. Each point of the box shows the cell where the chosen quantity peaks along w (and v and u), and the volume view colors it by where along w that peak lies, round the color wheel; brightness is the field shown')}
       ${field('Peak of', select('hvpeak', opt('density', 'Density') + opt('specific', 'Temperature') + opt('internal', 'Pressure') + opt('speed', 'Speed') + opt('mach', 'Mach number') + opt('kinetic', 'Kinetic energy')), 'row-hvpeak', 'Hypervolume: the quantity whose largest value along w (and v and u) picks the cell each point shows. An ideal gas’s pressure and temperature go as its internal energy per volume and per mass')}
       ${['x', 'y', 'z'].map((a) => field(`Turn ${a}w`, `<input id="hvrot${a}" type="range" min="-90" max="90" step="1" />`, `row-hvrot${a}`, `Hypervolume: turn the box in the ${a}–w plane, by -90 to 90 degrees, so the peaks are taken along a turned direction of the four-dimensional box (at 90 the drawn ${a} axis is w). The cells nearest each point are read, without interpolation`)).join('\n      ')}
       ${field('Tilt', '<input id="cuttilt" type="range" min="0" max="90" step="1" />', 'row-cuttilt', 'A box of four or more dimensions: turn the cut’s x axis toward w, about the middle of the box, by 0 to 90 degrees (at 90 the cut shows w, y and z at the middle of x). A tilted cut samples the cells between linearly, so it is a little smoother than the grid, and its velocities along x and w are along its own turned axes')}
@@ -1761,9 +1760,14 @@ function syncControls() {
     $<HTMLInputElement>(`cut${a}`).value = String(hyperCut.at[j]);
   });
   $('row-cuttilt').hidden = extraAxes === 0 || hyperVol.on;
-  $('row-hypervol').hidden = extraAxes === 0;
+  // (The hypervolume: a mode of its own for a box past three dimensions, the volume view of it.)
+  $<HTMLOptionElement>('mode-hyper').hidden = extraAxes === 0;
+  $<HTMLOptionElement>('mode-hyper').disabled = extraAxes === 0;
+  if (hyperVol.on && (extraAxes === 0 || view.mode !== 'volume')) {
+    hyperVol.on = false;
+    placeHyperCut(sim);
+  }
   syncHueBars(extraAxes > 0 && hyperVol.on);
-  $<HTMLInputElement>('hypervol').checked = hyperVol.on;
   $('row-hvpeak').hidden = extraAxes === 0 || !hyperVol.on;
   $<HTMLSelectElement>('hvpeak').value = hyperVol.peak;
   ['x', 'y', 'z'].forEach((a, j) => {
@@ -1803,7 +1807,7 @@ function syncControls() {
       : 'Changed, not loaded yet: press Run to start again with the new parameters.'
     : cfg.restart ? `${cfg.restart.tool ? 'A star’s magnetic field was added' : 'Loaded from a file'}, at t = ${num(cfg.restart.time)}. Reset returns to that state.` : null;
   showBlurb(blurb ?? cfg.problem.blurb, blurb === null ? cfg.problem.about : undefined, cfg.problem.label);
-  $<HTMLSelectElement>('mode').value = two ? (marching ? 'volume' : 'slice') : view.mode;
+  $<HTMLSelectElement>('mode').value = two ? (marching ? 'volume' : 'slice') : hyperVol.on && view.mode === 'volume' ? 'hypervolume' : view.mode;
   $<HTMLSelectElement>('field').value = view.field === MASS_FRACTION_FIELD ? `${MASS_FRACTION_FIELD}:${view.species}` : String(view.field);
   $<HTMLSelectElement>('axis').value = String(two ? 2 : view.sliceAxis);
   // The slider places the slice, or in the volume view sets the least density drawn.
@@ -2211,6 +2215,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
         next.bcHi = [next.bcHi[0], poles ? next.bcHi[1] : 0, 0];
       }
       Object.assign(view, link.view);
+      hyperVol.on = !!link.hypervolume;
       if (link.auto === false) $<HTMLInputElement>('auto').checked = false;
       if (link.colormap || link.opacity || link.invert !== undefined) {
         editor.set(link.opacity ?? editor.points, link.colormap ?? editor.colormap, link.invert ?? editor.invert);
@@ -2887,7 +2892,7 @@ async function importSnapshot(snap: Snapshot, opts: ImportOptions = {}): Promise
 
 /** The current settings as a query string (see ui/link.ts). */
 function linkQuery(): string {
-  return encodeLink({ cfg, view, auto: $<HTMLInputElement>('auto').checked, colormap: editor.colormap, invert: editor.invert, opacity: editor.points, setup: customLink?.text || undefined, profiles: linkProfiles() }).toString();
+  return encodeLink({ cfg, view, auto: $<HTMLInputElement>('auto').checked, colormap: editor.colormap, invert: editor.invert, opacity: editor.points, setup: customLink?.text || undefined, profiles: linkProfiles(), hypervolume: hyperVol.on }).toString();
 }
 
 // The address bar follows the settings, so the page can be shared or reloaded as it stands.
@@ -3716,7 +3721,10 @@ function bind() {
   });
 
   on('mode', (el) => {
-    view.mode = el.value as ViewState['mode'];
+    // (Hypervolume: the volume view of every axis past z at once.)
+    hyperVol.on = el.value === 'hypervolume';
+    view.mode = (hyperVol.on ? 'volume' : el.value) as ViewState['mode'];
+    placeHyperCut(sim);
     syncControls();
   });
   on('units', (el) => {
@@ -3751,11 +3759,6 @@ function bind() {
       hyperCut.at[j] = +el.value;
       placeHyperCut(sim);
     }, 'input'));
-  on('hypervol', (el) => {
-    hyperVol.on = (el as HTMLInputElement).checked;
-    placeHyperCut(sim);
-    syncControls();
-  });
   on('hvpeak', (el) => {
     hyperVol.peak = el.value as SimN['hypervolume']['peak'];
     placeHyperCut(sim);
@@ -8951,6 +8954,14 @@ const api = installApi(
     setColormap(name) {
       editor.set(editor.points, name);
       pushTransfer();
+    },
+    get hypervolume() {
+      return hyperVol.on;
+    },
+    set hypervolume(on: boolean) {
+      if (hyperVol.on === on) return;
+      hyperVol.on = on;
+      placeHyperCut(sim);
     },
     setInvert(on) {
       editor.set(editor.points, editor.colormap, on);

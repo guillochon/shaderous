@@ -60,6 +60,8 @@ export interface LinkState {
   invert?: boolean;
   opacity: OpacityPoint[];
   profiles?: LinkProfiles;
+  /** a box past three dimensions shown as its hypervolume (written as mode=hypervolume) */
+  hypervolume?: boolean;
 }
 
 export interface LinkOverrides {
@@ -76,6 +78,8 @@ export interface LinkOverrides {
   driving: Partial<SimConfig['driving']>;
   params: Record<string, number>;
   view: Partial<ViewState>;
+  /** mode=hypervolume: the volume view of a box past three dimensions, every axis past z at once */
+  hypervolume?: boolean;
   auto?: boolean;
   colormap?: string;
   invert?: boolean;
@@ -190,7 +194,7 @@ export function encodeLink(s: LinkState): URLSearchParams {
 
   const dv = viewDefaults(cfg.problem, cfg.ndim);
   // In the order links have always been written: the mode, the numbers, then the switches.
-  for (const o of VIEW_LINKED) if (o.type === 'mode') str(o.link, view[o.key], dv[o.key]);
+  for (const o of VIEW_LINKED) if (o.type === 'mode') str(o.link, s.hypervolume && view.mode === 'volume' ? 'hypervolume' : view[o.key], dv[o.key]);
   for (const o of VIEW_LINKED) if (o.type === 'number' || o.type === 'int') num(o.link, view[o.key], dv[o.key]);
   for (const o of VIEW_LINKED) if (o.type === 'boolean') str(o.link, flag(view[o.key]), flag(dv[o.key]));
   if (!s.auto) {
@@ -376,7 +380,10 @@ function decodeRenamed(q: URLSearchParams, report?: LinkReport): LinkOverrides {
   // (A 1D run's view zooms further than one of a plane: MAX_ZOOM_1D.)
   const most: Partial<Record<string, number>> = { field: FIELDS.length - 1, species: (problemOf(problem).species?.length ?? 1) - 1, zoom: out.ndim === 1 ? MAX_ZOOM_1D : MAX_ZOOM };
   for (const o of VIEW_LINKED) {
-    if (o.type === 'mode') put(out.view, o.key, pick(o.link, VIEW_MODES));
+    if (o.type === 'mode' && q.get(o.link) === 'hypervolume') {
+      out.view.mode = 'volume';
+      out.hypervolume = true;
+    } else if (o.type === 'mode') put(out.view, o.key, pick(o.link, VIEW_MODES));
     else if (o.type === 'boolean') put(out.view, o.key, bool(o.link));
     else {
       const limits: ViewOption = o;

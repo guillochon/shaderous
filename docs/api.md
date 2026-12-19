@@ -197,7 +197,7 @@ by `npm run gen`.
 | `wb` | Settings | Well-balanced reconstruction (0 or 1) |
 | `bc` | Settings | Six digits: the boundary at the lower x, y, z faces and then the upper ones (0 periodic, 1 outflow, 2 reflecting, 3 outflow only, 4 line-tied wall, 5 moving wall) |
 | `p.<id>` | Settings | One of the preset’s own parameters, by its id |
-| `mode` | The view | `volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across) |
+| `mode` | The view | `volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across). A box of four or more dimensions also takes `hypervolume`: the volume view of every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies, and obstacles as a gray fog as thick as the share of that line they fill |
 | `field` | The view | Which field is drawn: an index into `describe().fields` |
 | `species` | The view | Which species, for the mass-fraction field |
 | `log` | The view | Logarithmic color scale |
@@ -795,7 +795,7 @@ carries each under the key in the second column:
 <!-- gen:view -->
 | Key | In a link | Meaning |
 | --- | --- | --- |
-| `mode` | `mode` | `volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across) |
+| `mode` | `mode` | `volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across). A box of four or more dimensions also takes `hypervolume`: the volume view of every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies, and obstacles as a gray fog as thick as the share of that line they fill |
 | `field` | `field` | Which field is drawn: an index into `describe().fields` |
 | `species` | `species` | Which species, for the mass-fraction field |
 | `log` | `log` | Logarithmic color scale |

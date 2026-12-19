@@ -40,7 +40,7 @@ export interface ViewOption {
  * ViewState must then hold it too, or the build stops (render/renderer.ts).
  */
 export const VIEW_OPTIONS = [
-  { key: 'mode', link: 'mode', type: 'mode', doc: '`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across)' },
+  { key: 'mode', link: 'mode', type: 'mode', doc: '`volume`, `slice` or `projection`. A 2D run always shows its plane, but an axisymmetric (R, z) run, whose `volume` revolves the half-plane about its axis (R = sqrt(x² + y²), the axis vertical, the box 2 R_max across). A box of four or more dimensions also takes `hypervolume`: the volume view of every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies, and obstacles as a gray fog as thick as the share of that line they fill' },
   { key: 'field', link: 'field', type: 'int', min: 0, doc: 'Which field is drawn: an index into `describe().fields`' },
   { key: 'species', link: 'species', type: 'int', min: 0, doc: 'Which species, for the mass-fraction field' },
   { key: 'log', link: 'log', type: 'boolean', doc: 'Logarithmic color scale' },

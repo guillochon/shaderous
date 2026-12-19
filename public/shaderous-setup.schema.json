@@ -75,7 +75,7 @@
       3
      ],
      "title": "Dimensions",
-     "description": "One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a box of a barotropic or ideal gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3, and the faces along w, v and u (periodic unless domain.hyper.bc says otherwise) and the obstacles in it (balls, cylinders and boxes in its own coordinates) in domain.hyper too (plans/four-dimensional.md)"
+     "description": "One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a box of a barotropic or ideal gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3, and the faces along w, v and u (periodic unless domain.hyper.bc says otherwise) and the obstacles in it (balls, cylinders, boxes and tori in its own coordinates) in domain.hyper too (plans/four-dimensional.md)"
     },
     "n": {
      "type": "integer",
@@ -282,7 +282,8 @@
          "shape": {
           "enum": [
            "ball",
-           "box"
+           "box",
+           "torus"
           ]
          },
          "center": {
@@ -329,6 +330,19 @@
            ]
           },
           "maxItems": 6
+         },
+         "tube": {
+          "type": "number"
+         },
+         "radius2": {
+          "type": "number"
+         },
+         "axes2": {
+          "type": "array",
+          "items": {
+           "type": "integer"
+          },
+          "maxItems": 2
          }
         },
         "additionalProperties": false

@@ -41,11 +41,15 @@ export interface HyperSpec {
  * center. 'ball': the points within `radius` of `center` (default the center), the distance
  * taken over `axes` alone (default all): over x and y alone, a cylinder through every other
  * axis. 'box': the points between `min` and `max` along each axis, null (or a missing entry)
- * unbounded on that side.
+ * unbounded on that side. 'torus': the points within `tube` of a circle of `radius` about
+ * `center` in the plane of `axes` (default x and y); with `axes2`, of the torus that is the
+ * product of that circle and one of `radius2` in the plane of `axes2` (in 4D the Clifford torus,
+ * radius = radius2). The distance runs over every axis of the box.
  */
 export type HyperObstacle =
   | { shape: 'ball'; center?: number[]; radius: number; axes?: number[] }
-  | { shape: 'box'; min?: (number | null)[]; max?: (number | null)[] };
+  | { shape: 'box'; min?: (number | null)[]; max?: (number | null)[] }
+  | { shape: 'torus'; center?: number[]; radius: number; tube: number; axes?: [number, number]; radius2?: number; axes2?: [number, number] };
 
 /** Most obstacles in a box on the D-dimensional solver: each is tested in the shader, unrolled. */
 export const HYPER_MAX_OBSTACLES = 8;

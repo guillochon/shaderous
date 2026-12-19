@@ -133,6 +133,8 @@ export interface AppHooks {
   /** snapshot() without its cells (io/capture.ts captureHead): the grid, blocks, time and metadata, in milliseconds */
   snapshotHead(): Promise<Snapshot>;
   setColormap(name: string): void;
+  /** A box past three dimensions: the hypervolume (the Mode menu's Hypervolume), or not. */
+  hypervolume: boolean;
   setInvert(on: boolean): void;
   /** The volume view's opacity curve (render/transfer.ts), and setting it. */
   opacityCurve(): { x: number; a: number }[];
@@ -1163,8 +1165,11 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
 
   const VIEW_KEYS: string[] = VIEW_OPTIONS.map((o) => o.key);
 
-  function setView(changes: Partial<ViewState> & { colormap?: string; invert?: boolean; autoRange?: boolean; tf?: string }) {
-    const { colormap, invert, autoRange, tf, ...v } = changes;
+  function setView(changes: Omit<Partial<ViewState>, 'mode'> & { mode?: ViewState['mode'] | 'hypervolume'; colormap?: string; invert?: boolean; autoRange?: boolean; tf?: string }) {
+    const { colormap, invert, autoRange, tf, mode, ...rest } = changes;
+    // (The hypervolume is the volume view of every axis past z at once: a box of four or more dimensions only.)
+    if (mode === 'hypervolume' && !app.cfg().problem.hyper) throw new Error('mode hypervolume needs a box of four or more dimensions');
+    const v: Partial<ViewState> = { ...rest, ...(mode === undefined ? {} : { mode: mode === 'hypervolume' ? 'volume' : mode }) };
     for (const k of Object.keys(v)) if (!VIEW_KEYS.includes(k)) throw new Error(`unknown view setting "${k}": use one of ${[...VIEW_KEYS, ...VIEW_EXTRAS.map((o) => o.key)].join(', ')}`);
     if (v.field !== undefined && !(v.field >= 0 && v.field < FIELDS.length)) throw new Error(`field is an index into FIELDS, 0 to ${FIELDS.length - 1}`);
     if (v.mode !== undefined && !VIEW_MODES.includes(v.mode)) throw new Error(`mode is one of ${VIEW_MODES.join(', ')}`);
@@ -1186,10 +1191,11 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       app.rangeSet();
     }
     if (autoRange !== undefined) app.setAutoRange(autoRange);
+    if (mode !== undefined) app.hypervolume = mode === 'hypervolume';
     app.sync();
     // The colormap in force, as the panel's menu holds it (synced above), so that a caller can put it back.
     const menu = document.getElementById('cmap') as HTMLSelectElement | null;
-    return { ...app.view, colormap: menu?.value || colormap, invert: (document.getElementById('cmap-invert') as HTMLInputElement | null)?.checked ?? invert, tf: app.opacityCurve().map((p) => `${+p.x.toFixed(4)}:${+p.a.toFixed(4)}`).join(',') };
+    return { ...app.view, ...(app.hypervolume && app.view.mode === 'volume' ? { mode: 'hypervolume' as const } : {}), colormap: menu?.value || colormap, invert: (document.getElementById('cmap-invert') as HTMLInputElement | null)?.checked ?? invert, tf: app.opacityCurve().map((p) => `${+p.x.toFixed(4)}:${+p.a.toFixed(4)}`).join(',') };
   }
 
   /** The panel's controls that are showing, with what each holds. */

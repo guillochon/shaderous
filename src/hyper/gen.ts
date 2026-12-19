@@ -346,10 +346,21 @@ ${imageOf('v', a, kind, up, 'f32(i - s_)', pred)}
   const cellOff = (a: number) => 0.5 - sides[a] / 2;
   const shapeTest = (o: HyperObstacle) => {
     const s = 1 / bounds.dx;
+    const sq = (a: number) => `(u${a} - (${f((o.shape === 'box' ? 0 : (o.center?.[a] ?? 0)) * s)})) * (u${a} - (${f((o.shape === 'box' ? 0 : (o.center?.[a] ?? 0)) * s)}))`;
     if (o.shape === 'ball') {
       const on = (o.axes ?? axes).filter((a) => a >= 0 && a < D);
-      const terms = on.map((a) => `(u${a} - (${f((o.center?.[a] ?? 0) * s)})) * (u${a} - (${f((o.center?.[a] ?? 0) * s)}))`);
+      const terms = on.map(sq);
       return `(${terms.length ? sum(terms) : '0.0'} < ${f((o.radius * s) ** 2)})`;
+    }
+    if (o.shape === 'torus') {
+      // (The distance from each circle in its plane, then the other axes.)
+      const p1 = (o.axes ?? [0, 1]).filter((a) => a < D);
+      const p2 = (o.axes2 ?? []).filter((a) => a < D);
+      const ring = (p: number[], r: number) => `(sqrt(${sum(p.map(sq))}) - ${f(r * s)})`;
+      const terms = [`${ring(p1, o.radius)} * ${ring(p1, o.radius)}`];
+      if (p2.length) terms.push(`${ring(p2, o.radius2 ?? o.radius)} * ${ring(p2, o.radius2 ?? o.radius)}`);
+      terms.push(...axes.filter((a) => !p1.includes(a) && !p2.includes(a)).map(sq));
+      return `(${sum(terms)} < ${f((o.tube * s) ** 2)})`;
     }
     const conds: string[] = [];
     for (const a of axes) {
@@ -1086,7 +1097,8 @@ ${[...Array(D).keys()].map((j) => `    let g${j} = hd_normal2(seed, t, m, ${j}u)
   // (the query tool's readout). The hue texture holds that place as a direction round the color
   // wheel, times how far the peak stands above the column's mean (a quarter of the peak or more:
   // all of it), so a column with no peak to speak of shows the colormap alone; a direction, so
-  // the hue blends between cells, w being periodic as often as not (render/raymarch.wgsl).
+  // the hue blends between cells, w being periodic as often as not (render/raymarch.wgsl); and in
+  // z the share of the line's cells that are solid, drawn as a translucent body.
   // Cells nearest each sample, no interpolation: at no rotation the samples are the cells.
   const project = (() => {
     if (D <= 3) return '';
@@ -1148,6 +1160,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var found = false;
   var total = 0.0;
   var count = 0.0;
+  // (The cells of the line in the box, and how many of them are solid.)
+  var seen = 0.0;
+  var solid = 0.0;
   for (var k = 0u; k < ${nw}u; k++) {
   let X = PJ.rot * vec4<f32>(p, f32(k) + 0.5 - ${f(nw / 2)});
 ${idx(0, 'X.x')}
@@ -1155,8 +1170,12 @@ ${idx(1, 'X.y')}
 ${idx(2, 'X.z')}
 ${idx(3, 'X.w')}
 ${open}
-    let i = ${axes.map((a) => `i${a}${strides[a] !== 1 ? ` * ${strides[a]}u` : ''}`).join(' + ')};${solids ? `
-    if (solid_c(${axes.map((a) => `i32(i${a})`).join(', ')})) { continue; }` : ''}
+    let i = ${axes.map((a) => `i${a}${strides[a] !== 1 ? ` * ${strides[a]}u` : ''}`).join(' + ')};
+    seen += 1.0;${solids ? `
+    if (solid_c(${axes.map((a) => `i32(i${a})`).join(', ')})) {
+      solid += 1.0;
+      continue;
+    }` : ''}
     let q = peak_of(i);
     total += q;
     count += 1.0;
@@ -1169,16 +1188,17 @@ ${open}
 ${close}
   }
   if (!found) {
-    // (Solid all the way through: drawn as a body.)
-    textureStore(C1, c, vec4<f32>(1.0, 0.0, 0.0, 0.0));
-    textureStore(C2, c, vec4<f32>(1.0, 1.0, 0.0, 1.0));
+    // (Solid all the way through: drawn as a body. A line wholly out of the box, which a turn can
+    // leave at a corner of a box with walls: empty, below any density shown.)
+    textureStore(C1, c, vec4<f32>(select(1.0e-30, 1.0, seen > 0.0), 0.0, 0.0, 0.0));
+    textureStore(C2, c, vec4<f32>(1.0, 1.0, 0.0, select(0.0, 1.0, seen > 0.0)));
     textureStore(C3, c, vec4<f32>(0.0));
-    textureStore(HUE, c, vec4<f32>(0.0));
+    textureStore(HUE, c, vec4<f32>(0.0, 0.0, select(0.0, 1.0, seen > 0.0), 0.0));
     return;
   }
   let stand = clamp(4.0 * (best - total / count) / max(abs(best), 1.0e-30), 0.0, 1.0);
   let ang = 6.283185307 * bw;
-  textureStore(HUE, c, vec4<f32>(stand * cos(ang), stand * sin(ang), 0.0, 0.0));
+  textureStore(HUE, c, vec4<f32>(stand * cos(ang), stand * sin(ang), solid / max(seen, 1.0), 0.0));
 ${[...Array(nf).keys()].map((q) => `  let u${q} = ${U(q, 'bid')};`).join('\n')}
   // The momenta along the turned axes.
   let m4 = transpose(PJ.rot) * vec4<f32>(u1, u2, u3, u4);

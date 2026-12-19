@@ -81,6 +81,7 @@ describe('the passes with faces, obstacles and a field', () => {
     { shape: 'ball' as const, center: [0.1, -0.2], radius: 0.15 },
     { shape: 'ball' as const, radius: 0.1, axes: [0, 2] },
     { shape: 'box' as const, min: [null, -0.3], max: [0.2, null] },
+    { shape: 'torus' as const, center: [0.1], radius: 0.2, tube: 0.05, axes: [0, 1] as [number, number], radius2: 0.15, axes2: [2, 3] as [number, number] },
   ];
   for (const D of [2, 3, 4, 5]) for (const energy of [false, true]) {
     it(`assemble for ${D} dimensions, ${energy ? 'an ideal' : 'a barotropic'} gas, every face kind, obstacles and gravity`, () => {

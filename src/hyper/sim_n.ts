@@ -176,7 +176,7 @@ export class SimN implements Simulation {
     this.none = tex('D-dim placeholder', [1, 1, 1]);
     const maskCells = this.grid.sides.slice(0, 3).reduce((p, n) => p * n, 1);
     this.mask = d.createBuffer({ label: 'D-dim drawn obstacles', size: 4 * Math.max(1, Math.ceil(maskCells / 32)), usage: storage });
-    this.hue = d.createTexture({ label: 'D-dim hypervolume hue', size: this.displayDims, dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    this.hue = d.createTexture({ label: 'D-dim hypervolume hue', size: this.displayDims, dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
     this.projUni = d.createBuffer({ label: 'D-dim hypervolume', size: PROJECT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.brushUni = d.createBuffer({ label: 'D-dim brush', size: HYPER_BRUSH_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.tools = new HyperTracers(d, () => this.geometry());
@@ -448,6 +448,20 @@ export class SimN implements Simulation {
     this.encodeCut(pass);
     pass.end();
     this.device.queue.submit([enc.finish()]);
+  }
+
+  /** The hypervolume's hue texel at a cell of the drawn box (BIND.hue; validation). */
+  async readHue(at: [number, number, number]): Promise<number[]> {
+    const d = this.device;
+    const buf = d.createBuffer({ size: 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = d.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: this.hue, origin: at }, { buffer: buf }, [1, 1, 1]);
+    d.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const out = [...fromHalfBits(new Uint16Array(buf.getMappedRange().slice(0)))];
+    buf.unmap();
+    buf.destroy();
+    return out;
   }
 
   /** Show every axis past z at once, or the cut (D > 3): see `hypervolume`. */
