@@ -1,0 +1,65 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sedov-4d",
+  "name": "Sedov-Taylor blast in four dimensions",
+  "group": "Shocks and blasts",
+  "family": "sedov",
+  "familyName": "Sedov-Taylor blast",
+  "variant": "Four dimensions",
+  "blurb": "Sedov's point explosion in a periodic 64^4 box: a hypersphere of hot gas bursts into cold gas, its shock growing as t^(1/3) rather than the t^(2/5) of three dimensions. Slide the cut along w to watch the shell's 3D slice shrink toward the edge of the hypersphere.",
+  "about": [
+    "A sudden release of energy at a point, a bomb or the death of a star, drives a shock wave outward into the gas around it. The shell of the shock sweeps up the gas it meets, so it slows as it grows, and its size at any moment depends only on the energy released, the density of the gas and the time since the explosion. That rule let G. I. Taylor estimate the yield of the first atomic bomb from photographs of its fireball, and astronomers use it to date the remnants of exploded stars. This preset sets off the same explosion in a box with four directions. The energy now spreads into a four-dimensional ball, which has more room to fill as it grows than a sphere does, so the blast slows sooner than ours would. A screen can only show three directions at once, so the page shows a three-dimensional slice through the box: at the centre of the fourth direction the slice cuts the four-dimensional shell through its middle, and as the View panel moves the slice away along it, the shell's slice shrinks and finally vanishes, as a sphere's slices shrink to a point at its poles.",
+    "The box is a unit hypercube of $64^4$ cells, periodic on every face, solved by the code's D-dimensional solver with $D = 4$. The gas is ideal with $\\gamma = 1.4$, at rest at density $\\rho_0 = 1$ and pressure $10^{-5}$ (a sound speed of 0.0037, so the shock stays strong throughout). The explosion is an energy $E = 1$ added as heat in a Gaussian of width $\\sigma = 0.025$ (1.6 cells) about the centre, normalised in four dimensions, $$p = 10^{-5} + \\frac{(\\gamma - 1)\\,E}{(2\\pi\\sigma^2)^{2}}\\,e^{-r^2/2\\sigma^2},$$ so the total energy in the box starts at 1.000025, the blast's plus the background's, and keeps it. Energy over density has the dimensions of a length to the power $D + 2$ over a time squared, so once the shock is much larger than the source its radius is $$R(t) = \\xi\\left(\\frac{E\\,t^2}{\\rho_0}\\right)^{1/(D+2)},$$ growing as $t^{1/3}$ in four dimensions against $t^{2/5}$ in three. In this run the radius of the densest shell of the radially averaged density is 0.228, 0.284, 0.359 and 0.409 at $t = 0.01$, 0.02, 0.04 and 0.06: power-law slopes of 0.32 to 0.36 between them, and $\\xi \\approx 1.04$ (in three dimensions $\\xi \\approx 1.03$ for this $\\gamma$). The run ends at $t = 0.05$ (905 steps), with the shock at $R \\approx 0.38$ moving at $R/3t \\approx 2.6$, about Mach 700; it would meet its periodic copies, at the box's faces, near $t = 0.11$. A strong shock compresses the gas by $(\\gamma+1)/(\\gamma-1) = 6$ in any number of dimensions, but at 64 cells a side the shell is only a few cells thick and the averaged density reaches 2.3 to 3.1: the run shows the blast's growth, not the structure behind the shock. The scheme is the uniform grid's, unsplit MUSCL-Hancock with HLLC fluxes (HLL next to shocks), the fluxes along all four axes summed in each step and a CFL number of 0.8 against the signal speeds summed over the four; the state takes 1.3 GB of GPU memory. There is no passive scalar, gravity, radiation or cooling.",
+    "**Physics:** [Taylor–von Neumann–Sedov blast wave](https://en.wikipedia.org/wiki/Taylor%E2%80%93von_Neumann%E2%80%93Sedov_blast_wave#Self-similar_solution) on Wikipedia, with the self-similar solution and the dimensional argument that gives its exponent; Heyl, [Astrophysical Processes](https://github.com/Open-Astrophysics-Bookshelf/astrophysical_processes_notes/blob/master/astrophysical_processes_notes.pdf), “A Spherical Shock - The Sedov Solution”, p. 161, which derives the scaling in three dimensions. **Numerics and code:** Zingale, [Introduction to Computational Astrophysical Hydrodynamics, section 8.9.2](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=161), on putting a point explosion on a grid and why the size of the source matters; Timmes's [Sedov solutions](https://cococubed.com/research_pages/sedov.shtml), code for the exact solution in planar, cylindrical and spherical geometry; the same problem in [pyro](https://github.com/python-hydro/pyro2/blob/main/pyro/compressible/problems/sedov.py). **Research:** Hopkins (2015), [GIZMO: A New Class of Accurate, Mesh-Free Hydrodynamic Simulation Methods](https://arxiv.org/abs/1409.7395), whose three-dimensional Sedov test, with the same unit energy, is the setup this one carries to four dimensions."
+  ],
+  "domain": {
+    "box": 1,
+    "n": 64,
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    },
+    "hyper": {
+      "dims": 4,
+      "init": {
+        "kind": "blast",
+        "energy": 1,
+        "sigma": 0.025
+      }
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.4
+    },
+    "gravity": "off",
+    "G": 0,
+    "floors": {
+      "p": 1e-12
+    }
+  },
+  "background": {
+    "rho": 1,
+    "p": 1e-05
+  },
+  "parts": [],
+  "run": {
+    "tEnd": 0.05,
+    "checkpointDt": 0.0025
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "slice"
+  }
+}

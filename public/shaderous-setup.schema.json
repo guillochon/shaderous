@@ -176,7 +176,9 @@
           "wave",
           "modes",
           "tube",
-          "shear"
+          "shear",
+          "blast",
+          "pulse"
          ]
         },
         "amp": {
@@ -225,6 +227,9 @@
          "type": "number"
         },
         "zmod": {
+         "type": "number"
+        },
+        "energy": {
          "type": "number"
         }
        },

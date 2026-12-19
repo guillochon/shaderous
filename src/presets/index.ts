@@ -21,7 +21,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Slow flows
   'taylor-green', 'shear-layers', 'cylinder-wake', 'wind-tunnel', 'wind-turbine', 'lid-driven-cavity', 'lid-driven-cavity-liquid', 'gresho', 'gresho-gas',
   // Shocks and blasts
-  'sedov', 'sedov-rad', 'blast-axisymmetric', 'blast-spherical', 'sod-x', 'sod-y', 'sod-z', 'sod-diag', 'sod-diag-4d', 'strong-shock',
+  'sedov', 'sedov-4d', 'sedov-rad', 'blast-axisymmetric', 'blast-spherical', 'sod-x', 'sod-y', 'sod-z', 'sod-diag', 'sod-diag-4d', 'strong-shock',
   'riemann-einfeldt', 'riemann-stationary-contact', 'riemann-slow-shock', 'riemann-shock-contact-shock', 'riemann-leblanc',
   'blast-atmosphere', 'shu-osher', 'woodward-colella', 'riemann-2d-3', 'riemann-2d-6', 'riemann-2d-12',
   'noh-spherical', 'noh-cylindrical', 'noh-planar', 'noh-cartesian', 'uniform-collapse-spherical', 'uniform-collapse-cylindrical', 'uniform-collapse-planar',
@@ -54,7 +54,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Fuzzy dark matter
   'soliton-merger',
   // Tests and sandbox
-  'advection', 'atmosphere', 'rock-in-water', 'empty', 'empty-mhd', 'shaderous-logo',
+  'advection', 'sound-pulse-4d', 'sound-pulse-3d', 'atmosphere', 'rock-in-water', 'empty', 'empty-mhd', 'shaderous-logo',
 ];
 
 const whole = new Map<string, SetupSpec>();

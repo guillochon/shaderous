@@ -1,0 +1,66 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "sound-pulse-4d",
+  "name": "Sound pulse in four dimensions",
+  "group": "Tests and sandbox",
+  "family": "sound-pulse",
+  "familyName": "Sound pulse in more dimensions",
+  "variant": "Four dimensions",
+  "blurb": "A small bump of sound at the centre of a periodic 64^4 box spreads as a shell. In four dimensions it leaves a faint wake behind it, the pink inside the shell, that three dimensions do not (compare the 3D variant): Huygens' principle fails in even dimensions.",
+  "about": [
+    "A sharp sound, a clap or a click, reaches us as a sharp sound: it arrives, passes, and leaves the air behind it still. That is a property of our three-dimensional world, called Huygens' principle, and it does not hold in every number of dimensions. In a world with an odd number of directions (one, three, five) a short pulse stays a short pulse as it spreads. In an even number (two, four) it leaves a wake: the medium keeps moving inside the passing wave front long after it has gone, like the rings on a pond, which keep the water stirring behind the outermost ring. Speech or music in a two- or four-dimensional world would arrive blurred into its own echo. This preset shows it with sound in a gas. A small bump of slightly denser gas is set at the centre of the box, and it spreads as a sound wave, a shell of compression and rarefaction moving out at the speed of sound. The colour range is kept very narrow, so that the shell itself is saturated and anything else shows: grey is gas at rest, red denser and blue thinner. In four dimensions the inside of the shell stays faintly pink, the wake; the three-dimensional variant runs the same pulse in three dimensions, where the inside is left grey and still. A screen can only show three directions at once, so the four-dimensional run is seen through a three-dimensional slice through the centre of its box.",
+    "The box is a unit hypercube of $64^4$ cells, periodic on every face, solved by the code's D-dimensional solver with $D = 4$. The gas is isothermal, with sound speed $c_s = 1$ and density $\\rho_0 = 1$, at rest. At the centre its density is raised by a Gaussian, $$\\rho = \\rho_0\\left(1 + 0.01\\,e^{-r^2/2\\sigma^2}\\right),\\qquad \\sigma = 0.04,$$ 2.6 cells wide, and its pressure with it ($p = c_s^2 \\rho$). A bump of 1% is small enough that the gas obeys the linear wave equation, $$\\frac{\\partial^2 \\delta\\rho}{\\partial t^2} = c_s^2 \\nabla^2 \\delta\\rho,$$ in which the bump splits into a shell moving out and one moving in, which passes through the centre and follows the first out as its trough; the shell's height falls as $r^{-(D-1)/2}$. In an odd number of dimensions the solution at a point depends only on the initial state on a sphere about it, of radius $c_s t$, so once the shell has passed the gas is left at rest; in an even number it depends on the whole ball inside that sphere, and the gas behind the shell keeps a wake that dies away slowly. At $t = 0.3$, where the run ends (97 steps), the shell's trough, $-2.1\\times10^{-4}$ in the radially averaged density, is at $r \\approx 0.26$, and all the gas inside $r = 0.11$ is denser than at rest by $1.1$ to $1.6\\times10^{-5}$, the wake. The exact solution of the wave equation in four dimensions, a Hankel transform of the Gaussian, gives $1.2\\times10^{-5}$ at the centre and $1.7\\times10^{-5}$ at $r = 0.1$; in three dimensions and in five it gives zero there. The state takes 1.1 GB of GPU memory. The colour range is held at $1 \\pm 4\\times10^{-5}$ on a diverging ramp, so the shell saturates and the wake shows. The run stops before the front, with its Gaussian tail, reaches the box's faces at $r = 0.5$, where it would meet the pulses of the periodic copies. The scheme is the uniform grid's, unsplit MUSCL-Hancock with HLL fluxes for an isothermal gas, the fluxes along every axis summed in each step and a CFL number of 0.8 against the signal speeds summed over the axes; its numerical dissipation damps the shell slowly but is the same in every dimension, so it does not make the difference between the two runs. There is no viscosity, gravity or passive scalar.",
+    "**Physics:** [the wave equation's wavefronts and wakes](https://en.wikipedia.org/wiki/Wave_equation#Wavefronts_and_wakes) on Wikipedia, with the solutions in each number of dimensions and why only odd ones are free of wakes; [Huygens' principle in other spatial dimensions](https://en.wikipedia.org/wiki/Huygens%E2%80%93Fresnel_principle#In_other_spatial_dimensions) on Wikipedia. **Numerics and code:** Zingale, [Introduction to Computational Astrophysical Hydrodynamics, chapter 8](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=137), on the reconstruction, Riemann solvers and update this code uses, and [section 8.6](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=153), on the unsplit update that sums the fluxes along every axis; the Clawpack [Riemann Problems and Jupyter Solutions, acoustics](https://www.clawpack.org/riemann_book/html/Acoustics.html), on the linear sound waves a gas solver has to carry. **Research:** Jonsson, Martín-Martínez & Kempf (2015), [Information Transmission Without Energy Exchange](https://arxiv.org/abs/1405.3988), which uses the wake of a massless field, where Huygens' principle fails, to send a signal that carries no energy; Gal'tsov (2002), [Radiation reaction in various dimensions](https://arxiv.org/abs/hep-th/0112110), on the radiative tail a charge leaves in spaces of even dimension (odd dimensions of spacetime, which counts time as well)."
+  ],
+  "domain": {
+    "box": 1,
+    "n": 64,
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    },
+    "hyper": {
+      "dims": 4,
+      "init": {
+        "kind": "pulse",
+        "amp": 0.01,
+        "sigma": 0.04
+      }
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 1,
+      "K": 1
+    },
+    "gravity": "off",
+    "G": 0
+  },
+  "background": {
+    "rho": 1,
+    "p": 1
+  },
+  "parts": [],
+  "run": {
+    "tEnd": 0.3,
+    "checkpointDt": 0.015
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "slice",
+    "colormap": "coolwarm",
+    "lo": 0.99996,
+    "hi": 1.00004
+  }
+}

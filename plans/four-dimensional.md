@@ -209,7 +209,11 @@ between `record` frames. The status line says where the cut is and how far it is
   variant `driven-turbulence-4d-128` at 128^4 and fp16 (8.6 GB; 17 GB at fp32). Stage 5 adds
   `sod-diag-4d` (Sod's tube along (1, 1, 1, 1), init kind `tube`) and `kelvin-helmholtz-4d`
   (the 3D preset's slab, its seed modulated along z and w, init kind `shear`), both 64^4 ideal
-  gases. No 5D or 6D presets; those are loaded by setting `hyper.dims`.
+  gases. After stage 5: `sedov-4d` (init kind `blast`; the shock grows as t^(1/3), measured
+  slopes 0.32 to 0.36, xi = 1.04) and `sound-pulse-4d` with its 3D variant (init kind `pulse`;
+  the 4D wake inside the shell matches the exact solution, 1.1e-5 against 1.2e-5 at the
+  centre, and the 3D run leaves the inside at rest). A 5D pulse at 32^5 is too coarse to show
+  its sharp shell. No 5D or 6D presets; those are loaded by setting `hyper.dims`.
 
 ## 7. Left for later
 

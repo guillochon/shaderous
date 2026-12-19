@@ -171,6 +171,34 @@ describe('the initial states', () => {
     expect(b / a).toBeCloseTo(0.8 / 1.2, 12);
   });
 
+  it('puts the blast\'s energy into the box in any number of dimensions, and makes the pulse a sound wave', () => {
+    for (const D of [3, 4, 5]) {
+      const n = 32;
+      const ctx = { rho0: 1, p0: 1e-5, cs: Math.sqrt(1.4e-5), box: 1 };
+      const at = hyperOfSetup({ dims: D, init: { kind: 'blast', energy: 1, sigma: 0.05 } }, ctx).init!({});
+      // The heat over the cells near the centre (the Gaussian is gone by 4 sigma), over gamma - 1.
+      const m = Math.ceil(0.2 * n);
+      let heat = 0;
+      const x = new Array<number>(D);
+      const visit = (a: number) => {
+        if (a === D) return void (heat += (at(x).p! - 1e-5) / 0.4 / n ** D);
+        for (let i = -m; i < m; i++) {
+          x[a] = (i + 0.5) / n;
+          visit(a + 1);
+        }
+      };
+      visit(0);
+      expect(heat).toBeCloseTo(1, 4);
+    }
+    const pulse = hyperOfSetup({ dims: 4, init: { kind: 'pulse', amp: 0.01, sigma: 0.04 } }, { rho0: 2, p0: 3, cs: 1.5, box: 1 }).init!({});
+    for (const x of [[0, 0, 0, 0], [0.03, -0.02, 0.01, 0.05], [0.3, 0.1, 0, 0]]) {
+      const s = pulse(x);
+      expect(s.p! - 3).toBeCloseTo(1.5 ** 2 * (s.rho - 2), 12);
+      expect(s.v).toEqual([0, 0, 0, 0]);
+    }
+    expect(pulse([0, 0, 0, 0]).rho).toBeCloseTo(2.02, 12);
+  });
+
   it('sets shock tubes along the diagonal, the two states meeting where the sum of the coordinates is 0 and 1/2', () => {
     const at = hyperOfSetup({ dims: 4, init: { kind: 'tube' } }, { rho0: 1, p0: 1, cs: 1, box: 1 }).init!({});
     expect(at([0.1, 0.1, 0.1, 0.1]).rho).toBe(1); // s = 0.4

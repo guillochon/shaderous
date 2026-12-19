@@ -1,13 +1,13 @@
 // Initial states for a box on the D-dimensional solver, as a setup document gives them
 // (domain.hyper.init; src/setup/spec.ts HyperSetup): gas at rest, a sound wave along the
-// diagonal, random velocity modes (decaying turbulence), shock tubes along the diagonal, or a
-// Kelvin-Helmholtz shear layer. Each is a function of the D coordinates of a cell's center,
+// diagonal, random velocity modes (decaying turbulence), shock tubes along the diagonal, a
+// Kelvin-Helmholtz shear layer, a blast or a pulse of sound at the centre. Each is a function of the D coordinates of a cell's center,
 // relative to the box center (HyperSpec.init).
 import type { HyperSpec } from '../problems/types';
 
 export interface HyperInitSetup {
-  /** 'rest' (the default), 'wave', 'modes', 'tube' or 'shear'. */
-  kind?: 'rest' | 'wave' | 'modes' | 'tube' | 'shear';
+  /** 'rest' (the default), 'wave', 'modes', 'tube', 'shear', 'blast' or 'pulse'. */
+  kind?: 'rest' | 'wave' | 'modes' | 'tube' | 'shear' | 'blast' | 'pulse';
   /** wave: the relative amplitude of the density; modes: the rms Mach number. */
   amp?: number;
   /** modes: the shell of wavenumbers, in units of the box (default 1 to 2), and how many modes (default 12). */
@@ -26,10 +26,12 @@ export interface HyperInitSetup {
   /** shear: the slab's speed relative to the gas around it (default 1), and its thickness (default 0.5). */
   shear?: number;
   width?: number;
-  /** shear: the seeded mode's wavelengths across x in a length of 1 (default 2), the width of its layers (default 0.035), and how much it varies along each axis past y (default 0.2). */
+  /** shear: the seeded mode's wavelengths across x in a length of 1 (default 2), the width of its layers (sigma, default 0.035), and how much it varies along each axis past y (default 0.2). blast, pulse: sigma is the Gaussian's width (default 0.025 and 0.04). */
   modes?: number;
   sigma?: number;
   zmod?: number;
+  /** blast: the energy released (default 1). */
+  energy?: number;
 }
 
 export interface HyperSetup {
@@ -120,6 +122,31 @@ export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; p0: number; cs:
       const tie = Math.min(Math.abs(u - 0.5), u, 1 - u) < 1e-9;
       if (tie) return { rho: 0.5 * (L.rho + R.rho), v, p: 0.5 * (L.p + R.p) };
       return u < 0.5 ? { rho: L.rho, v, p: L.p } : { rho: R.rho, v, p: R.p };
+    };
+    return spec;
+  }
+  if (kind === 'blast') {
+    // A point explosion: the energy `energy` added as heat to the gas at rest, in a Gaussian of
+    // width sigma about the centre, so its total over the D-dimensional box is exact for any D
+    // (to the grid's sampling). gamma from the background's sound speed, cs^2 = gamma p0 / rho0.
+    const E = init.energy ?? 1;
+    const sig = init.sigma ?? 0.025;
+    const gamma = (cs * cs * rho0) / p0;
+    const peak = ((gamma - 1) * E) / (2 * Math.PI * sig * sig) ** (D / 2);
+    spec.init = () => (x) => {
+      const r2 = x.reduce((t, xi) => t + xi * xi, 0);
+      return { rho: rho0, v: new Array(D).fill(0), p: p0 + peak * Math.exp(-r2 / (2 * sig * sig)) };
+    };
+    return spec;
+  }
+  if (kind === 'pulse') {
+    // A pulse of sound: the gas at rest, denser by amp times a Gaussian of width sigma at the
+    // centre, its pressure raised to match (an adiabatic perturbation, cs^2 = dp / drho).
+    const a = init.amp ?? 0.01;
+    const sig = init.sigma ?? 0.04;
+    spec.init = () => (x) => {
+      const g = a * Math.exp(-x.reduce((t, xi) => t + xi * xi, 0) / (2 * sig * sig));
+      return { rho: rho0 * (1 + g), v: new Array(D).fill(0), p: p0 + cs * cs * rho0 * g };
     };
     return spec;
   }
