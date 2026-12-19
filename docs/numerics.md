@@ -5122,7 +5122,7 @@ turn of the pattern so that the gas is not shocked by arms appearing at once. It
 clock's, copied into `P.gal[3].w` after every step and at the start of every batch, as comoving
 coordinates copy the scale factor. The gas starts with the frame's $`\Omega R`$ taken off.
 `galaxy-shocks`: two arms of pitch 15°, 5% of the radial pull, $`\Omega_p = 22`$ km/s/kpc
-(corotation at 10.5 kpc).
+(corotation at 10.6 kpc).
 
 **Results** (desktop GPU, 2026-11-28).
 
