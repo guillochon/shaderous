@@ -50,6 +50,10 @@
 // ghost or image along it takes the pressure of hydrostatic balance with the cell it stands for,
 // p + rho g d (a barotropic gas: the density that gives it), so that gas at rest against a wall
 // stays at rest (Athena++'s pgen/rt.cpp does the same).
+//
+// Obstacles drawn with the page's tool (HyperBounds.painted) run through every axis past z: one
+// bit per cell of x, y and z (MASK), set by the brush pass, which with the tracers' pass is the
+// tools' way into the box (src/hyper/tools.ts).
 import type { HyperObstacle } from '../problems/types';
 
 /** Invocations per workgroup of the passes over cells. */
@@ -127,6 +131,8 @@ export interface HyperBounds {
   obstacles: HyperObstacle[];
   dx: number;
   gravity: boolean;
+  /** Obstacles drawn with the page's tool: the passes read their mask (BIND.mask). */
+  painted?: boolean;
 }
 /** The face kinds a box on the D-dimensional solver takes. */
 export const HYPER_FACES = [0, 1, 2, 3, 4];
@@ -160,7 +166,20 @@ export const BIND = {
   cut3: 46,
   /** the turbulence driving's modes (src/hyper/drive.ts): uniform in the update, written by the drive pass */
   drive: 47,
+  /** the drawn obstacles: a bit per cell of x, y and z */
+  mask: 48,
+  /** the brush (src/hyper/tools.ts) */
+  brush: 49,
+  /** the tools' tracers */
+  tracers: 50,
 } as const;
+
+/** Most tracers the tools place (src/hyper/tools.ts). */
+export const HYPER_TRACERS = 16;
+/** Bytes of a tracer: its position (in cells from the box's low corner) and velocity, two vec4 each, and its flags. */
+export const TRACER_BYTES = 80;
+/** Bytes of the brush's uniform (src/hyper/tools.ts packHyperBrush). */
+export const HYPER_BRUSH_BYTES = 432;
 
 /** Most driving modes (src/hyper/drive.ts HYPER_DRIVE_MODES): six vec4 each. */
 const DRIVE_MODES = 256;
@@ -176,6 +195,10 @@ export interface HyperCode {
   cut: string;
   /** the driving's Ornstein-Uhlenbeck step, once per step after the clock */
   drive: string;
+  /** a tool's brush on the state, or the drawn obstacles' mask (src/hyper/tools.ts) */
+  brush: string;
+  /** the tools' tracers, moved over a step */
+  tracers: string;
 }
 
 /**
@@ -256,7 +279,11 @@ ${axes.map((a) => (a < D - 1 ? `  let c${a} = r_ % ${sides[a]}u;\n  r_ = r_ / ${
   // --- Faces, obstacles and gravity (HyperBounds) ---
   const periodic = (a: number) => bounds.lo[a] === 0 && bounds.hi[a] === 0;
   const isWall = (k: number) => k === 2 || k === 4;
-  const solids = bounds.obstacles.length > 0;
+  const painted = !!bounds.painted;
+  const solids = bounds.obstacles.length > 0 || painted;
+  // The axes the drawn obstacles' mask covers (x, y and z), and its cells.
+  const maskAxes = axes.filter((a) => a < 3);
+  const maskCells = maskAxes.reduce((p, a) => p * sides[a], 1);
   // (The field acts along x, y and z: P.gext.)
   const gAt = (a: number) => bounds.gravity && a < 3;
   const GL = 'xyz';
@@ -323,10 +350,20 @@ ${imageOf('v', a, kind, up, 'f32(i - s_)', pred)}
     return `(${conds.length ? conds.join(' && ') : 'true'})`;
   };
   const uArgs = axes.map((a) => `u${a}: f32`).join(', ');
-  const solidFns = solids
-    ? `// The obstacles (src/hyper/gen.ts HyperBounds): the point u, in cells from the box center, is solid.
+  // A drawn obstacle: the point's cell of x, y and z has its bit set (the brush pass reads the
+  // mask as atomics, the others as plain words).
+  const paintedFn = (atomic: boolean) => `${atomic ? '' : `@group(0) @binding(${BIND.mask}) var<storage, read> MASK: array<u32>;
+`}fn painted_u(${maskAxes.map((a) => `u${a}: f32`).join(', ')}) -> bool {
+${maskAxes.map((a) => `  let k${a} = i32(floor(u${a} + ${f(sides[a] / 2)}));
+  if (k${a} < 0 || k${a} >= ${sides[a]}) { return false; }`).join('\n')}
+  let b = u32(${maskAxes.map((a, j) => `k${a}${j ? ` * ${maskAxes.slice(0, j).reduce((p, x) => p * sides[x], 1)}` : ''}`).join(' + ')});
+  return ((${atomic ? 'atomicLoad(&MASK[b >> 5u])' : 'MASK[b >> 5u]'} >> (b & 31u)) & 1u) != 0u;
+}
+`;
+  const solidFnsOf = (atomic: boolean) => solids
+    ? `${painted ? paintedFn(atomic) : ''}// The obstacles (src/hyper/gen.ts HyperBounds): the point u, in cells from the box center, is solid.
 fn solid_u(${uArgs}) -> bool {
-  return ${bounds.obstacles.map(shapeTest).join(' || ')};
+  return ${[...bounds.obstacles.map(shapeTest), ...(painted ? [`painted_u(${maskAxes.map((a) => `u${a}`).join(', ')})`] : [])].join(' || ')};
 }
 // The cell with these coordinates is solid.
 fn solid_c(${axes.map((a) => `c${a}: i32`).join(', ')}) -> bool {
@@ -334,6 +371,7 @@ fn solid_c(${axes.map((a) => `c${a}: i32`).join(', ')}) -> bool {
 }
 `
     : '';
+  const solidFns = solidFnsOf(false);
   // The pass's cell is solid, and its neighbor k along axis a is (never a ghost beyond the box).
   const selfSolid = `solid_c(${axes.map((a) => `i32(pc${a})`).join(', ')})`;
   const solidNb = (a: number, k: number) => {
@@ -1030,5 +1068,174 @@ ${[...Array(D).keys()].map((j) => `    let g${j} = hd_normal2(seed, t, m, ${j}u)
   if (lix == 0u) { HD.n.y = t + 1u; }
 }
 `;
-  return { rates, reduce, predict, update, diag, cut, drive };
+  // --- The tools: a brush on the state, and the tracers (src/hyper/tools.ts) ---
+  // A brush is a soft-edged ball of D dimensions about a point of the box (the cut's place along
+  // the axes past those drawn), which adds or removes gas, sets the velocity or scales the
+  // temperature of the gas in it, as the uniform grid's (edit/brush_core.wgsl); or an outline
+  // drawn on the screen, cut through x, y and z along the line of sight and through every axis
+  // past z, which makes cells solid or turns them back into gas.
+  const lanesOf = (v: string, a: number) => `${v}[${a >> 2}].${LANES[a & 3]}`;
+  const UW = (field: number, i: string, v: string) => wr(at('U', u, field, i), v);
+  const h0 = Math.floor(sides[0] / 2);
+  const dispFrac = [0, 1, 2].map((a) => {
+    if (a >= D) return '0.5';
+    if (a === 0) return `(${D > 3 ? `(f32(c0) - ${f(h0)}) / max(HB.ct, 0.001) + ${f(h0)}` : 'f32(c0)'} + 0.5) / ${f(sides[0])}`;
+    return `(f32(c${a}) + 0.5) / ${f(sides[a])}`;
+  });
+  const brushKinds = `
+  let r = sqrt(r2) / HB.radius;
+  if (r >= 1.0) { return; }
+  let w = 1.0 - smoothstep(min(1.0 - HB.soft, 0.999), 1.0, r);
+  if (w <= 0.0) { return; }
+  let rho = max(${U(0, 'id')}, P.rho_floor);
+${axes.map((a) => `  var m${a} = ${U(1 + a, 'id')};`).join('\n')}
+  let ke0 = 0.5 * (${momSqOf((a) => `m${a}`)}) / rho;
+${energy ? `  var eint = max(${U(EF, 'id')} - ke0, eos_eint_floor(rho));` : ''}
+  var rn = rho;
+  if (HB.kind == 0u) {
+    // New gas brings the specific internal energy of what is there, and the local velocity or
+    // none (the momentum then shared with it); gas taken away takes its momentum with it.
+    rn = max(rho + HB.amount * w, P.rho_floor);
+    let fr = rn / rho;
+    let fm = select(fr, min(fr, 1.0), HB.at_rest != 0u);
+${axes.map((a) => `    m${a} *= fm;`).join('\n')}${energy ? '\n    eint *= fr;' : ''}
+  } else if (HB.kind == 1u) {
+${axes.map((a) => `    m${a} = rho * mix(m${a} / rho, ${lanesOf('HB.vel', a)}, w);`).join('\n')}
+  }${energy ? ` else if (HB.kind == 2u) {
+    eint = eos_eint_from_T(rho, eos_temperature(rho, eint) * exp(HB.amount * w));
+  }` : ''}
+  ${UW(0, 'id', 'rn')};
+${axes.map((a) => `  ${UW(1 + a, 'id', `m${a}`)};`).join('\n')}
+${energy ? `  ${UW(EF, 'id', `0.5 * (${momSqOf((a) => `m${a}`)}) / rn + eint`)};` : ''}`;
+  const brush = `${head}
+${decl('U', u, BIND.u, 'read_write')}
+@group(0) @binding(${BIND.mask}) var<storage, read_write> MASK: array<atomic<u32>>;
+struct HBrush {
+  center: array<vec4<f32>, 2>, // in cells from the box's low corner, along each axis
+  vel: array<vec4<f32>, 2>,    // velocity tool: the velocity to set, along each axis
+  radius: f32,                 // in cells
+  soft: f32,                   // 0 hard edge, 1 soft to the center
+  kind: u32,                   // 0 mass, 1 velocity, 2 temperature, 3 obstacle
+  amount: f32,                 // mass: density added at full weight; temperature: log of the factor; obstacle: positive solid, negative gas
+  at_rest: u32,                // mass: new gas brings no momentum
+  nvert: u32,                  // obstacle: vertices of the outline, or 0 for an ellipse
+  ct: f32,                     // the cut's tilt toward w: cos and sin
+  st: f32,
+  m: mat4x4<f32>,              // obstacle: a point of the drawn box (in fractions) to the screen
+  shape: vec4<f32>,            // ellipse: center and half-axes
+  verts: array<vec4<f32>, 16>, // polygon: two vertices per element
+}
+@group(0) @binding(${BIND.brush}) var<uniform> HB: HBrush;
+${solidFnsOf(true)}
+fn brush_vert(i: u32) -> vec2<f32> {
+  let v = HB.verts[i / 2u];
+  return select(v.xy, v.zw, (i & 1u) == 1u);
+}
+// Whether a point of the drawn box (in fractions) lies behind the outline (edit/brush_core.wgsl).
+fn in_outline(x: vec3<f32>) -> bool {
+  let q = HB.m * vec4<f32>(x, 1.0);
+  if (q.w <= 0.0) { return false; }
+  let s = q.xy / q.w;
+  if (HB.nvert == 0u) {
+    let d = (s - HB.shape.xy) / HB.shape.zw;
+    return dot(d, d) <= 1.0;
+  }
+  var inside = false;
+  var j = HB.nvert - 1u;
+  for (var i = 0u; i < HB.nvert; i++) {
+    let a = brush_vert(i);
+    let b = brush_vert(j);
+    if ((a.y > s.y) != (b.y > s.y) && s.x < (b.x - a.x) * (s.y - a.y) / (b.y - a.y) + a.x) { inside = !inside; }
+    j = i;
+  }
+  return inside;
+}
+
+@compute @workgroup_size(${WG})
+fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lix: u32) {
+  let id = cell_id(wid, lix);
+  if (id >= CELLS) { return; }
+${coordsOf('id', false)}
+  if (HB.kind == 3u) {
+    // (Where the cut is tilted toward w, the cell of x drawn where the cut crosses it.)
+    if (!in_outline(vec3<f32>(${dispFrac.join(', ')}))) { return; }
+    let bit = ${maskAxes.map((a, j) => `c${a}${j ? ` * ${maskAxes.slice(0, j).reduce((p, x) => p * sides[x], 1)}u` : ''}`).join(' + ')};
+    // (The cells of the first slab past z set the bit, once each.)
+    let first = id < ${maskCells}u;
+    if (HB.amount > 0.0) {
+      if (first) { atomicOr(&MASK[bit >> 5u], 1u << (bit & 31u)); }
+      // The gas under a new obstacle is kept, at rest, for when it is taken away.
+      let rho = max(${U(0, 'id')}, P.rho_floor);
+${energy ? `      let ke = 0.5 * (${momSqOf((a) => U(1 + a, 'id'))}) / rho;\n      ${UW(EF, 'id', `${U(EF, 'id')} - ke`)};` : ''}
+${axes.map((a) => `      ${UW(1 + a, 'id', '0.0')};`).join('\n')}
+    } else if (first) {
+      atomicAnd(&MASK[bit >> 5u], ~(1u << (bit & 31u)));
+    }
+    return;
+  }
+  // The other tools work on gas only.${solids ? `\n  if (solid_c(${axes.map((a) => `i32(c${a})`).join(', ')})) { return; }` : ''}
+  var r2 = 0.0;
+${axes.map((a) => `  var d${a} = f32(c${a}) + 0.5 - ${lanesOf('HB.center', a)};${periodic(a) ? `\n  d${a} -= ${f(sides[a])} * round(d${a} / ${f(sides[a])});` : ''}\n  r2 += d${a} * d${a};`).join('\n')}${brushKinds}
+}
+`;
+
+  // The tracers: carried by the gas (its velocity interpolated D-linearly, a midpoint step), or
+  // moved by the uniform field alone, or held. Positions in cells from the box's low corner;
+  // periodic axes wrap, the others hold them inside the box.
+  const sampleAxis = (a: number, x: string) => {
+    const n = sides[a];
+    return `  let x${a}_ = ${x} - 0.5;
+  let f${a} = floor(x${a}_);
+  let t${a} = x${a}_ - f${a};`;
+  };
+  const cornerIdx = (a: number) => {
+    const n = sides[a];
+    const i = `i32(f${a}) + i32((k >> ${a}u) & 1u)`;
+    return periodic(a) ? `u32(((${i}) % ${n} + ${n}) % ${n})` : `u32(clamp(${i}, 0, ${n - 1}))`;
+  };
+  const sampleFn = `// The gas's velocity at a point (in cells from the box's low corner), D-linear between cell centers.
+fn gas_vel(${axes.map((a) => `p${a}: f32`).join(', ')}) -> array<vec4<f32>, 2> {
+${axes.map((a) => sampleAxis(a, `p${a}`)).join('\n')}
+  var v = array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0));
+  for (var k = 0u; k < ${2 ** D}u; k++) {
+    var wt = 1.0;
+${axes.map((a) => `    wt *= select(1.0 - t${a}, t${a}, ((k >> ${a}u) & 1u) == 1u);`).join('\n')}
+    let i = ${axes.map((a) => `${cornerIdx(a)}${strides[a] !== 1 ? ` * ${strides[a]}u` : ''}`).join(' + ')};
+    let rho = max(${U(0, 'i')}, P.rho_floor);
+${axes.map((a) => `    v[${a >> 2}].${LANES[a & 3]} += wt * ${U(1 + a, 'i')} / rho;`).join('\n')}
+  }
+  return v;
+}`;
+  const keepIn = (a: number, x: string) => (periodic(a) ? `${x} = ${x} - ${f(sides[a])} * floor(${x} / ${f(sides[a])});` : `${x} = clamp(${x}, 0.0, ${f(sides[a])});`);
+  const tracers = `${head}
+${stateDecl}
+@group(0) @binding(${BIND.clock}) var<storage, read> clock: Clock;
+struct Tracer { x: array<vec4<f32>, 2>, v: array<vec4<f32>, 2>, flags: vec4<u32> }
+@group(0) @binding(${BIND.tracers}) var<storage, read_write> TR: array<Tracer, ${HYPER_TRACERS}>;
+${sampleFn}
+// (particles/particles.ts: held, carried by the gas, taken out.)
+const PF_FIXED: u32 = 2u;
+const PF_DEAD: u32 = 1u;
+const PF_WITH_GAS: u32 = 64u;
+@compute @workgroup_size(${HYPER_TRACERS})
+fn main(@builtin(local_invocation_index) t: u32) {
+  let fl = TR[t].flags.x;
+  let dt = clock.dt;
+  if (fl == 0u || (fl & (PF_FIXED | PF_DEAD)) != 0u || dt <= 0.0) { return; }
+  var x = TR[t].x;
+  var v = TR[t].v;
+  let h = dt / P.dx;
+  if ((fl & PF_WITH_GAS) != 0u) {
+    let v1 = gas_vel(${axes.map((a) => lanesOf('x', a)).join(', ')});
+    v = gas_vel(${axes.map((a) => `${lanesOf('x', a)} + 0.5 * h * ${lanesOf('v1', a)}`).join(', ')});
+${axes.map((a) => `    ${lanesOf('x', a)} += h * ${lanesOf('v', a)};`).join('\n')}
+  } else {
+${axes.map((a) => `    ${gAt(a) ? `${lanesOf('v', a)} += dt * P.gext.${GL[a]};\n    ` : ''}${lanesOf('x', a)} += h * ${lanesOf('v', a)};`).join('\n')}
+  }
+${axes.map((a) => `  ${keepIn(a, lanesOf('x', a))}`).join('\n')}
+  TR[t].x = x;
+  TR[t].v = v;
+}
+`;
+  return { rates, reduce, predict, update, diag, cut, drive, brush, tracers };
 }

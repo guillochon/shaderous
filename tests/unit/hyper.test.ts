@@ -83,7 +83,7 @@ describe('the passes with faces, obstacles and a field', () => {
       const g = hyperGrid(sides);
       const lo = [...Array(D).keys()].map((a) => [1, 2, 4, 3, 0][a % 5]);
       const hi = lo.map((k, a) => (k === 0 ? 0 : [2, 3, 1, 4][a % 4]));
-      const bounds = { lo, hi, obstacles, dx: 1 / 8, gravity: true };
+      const bounds = { lo, hi, obstacles, dx: 1 / 8, gravity: true, painted: true };
       const code = hyperCode(g, packing(stateFields(D, energy), g.cells, 2 ** 28, 4), packing(predFields(D, energy), g.cells, 2 ** 28, 4), [8, D > 1 ? 8 : 1, D > 2 ? 8 : 1], { energy, half: false }, bounds);
       for (const [name, src] of Object.entries(code)) {
         const out = assembleCode(src, { eos: energy ? 'eos/ideal.wgsl' : 'eos/barotropic.wgsl', limiter: 'hydro/limiters/koren.wgsl' });
@@ -92,6 +92,9 @@ describe('the passes with faces, obstacles and a field', () => {
       }
       expect(code.update).toMatch(/P\.gext/);
       expect(code.update).toMatch(/solid_c/);
+      expect(code.update).toMatch(/painted_u/);
+      expect(code.brush).toMatch(/atomicOr/);
+      expect(code.tracers).toMatch(/gas_vel/);
     });
   }
 

@@ -32,7 +32,7 @@ import { admMatter, FLAT_METRIC, holeMetric, relPrim, relSound, relState } from 
 import { z4cEquations, z4cNote, type Z4cCell } from './terms_z4c';
 import { opacity as meanOpacity } from '../opacity/opacity';
 import { PF_DEAD, PF_FIXED, PF_SINK, PF_STAR, PF_WITH_GAS } from '../particles/particles';
-import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical, relativistic } from '../sim';
+import { type CellProbe, configFor, metricOf, onBlocks, refusal, unitConstants, withSymmetry, diffusionKey, MAX_MASSES, MAX_OUTLINE_VERTICES, MAX_SOURCES, type BrushOp, starBrush, burnSpec, type Diagnostics, type Outline, type SimConfig, type Simulation, type SolveStats, type ToolTracers, pressureNote, rotationOf, type SourceSpec, cosmologyOf, cylindrical, relativistic } from '../sim';
 import { expandSpecies, switchedSetup } from '../burn/watch';
 import { speciesLabel } from '../species/species';
 import { mixMoments, problemCoefficients, speciesNuclides } from '../species/mixture';
@@ -520,7 +520,7 @@ const TOOLS: { kind: ToolKind; label: string; title: string; icon: string }[] = 
   },
   {
     kind: 'obstacle', label: 'Obstacle',
-    title: 'Obstacle: draw a solid body for the gas to flow around. In 3D it is cut through the box along the line of sight',
+    title: 'Obstacle: draw a solid body for the gas to flow around. In 3D it is cut through the box along the line of sight; in a box of more dimensions, through every axis past z as well',
     icon: icon('<path d="M2 13.5h12v-7H8.5v-4H2z" fill="currentColor" stroke="none" />'),
   },
   {
@@ -739,7 +739,10 @@ function syncTools() {
   const noTemp = !!cfg && !eosHasEnergy(cfg.eos);
   if (noTemp && tool === 'temperature') tool = null;
   // A star needs self-gravity (3D only), and an equation of state that leaves K free.
-  const noStar = (cfg?.ndim ?? 3) < 3
+  const past = (cfg?.problem.hyper?.dims ?? 3) > 3;
+  const noStar = past
+    ? 'A star needs self-gravity, which a box of more than three dimensions does not have'
+    : (cfg?.ndim ?? 3) < 3
     ? `A star needs self-gravity in 3D, which a ${cfg?.ndim === 1 ? '1D' : '2D'} run does not have`
     : noTemp ? 'This equation of state fixes the pressure of the gas, so a star’s cannot be chosen' : '';
   if (noStar && tool === 'star') tool = null;
@@ -749,7 +752,9 @@ function syncTools() {
   const noObstacle = cfg?.problem.mhd ? 'Obstacles are not available with a magnetic field yet' : '';
   if (noObstacle && tool === 'obstacle') tool = null;
   // A point mass in 1D would be a sheet or a line: not one the run's gravity knows.
-  const noSink = cfg?.ndim === 1 ? 'Point masses are not available in 1D' : '';
+  const noSink = past ? 'Point masses are not available in a box of more than three dimensions' : cfg?.ndim === 1 ? 'Point masses are not available in 1D' : '';
+  const noSource = past ? 'Sources are not available in a box of more than three dimensions' : '';
+  if (noSource && tool === 'source') tool = null;
   if (noSink && tool === 'sink') tool = null;
   // A run followed live, or a checkpoint open for viewing, cannot be edited: only the tools that read it stay.
   // (Fuzzy dark matter too: the editing tools act on gas, and the run evolves a wavefunction.)
@@ -757,7 +762,7 @@ function syncTools() {
   if (lookOnly && tool !== null && !readsOnly(tool)) tool = null;
   for (const t of TOOLS) {
     const b = $<HTMLButtonElement>(`tool-${t.kind}`);
-    b.hidden = (lookOnly && !readsOnly(t.kind)) || (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink);
+    b.hidden = (lookOnly && !readsOnly(t.kind)) || (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink) || (t.kind === 'source' && !!noSource);
     b.setAttribute('aria-pressed', String(tool === t.kind));
     b.disabled = (t.kind === 'temperature' && noTemp) || (t.kind === 'star' && !!noStar) || (t.kind === 'obstacle' && !!noObstacle) || (t.kind === 'sink' && !!noSink);
     b.title = !b.disabled ? toolTitle(t) : t.kind === 'star' ? noStar : t.kind === 'obstacle' ? noObstacle : t.kind === 'sink' ? noSink : 'This equation of state ties the temperature to the density';
@@ -5268,13 +5273,17 @@ function dropPin() {
   cellPop.hidden = true;
 }
 
+/** The run's tool tracers: light particles of its own, or a box past three dimensions' (Simulation.tools). */
+const tracerSet = (s: Simulation | null | undefined): ToolTracers | undefined => s?.particles ?? s?.tools;
+
 /** Unpin the readout: a tracer the pin let go is taken out of the run with it. */
 function unpin() {
   const was = pin;
   dropPin();
   if (was && 'mass' in was && was.own) removePlaced((_, index) => index === was.mass);
-  if (was && 'tracer' in was && sim?.particles) {
-    sim.particles.removeTool(was.tracer);
+  const set = tracerSet(sim);
+  if (was && 'tracer' in was && set) {
+    set.removeTool(was.tracer);
     logAction({ kind: 'tracerRemove', slot: was.tracer });
   }
 }
@@ -5402,14 +5411,16 @@ async function pinAt(clientX: number, clientY: number) {
   if (!to) {
     const f = await boxPointAt(px, py);
     if (!f || s !== sim) return;
-    if (cfg.viewOnly || cfg.problem.hyper) {
+    const set = tracerSet(s);
+    if (cfg.viewOnly || (cfg.problem.hyper && !set)) {
       // A view (a checkpoint, a run followed) never steps: the pin holds the point, and places
-      // nothing. Nor does a box of more dimensions, which carries no tracers (src/hyper/).
+      // nothing.
       to = { spot: f };
-    } else if (s.toolTracers && s.particles) {
-      // A tracer, held where it is (the readout's Fixed lets it go): a light particle.
+    } else if (s.toolTracers && set) {
+      // A tracer, held where it is (the readout's Fixed lets it go): a light particle (in a box
+      // past three dimensions, a point of its grid: src/hyper/tools.ts).
       const pos = f.map((v, a) => (a === 2 && cfg.ndim < 3 ? 0 : fracPos(cfg, v, a)));
-      const slot = await s.particles.addTool(pos);
+      const slot = await set.addTool(pos);
       if (s !== sim) return;
       notice(slot >= 0 ? '' : 'The run holds no more tracers');
       if (slot < 0) return;
@@ -5478,12 +5489,12 @@ function updatePin(now: number) {
       },
       () => (pinBusy = false),
     );
-  } else if (!pinBusy && now - pinAsked >= 150 && 'tracer' in pin && s.particles) {
+  } else if (!pinBusy && now - pinAsked >= 150 && 'tracer' in pin && tracerSet(s)) {
     // A light tracer: where it is now, then the gas there.
     pinBusy = true;
     pinAsked = now;
     const slot = pin.tracer;
-    s.particles.readSlot(slot).then(
+    tracerSet(s)!.readSlot(slot).then(
       async (t) => {
         if (s === sim && t && pin && 'tracer' in pin && pin.tracer === slot) {
           pinTracer = { pos: t.pos, vel: t.vel, fixed: (t.flags & PF_FIXED) !== 0, withGas: (t.flags & PF_WITH_GAS) !== 0, gone: (t.flags & PF_DEAD) !== 0 };
@@ -5856,7 +5867,7 @@ function setPinMotion(el: HTMLInputElement) {
   pinWithGas = cellWithGas.checked;
   const withGas = !pinFixed && pinWithGas;
   if ('tracer' in pin) {
-    sim.particles?.setToolFixed(pin.tracer, pinFixed, withGas);
+    tracerSet(sim)?.setToolFixed(pin.tracer, pinFixed, withGas);
     logAction({ kind: 'tracerFix', slot: pin.tracer, fixed: pinFixed, ...(withGas ? { withGas } : {}) });
   } else {
     sim.setTracerFixed(pin.mass, pinFixed, withGas);
@@ -7150,15 +7161,15 @@ async function replayAction(a: Action) {
       break;
     case 'tracer':
       // (The same slot as when it was logged: a run's tools add their tracers in the same order.)
-      if (!s.particles || (await s.particles.addTool(a.pos)) < 0) throw new Error('the run holds no light particles for the tracer');
+      if (!tracerSet(s) || (await tracerSet(s)!.addTool(a.pos)) < 0) throw new Error('the run holds no light particles for the tracer');
       logAction(a);
       break;
     case 'tracerFix':
-      s.particles?.setToolFixed(a.slot, a.fixed, !!a.withGas);
+      tracerSet(s)?.setToolFixed(a.slot, a.fixed, !!a.withGas);
       logAction(a);
       break;
     case 'tracerRemove':
-      s.particles?.removeTool(a.slot);
+      tracerSet(s)?.removeTool(a.slot);
       logAction(a);
       break;
     case 'sources':

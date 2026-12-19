@@ -4,7 +4,7 @@
 // Registered in tests.ts.
 import { readTexture, type Gpu } from '../gpu/device';
 import { all, PERIODIC, REFLECT, type Bc3, type HyperSpec, type Problem } from '../problems/types';
-import { configFor, Sim } from '../sim';
+import { configFor, Sim, type BrushOp } from '../sim';
 import { SimN } from '../hyper/sim_n';
 import { hyperOfSetup } from '../hyper/init';
 import type { TestDef } from './tests';
@@ -668,6 +668,123 @@ export const HYPER_TESTS: TestDef[] = [
       const vz = fall.state[3].reduce((s, x) => s + x, 0) / fall.state[3].length;
       m.fall_vz = vz;
       pass &&= Math.abs(vz / -0.25 - 1) < 1e-5;
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'hyper-tools',
+    name: 'D-dimensional solver: the page\'s tools in four dimensions',
+    criterion:
+      'in 4D, 16 cells a side, uniform gas: (1) the mass tool, a hard-edged ball of radius 1/4 about the cut\'s center, adds 0.5 times the volume of the cells whose centers it holds, to 1e-5; (2) the velocity tool gives those cells the velocity set and their momentum, to 1e-5; (3) a drawn disc through z and every w makes its cells solid, at rest, and a flow along x past it keeps its mass to 1e-6 for 20 steps, the solid cells unchanged; (4) a tracer let go with the gas in a uniform flow moves by the velocity times the time along x and w, to 1e-4 of a cell',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const n = 16;
+      const D = 4;
+      const flow = (v: number[]) => boundedBox(D, { dims: D, init: () => () => ({ rho: 1, v, p: 1 }) });
+      const make = async (v: number[]) => SimN.create(gpu, configFor(flow(v), n, { ndim: 3, tEnd: Infinity }));
+      const dx = 1 / n;
+      const vol = dx ** D;
+      // The cells whose centers lie within r cells of (8, 8, 8, 8.5) (the cut's center: x, y, z the drawn box's, w the cut's cell).
+      const inBall = (r: number) => {
+        const out: number[] = [];
+        for (let id = 0; id < n ** D; id++) {
+          let r2 = 0;
+          let k = id;
+          for (let a = 0; a < D; a++) {
+            const c = (k % n) + 0.5 - (a === 3 ? 8.5 : 8);
+            k = Math.floor(k / n);
+            r2 += c * c;
+          }
+          if (r2 < r * r * 0.999 * 0.999) out.push(id);
+        }
+        return out;
+      };
+      const ball = inBall(4);
+      const op = (o: Partial<BrushOp>): BrushOp => ({ kind: 'mass', pos: [0.5, 0.5, 0.5], radius: 0.25, softness: 0, amount: 0, vel: [0, 0, 0], ...o });
+      // (1), (2): mass and velocity.
+      {
+        const sim = await make([0, 0, 0, 0]);
+        try {
+          const d0 = await sim.diagnostics();
+          sim.encodeBrush(gpu.device.createCommandEncoder(), op({ kind: 'mass', amount: 0.5 }));
+          const d1 = await sim.diagnostics();
+          m.mass_added = (d1.mass - d0.mass) / (0.5 * ball.length * vol);
+          sim.encodeBrush(gpu.device.createCommandEncoder(), op({ kind: 'velocity', vel: [0.3, 0, 0] }));
+          const st = await sim.readState();
+          let px = 0;
+          let worst = 0;
+          for (const id of ball) {
+            px += st[1][id];
+            worst = Math.max(worst, Math.abs(st[1][id] / st[0][id] - 0.3));
+          }
+          m.vel_worst = worst;
+          m.mom_x = (await sim.diagnostics()).momentum[0] / (px * vol);
+          m.ball_cells = ball.length;
+          pass &&= Math.abs(m.mass_added - 1) < 1e-5 && worst < 1e-5 && Math.abs(m.mom_x - 1) < 1e-5;
+        } finally {
+          sim.destroy();
+        }
+      }
+      // (3): a drawn disc (x, y within 0.2 of the center), through z and every w, in a flow along x.
+      {
+        const sim = await make([0.5, 0, 0, 0]);
+        try {
+          const ident = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+          sim.encodeBrush(gpu.device.createCommandEncoder(), op({ kind: 'obstacle', amount: 1, outline: { matrix: ident, ellipse: [0.5, 0.5, 0.2, 0.2] } }));
+          await sim.stepsResume();
+          const st0 = await sim.readState();
+          const d0 = await sim.diagnostics();
+          const solid = (id: number) => {
+            const x = ((id % n) + 0.5) / n - 0.5;
+            const y = ((Math.floor(id / n) % n) + 0.5) / n - 0.5;
+            return x * x + y * y <= 0.04;
+          };
+          let held = 0;
+          let solids = 0;
+          for (let id = 0; id < n ** D; id++) if (solid(id)) {
+            solids++;
+            held = Math.max(held, Math.abs(st0[1][id]));
+          }
+          m.solid_cells = solids;
+          m.solid_momentum = held;
+          const enc = gpu.device.createCommandEncoder();
+          sim.encodeSteps(enc, 20);
+          gpu.device.queue.submit([enc.finish()]);
+          const d1 = await sim.diagnostics();
+          const st1 = await sim.readState();
+          let moved = 0;
+          for (let id = 0; id < n ** D; id++) if (solid(id)) moved = Math.max(moved, Math.abs(st1[0][id] - st0[0][id]));
+          m.solid_changed = moved;
+          // (Gas mass: the diagnostics skip the solid cells.)
+          m.mass_drift = Math.abs(d1.mass / d0.mass - 1);
+          m.gas_mass = d0.mass / ((n ** D - solids) * vol);
+          pass &&= solids > 0 && held === 0 && moved === 0 && m.mass_drift < 1e-6 && Math.abs(m.gas_mass - 1) < 1e-6;
+        } finally {
+          sim.destroy();
+        }
+      }
+      // (4): a tracer in a uniform flow.
+      {
+        const v = [0.2, 0, 0, 0.3];
+        const sim = await make(v);
+        try {
+          const slot = await sim.tools.addTool([0, 0, 0]);
+          const start = await sim.tools.readSlot(slot);
+          sim.tools.setToolFixed(slot, false, true);
+          const t = 0.5;
+          sim.cfg = { ...sim.cfg, tEnd: t };
+          sim.writeParams();
+          await sim.runToEnd();
+          const end = await sim.tools.readSlot(slot);
+          m.tracer_dx = (end!.pos[0] - start!.pos[0]) / dx;
+          m.tracer_dw = (end!.past[0] - start!.past[0]) / dx;
+          m.tracer_vx = end!.vel[0];
+          pass &&= Math.abs(m.tracer_dx - (v[0] * t) / dx) < 1e-4 && Math.abs(m.tracer_dw - (v[3] * t) / dx) < 1e-4;
+        } finally {
+          sim.destroy();
+        }
+      }
       return { pass, metrics: m };
     },
   },

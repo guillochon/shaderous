@@ -17,8 +17,9 @@ import { EOS_MODULES, makeEos } from '../eos/eos';
 import { writeDrive } from '../hydro/drive';
 import { domainLo } from '../domain';
 import type { HyperSpec } from '../problems/types';
-import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, uniformField, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
-import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperBounds, type HyperGrid, type Packing, type StoreOpts } from './gen';
+import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, uniformField, type BrushOp, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
+import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, HYPER_BRUSH_BYTES, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperBounds, type HyperGrid, type Packing, type StoreOpts } from './gen';
+import { hyperBrushes, HyperTracers, packHyperBrush, type CutGeometry } from './tools';
 import { fromHalfBits, toHalfBits } from './half';
 import { hyperBytes, hyperDims, hyperSides, hyperStore } from './shape';
 
@@ -97,8 +98,19 @@ export class SimN implements Simulation {
   private disp: [number, number];
   private diagGroups: [number, number];
 
-  private p!: { rates: Pipe; reduce: Pipe; predict: Pipe; update: Pipe; diag: Pipe; cut: Pipe; drive: Pipe; clock: Pipe; clockPreview: Pipe };
-  private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; predict: GPUBindGroup[]; update: GPUBindGroup[]; diag: GPUBindGroup[]; cut: GPUBindGroup[]; drive: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup };
+  private p!: { rates: Pipe; reduce: Pipe; predict: Pipe; update: Pipe; diag: Pipe; cut: Pipe; drive: Pipe; clock: Pipe; clockPreview: Pipe; brush: Pipe; tracers: Pipe };
+  private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; predict: GPUBindGroup[]; update: GPUBindGroup[]; diag: GPUBindGroup[]; cut: GPUBindGroup[]; drive: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; brush: GPUBindGroup[]; tracers: GPUBindGroup[] };
+  /** The drawn obstacles: a bit per cell of x, y and z (src/hyper/gen.ts BIND.mask). */
+  private mask: GPUBuffer;
+  /** The brush's uniform. */
+  private brushUni: GPUBuffer;
+  /** Obstacles have been drawn since the run was built: the passes read the mask. */
+  private painted = false;
+  /** Brushes that wait for passes being built. */
+  private waiting: BrushOp[] = [];
+  /** The query tool's tracers (src/hyper/tools.ts). */
+  readonly tools: HyperTracers;
+  readonly toolTracers = true;
 
   private constructor(gpu: Gpu, cfg: SimConfig) {
     const d = gpu.device;
@@ -148,7 +160,29 @@ export class SimN implements Simulation {
     this.C2 = tex('D-dim cut u2', this.displayDims);
     this.C3 = tex('D-dim cut momenta past z', this.displayDims);
     this.none = tex('D-dim placeholder', [1, 1, 1]);
+    const maskCells = this.grid.sides.slice(0, 3).reduce((p, n) => p * n, 1);
+    this.mask = d.createBuffer({ label: 'D-dim drawn obstacles', size: 4 * Math.max(1, Math.ceil(maskCells / 32)), usage: storage });
+    this.brushUni = d.createBuffer({ label: 'D-dim brush', size: HYPER_BRUSH_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.tools = new HyperTracers(d, () => this.geometry());
     this.writeParams();
+  }
+
+  /** Where the cut lies (src/hyper/tools.ts). */
+  private geometry(): CutGeometry {
+    return { D: this.D, sides: this.grid.sides, cutAt: this.cutAt, tilt: this.tilt, dx: this.dx, lo: domainLo(this.cfg) };
+  }
+
+  /** The faces, obstacles and field the passes are to be written for. */
+  private bounds(): HyperBounds {
+    return { ...hyperBounds(this.cfg), ...(this.painted ? { painted: true } : {}) };
+  }
+
+  /** Build the passes again (new faces, field or drawn obstacles): steps wait for them. */
+  private rebuild() {
+    const done: Promise<void> = this.buildHydro().finally(() => {
+      if (this.rebuilding === done) this.rebuilding = null;
+    });
+    this.rebuilding = done;
   }
 
   static async create(gpu: Gpu, cfg: SimConfig): Promise<SimN> {
@@ -177,12 +211,7 @@ export class SimN implements Simulation {
     const buf = packParams(this.cfg, { dims: this.displayDims, dx: this.dx, rhoMean: 0, selfGravity: false, masses: 0 });
     this.device.queue.writeBuffer(this.params, 0, buf);
     // (The passes are written for the faces and whether the field acts: new ones when they change.)
-    if (this.builtFor !== undefined && JSON.stringify(hyperBounds(this.cfg)) !== this.builtFor) {
-      const done: Promise<void> = this.buildHydro().finally(() => {
-        if (this.rebuilding === done) this.rebuilding = null;
-      });
-      this.rebuilding = done;
-    }
+    if (this.builtFor !== undefined && JSON.stringify(this.bounds()) !== this.builtFor) this.rebuild();
     this.onParams?.();
   }
   /** The faces and field the passes were written for (hyperBounds, as JSON). */
@@ -193,12 +222,12 @@ export class SimN implements Simulation {
 
   async buildHydro(): Promise<void> {
     const d = this.device;
-    const bounds = hyperBounds(this.cfg);
+    const bounds = this.bounds();
     this.builtFor = JSON.stringify(bounds);
     const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims, this.store, bounds);
     const slots = { eos: EOS_MODULES[this.cfg.eos], limiter: `hydro/limiters/${this.cfg.limiter}.wgsl` };
     const pipe = (src: string, label: string) => computePipeline(d, assembleCode(src, slots), `${this.D}-dim ${label}`);
-    const [rates, reduce, predict, update, diag, cut, drive, clock, clockPreview] = await Promise.all([
+    const [rates, reduce, predict, update, diag, cut, drive, clock, clockPreview, brush, tracers] = await Promise.all([
       pipe(code.rates, 'rates'),
       computePipeline(d, code.reduce, `${this.D}-dim rate reduction`),
       pipe(code.predict, 'predictor'),
@@ -209,11 +238,14 @@ export class SimN implements Simulation {
       // (The device's driving is not this run's: the drive pass advances its own.)
       computePipeline(d, assemble('hydro/clock.wgsl'), 'clock', { ADVANCE_DRIVE: 0 }),
       computePipeline(d, assemble('hydro/clock.wgsl'), 'clock preview', { ADVANCE_DRIVE: 0 }),
+      pipe(code.brush, 'brush'),
+      pipe(code.tracers, 'tracers'),
     ]);
-    this.p = { rates, reduce, predict, update, diag, cut, drive, clock, clockPreview };
+    if (this.destroyed) return;
+    this.p = { rates, reduce, predict, update, diag, cut, drive, clock, clockPreview, brush, tracers };
     const set = (bufs: GPUBuffer[], base: number) => Object.fromEntries(bufs.map((b, i) => [base + i, b]));
     const both = [0, 1];
-    const common = { 0: this.params, [BIND.clock]: this.clock };
+    const common = { 0: this.params, [BIND.clock]: this.clock, [BIND.mask]: this.mask };
     this.g = {
       rates: both.map((q) => bindGroupUsed(d, rates, { ...common, ...set(this.U[q], BIND.u), [BIND.rates]: this.rates })),
       reduce: bindGroupUsed(d, reduce, { [BIND.rates]: this.rates, [BIND.red]: this.red }),
@@ -224,7 +256,48 @@ export class SimN implements Simulation {
       drive: bindGroupUsed(d, drive, { ...common, [BIND.drive]: this.hdrive }),
       clock: bindGroupUsed(d, clock, { 0: this.params, 1: this.red, 2: this.clock, 3: this.bh }),
       clockPreview: bindGroupUsed(d, clockPreview, { 0: this.params, 1: this.red, 2: this.clockPreview, 3: this.bh }),
+      brush: both.map((q) => bindGroupUsed(d, brush, { ...common, ...set(this.U[q], BIND.u), [BIND.brush]: this.brushUni })),
+      tracers: both.map((q) => bindGroupUsed(d, tracers, { ...common, ...set(this.U[q], BIND.u), [BIND.tracers]: this.tools.buffer })),
     };
+    // (Brushes that waited for these passes: the drawn obstacles' first.)
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const op of waiting) this.applyBrush(op);
+  }
+
+  /**
+   * One of the page's brushes: gas added or taken away, its velocity set or its temperature
+   * scaled in a ball of D dimensions about the point of the cut, or an obstacle drawn through x,
+   * y and z along the line of sight and through every axis past z (src/hyper/tools.ts). Applied
+   * at once, in its own submission (the first obstacle once the passes that read the mask are
+   * built); the cut is drawn again.
+   */
+  encodeBrush(_enc: GPUCommandEncoder, op: BrushOp) {
+    if (!hyperBrushes(op) || this.destroyed) return;
+    if (op.kind === 'obstacle' && op.amount > 0 && !this.painted) {
+      this.painted = true;
+      this.waiting.push(op);
+      this.rebuild();
+      return;
+    }
+    if (this.rebuilding) {
+      this.waiting.push(op);
+      return;
+    }
+    this.applyBrush(op);
+  }
+
+  private applyBrush(op: BrushOp) {
+    const d = this.device;
+    d.queue.writeBuffer(this.brushUni, 0, packHyperBrush(op, this.geometry()));
+    const enc = d.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(this.p.brush);
+    pass.setBindGroup(0, this.g.brush[this.cur]);
+    pass.dispatchWorkgroups(...this.disp);
+    this.encodeCut(pass);
+    pass.end();
+    d.queue.submit([enc.finish()]);
   }
 
   /** Load the initial conditions: the problem's, painted on the CPU slab by slab. */
@@ -297,6 +370,9 @@ export class SimN implements Simulation {
     d.queue.writeBuffer(this.hdrive, 0, packHyperDrive(c.driving, grid.sides.map((s) => s * this.dx)));
     writeDrive(d, { ...c.driving, accel: 0 }, Math.min(D, 3) as 1 | 2 | 3, c.problem.box);
     d.queue.writeBuffer(this.clock, 0, clockState(c));
+    // (No drawn obstacles, no tracers: the run as it starts.)
+    d.queue.writeBuffer(this.mask, 0, new Uint8Array(this.mask.size));
+    this.tools.clear();
     this.refreshCut();
   }
 
@@ -398,6 +474,12 @@ export class SimN implements Simulation {
       pass.setPipeline(this.p.update);
       pass.setBindGroup(0, this.g.update[q]);
       pass.dispatchWorkgroups(...this.disp);
+      // (The tracers, with the gas as the step leaves it.)
+      if (this.tools.count) {
+        pass.setPipeline(this.p.tracers);
+        pass.setBindGroup(0, this.g.tracers[1 - q]);
+        pass.dispatchWorkgroups(1);
+      }
       this.cur = 1 - q;
     }
     if (count > 0) this.encodeCut(pass);
@@ -584,13 +666,13 @@ export class SimN implements Simulation {
 
   destroy() {
     this.destroyed = true;
-    for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.hdrive, this.mag]) b.destroy();
+    for (const b of [...this.U.flat(), ...this.R, this.params, this.clock, this.clockPreview, this.bh, this.red, this.rates, this.dg, this.cutUni, this.hdrive, this.mag, this.mask, this.brushUni]) b.destroy();
+    this.tools.destroy();
     for (const t of [this.C1, this.C2, this.C3, this.none]) t.destroy();
   }
 
-  // What a turbulent box has no use for: point masses, stars, sources, editing, debris.
+  // What a box of more dimensions has no use for: point masses, stars, sources, debris.
   refreshPotential() {}
-  encodeBrush() {}
   async placeStar() {}
   async settleStar(): Promise<string> {
     return 'A star cannot be placed in a box of more than three dimensions';

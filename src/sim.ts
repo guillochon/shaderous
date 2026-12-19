@@ -698,6 +698,8 @@ export interface Simulation {
   particles?: ParticleSet;
   /** The tools' tracers are light particles here (else point masses, which use the 32 slots). */
   readonly toolTracers?: boolean;
+  /** The query tool's tracers where they are not light particles of the run's (a box past three dimensions: src/hyper/tools.ts). */
+  readonly tools?: ToolTracers;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
   /** Hold the tracer at this place among the run's masses where it is, or let it move, as gravity or (`withGas`) the gas takes it (writeTracerFixed). */
@@ -1855,6 +1857,14 @@ export function unpackMasses(f: Float32Array, count: number): Required<PointMass
     });
   }
   return out;
+}
+
+/** The query tool's tracers: placed, held or let go, taken out, read (particles/particles.ts ParticleSet, or src/hyper/tools.ts). */
+export interface ToolTracers {
+  addTool(pos: readonly number[]): Promise<number>;
+  setToolFixed(slot: number, fixed: boolean, withGas?: boolean): void;
+  removeTool(slot: number): void;
+  readSlot(slot: number): Promise<{ pos: number[]; vel: number[]; mass: number; flags: number; past?: number[] } | null>;
 }
 
 /** One application of an editing brush (edit/brush_core.wgsl). */

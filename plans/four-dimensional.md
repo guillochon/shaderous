@@ -24,6 +24,7 @@ and 6 are experimental, at small `n` (section 3, memory).
 | 4 | Adiabatic, fp16 storage, 128^4 | Medium |
 | 5 | Checks: convergence, diagonal shock tube, density-PDF width against Mach (4D); a 4D shock tube and Kelvin-Helmholtz preset | Small |
 | 5b | Walls, obstacles and a uniform field (done 2026-12-19, section 3); presets `rayleigh-taylor-4d` and `hypersphere-4d` | Small |
+| 5c | The page's tools (done 2026-12-19, src/hyper/tools.ts): mass, velocity and temperature on a D-dimensional ball about the cut's point; obstacles drawn through x, y, z along the line of sight and through every axis past z (a bit mask of x, y, z); the query tool's tracers, held, carried by the gas or moved by the field | Small |
 | 6 | 128^4 production runs (locally at fp16, or fp32 on a Runpod pod); a 48^5 run if 4D works | Small |
 
 Roughly one to two weeks of sessions in all; being generic in D adds a day or two over a 4D-only
@@ -232,7 +233,6 @@ between `record` frames. The status line says where the cut is and how far it is
 
 ## 7. Left for later
 
-- Editing brushes on the cut (a D-dimensional ball centred on the cut).
 - Snapshots: athdf has no axes past z. A raw dump with a JSON header (D, sides, fields), read
   back by `load`, if runs need restarting.
 - A power spectrum (an FFT over 128^4 is 268M points; a shell-binned estimate on the GPU may be
@@ -333,3 +333,7 @@ Stage 5 (done 2026-12-18): checks 2, 3 and 5, and two presets.
    box equals the walled box bit for bit, closed 4D and 5D boxes with a ball and a blast keep
    mass and energy to 4e-8, layers at rest in the field stay at Mach 7e-4 to t = 1 and an
    isothermal atmosphere at 5e-5, and uniform gas falls freely at -g t.
+8. The tools (`hyper-tools`, stage 5c): in 4D the mass tool adds exactly the gas of the cells its
+   ball holds, the velocity tool sets theirs to 1e-8, a drawn disc's cells are solid and at rest
+   and a flow past it keeps its mass, and a tracer carried by a uniform flow moves by v t along x
+   and w to 2e-5 of a cell.
