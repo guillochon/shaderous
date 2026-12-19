@@ -519,17 +519,27 @@ function problemParam(spec: SetupSpec, f: Featured): ProblemParam {
  * the sound speed there (of a barotropic gas, sqrt(gamma K rho^(gamma - 1)); of an ideal one,
  * sqrt(gamma p / rho)), the box.
  */
-function hyperContext(spec: SetupSpec): { rho0: number; p0: number; cs: number; box: number } {
+function hyperContext(spec: SetupSpec): { rho0: number; p0: number; cs: number; box: number; v0: readonly number[]; g: readonly number[] } {
   const rho0 = spec.background?.rho ?? 1;
   const p0 = spec.background?.p ?? 1;
   const e = spec.physics?.eosParams ?? {};
+  const v0 = spec.background?.v ?? [0, 0, 0];
+  // The uniform field (physics.gext, and G down with gravity 'constant'): down is -z past two
+  // dimensions, -y in two (sim.ts uniformField).
+  const D = spec.domain?.hyper?.dims ?? 3;
+  const down = Math.min(D, 3) - 1;
+  const gx = spec.physics?.gext;
+  const g = Array.isArray(gx) ? [...gx] : [0, 0, 0];
+  if (gx && !Array.isArray(gx)) g[down] -= gx.down;
+  if (spec.physics?.gravity === 'constant') g[down] -= typeof spec.physics.G === 'number' ? spec.physics.G : 1;
+  const base = { rho0, p0, box: boxOf(spec), v0, g };
   if ((spec.physics?.eos ?? 'ideal') === 'ideal') {
     const gamma = e.gamma ?? 5 / 3;
-    return { rho0, p0, cs: Math.sqrt((gamma * p0) / rho0), box: boxOf(spec) };
+    return { ...base, cs: Math.sqrt((gamma * p0) / rho0) };
   }
   const gamma = e.gamma ?? 1;
   const K = e.K ?? 1;
-  return { rho0, p0, cs: Math.sqrt(gamma * K * rho0 ** (gamma - 1)), box: boxOf(spec) };
+  return { ...base, cs: Math.sqrt(gamma * K * rho0 ** (gamma - 1)) };
 }
 
 /** Compile a setup. The document must be whole: `extends` resolved (setup/codec.ts). */

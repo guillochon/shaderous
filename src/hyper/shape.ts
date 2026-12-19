@@ -1,9 +1,9 @@
 // The shape of a box on the D-dimensional solver (Problem.hyper, src/hyper/sim_n.ts), and what
 // such a run turns away. Types only from the rest of the code, so that src/sim.ts can import this.
 import type { SimConfig } from '../sim';
-import type { HyperSpec } from '../problems/types';
+import { HYPER_MAX_OBSTACLES, type HyperSpec } from '../problems/types';
 import type { SetupSpec } from '../setup/spec';
-import { MAX_DIMS, predFields, stateFields, valueBytes, type StoreOpts } from './gen';
+import { HYPER_FACES, MAX_DIMS, predFields, stateFields, valueBytes, type StoreOpts } from './gen';
 
 /**
  * Bytes a box of D dimensions and this many cells takes on the GPU: the state twice and the half
@@ -82,8 +82,21 @@ export function hyperUnsupported(c: SimConfig): string | null {
   // (Two values to a 4-byte word, written slab by slab: an even number along x.)
   if (h.precision === 'f16' && hyperSides(c)[0] % 2) return 'half-precision storage needs an even number of cells along x';
   if (c.amrLevels > 0) return 'no adaptive mesh';
-  if ([...c.bcLo, ...c.bcHi].some((b) => b !== 0)) return 'periodic faces only';
-  if (c.gravity !== 'off' || c.gext.some((g) => g !== 0)) return 'no gravity';
+  // Faces: those of x, y and z the run's, those past z the box's own; a uniform field.
+  const D = h.dims;
+  const names = 'xyzwvu';
+  const lo = [...Array(D).keys()].map((a) => (a < 3 ? c.bcLo[a] : (h.bc?.lo[a - 3] ?? 0)));
+  const hi = [...Array(D).keys()].map((a) => (a < 3 ? c.bcHi[a] : (h.bc?.hi[a - 3] ?? 0)));
+  for (let a = 0; a < D; a++) {
+    if (![lo[a], hi[a]].every((k) => HYPER_FACES.includes(k))) return `periodic, outflow, outflow-only, reflecting or no-slip faces only (not a moving wall), along ${names[a]}`;
+    if ((lo[a] === 0) !== (hi[a] === 0)) return `the faces along ${names[a]}: periodic faces come in pairs`;
+  }
+  if (c.gravity !== 'off' && c.gravity !== 'constant') return 'a uniform field only: no self-gravity';
+  const obs = h.obstacles ?? [];
+  if (obs.length > HYPER_MAX_OBSTACLES) return `at most ${HYPER_MAX_OBSTACLES} obstacles`;
+  for (const o of obs) {
+    if (o.shape === 'ball' ? !(o.radius > 0) || (o.center ?? []).some((x) => !Number.isFinite(x)) || (o.axes ?? []).some((a) => !Number.isInteger(a) || a < 0 || a >= D) : o.shape !== 'box') return 'obstacles are balls of a positive radius or boxes, along the box\'s axes';
+  }
   if (c.viscosity > 0 || c.conductivity > 0 || c.resistivity > 0) return 'no viscosity, conduction or resistivity';
   if (c.cooling !== 'off') return 'no cooling';
   if (c.relativity !== 'off') return 'Newtonian gas only';
@@ -96,7 +109,7 @@ export function hyperUnsupported(c: SimConfig): string | null {
   if (p.cosmology) return 'no comoving coordinates';
   if (p.radiation && p.radiation !== 'off') return 'no radiation';
   if (p.masses || p.particles || p.sinks) return 'no point masses, particles or sinks';
-  if (p.bodies?.length || p.moving?.length) return 'no obstacles';
+  if (p.bodies?.length || p.moving?.length) return 'obstacles of its own (domain.hyper.obstacles), not the uniform grid\'s';
   if (p.burn) return 'no burning';
   if (p.damping) return 'no damping zone';
   if (p.quantum) return 'no fuzzy dark matter';

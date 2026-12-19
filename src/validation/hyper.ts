@@ -3,7 +3,7 @@
 // initial state agree to rounding; at D = 4 to 6 it conserves mass and momentum and stays finite.
 // Registered in tests.ts.
 import { readTexture, type Gpu } from '../gpu/device';
-import { all, PERIODIC, type Problem } from '../problems/types';
+import { all, PERIODIC, REFLECT, type Bc3, type HyperSpec, type Problem } from '../problems/types';
 import { configFor, Sim } from '../sim';
 import { SimN } from '../hyper/sim_n';
 import { hyperOfSetup } from '../hyper/init';
@@ -366,6 +366,62 @@ async function diagonalTube(gpu: Gpu, D: number, n: number, t: number) {
   }
 }
 
+/**
+ * An ideal gas (gamma = 5/3) in a box of D dimensions on the solver, its faces along x, y, z
+ * `lo` and `hi`, its spec `h` (faces past z, obstacles, the initial state), a uniform field `g`.
+ */
+function boundedBox(D: number, h: HyperSpec, lo: Bc3 = all(PERIODIC), hi: Bc3 = lo, g?: [number, number, number]): Problem {
+  return {
+    id: `hyper-bounded-${D}`, label: `${D}D box with faces`, blurb: '', eos: 'ideal', eosParams: { gamma: 5 / 3 },
+    bcLo: lo, bcHi: hi, gravity: 'off', G: 0, box: 1, tEnd: Infinity, supports2d: true, supports1d: true,
+    ...(g ? { gext: () => g } : {}),
+    init: () => () => ({ rho: 1, vx: 0, vy: 0, vz: 0, p: 1, s: 0 }),
+    hyper: h,
+  };
+}
+
+/** Run a box on the solver to time t: its state cell by cell, its first and last diagnostics, its steps. */
+async function runBox(gpu: Gpu, p: Problem, n: number, t: number) {
+  const D = p.hyper!.dims;
+  const sim = await SimN.create(gpu, configFor(p, n, { ndim: Math.min(D, 3) as 1 | 2 | 3, tEnd: t }));
+  try {
+    const d0 = await sim.diagnostics();
+    const steps = await sim.runToEnd();
+    const d1 = await sim.diagnostics();
+    return { state: await sim.readState(), d0, d1, steps };
+  } finally {
+    sim.destroy();
+  }
+}
+
+/**
+ * A state with planes of mirror symmetry at w = 0 and w = 1/2 (the box's face along w, periodic):
+ * a pressure bump in two Gaussians at w = +-0.15, a shear along x varying across y and even in w,
+ * and a velocity along w odd in w, for a box of D >= 4 dimensions.
+ */
+function mirrorState(x: readonly number[]) {
+  const w = x[3];
+  const r2 = (x[0] - 0.1) ** 2 + x[1] ** 2 + x[2] ** 2;
+  const gw = Math.exp(-((w - 0.15) ** 2) / 0.005) + Math.exp(-((w + 0.15) ** 2) / 0.005);
+  const v = new Array<number>(x.length).fill(0);
+  v[0] = 0.2 * Math.sin(2 * Math.PI * x[1]) * Math.cos(2 * Math.PI * w);
+  v[3] = 0.3 * Math.sin(2 * Math.PI * w);
+  return { rho: 1 + 0.2 * Math.cos(2 * Math.PI * x[2]), v, p: 1 + 3 * gw * Math.exp(-r2 / 0.02) };
+}
+
+/** Largest difference over the cells between two states of D + 2 fields (the walled one's cells `wn` along w, its w offset `k0` cells into the other's). */
+function stateDiff(a: Float32Array[], b: Float32Array[], n: number, wn: number, bn: number, k0: number): number {
+  const slab = n * n * n;
+  let most = 0;
+  for (let f = 0; f < a.length; f++) {
+    for (let k = 0; k < wn; k++) {
+      for (let i = 0; i < slab; i++) most = Math.max(most, Math.abs(a[f][k * slab + i] - b[f][(k + k0) * slab + i]));
+    }
+  }
+  void bn;
+  return most;
+}
+
 export const HYPER_TESTS: TestDef[] = [
   {
     id: 'hyper-vs-sim',
@@ -554,6 +610,64 @@ export const HYPER_TESTS: TestDef[] = [
         const most = D === 4 ? 0.05 : 0.08;
         pass &&= r.rho < most && r.p < most && r.rho < 2 * r1.rho && r.p < 2 * r1.p && r.u < 2 * r1.u;
       }
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'hyper-walls',
+    name: 'D-dimensional solver: walls, obstacles and a uniform field',
+    criterion:
+      'in 4D, 16 cells a side: (1) reflecting faces along w, 8 cells across, agree with the periodic box twice as long whose state is mirror symmetric about them, to 1e-6 at t = 0.05 (measured 1.2e-7, a rounding); (2) an obstacle filling half of a periodic box along w gives the walled box\'s run, to 1e-6 (measured: the same bits); (3) a closed 4D and 5D box (reflecting and no-slip faces) with a ball in it and a blast keeps its mass and energy to 1e-6 (measured 2e-8 and 4e-8); (4) heavy gas at rest on light gas between walls in a downward field of 0.5 (24^4) stays near rest to t = 1, the largest Mach number under 0.002 (measured 6.6e-4, at the interface) and its total energy with the potential kept to 1e-6 (2e-7), and an isothermal atmosphere under 2e-4 (4.6e-5); (5) uniform gas in a periodic box falls freely, its velocity -g t to 1e-5',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const n = 16;
+      const t = 0.05;
+      // (1) Mirror: the walled box's cells are the periodic one's from w = 0 to 1/2.
+      const dx = 1 / n;
+      const periodic = await runBox(gpu, boundedBox(4, { dims: 4, nw: 16, init: () => mirrorState }), n, t);
+      const walled = await runBox(gpu, boundedBox(4, { dims: 4, nw: 8, bc: { lo: [REFLECT], hi: [REFLECT] }, init: () => (x) => mirrorState([x[0], x[1], x[2], x[3] + 4 * dx]) }), n, t);
+      m.mirror_diff = stateDiff(walled.state, periodic.state, n, 8, 16, 8);
+      m.mirror_steps = walled.steps;
+      pass &&= m.mirror_diff < 1e-6 && walled.steps === periodic.steps;
+      // (2) An obstacle filling w > 0 of a periodic box is a pair of walls for the gas below it.
+      const at = (x: readonly number[]) => mirrorState([x[0], x[1], x[2], x[3] + 0.1]);
+      const slab = await runBox(gpu, boundedBox(4, { dims: 4, nw: 16, obstacles: [{ shape: 'box', min: [null, null, null, 0] }], init: () => at }), n, t);
+      const walls = await runBox(gpu, boundedBox(4, { dims: 4, nw: 8, bc: { lo: [REFLECT], hi: [REFLECT] }, init: () => (x) => at([x[0], x[1], x[2], x[3] - 4 * dx]) }), n, t);
+      m.slab_diff = stateDiff(walls.state, slab.state, n, 8, 16, 0);
+      m.slab_mass = Math.abs(slab.d1.mass / walls.d1.mass - 1);
+      pass &&= m.slab_diff < 1e-6 && m.slab_mass < 1e-6;
+      // (3) Closed boxes with a ball and a blast.
+      for (const [D, nn, kind] of [[4, 16, REFLECT], [5, 12, 4]] as const) {
+        const blast = (x: readonly number[]) => ({ rho: 1, v: new Array(D).fill(0), p: 0.1 + 20 * Math.exp(-((x[0] + 0.2) ** 2 + x.slice(1).reduce((s, xi) => s + xi * xi, 0)) / 0.01) });
+        const p = boundedBox(D, { dims: D, bc: { lo: new Array(D - 3).fill(kind), hi: new Array(D - 3).fill(kind) }, obstacles: [{ shape: 'ball', center: [0.15], radius: 0.15 }], init: () => blast }, all(kind), all(kind));
+        const r = await runBox(gpu, p, nn, 0.08);
+        m[`closed${D}_mass`] = Math.abs(r.d1.mass / r.d0.mass - 1);
+        m[`closed${D}_energy`] = Math.abs(r.d1.eTot / r.d0.eTot - 1);
+        m[`closed${D}_steps`] = r.steps;
+        pass &&= m[`closed${D}_mass`] < 1e-6 && m[`closed${D}_energy`] < 1e-6;
+      }
+      // (4) Heavy gas at rest on light gas, between walls along z, in a field of 0.5 down.
+      const g: [number, number, number] = [0, 0, -0.5];
+      const layers = hyperOfSetup({ dims: 4, init: { kind: 'layers', amp: 0 } }, { rho0: 1, p0: 2.5, cs: 1, box: 1, g });
+      const lp = { ...boundedBox(4, { ...layers }, [PERIODIC, PERIODIC, REFLECT], [PERIODIC, PERIODIC, REFLECT], g), eosParams: { gamma: 1.4 } };
+      const rest = await runBox(gpu, lp, 24, 1);
+      m.rest_mach = rest.d1.maxMach;
+      m.rest_energy = Math.abs(rest.d1.eTot / rest.d0.eTot - 1);
+      m.rest_mass = Math.abs(rest.d1.mass / rest.d0.mass - 1);
+      m.rest_steps = rest.steps;
+      pass &&= m.rest_mach < 0.002 && m.rest_energy < 1e-6 && m.rest_mass < 1e-6;
+      // (4b) An isothermal atmosphere (cs = 1) at rest between the same walls: rho = exp(-0.5 z).
+      const iso = { ...boundedBox(4, { dims: 4, init: () => (x) => ({ rho: Math.exp(-0.5 * x[2]), v: [0, 0, 0, 0] }) }, [PERIODIC, PERIODIC, REFLECT], [PERIODIC, PERIODIC, REFLECT], g), eos: 'barotropic' as const, eosParams: { gamma: 1, K: 1 } };
+      const isoRun = await runBox(gpu, iso, 24, 1);
+      m.iso_mach = isoRun.d1.maxMach;
+      m.iso_mass = Math.abs(isoRun.d1.mass / isoRun.d0.mass - 1);
+      pass &&= m.iso_mach < 2e-4 && m.iso_mass < 1e-6;
+      // (5) Free fall: uniform gas in a periodic box, the field along w's neighbor z.
+      const fall = await runBox(gpu, boundedBox(4, { dims: 4, init: () => () => ({ rho: 1, v: [0, 0, 0, 0], p: 1 }) }, all(PERIODIC), all(PERIODIC), g), n, 0.5);
+      const vz = fall.state[3].reduce((s, x) => s + x, 0) / fall.state[3].length;
+      m.fall_vz = vz;
+      pass &&= Math.abs(vz / -0.25 - 1) < 1e-5;
       return { pass, metrics: m };
     },
   },

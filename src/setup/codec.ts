@@ -56,6 +56,14 @@ const SHAPE: Schema = obj({
   // A mesh file (geometry/store.ts).
   file: 'string', node: 'string', scale: 'number', fit: 'number', up: partChoice('region', 'shape.up'), anchor: partChoice('region', 'shape.anchor'),
 });
+/** A box on the D-dimensional solver (src/hyper/init.ts HyperSetup). */
+const HYPER_BC: Schema = { array: { enum: [0, 1, 2, 3, 4] }, max: 3 };
+const HYPER: Schema = obj({
+  dims: 'int', nw: 'int', precision: { enum: ['f32', 'f16'] },
+  init: obj({ kind: { enum: ['rest', 'wave', 'modes', 'tube', 'shear', 'blast', 'pulse', 'layers'] }, amp: 'number', kMin: 'number', kMax: 'number', count: 'int', seed: 'int', rhoL: 'number', pL: 'number', rhoR: 'number', pR: 'number', rhoIn: 'number', rhoOut: 'number', shear: 'number', width: 'number', modes: 'number', sigma: 'number', zmod: 'number', energy: 'number', rhoTop: 'number', rhoBottom: 'number' }),
+  bc: obj({ lo: HYPER_BC, hi: HYPER_BC }),
+  obstacles: { array: obj({ shape: { enum: ['ball', 'box'] }, center: { array: 'number', max: 6 }, radius: 'number', axes: { array: 'int', max: 6 }, min: { array: { nullable: 'number' }, max: 6 }, max: { array: { nullable: 'number' }, max: 6 } }), max: 8 },
+});
 const ID: Schema = 'string';
 /** A number or a formula of t. */
 const AMOUNT: Schema = { any: ['number', 'string'] };
@@ -94,7 +102,7 @@ const FEATURED: Schema = { any: ['string', obj({
 
 const DOCUMENT: Record<string, Schema> = {
   format: 'string', version: 'int', id: 'string', name: 'string', group: 'string', family: 'string', familyName: 'string', variant: 'string', blurb: 'string', about: { array: 'string', max: 8 }, extends: 'string',
-  domain: obj({ ndim: { enum: [1, 2, 3] }, n: 'int', amr: 'int', box: 'number', supports2d: 'boolean', supports1d: 'boolean', symmetric: choice('domain.symmetric'), symmetricField: 'boolean', mirror: choice('domain.mirror'), geometry: choice('domain.geometry'), hyper: obj({ dims: 'int', nw: 'int', precision: { enum: ['f32', 'f16'] }, init: obj({ kind: { enum: ['rest', 'wave', 'modes', 'tube', 'shear', 'blast', 'pulse'] }, amp: 'number', kMin: 'number', kMax: 'number', count: 'int', seed: 'int', rhoL: 'number', pL: 'number', rhoR: 'number', pR: 'number', rhoIn: 'number', rhoOut: 'number', shear: 'number', width: 'number', modes: 'number', sigma: 'number', zmod: 'number', energy: 'number' }) }), rMin: 'number', logR: 'boolean', thetaCut: 'number', bc: FACES, bc2d: FACES, wallVelocity: obj({ xlo: 'vec3', xhi: 'vec3', ylo: 'vec3', yhi: 'vec3', zlo: 'vec3', zhi: 'vec3' }), units: obj({ name: 'string', length: UNIT, mass: UNIT, density: UNIT, velocity: UNIT }) }),
+  domain: obj({ ndim: { enum: [1, 2, 3] }, n: 'int', amr: 'int', box: 'number', supports2d: 'boolean', supports1d: 'boolean', symmetric: choice('domain.symmetric'), symmetricField: 'boolean', mirror: choice('domain.mirror'), geometry: choice('domain.geometry'), hyper: HYPER, rMin: 'number', logR: 'boolean', thetaCut: 'number', bc: FACES, bc2d: FACES, wallVelocity: obj({ xlo: 'vec3', xhi: 'vec3', ylo: 'vec3', yhi: 'vec3', zlo: 'vec3', zhi: 'vec3' }), units: obj({ name: 'string', length: UNIT, mass: UNIT, density: UNIT, velocity: UNIT }) }),
   physics: obj({
     eos: choice('physics.eos'),
     eosParams: { object: { aneosA: choice('physics.eosParams.aneosA') }, open: 'number' },

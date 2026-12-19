@@ -17,12 +17,31 @@ import { EOS_MODULES, makeEos } from '../eos/eos';
 import { writeDrive } from '../hydro/drive';
 import { domainLo } from '../domain';
 import type { HyperSpec } from '../problems/types';
-import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
-import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperGrid, type Packing, type StoreOpts } from './gen';
+import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, uniformField, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
+import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperBounds, type HyperGrid, type Packing, type StoreOpts } from './gen';
 import { fromHalfBits, toHalfBits } from './half';
 import { hyperBytes, hyperDims, hyperSides, hyperStore } from './shape';
 
 type Pipe = GPUComputePipeline;
+
+/**
+ * A run's faces, obstacles and gravity, as the passes are written for them (src/hyper/gen.ts):
+ * the faces of x, y and z the run's, those past z its box's (HyperSpec.bc, periodic by default),
+ * and the uniform field where it has a part along the box's axes.
+ */
+export function hyperBounds(c: SimConfig): HyperBounds {
+  const h = c.problem.hyper as HyperSpec;
+  const D = h.dims;
+  const face = (three: readonly number[], past: readonly number[] | undefined) => [...Array(D).keys()].map((a) => (a < 3 ? three[a] : (past?.[a - 3] ?? 0)));
+  const g = uniformField(c);
+  return {
+    lo: face(c.bcLo, h.bc?.lo),
+    hi: face(c.bcHi, h.bc?.hi),
+    obstacles: h.obstacles ?? [],
+    dx: c.problem.box / c.n,
+    gravity: g.slice(0, Math.min(D, 3)).some((x) => x !== 0),
+  };
+}
 
 export class SimN implements Simulation {
   readonly device: GPUDevice;
@@ -157,13 +176,26 @@ export class SimN implements Simulation {
   writeParams() {
     const buf = packParams(this.cfg, { dims: this.displayDims, dx: this.dx, rhoMean: 0, selfGravity: false, masses: 0 });
     this.device.queue.writeBuffer(this.params, 0, buf);
+    // (The passes are written for the faces and whether the field acts: new ones when they change.)
+    if (this.builtFor !== undefined && JSON.stringify(hyperBounds(this.cfg)) !== this.builtFor) {
+      const done: Promise<void> = this.buildHydro().finally(() => {
+        if (this.rebuilding === done) this.rebuilding = null;
+      });
+      this.rebuilding = done;
+    }
     this.onParams?.();
   }
+  /** The faces and field the passes were written for (hyperBounds, as JSON). */
+  private builtFor?: string;
+  /** New passes being built, after a change of the faces or the field. */
+  private rebuilding: Promise<void> | null = null;
   onParams?: () => void;
 
   async buildHydro(): Promise<void> {
     const d = this.device;
-    const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims, this.store);
+    const bounds = hyperBounds(this.cfg);
+    this.builtFor = JSON.stringify(bounds);
+    const code = hyperCode(this.grid, this.pu, this.pr, this.displayDims, this.store, bounds);
     const slots = { eos: EOS_MODULES[this.cfg.eos], limiter: `hydro/limiters/${this.cfg.limiter}.wgsl` };
     const pipe = (src: string, label: string) => computePipeline(d, assembleCode(src, slots), `${this.D}-dim ${label}`);
     const [rates, reduce, predict, update, diag, cut, drive, clock, clockPreview] = await Promise.all([
@@ -375,7 +407,7 @@ export class SimN implements Simulation {
 
   submitted() {}
   stepsResume(): Promise<void> | null {
-    return null;
+    return this.rebuilding;
   }
 
   async readDiagnostics(): Promise<Diagnostics | null> {
@@ -416,9 +448,10 @@ export class SimN implements Simulation {
       for (let i = 0; i < DIAG_MAXES; i++) m[i] = Math.max(m[i], r[ns + i]);
     }
     const vol = this.dx ** D;
-    const mom = [...s.subarray(4, 4 + D)].map((v) => v * vol);
+    const mom = [...s.subarray(5, 5 + D)].map((v) => v * vol);
     const eKin = s[1] * vol;
     const eInt = s[2] * vol;
+    const eGrav = s[4] * vol;
     return {
       t: a[1] + a[0],
       dt: a[0],
@@ -430,8 +463,8 @@ export class SimN implements Simulation {
       machRms: Math.sqrt(s[3] / this.grid.cells),
       eKin,
       eInt,
-      eGrav: 0,
-      eTot: eKin + eInt,
+      eGrav,
+      eTot: eKin + eInt + eGrav,
       maxMach: m[0],
       floored: 0,
       jeansUnresolved: 0,

@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { groups2, hyperCode, hyperGrid, packing, predFields, stateFields } from '../../src/hyper/gen';
 import { hyperOfSetup, shellModes } from '../../src/hyper/init';
+import { hyperBounds } from '../../src/hyper/sim_n';
+import { flows as rtFlows } from '../../src/setup/parts/flows/rayleigh_taylor';
 import { flows } from '../../src/setup/parts/flows/kelvin_helmholtz';
 import { gridSize, hyperBytes, hyperDims, hyperSides, hyperStore, hyperUnsupported, setSpecDims, specDims } from '../../src/hyper/shape';
 import { fromHalfBits, roundHalf, toHalfBits } from '../../src/hyper/half';
@@ -69,6 +71,39 @@ describe('the generated passes', () => {
   }
 });
 
+describe('the passes with faces, obstacles and a field', () => {
+  const obstacles = [
+    { shape: 'ball' as const, center: [0.1, -0.2], radius: 0.15 },
+    { shape: 'ball' as const, radius: 0.1, axes: [0, 2] },
+    { shape: 'box' as const, min: [null, -0.3], max: [0.2, null] },
+  ];
+  for (const D of [2, 3, 4, 5]) for (const energy of [false, true]) {
+    it(`assemble for ${D} dimensions, ${energy ? 'an ideal' : 'a barotropic'} gas, every face kind, obstacles and gravity`, () => {
+      const sides = [...Array(D).keys()].map(() => 8);
+      const g = hyperGrid(sides);
+      const lo = [...Array(D).keys()].map((a) => [1, 2, 4, 3, 0][a % 5]);
+      const hi = lo.map((k, a) => (k === 0 ? 0 : [2, 3, 1, 4][a % 4]));
+      const bounds = { lo, hi, obstacles, dx: 1 / 8, gravity: true };
+      const code = hyperCode(g, packing(stateFields(D, energy), g.cells, 2 ** 28, 4), packing(predFields(D, energy), g.cells, 2 ** 28, 4), [8, D > 1 ? 8 : 1, D > 2 ? 8 : 1], { energy, half: false }, bounds);
+      for (const [name, src] of Object.entries(code)) {
+        const out = assembleCode(src, { eos: energy ? 'eos/ideal.wgsl' : 'eos/barotropic.wgsl', limiter: 'hydro/limiters/koren.wgsl' });
+        expect(out, name).toMatch(/@compute/);
+        expect(out, name).not.toMatch(/var\s+\w+\s*:\s*array</);
+      }
+      expect(code.update).toMatch(/P\.gext/);
+      expect(code.update).toMatch(/solid_c/);
+    });
+  }
+
+  it('turns away a periodic face paired with another kind, and a face it does not have', () => {
+    const g = hyperGrid([8, 8, 8, 8]);
+    const make = (lo: number[], hi: number[]) => () => hyperCode(g, packing(stateFields(4, true), g.cells, 2 ** 28, 4), packing(predFields(4, true), g.cells, 2 ** 28, 4), [8, 8, 8], { energy: true, half: false }, { lo, hi, obstacles: [], dx: 1 / 8, gravity: false });
+    expect(make([0, 0, 0, 0], [0, 0, 0, 2])).toThrow();
+    expect(make([0, 0, 0, 5], [0, 0, 0, 5])).toThrow();
+    expect(make([0, 0, 0, 2], [0, 0, 0, 4])).not.toThrow();
+  });
+});
+
 describe('the setup document', () => {
   it('round-trips domain.hyper and compiles it to Problem.hyper', () => {
     const spec = box4();
@@ -80,6 +115,36 @@ describe('the setup document', () => {
     const w = at([0.1, -0.2, 0.3, 0.05]);
     expect(w.rho).toBe(1);
     expect(w.v).toHaveLength(4);
+  });
+
+  it('round-trips the faces past z and the obstacles, and hands them and the field to the solver', () => {
+    const spec = box4({
+      domain: { ndim: 3, n: 16, box: 1, bc: { lo: [0, 0, 2], hi: [0, 0, 2] } as never, hyper: { dims: 5, bc: { lo: [1, 0], hi: [4, 0] }, obstacles: [{ shape: 'ball', center: [0.1], radius: 0.2, axes: [0, 1, 3] }, { shape: 'box', min: [null, null, null, 0] }] } },
+      physics: { eos: 'ideal', gravity: 'off', gext: { down: 0.5 } },
+    });
+    const back = readSetup(formatSetup(spec));
+    expect(back.report.error).toBeUndefined();
+    expect(back.spec!.domain!.hyper).toEqual(spec.domain!.hyper);
+    const { problem } = compileSetup(spec);
+    expect(problem.hyper!.bc).toEqual({ lo: [1, 0], hi: [4, 0] });
+    expect(problem.hyper!.obstacles).toHaveLength(2);
+    const cfg = configFor(problem, 16, { ndim: 3, eos: 'ideal' });
+    expect(hyperUnsupported(cfg)).toBeNull();
+    const b = hyperBounds(cfg);
+    expect(b.lo).toEqual([0, 0, 2, 1, 0]);
+    expect(b.hi).toEqual([0, 0, 2, 4, 0]);
+    expect(b.gravity).toBe(true);
+    expect(b.dx).toBe(1 / 16);
+  });
+
+  it('turns away a periodic face paired with a wall, a moving wall and too many obstacles', () => {
+    const at = (h: object) => configFor({ ...compileSetup(box4()).problem, hyper: { dims: 4, ...h } }, 16, { ndim: 3 });
+    expect(hyperUnsupported(at({ bc: { lo: [2], hi: [2] } }))).toBeNull();
+    expect(hyperUnsupported(at({ bc: { lo: [0], hi: [2] } }))).toMatch(/periodic/);
+    expect(hyperUnsupported(at({ bc: { lo: [5], hi: [5] } }))).not.toBeNull();
+    const ball = { shape: 'ball', radius: 0.1 };
+    expect(hyperUnsupported(at({ obstacles: Array(8).fill(ball) }))).toBeNull();
+    expect(hyperUnsupported(at({ obstacles: Array(9).fill(ball) }))).not.toBeNull();
   });
 
   it('runs a barotropic or ideal gas, and turns away what it cannot', () => {
@@ -169,6 +234,34 @@ describe('the initial states', () => {
     const at4 = hyperOfSetup({ dims: 4, init: { kind: 'shear' } }, { rho0: 1, p0: 2.5, cs: 1, box: 1 }).init!({});
     const [a, b] = [at4([0.1, 0.25, 0, 0]).v[1], at4([0.1, 0.25, 0, 0.5]).v[1]];
     expect(b / a).toBeCloseTo(0.8 / 1.2, 12);
+  });
+
+  it('makes the layers at D = 3 the uniform grid\'s Rayleigh-Taylor, in hydrostatic balance in any number of dimensions', () => {
+    const flow = rtFlows[0];
+    const params = Object.fromEntries(Object.entries(flow.fields).map(([k, f]) => [k, f.default])) as never;
+    const grid = flow.init!({ ndim: 3, spec: { physics: { gext: { down: 0.5 } } } } as never, params);
+    const ctx = { rho0: 1, p0: 2.5, cs: 1, box: 1, g: [0, 0, -0.5] as [number, number, number] };
+    const at = hyperOfSetup({ dims: 3, init: { kind: 'layers' } }, ctx).init!({});
+    for (const x of [[0.1, 0.24, -0.3], [-0.4, 0.26, 0.05], [0.33, -0.25, 0.45], [0, 0, 0.01], [0.2, -0.3, -0.1]]) {
+      const g = grid(x[0], x[1], x[2]);
+      const h = at(x);
+      expect(h.rho).toBe(g.rho);
+      expect(h.p).toBeCloseTo(g.p, 14);
+      expect(h.v[2]).toBeCloseTo(g.vz, 15);
+    }
+    for (const D of [4, 5]) {
+      const atD = hyperOfSetup({ dims: D, init: { kind: 'layers' } }, ctx).init!({});
+      const x = new Array(D).fill(0.13);
+      const dz = 1e-6;
+      const up = atD(x);
+      const dn = atD(x.map((xi, a) => (a === 2 ? xi - dz : xi)));
+      expect((up.p! - dn.p!) / dz).toBeCloseTo(-0.5 * 2, 6);
+      // The seed varies along w as along x, and vanishes a quarter of the box from its peak.
+      expect(atD(x.map((xi, a) => (a === 3 ? 0.25 : xi))).v[2]).toBeCloseTo(0, 15);
+      const xw = x.map((xi, a) => (a === 0 ? 0.3 : xi));
+      const wx = x.map((xi, a) => (a === 3 ? 0.3 : xi));
+      expect(atD(wx).v[2]).toBeCloseTo(atD(xw).v[2], 15);
+    }
   });
 
   it('puts the blast\'s energy into the box in any number of dimensions, and makes the pulse a sound wave', () => {

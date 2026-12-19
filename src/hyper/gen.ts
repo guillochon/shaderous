@@ -35,6 +35,23 @@
 // lane i % 4 of group i / 4. A limiter works lane by lane, so the grouping does not change what
 // it gives (koren.wgsl's shortcut where every lane is smooth returns what the blend would).
 
+//
+// Faces, obstacles and gravity (HyperBounds). A face that is not periodic has ghost cells beyond
+// it, made where a neighbor is loaded: the mirror image of the cells inside at a wall (the normal
+// velocity reversed at a reflecting one, the whole velocity at one with no slip), the edge cell
+// at an open face (its normal velocity clamped outward at an outflow-only one). An obstacle is a
+// set of shapes tested in the shader from a cell's coordinates, so it takes no memory: a solid
+// cell is never updated, and a gas cell next to one sees there its own image, as at a wall of the
+// box (hydro/flux.wgsl axis_fluxes, the uniform grid's way). The flux through a wall face, of
+// the box or of an obstacle, is that between the cell's own side of it and that side's mirror
+// image: no mass crosses it. A uniform field along x, y or z (P.gext, the uniform grid's) kicks
+// the half step and the step (with the density at both ends of the step, and its work from the
+// mass fluxes through the cell's faces, which conserves the energy with the potential), and a
+// ghost or image along it takes the pressure of hydrostatic balance with the cell it stands for,
+// p + rho g d (a barotropic gas: the density that gives it), so that gas at rest against a wall
+// stays at rest (Athena++'s pgen/rt.cpp does the same).
+import type { HyperObstacle } from '../problems/types';
+
 /** Invocations per workgroup of the passes over cells. */
 export const WG = 256;
 /** Cells each invocation of the diagnostics pass sums before the workgroup's reduction. */
@@ -99,8 +116,25 @@ export interface StoreOpts {
 /** Bytes of one stored value. */
 export const valueBytes = (half: boolean) => (half ? 2 : 4);
 
-/** Sums the diagnostics pass reduces (mass, kinetic and internal energy, the Mach number squared, then the momenta), and maxima. */
-export const diagSums = (D: number) => 4 + D;
+/**
+ * A run's faces, obstacles and gravity: each axis's lower and upper face kinds (hydro/boundary.wgsl:
+ * 0 periodic, 1 outflow, 2 reflecting, 3 outflow only, 4 no slip), the obstacles (with dx, the
+ * cell's side, to place them), and whether the uniform field (P.gext) acts.
+ */
+export interface HyperBounds {
+  lo: number[];
+  hi: number[];
+  obstacles: HyperObstacle[];
+  dx: number;
+  gravity: boolean;
+}
+/** The face kinds a box on the D-dimensional solver takes. */
+export const HYPER_FACES = [0, 1, 2, 3, 4];
+/** A periodic box with nothing in it. */
+export const periodicBounds = (D: number): HyperBounds => ({ lo: new Array(D).fill(0), hi: new Array(D).fill(0), obstacles: [], dx: 1, gravity: false });
+
+/** Sums the diagnostics pass reduces (mass, kinetic, internal and potential energy, the Mach number squared, then the momenta), and maxima. */
+export const diagSums = (D: number) => 5 + D;
 /** Maxima: largest Mach number, -least and largest density, -least and largest pressure, -least and largest temperature, largest speed. */
 export const DIAG_MAXES = 8;
 
@@ -148,11 +182,15 @@ export interface HyperCode {
  * The passes' code, before slots and includes are resolved (gpu/shaders.ts assembleCode).
  * `u` and `r` are the packings of the state and of the half-step state.
  */
-export function hyperCode(g: HyperGrid, u: Packing, r: Packing, display: [number, number, number], opts: StoreOpts = { energy: false, half: false }): HyperCode {
+export function hyperCode(g: HyperGrid, u: Packing, r: Packing, display: [number, number, number], opts: StoreOpts = { energy: false, half: false }, bounds: HyperBounds = periodicBounds(g.D)): HyperCode {
   const { D, sides, strides, cells } = g;
   const { energy, half } = opts;
   if (D < 1 || D > MAX_DIMS) throw new Error(`the solver takes 1 to ${MAX_DIMS} dimensions, not ${D}`);
   if (sides.some((n) => n < 4)) throw new Error('every axis needs at least 4 cells (the stencil reaches two each way)');
+  for (let a = 0; a < D; a++) {
+    for (const k of [bounds.lo[a], bounds.hi[a]]) if (!HYPER_FACES.includes(k)) throw new Error(`a face of kind ${k} (the D-dimensional solver takes ${HYPER_FACES.join(', ')})`);
+    if ((bounds.lo[a] === 0) !== (bounds.hi[a] === 0)) throw new Error(`axis ${a}'s faces: periodic faces come in pairs`);
+  }
   const NQ = D + 2;
   const G = Math.ceil(NQ / 4);
   const RHO = 0;
@@ -206,12 +244,116 @@ fn cell_id(wid: vec3<u32>, lix: u32) -> u32 {
 struct Q { ${groups.map((k) => `g${k}: vec4<f32>`).join(', ')}, cs: f32 }
 // The half-step state: the same lanes, the first-order flag and the shock flag (hydro/predictor.wgsl).
 struct R { ${groups.map((k) => `g${k}: vec4<f32>`).join(', ')}, flag: f32, shock: f32 }
+// The cell a pass is at, and its coordinates, for the neighbors' loads.
+var<private> pid: u32;
+${axes.map((a) => `var<private> pc${a}: u32;`).join('\n')}
 `;
 
-  const coords = `  var r_ = id;
-${axes.map((a) => (a < D - 1 ? `  let c${a} = r_ % ${sides[a]}u;\n  r_ = r_ / ${sides[a]}u;` : `  let c${a} = r_;`)).join('\n')}`;
-  // The cell k along axis a from the cell `id` at coordinate c{a}, periodic.
-  const nb = (a: number, k: number) => `id + ((((c${a} + ${sides[a] + k}u) % ${sides[a]}u) - c${a}) * ${strides[a]}u)`;
+  const coordsOf = (idv: string, set: boolean) => `  var r_ = ${idv};
+${axes.map((a) => (a < D - 1 ? `  let c${a} = r_ % ${sides[a]}u;\n  r_ = r_ / ${sides[a]}u;` : `  let c${a} = r_;`)).join('\n')}${set ? `\n  pid = ${idv};\n${axes.map((a) => `  pc${a} = c${a};`).join('\n')}` : ''}`;
+  const coords = coordsOf('id', true);
+
+  // --- Faces, obstacles and gravity (HyperBounds) ---
+  const periodic = (a: number) => bounds.lo[a] === 0 && bounds.hi[a] === 0;
+  const isWall = (k: number) => k === 2 || k === 4;
+  const solids = bounds.obstacles.length > 0;
+  // (The field acts along x, y and z: P.gext.)
+  const gAt = (a: number) => bounds.gravity && a < 3;
+  const GL = 'xyz';
+  const tag = (k: number) => (k < 0 ? `m${-k}` : `p${k}`);
+  // The cell k along axis a from the pass's cell, periodic.
+  const nbP = (a: number, k: number) => `pid + ((((pc${a} + ${sides[a] + k}u) % ${sides[a]}u) - pc${a}) * ${strides[a]}u)`;
+  // The ghost or image `v` (a Q, or with `pred` an R) of the cell it stands for, `d` cells (an f32)
+  // from it along axis a, beyond a face of kind `kind` (its upper one with `up`): the velocity's
+  // signs, an outflow-only face's clamp, and the pressure of hydrostatic balance in the field.
+  const imageOf = (v: string, a: number, kind: number, up: boolean, d: string, pred = false) => {
+    const out: string[] = [];
+    const vn = `${v}.${lane(V(a))}`;
+    if (kind === 2) out.push(`${vn} = -${vn};`);
+    if (kind === 4) for (const b of axes) out.push(`${v}.${lane(V(b))} = -${v}.${lane(V(b))};`);
+    if (kind === 3) out.push(`${vn} = ${up ? 'max' : 'min'}(${vn}, 0.0);`);
+    if (gAt(a)) {
+      out.push(`let dp_ = ${v}.${lane(RHO)} * P.gext.${GL[a]} * ${d} * P.dx;`);
+      if (energy) out.push(`${v}.${lane(PQ)} = max(${v}.${lane(PQ)} + dp_, pressure_floor(${v}.${lane(RHO)}));`);
+      else if (pred) out.push(`let cs_ = baro_state(${v}.${lane(RHO)}).y;`, `${v}.${lane(RHO)} = max(${v}.${lane(RHO)} + dp_ / (cs_ * cs_), P.rho_floor);`);
+      else out.push(`${v}.${lane(RHO)} = max(${v}.${lane(RHO)} + dp_ / (${v}.cs * ${v}.cs), P.rho_floor);`, `${v}.${lane(PQ)} = baro_state(${v}.${lane(RHO)}).x;`);
+    }
+    return out.map((l) => `    ${l}`).join('\n');
+  };
+  // The neighbor k cells along axis a (k = -2 to 2) as the stencil sees it, a ghost beyond a face
+  // of the box: q{a}{m|p}{|k|}() its primitives, r{a}{m|p}1() its half-step state.
+  const neighbor = (a: number, k: number, pred: boolean) => {
+    const T = pred ? 'R' : 'Q';
+    const load = pred ? 'load_pred' : 'load_q';
+    const name = `${pred ? 'r' : 'q'}${a}${tag(k)}`;
+    if (periodic(a)) return `fn ${name}() -> ${T} { return ${load}(${nbP(a, k)}); }`;
+    const up = k > 0;
+    const kind = up ? bounds.hi[a] : bounds.lo[a];
+    const n = sides[a];
+    // (The cell whose state stands for the ghost: the mirror image at a wall, the edge cell at an open face.)
+    const src = isWall(kind) ? (up ? `${2 * n - 1} - i` : '-1 - i') : up ? `${n - 1}` : '0';
+    return `fn ${name}() -> ${T} {
+  let i = i32(pc${a}) + ${k};
+  if (${up ? `i >= ${n}` : 'i < 0'}) {
+    let s_ = ${src};
+    var v = ${load}(u32(i32(pid) + (s_ - i32(pc${a})) * ${strides[a]}));
+${imageOf('v', a, kind, up, 'f32(i - s_)', pred)}
+    return v;
+  }
+  return ${load}(u32(i32(pid) + ${k * strides[a]}));
+}`;
+  };
+  const neighbors = (pred: boolean) => axes.flatMap((a) => (pred ? [-1, 1] : [-2, -1, 1, 2]).map((k) => neighbor(a, k, pred))).join('\n');
+  // Obstacles: whether the point u (in cells from the box center along each axis) is solid.
+  const cellOff = (a: number) => 0.5 - sides[a] / 2;
+  const shapeTest = (o: HyperObstacle) => {
+    const s = 1 / bounds.dx;
+    if (o.shape === 'ball') {
+      const on = (o.axes ?? axes).filter((a) => a >= 0 && a < D);
+      const terms = on.map((a) => `(u${a} - (${f((o.center?.[a] ?? 0) * s)})) * (u${a} - (${f((o.center?.[a] ?? 0) * s)}))`);
+      return `(${terms.length ? sum(terms) : '0.0'} < ${f((o.radius * s) ** 2)})`;
+    }
+    const conds: string[] = [];
+    for (const a of axes) {
+      const lo = o.min?.[a];
+      const hi = o.max?.[a];
+      if (lo !== null && lo !== undefined) conds.push(`u${a} > (${f(lo * s)})`);
+      if (hi !== null && hi !== undefined) conds.push(`u${a} < (${f(hi * s)})`);
+    }
+    return `(${conds.length ? conds.join(' && ') : 'true'})`;
+  };
+  const uArgs = axes.map((a) => `u${a}: f32`).join(', ');
+  const solidFns = solids
+    ? `// The obstacles (src/hyper/gen.ts HyperBounds): the point u, in cells from the box center, is solid.
+fn solid_u(${uArgs}) -> bool {
+  return ${bounds.obstacles.map(shapeTest).join(' || ')};
+}
+// The cell with these coordinates is solid.
+fn solid_c(${axes.map((a) => `c${a}: i32`).join(', ')}) -> bool {
+  return solid_u(${axes.map((a) => `f32(c${a}) + ${f(cellOff(a))}`).join(', ')});
+}
+`
+    : '';
+  // The pass's cell is solid, and its neighbor k along axis a is (never a ghost beyond the box).
+  const selfSolid = `solid_c(${axes.map((a) => `i32(pc${a})`).join(', ')})`;
+  const solidNb = (a: number, k: number) => {
+    const at = periodic(a) ? `(i32(pc${a}) + ${sides[a] + k}) % ${sides[a]}` : `i32(pc${a}) + ${k}`;
+    const args = axes.map((b) => (b === a ? 'j' : `i32(pc${b})`)).join(', ');
+    return `fn s${a}${tag(k)}() -> bool {
+  let j = ${at};${periodic(a) ? '' : `\n  if (j < 0 || j >= ${sides[a]}) { return false; }`}
+  return solid_c(${args});
+}`;
+  };
+  const solidNbs = solids ? axes.flatMap((a) => [-2, -1, 1, 2].map((k) => solidNb(a, k))).join('\n') : '';
+  // A cell's image across an obstacle's face normal to axis a, d cells (-1 or 1) from it: its
+  // normal velocity reversed, and in the field its pressure in balance with it.
+  const mirrors = solids
+    ? axes.map((a) => `fn mir${a}(q: Q, d: f32) -> Q {
+  var v = q;
+${imageOf('v', a, 2, false, 'd')}
+  return v;
+}`).join('\n')
+    : '';
 
   const momSqOf = (m: (a: number) => string) => sum(axes.map((a) => `${m(a)} * ${m(a)}`));
   const loadQ = energy
@@ -283,7 +425,7 @@ ${predBody}
   let dv = ${sum(axes.map((a) => `s${a}.${lane(V(a))}`))};
 ${groups.map((k) => `  let da${k} = ${sum(axes.map((a) => `q.${lane(V(a))} * s${a}.g${k}`))};`).join('\n')}
   let rho_h = rho - h * (da${RHO >> 2}.${LANES[RHO & 3]} + rho * dv);
-${axes.map((a) => `  let v${a}_h = q.${lane(V(a))} - h * (da${V(a) >> 2}.${LANES[V(a) & 3]} + s${a}.${lane(PQ)} / rho);`).join('\n')}
+${axes.map((a) => `  let v${a}_h = q.${lane(V(a))} - h * (da${V(a) >> 2}.${LANES[V(a) & 3]} + s${a}.${lane(PQ)} / rho)${gAt(a) ? ` + 0.5 * g_dt * P.gext.${GL[a]}` : ''};`).join('\n')}
   let p_h = q.${lane(PQ)} - h * (da${PQ >> 2}.${LANES[PQ & 3]} + rho * cs * cs * dv);
   if (!(rho_h + fall > 0.0 && p_h - 0.5 * big > 0.0)) {
     return R(${groups.map((k) => `q.g${k}`).join(', ')}, 1.0, 0.0);
@@ -308,6 +450,9 @@ ${axes.map((a) => `  let v${a}_h = q.${lane(V(a))} - h * (da${V(a) >> 2}.${LANES
 ${stateDecl}
 ${decl('R', r, BIND.r, 'read_write')}
 ${loadQ}
+${neighbors(false)}
+${solidFns}${solidNbs}
+${mirrors}
 ${edges}
 ${predictor}
 @compute @workgroup_size(${WG})
@@ -316,9 +461,9 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   if (id >= CELLS) { return; }
   set_proper_dx(P.dx, clock.ah);
   g_dt = clock.dt;
-${coords}
+${coords}${solids ? `\n  // (A solid cell has no half step: its faces are walls.)\n  if (${selfSolid}) { return; }` : ''}
   let q = load_q(id);
-${axes.map((a) => `  let m${a} = load_q(${nb(a, -1)});\n  let p${a} = load_q(${nb(a, 1)});`).join('\n')}
+${axes.map((a) => `  var m${a} = q${a}m1();\n  var p${a} = q${a}p1();${solids ? `\n  if (s${a}m1()) { m${a} = mir${a}(q, -1.0); }\n  if (s${a}p1()) { p${a} = mir${a}(q, 1.0); }` : ''}`).join('\n')}
   let pr = predictor(q, ${axes.map((a) => `m${a}, p${a}`).join(', ')});
 ${shockFlag}
 ${[...Array(NQ).keys()].filter(kept).map((i) => `  ${Rw(i, 'id', `pr.${lane(i)}`)};`).join('\n')}
@@ -432,18 +577,58 @@ fn face_${a}(l: R, ls: Q, r: R, rs: Q) -> Fx {
   return bitcast<vec4<f32>>(bitcast<vec4<u32>>(x) ^ vec4<u32>(bitcast<u32>(P.refine.w)));
 }
 `;
+  // Each axis's two faces. A wall face (one of the box's walls, or an obstacle's: a solid
+  // neighbor, whose place the cell's own image takes, as a solid cell two away takes its
+  // neighbor's) is wall_{a}'s: the cell's side of it against that side's image.
   const axisFluxes = axes
-    .map(
-      (a) => `  // Axis ${a}.
-  let wm2_${a} = load_q(${nb(a, -2)});
-  let wm1_${a} = load_q(${nb(a, -1)});
-  let wp1_${a} = load_q(${nb(a, 1)});
-  let wp2_${a} = load_q(${nb(a, 2)});
-  let pm1_${a} = load_pred(${nb(a, -1)});
-  let pp1_${a} = load_pred(${nb(a, 1)});
-  let flo_${a} = face_${a}(pm1_${a}, edge_up(wm2_${a}, wm1_${a}, w0), p0, edge_dn(wm1_${a}, w0, wp1_${a}));
-  let fhi_${a} = face_${a}(p0, edge_up(wm1_${a}, w0, wp1_${a}), pp1_${a}, edge_dn(w0, wp1_${a}, wp2_${a}));`,
-    )
+    .map((a) => {
+      const lines = [
+        `  // Axis ${a}.`,
+        `  var wm2_${a} = q${a}m2();`,
+        `  var wm1_${a} = q${a}m1();`,
+        `  var wp1_${a} = q${a}p1();`,
+        `  var wp2_${a} = q${a}p2();`,
+        `  let pm1_${a} = r${a}m1();`,
+        `  let pp1_${a} = r${a}p1();`,
+      ];
+      if (solids) {
+        lines.push(
+          `  let sm1_${a} = s${a}m1();`,
+          `  let sp1_${a} = s${a}p1();`,
+          `  if (sm1_${a}) { wm1_${a} = mir${a}(w0, -1.0); } else if (s${a}m2()) { wm2_${a} = mir${a}(wm1_${a}, -1.0); }`,
+          `  if (sp1_${a}) { wp1_${a} = mir${a}(w0, 1.0); } else if (s${a}p2()) { wp2_${a} = mir${a}(wp1_${a}, 1.0); }`,
+        );
+      }
+      const n = sides[a];
+      const loWall = [...(solids ? [`sm1_${a}`] : []), ...(isWall(bounds.lo[a]) ? [`pc${a} == 0u`] : [])];
+      const hiWall = [...(solids ? [`sp1_${a}`] : []), ...(isWall(bounds.hi[a]) ? [`pc${a} == ${n - 1}u`] : [])];
+      // (No slip at the box's own wall of that kind; an obstacle's walls are slip walls.)
+      const loSlip = bounds.lo[a] === 4 ? `pc${a} == 0u${solids ? ` && !sm1_${a}` : ''}` : 'false';
+      const hiSlip = bounds.hi[a] === 4 ? `pc${a} == ${n - 1}u${solids ? ` && !sp1_${a}` : ''}` : 'false';
+      const faceLo = `face_${a}(pm1_${a}, edge_up(wm2_${a}, wm1_${a}, w0), p0, edge_dn(wm1_${a}, w0, wp1_${a}))`;
+      const faceHi = `face_${a}(p0, edge_up(wm1_${a}, w0, wp1_${a}), pp1_${a}, edge_dn(w0, wp1_${a}, wp2_${a}))`;
+      const wallLo = `wall_${a}(p0, edge_dn(wm1_${a}, w0, wp1_${a}), -1.0, ${loSlip})`;
+      const wallHi = `wall_${a}(p0, edge_up(wm1_${a}, w0, wp1_${a}), 1.0, ${hiSlip})`;
+      const pick = (dir: string, walls: string[], wall: string, face: string) =>
+        walls.length ? `  var f${dir}_${a}: Fx;\n  if (${walls.join(' || ')}) { f${dir}_${a} = ${wall}; } else { f${dir}_${a} = ${face}; }` : `  let f${dir}_${a} = ${face};`;
+      lines.push(pick('lo', loWall, wallLo, faceLo), pick('hi', hiWall, wallHi, faceHi));
+      return lines.join('\n');
+    })
+    .join('\n');
+  // A wall face normal to axis a: the cell's own side (with its half-step state and increment
+  // toward it; sgn -1 for its lower face, 1 its upper) against its mirror image, the normal
+  // velocity reversed (with no slip, the whole velocity). No mass crosses it.
+  const walls = axes
+    .map((a) => `fn wall_${a}(p: R, s: Q, sgn: f32, noslip: bool) -> Fx {
+  let o = to_side(p, s, sgn, 0.5 * vec2<f32>(p.${lane(RHO)}, ${energy ? `p.${lane(PQ)}` : '0.0'}));
+  var m = o;
+  m.${lane(V(a))} = -m.${lane(V(a))};
+  if (noslip) {
+${axes.filter((b) => b !== a).map((b) => `    m.${lane(V(b))} = -m.${lane(V(b))};`).join('\n')}
+  }
+  if (sgn > 0.0) { return flux_${a}(o, m, ${opts.hll ? '1.0' : 'p.shock'}); }
+  return flux_${a}(m, o, ${opts.hll ? '1.0' : 'p.shock'});
+}`)
     .join('\n');
   const net = groups.map((k) => `  let net${k} = ${sum(axes.map((a) => `opaque4(flo_${a}.g${k} - fhi_${a}.g${k})`))};`).join('\n');
   const momSq = sum(axes.map((a) => `m${a} * m${a}`));
@@ -513,9 +698,14 @@ ${decl('R', r, BIND.r, 'read')}
 ${decl('O', u, BIND.o, 'read_write')}
 ${loadQ}
 ${loadR}
+${neighbors(false)}
+${neighbors(true)}
+${solidFns}${solidNbs}
+${mirrors}
 ${edges}
 ${side}
 ${axes.map(flux).join('\n')}
+${walls}
 ${opaque4}
 ${half ? sr16 : ''}
 @compute @workgroup_size(${WG})
@@ -524,7 +714,12 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   if (id >= CELLS) { return; }
   set_proper_dx(P.dx, clock.ah);
   g_dt = clock.dt;
-${coords}${half ? rndLine : ''}
+${coords}${half ? rndLine : ''}${solids ? `
+  // A solid cell keeps its state.
+  if (${selfSolid}) {
+${[...Array(stateFields(D, energy)).keys()].map((q) => `    ${at('O', u, q, 'id')} = ${at('U', u, q, 'id')};`).join('\n')}
+    return;
+  }` : ''}
   let w0 = load_q(id);
   let p0 = load_pred(id);
 ${axisFluxes}
@@ -534,10 +729,16 @@ ${net}
   let rho = max(${U(0, 'id')} + dtdx * net0.x, P.rho_floor);
 ${axes.map((a) => `  var m${a} = ${U(1 + a, 'id')} + dtdx * net${V(a) >> 2}.${LANES[V(a) & 3]};`).join('\n')}
   var ek = 0.0;
+  var eg = 0.0;${bounds.gravity && D > 0 ? `
+  // The uniform field's kick, with the density at both ends of the step, and its work from the
+  // mass fluxes through the cell's faces (src/hyper/gen.ts).
+  let rho_o = max(${U(0, 'id')}, P.rho_floor);
+${axes.filter(gAt).map((a) => `  m${a} += g_dt * P.gext.${GL[a]} * 0.5 * (rho_o + rho);`).join('\n')}
+  eg = g_dt * (${sum(axes.filter(gAt).map((a) => `P.gext.${GL[a]} * 0.5 * (flo_${a}.g0.x + fhi_${a}.g0.x)`))});` : ''}
 ${kick}
 ${energy ? `  // The total energy (hydro/advance.wgsl), its internal part held at the pressure floor's
   // (src/hyper/gen.ts: no dual energy).
-  var E = ${U(EF, 'id')} + ek + dtdx * net${PQ >> 2}.${LANES[PQ & 3]};
+  var E = ${U(EF, 'id')} + ek + eg + dtdx * net${PQ >> 2}.${LANES[PQ & 3]};
   let ke = 0.5 * (${momSq}) / rho;
   let emin = eos_eint_floor(rho);
   if (!(E - ke >= emin)) { E = ke + emin; }` : ''}
@@ -568,6 +769,7 @@ ${axes.map((a) => `  ${Ow(1 + a, 'id', `m${a}`)};`).join('\n')}${energy ? `\n  $
 ${stateDecl}
 @group(0) @binding(${BIND.rates}) var<storage, read_write> W: array<f32>;
 ${loadQ}
+${solidFns}
 var<workgroup> wg: array<f32, ${WG}>;
 @compute @workgroup_size(${WG})
 fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lix: u32) {
@@ -577,7 +779,12 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
     let q = load_q(id);
     // Unsplit: the sum of the signal speeds along the axes.
     let signal = sqrt(q.cs * q.cs);
-    rate = ${sum(axes.map((a) => `abs(q.${lane(V(a))})`))} + ${f(D)} * signal;
+    rate = ${sum(axes.map((a) => `abs(q.${lane(V(a))})`))} + ${f(D)} * signal;${bounds.gravity ? `
+    // (The field: a step no longer than sqrt(dx / |g|), as hydro/rates.wgsl.)
+    rate = max(rate, sqrt(length(P.gext.xyz) * P.dx));` : ''}${solids ? `
+${coordsOf('id', false)}
+    // (A solid cell sets no step.)
+    if (solid_c(${axes.map((a) => `i32(c${a})`).join(', ')})) { rate = 0.0; }` : ''}
   }
   wg[lix] = rate;
   workgroupBarrier();
@@ -619,6 +826,7 @@ fn main(@builtin(local_invocation_index) lix: u32) {
     ['d_ekin', 'sum'],
     ['d_eint', 'sum'],
     ['d_mach2', 'sum'],
+    ['d_epot', 'sum'],
     ...axes.map((a) => [`d_mom${a}`, 'sum'] as [string, 'sum']),
     ['d_mach', 'max'],
     ['d_rho_lo', 'max'],
@@ -633,6 +841,7 @@ fn main(@builtin(local_invocation_index) lix: u32) {
 ${stateDecl}
 @group(0) @binding(${BIND.diag}) var<storage, read_write> DG: array<f32>;
 ${loadQ}
+${solidFns}
 var<workgroup> wg: array<f32, ${WG}>;
 fn wg_reduce(v: f32, lix: u32, is_max: bool) -> f32 {
   wg[lix] = v;
@@ -651,9 +860,14 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
 ${channels.map(([c, op]) => `  var ${c} = ${op === 'sum' ? '0.0' : '-3.0e38'};`).join('\n')}
   for (var k = 0u; k < ${DIAG_CHUNK}u; k++) {
     let id = (w * ${DIAG_CHUNK}u + k) * ${WG}u + lix;
-    if (id >= CELLS) { break; }
+    if (id >= CELLS) { break; }${solids || bounds.gravity ? `
+${coordsOf('id', false)}` : ''}${solids ? `
+    // (A solid cell holds no gas.)
+    if (solid_c(${axes.map((a) => `i32(c${a})`).join(', ')})) { continue; }` : ''}
     let q = load_q(id);
-    let rho = q.${lane(RHO)};
+    let rho = q.${lane(RHO)};${bounds.gravity ? `
+    // The uniform field's potential, -g . x from the box center (render/field.wgsl).
+    d_epot -= ${U(0, 'id')} * (${sum(axes.filter(gAt).map((a) => `P.gext.${GL[a]} * (f32(c${a}) + ${f(cellOff(a))}) * P.dx`))});` : ''}
     let p = q.${lane(PQ)};
     let v2 = ${sum(axes.map((a) => `q.${lane(V(a))} * q.${lane(V(a))}`))};
     d_mass += ${U(0, 'id')};
@@ -720,6 +934,16 @@ ${[...Array(nf).keys()].map((q) => `  var u${q} = ${corners.map((k) => `k${k} * 
   u1 = mx;`
     : `  let id = c.x + ${rest};
 ${[...Array(nf).keys()].map((q) => `  let u${q} = ${U(q, 'id')};`).join('\n')}`;
+  // The point the cut's cell samples, in cells from the box center (a solid one is drawn as the
+  // uniform grid draws an obstacle: hydro/common.wgsl has_solids, the fourth channel of u2).
+  const cutAt = axes.map((a) => {
+    if (a === 0) return D > 3 ? `a0 + ${f(cellOff(0))}` : `f32(c.x) + ${f(cellOff(0))}`;
+    if (a === 1) return `f32(c.y) + ${f(cellOff(1))}`;
+    if (a === 2) return `f32(c.z) + ${f(cellOff(2))}`;
+    if (a === 3) return `a3 + ${f(cellOff(3))}`;
+    const j = a - 3;
+    return `f32(CUT[${j >> 2}].${LANES[j & 3]}) + ${f(cellOff(a))}`;
+  });
   const cut = `${head}
 ${stateDecl}
 @group(0) @binding(${BIND.cut1}) var C1: texture_storage_3d<rgba32float, write>;
@@ -728,6 +952,7 @@ ${stateDecl}
 @group(0) @binding(${BIND.cut3}) var C3: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(${BIND.cutAt}) var<uniform> CUT: array<vec4<u32>, 2>;
 fn wrap_i(i: i32, n: i32) -> u32 { return u32(((i % n) + n) % n); }
+${solidFns}
 @compute @workgroup_size(8, 8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (any(gid >= vec3<u32>(${display.join('u, ')}u))) { return; }
@@ -739,7 +964,7 @@ ${energy
     ? `  let ei = max(u${EF} - ke, eos_eint_floor(max(rho, P.rho_floor)));`
     : '  let ei = eos_eint_from_p(rho, eos_pressure(rho, 0.0));'}
   textureStore(C1, c, vec4<f32>(rho, ${[0, 1, 2].map((a) => (a < D ? `u${1 + a}` : '0.0')).join(', ')}));
-  textureStore(C2, c, vec4<f32>(ke + ei, ei, 0.0, 0.0));
+  textureStore(C2, c, vec4<f32>(ke + ei, ei, 0.0, ${solids ? `select(0.0, 1.0, solid_u(${cutAt.join(', ')}))` : '0.0'}));
   textureStore(C3, c, vec4<f32>(${[3, 4, 5].map((a) => (a < D ? `u${1 + a}` : '0.0')).join(', ')}, 0.0));
 }
 `;

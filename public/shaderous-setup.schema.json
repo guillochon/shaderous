@@ -75,7 +75,7 @@
       3
      ],
      "title": "Dimensions",
-     "description": "One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a periodic box of a barotropic or ideal gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3 (plans/four-dimensional.md)"
+     "description": "One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a box of a barotropic or ideal gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3, and the faces along w, v and u (periodic unless domain.hyper.bc says otherwise) and the obstacles in it (balls, cylinders and boxes in its own coordinates) in domain.hyper too (plans/four-dimensional.md)"
     },
     "n": {
      "type": "integer",
@@ -178,7 +178,8 @@
           "tube",
           "shear",
           "blast",
-          "pulse"
+          "pulse",
+          "layers"
          ]
         },
         "amp": {
@@ -231,9 +232,108 @@
         },
         "energy": {
          "type": "number"
+        },
+        "rhoTop": {
+         "type": "number"
+        },
+        "rhoBottom": {
+         "type": "number"
         }
        },
        "additionalProperties": false
+      },
+      "bc": {
+       "type": "object",
+       "properties": {
+        "lo": {
+         "type": "array",
+         "items": {
+          "enum": [
+           0,
+           1,
+           2,
+           3,
+           4
+          ]
+         },
+         "maxItems": 3
+        },
+        "hi": {
+         "type": "array",
+         "items": {
+          "enum": [
+           0,
+           1,
+           2,
+           3,
+           4
+          ]
+         },
+         "maxItems": 3
+        }
+       },
+       "additionalProperties": false
+      },
+      "obstacles": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "shape": {
+          "enum": [
+           "ball",
+           "box"
+          ]
+         },
+         "center": {
+          "type": "array",
+          "items": {
+           "type": "number"
+          },
+          "maxItems": 6
+         },
+         "radius": {
+          "type": "number"
+         },
+         "axes": {
+          "type": "array",
+          "items": {
+           "type": "integer"
+          },
+          "maxItems": 6
+         },
+         "min": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "null"
+            },
+            {
+             "type": "number"
+            }
+           ]
+          },
+          "maxItems": 6
+         },
+         "max": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "null"
+            },
+            {
+             "type": "number"
+            }
+           ]
+          },
+          "maxItems": 6
+         }
+        },
+        "additionalProperties": false
+       },
+       "maxItems": 8
       }
      },
      "additionalProperties": false

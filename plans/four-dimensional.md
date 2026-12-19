@@ -23,6 +23,7 @@ and 6 are experimental, at small `n` (section 3, memory).
 | 3 | D-dimensional OU driving, diagnostics, presets (4D) | Small |
 | 4 | Adiabatic, fp16 storage, 128^4 | Medium |
 | 5 | Checks: convergence, diagonal shock tube, density-PDF width against Mach (4D); a 4D shock tube and Kelvin-Helmholtz preset | Small |
+| 5b | Walls, obstacles and a uniform field (done 2026-12-19, section 3); presets `rayleigh-taylor-4d` and `hypersphere-4d` | Small |
 | 6 | 128^4 production runs (locally at fp16, or fp32 on a Runpod pod); a 48^5 run if 4D works | Small |
 
 Roughly one to two weeks of sessions in all; being generic in D adds a day or two over a 4D-only
@@ -34,8 +35,8 @@ solver, mostly in the generator and the display's sliders.
   texture uses in the WGSL), and `ndim` is `1 | 2 | 3` in `domain.ts`, the setup compiler and
   the UI. A 128^4 grid also cannot be a 3D texture: its fourth axis folded into z is 16384 deep,
   past the 2048 limit. Generalising all of it is months of work for one kind of run.
-- Adaptive refinement, self-gravity, MHD, radiation, species, cooling, walls, point masses,
-  sources and stars in `SimN`. Each is refused (section 4).
+- Adaptive refinement, self-gravity, MHD, radiation, species, cooling, moving walls, point
+  masses, sources and stars in `SimN` (walls, obstacles and a uniform field came in stage 5b). Each is refused (section 4).
 - Sharing kernels with the 3D solver. The `SimN` path is its own code; shared pieces are copied
   and adapted, so the 3D passes never take extra axes into account.
 - Turbulence science above 4D. At the sizes memory allows (section 3), 6D has no inertial range
@@ -110,7 +111,21 @@ each one.
 - **Time step.** CFL on `sum_a (|v_a| + c) / dx`, reduced over the grid. Courant number 0.3 to
   start at D = 4, as unsplit schemes allow less as D grows; scale it about as 1/D and check at
   D = 5, 6 with the sound wave.
-- **Boundaries.** Periodic on every axis; ghost cells are not stored, the stencil wraps.
+- **Boundaries.** Periodic by default; ghost cells are not stored, the stencil wraps. Since stage
+  5b each face may be outflow, outflow only, reflecting or no-slip (codes 1 to 4 of
+  `hydro/boundary.wgsl`; periodic faces in pairs): x, y, z from `domain.bc`, the axes past z
+  from `domain.hyper.bc`. A neighbor past a face is made where it is loaded: the edge cell at an
+  open face, the mirror image at a wall, in hydrostatic balance along a uniform field
+  (p + rho g d, Athena++'s rt.cpp), and the flux through a wall face is taken between the cell
+  and its own mirror, so no mass crosses it.
+- **Obstacles (stage 5b).** Up to 8 balls (a subset of the axes makes them cylinders) and boxes
+  (bounds, null unbounded) in `domain.hyper.obstacles`, tested in the shader from each cell's
+  coordinates, so they cost no memory. A solid cell is held and skipped; the gas beside it sees
+  its own mirror image, as at a wall. The cut marks solid cells and the renderer draws them as a
+  body.
+- **Uniform field (stage 5b).** `physics.gext` along x, y, z: half a kick in the predictor, then
+  dt g times the mean of the old and new density, and the work from the face mass fluxes, so the
+  total energy with the potential (a new diagnostic channel) is kept to rounding.
 - **Ideal gas (stage 4).** The total energy is stored, the face pressure reconstructed, and the
   flux is the uniform grid's HLLC, blended toward HLL at shocks by its shock detector (the
   carbuncle fix), or HLL when the run asks. No dual energy: where E minus the kinetic energy
@@ -313,3 +328,8 @@ Stage 5 (done 2026-12-18): checks 2, 3 and 5, and two presets.
    carries to 4D. That it does or does not is a result worth reporting either way.
 6. Unit test: a `hyper` config round-trips through the link and is refused with every non-goal
    option set, and with `dims` 0 or 7.
+7. Walls, obstacles and the field (`hyper-walls`, stage 5b): reflecting faces along w equal the
+   mirror-symmetric periodic box twice as long (1.2e-7), an obstacle filling half of a periodic
+   box equals the walled box bit for bit, closed 4D and 5D boxes with a ball and a blast keep
+   mass and energy to 4e-8, layers at rest in the field stay at Mach 7e-4 to t = 1 and an
+   isothermal atmosphere at 5e-5, and uniform gas falls freely at -g t.

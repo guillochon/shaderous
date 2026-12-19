@@ -1,13 +1,14 @@
 // Initial states for a box on the D-dimensional solver, as a setup document gives them
 // (domain.hyper.init; src/setup/spec.ts HyperSetup): gas at rest, a sound wave along the
 // diagonal, random velocity modes (decaying turbulence), shock tubes along the diagonal, a
-// Kelvin-Helmholtz shear layer, a blast or a pulse of sound at the centre. Each is a function of the D coordinates of a cell's center,
-// relative to the box center (HyperSpec.init).
-import type { HyperSpec } from '../problems/types';
+// Kelvin-Helmholtz shear layer, a blast or a pulse of sound at the centre, Rayleigh-Taylor
+// layers. Each is a function of the D coordinates of a cell's center, relative to the box center
+// (HyperSpec.init).
+import type { HyperObstacle, HyperSpec } from '../problems/types';
 
 export interface HyperInitSetup {
-  /** 'rest' (the default), 'wave', 'modes', 'tube', 'shear', 'blast' or 'pulse'. */
-  kind?: 'rest' | 'wave' | 'modes' | 'tube' | 'shear' | 'blast' | 'pulse';
+  /** 'rest' (the default: the background, moving at its velocity along x, y and z), 'wave', 'modes', 'tube', 'shear', 'blast', 'pulse' or 'layers'. */
+  kind?: 'rest' | 'wave' | 'modes' | 'tube' | 'shear' | 'blast' | 'pulse' | 'layers';
   /** wave: the relative amplitude of the density; modes: the rms Mach number. */
   amp?: number;
   /** modes: the shell of wavenumbers, in units of the box (default 1 to 2), and how many modes (default 12). */
@@ -32,6 +33,15 @@ export interface HyperInitSetup {
   zmod?: number;
   /** blast: the energy released (default 1). */
   energy?: number;
+  /**
+   * layers: heavy gas (rhoTop, default 2) over light (rhoBottom, default 1) in hydrostatic balance
+   * with the uniform field (down: -z, or -y in two dimensions), the background's pressure at the
+   * interface through the middle; the kick (amp, default 0.05) along the vertical,
+   * -amp * prod over the other axes of (1 + cos(2 pi modes x)) / 2 * (1 + cos(2 pi h)) / 2, `modes`
+   * wavelengths across (default 2), vanishing at the top and bottom of a unit box.
+   */
+  rhoTop?: number;
+  rhoBottom?: number;
 }
 
 export interface HyperSetup {
@@ -40,6 +50,10 @@ export interface HyperSetup {
   /** 'f32' (the default) or 'f16': HyperSpec.precision. */
   precision?: 'f32' | 'f16';
   init?: HyperInitSetup;
+  /** The faces of the axes past z (w, v, u): HyperSpec.bc. */
+  bc?: { lo: number[]; hi: number[] };
+  /** Solid obstacles: HyperSpec.obstacles. */
+  obstacles?: HyperObstacle[];
 }
 
 /** A small deterministic generator (mulberry32). */
@@ -85,14 +99,43 @@ export function shellModes(D: number, kMin: number, kMax: number, count: number,
  * give the others. (The pressure is that of a gas with energy; a barotropic gas's follows its
  * density.)
  */
-export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; p0: number; cs: number; box: number }): HyperSpec {
+export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; p0: number; cs: number; box: number; v0?: readonly number[]; g?: readonly number[] }): HyperSpec {
   const D = h.dims;
   const init = h.init ?? {};
   const kind = init.kind ?? 'rest';
   const { rho0, p0, cs, box } = ctx;
-  const spec: HyperSpec = { dims: D, ...(h.nw !== undefined ? { nw: h.nw } : {}), ...(h.precision !== undefined ? { precision: h.precision } : {}) };
+  const spec: HyperSpec = {
+    dims: D,
+    ...(h.nw !== undefined ? { nw: h.nw } : {}),
+    ...(h.precision !== undefined ? { precision: h.precision } : {}),
+    ...(h.bc ? { bc: { lo: [...h.bc.lo], hi: [...h.bc.hi] } } : {}),
+    ...(h.obstacles?.length ? { obstacles: h.obstacles.map((o) => ({ ...o })) } : {}),
+  };
   if (kind === 'rest') {
-    spec.init = () => () => ({ rho: rho0, v: new Array(D).fill(0), p: p0 });
+    // (The background's velocity along x, y and z: a stream, past an obstacle say.)
+    const v = [...Array(D).keys()].map((a) => (a < 3 ? (ctx.v0?.[a] ?? 0) : 0));
+    spec.init = () => () => ({ rho: rho0, v, p: p0 });
+    return spec;
+  }
+  if (kind === 'layers') {
+    // The uniform grid's Rayleigh-Taylor (setup/parts/flows/rayleigh_taylor.ts) in D dimensions:
+    // up is the last of x, y, z, and the kick's factor across is a product over every other axis.
+    const up = Math.min(D, 3) - 1;
+    const g = -(ctx.g?.[up] ?? 0);
+    const top = init.rhoTop ?? 2;
+    const bottom = init.rhoBottom ?? 1;
+    const amp = init.amp ?? 0.05;
+    const k = 2 * Math.round(init.modes ?? 2);
+    spec.init = () => (x) => {
+      const hgt = x[up];
+      const rho = hgt > 0 ? top : bottom;
+      let across = 1;
+      for (let a = 0; a < D; a++) if (a !== up) across *= 0.5 * (1 + Math.cos(k * Math.PI * x[a]));
+      const v = new Array<number>(D).fill(0);
+      v[up] = -amp * across * 0.5 * (1 + Math.cos(2 * Math.PI * hgt));
+      // Hydrostatic: dp/dh = -rho g, continuous across the interface.
+      return { rho, v, p: p0 - g * rho * hgt };
+    };
     return spec;
   }
   // (Wavevectors in units of 2 pi / box: the box must be as long along every axis, nw = n.)

@@ -26,7 +26,29 @@ export interface HyperSpec {
    * init along x, y and z, at rest along the others.
    */
   init?: (params: Record<string, number>) => (x: readonly number[]) => { rho: number; v: readonly number[]; p?: number };
+  /**
+   * The faces of the axes past z (w, v, u), in the codes of P.bc_lo and P.bc_hi: 0 periodic (the
+   * default), 1 outflow, 2 reflecting, 3 outflow only, 4 no slip. Those of x, y and z are the
+   * run's (SimConfig.bcLo, bcHi).
+   */
+  bc?: { lo: number[]; hi: number[] };
+  /** Solid obstacles the gas reflects off (src/hyper/gen.ts), at most HYPER_MAX_OBSTACLES. */
+  obstacles?: HyperObstacle[];
 }
+
+/**
+ * A solid obstacle in a box on the D-dimensional solver, in coordinates relative to the box
+ * center. 'ball': the points within `radius` of `center` (default the center), the distance
+ * taken over `axes` alone (default all): over x and y alone, a cylinder through every other
+ * axis. 'box': the points between `min` and `max` along each axis, null (or a missing entry)
+ * unbounded on that side.
+ */
+export type HyperObstacle =
+  | { shape: 'ball'; center?: number[]; radius: number; axes?: number[] }
+  | { shape: 'box'; min?: (number | null)[]; max?: (number | null)[] };
+
+/** Most obstacles in a box on the D-dimensional solver: each is tested in the shader, unrolled. */
+export const HYPER_MAX_OBSTACLES = 8;
 
 export interface Prim {
   rho: number;

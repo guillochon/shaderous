@@ -1,0 +1,68 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "rayleigh-taylor-4d",
+  "name": "Rayleigh-Taylor in four dimensions",
+  "group": "Instabilities",
+  "family": "rayleigh-taylor",
+  "familyName": "Rayleigh-Taylor",
+  "variant": "Four dimensions",
+  "blurb": "Heavy gas over light gas in a downward pull, in a 64^4 box with walls at the top and bottom: Rayleigh-Taylor fingers and bubbles seeded along w as well as x and y. Slide the cut along w to move through the lattice of fingers.",
+  "about": [
+    "Put a heavy fluid on top of a light one in a downward pull and the arrangement cannot last: any ripple on the boundary lets the heavy fluid sink and the light fluid rise. This is the Rayleigh-Taylor instability, which shapes mushroom clouds, the fingers of the Crab Nebula, rising salt domes and the squeeze of a fusion pellet. Here it runs in a box of four dimensions: besides left-right, front-back and up-down there is a fourth direction, w, also at right angles to the others, and the ripple varies along it too. The heavy gas falls in a lattice of narrow fingers and the light gas rises around them in sheets. The screen shows a three-dimensional slice through the four-dimensional box at one place along w; slide the cut along w and you move through the lattice, from slices through the falling fingers to slices where the seed was zero everywhere and the light gas rises across the whole width. The three-dimensional run of the same layers is the Standard variant.",
+    "The box is a unit 4-cube, $64^4$ cells (each $1/64$ a side, 1.3 GB of the GPU's memory at single precision), on the D-dimensional solver. Up is $z$; the faces at the top and bottom are reflecting walls and $x$, $y$ and $w$ are periodic. An ideal gas with $\\gamma = 1.4$ fills it, in a uniform downward acceleration $g = 0.5$ (no self-gravity). The layers start in hydrostatic balance: $\\rho_\\mathrm{top} = 2$ above the interface through the middle and $\\rho_\\mathrm{bottom} = 1$ below, with $p = 2.5 - g\\rho h$ at height $h$, continuous across the interface, 2.75 at the bottom wall and 2.0 at the top. The seed is a vertical velocity $$v_z = -A \\prod_{a \\in \\{x, y, w\\}} \\tfrac{1}{2}\\bigl[1 + \\cos(4\\pi a)\\bigr] \\cdot \\tfrac{1}{2}\\bigl[1 + \\cos(2\\pi h)\\bigr]$$ with $A = 0.05$: the Standard variant's, with a factor in $w$ added. It peaks at 0.05 where the heavy fingers fall, at $x, y, w \\in \\{0, \\pm\\tfrac{1}{2}\\}$, vanishes on the planes $x$, $y$ or $w = \\pm\\tfrac{1}{4}$, where the light gas rises, and vanishes at both walls. The cut opens at $w = 1/128$, through the fingers; at $w = \\pm\\tfrac{1}{4}$ (the cut at 0.25 or 0.75) the seed is zero across the whole slice. The Atwood number is $A_t = 1/3$, and the product holds waves of wavenumber $4\\pi$, $4\\pi\\sqrt{2}$ and $4\\pi\\sqrt{3}$, whose linear growth rates $\\sigma = \\sqrt{A_t g k}$ (incompressible, sharp interface) are 1.45, 1.72 and 1.91. The walls are mirror images of the cells beside them whose pressure is in hydrostatic balance with them, $p + \\rho g d$ a distance $d$ below, as Athena++ does; gravity kicks the half step and the step, and its work is taken from the mass fluxes through each cell's faces, so that the total energy with the potential is kept: to $10^{-7}$ over the run's 2500 steps, and layers at rest stay at rest to a Mach number of $7 \\times 10^{-4}$ (the solver's check hyper-walls). There is no viscosity, surface tension, diffusion or passive tracer: the density shows the two gases. At 32 cells to a wavelength of the seed the large fingers and bubbles are resolved, while the mixing at their edges is the solver's own dissipation and does not converge.",
+    "**Physics:** [Rayleigh–Taylor instability](https://en.wikipedia.org/wiki/Rayleigh%E2%80%93Taylor_instability), [the Atwood number](https://en.wikipedia.org/wiki/Atwood_number) and [four-dimensional space](https://en.wikipedia.org/wiki/Four-dimensional_space) on Wikipedia; Heyl, [Astrophysical Processes](https://github.com/Open-Astrophysics-Bookshelf/astrophysical_processes_notes/blob/master/astrophysical_processes_notes.pdf), “Gravity Waves and Rayleigh-Taylor Instability”, p. 183. **Numerics and code:** Zingale, [Introduction to Computational Astrophysical Hydrodynamics, chapter 8](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=137), on the reconstruction, Riemann solvers and update this code uses; the same problem in [pyro](https://github.com/python-hydro/pyro2/blob/main/pyro/compressible/problems/rt.py) and in [Athena++](https://github.com/PrincetonUniversity/athena/blob/master/src/pgen/rt.cpp), whose boundary functions set the walls' pressure in hydrostatic balance as this run does. **Research:** Stone & Gardiner (2007), [Nonlinear evolution of the magnetohydrodynamic Rayleigh-Taylor instability](https://arxiv.org/abs/0707.1022), whose hydrodynamic runs are the three-dimensional, field-free form of this setup; Berera, Ho & Clark (2020), [Homogeneous isotropic turbulence in four spatial dimensions](https://arxiv.org/abs/2007.10953), on the turbulence a four-dimensional mixing layer would cascade into."
+  ],
+  "domain": {
+    "box": 1,
+    "n": 64,
+    "bc": {
+      "lo": [
+        0,
+        0,
+        2
+      ],
+      "hi": [
+        0,
+        0,
+        2
+      ]
+    },
+    "hyper": {
+      "dims": 4,
+      "init": {
+        "kind": "layers",
+        "rhoTop": 2,
+        "rhoBottom": 1,
+        "amp": 0.05,
+        "modes": 2
+      }
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.4
+    },
+    "gravity": "off",
+    "G": 0,
+    "gext": {
+      "down": 0.5
+    }
+  },
+  "background": {
+    "rho": 1,
+    "p": 2.5
+  },
+  "parts": [],
+  "run": {
+    "tEnd": 4,
+    "checkpointDt": 0.2
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "slice",
+    "axis": 1
+  }
+}
