@@ -1,4 +1,5 @@
-// A setup's long description (SetupSpec.about): paragraphs of plain text in which links are
+// A setup's long description (SetupSpec.about): parts of plain text, each one or more paragraphs
+// split by a blank line, in which links are
 // written [text](https://...), labels **text**, and math in TeX: $...$ in the line, $$...$$ on a
 // line of its own (\$ is a dollar sign). Built as DOM nodes, never as HTML, so a shared document
 // cannot put markup in the page; KaTeX draws the math, loaded only when a description opens. It
@@ -56,9 +57,20 @@ export async function renderMath(root: HTMLElement) {
   }
 }
 
-/** The description's paragraphs, ready to put in an element. */
+/** A blank line splits a part into paragraphs, unless it only sets off a formula on a line of its own. */
+const BREAK = /(?<!\$\$[ \t]*)\n[ \t]*\n(?![ \t]*\$\$)/;
+
+/** A part's paragraphs, as text. */
+export const paragraphs = (part: string): string[] => part.split(BREAK).map((t) => t.trim()).filter(Boolean);
+
+/** The description's paragraphs, ready to put in an element. Those of the last part (the further reading) are marked. */
 export function aboutNodes(about: readonly string[] | undefined): HTMLParagraphElement[] {
-  return (about ?? []).filter((t) => t.trim()).map(paragraph);
+  const parts = (about ?? []).filter((t) => t.trim());
+  return parts.flatMap((part, i) => paragraphs(part).map((t) => {
+    const p = paragraph(t);
+    if (i === parts.length - 1 && parts.length > 1) p.className = 'about-reading';
+    return p;
+  }));
 }
 
 /** Whether a setup has a long description to open. */

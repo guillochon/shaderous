@@ -3,7 +3,8 @@
 ## Presets
 
 Every new preset (a file in `src/presets/`, every variant included) gets an `about`: the long
-description, three paragraphs in this order (docs/setups.md says where it shows):
+description, three parts in this order (docs/setups.md says where it shows). A part is one
+string in the JSON and may hold several paragraphs, split by a blank line (`\n\n`):
 
 1. **Overview, for anyone.** What the setup is, what happens when it runs, and where the
    phenomenon is seen in nature or engineering. No equations, no jargon a curious non-physicist
@@ -13,7 +14,7 @@ description, three paragraphs in this order (docs/setups.md says where it shows)
    on and which is left out (viscosity, cooling, gravity, fields...), and what that means for
    the result (convergence, what the run can and cannot show). Every number must match the
    preset file and the code that builds it: read them, do not recall them.
-3. **Further reading**, in labelled groups, in this order: **Physics** (what the phenomenon is),
+3. **Further reading**, in labeled groups, in this order: **Physics** (what the phenomenon is),
    **Numerics and code** (how a code like this one solves it, and codes that set the same
    problem up), **Research** (the papers the setup comes from; two or three at most). Each
    group starts with its label in bold (`**Physics:**`). Links are written `[text](https://...)`;
@@ -23,11 +24,46 @@ Math is TeX, drawn by KaTeX: `$...$` in the line for a symbol or a short relatio
 (`$\gamma = 1.4$`, `$|y| < 0.25$`), `$$...$$` on a line of its own for anything with a fraction,
 root, sum or integral, or longer than a short relation. Symbols in the text are TeX too, not
 Unicode look-alikes (`$\rho_1$`, not ρ₁). In the JSON every backslash is doubled
-(`"$\\rho_1$"`); `\$` is a literal dollar sign. No math in the first paragraph. Open the
+(`"$\\rho_1$"`); `\$` is a literal dollar sign. No math in the first part. Open the
 description in the page and check that every formula draws: one KaTeX cannot read is shown as
-grey TeX.
+gray TeX.
 
 A variant that changes the preset it extends needs its own `about`: it is not inherited.
+
+### Writing style
+
+The `blurb` and every part of the `about` follow the manuscript writing style in
+[paper/.cursor/rules/writing-style.mdc](paper/.cursor/rules/writing-style.mdc): its readability
+rules 1 to 8, American spelling, singular "they" for authors, and its words to avoid. Read that
+file before you write or edit a description, and apply it to every sentence. In short:
+
+1. Only people get the human verbs. A flow, solver, test, star or gas does not ask, want, see,
+   hear, know, forgive, buy or care. Make a named author the subject, or use a plain verb for
+   what the thing does: drives, sets, limits, requires, is sensitive to.
+2. Keep the optional "that": "the gas that the jet pushes aside", "they showed that the rate is
+   low".
+3. Keep subject, verb and object close. Move a long clause, parenthetical or list of numbers to
+   the end of the sentence or to a sentence of its own. Do not split related clauses only
+   because a colon or a semicolon joins them.
+4. At most two nouns in a modifier chain, hyphenated compounds included: "the shock that the
+   jet drives into the cloud", not "the jet-driven cloud shock front".
+5. Prefer the phrase that most people in the field would write. A metaphor only where it
+   explains something.
+6. Do not turn nouns into verbs on the fly ("we footnote"); established jargon (fold, bin,
+   detrend) is fine.
+7. Do not compress to fit the 4000-character limit of a part: cut a side point instead.
+8. No paragraph longer than 200 words, and fewer with display math (the dialog is about 15 words
+   wide; the unit test enforces the 200). Break a long technical setup where its topic shifts:
+   the box and the gas, then the seed or perturbation, then the physics left out and what that
+   means for the result. Break the further reading before a group label when it runs long.
+   Where the new paragraph would open with "it" or "this", name the subject again.
+
+Spell the American way ("color", "modeling", "labeled", "center", "gray"), except in the title
+of a cited work. Never "honestly" or "trap" and their variants, and none of the words that mark
+machine-written prose ("delve", "tapestry", "crucially", "notably", "seamlessly",
+"groundbreaking"). Do not call a setup or a result "novel" or "first" without a source.
+Reread each paragraph that you touched for rules 1, 2 and 4. `tests/unit/preset_about.test.ts`
+checks the mechanical part: paragraph length, spelling, the banned words and pronouns.
 
 ### Sources for the further reading
 

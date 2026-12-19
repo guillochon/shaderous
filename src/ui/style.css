@@ -109,7 +109,8 @@ input[type='checkbox'] { margin: 0 6px 0 0; }
 .about-dlg-x { margin-left: auto; width: 28px; height: 26px; padding: 0; font-size: 18px; line-height: 1; }
 .about-dlg-body { overflow-y: auto; scrollbar-width: thin; padding: 16px 20px 20px; font-size: 15px; line-height: 1.6; }
 .about-dlg-body p { margin: 0 0 14px; text-align: justify; hyphens: auto; overflow-wrap: break-word; }
-.about-dlg-body p:last-child { margin-bottom: 0; font-size: 14px; }
+.about-dlg-body p:last-child { margin-bottom: 0; }
+.about-dlg-body p.about-reading { font-size: 14px; }
 .about-dlg-body strong { font-weight: 600; }
 /* Math (KaTeX): in the line at the text's size; a long formula on a line of its own, scrolling sideways if it must. */
 .about-dlg-body .katex { font-size: 1.08em; }
