@@ -1,0 +1,112 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "wake-4d",
+  "name": "Wakes of a ring and a Clifford torus, kept blowing",
+  "group": "Shocks and blasts",
+  "family": "hypersphere",
+  "familyName": "Mach 3 flow past a hypersphere",
+  "variant": "Unsteady wakes of a ring and a Clifford torus (Mach 0.6, kept blowing)",
+  "blurb": "A wind at 0.6 to 0.75 times the speed of sound, kept blowing by a steady push, streams through a four-dimensional box past a ring turned into w and a Clifford torus. Their wakes never settle: they flap and shed eddies for as long as the run goes. Turn on View, Mode, Hypervolume to see every w at once.",
+  "domain": {
+    "box": 1,
+    "n": 64,
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    },
+    "hyper": {
+      "dims": 4,
+      "bc": {
+        "lo": [
+          0
+        ],
+        "hi": [
+          0
+        ]
+      },
+      "obstacles": [
+        {
+          "shape": "torus",
+          "center": [
+            -0.25,
+            0,
+            0,
+            0
+          ],
+          "radius": 0.18,
+          "tube": 0.07,
+          "axes": [
+            1,
+            3
+          ]
+        },
+        {
+          "shape": "torus",
+          "center": [
+            0.12,
+            0,
+            0,
+            0.25
+          ],
+          "radius": 0.12,
+          "tube": 0.06,
+          "axes": [
+            0,
+            1
+          ],
+          "radius2": 0.12,
+          "axes2": [
+            2,
+            3
+          ]
+        }
+      ]
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.4
+    },
+    "gravity": "off",
+    "G": 0,
+    "gext": [
+      0.008,
+      0,
+      0
+    ]
+  },
+  "background": {
+    "rho": 1,
+    "p": 0.714286,
+    "v": [
+      0.6,
+      0.024,
+      0
+    ]
+  },
+  "parts": [],
+  "run": {
+    "tEnd": 40,
+    "checkpointDt": 0.5
+  },
+  "view": {
+    "field": 0,
+    "log": false,
+    "mode": "volume"
+  },
+  "about": [
+    "A wind blows through a box of four dimensions past two solid bodies that only four dimensions can hold: a ring turned so that it lies partly along the fourth direction, and a Clifford torus, a doughnut made of two circles at once. Behind a blunt body a wind cannot follow the surface: it breaks away from it, and the sheets of fast gas that leave each side roll up into eddies that are shed one after another, first from one side then from the other. That is the wake that makes flags flutter, telephone wires hum, chimneys sway and clouds behind an island curl into a chain of whirls. Here the wind is kept blowing by a steady push, and the box wraps round on itself in every direction, so the wakes never run out of wind and never settle: they flap, tangle and feed the body downstream for as long as the run goes. Slide the cut along w to see the bodies come and go, or pick Hypervolume in the Mode menu to see every w at once, colored by where along w the gas lies.",
+    "The box is a unit hypercube of $64^4$ cells, periodic along all four axes $x$, $y$, $z$ and $w$, so a body sits in the wake of the copies of both bodies upstream. The gas is ideal with $\\gamma = 1.4$, starting at $\\rho = 1$ and $p = 1/\\gamma \\approx 0.714$, a sound speed of 1, moving at $\\mathbf{v} = (0.6, 0.024, 0, 0)$: Mach 0.6, tilted by 4% toward $y$ so that the flow does not start symmetric about the bodies (the seed of the shedding). A uniform acceleration $g_x = 0.008$ along $x$ stands for the pressure drop that drives a wind tunnel; it nearly balances the bodies' drag, so the wind does not die away: it speeds up only slowly, to a mean Mach number of about 0.74 by $t = 40$. The ring has radius 0.18 and tube radius 0.07, in the $y$-$w$ plane, centered at $(-0.25, 0, 0, 0)$; the Clifford torus is centered at $(0.12, 0, 0, 0.25)$, the set of points with\n\n$$\\left(\\sqrt{(x - 0.12)^2 + y^2} - 0.12\\right)^2 + \\left(\\sqrt{z^2 + (w - 0.25)^2} - 0.12\\right)^2 < 0.06^2.$$\n\nBoth are reflecting solid walls. There is no viscosity, no heat conduction and no gravity besides the push: the only friction is the scheme's own numerical viscosity, a few cells wide, so the Reynolds number is set by the grid (the ring's tube is about 9 cells across) and the wakes are those of a high but unresolved Reynolds number. The eddies' sizes and the shedding's frequency are not converged, and a finer grid gives smaller eddies. The push's work ends up as heat through the eddies, so the gas warms slowly and its Mach number drifts over a long run.",
+    "**Physics:** [Kármán vortex street](https://en.wikipedia.org/wiki/K%C3%A1rm%C3%A1n_vortex_street#Analysis) (Wikipedia: the shedding behind a cylinder, and how it changes with the Reynolds number); [Vortex shedding](https://en.wikipedia.org/wiki/Vortex_shedding#Dimensional_frequency_of_vortex_shedding) (Wikipedia: its frequency, the Strouhal number); [Clifford torus](https://en.wikipedia.org/wiki/Clifford_torus) (Wikipedia). **Numerics and code:** Zingale, [Introduction to Computational Astrophysical Hydrodynamics](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=137), chapter 8 (finite-volume methods for the Euler equations, as here); Mocz, [Lattice Boltzmann fluid simulation](https://github.com/pmocz/latticeboltzmann-python) (a short Python code of a wind past a cylinder in a periodic box, with no inlet, as here); Barba's group, [12 steps to Navier-Stokes, step 12: channel flow](https://github.com/barbagroup/CFDPython/blob/master/lessons/15_Step_12.ipynb) (a periodic flow driven by a uniform force standing for a pressure drop). **Research:** Wang, Triantafyllou & Karniadakis (2026), [Suppression of vortex shedding in compressible flow past a sphere](https://arxiv.org/abs/2612.00777) (a sphere still sheds at Mach 0.3 and 0.8); Barkley (2005), [Confined three-dimensional stability analysis of the cylinder wake](https://arxiv.org/abs/physics/0405153)."
+  ]
+}
