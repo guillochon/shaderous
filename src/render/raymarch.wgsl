@@ -342,7 +342,11 @@ fn iso_step(im: ptr<function, IsoMarch>, p: vec3<f32>, s: vec4<f32>, rd: vec3<f3
       }
       let neg = C.sc.x == 0.0 && s.r < zero;
       let sa = C.fwd.w * keep;
-      col += (1.0 - alpha) * sa * iso_shade(h, rd, level_color(k, neg), C.o.x != 0.0, nh);
+      // (In a hypervolume, colored by where along w the gas there peaks, as the fog: the level's
+      // gray, tinted; the color map is the wheel of w, not the levels'.)
+      var base = level_color(k, neg);
+      if (C.gl.w != 0.0) { base = vol_hue(level_at(k, neg), textureSampleLevel(HUE, S, h + 0.5, 0.0)); }
+      col += (1.0 - alpha) * sa * iso_shade(h, rd, base, C.o.x != 0.0, nh);
       alpha += (1.0 - alpha) * sa;
     }
   }

@@ -54,11 +54,14 @@ fn vs(@builtin(vertex_index) i: u32) -> VOut {
 // The color of contour level k (counted from 1): C.k.x levels evenly spaced in log10 |value| from
 // C.k.y to C.k.z, the ends left out. `neg`: the level of a field of either sign taken below zero.
 fn level_color(k: f32, neg: bool) -> vec3<f32> {
+  return textureSampleLevel(TF, S, vec2<f32>(level_at(k, neg), 0.5), 0.0).rgb;
+}
+// Where contour level k lies on the color scale, 0 to 1.
+fn level_at(k: f32, neg: bool) -> f32 {
   let lg = C.k.y + k * (C.k.z - C.k.y) / (C.k.x + 1.0);
   var x = select(pow(10.0, lg), -pow(10.0, lg), neg);
   if (C.sc.x != 0.0) { x = lg; }
-  let t = clamp((x - C.sc.y) / max(C.sc.z - C.sc.y, 1.0e-20), 0.0, 1.0);
-  return textureSampleLevel(TF, S, vec2<f32>(t, 0.5), 0.0).rgb;
+  return clamp((x - C.sc.y) / max(C.sc.z - C.sc.y, 1.0e-20), 0.0, 1.0);
 }
 // Obstacles: the field volume holds -1 in solid cells.
 const SOLID = vec3<f32>(0.34, 0.37, 0.43);
