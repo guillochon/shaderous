@@ -81,8 +81,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const opt = (v: string | number, label: string) => `<option value="${v}">${label}</option>`;
 
 // A labeled control: small caption above the input, laid out on a two- or three-column grid.
-const field = (label: string, control: string, id = '', tip = '') =>
-  `<label class="f"${id ? ` id="${id}"` : ''}${tip ? ` title="${tip}"` : ''}><span>${label}</span>${control}</label>`;
+const field = (label: string, control: string, id = '', tip = '', hidden = false) =>
+  `<label class="f"${id ? ` id="${id}"` : ''}${tip ? ` title="${tip}"` : ''}${hidden ? ' hidden' : ''}><span>${label}</span>${control}</label>`;
 const select = (id: string, options: string, tip = '') => `<select id="${id}"${tip ? ` title="${tip}"` : ''}>${options}</select>`;
 /**
  * A number field. A `step` in attrs is the change per click of its arrows (1 without one); a
@@ -240,16 +240,16 @@ side.innerHTML = `
       ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), '', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
-      ${['w', 'v', 'u'].map((a, j) => field(`Cut along ${a}`, `<input id="cut${a}" type="range" min="0" max="0.999" step="0.001" />`, `row-cut${a}`, `A box of ${j + 4} or more dimensions: where the three-dimensional cut the page shows sits along ${a}, the ${['fourth', 'fifth', 'sixth'][j]} axis, as a fraction of the box. It moves to the nearest cell, and changes only what is shown, so a paused run can be scrubbed through`)).join('\n      ')}
-      ${field('Peak of', select('hvpeak', opt('density', 'Density') + opt('specific', 'Temperature') + opt('internal', 'Pressure') + opt('speed', 'Speed') + opt('mach', 'Mach number') + opt('kinetic', 'Kinetic energy')), 'row-hvpeak', 'Hypervolume: the quantity whose largest value along w (and v and u) picks the cell each point shows. An ideal gas’s pressure and temperature go as its internal energy per volume and per mass')}
-      ${['x', 'y', 'z'].map((a) => field(`Turn ${a}w`, `<input id="hvrot${a}" type="range" min="-90" max="90" step="1" />`, `row-hvrot${a}`, `Hypervolume: turn the box in the ${a}–w plane, by -90 to 90 degrees, so the peaks are taken along a turned direction of the four-dimensional box (at 90 the drawn ${a} axis is w). The cells nearest each point are read, without interpolation`)).join('\n      ')}
-      ${field('Tilt', '<input id="cuttilt" type="range" min="0" max="90" step="1" />', 'row-cuttilt', 'A box of four or more dimensions: turn the cut’s x axis toward w, about the middle of the box, by 0 to 90 degrees (at 90 the cut shows w, y and z at the middle of x). A tilted cut samples the cells between linearly, so it is a little smoother than the grid, and its velocities along x and w are along its own turned axes')}
+      ${['w', 'v', 'u'].map((a, j) => field(`Cut along ${a}`, `<input id="cut${a}" type="range" min="0" max="0.999" step="0.001" />`, `row-cut${a}`, `A box of ${j + 4} or more dimensions: where the three-dimensional cut the page shows sits along ${a}, the ${['fourth', 'fifth', 'sixth'][j]} axis, as a fraction of the box. It moves to the nearest cell, and changes only what is shown, so a paused run can be scrubbed through`, true)).join('\n      ')}
+      ${field('Peak of', select('hvpeak', opt('density', 'Density') + opt('specific', 'Temperature') + opt('internal', 'Pressure') + opt('speed', 'Speed') + opt('mach', 'Mach number') + opt('kinetic', 'Kinetic energy')), 'row-hvpeak', 'Hypervolume: the quantity whose largest value along w (and v and u) picks the cell each point shows. An ideal gas’s pressure and temperature go as its internal energy per volume and per mass', true)}
+      ${['x', 'y', 'z'].map((a) => field(`Turn ${a}w`, `<input id="hvrot${a}" type="range" min="-90" max="90" step="1" />`, `row-hvrot${a}`, `Hypervolume: turn the box in the ${a}–w plane, by -90 to 90 degrees, so the peaks are taken along a turned direction of the four-dimensional box (at 90 the drawn ${a} axis is w). The cells nearest each point are read, without interpolation`, true)).join('\n      ')}
+      ${field('Tilt', '<input id="cuttilt" type="range" min="0" max="90" step="1" />', 'row-cuttilt', 'A box of four or more dimensions: turn the cut’s x axis toward w, about the middle of the box, by 0 to 90 degrees (at 90 the cut shows w, y and z at the middle of x). A tilted cut samples the cells between linearly, so it is a little smoother than the grid, and its velocities along x and w are along its own turned axes', true)}
       ${field('Contours', number('ncont', `min="1" max="${MAX_CONTOURS}" step="1"`), 'row-ncont', 'How many contour lines the slice and projection views draw, or isosurfaces the volume view draws, when Contours is on (beside the color bar): evenly spaced in log |value| between the ends of the displayed range, the ends themselves left out. A range reaching zero or below is contoured in |value| over the four decades under its largest magnitude')}
-      ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)')}
-      ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of a run in general relativity (gas around a black hole, or a metric that evolves: stars, black holes in orbit): follow the paths light takes, bent by gravity, in place of straight lines. A hole shows its shadow, and the far side of a disk is seen over and under it. The picture is approximate, and a chip over the view says so. The gas is drawn as fog, and with Contours on its isosurfaces, where the bent rays meet them; field lines, particles, the levels on a tool’s ball and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it')}
-      ${field('Sky', select('sky', opt(1, 'Grid') + opt(2, 'Stars') + opt(0, 'None')), 'row-sky', 'Lensed view: what is seen where a ray leaves the box. Grid: lines of latitude and longitude 15° apart, each quadrant of each hemisphere in its own tint, which shows how the hole turns and mirrors what lies behind it. Stars: points of light. None: the background')}
+      ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)', true)}
+      ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of a run in general relativity (gas around a black hole, or a metric that evolves: stars, black holes in orbit): follow the paths light takes, bent by gravity, in place of straight lines. A hole shows its shadow, and the far side of a disk is seen over and under it. The picture is approximate, and a chip over the view says so. The gas is drawn as fog, and with Contours on its isosurfaces, where the bent rays meet them; field lines, particles, the levels on a tool’s ball and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it', true)}
+      ${field('Sky', select('sky', opt(1, 'Grid') + opt(2, 'Stars') + opt(0, 'None')), 'row-sky', 'Lensed view: what is seen where a ray leaves the box. Grid: lines of latitude and longitude 15° apart, each quadrant of each hemisphere in its own tint, which shows how the hole turns and mirrors what lies behind it. Stars: points of light. None: the background', true)}
       ${field('Surface opacity', '<input id="isoa" type="range" min="0" max="1" step="0.005" />', 'row-isoa', 'Volume view, with Contours on: how opaque each isosurface is. Below 1 the surfaces behind show through')}
-      ${field('Field lines', number('nflines', `min="1" max="${MAX_FIELD_LINES}" step="1"`), 'row-nflines', 'A run with a magnetic field, with Field lines on (beside the color bar): how many lines. In 2D they are contours of the flux function, this many levels: the same magnetic flux passes between any two, so they crowd where the field is strong. In 3D, this many lines traced from seeds that move with the gas, so each stays the same line as the field evolves: thin tubes in the volume view, lines along the field in the plane in the slice view. Colored by the magnetic pressure B^2/2 on a log scale over up to six decades below the strongest, as Guillochon & McCourt (2017) drew theirs: red weak, then yellow, green, cyan, blue, magenta strong')}
+      ${field('Field lines', number('nflines', `min="1" max="${MAX_FIELD_LINES}" step="1"`), 'row-nflines', 'A run with a magnetic field, with Field lines on (beside the color bar): how many lines. In 2D they are contours of the flux function, this many levels: the same magnetic flux passes between any two, so they crowd where the field is strong. In 3D, this many lines traced from seeds that move with the gas, so each stays the same line as the field evolves: thin tubes in the volume view, lines along the field in the plane in the slice view. Colored by the magnetic pressure B^2/2 on a log scale over up to six decades below the strongest, as Guillochon & McCourt (2017) drew theirs: red weak, then yellow, green, cyan, blue, magenta strong', true)}
     </div>
   </details>
 
@@ -328,11 +328,11 @@ $('colorbar').innerHTML = `
     <label class="check" title="Logarithmic color scale"><input id="log" type="checkbox" />Log</label>
     <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view. In the volume view, a metric evolved with the gas has its own blocks outlined in teal, and the gas’s are gray-blue where they are others"><input id="blocks" type="checkbox" checked />Blocks</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
-    <label class="check sub" id="fog-check" title="Volume view: draw the gas as a glowing fog as well as the isosurfaces. Off (the default), the isosurfaces show alone"><input id="fog" type="checkbox" />Fog</label>
-    <label class="check sub" id="exact-check" title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>
+    <label class="check sub" id="fog-check" hidden title="Volume view: draw the gas as a glowing fog as well as the isosurfaces. Off (the default), the isosurfaces show alone"><input id="fog" type="checkbox" />Fog</label>
+    <label class="check sub" id="exact-check" hidden title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>
     <label class="check" title="Volume view: outline the box"><input id="box" type="checkbox" checked />Box</label>
-    <label class="check" id="mirror-check" title="Show the whole configuration: an axisymmetric (R, z) run’s slice across its axis, R from −R_max to R_max (v_R, v_φ, B_R and B_φ change sign there, as the components in the plane); a mirror-symmetric run’s computed part with its mirror images"><input id="mirror" type="checkbox" checked />Mirror</label>
-    <label class="check" id="flines-check" title="Magnetic field lines: tubes in the volume view, lines in the plane in the slice view and in 2D (how many: View, Field lines)"><input id="flines" type="checkbox" />Field lines</label>
+    <label class="check" id="mirror-check" hidden title="Show the whole configuration: an axisymmetric (R, z) run’s slice across its axis, R from −R_max to R_max (v_R, v_φ, B_R and B_φ change sign there, as the components in the plane); a mirror-symmetric run’s computed part with its mirror images"><input id="mirror" type="checkbox" checked />Mirror</label>
+    <label class="check" id="flines-check" hidden title="Magnetic field lines: tubes in the volume view, lines in the plane in the slice view and in 2D (how many: View, Field lines)"><input id="flines" type="checkbox" />Field lines</label>
   </div>
 `;
 
@@ -2248,6 +2248,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       pending = { pick: { id: problemId, n, ndim, levels }, keepPhysics: true };
       running = false;
       setLoadStage('');
+      syncControls();
       return;
     }
     const old = sim;
@@ -2270,6 +2271,9 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     }
     cfg = next;
     if (ndim < 3) view.sliceAxis = 2;
+    // The controls show this run's, not the last one's (nor, on the first load, every one there
+    // is) while it builds.
+    syncControls();
     // The display's pipelines compile alongside the run's own; attach then finds them ready.
     renderer.prefetch(fieldShaderFor(cfg), cfg);
     // Shown as soon as it can be drawn; on the adaptive mesh it starts stepping once its update
@@ -8568,6 +8572,7 @@ function tick(now: number) {
   }
   if (loadingEl.hidden === loading) loadingEl.hidden = !loading;
   if (loading) showLoadingMessage();
+  if (booting && (!loading || pending)) setBooting(false);
   if (!sim || building || headless) return;
   const s = sim;
   if (!running) playSteps = 0;
@@ -8787,6 +8792,20 @@ function followNote(f: Follower): string {
   return `following ${f.run}: last frame ${ago} ago, ${link.framesPerSec.toFixed(1)} frames/s, ${rate}${end}${err}`;
 }
 
+/**
+ * The first load: the controls are grayed out and cannot be used until the first run is ready (or
+ * waits for Run, with Autoload off), or the load fails.
+ */
+let booting = false;
+function setBooting(on: boolean) {
+  booting = on;
+  for (const el of [side, $('rail')]) {
+    el.classList.toggle('booting', on);
+    for (const c of el.querySelectorAll<HTMLElement>(':scope > section, :scope > details, :scope > #colorbar, :scope > #tools')) c.inert = on;
+  }
+}
+if (!headless) setBooting(true);
+
 /** The page is up: WebGPU found and the first run built (or failed, which window.shaderous reports). */
 const ready = (async () => {
   try {
@@ -8827,6 +8846,7 @@ const ready = (async () => {
     await build(first.problem, first.n, first.ndim, first.amr, false, first, undefined, !autoload || following);
     requestAnimationFrame(tick);
   } catch (e) {
+    setBooting(false);
     fail(e);
     throw e;
   }
