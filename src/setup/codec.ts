@@ -60,7 +60,7 @@ const SHAPE: Schema = obj({
 const HYPER_BC: Schema = { array: { enum: [0, 1, 2, 3, 4] }, max: 3 };
 const HYPER: Schema = obj({
   dims: 'int', nw: 'int', precision: { enum: ['f32', 'f16'] },
-  init: obj({ kind: { enum: ['rest', 'wave', 'modes', 'tube', 'shear', 'blast', 'pulse', 'layers'] }, amp: 'number', kMin: 'number', kMax: 'number', count: 'int', seed: 'int', rhoL: 'number', pL: 'number', rhoR: 'number', pR: 'number', rhoIn: 'number', rhoOut: 'number', shear: 'number', width: 'number', modes: 'number', sigma: 'number', zmod: 'number', energy: 'number', rhoTop: 'number', rhoBottom: 'number' }),
+  init: obj({ kind: { enum: ['rest', 'wave', 'modes', 'tube', 'shear', 'blast', 'pulse', 'layers', 'branes'] }, amp: 'number', kMin: 'number', kMax: 'number', count: 'int', seed: 'int', rhoL: 'number', pL: 'number', rhoR: 'number', pR: 'number', rhoIn: 'number', rhoOut: 'number', shear: 'number', width: 'number', modes: 'number', sigma: 'number', zmod: 'number', energy: 'number', rhoTop: 'number', rhoBottom: 'number', axis: 'int', gap: 'number', speed: 'number' }),
   bc: obj({ lo: HYPER_BC, hi: HYPER_BC }),
   obstacles: { array: obj({ shape: { enum: ['ball', 'box', 'torus'] }, center: { array: 'number', max: 6 }, radius: 'number', axes: { array: 'int', max: 6 }, min: { array: { nullable: 'number' }, max: 6 }, max: { array: { nullable: 'number' }, max: 6 }, tube: 'number', radius2: 'number', axes2: { array: 'int', max: 2 } }), max: 8 },
 });

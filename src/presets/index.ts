@@ -27,7 +27,7 @@ export const PRESET_ORDER: readonly string[] = [
   'noh-spherical', 'noh-cylindrical', 'noh-planar', 'noh-cartesian', 'uniform-collapse-spherical', 'uniform-collapse-cylindrical', 'uniform-collapse-planar',
   'coggeshall-1', 'coggeshall-2', 'coggeshall-6',
   'mader', 'ehep',
-  'forward-step', 'hypersphere-4d', 'torus-wind-4d', 'wake-4d', 'shock-bubble',
+  'forward-step', 'hypersphere-4d', 'torus-wind-4d', 'wake-4d', 'colliding-branes-4d', 'shock-bubble',
   'detonation-stable', 'detonation-pulsating', 'detonation-cellular', 'detonation-co',
   'aneos-shock-rock', 'aneos-shock-iron', 'aneos-shock-water',
   // Radiation

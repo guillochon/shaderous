@@ -279,6 +279,29 @@ describe('the initial states', () => {
     }
   });
 
+  it('makes two rippled slabs that close on each other along the chosen axis', () => {
+    const ctx = { rho0: 1, p0: 0.7, cs: 1, box: 1 };
+    for (const [D, axis] of [[4, 2], [4, 3], [3, 0]]) {
+      const at = hyperOfSetup({ dims: D, init: { kind: 'branes', axis, amp: 0 } }, ctx).init!({});
+      const x = (s: number) => new Array(D).fill(0.1).map((xi, a) => (a === axis ? s : xi));
+      expect(at(x(-0.25))).toMatchObject({ rho: 10, p: 0.7 });
+      expect(at(x(-0.25)).v[axis]).toBe(1);
+      expect(at(x(0.25)).v[axis]).toBe(-1);
+      expect(at(x(0)).rho).toBe(1);
+      expect(at(x(0)).v.every((v) => v === 0)).toBe(true);
+      // Every other component of a slab's velocity is zero.
+      expect(at(x(0.25)).v.filter((_, a) => a !== axis).every((v) => v === 0)).toBe(true);
+    }
+    // The ripple moves the slabs' faces: the lower slab's middle is at -0.25 + amp * prod cos, the
+    // upper one's shifted a quarter wavelength along x.
+    const at = hyperOfSetup({ dims: 4, init: { kind: 'branes', axis: 2, amp: 0.04, width: 0.1 } }, ctx).init!({});
+    expect(at([0, 0, -0.25 + 0.04 + 0.049, 0]).rho).toBe(10);
+    expect(at([0, 0, -0.25 + 0.04 - 0.049, 0]).rho).toBe(10);
+    expect(at([0, 0, -0.25 + 0.04 - 0.051, 0]).rho).toBe(1);
+    expect(at([0, 0, 0.25 + 0.049, 0]).rho).toBe(10);
+    expect(at([0, 0, 0.25 + 0.051, 0]).rho).toBe(1);
+  });
+
   it('puts the blast\'s energy into the box in any number of dimensions, and makes the pulse a sound wave', () => {
     for (const D of [3, 4, 5]) {
       const n = 32;

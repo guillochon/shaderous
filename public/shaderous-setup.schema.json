@@ -179,7 +179,8 @@
           "shear",
           "blast",
           "pulse",
-          "layers"
+          "layers",
+          "branes"
          ]
         },
         "amp": {
@@ -237,6 +238,15 @@
          "type": "number"
         },
         "rhoBottom": {
+         "type": "number"
+        },
+        "axis": {
+         "type": "integer"
+        },
+        "gap": {
+         "type": "number"
+        },
+        "speed": {
          "type": "number"
         }
        },

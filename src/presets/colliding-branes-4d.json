@@ -1,0 +1,75 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "colliding-branes-4d",
+  "name": "Colliding branes in four dimensions",
+  "group": "Shocks and blasts",
+  "family": "colliding-branes",
+  "familyName": "Colliding branes",
+  "variant": "Four dimensions",
+  "blurb": "Two rippled sheets of dense gas, each thin along one axis and spread across the other three, fly at each other through a periodic 64⁴ box. They meet in patches, merge into a hot layer, bounce apart and meet again across the box's edge: a gas picture of the colliding branes of ekpyrotic cosmology.",
+  "about": [
+    "Some theories of the early universe imagine that everything we see lives on a thin sheet, called a brane, inside a space with one more dimension. In the ekpyrotic model, proposed in 2001, the hot Big Bang began when two such sheets collided: the energy of the crash became the heat of the young universe, and small ripples on the sheets became the seeds of galaxies. Later cyclic versions have the sheets bounce apart and collide again and again. The theory is about gravity and the shape of space, which this code does not model.\n\nThis setup shows the gas-dynamics side of the picture. Two slabs of dense gas, each thin in one direction and spread across the other three, rush toward each other in a four-dimensional box. Their surfaces are rippled, so the slabs touch first in patches. Where they meet, the gas is squeezed and heated into a hot layer, which then pushes the slabs apart again. Because the box wraps around, the slabs meet a second time across its edge, and each crash leaves the gas more churned. Collisions of shells of gas like these also happen between stellar winds and in the gas between galaxies.",
+    "The box is a unit 4-cube of $64^4$ cells on the D-dimensional solver, periodic along all four axes. An ideal gas with $\\gamma = 1.4$ fills it at $\\rho = 1$ and $p = 0.714286$, so that the sound speed is 1. The two slabs are thin along $z$ and fill $x$, $y$ and $w$. In a periodic box all four axes are alike, so which one plays the extra dimension is a choice, and $z$ puts the collision on the screen's cut. Each slab is 0.1 thick, has density 10 and the background's pressure, and starts with its middle at $z = \\mp 0.25$. Each moves at 1.5 toward the other, Mach 1.5 in the background gas and Mach 4.7 in the slab's own gas.\n\nThe ripple moves the middle of the lower slab along $z$ by $$\\delta_1 = A \\cos(4\\pi x)\\cos(4\\pi y)\\cos(4\\pi w),$$ with $A = 0.02$, two wavelengths across the box. The upper slab's ripple $\\delta_2$ has $\\sin(4\\pi x)$ in place of $\\cos(4\\pi x)$, a quarter wavelength off, so the gap between the slabs varies and they do not touch everywhere at once.\n\nThe slabs carry a kinetic energy of 2.25. In the run, most of it becomes heat in the first collision near $t = 0.2$, where the density reaches about 40. The hot layer then pushes the slabs apart, back to a kinetic energy of about 1.0 by $t = 0.45$, and they collide again across the box's edge near $t = 0.6$.\n\nThere is no gravity, relativity, field, viscosity or cooling: the branes of the theory are not gas, and only the shocks, the rebound and the growth of the ripples carry over. A slab is 6.4 cells thick and the compressed layer only one or two, so the fine structure after the first collision is set by the grid and does not converge.",
+    "**Physics:** [Brane cosmology](https://en.wikipedia.org/wiki/Brane_cosmology#Brane_and_bulk) and its [models](https://en.wikipedia.org/wiki/Brane_cosmology#Models_of_brane_cosmology), the ekpyrotic one among them, and the [Richtmyer–Meshkov instability](https://en.wikipedia.org/wiki/Richtmyer%E2%80%93Meshkov_instability) of a rippled interface that a shock passes through, on Wikipedia; Liu (2017), [Introduction to Extra Dimensions and Thick Braneworlds](https://arxiv.org/abs/1707.08541), a review of the brane models.\n\n**Numerics and code:** Zingale, [Introduction to Computational Astrophysical Hydrodynamics, chapter 8](https://open-astrophysics-bookshelf.github.io/numerical_exercises/CompHydroTutorial.pdf#page=137), on the Riemann problem and the finite-volume update that this code uses; the exact Riemann solver [riemann.py](https://github.com/python-hydro/hydro_examples/blob/main/compressible/riemann.py) in hydro_examples, which gives the pair of shocks that two streams make when they meet head on, the one-dimensional core of this collision.\n\n**Research:** Khoury, Ovrut, Steinhardt & Turok (2001), [The Ekpyrotic Universe: Colliding Branes and the Origin of the Hot Big Bang](https://arxiv.org/abs/hep-th/0103239), the model; Takamizu & Maeda (2004), [Collision of Domain Walls and Reheating of the Brane Universe](https://arxiv.org/abs/hep-th/0406235), on how the collision of two thick branes heats them; Braden, Bond & Mersini-Houghton (2015), [Cosmic bubble and domain wall instabilities I](https://arxiv.org/abs/1412.5591), on how small ripples on colliding walls grow into three-dimensional structure."
+  ],
+  "domain": {
+    "box": 1,
+    "n": 64,
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    },
+    "hyper": {
+      "dims": 4,
+      "bc": {
+        "lo": [
+          0
+        ],
+        "hi": [
+          0
+        ]
+      },
+      "init": {
+        "kind": "branes",
+        "axis": 2,
+        "rhoIn": 10,
+        "width": 0.1,
+        "gap": 0.5,
+        "speed": 1.5,
+        "amp": 0.02,
+        "modes": 2
+      }
+    }
+  },
+  "physics": {
+    "eos": "ideal",
+    "eosParams": {
+      "gamma": 1.4
+    },
+    "gravity": "off",
+    "G": 0
+  },
+  "background": {
+    "rho": 1,
+    "p": 0.714286
+  },
+  "parts": [],
+  "run": {
+    "tEnd": 1,
+    "checkpointDt": 0.02
+  },
+  "view": {
+    "field": 0,
+    "log": true,
+    "mode": "volume"
+  }
+}

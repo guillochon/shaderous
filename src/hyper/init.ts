@@ -2,13 +2,13 @@
 // (domain.hyper.init; src/setup/spec.ts HyperSetup): gas at rest, a sound wave along the
 // diagonal, random velocity modes (decaying turbulence), shock tubes along the diagonal, a
 // Kelvin-Helmholtz shear layer, a blast or a pulse of sound at the centre, Rayleigh-Taylor
-// layers. Each is a function of the D coordinates of a cell's center, relative to the box center
-// (HyperSpec.init).
+// layers, or two rippled slabs colliding along one axis (branes). Each is a function of
+// the D coordinates of a cell's center, relative to the box center (HyperSpec.init).
 import type { HyperObstacle, HyperSpec } from '../problems/types';
 
 export interface HyperInitSetup {
-  /** 'rest' (the default: the background, moving at its velocity along x, y and z), 'wave', 'modes', 'tube', 'shear', 'blast', 'pulse' or 'layers'. */
-  kind?: 'rest' | 'wave' | 'modes' | 'tube' | 'shear' | 'blast' | 'pulse' | 'layers';
+  /** 'rest' (the default: the background, moving at its velocity along x, y and z), 'wave', 'modes', 'tube', 'shear', 'blast', 'pulse', 'layers' or 'branes'. */
+  kind?: 'rest' | 'wave' | 'modes' | 'tube' | 'shear' | 'blast' | 'pulse' | 'layers' | 'branes';
   /** wave: the relative amplitude of the density; modes: the rms Mach number. */
   amp?: number;
   /** modes: the shell of wavenumbers, in units of the box (default 1 to 2), and how many modes (default 12). */
@@ -42,6 +42,18 @@ export interface HyperInitSetup {
    */
   rhoTop?: number;
   rhoBottom?: number;
+  /**
+   * branes: two slabs of dense gas (rhoIn, default 10 times the background's), `width` thick
+   * (default 0.1) along `axis` (default the last: w in four dimensions), their middles `gap` apart
+   * (default 0.5) about the box center, each moving at `speed` (default 1) toward the other,
+   * through the background at rest, at one pressure. Each slab's middle is moved along `axis` by
+   * amp * prod over the other axes of cos(2 pi modes x) (amp default 0.02, modes default 2). The
+   * second slab's ripple is shifted by a quarter wavelength along the first other axis (x, or y
+   * when the slabs are thin along x), so that the two meet first in patches.
+   */
+  axis?: number;
+  gap?: number;
+  speed?: number;
 }
 
 export interface HyperSetup {
@@ -135,6 +147,38 @@ export function hyperOfSetup(h: HyperSetup, ctx: { rho0: number; p0: number; cs:
       v[up] = -amp * across * 0.5 * (1 + Math.cos(2 * Math.PI * hgt));
       // Hydrostatic: dp/dh = -rho g, continuous across the interface.
       return { rho, v, p: p0 - g * rho * hgt };
+    };
+    return spec;
+  }
+  if (kind === 'branes') {
+    // Two rippled slabs across one axis, closing on each other at the center.
+    const ax = Math.min(D - 1, Math.max(0, Math.round(init.axis ?? D - 1)));
+    const shifted = ax === 0 ? 1 : 0;
+    const rhoIn = init.rhoIn ?? 10 * rho0;
+    const half = 0.5 * (init.width ?? 0.1);
+    const mid = 0.5 * (init.gap ?? 0.5);
+    const speed = init.speed ?? 1;
+    const amp = init.amp ?? 0.02;
+    const k = 2 * Math.PI * (init.modes ?? 2);
+    spec.init = () => (x) => {
+      let r1 = amp;
+      let r2 = amp;
+      for (let a = 0; a < D; a++) {
+        if (a === ax) continue;
+        r1 *= Math.cos(k * x[a]);
+        r2 *= a === shifted ? Math.sin(k * x[a]) : Math.cos(k * x[a]);
+      }
+      const s = x[ax];
+      const v = new Array<number>(D).fill(0);
+      if (Math.abs(s - (-mid + r1)) < half) {
+        v[ax] = speed;
+        return { rho: rhoIn, v, p: p0 };
+      }
+      if (Math.abs(s - (mid + r2)) < half) {
+        v[ax] = -speed;
+        return { rho: rhoIn, v, p: p0 };
+      }
+      return { rho: rho0, v, p: p0 };
     };
     return spec;
   }
