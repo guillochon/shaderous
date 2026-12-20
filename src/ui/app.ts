@@ -2051,6 +2051,7 @@ function enqueue(job: () => Promise<void>): Promise<void> {
       // A build that failed with an error left the page alive: not a crash to learn from.
       allocationSurvived();
       forgetCompileSetup();
+      setGrayed(false);
       fail(e);
     } finally {
       building = false;
@@ -2253,6 +2254,8 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     }
     const old = sim;
     sim = undefined;
+    // The controls are grayed out until the new run is ready (tick).
+    setGrayed(true);
     stroke = null;
     draft = null;
     pendingBrush = null;
@@ -8572,7 +8575,7 @@ function tick(now: number) {
   }
   if (loadingEl.hidden === loading) loadingEl.hidden = !loading;
   if (loading) showLoadingMessage();
-  if (booting && (!loading || pending)) setBooting(false);
+  if (grayed && (!loading || pending)) setGrayed(false);
   if (!sim || building || headless) return;
   const s = sim;
   if (!running) playSteps = 0;
@@ -8793,18 +8796,19 @@ function followNote(f: Follower): string {
 }
 
 /**
- * The first load: the controls are grayed out and cannot be used until the first run is ready (or
- * waits for Run, with Autoload off), or the load fails.
+ * A preset loading (the first, or one switched to): the controls are grayed out and cannot be used
+ * until its run is ready (or waits for Run, with Autoload off), or the load fails.
  */
-let booting = false;
-function setBooting(on: boolean) {
-  booting = on;
+let grayed = false;
+function setGrayed(on: boolean) {
+  if (on === grayed || headless) return;
+  grayed = on;
   for (const el of [side, $('rail')]) {
-    el.classList.toggle('booting', on);
+    el.classList.toggle('grayed', on);
     for (const c of el.querySelectorAll<HTMLElement>(':scope > section, :scope > details, :scope > #colorbar, :scope > #tools')) c.inert = on;
   }
 }
-if (!headless) setBooting(true);
+setGrayed(true);
 
 /** The page is up: WebGPU found and the first run built (or failed, which window.shaderous reports). */
 const ready = (async () => {
@@ -8846,7 +8850,7 @@ const ready = (async () => {
     await build(first.problem, first.n, first.ndim, first.amr, false, first, undefined, !autoload || following);
     requestAnimationFrame(tick);
   } catch (e) {
-    setBooting(false);
+    setGrayed(false);
     fail(e);
     throw e;
   }
