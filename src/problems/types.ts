@@ -8,6 +8,7 @@ import type { Composition } from '../units/composition';
 import type { SetupSpec } from '../setup/spec';
 import type { ViewMode } from '../render/view_options';
 import type { GlobeForcing } from '../sphere/forcing';
+import type { AirSpec } from '../sphere/air';
 import { cosmoUnits } from '../cosmo';
 
 /** A layer of fluid on a planet (Problem.globe). */
@@ -22,6 +23,10 @@ export interface GlobeSpec {
   forcing?: (params: Record<string, number>) => GlobeForcing;
   /** A dye carried with the layer: its share of the fluid at the start, from 0 to 1. */
   dye?: (params: Record<string, number>) => (x: number, y: number, z: number) => number;
+  /** Air in many layers in place of the one (src/sphere/air_run.ts), which then has no use for `init`, `g`, the forcing and the dye. */
+  air?: (params: Record<string, number>) => AirSpec;
+  /** Its number of layers, for the memory they take. */
+  layers?: number;
 }
 
 /** A box on the D-dimensional solver (Problem.hyper). */
@@ -163,6 +168,7 @@ export const FIELDS = [
   'Velocity w', 'Velocity v', 'Velocity u',
   'Phase',
   'Potential vorticity',
+  'Height of the level',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -210,6 +216,12 @@ export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18
  */
 export const POTENTIAL_VORTICITY_FIELD = 54;
 export const GLOBE_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Depth'], [2, 'Dye'], [4, 'Wind speed'], [5, 'Wind, eastward'], [6, 'Wind, northward'], [8, 'Froude number'], [11, 'Vorticity'], [12, 'Divergence'], [POTENTIAL_VORTICITY_FIELD, 'Potential vorticity']]);
+/** Air in many layers (src/sphere/air_run.ts): how high the pressure level shown lies, or the pressure at the height shown. */
+export const LEVEL_HEIGHT_FIELD = 55;
+/** The fields of a planet's air in many layers, at the level the view is cut at, under their names there. */
+export const AIR_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Ground pressure'], [1, 'Temperature'], [LEVEL_HEIGHT_FIELD, 'Height of the level'], [4, 'Wind speed'], [5, 'Wind, eastward'], [6, 'Wind, northward'], [11, 'Vorticity'], [12, 'Divergence'], [POTENTIAL_VORTICITY_FIELD, 'Potential vorticity']]);
+/** The fields a planet shows, by its kind; null for a run that is not on one. */
+export const planetFields = (p: { globe?: { air?: unknown } } | undefined): ReadonlyMap<number, string> | null => (p?.globe ? (p.globe.air ? AIR_FIELDS : GLOBE_FIELDS) : null);
 export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
 export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];
@@ -220,7 +232,7 @@ export const ANEOS_FIELDS: readonly number[] = [38, 39];
  * A run with species also gets a Composition group, one mass fraction per species.
  */
 export const FIELD_MENU: { group: string; fields: number[] }[] = [
-  { group: 'Gas', fields: [0, 3, 1, 9, 38, 39, 10, 30, 2] },
+  { group: 'Gas', fields: [0, 3, 1, LEVEL_HEIGHT_FIELD, 9, 38, 39, 10, 30, 2] },
   { group: 'Flow', fields: [4, 5, 6, 7, 50, 51, 52, 8, 37, 41, 42, 16] },
   { group: 'Derivatives', fields: [11, POTENTIAL_VORTICITY_FIELD, 12, 13, 20] },
   { group: 'Gravity', fields: [15, 17] },
@@ -287,6 +299,7 @@ export const FIELD_TIPS = [
   'A box of six dimensions: the velocity along u, the sixth axis, signed, at the cut shown',
   'Fuzzy dark matter: the phase of the wavefunction, arg \u03c8, between \u2212\u03c0 and \u03c0. Its gradient is the velocity (times \u0127 / m)',
   'A globe: the vorticity of the wind and of the planet\u2019s spin together, over the depth of the layer. Each parcel of fluid keeps its own as it moves, so the field shows how the wind stirs the layer',
+  'A planet\u2019s air in many layers: how high above sea level the pressure level shown lies, in km (low over cold air and in a storm). With the view at a height instead, the pressure there',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
 export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, 50, 51, 52, PHASE_FIELD, POTENTIAL_VORTICITY_FIELD]);
@@ -616,7 +629,7 @@ export interface Problem {
    */
   toolScale?: { rho: number; v: number };
   /** Default view; `axis` is the slice normal in 3D (0 x, 1 y, 2 z), `pitch` the camera elevation in radians. */
-  view?: { field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
+  view?: { level?: number; atHeight?: boolean; field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
   /**
    * A magnetic field, which makes the run ideal MHD (mhd/mhd.ts). Units: the magnetic pressure
    * is B^2 / 2, so plasma beta is 2 p / B^2.

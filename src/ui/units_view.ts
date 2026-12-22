@@ -6,7 +6,24 @@ import { comovingFactor } from '../cosmo';
 import { DIMS, displayLabel, displayScale, kelvinPerCodeT, type Dim, type DisplaySystem, type Quantity, type UnitSystem } from '../units/units';
 
 /** What a value measures: a quantity, a bare dimension, a temperature, or nothing (a pure number). */
-export type Measure = Quantity | Dim | 'temperature' | null;
+export type Measure = Quantity | Dim | 'temperature' | Fixed | null;
+/** A value with a unit of its own whatever units the page shows: `scale` of them to a code value. */
+export interface Fixed {
+  unit: string;
+  scale: number;
+}
+const fixed = (m: Measure): m is Fixed => typeof m === 'object' && m !== null && 'unit' in m;
+
+/** What a field of a planet's air in many layers measures (AIR_FIELDS), cut at a pressure or at a height. */
+export function airMeasure(field: number, atHeight: boolean): Measure {
+  switch (field) {
+    case 0: return { unit: 'hPa', scale: 1000 };
+    case 1: return { unit: 'K', scale: 1 };
+    case 54: return { unit: 'PVU', scale: 1 };
+    case 55: return atHeight ? { unit: 'hPa', scale: 1000 } : { unit: 'km', scale: 1 };
+    default: return fieldMeasure(field, 2);
+  }
+}
 
 /** What each view field (problems/types.ts FIELDS, by index) measures; the entropy p / rho^gamma depends on gamma. */
 export function fieldMeasure(field: number, gamma: number): Measure {
@@ -55,8 +72,8 @@ export function readout(units: UnitSystem | undefined, composition: Composition 
   const shown = physical && sys !== 'code';
   const mu = meanMolecularWeight(composition ?? COMPOSITIONS.solar);
   const proper = (m: Quantity | Dim) => (scale === undefined ? 1 : comovingFactor(typeof m === 'string' ? DIMS[m] : m, scale));
-  const factor = (m: Measure) => (!shown || m === null ? 1 : m === 'temperature' ? kelvinPerCodeT(units!, mu) : displayScale(units, m, sys) * proper(m));
-  const label = (m: Measure) => (!shown || m === null ? '' : m === 'temperature' ? 'K' : displayLabel(units, m, sys));
+  const factor = (m: Measure): number => (fixed(m) ? m.scale : !shown || m === null ? 1 : m === 'temperature' ? kelvinPerCodeT(units!, mu) : displayScale(units, m, sys) * proper(m));
+  const label = (m: Measure): string => (fixed(m) ? m.unit : !shown || m === null ? '' : m === 'temperature' ? 'K' : displayLabel(units, m, sys));
   return {
     physical,
     scale: factor,

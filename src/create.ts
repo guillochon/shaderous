@@ -8,6 +8,7 @@ import { memoryBudget } from './gpu/memory';
 import type { Problem } from './problems/types';
 import { SimN } from './hyper/sim_n';
 import { hyperOn } from './hyper/shape';
+import { AirRun } from './sphere/air_run';
 import { SphereRun } from './sphere/sphere_run';
 import { globeOn } from './sphere/shape';
 
@@ -66,6 +67,6 @@ export async function createSim(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: 
   // A box of any number of dimensions on its own solver (src/hyper/sim_n.ts).
   if (hyperOn(cfg)) return SimN.create(gpu, cfg);
   // A layer of fluid on a planet, on its own grid (src/sphere/sphere_run.ts).
-  if (globeOn(cfg)) return SphereRun.create(gpu, cfg);
+  if (globeOn(cfg)) return cfg.problem.globe!.air ? AirRun.create(gpu, cfg) : SphereRun.create(gpu, cfg);
   return onBlocks(cfg) ? AmrSim.create(gpu, cfg, opts) : Sim.create(gpu, cfg);
 }

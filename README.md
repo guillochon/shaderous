@@ -157,7 +157,8 @@ degenerate electrons. It uses the methods of production simulation codes:
   potential and phase); its soliton binary merger preset is jaxion's own example;
 - weather on a whole planet: the shallow-water equations over a turning sphere of hexagons (a
   Goldberg grid, with no poles where cells crowd), seen as a globe or a flat map, with a jet stream
-  that breaks into storms as its preset.
+  that breaks into storms as its preset; or dry air in tens of layers with temperature, cut at any
+  pressure or height, in which a small gust grows into a storm track in ten days.
 
 WebGPU is a graphics interface, and fitting a conservative scheme into it shaped the design.
 No face flux is ever stored: the two cells that share a face compute bit-identical fluxes, so

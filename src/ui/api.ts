@@ -1333,7 +1333,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       const s = current();
       const t = (await s.diagnostics()).t;
       const cells = await Promise.all(points.map((p) => s.probe([p[0], p[1], 0.5])));
-      return { t, points: cells.map((c, i) => ({ at: points[i], ...c!.globe!, depth: c!.u1[0], vel: [c!.u1[1] / c!.u1[0], c!.u1[2] / c!.u1[0]] })) };
+      return { t, points: cells.map((c, i) => ({ at: points[i], ...c!.globe!, ...(c!.globe!.air ? { groundPressure: c!.u1[0] } : { depth: c!.u1[0] }), vel: [c!.u1[1] / c!.u1[0], c!.u1[2] / c!.u1[0]] })) };
     }
     // A view that holds one field: the file's own cells.
     const fromFile = await app.viewProbe(points as number[][]);

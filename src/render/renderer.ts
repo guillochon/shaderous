@@ -64,6 +64,9 @@ export interface ViewState {
   showBlocks: boolean;
   /** Draw the boundaries of the grid's cells, in the slice view and on a globe, where they are large enough on the screen. */
   showCells: boolean;
+  /** A planet's air in many layers: the pressure (hPa) the view is cut at, or with atHeight the height (km). */
+  level: number;
+  atHeight: boolean;
   /** Draw the light particles over the gas (render/particles.wgsl), where the run has any. */
   showParticles: boolean;
   /**
@@ -229,6 +232,8 @@ export const defaultView = (): ViewState => ({
   // (Off: on a 3D mesh the outline of every block hides the gas; the checkbox puts it back.)
   showBlocks: false,
   showCells: false,
+  level: 850,
+  atHeight: false,
   showParticles: true,
   contours: false,
   nContours: 8,
@@ -1390,6 +1395,7 @@ export class Renderer {
     if (!this.pField || !this.vol) return false;
     this.resize();
     const d = this.device;
+    sim.setLevel?.({ by: v.atHeight ? 'height' : 'pressure', at: v.level });
 
     const [nx, ny, nz] = this.dims;
     const vb = new ArrayBuffer(VIEW_BYTES);

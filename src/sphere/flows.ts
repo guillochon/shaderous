@@ -3,6 +3,7 @@
 // unless a flow says otherwise.
 import type { ShallowState } from '../reference/shallow';
 import type { UnitSystem } from '../units/units';
+import { EARTH_AIR, ullrich, type AirSpec } from './air';
 import { bankDepth, holdStorm, NO_FORCING, stormAt, type GlobeForcing, type GlobeHeat, type Storm } from './forcing';
 
 /** The Earth of the tests: radius 6371.22 km, 7.292e-5 rad/s, g = 9.80616 m/s^2 (Williamson et al. 1992). */
@@ -204,7 +205,7 @@ const spotBank = (): GlobeForcing['bank'] => {
  * the units a person would give. What is left out is the Earth's, or off.
  */
 export interface GlobeSetup {
-  flow?: 'jet' | 'zonal' | 'rest' | 'spot';
+  flow?: 'jet' | 'zonal' | 'rest' | 'spot' | 'storms';
   /** The jets' top speed, m/s. */
   peak?: number;
   /** The hill in the depth that sets the jet stream off, m. */
@@ -225,8 +226,25 @@ export interface GlobeSetup {
   /** Random eddies: the rms wind they would stir up in a day from rest, m/s, and how many waves of them go around the planet. */
   stir?: number;
   eddies?: number;
+  /** 'storms', air in many layers (src/sphere/air.ts): how many; the push that sets the jets off, m/s; and the air's temperature near the ground at the equator and the poles, K. */
+  layers?: number;
+  push?: number;
+  warm?: number;
+  cold?: number;
 }
-export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot'] as const;
+export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot', 'storms'] as const;
+/** Layers of a planet's air where the setup gives none. */
+export const AIR_LAYERS = 30;
+/** Whether a planet has air in many layers, and how many: 0 for one layer of fluid. */
+export const airLayers = (s: GlobeSetup | undefined): number => (s?.flow === 'storms' ? Math.min(60, Math.max(5, Math.round(s.layers ?? AIR_LAYERS))) : 0);
+/** The most the equator may be warmer than the poles, K: the balanced air was checked up to it, with no temperature under 100 K. */
+export const AIR_CONTRAST = 120;
+/** The state a planet's air in many layers starts from. */
+export function airFlow(s: GlobeSetup): AirSpec {
+  const p = planetOf(s);
+  const warm = s.warm ?? 310;
+  return ullrich(airLayers(s), s.push ?? 1, warm, Math.min(warm, Math.max(s.cold ?? 240, warm - AIR_CONTRAST)), { ...EARTH_AIR, radius: p.radius, omega: p.omega });
+}
 
 /** Each flow's own wave speed where the setup gives none: the depths of the papers' tests on Earth, else 10 km of it. */
 const flowWave = (s: GlobeSetup) => Math.sqrt(s.flow === 'zonal' ? 2.94e4 : EARTH.g * 1e4);
@@ -239,7 +257,9 @@ const planetOf = (s: GlobeSetup) => ({
 /** The physical units of a setup's globe: its radius and a day, and depths of the mean one, for a fluid of 1 kg/m^3 under the Earth's gravity. */
 export function globeUnitSystem(s: GlobeSetup): UnitSystem {
   const p = planetOf(s);
-  return { name: 'planet', length: p.radius, mass: (p.wave ** 2 / EARTH.g) * p.radius ** 2, time: DAY };
+  // (Air in many layers: its unit of pressure is the ground's mean, 1000 hPa, whose weight is that of p / g on each square meter.)
+  const column = airLayers(s) ? 1e5 / EARTH_AIR.g : p.wave ** 2 / EARTH.g;
+  return { name: 'planet', length: p.radius, mass: column * p.radius ** 2, time: DAY };
 }
 
 export function globeForcing(s: GlobeSetup): GlobeForcing {

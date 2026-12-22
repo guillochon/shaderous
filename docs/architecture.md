@@ -94,7 +94,8 @@ src/
   fdm/         fuzzy dark matter: the wavefunction's run (fdm_run.ts), which a uniform grid
                owns; its FFT, kick and Poisson passes, and the pass that draws it as a fluid
   sphere/      weather on a globe: the Goldberg grid and its tables, the shallow-water passes, and
-               the run (sphere_run.ts), a kind of its own beside the uniform grid and the mesh
+               the runs, a kind of their own beside the uniform grid and the mesh (globe_run.ts): one
+               layer (sphere_run.ts), or dry air in many (air_run.ts and air/, set up by air.ts)
   species/     packing and bookkeeping of mass fractions
   amr/         block tree (tree.ts), atlas passes and the adaptive driver (amr_sim.ts);
                gravity/ for the Poisson solve on blocks

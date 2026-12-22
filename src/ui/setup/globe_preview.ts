@@ -3,7 +3,8 @@
 // document alone, a few thousand points of the near side of the sphere, with no GPU work.
 import { sampleColormap } from '../../render/transfer';
 import type { SetupSpec } from '../../setup/spec';
-import { globeFlow } from '../../sphere/flows';
+import { airLevels, meanExner } from '../../sphere/air';
+import { airFlow, airLayers, globeFlow } from '../../sphere/flows';
 import { balancedDepth } from '../../sphere/forcing';
 
 /** Pixels across a globe's picture, stretched to the canvas. */
@@ -20,15 +21,19 @@ export interface GlobePictures {
   heat: Float32Array | null;
   /** how far that rises above and falls below the mean */
   contrast: number;
+  /** air in many layers: its temperature near the ground, K, stands in `heat`'s place, with its range; the wind is the one at 250 hPa */
+  kelvin?: [number, number];
 }
 
 /** The planet's near side, seen from over longitude 0 (where a locked star stands): x east, y up. */
 export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictures {
+  const air = airLayers(spec.domain!.globe) ? airPictures(spec) : null;
   const { init, units, forcing } = globeFlow(spec.domain!.globe!);
   const wind = new Float32Array(size * size).fill(NaN);
-  const heated = forcing.heat !== 'none' && forcing.heat !== 'even' && forcing.contrast !== 0;
+  const heated = !!air || forcing.heat !== 'none' && forcing.heat !== 'even' && forcing.contrast !== 0;
   const heat = heated ? new Float32Array(size * size).fill(NaN) : null;
   let fastest = 0;
+  const kelvin: [number, number] = [Infinity, -Infinity];
   const c = Math.cos(TILT);
   const s = Math.sin(TILT);
   for (let j = 0; j < size; j++) {
@@ -40,6 +45,15 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
       const out = Math.sqrt(1 - d2);
       const x = out * c - b * s;
       const z = out * s + b * c;
+      const q = air?.(x, a, z);
+      if (q) {
+        wind[j * size + i] = q.wind;
+        heat![j * size + i] = q.kelvin;
+        fastest = Math.max(fastest, Math.abs(q.wind));
+        kelvin[0] = Math.min(kelvin[0], q.kelvin);
+        kelvin[1] = Math.max(kelvin[1], q.kelvin);
+        continue;
+      }
       const v = init(x, a, z).v;
       const u = (x * v[1] - a * v[0]) / Math.max(Math.hypot(x, a), 1e-9) / units.speed;
       wind[j * size + i] = u;
@@ -47,7 +61,21 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
       if (heat) heat[j * size + i] = balancedDepth(forcing, units.omega, 0, x, a, z);
     }
   }
-  return { wind, fastest, heat, contrast: forcing.contrast };
+  return { wind, fastest, heat, contrast: forcing.contrast, ...(air ? { kelvin } : {}) };
+}
+
+/** Air in many layers over a point: the wind east at 250 hPa (m/s) and the temperature in the lowest layer. */
+function airPictures(spec: SetupSpec) {
+  const air = airFlow(spec.domain!.globe!);
+  const K = air.layers;
+  const sigma = airLevels(K);
+  const out = new Float64Array(5 * K);
+  const jet = Array.from({ length: K }, (_, k) => Math.abs(0.5 * (sigma[k] + sigma[k + 1]) - 0.25)).reduce((b, d, k, a) => (d < a[b] ? k : b), 0);
+  const ground = meanExner(sigma[K - 1], 1, air.kappa) / air.cp / (1 - sigma[K - 1]);
+  return (x: number, y: number, z: number) => {
+    air.init.sample(x, y, z, out);
+    return { wind: (x * out[5 * jet + 2] - y * out[5 * jet + 1]) / Math.max(Math.hypot(x, y), 1e-9) / out[5 * jet] / air.speed, kelvin: out[5 * (K - 1) + 4] * ground };
+  };
 }
 
 /** One of them drawn on a canvas, `lo` to `hi` over a color ramp. */

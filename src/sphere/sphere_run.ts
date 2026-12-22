@@ -2,138 +2,50 @@
 // Simulation interface as the other grids: the shallow-water equations on a Goldberg grid of
 // hexagons (src/sphere/grid.ts), by finite volumes whose cells and sides are listed in storage
 // buffers and found by tables. src/reference/shallow.ts is the same scheme on the CPU.
-//
-// The page sees a 2D grid: a map of longitude (x, from -180 degrees) and latitude (y, from the
-// south pole), written after every batch of steps into two textures laid out as the uniform grid's state,
-// with the depth as the density and the winds east and north as the velocity. The globe view
-// (render/globe.wgsl) wraps the same map around a sphere.
+// The parts it shares with the air in many layers are globe_run.ts's.
 import type { Gpu } from '../gpu/device';
-import { bindGroupUsed, computePipeline } from '../gpu/device';
-import { assemble } from '../gpu/shaders';
+import { bindGroupUsed } from '../gpu/device';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
 import { globeMeans } from '../reference/shallow';
-import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type BrushOp, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
-import { writeDrive } from '../hydro/drive';
-import { globeWeights, type GlobeWeights } from './fit';
+import { CLOCK_BYTES, type BrushOp, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { holdStorm, longestStep, NO_FORCING, packForcing, type GlobeForcing } from './forcing';
-import { buildGlobe, diamondCorners, type GlobeGrid } from './grid';
-import { globeMap } from './shape';
+import { globeSlots, GlobeRun, groups, WG, type Pipe } from './globe_run';
 
-type Pipe = GPUComputePipeline;
-/** Cells a workgroup of the solver's passes takes, and an invocation of the diagnostics. */
-const WG = 256;
 const DIAG_REC = 20;
-const NONE = 0xffffffff;
 
-/** The last grid built, with its weights: a run started again on it does not wait for them. */
-let kept: { grid: GlobeGrid; w: GlobeWeights } | null = null;
-export function globeTables(n: number): { grid: GlobeGrid; w: GlobeWeights } {
-  if (kept?.grid.n !== n) {
-    const grid = buildGlobe(n);
-    kept = { grid, w: globeWeights(grid, 'quadratic') };
-  }
-  return kept;
-}
-
-/** The uniform of globe_find() (src/sphere/find.wgsl): n, and the corners of the icosahedron's 20 triangles. */
-export const FIND_BYTES = 16 * 61;
-export function packFind(n: number): ArrayBuffer {
-  const b = new ArrayBuffer(FIND_BYTES);
-  new Uint32Array(b, 0, 1)[0] = n;
-  const f = new Float32Array(b);
-  for (let d = 0; d < 10; d++) {
-    const c = diamondCorners(d);
-    [c[0], c[1], c[2], c[3], c[2], c[1]].forEach((p, i) => f.set(p, 4 + 4 * (6 * d + i)));
-  }
-  return b;
-}
-
-const groups = (count: number): [number, number] => {
-  const g = Math.ceil(count / WG);
-  const x = Math.min(g, 65535);
-  return [x, Math.ceil(g / x)];
-};
-
-export class SphereRun implements Simulation {
-  readonly device: GPUDevice;
-  cfg: SimConfig;
-  /** The map's width (cfg.n is the grid's own: cells along a diamond's side). */
-  readonly n: number;
-  readonly nz = 1;
-  cur = 0;
-  speciesCur = 0;
-  readonly speciesStride = 0;
-  readonly massCount = 0;
-  readonly preparing = false;
-  readonly fieldShader = 'render/field.wgsl';
-  readonly displayDims: [number, number, number];
-  readonly grid: GlobeGrid;
+export class SphereRun extends GlobeRun {
   readonly spec: GlobeSpec;
-  /** The page's cell size, which the clock takes: the nearest two cells' distance. */
-  readonly dx: number;
-  onParams?: () => void;
 
-  private params: GPUBuffer;
   private globe: GPUBuffer;
-  /** What the globe view finds the cell under a pixel by (render/globe.wgsl). */
-  readonly globeFind: GPUBuffer;
-  private clock: GPUBuffer;
-  private clockPreview: GPUBuffer;
-  private bh: GPUBuffer;
-  private red: GPUBuffer;
-  private mag: GPUBuffer;
-  private staging: GPUBuffer;
   private U: GPUBuffer[];
   /** The dye the layer carries, its fluxes and values at the sides: made with the first dye there is. */
   private dye: { D: GPUBuffer[]; side: GPUBuffer; flux: GPUBuffer } | null = null;
   private noDye: GPUBuffer;
   private brush: GPUBuffer;
-  private b: Record<'side' | 'slope' | 'flux' | 'rates' | 'geom' | 'nbr' | 'grad' | 'face' | 'slots' | 'normal' | 'mid' | 'cellSide' | 'index' | 'diag', GPUBuffer>;
-  private M: GPUTexture[];
-  private none: GPUTexture;
+  private b: Record<'side' | 'slope' | 'flux' | 'rates' | 'geom' | 'nbr' | 'grad' | 'face' | 'slots' | 'normal' | 'mid' | 'cellSide' | 'diag', GPUBuffer>;
   private cellGroups: [number, number];
   private sideGroups: [number, number];
   private diagGroups: number;
-  private stagingBusy = false;
-  private destroyed = false;
   private indexed = false;
   private p!: Record<'rates' | 'reduce' | 'clock' | 'clockPreview' | 'predict' | 'flux' | 'update' | 'diag' | 'index' | 'map' | 'dyeSide' | 'dyeFlux' | 'dyeUpdate' | 'brush', Pipe>;
   private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; predict: GPUBindGroup[]; flux: GPUBindGroup; update: GPUBindGroup[]; diag: GPUBindGroup[]; index: GPUBindGroup; map: GPUBindGroup[]; dyeSide: GPUBindGroup[]; dyeFlux: GPUBindGroup | null; dyeUpdate: GPUBindGroup[]; brush: GPUBindGroup[] };
 
   private constructor(gpu: Gpu, cfg: SimConfig) {
-    const d = gpu.device;
-    this.device = d;
-    this.cfg = cfg;
-    this.spec = cfg.problem.globe as GlobeSpec;
-    const { grid, w } = globeTables(cfg.n);
-    this.grid = grid;
-    this.dx = grid.minSpacing * this.spec.radius;
-    this.displayDims = globeMap(cfg.n);
-    this.n = this.displayDims[0];
+    const spec = cfg.problem.globe as GlobeSpec;
+    super(gpu, cfg, spec.radius);
+    this.spec = spec;
+    const { grid, w } = this;
     const { cells, edges } = grid;
     this.cellGroups = groups(cells);
     this.sideGroups = groups(edges);
     this.diagGroups = Math.ceil(cells / WG);
-    const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-    const buf = (label: string, size: number, usage = S) => d.createBuffer({ label: `globe ${label}`, size, usage });
-    const table = (label: string, data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>) => {
-      const b = buf(label, data.byteLength);
-      d.queue.writeBuffer(b, 0, data);
-      return b;
-    };
+    const buf = (label: string, size: number, usage?: number) => this.buf(label, size, usage);
+    const table = (label: string, data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>) => this.table(label, data);
     const uni = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
-    this.params = buf('params', PARAM_BYTES, uni);
     this.globe = buf('uniform', 96, uni);
     this.brush = buf('brush', 32, uni);
     this.noDye = buf('(no dye)', 16);
-    this.globeFind = buf('lookup', FIND_BYTES, uni);
-    d.queue.writeBuffer(this.globeFind, 0, packFind(cfg.n));
-    this.clock = buf('clock', CLOCK_BYTES);
-    this.clockPreview = buf('clock preview', CLOCK_BYTES);
-    this.bh = buf('(no point masses)', MASS_FLOATS * 4);
-    this.red = buf('rate', 16);
-    this.mag = buf('(no field)', 16);
     this.U = [buf('state 0', 16 * cells), buf('state 1', 16 * cells)];
 
     const four = (v: Float64Array, last: (i: number) => number) => {
@@ -147,19 +59,7 @@ export class SphereRun implements Simulation {
       }
       return o;
     };
-    const slots = new Uint32Array(2 * edges);
-    const cellSide = new Uint32Array(6 * cells);
-    for (let c = 0; c < cells; c++)
-      for (let k = 0; k < 6; k++) {
-        const e = grid.cellEdge[6 * c + k];
-        if (e < 0) {
-          cellSide[6 * c + k] = NONE;
-          continue;
-        }
-        const second = grid.edgeCell[2 * e] === c ? 0 : 1;
-        cellSide[6 * c + k] = 2 * e + second;
-        slots[2 * e + second] = 6 * c + k;
-      }
+    const { slots, cellSide } = globeSlots(grid);
     this.b = {
       side: buf('side values', 96 * cells),
       slope: buf('slopes', 48 * cells),
@@ -173,47 +73,22 @@ export class SphereRun implements Simulation {
       normal: table('normals', four(grid.normal, (i) => grid.length[i])),
       mid: table('midpoints', four(grid.mid, () => 0)),
       cellSide: table('cells of sides', cellSide),
-      index: buf('map index', 4 * this.displayDims[0] * this.displayDims[1]),
       diag: buf('diagnostics', 4 * DIAG_REC * this.diagGroups),
     };
-    this.staging = buf('staging', CLOCK_BYTES + this.b.diag.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
-    const tex = (label: string, size: [number, number, number]) =>
-      d.createTexture({ label: `globe ${label}`, size, dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
-    this.M = [0, 1, 2].map((i) => tex(`map ${i}`, this.displayDims));
-    this.none = tex('placeholder', [1, 1, 1]);
-    this.writeParams();
   }
 
   static async create(gpu: Gpu, cfg: SimConfig): Promise<SphereRun> {
-    const sim = new SphereRun(gpu, cfg);
-    // (The device's driving buffer is a shared binding of the clock pass: no modes here.)
-    writeDrive(sim.device, { ...cfg.driving, accel: 0 }, 2, cfg.problem.box);
-    await sim.buildHydro();
-    sim.reset();
-    return sim;
+    return new SphereRun(gpu, cfg).begin();
   }
 
-  get paramBuffer(): GPUBuffer {
-    return this.params;
-  }
-  get clockBuffer(): GPUBuffer {
-    return this.clock;
-  }
-
-  writeParams() {
-    const { forcing, omega } = this.spec;
-    const dtMax = Math.min(this.cfg.dtMax ?? Infinity, longestStep(forcing?.(this.cfg.params) ?? NO_FORCING, omega));
-    this.device.queue.writeBuffer(this.params, 0, packParams({ ...this.cfg, dtMax }, { dims: this.displayDims, dx: this.dx, rhoMean: 0, selfGravity: false, masses: 0 }));
-    this.onParams?.();
+  protected longest(): number {
+    return longestStep(this.forcing, this.spec.omega);
   }
 
   async buildHydro(): Promise<void> {
-    const d = this.device;
-    const pass = (name: string, k?: Record<string, number>) => computePipeline(d, assemble(`sphere/${name}.wgsl`), `globe ${name}`, k);
-    const [rates, reduce, clock, clockPreview, predict, flux, update, diag, index, map, dyeSide, dyeFlux, dyeUpdate, brush] = await Promise.all([
-      pass('rates'), pass('reduce'),
-      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock', { ADVANCE_DRIVE: 0 }),
-      computePipeline(d, assemble('hydro/clock.wgsl'), 'clock preview', { ADVANCE_DRIVE: 0 }),
+    const pass = (name: string) => this.pass(name);
+    const [rates, reduce, [clock, clockPreview], predict, flux, update, diag, index, map, dyeSide, dyeFlux, dyeUpdate, brush] = await Promise.all([
+      pass('rates'), pass('reduce'), this.clocks(),
       pass('predict'), pass('flux'), pass('update'), pass('diag'), pass('index'), pass('map'),
       pass('dye_side'), pass('dye_flux'), pass('dye_update'), pass('brush'),
     ]);
@@ -227,20 +102,21 @@ export class SphereRun implements Simulation {
     const { rates, reduce, clock, clockPreview, predict, flux, update, diag, index, map, dyeSide, dyeFlux, dyeUpdate, brush } = this.p;
     const { U, b, dye } = this;
     const G = { 0: this.globe };
-    const M = { 6: this.M[0].createView(), 7: this.M[1].createView(), 8: this.M[2].createView() };
+    const [m0, m1, m2] = this.maps();
+    const M = { 6: m0, 7: m1, 8: m2 };
     const both = [0, 1];
     const bind = (p: Pipe, r: Record<number, GPUBuffer | GPUTextureView>) => bindGroupUsed(d, p, { ...G, ...r });
     this.g = {
       rates: both.map((q) => bind(rates, { 1: U[q], 2: b.rates })),
       reduce: bind(reduce, { 2: b.rates, 3: this.red }),
-      clock: bindGroupUsed(d, clock, { 0: this.params, 1: this.red, 2: this.clock, 3: this.bh }),
-      clockPreview: bindGroupUsed(d, clockPreview, { 0: this.params, 1: this.red, 2: this.clockPreview, 3: this.bh }),
+      clock: this.clockGroup(clock, this.clock),
+      clockPreview: this.clockGroup(clockPreview, this.clockPreview),
       predict: both.map((q) => bind(predict, { 1: U[q], 2: this.clock, 3: b.geom, 4: b.nbr, 5: b.grad, 6: b.face, 7: b.side, 8: b.slope })),
       flux: bind(flux, { 1: b.side, 2: b.slots, 3: b.normal, 4: b.mid, 5: b.flux, 6: b.slope }),
       update: both.map((q) => bind(update, { 1: U[q], 2: this.clock, 3: b.geom, 4: b.cellSide, 5: b.normal, 6: b.flux, 7: U[1 - q] })),
       diag: both.map((q) => bind(diag, { 1: U[q], 3: b.geom, 4: b.nbr, 5: b.grad, 6: b.diag })),
-      index: bind(index, { 1: this.globeFind, 2: b.index }),
-      map: both.map((q) => bind(map, { 1: U[q], 2: b.index, 3: b.geom, 4: b.nbr, 5: b.grad, ...M, 9: dye ? dye.D[q] : this.noDye })),
+      index: bind(index, { 1: this.globeFind, 2: this.index }),
+      map: both.map((q) => bind(map, { 1: U[q], 2: this.index, 3: b.geom, 4: b.nbr, 5: b.grad, ...M, 9: dye ? dye.D[q] : this.noDye })),
       dyeSide: dye ? both.map((q) => bind(dyeSide, { 1: U[q], 2: this.clock, 3: b.nbr, 4: b.grad, 5: b.face, 6: dye.D[q], 7: dye.side })) : [],
       dyeFlux: dye ? bind(dyeFlux, { 1: b.slots, 2: b.normal, 3: b.flux, 4: dye.side, 5: dye.flux }) : null,
       dyeUpdate: dye ? both.map((q) => bind(dyeUpdate, { 1: U[q], 2: this.clock, 3: b.geom, 4: b.cellSide, 5: dye.flux, 6: dye.D[q], 7: dye.D[1 - q] })) : [],
@@ -265,8 +141,7 @@ export class SphereRun implements Simulation {
   /** The buffers of the dye, where there are none yet: empty of it. */
   private makeDye() {
     if (this.dye) return;
-    const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-    const buf = (label: string, size: number) => this.device.createBuffer({ label: `globe ${label}`, size, usage: S });
+    const buf = (label: string, size: number) => this.buf(label, size);
     const { cells, edges } = this.grid;
     this.dye = { D: [buf('dye 0', 4 * cells), buf('dye 1', 4 * cells)], side: buf('dye at sides', 24 * cells), flux: buf('dye fluxes', 8 * edges) };
     this.bindAll();
@@ -287,7 +162,7 @@ export class SphereRun implements Simulation {
     d.queue.writeBuffer(this.globe, 0, b);
     this.cur = 0;
     d.queue.writeBuffer(this.U[0], 0, u);
-    d.queue.writeBuffer(this.clock, 0, clockState(this.cfg));
+    this.resetClock();
     const enc = d.createCommandEncoder();
     const pass = enc.beginComputePass();
     if (!this.indexed) {
@@ -309,26 +184,13 @@ export class SphereRun implements Simulation {
   async readDye(): Promise<Float32Array | null> {
     return this.dye ? this.readBuffer(this.dye.D[this.cur]) : null;
   }
-  private async readBuffer(from: GPUBuffer): Promise<Float32Array> {
-    const d = this.device;
-    const size = from.size;
-    const buf = d.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(from, 0, buf, 0, size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(buf.getMappedRange().slice(0));
-    buf.destroy();
-    return out;
-  }
-
-  private encodeMap(pass: GPUComputePassEncoder) {
+  protected encodeMap(pass: GPUComputePassEncoder) {
     pass.setPipeline(this.p.map);
     pass.setBindGroup(0, this.g.map[this.cur]);
     pass.dispatchWorkgroups(this.displayDims[0] / 8, this.displayDims[1] / 8);
   }
 
-  private encodeRate(pass: GPUComputePassEncoder) {
+  protected encodeRate(pass: GPUComputePassEncoder) {
     pass.setPipeline(this.p.rates);
     pass.setBindGroup(0, this.g.rates[this.cur]);
     pass.dispatchWorkgroups(...this.cellGroups);
@@ -372,37 +234,21 @@ export class SphereRun implements Simulation {
     return count;
   }
 
-  submitted() {}
-  stepsResume(): Promise<void> | null {
-    return null;
-  }
-
-  async readDiagnostics(): Promise<Diagnostics | null> {
-    if (this.stagingBusy || this.destroyed) return null;
-    this.stagingBusy = true;
-    const d = this.device;
-    const enc = d.createCommandEncoder();
-    const pass = beginPass(enc);
+  protected encodeDiag(pass: GPUComputePassEncoder) {
     pass.setPipeline(this.p.diag);
     pass.setBindGroup(0, this.g.diag[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(this.diagGroups / 16));
-    pass.end();
-    enc.copyBufferToBuffer(this.clock, 0, this.staging, 0, CLOCK_BYTES);
-    enc.copyBufferToBuffer(this.b.diag, 0, this.staging, CLOCK_BYTES, this.b.diag.size);
-    d.queue.submit([enc.finish()]);
-    try {
-      await this.staging.mapAsync(GPUMapMode.READ);
-      const a = new Float32Array(this.staging.getMappedRange().slice(0));
-      this.staging.unmap();
-      const diag = this.diagnosticsFrom(a);
-      if (diag.steps === 0 && diag.dt === 0 && !this.destroyed) diag.dt = await this.previewDt();
-      return diag;
-    } finally {
-      this.stagingBusy = false;
-    }
+  }
+  protected diagBuffer(): GPUBuffer {
+    return this.b.diag;
+  }
+  protected previewClock(pass: GPUComputePassEncoder) {
+    pass.setPipeline(this.p.clockPreview);
+    pass.setBindGroup(0, this.g.clockPreview);
+    pass.dispatchWorkgroups(1);
   }
 
-  private diagnosticsFrom(a: Float32Array): Diagnostics {
+  protected diagnosticsFrom(a: Float32Array): Diagnostics {
     const s = new Float64Array(6);
     const m = new Array<number>(DIAG_REC - 6).fill(-Infinity);
     for (let w = 0; w < this.diagGroups; w++) {
@@ -440,89 +286,18 @@ export class SphereRun implements Simulation {
     };
   }
 
-  /** The step the run would take now, before it has taken any (as the uniform grid's previewDt). */
-  private async previewDt(): Promise<number> {
-    const d = this.device;
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.clock, 0, this.clockPreview, 0, CLOCK_BYTES);
-    const pass = beginPass(enc);
-    this.encodeRate(pass);
-    pass.setPipeline(this.p.clockPreview);
-    pass.setBindGroup(0, this.g.clockPreview);
-    pass.dispatchWorkgroups(1);
-    pass.end();
-    const buf = d.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.clockPreview, 0, buf, 0, 4);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const dt = new Float32Array(buf.getMappedRange())[0];
-    buf.unmap();
-    buf.destroy();
-    return dt;
-  }
-
-  async diagnostics(): Promise<Diagnostics> {
-    for (;;) {
-      const r = await this.readDiagnostics();
-      if (r) return r;
-      await new Promise((res) => setTimeout(res, 1));
-    }
-  }
-
-  /** Step until the clock reaches cfg.tEnd (as the uniform grid's runToEnd). */
-  async runToEnd(batch = 16, maxSteps = 1e6): Promise<number> {
-    if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');
-    const d = this.device;
-    const buf = d.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    let size = batch;
-    try {
-      for (;;) {
-        const enc = d.createCommandEncoder();
-        this.encodeSteps(enc, size);
-        enc.copyBufferToBuffer(this.clock, 0, buf, 0, CLOCK_BYTES);
-        d.queue.submit([enc.finish()]);
-        const t0 = performance.now();
-        await buf.mapAsync(GPUMapMode.READ);
-        const ms = performance.now() - t0;
-        const c = new Float32Array(buf.getMappedRange().slice(0));
-        buf.unmap();
-        const [dt, t] = c;
-        const steps = c[3];
-        if (!(dt === dt) || !(t === t)) throw new Error(`clock is NaN after ${steps} steps`);
-        if (dt === 0 && t > 0) return steps;
-        if (steps > maxSteps) throw new Error(`no convergence to tEnd after ${steps} steps (t = ${t})`);
-        if (ms < 150) size = Math.min(size * 2, 512);
-        else if (ms > 400) size = Math.max(1, size >> 1);
-        if (dt > 0) size = Math.max(1, Math.min(size, Math.ceil(((this.cfg.tEnd - t - dt) / dt) * 1.1) + 1));
-      }
-    } finally {
-      buf.destroy();
-    }
-  }
-
   /** The texel of the map under a point, in fractions of it: longitude from -180 degrees and latitude from the south pole. */
   async probe(f: [number, number, number]): Promise<CellProbe | null> {
-    const [w, h] = this.displayDims;
-    const at: [number, number, number] = [Math.min(w - 1, Math.max(0, Math.floor(f[0] * w))), Math.min(h - 1, Math.max(0, Math.floor(f[1] * h))), 0];
-    const [u1, u2, u3] = await readTexels(this.device, this.M, at);
-    const lon = ((at[0] + 0.5) / w - 0.5) * 360;
-    const lat = ((at[1] + 0.5) / h - 0.5) * 180;
+    const { at, u: [u1, u2, u3], lon, lat } = await this.probeTexel(f);
     return { pos: [lon, lat, 0], index: [at[0], at[1]], dx: this.dx, u1: [...u1], u2: [...u2], globe: { lon, lat, vorticity: u3[0], potentialVorticity: u3[1], divergence: u3[2] } };
-  }
-
-  fieldResources(): Record<number, GPUBuffer | GPUTextureView> {
-    const none = this.none.createView();
-    return { 2: this.M[0].createView(), 3: this.M[1].createView(), 7: none, 10: none, 13: none, 14: this.mag, 15: none, 16: none, 17: this.M[2].createView(), 20: this.bh };
   }
 
   status(): string {
     return 'hexagons on a globe';
   }
 
-  destroy() {
-    this.destroyed = true;
-    for (const b of [...this.U, ...Object.values(this.b), ...(this.dye ? [...this.dye.D, this.dye.side, this.dye.flux] : []), this.noDye, this.brush, this.params, this.globe, this.globeFind, this.clock, this.clockPreview, this.bh, this.red, this.mag, this.staging]) b.destroy();
-    for (const t of [...this.M, this.none]) t.destroy();
+  protected own(): GPUBuffer[] {
+    return [...this.U, ...Object.values(this.b), ...(this.dye ? [...this.dye.D, this.dye.side, this.dye.flux] : []), this.noDye, this.brush, this.globe];
   }
 
   /** Depth added or taken away, a storm, or dye (brush.wgsl). The place is a fraction of the map, the radius a share of its width. */
@@ -547,33 +322,5 @@ export class SphereRun implements Simulation {
     pass.dispatchWorkgroups(...this.cellGroups);
     this.encodeMap(pass);
     pass.end();
-  }
-
-  // What a globe has no use for: point masses, stars, sources, debris.
-  refreshPotential() {}
-  async placeStar() {}
-  async settleStar(): Promise<string> {
-    return 'A star cannot be placed on a globe';
-  }
-  massChanged() {}
-  addMass(): boolean {
-    return false;
-  }
-  async readMasses() {
-    return null;
-  }
-  removeAddedMasses() {}
-  setTracerFixed() {}
-  removeMasses() {}
-  async readGasLumps() {
-    return null;
-  }
-  retuneMasses() {}
-  setSources() {}
-  async debris() {
-    return null;
-  }
-  async debrisLedger() {
-    return null;
   }
 }

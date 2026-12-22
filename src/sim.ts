@@ -49,6 +49,8 @@ import { cellField, initialFaces, MhdPasses, mhdOn, mhdUnsupported, type MagDiag
 import { compiledFrom } from './setup/compile';
 import { hyperUnsupported } from './hyper/shape';
 import { globeUnsupported } from './sphere/shape';
+import type { AirLevel } from './sphere/air';
+import type { AirColumn, AirSection } from './sphere/air_run';
 import { domainHi, domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 export { gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 import { spherical, sphGrid, sphParams } from './spherical';
@@ -383,7 +385,7 @@ export interface CellProbe {
   /** A box of more than three dimensions (src/hyper/sim_n.ts): the cell's position and momentum (rho v) along w, v, u, as many as it has. */
   past?: { pos: number[]; mom: number[] };
   /** A globe (src/sphere/sphere_run.ts): where the point is, in degrees, and the derivatives of the wind there. */
-  globe?: { lon: number; lat: number; vorticity: number; potentialVorticity: number; divergence: number };
+  globe?: { lon: number; lat: number; vorticity: number; potentialVorticity: number; divergence: number; /** Air in many layers: the temperature (K) at the level shown, and its height (km), or its pressure (1000 hPa) where the level is a height. */ air?: { temperature: number; level: number; by: 'pressure' | 'height'; /** The air over the place, layer by layer from the top. */ column?: AirColumn } };
 }
 
 /** A stored metric's numbers at a texel, as its three textures hold them (gr/stored.ts storedCells). */
@@ -708,6 +710,10 @@ export interface Simulation {
   readonly hyperHue?: boolean;
   /** A globe (Problem.globe): what its view finds the cell under a pixel by (render/globe.wgsl). */
   readonly globeFind?: GPUBuffer;
+  /** Air in many layers (sphere/air_run.ts): cut the map the page is shown at this pressure or height. */
+  setLevel?(level: AirLevel): void;
+  /** Air in many layers: the mean over longitude of each layer, against latitude. */
+  readSection?(): Promise<AirSection | null>;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
   /** Hold the tracer at this place among the run's masses where it is, or let it move, as gravity or (`withGas`) the gas takes it (writeTracerFixed). */
@@ -2339,7 +2345,7 @@ export interface Diagnostics {
   /** A box of more than three dimensions (Problem.hyper): the momentum along the axes past z. */
   momentumExtra?: number[];
   /** A globe (Problem.globe): the angular momentum about its axis, the enstrophy of its absolute vorticity, the fastest wind, and the vorticities' ranges. */
-  globe?: { angularMomentum: number; enstrophy: number; maxWind: number; vorticity: [number, number]; potentialVorticity: [number, number] };
+  globe?: { angularMomentum: number; enstrophy: number; maxWind: number; vorticity: [number, number]; potentialVorticity: [number, number]; /** Air in many layers: the ranges of the ground's pressure (1000 hPa) and the temperature (K). */ air?: { ground: [number, number]; temperature: [number, number] } };
   /** The same: the volume-weighted rms Mach number. */
   machRms?: number;
   eKin: number;

@@ -97,7 +97,8 @@ export interface DomainSpec {
    * Goldberg grid of hexagons, `n` cells along a side of its ten diamonds (16 to 256). The code's units
    * are the planet's radius, the day and the mean depth. `flow`: a jet at northern middle latitudes, its
    * top speed `peak` in m/s, with a hill `bump` meters high (0 for none); a wind around the axis; a
-   * layer at rest; or jets both ways with a great spot between two of them. The planet is the Earth
+   * layer at rest; jets both ways with a great spot between two of them; or `storms`, air in many layers
+   * with its temperature (src/sphere/air_run.ts): two jets in balance that a small push sets off. The planet is the Earth
    * unless its radius, day or wave speed is given, and heating, drag and random eddies are off unless
    * asked for (src/sphere/flows.ts GlobeSetup).
    */
@@ -343,6 +344,9 @@ export interface ViewSpec {
   /** contours (isosurfaces in the volume view), how many, and how opaque the isosurfaces are */
   contours?: boolean;
   nContours?: number;
+  /** a planet's air in many layers: the pressure (hPa) the view is cut at, or with atHeight its height (km) */
+  level?: number;
+  atHeight?: boolean;
   surfaceOpacity?: number;
   /** the volume view's fog (off leaves the isosurfaces alone) */
   fog?: boolean;

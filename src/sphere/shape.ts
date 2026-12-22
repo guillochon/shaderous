@@ -13,9 +13,14 @@ export function globeMap(n: number): [number, number, number] {
   return [w, w / 2, 1];
 }
 
-/** Bytes a globe takes on the GPU: 624 a cell for its state, fluxes and tables, and the map's. */
-export function globeBytes(n: number): number {
+/**
+ * Bytes a globe takes on the GPU: 624 a cell for its state, fluxes and tables, and the map's. Air in many layers
+ * (src/sphere/air_run.ts): 56 a cell and layer, up to 256 MB for the sides of the layers in hand, and 450 a cell for its tables.
+ */
+export function globeBytes(n: number, layers = 0): number {
   const [w, h] = globeMap(n);
+  const cells = 10 * n * n + 2;
+  if (layers) return 56 * cells * layers + Math.max(264 * cells, Math.min(264 * cells * layers, 2 ** 28)) + 450 * cells + 52 * w * h;
   return 624 * (10 * n * n + 2) + 52 * w * h;
 }
 

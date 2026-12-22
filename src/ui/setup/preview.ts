@@ -702,7 +702,7 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
       drawGlobe(views[0].canvas, globe.wind, -top, top, 'coolwarm');
       if (globe.heat) {
         const c = globe.contrast;
-        drawGlobe(views[1].canvas, globe.heat, Math.max(0, 1 - c), 1 + c, 'inferno');
+        drawGlobe(views[1].canvas, globe.heat, globe.kelvin?.[0] ?? Math.max(0, 1 - c), globe.kelvin ? Math.max(globe.kelvin[1], globe.kelvin[0] + 1) : 1 + c, 'inferno');
       }
       return;
     }
@@ -723,14 +723,14 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
         globe = globePictures(spec_);
         views[0].canvas.hidden = !(globe.fastest > 0);
         views[1].canvas.hidden = captions[1].hidden = !globe.heat;
-        captions[0].textContent = globe.fastest > 0 ? 'The wind it starts with' : 'It starts at rest';
-        captions[1].textContent = 'The depth that heating pulls it toward';
+        captions[0].textContent = globe.kelvin ? 'The wind it starts with, where the pressure is 250 hPa' : globe.fastest > 0 ? 'The wind it starts with' : 'It starts at rest';
+        captions[1].textContent = globe.kelvin ? 'The temperature near the ground' : 'The depth that heating pulls it toward';
         views.forEach((v, i) => v.canvas.setAttribute('aria-label', captions[i].textContent!));
         const most = globe.contrast;
         note.textContent = [
           globe.fastest > 0 ? `Red blows east and blue west, up to ${globe.fastest.toFixed(0)} m/s.` : '',
-          globe.heat ? `Bright is thick, for warm air, and dark is thin: the colors span ${+Math.max(0, 1 - most).toFixed(2)} to ${+(1 + most).toFixed(2)} mean depths.` : '',
-          (spec_.domain.globe.stir ?? 0) > 0 ? 'The random eddies are not drawn.' : '',
+          globe.kelvin ? `Bright is warm and dark is cold: ${globe.kelvin[0].toFixed(0)} to ${globe.kelvin[1].toFixed(0)} K. The push is not drawn.` : globe.heat ? `Bright is thick, for warm air, and dark is thin: the colors span ${+Math.max(0, 1 - most).toFixed(2)} to ${+(1 + most).toFixed(2)} mean depths.` : '',
+          !globe.kelvin && (spec_.domain.globe.stir ?? 0) > 0 ? 'The random eddies are not drawn.' : '',
         ].filter(Boolean).join(' ');
         redraw();
         return;

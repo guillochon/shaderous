@@ -10,7 +10,7 @@ import { NO_FORCING, type GlobeForcing } from '../sphere/forcing';
 import type { GlobeGrid } from '../sphere/grid';
 import { withSim, type TestDef } from './tests';
 
-const layer = (over: Partial<Problem>): Problem => ({
+export const layer = (over: Partial<Problem>): Problem => ({
   id: 'layer-test', label: 'Layer test', blurb: '', eos: 'barotropic', eosParams: { gamma: 2, K: 0.5 },
   bcLo: all(PERIODIC), bcHi: all(PERIODIC), gravity: 'off', G: 1, box: 1, tEnd: 1, supports2d: true,
   init: () => () => ({ rho: 1, vx: 0, vy: 0, vz: 0, p: 0.5, s: 0 }),

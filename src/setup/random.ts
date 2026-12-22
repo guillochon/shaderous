@@ -618,6 +618,8 @@ function liquidRho(doc: SetupSpec): number | undefined {
 const HINTS: Record<string, (g: Rng, doc: SetupSpec, part?: Part) => unknown> = {
   'domain.amr': (g) => g.int(1, 7),
   // A planet's: the whole range that the dialog offers, evenly in the logarithm.
+  'domain.globe.warm': (g) => Math.round(g.U(300, 340)),
+  'domain.globe.cold': (g) => Math.round(g.U(220, 300)),
   'domain.globe.radius': (g) => r3(g.L(1000, 2e5)),
   'domain.globe.day': (g) => r3(g.L(2, 5000)),
   'domain.globe.wave': (g) => r3(g.L(50, 5000)),

@@ -24,6 +24,14 @@ What changed in each release of Shaderous. A release's section here is the body 
   the wind that the layer starts with and the depth that heating pulls it toward. Planets at the ends of
   the settings (very large, fast-spinning, strongly heated, winds faster than the waves) run on. `npm run random-test --
   --planets` draws random planets.
+- **A planet's air in many layers.** A new kind of weather, `storms`: 5 to 60 layers of dry air with
+  temperature, in hydrostatic balance, that move with the air and hand it across standard levels
+  (after Lin 2004). In the preset `storm-track` a gust of 1 m/s on the jets of Ullrich et al. (2014)
+  grows into a line of deep storms in ten days. The view is cut at a pressure or a height (`view.level`,
+  `view.atHeight`; link keys `level`, `levelkm`), with the temperature, wind, height of the level and the pressure at the ground as
+  fields. Section shows the mean wind and temperature against latitude and height, and the query tool draws the column of air over a place.
+  Checked against a float64 reference, air at rest, balanced jets, and the storm of Jablonowski & Williamson (2006), as deep as in their four models
+  (the `air-*` validation tests; docs/numerics.md section 33).
 - **Cell boundaries.** A Cells checkbox beside the picture (`showCells`, link key `cells`) draws the
   boundaries of the grid's cells: in a slice, each at its own size on an adaptive mesh and curved on a
   spherical grid, and the hexagons of a planet, on the globe and on its flat map. The lines show where

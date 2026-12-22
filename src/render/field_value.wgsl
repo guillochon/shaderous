@@ -45,6 +45,7 @@ const F_SPACETIME = 43u;   // an evolving metric (gr/z4c_blocks_show.wgsl wrote 
 const F_HYPER_VELOCITY = 50u;   // a box past three dimensions: the velocity along w, v, u (g_vx)
 const F_LORENTZ = 37u;     // special relativity (hydro/sr.wgsl): the Lorentz factor; 1 in a Newtonian run
 const F_POTENTIAL_VORTICITY = 54u; // a globe (src/sphere/): its absolute vorticity over its depth, set by render/field.wgsl
+const F_LEVEL_HEIGHT = 55u; // a planet's air in many layers: the height (or pressure) of the level shown, set by render/field.wgsl
 const F_PHASE = 53u;       // fuzzy dark matter (fdm/derive.wgsl): the phase of the wavefunction, kept in U2.z
 
 // Mass fraction of species V.sp.x at texel c of the state: its rho X over the sum of all of
@@ -182,7 +183,7 @@ fn field_value(f: u32, u1: vec4<f32>, u2: vec4<f32>, g: Grad, level: f32, phi: f
     case F_VAPOR { return eos_vapor_fraction(rho, eint); }
     // Fuzzy dark matter keeps the phase of its wavefunction where a gas keeps its dye (fdm/derive.wgsl).
     case F_PHASE { return u2.z; }
-    case F_POTENTIAL_VORTICITY { return 0.0; }
+    case F_POTENTIAL_VORTICITY, F_LEVEL_HEIGHT { return 0.0; }
     default { return rho; }
   }
 }

@@ -147,7 +147,8 @@ fn voxel(c: vec3<i32>) -> Cell {
   // (Read only where the texture is the grid's: a placeholder's texel would be any other cell's.)
   let hx = select(vec4<f32>(0.0), textureLoad(HX, c, 0), all(textureDimensions(HX) == P.dims.xyz));
   // (A globe keeps the derivatives of its wind there instead, taken on its own grid, and a 1 in w.)
-  let globe = hx.w == 1.0;
+  // (Air in many layers, sphere/air/map.wgsl: a 2, and the temperature and the level's height in U2.)
+  let globe = hx.w >= 1.0;
   g_vx = select(hx.xyz / max(u1.x, P.rho_floor), vec3<f32>(0.0), globe);
   var g: Grad;
   if (field_needs_grad(V.field)) { g = gradients(c); }
@@ -168,6 +169,8 @@ fn voxel(c: vec3<i32>) -> Cell {
     if (V.field == F_VORTICITY) { x = hx.x; }
     if (V.field == F_POTENTIAL_VORTICITY) { x = hx.y; }
     if (V.field == F_DIVERGENCE) { x = hx.z; }
+    if (hx.w == 2.0 && V.field == 1u) { x = u2.x; }
+    if (hx.w == 2.0 && V.field == F_LEVEL_HEIGHT) { x = u2.y; }
   }
   if (V.field == F_MASS_FRACTION) { x = mass_fraction(c); }
   if (V.field == F_NUCLEAR_HEATING) { x = textureLoad(HEAT, c, 0).x; }

@@ -2,9 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { PRESET_IDS, presetSpec } from '../../src/presets';
 import { checkSetup } from '../../src/setup/check';
+import { readSetup } from '../../src/setup/codec';
 import { factsOf, hiddenOption, OPTIONS, worksOnGlobe } from '../../src/setup/options';
-import { cloneSetup, featuredOf, featuredPaths, type SetupSpec } from '../../src/setup/spec';
-import { globeFlow, globeForcing, type GlobeSetup } from '../../src/sphere/flows';
+import { cloneSetup, featuredOf, featuredPaths, setPath, type SetupSpec } from '../../src/setup/spec';
+import { GLOBE_FLOWS, globeFlow, globeForcing, type GlobeSetup } from '../../src/sphere/flows';
 import { balancedDepth, heatingGoal, longestStep } from '../../src/sphere/forcing';
 import { globePictures } from '../../src/ui/setup/globe_preview';
 import { searchSettings } from '../../src/ui/setup/settings_search';
@@ -114,5 +115,41 @@ describe('the setup dialog on a planet', () => {
     expect(hot.fastest).toBe(0);
     expect(at(hot.heat!, 64, 32, 42)).toBeCloseTo(1.2, 1);
     expect(at(hot.heat!, 64, 32, 4)).toBeLessThan(1.05);
+    // Air in many layers: the jets near 250 hPa, and the temperature near the ground in place of the heating.
+    const air = globePictures(spec('storm-track'), 64);
+    expect(air.fastest).toBeGreaterThan(20);
+    expect(air.fastest).toBeLessThan(35);
+    expect(air.kelvin![0]).toBeLessThan(265);
+    expect(air.kelvin![1]).toBeGreaterThan(295);
+    expect(air.kelvin![1]).toBeLessThan(312);
+  });
+
+  it('offers the air’s settings in place of the one layer’s, and says when the poles are held', () => {
+    const paths = (id: string) => { const s = spec(id); return shown(s).filter((o) => !o.show || o.show.is.includes((s.domain!.globe as Record<string, unknown>)[o.show.path.split('.')[2]] as never)).map((o) => o.path); };
+    const air = paths('storm-track');
+    for (const p of ['layers', 'push', 'warm', 'cold']) expect(air).toContain(`domain.globe.${p}`);
+    for (const p of ['wave', 'heat', 'contrast', 'stir', 'tDrag', 'peak']) expect(air).not.toContain(`domain.globe.${p}`);
+    expect(paths('jet-stream')).not.toContain('domain.globe.layers');
+    const s = spec('storm-track');
+    s.domain!.globe!.cold = 150;
+    expect(checkSetup(s).map((i) => i.text)).toEqual(['The poles are held at 190 K, 120 K below the equator']);
+    s.domain!.globe!.cold = 320;
+    expect(checkSetup(s)[0].text).toContain('warmer than the equator');
+  });
+
+  it('reads every kind of weather and each of its settings back from a file', () => {
+    for (const flow of GLOBE_FLOWS) {
+      const s = spec('storm-track');
+      s.domain!.globe = { flow };
+      for (const o of OPTIONS) {
+        if (!o.path.startsWith('domain.globe.') || o.path === 'domain.globe.flow') continue;
+        setPath(s, o.path, o.default);
+      }
+      s.view = { ...s.view, level: 5, atHeight: true };
+      const { spec: back, report } = readSetup(JSON.parse(JSON.stringify(s)), (id) => presetSpec(id) ?? undefined);
+      expect([report.error, report.notes], flow).toEqual([undefined, []]);
+      expect(back!.domain!.globe).toEqual(s.domain!.globe);
+      expect(back!.view).toEqual(s.view);
+    }
   });
 });

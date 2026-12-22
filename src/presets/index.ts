@@ -35,6 +35,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Weather on a planet
   'jet-stream',
   'hot-jupiter-weather',
+  'storm-track',
   'jupiter-bands',
   'great-red-spot',
   'planet-weather',

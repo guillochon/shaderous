@@ -6477,6 +6477,86 @@ At $`n = 64`$ with the same eddies, cooling in 30 days gives 139 m/s eastward at
 no adaptive mesh. With no drag or cooling, nothing dissipates but the scheme: threads of vorticity are lost
 at the size of a cell.
 
+## 33. A planet's air in many layers
+
+`src/sphere/air.ts`, `src/sphere/air_run.ts`, `src/reference/atmosphere.ts`. Where [§32](#32-weather-on-a-globe) has one
+layer, this has 5 to 60 (30 by default) of dry air in hydrostatic balance. The surfaces between them move with
+the air, as in [Lin (2004)](https://doi.org/10.1175/1520-0493(2004)132%3C2293:AVLFDC%3E2.0.CO;2). A layer carries
+its mass $`\delta p`$, its momentum and its heat $`H = c_p\theta`$ over the same grid, with the same fits:
+
+```math
+\partial_t\,\delta p + \nabla\cdot(\delta p\,\mathbf v) = 0, \qquad
+\partial_t(\delta p\,H) + \nabla\cdot(\delta p\,H\mathbf v) = 0,
+```
+
+```math
+\partial_t(\delta p\,\mathbf v) + \nabla\cdot(\delta p\,\mathbf v\mathbf v)
+= -f\,\hat{\mathbf r}\times\delta p\,\mathbf v - \delta p\,(\nabla\Phi + H\,\nabla\Pi), \qquad \Pi = p^{R/c_p}.
+```
+
+Pressures are in units of the mean at the ground, lengths in radii and times in days. The pressure at a surface
+is the sum of the masses above it. The potential $`\Phi`$ is the sum of $`H\,\Delta\Pi`$ over the layers below it.
+
+**A step** takes the layers in groups that share the slopes, side values and fluxes, so a layer's cell stores
+little of its own:
+
+1. The sums along every column give $`\Phi`$ and $`\Pi`$ at each layer. $`\Pi`$ is its mean over the layer's mass. Both are kept
+   as departures from a standard column, so that single precision keeps their digits.
+2. Quadratics are fitted and the values at the sides taken half a step on, as in §32.
+3. *The flux.* The wind at a side is the mean of its two sides' less $`\Delta(\Phi + H\Pi)/2c`$, with $`c`$ the speed of
+   the wave that moves the whole column (after the low-Mach flux of Chen et al. 2013). Mass, momentum and heat are carried by it from the
+   upwind side, with the products of the slopes along the side.
+4. *The force.* The columns are summed again half a step on, and the push from a cell to its neighbor is
+   $`\Delta\Phi + \tfrac12(H_a + H_b)\,\Delta\Pi`$. With one cell's own heat in place of the mean, air at rest over a hill moved.
+   The Coriolis force acts at the mean of the old and new momenta.
+5. After every 8 steps, what has drifted past the standard surfaces is *handed across* to the next layer: its mass, momentum and heat,
+   as the means of limited parabolas through the column. The standard surfaces lie closest at the ground and at the top.
+
+How often the last is done hardly matters. On the CPU at $`n = 16`$, 20 layers and 4 days, doing it every 2, 8 or 32 steps
+changed the largest wind by less than 0.02 m/s, and straight lines in place of the parabolas by about as much.
+
+**Checked** (`src/validation/air.ts`, `tests/unit/atmosphere.test.ts`):
+
+- After 50 steps the GPU agrees with the float64 reference to $`1.4\times10^{-6}`$ in mass, $`1.1\times10^{-5}`$ in momentum and
+  $`1.3\times10^{-6}`$ in heat, whatever the size of the groups (`air-gpu-reference`). Over the ten days of the storm below, at
+  $`n = 32`$, the lowest pressure is 985.72 and 948.18 hPa on days 8 and 10 on the CPU, and 985.73 and 948.20 on the GPU.
+- With $`R/c_p = 1`$ and one heat, every layer obeys the shallow-water equations. The layers then move as one to round-off,
+  and their sum differs from §32's reference by 2.4% of the wave at $`n = 8`$ and 0.7% at 16.
+- Air at rest over level ground stays at rest exactly, and over a hill 2 km high at one temperature it moves at 0.005 m/s after a
+  day (`air-rest`). Where the temperature bends sharply at 11 km the layers blur the bend, and the false wind over a 1 km hill
+  is 0.5, 0.2 and 0.06 m/s with 5, 10 and 40 layers. That matters once there are mountains.
+- The balanced jets of [Jablonowski & Williamson (2006)](https://doi.org/10.1256/qj.06.12) over 5 days with no push (`air-balance`): a false
+  wind to the north of 0.24 m/s at $`n = 32`$ and 0.12 at 64, 0.49 and 0.11 hPa at the ground, and energy kept to $`2\times10^{-6}`$.
+- With their push of 1 m/s, and their 26 layers, the storm is as deep as in the published models (`air-storm-published`). The papers give no table, so
+  their values are the 10 hPa bands of color read from Figs. 5 and 7 of Jablonowski & Williamson:
+
+| Lowest pressure at the ground (hPa) | day 8 | day 9 | day 10 |
+|---|---|---|---|
+| Four published models, 0.5 degrees or so | 960 to 970 (one model) | 940 to 950 (all four) | under 940 (one model) |
+| $`n = 64`$ (112 km) | 971.5 | 945.6 | |
+| $`n = 128`$ (56 km) | 970.5 | 943.2 | 930.6 |
+
+- The jets of [Ullrich et al. (2014)](https://doi.org/10.1002/qj.2241) with that same push, faded out by 15 km, and 20 layers (`air-storm`). This is the preset's
+  setup. The paper's own push has another shape and is wider, and its storms reach 959 to 969 hPa on day 8 and 923 to 932 on day 10:
+
+| Lowest pressure at the ground (hPa) | day 4 | day 8 | day 10 | South half off by, day 10 |
+|---|---|---|---|---|
+| $`n = 32`$ (224 km) | 999.0 | 985.7 | 948.2 | 4.1 |
+| $`n = 64`$ (112 km) | 998.9 | 981.8 | 938.8 | 1.1 |
+| $`n = 128`$ (56 km) | 998.9 | 982.1 | 939.1 | 1.0 |
+
+  The south half has no push, so what appears there is the error of the grid.
+
+**Cost.** About 10 ns for each cell of each layer and step on an RTX 3080 that other programs were also using: ten days
+at $`n = 64`$ with 20 layers took 58 s, and at 128 six minutes.
+
+**On the page** the globe, the map, the color range and the query tool see the air cut at a pressure or a height (`view.level`,
+`view.atHeight`), interpolated between the two layers around it. Under the lowest layer's middle the lowest layer stands in. A
+pass gathers means over longitude in 90 bands of latitude for the section.
+
+**Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Dry, with no heating, friction or mixing,
+so the jets run down and nothing renews them. No mountains on the page yet, no brushes, no saves or restarts.
+
 ## References
 
 [Hernquist1993]: https://doi.org/10.1086/191784

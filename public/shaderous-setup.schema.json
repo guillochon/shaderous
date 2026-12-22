@@ -370,10 +370,11 @@
         "jet",
         "zonal",
         "rest",
-        "spot"
+        "spot",
+        "storms"
        ],
        "title": "Weather",
-       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; or jets that blow east and west by turns, with a great spot and small storms between two of them"
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; or air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014)"
       },
       "peak": {
        "type": "number",
@@ -395,6 +396,34 @@
        "description": "The strongest wind around the great spot. A storm stronger than the layer can hold in balance starts weaker",
        "minimum": 0,
        "maximum": 300
+      },
+      "layers": {
+       "type": "integer",
+       "title": "Layers of air",
+       "description": "How many layers the air is cut into from the ground to the top, thinnest at both ends. Layers rise, sink, thin and thicken as the air moves. Each adds as many cells again",
+       "minimum": 5,
+       "maximum": 60
+      },
+      "push": {
+       "type": "number",
+       "title": "Push (m/s)",
+       "description": "A gust of wind on the northern jet, a tenth of the planet’s radius wide, that sets the storms off; 0 leaves the jets in balance",
+       "minimum": 0,
+       "maximum": 20
+      },
+      "warm": {
+       "type": "number",
+       "title": "Equator (K)",
+       "description": "The temperature of the air near the ground at the equator. The contrast with the poles drives the jets: a larger one makes them faster and the storms stronger",
+       "minimum": 220,
+       "maximum": 340
+      },
+      "cold": {
+       "type": "number",
+       "title": "Poles (K)",
+       "description": "The temperature of the air near the ground at the poles, at most 120 K below the equator’s",
+       "minimum": 180,
+       "maximum": 340
       },
       "radius": {
        "type": "number",
@@ -1939,7 +1968,7 @@
      "title": "Opening field",
      "description": "The quantity shown when the setup opens (the View panel’s Field, by its number)",
      "minimum": 0,
-     "maximum": 54
+     "maximum": 55
     },
     "log": {
      "type": "boolean",
@@ -2051,6 +2080,18 @@
      "description": "The number of contours (isosurfaces in the volume view) when the setup opens",
      "minimum": 1,
      "maximum": 40
+    },
+    "level": {
+     "type": "number",
+     "title": "Level shown",
+     "description": "Air in many layers on a planet: the pressure the view is cut at when the setup opens, in hPa (or its height in km, below)",
+     "minimum": 0,
+     "maximum": 1100
+    },
+    "atHeight": {
+     "type": "boolean",
+     "title": "Level by height",
+     "description": "The level above is a height above sea level in km, and not a pressure"
     },
     "surfaceOpacity": {
      "type": "number",

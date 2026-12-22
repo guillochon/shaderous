@@ -2,7 +2,8 @@
 
 Status (2026-12-22): stages 0 to 4 are built (`src/sphere/`, `src/reference/shallow.ts`,
 `src/render/globe.wgsl`, five presets, the tests `globe-*`; docs/numerics.md section
-32). Stage 5 is next: atmospheres in three dimensions (stages 5 to 9, section 10), not started. The order was
+32). Stages 5 to 7, dry air in many layers, are built too (section 10; `src/sphere/air_run.ts`, `src/reference/atmosphere.ts`, the preset
+`storm-track`, the tests `air-*`; docs/numerics.md section 33). Stage 8 is next: heating, drag and mixing. The order was
 changed the same day: many layers come before mountains (now stage 10), and an earlier stage of two layers was dropped. The box "As built" below says what differs from the text of the
 sections, which is left as planned.
 
@@ -344,8 +345,23 @@ a pentagon and also tilted, so that the pentagons do not line up with the jet.
 
 ## 10. Three dimensions
 
-Added 2026-12-22; nothing in this section is built or run. Costs are estimates from the measured speed of the one-layer
-solver, and say so.
+Added 2026-12-22. Stages 5 to 7 were built the same day; the box says what came of them, and the text below it is left as planned.
+
+> **As built (stages 5 to 7).**
+> - *The flux.* The side's wind is the mean of the two sides' less the jump of the column's push over twice the wave speed; everything is
+>   carried upwind by it. It neither rang nor damped the storms in the tests below.
+> - *The pressure force.* Not Lin (1997)'s form: the push from cell to cell is $`\Delta\Phi`$ plus the mean of the two cells' heat times
+>   $`\Delta\Pi`$, from the columns' sums as departures from a standard column. Air at rest stays so over level ground, exactly.
+>   Over a hill a sharp bend of the temperature with height leaves 0.2 m/s with 10 layers and 0.06 with 40: look at this again in stage 10.
+> - *The remap.* Parabolas, every 8 steps. Every 2 or every 32 steps, or straight lines, gave nearly the same after 4 days.
+> - *Gate.* Passed at $`n = 32`$ and 64, and the storm at 128 also. With the push of Jablonowski & Williamson the lowest pressure on day 9 is 945.6 hPa at $`n = 64`$ and 943.2 at 128, and
+>   their four models lie between 940 and 950 (`air-storm-published`; read from the bands of color in their figure, for they give no table).
+> - *Names.* `AirRun`, not `AtmosphereRun`; the tests are `air-rest`, `air-balance`, `air-storm`, `air-gpu-reference` and `air-views`, and
+>   `tests/unit/atmosphere.test.ts`. `atmosphere-layers` became the comparison with the one-layer reference at $`R/c_p = 1`$, not the Rossby-Haurwitz wave. The resting
+>   columns ran for a day, not ten, and the balanced state for five.
+> - *Cost.* About 10 ns a cell and step with the GPU shared, twice the guess below: some 90 s for ten days at $`n = 64`$ with 30 layers.
+> - *Page.* A level in hPa or km, the section against latitude and height, and the column in the query tool. The storm and dye brushes do
+>   not work on it yet.
 
 **What it adds.** One layer has no temperature, so it cannot hold the contrast between a warm equator and a
 cold pole that real storms feed on. With height come weather fronts, a jet stream that the heating makes and

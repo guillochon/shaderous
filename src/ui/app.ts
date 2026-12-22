@@ -17,7 +17,9 @@ import { bakeVariables, fileSpeciesGroups, planView, viewBakedBlockBytes, viewBl
 import type { Follower, FollowOptions } from '../stream/follow';
 import type { ViewFile } from '../io/view_open';
 import { DiagHistory, drawFull, drawSpark, fmt3 } from './diag_plot';
-import { fieldMeasure, readout, type Measure, type Readout } from './units_view';
+import { airMeasure, fieldMeasure, readout, type Measure, type Readout } from './units_view';
+import { drawAirColumn, drawAirSection } from './air_view';
+import { airLayers } from '../sphere/flows';
 import { unitOf, type DisplaySystem } from '../units/units';
 import { ASTRO } from '../units/constants';
 import { dipoleField, randomField, type StarProfile } from '../mhd/star_fields';
@@ -49,7 +51,7 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { horizonRadius } from '../gr/metric_run';
-import { ANEOS_FIELDS, HYPER_VELOCITY_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, GLOBE_FIELDS, POTENTIAL_VORTICITY_FIELD, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, HYPER_VELOCITY_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, LEVEL_HEIGHT_FIELD, planetFields, POTENTIAL_VORTICITY_FIELD, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, cellPixels, cellsDrawable, defaultView, lensKind, globePoint, globeView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
@@ -147,7 +149,7 @@ function maxZoom(): number {
  * The grid's size as the page writes it: 512², 128³, or 4096 cells in 1D; a box of more
  * dimensions (Problem.hyper) as 64⁴, or 64³ × 32 where its axes past z have another side.
  */
-const gridLabel = (n: number, ndim: 1 | 2 | 3, hyper?: HyperSpec, globe = false) => (globe ? `${(10 * n * n + 2).toLocaleString('en-US')} cells` : hyper && hyper.dims > 3 ? gridSize(n, hyper.dims, hyper.nw) : ndim === 1 ? `1D, ${n} cells` : `${n}${ndim === 2 ? '²' : '³'}`);
+const gridLabel = (n: number, ndim: 1 | 2 | 3, hyper?: HyperSpec, globe?: { layers?: number }) => (globe ? `${(10 * n * n + 2).toLocaleString('en-US')} cells${globe.layers ? ` × ${globe.layers}` : ''}` : hyper && hyper.dims > 3 ? gridSize(n, hyper.dims, hyper.nw) : ndim === 1 ? `1D, ${n} cells` : `${n}${ndim === 2 ? '²' : '³'}`);
 // Largest uniform grids offered; beyond these the mesh must be adaptive. A phone, or a device
 // that crashed before, offers only the ones within its memory budget (gpu/memory.ts).
 // (A uniform 1D or 2D grid past a 3D texture's side runs on blocks with no levels: domain.ts
@@ -241,6 +243,7 @@ side.innerHTML = `
       ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), '', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
+      ${field('Level', `<span class="level-pair">${number('level', 'min="0" max="1100"')}${select('levelby', opt('pressure', 'hPa') + opt('height', 'km'))}</span>`, 'row-level', 'A planet’s air in many layers: where the view is cut, at a pressure in hPa (1000 is near the ground, 850 some 1.5 km up, 500 half way through the air, 250 at the jet streams) or at a height in km')}
       ${['w', 'v', 'u'].map((a, j) => field(`Cut along ${a}`, `<input id="cut${a}" type="range" min="0" max="0.999" step="0.001" />`, `row-cut${a}`, `A box of ${j + 4} or more dimensions: where the three-dimensional cut the page shows sits along ${a}, the ${['fourth', 'fifth', 'sixth'][j]} axis, as a fraction of the box. It moves to the nearest cell, and changes only what is shown, so a paused run can be scrubbed through`, true)).join('\n      ')}
       ${field('Peak of', select('hvpeak', opt('density', 'Density') + opt('specific', 'Temperature') + opt('internal', 'Pressure') + opt('speed', 'Speed') + opt('mach', 'Mach number') + opt('kinetic', 'Kinetic energy')), 'row-hvpeak', 'Hypervolume: the quantity whose largest value along w (and v and u) picks the cell each point shows. An ideal gas’s pressure and temperature go as its internal energy per volume and per mass', true)}
       ${['x', 'y', 'z'].map((a) => field(`Turn ${a}w`, `<input id="hvrot${a}" type="range" min="-90" max="90" step="1" />`, `row-hvrot${a}`, `Hypervolume: turn the box in the ${a}–w plane, by -90 to 90 degrees, so the peaks are taken along a turned direction of the four-dimensional box (at 90 the drawn ${a} axis is w). The cells nearest each point are read, without interpolation`, true)).join('\n      ')}
@@ -329,6 +332,7 @@ $('colorbar').innerHTML = `
     <label class="check" title="Logarithmic color scale"><input id="log" type="checkbox" />Log</label>
     <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view. In the volume view, a metric evolved with the gas has its own blocks outlined in teal, and the gas’s are gray-blue where they are others"><input id="blocks" type="checkbox" checked />Blocks</label>
     <label class="check" title="Draw the boundaries of the grid’s cells, in the slice view and on a planet: each at its own size on an adaptive mesh. They show once cells are more than about 6 pixels wide: zoom in to see them"><input id="cells" type="checkbox" />Cells</label>
+    <label class="check" title="A planet’s air from the side: the mean over longitude of the wind eastward (colors) and the temperature (lines), against latitude and height"><input id="airside" type="checkbox" />Section</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
     <label class="check sub" id="fog-check" hidden title="Volume view: draw the gas as a glowing fog as well as the isosurfaces. Off (the default), the isosurfaces show alone"><input id="fog" type="checkbox" />Fog</label>
     <label class="check sub" id="exact-check" hidden title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>
@@ -781,7 +785,7 @@ function syncTools() {
   // globe, whose lines of a profile would have to follow the ground.)
   const planet = !!cfg?.problem.globe;
   /** What a planet's layer takes: the tools that read it, depth, a storm and dye; the last two, nothing else does. */
-  const unfit = (t: ToolKind) => (planet ? !(t === 'query' || t === 'mass' || GLOBE_TOOLS.includes(t)) : GLOBE_TOOLS.includes(t));
+  const unfit = (t: ToolKind) => (planet ? !(t === 'query' || (!cfg.problem.globe!.air && (t === 'mass' || GLOBE_TOOLS.includes(t)))) : GLOBE_TOOLS.includes(t));
   if (tool !== null && unfit(tool)) tool = null;
   const lookOnly = !!follower || (!!cfg?.viewOnly && !pending) || !!cfg?.problem.quantum;
   if (lookOnly && tool !== null && !readsOnly(tool)) tool = null;
@@ -1254,11 +1258,18 @@ const units = (): Readout =>
   readout(problemUnits(cfg.problem, cfg.params), cfg.problem.composition, unitSys, cfg.problem.cosmology ? (lastDiag?.scale ?? cfg.problem.cosmology.aStart) : undefined);
 /** The name of the field on view. */
 const viewFieldName = () =>
-  view.field === MASS_FRACTION_FIELD ? `X(${speciesLabel(cfg.problem.species![view.species])})` : projecting() && view.field === 0 ? 'Column density' : (cfg?.problem.globe && GLOBE_FIELDS.get(view.field)) || FIELDS[view.field];
+  view.field === MASS_FRACTION_FIELD ? `X(${speciesLabel(cfg.problem.species![view.species])})` : projecting() && view.field === 0 ? 'Column density' : airFieldName() || planetFields(cfg?.problem)?.get(view.field) || FIELDS[view.field];
+/** Air in many layers: the field with the level it is cut at. */
+function airFieldName(): string {
+  const name = cfg?.problem.globe?.air && planetFields(cfg.problem)!.get(view.field);
+  if (!name || view.field === 0) return name || '';
+  const at = view.atHeight ? `${view.level} km` : `${view.level} hPa`;
+  return view.field === LEVEL_HEIGHT_FIELD ? (view.atHeight ? `Pressure at ${at}` : `Height of ${at}`) : `${name} at ${at}`;
+}
 /** The projection view (a 2D run is always shown as its plane). */
 const projecting = () => view.mode === 'projection' && cfg?.ndim === 3;
 /** What the field on view measures: density projected is a column density, mass per area. */
-const viewMeasure = (): Measure => (projecting() && view.field === 0 ? [1, -2, 0] : globeDepth(view.field) ? null : fieldMeasure(view.field, cfg.eosParams.gamma));
+const viewMeasure = (): Measure => (projecting() && view.field === 0 ? [1, -2, 0] : cfg?.problem.globe?.air ? airMeasure(view.field, view.atHeight) : globeDepth(view.field) ? null : fieldMeasure(view.field, cfg.eosParams.gamma));
 /** A globe's depth, a pure number: in units of the layer's mean depth. */
 const globeDepth = (field: number) => field === 0 && !!cfg?.problem.globe;
 
@@ -1777,13 +1788,20 @@ function syncControls() {
   // The volume view has no plane and no line of sight to pick.
   axisRow.hidden = marching || globe;
   $('row-slicepos').hidden = globe;
+  // Air in many layers: the level the view is cut at, and the panel that shows it from the side.
+  const air = !!cfg.problem.globe?.air;
+  $('row-level').hidden = $('airside').closest('label')!.hidden = !air;
+  if (document.activeElement !== $('level')) $<HTMLInputElement>('level').value = String(view.level);
+  $<HTMLSelectElement>('levelby').value = view.atHeight ? 'height' : 'pressure';
+  $<HTMLInputElement>('level').step = view.atHeight ? '0.5' : '25';
+  showAirSide();
   $('box').nextSibling!.textContent = globe ? 'Grid lines' : 'Box';
   if (axisRow.querySelector('span')!.textContent !== axisLabel) axisRow.querySelector('span')!.textContent = axisLabel;
   axisRow.title = view.mode === 'projection' && !two ? 'The axis the projection sums along' : 'The axis the slice is perpendicular to';
   const self = isSelfGravity(cfg.gravity);
   $('sum-time').textContent = `${Number.isFinite(cfg.tEnd) ? `to t = ${+cfg.tEnd.toPrecision(6)}` : 'no end'}${ckpt.on ? `, checkpoints every ${+ckpt.every.toPrecision(6)}` : ''}`;
   // What the Setup dialog holds, at a glance: the grid and the gas.
-  $('setup-sum').textContent = `${cfg.viewOnly && !pending ? `View only${cfg.restart && viewNote ? ` (${viewNote})` : ''} · ` : ''}${gridLabel(g.n, g.ndim, gProblem.hyper, !!gProblem.globe)}${g.levels ? `, ${g.levels} level${g.levels > 1 ? 's' : ''}` : ''} · ${gProblem.mhd ? 'MHD' : 'Gas'} · ${EOS_LABELS[pending?.pick ? gProblem.eos : cfg.eos]}`;
+  $('setup-sum').textContent = `${cfg.viewOnly && !pending ? `View only${cfg.restart && viewNote ? ` (${viewNote})` : ''} · ` : ''}${gridLabel(g.n, g.ndim, gProblem.hyper, gProblem.globe)}${g.levels ? `, ${g.levels} level${g.levels > 1 ? 's' : ''}` : ''} · ${gProblem.globe ? (gProblem.globe.air ? 'Dry air' : 'One layer of fluid') : `${gProblem.mhd ? 'MHD' : 'Gas'} · ${EOS_LABELS[pending?.pick ? gProblem.eos : cfg.eos]}`}`;
   showCheckpoints();
   // Fields this run cannot show: a z velocity in 2D, heating without a cooling function, and
   // refinement levels on a uniform grid.
@@ -1792,7 +1810,7 @@ function syncControls() {
   const pulled = cfg.gravity !== 'off' || cfg.gext.some((g) => g !== 0) || !!cfg.problem.masses || placed.length > 0;
   // A barotropic gas carries no internal energy of its own, so it has no temperature or entropy
   // to show, and nothing heats or cools without a cooling function.
-  const noHeat = (i: number) => (ANEOS_FIELDS.includes(i) && cfg.eos !== 'aneos') || ((i === 1 || i === 9) && !eosHasEnergy(cfg.eos)) || (i === 10 && (cfg.cooling === 'off' || !eosHasEnergy(cfg.eos)));
+  const noHeat = (i: number) => (ANEOS_FIELDS.includes(i) && cfg.eos !== 'aneos') || ((i === 1 || i === 9) && !eosHasEnergy(cfg.eos) && !air) || (i === 10 && (cfg.cooling === 'off' || !eosHasEnergy(cfg.eos)));
   // (The velocity past z: along the axes the box has, w alone in 4D.)
   const extraAxes = Math.max(0, (cfg.problem.hyper?.dims ?? 3) - 3);
   // (And the cut's place along those axes, and its tilt.)
@@ -1821,14 +1839,14 @@ function syncControls() {
   $<HTMLInputElement>('cuttilt').value = String(hyperCut.tilt);
   const noField = (i: number) => (HYPER_VELOCITY_FIELDS.includes(i) && HYPER_VELOCITY_FIELDS.indexOf(i) >= extraAxes) || (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
     || (i === 15 && !pulled) || (i === 17 && !self) || noHeat(i)
-    || (globe ? !GLOBE_FIELDS.has(i) : i === POTENTIAL_VORTICITY_FIELD)
+    || (globe ? !planetFields(cfg.problem)!.has(i) : i === POTENTIAL_VORTICITY_FIELD || i === LEVEL_HEIGHT_FIELD)
     || (!!cfg.problem.quantum ? GAS_ONLY_FIELDS.includes(i) : i === PHASE_FIELD)
     || (!!cfg.viewOnly && VIEW_LOST.has(i)) || (!!cfg.viewBaked && UNBAKEABLE.has(i));
   // What the run cannot show is left out of the menu altogether, and so is a group with nothing
   // left in it (the magnetic and radiation groups come and go with their physics: syncSpeciesFields).
   for (const o of fieldSel.options) {
     o.disabled = o.hidden = noField(+o.value);
-    const name = (globe && GLOBE_FIELDS.get(+o.value)) || FIELDS[+o.value];
+    const name = (air && view.atHeight && +o.value === LEVEL_HEIGHT_FIELD ? 'Pressure at the level' : planetFields(cfg.problem)?.get(+o.value)) ?? FIELDS[+o.value];
     if (name && !o.value.includes(':')) o.textContent = name;
   }
   if (noField(view.field)) view.field = 0;
@@ -2121,7 +2139,7 @@ function resolveGrid(problem: Problem, n: number, ndim: 1 | 2 | 3, levels: numbe
   }
   // A globe: its own menu of grids, the largest that fits below the one asked for.
   if (problem.globe) {
-    const fit = GLOBE_RES.filter((m) => m <= n && globeBytes(m) <= memoryBudget());
+    const fit = GLOBE_RES.filter((m) => m <= n && globeBytes(m, problem.globe!.layers) <= memoryBudget());
     return { n: fit.length ? fit[fit.length - 1] : GLOBE_RES[0], ndim: 2 as const, levels: 0 };
   }
   if (ndim === 1 && !problem.supports1d) ndim = 2;
@@ -2214,7 +2232,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       const dv = viewDefaults(problem, ndim);
       // A setup that names a color ramp opens with it (the user's choice stands where it does not).
       if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
-      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
+      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, level: dv.level, atHeight: dv.atHeight, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
       // A setup's own color range is held (Auto off) while its opening field is shown; the
       // next setup's is fitted again.
       const pv = problem.view;
@@ -3508,7 +3526,7 @@ const setupHost: SetupHost = {
   memory(spec) {
     const d = spec.domain ?? {};
     const [n, ndim, levels] = [d.n ?? cfg.n, d.ndim ?? cfg.ndim, d.amr ?? cfg.amrLevels];
-    if (d.globe) return { need: globeBytes(n), budget: memoryBudget() };
+    if (d.globe) return { need: globeBytes(n, airLayers(d.globe)), budget: memoryBudget() };
     // A box of more dimensions: its own buffers (src/hyper/sim_n.ts).
     if (d.hyper) {
       const store = { energy: (spec.physics?.eos ?? 'ideal') !== 'barotropic', half: d.hyper.precision === 'f16' };
@@ -3838,6 +3856,26 @@ function bind() {
       showDensityCut();
     } else view.slicePos = +el.value;
   }, 'input');
+  on('level', (el) => {
+    const v = numOr(el, view.level);
+    view.level = view.atHeight ? Math.min(40, Math.max(0, v)) : Math.min(1100, Math.max(1, v));
+    syncControls();
+  });
+  on('levelby', (el) => {
+    // (To near the same place: the standard atmosphere's height for a pressure, and back.)
+    const high = el.value === 'height';
+    if (high !== view.atHeight) view.level = high ? Math.round(2 * 44.33 * (1 - (view.level / 1013.25) ** 0.19026)) / 2 : Math.round(101.325 * Math.max(1 - view.level / 44.33, 0.3) ** 5.2559) * 10;
+    view.atHeight = high;
+    syncControls();
+  });
+  on('airside', (el) => {
+    airSide.on = el.checked;
+    showAirSide();
+  });
+  $('air-close').addEventListener('click', () => {
+    airSide.on = false;
+    syncControls();
+  });
   on('log', (el) => (view.log = el.checked));
   on('opacity', (el) => {
     view.opacity = logAt(+el.value, OPACITY_RANGE);
@@ -5584,6 +5622,46 @@ async function pinAt(clientX: number, clientY: number) {
   cellPop.classList.add('pinned');
 }
 
+// --- a planet's air from the side ---------------------------------------------------------
+/** The panel of the mean over longitude (ui/air_view.ts): open, and when it was last read. */
+const airSide = { on: false, asked: 0, busy: false, of: null as Simulation | null, t: NaN };
+const airPop = $('air-pop');
+/** Meters a second to a code unit of speed, on a planet whose unit is its radius in a day. */
+const airSpeed = () => (problemUnits(cfg.problem, cfg.params)?.length ?? 6.371e6) / 86400;
+const pageColors = () => {
+  const cs = getComputedStyle(document.documentElement);
+  const color = (v: string, fb: string) => cs.getPropertyValue(v).trim() || fb;
+  return { text: color('--text', '#d6dbe6'), dim: color('--dim', '#8792a8'), line: color('--line', '#262c3a') };
+};
+function showAirSide() {
+  const on = airSide.on && !!cfg?.problem.globe?.air;
+  $<HTMLInputElement>('airside').checked = on;
+  if (airPop.hidden === !on) return;
+  airPop.hidden = !on;
+  airSide.of = null;
+  // In the view's lower left corner.
+  if (on && !phone.matches) airPop.style.left = `${Math.round(canvas.getBoundingClientRect().left + 12)}px`;
+}
+/** Read the section again as the run goes on, at most five times a second. Called once per frame. */
+function updateAirSide(now: number) {
+  const s = sim;
+  if (airPop.hidden || airSide.busy || !s?.readSection || now - airSide.asked < 200) return;
+  if (airSide.of === s && airSide.t === lastDiag?.t) return;
+  airSide.busy = true;
+  airSide.asked = now;
+  const t = lastDiag?.t ?? NaN;
+  s.readSection().then(
+    (section) => {
+      airSide.busy = false;
+      if (!section || s !== sim || airPop.hidden) return;
+      airSide.of = s;
+      airSide.t = t;
+      drawAirSection(airPop.querySelector('canvas')!, section, airSpeed(), pageColors());
+    },
+    () => (airSide.busy = false),
+  );
+}
+
 /** Keep a pinned readout with what it follows: beside it on the screen, and read again as the run goes on. Called once per frame. */
 function updatePin(now: number) {
   const s = sim;
@@ -5769,13 +5847,18 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
     const deg = (v: number, pos: string, neg: string) => `${Math.abs(v).toFixed(1)}° ${v < 0 ? neg : pos}`;
     num('pos', 'Place', [g.lon, g.lat], null, `${deg(g.lat, 'N', 'S')}, ${deg(g.lon, 'E', 'W')}`);
     num('dx', 'Cell size', c.dx, 'length');
-    num('rho', 'Depth', c.u1[0], null, `${c.u1[0].toFixed(4)} of the mean`);
+    if (g.air) num('rho', 'Ground pressure', c.u1[0], airMeasure(0, false), `${(1000 * c.u1[0]).toFixed(1)} hPa`);
+    else num('rho', 'Depth', c.u1[0], null, `${c.u1[0].toFixed(4)} of the mean`);
+    if (g.air) {
+      num('T', `Temperature at ${view.level} ${view.atHeight ? 'km' : 'hPa'}`, g.air.temperature, airMeasure(1, false), `${g.air.temperature.toFixed(1)} K`);
+      num('level', g.air.by === 'height' ? 'Pressure there' : 'Height there', g.air.level, airMeasure(LEVEL_HEIGHT_FIELD, g.air.by === 'height'));
+    }
     const wind = [c.u1[1] / c.u1[0], c.u1[2] / c.u1[0]];
     num('vel', 'Wind (east, north)', wind, 'velocity');
     num('speed', 'Wind speed', Math.hypot(...wind), 'velocity');
-    num('mach', 'Froude number', Math.hypot(...wind) / Math.sqrt(cfg.problem.globe!.g * c.u1[0]), null);
+    if (!g.air) num('mach', 'Froude number', Math.hypot(...wind) / Math.sqrt(cfg.problem.globe!.g * c.u1[0]), null);
     num('vort', 'Vorticity', g.vorticity, 'rate');
-    num('pv', 'Potential vorticity', g.potentialVorticity, 'rate');
+    num('pv', 'Potential vorticity', g.potentialVorticity, g.air ? airMeasure(POTENTIAL_VORTICITY_FIELD, false) : 'rate');
     num('div', 'Divergence', g.divergence, 'rate');
   } else if (c && cfg.spacetime) {
     // Black holes in vacuum: the cell holds the metric's fields as the view draws them
@@ -5931,7 +6014,11 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
   // Let go, it may move with the gas instead of as gravity takes it.
   ($('cell-with-gas-row') as HTMLElement).hidden = !canFix || cellFixed.checked;
   if (canFix && document.activeElement !== cellWithGas) cellWithGas.checked = pinWithGas ?? (lightPinned ? !!pinTracer!.withGas : tracer!.withGas);
+  const column = c?.globe?.air?.column;
+  const columnBox = cellPop.querySelector<HTMLElement>('.air-column')!;
+  columnBox.hidden = !column;
   cellPop.hidden = false;
+  if (column) drawAirColumn(columnBox.querySelector('canvas')!, column, airSpeed(), { by: view.atHeight ? 'height' : 'pressure', at: view.level }, pageColors());
   // Beside the pointer (or what it is pinned to), kept on screen.
   const pw = cellPop.offsetWidth;
   const ph = cellPop.offsetHeight;
@@ -6232,7 +6319,7 @@ function refreshContourHover() {
 }
 
 const contourViewKey = () =>
-  [contourPoint?.x, contourPoint?.y, view.field, view.species, view.mode, view.sliceAxis, view.slicePos, view.lo, view.hi, view.log, view.nContours, view.zoom, view.cx, view.cy, unitSys].join();
+  [contourPoint?.x, contourPoint?.y, view.field, view.species, view.mode, view.sliceAxis, view.slicePos, view.level, view.atHeight, view.lo, view.hi, view.log, view.nContours, view.zoom, view.cx, view.cy, unitSys].join();
 
 async function runContourHover() {
   const q = contourPoint;
@@ -7193,6 +7280,7 @@ async function toolApi(name: string, o: Record<string, unknown> = {}): Promise<R
   };
   toolNotice = '';
   const out: Record<string, unknown> = { tool: name };
+  if (cfg.problem.globe?.air && name !== 'query') throw new Error(`${name}: a planet's air in many layers takes no tools but query yet`);
   if (cfg.problem.globe ? !['mass', 'storm', 'dye', 'query'].includes(name) : GLOBE_TOOLS.includes(name as ToolKind)) {
     throw new Error(cfg.problem.globe ? `${name}: a planet's layer takes the tools mass, storm, dye and query` : `${name}: for a layer of fluid on a planet`);
   }
@@ -7794,6 +7882,7 @@ const DIAG_ROWS: [string, string, string, boolean?][] = [
   ['ζ max', 'A globe: the largest vorticity of the wind, whichever way it turns', 'vorticity_max'],
   ['L', 'A globe: the angular momentum of the layer about the planet’s axis, the planet’s own turning included. Without friction it is conserved: a change is the error of the solver', 'angular_momentum'],
   ['Z', 'A globe: the enstrophy, half the square of the vorticity (the planet’s spin included) over the depth, summed over the ground. The flow winds it into finer and finer threads, and it is lost at the size of a cell', 'enstrophy'],
+  ['p low', 'A planet’s air in many layers: the lowest pressure at the ground, in hPa: the deepest storm’s', 'ground_pressure_min'],
   ['E mag', 'Magnetic energy, the sum of B² / 2 over the cells (code units: B_Gauss = √(4π) B)', 'e_mag'],
   ['|B| max', 'Largest field strength at a cell center (code units: B_Gauss = √(4π) B)', 'b_max'],
   ['β min', 'Least plasma beta, 2p / B², of any cell: below 1 the field’s pressure dominates the gas’s', 'beta_min'],
@@ -7850,13 +7939,13 @@ DIAG_SIDE.splice(HYP_COL, 0, 1, 1, 1, 0);
 DIAG_MEASURES.splice(HYP_COL, 0, 'momentum', 'momentum', 'momentum', null);
 /** A globe's rows (Problem.globe), after those: its fastest wind and vorticity (left), angular momentum and enstrophy (right). */
 const GLOBE_COL = HYP_COL + HYP_ROWS;
-const GLOBE_ROWS = 4;
+const GLOBE_ROWS = 5;
 const globeCol = (c: number) => c >= GLOBE_COL && c < GLOBE_COL + GLOBE_ROWS;
-DIAG_SIDE.splice(GLOBE_COL, 0, 0, 0, 1, 1);
-DIAG_MEASURES.splice(GLOBE_COL, 0, 'velocity', 'rate', [1, 2, -1], [0, 2, -2]);
+DIAG_SIDE.splice(GLOBE_COL, 0, 0, 0, 1, 1, 0);
+DIAG_MEASURES.splice(GLOBE_COL, 0, 'velocity', 'rate', [1, 2, -1], [0, 2, -2], airMeasure(0, false));
 /** Whether a globe has no use for a row: the momenta, the floors, the Jeans length and the energy of gravity. */
 const globeLacks = (c: number) => (c >= 5 && c <= 9) || c === 12;
-const globeValues = (d: Diagnostics): number[] => (d.globe ? [d.globe.maxWind, Math.max(-d.globe.vorticity[0], d.globe.vorticity[1]), d.globe.angularMomentum, d.globe.enstrophy] : new Array<number>(GLOBE_ROWS).fill(NaN));
+const globeValues = (d: Diagnostics): number[] => (d.globe ? [d.globe.maxWind, Math.max(-d.globe.vorticity[0], d.globe.vorticity[1]), d.globe.angularMomentum, d.globe.enstrophy, d.globe.air?.ground[0] ?? NaN] : new Array<number>(GLOBE_ROWS).fill(NaN));
 /** The axes past z a run's box has (0 but for a box of more than three dimensions). */
 const axesPast = () => Math.max(0, (cfg?.problem.hyper?.dims ?? 3) - 3);
 /** Such a box's rows, NaN without one (and for the axes it lacks). */
@@ -8149,7 +8238,7 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
   const fdm = !!cfg?.problem.quantum;
   for (const c of diagCells) {
     if (c.col === 10 || c.col === 11) setDiagLabel(c.dt, fdm ? (c.col === 10 ? 'E flow' : 'E grad') : DIAG_ROWS[c.col][0]);
-    if (c.col === 4) setDiagLabel(c.dt, cfg?.problem.globe ? 'Fr' : 'Mach');
+    if (c.col === 4) setDiagLabel(c.dt, cfg?.problem.globe && !cfg.problem.globe.air ? 'Fr' : 'Mach');
     let show: boolean;
     if (c.col === BURN_COL) show = burn;
     else if (c.col === LIQUID_COL) show = cfg?.eos === 'liquid';
@@ -8161,7 +8250,7 @@ function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) 
     else if (stCol(c.col)) show = !!cfg?.spacetime || (!!cfg?.metric?.together && [0, 1, 2, 4].includes(c.col - ST_COL));
     // (The momentum along the axes the box has past z, and its rms Mach number.)
     else if (hypCol(c.col)) show = axesPast() > 0 && (c.col === HYP_COL + 3 || c.col - HYP_COL < axesPast());
-    else if (globeCol(c.col)) show = !!cfg?.problem.globe;
+    else if (globeCol(c.col)) show = !!cfg?.problem.globe && (c.col !== GLOBE_COL + 4 || !!cfg.problem.globe.air);
     else if (cfg?.problem.globe && globeLacks(c.col)) show = false;
     // (An evolving metric has no gas: its tallies are not shown.)
     else if (fdm && c.col >= 4 && c.col <= 6) show = false;
@@ -8716,6 +8805,7 @@ function tick(now: number) {
   advanceStroke(now);
   updateOrbit(now);
   updatePin(now);
+  updateAirSide(now);
   refreshStars(now);
   if (pendingBrush) {
     // Logged after it is encoded: a re-mesh that waits goes first (AmrSim.encodeBrush) and logs
@@ -8877,7 +8967,7 @@ function tick(now: number) {
  */
 function statusLine(s: Simulation, live: boolean): string {
   const u = units();
-  const parts = [gridLabel(cfg.n, cfg.ndim, cfg.problem.hyper, !!cfg.problem.globe)];
+  const parts = [gridLabel(cfg.n, cfg.ndim, cfg.problem.hyper, cfg.problem.globe)];
   if (live) parts.push(`${fps.toFixed(0)} fps`);
   // (A globe's time in days, its unit.)
   if (lastDiag) parts.push(cfg.problem.globe ? `day ${lastDiag.t.toFixed(2)}` : `t = ${u.fmt(lastDiag.t, 'time')}`);
