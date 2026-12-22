@@ -1,6 +1,7 @@
 # Plan: wind tunnel runs of arbitrary objects
 
-Status (2026-11-20): stages 0 to 2 built (first release: static bodies from mesh files in a
+Status (2026-12-21): of stage 6, partly filled cells are built for bodies at rest in the liquid on the
+uniform grid (8.1.4); moving bodies, the adaptive mesh and gases are not. Stages 0 to 2 built (first release: static bodies from mesh files in a
 tunnel, with forces), stage 3 built (a rotor's frame), stage 4 begun (moving spheres and boxes
 on the uniform grid; its Galilean test fails, which settles decision 13 against the staircase
 for moving bodies). Each section has an "As built" note with the measurements. The values and

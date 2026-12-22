@@ -1,7 +1,9 @@
 # Plan: particles on the mesh, and a spiral galaxy
 
-Status: not started. Two plans merged 2026-11-18, both written 2026-11-15: thousands of
-gravitating particles, and a spiral galaxy, whose last stage was the same machinery.
+Status (2026-12-21): mostly built. Part 1's steps 1 to 10 are done (step 3 in part), and the galaxy's
+stages 1 to 4; what is left is listed below and in the "Not built" notes of each section. Two plans
+merged 2026-11-18, both written 2026-11-15: thousands of gravitating particles, and a spiral galaxy,
+whose last stage was the same machinery.
 
 **Built 2026-11-28: part 1's steps 1 to 10** (step 10 with the galaxy's stage 3; `docs/numerics.md` section 27 is the description
 as built; GPU tests `tracer-*`, `particles-*`, `sink-collapse`, `cloud-sfe`). Step 3 in part: the

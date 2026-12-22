@@ -1,9 +1,11 @@
 # Plan: a lensed view (light bent by the metric, in the 3D viewer)
 
-Status (2026-12-13): stages 1 to 4 done (sections 9 and 10). Written after the evolving metric reached two stars in
+Status (2026-12-21): stages 1 to 4 done (sections 9 and 10), with stage 5's isosurfaces (2026-12-13) and
+stage 7's far field beyond the box. Not done: the rest of stage 5 (picking, field lines), stage 6,
+the rest of stage 7, and the GPU tests. Written after the evolving metric reached two stars in
 orbit (`plans/evolving-metric.md` section 10) and with gas on a fixed Kerr metric long in
-place (`docs/numerics.md` section 31). Neither is drawn as it would be seen: the volume
-view's rays are straight lines through the box.
+place (`docs/numerics.md` section 31), when neither was drawn as it would be seen: the volume
+view's rays were straight lines through the box.
 
 ## 1. Goal
 

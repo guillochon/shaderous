@@ -1,8 +1,8 @@
 # Plan: four-dimensional (and higher) turbulent boxes
 
-Status: draft, 2026-11-28; revised 2026-12-18 to make the solver generic in the number of
-dimensions. Stages 1 to 5 are built (section 8 has what each was checked against); stage 6
-(production runs at 128^4, and 48^5) is not.
+Status (2026-12-21): stages 1 to 5, and 5b to 5d, are built (section 8 has what each was checked
+against); stage 6 (production runs at 128^4, and 48^5) is not. Drafted 2026-11-28; revised 2026-12-18
+to make the solver generic in the number of dimensions.
 
 ## 1. Goal
 
