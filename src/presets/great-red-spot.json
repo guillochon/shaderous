@@ -1,0 +1,79 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "great-red-spot",
+  "name": "Great red spot",
+  "group": "Weather on a planet",
+  "family": "great-red-spot",
+  "familyName": "Great red spot",
+  "variant": "Storms between two jets",
+  "blurb": "A great storm rolls between two of Jupiter’s jets, which blow opposite ways on either side of it. Smaller storms share its lane around the planet. The jets stretch them until they fade, and the great one lasts.",
+  "about": [
+    "The Great Red Spot is a storm on Jupiter that has been watched for well over a century. It is wider than the Earth and turns the opposite way to a hurricane, around a center of high pressure. It sits between two jets, one that blows westward on its side toward the equator and one that blows eastward on the other, and it rolls between them like a ball between two moving boards.\n\nThis run starts with such jets and puts one large storm between two of them, with seven small ones in the same lane around the planet. Dye marks the bands and the storms, so that the gas can be followed. The large storm pulls streamers of dye off its neighbors and drifts westward.\n\nIn our run the small storms are stretched out and fade within some months, while the large one keeps its shape. Turn the globe to follow it, or choose the flat map to see the whole lane at once. The storm tool puts more storms on the planet.",
+    "The run solves the shallow-water equations over a whole sphere. The gas is one layer of depth $h$, whose wind $\\mathbf{v}$ is the same at every height:\n\n$$\\frac{\\partial h}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial (h\\mathbf{v})}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}\\mathbf{v}) + \\nabla\\frac{g h^2}{2} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times h\\mathbf{v} + \\mathbf{S}$$\n\nwith $\\phi$ the latitude. The planet has the radius of Jupiter, 71,492 km, and turns once in 9.925 hours. Long waves run at $\\sqrt{gH} = 400$ m/s, with $H$ the mean depth.\n\nThe jets blow at $50\\cos\\phi\\cos 14\\phi$ m/s, eastward where this is positive. They are held up by a deep wind below the layer, which acts on it as sloping ground would (Dowling & Ingersoll 1989) and is the force $\\mathbf{S}$. That deep wind is steady. It equals the jets, except near 19.3 degrees south, where it differs so that the layer is deeper toward the pole, by up to 16 percent either way.\n\nThis slope is our choice, and the storm depends on it. A parcel of gas keeps its potential vorticity, $(\\zeta + 2\\Omega\\sin\\phi)/h$, with $\\zeta$ the spin of the wind. The slope makes this nearly even across the lane. In our tests over a layer of even depth, with long waves at 450 m/s, the same storm gave its energy to waves and lost about half its wind in 20 days.\n\nThe large storm has its strongest wind, 100 m/s on top of the jets, at 0.07 planet radii (5000 km) from its center. The small ones have 50 or 60 m/s at 0.025 to 0.035 radii. The pressure of each balances its wind at the start. All turn counterclockwise, which south of the equator makes them highs.\n\nAt this resolution (163,842 cells, about 630 km apart) the wind around the large storm is 135 m/s after 120 days, of 141 m/s at the start with the jets included. With four times the cells it is stronger: 167 m/s and not 149 at day 60. The small storms are only three or four cells in radius, so their fading depends on the resolution.\n\nThere is no heating, no friction and no source of new storms, and the dye does not act on the gas. The run shows that a storm between two jets can last. It does not explain where the real spot came from or why it is red.",
+    "**Physics:** Wikipedia, [Great Red Spot](https://en.wikipedia.org/wiki/Great_Red_Spot#Mechanical_dynamics), [Atmosphere of Jupiter](https://en.wikipedia.org/wiki/Atmosphere_of_Jupiter#Vortices), on its many other storms, and [Potential vorticity](https://en.wikipedia.org/wiki/Potential_vorticity#Interpretation).\n\n**Numerics and code:** Dedalus, [Spherical shallow water](https://dedalus-project.readthedocs.io/en/latest/pages/examples/ivp_sphere_shallow_water.html), a short Python script that solves the same equations with spherical harmonics, without heating. Wikipedia, [Geodesic grid](https://en.wikipedia.org/wiki/Geodesic_grid#Construction), on grids made from an icosahedron.\n\n**Research:** Dowling & Ingersoll (1989), [Jupiter's Great Red Spot as a shallow water system](https://authors.library.caltech.edu/records/v5b9c-r6850), who found the slope under the real spot from the winds measured there. Their slope is not the one used here."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "supports2d": true,
+    "globe": {
+      "flow": "spot",
+      "radius": 71492,
+      "day": 9.925,
+      "wave": 400,
+      "peak": 50,
+      "spot": 100
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.spot",
+      "id": "spot",
+      "label": "Spot’s wind (m/s)",
+      "min": 0,
+      "max": 200,
+      "step": 10,
+      "tip": "The strongest wind around the great spot"
+    },
+    {
+      "path": "domain.globe.peak",
+      "id": "peak",
+      "label": "Jet speed (m/s)",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "tip": "The top speed of the jets"
+    }
+  ],
+  "view": {
+    "field": 2,
+    "colormap": "coolwarm",
+    "log": false,
+    "mode": "volume",
+    "pitch": -0.35,
+    "dist": 1.9
+  }
+}

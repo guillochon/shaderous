@@ -65,7 +65,7 @@ const HYPER: Schema = obj({
   obstacles: { array: obj({ shape: { enum: ['ball', 'box', 'torus'] }, center: { array: 'number', max: 6 }, radius: 'number', axes: { array: 'int', max: 6 }, min: { array: { nullable: 'number' }, max: 6 }, max: { array: { nullable: 'number' }, max: 6 }, tube: 'number', radius2: 'number', axes2: { array: 'int', max: 2 } }), max: 8 },
 });
 /** A layer of fluid on a planet (src/sphere/flows.ts GlobeSetup). */
-const GLOBE: Schema = obj({ flow: { enum: ['jet', 'zonal'] }, peak: 'number', bump: 'number' });
+const GLOBE: Schema = obj({ flow: { enum: ['jet', 'zonal', 'rest', 'spot'] }, peak: 'number', bump: 'number', spot: 'number', radius: 'number', day: 'number', wave: 'number', heat: { enum: ['none', 'even', 'locked', 'sun', 'equator'] }, contrast: 'number', tRad: 'number', tDrag: 'number', stir: 'number', eddies: 'int' });
 const ID: Schema = 'string';
 /** A number or a formula of t. */
 const AMOUNT: Schema = { any: ['number', 'string'] };

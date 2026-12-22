@@ -537,6 +537,20 @@ const TOOLS: { kind: ToolKind; label: string; title: string; icon: string }[] = 
     icon: icon('<path d="M1.5 4h3.5c2 0 2 6 3 6s1-6 3-6h3.5M1.5 13h13" /><path d="M8 13.5v-3.5M6.3 11.7L8 10l1.7 1.7" />'),
   },
 ];
+/** The tools a layer of fluid on a planet has instead (Problem.globe). */
+TOOLS.push(
+  {
+    kind: 'storm', label: 'Storm',
+    title: 'Storm: click the planet to start a cyclone there, its wind in balance with the planet\u2019s turning; Shift makes it an anticyclone',
+    icon: icon('<circle cx="8" cy="8" r="1.6" /><path d="M9.6 8c0 3-2 5-5.6 5M6.4 8c0-3 2-5 5.6-5" />'),
+  },
+  {
+    kind: 'dye', label: 'Dye',
+    title: 'Dye: click or hold to color the fluid, and see where the wind takes it (Field: Dye); Shift removes it',
+    icon: icon('<path d="M8 1.8c2.6 3.3 4.2 5.5 4.2 7.7a4.2 4.2 0 0 1-8.4 0C3.8 7.3 5.4 5.1 8 1.8z" />'),
+  },
+);
+const GLOBE_TOOLS: ToolKind[] = ['storm', 'dye'];
 /** The tools that change the magnetic field, offered in runs that have one. */
 const FIELD_TOOLS: ToolKind[] = ['field', 'pull'];
 TOOLS.push({
@@ -567,7 +581,7 @@ TOOLS.push({
 /** Each tool's key on the keyboard: it picks the tool up, or puts it away, as a click does. */
 const TOOL_KEYS: Record<ToolKind, string> = {
   mass: 'm', velocity: 'v', temperature: 't', obstacle: 'o', field: 'b', pull: 'g',
-  source: 's', sink: 'k', star: 'r', query: 'q', profile: 'p',
+  source: 's', sink: 'k', star: 'r', query: 'q', profile: 'p', storm: 'y', dye: 'd',
 };
 /** A tool's description, with its key. */
 const toolTitle = (t: (typeof TOOLS)[number]) => `${t.title} (${TOOL_KEYS[t.kind].toUpperCase()})`;
@@ -642,6 +656,8 @@ const toolParams: Record<ToolKind, ToolSettings> = {
   source: toolDefaults(0.04, 0.5, 0.25),
   sink: toolDefaults(0.04, 0.5, 0.25),
   star: toolDefaults(0.1, 0, 0),
+  storm: toolDefaults(0.01, 0, 0.15),
+  dye: toolDefaults(0.02, 0.5, 1),
   query: toolDefaults(0, 0, 0),
   profile: toolDefaults(0, 0, 0),
 };
@@ -762,12 +778,15 @@ function syncTools() {
   // A run followed live, or a checkpoint open for viewing, cannot be edited: only the tools that read it stay.
   // (Fuzzy dark matter too: the editing tools act on gas, and the run evolves a wavefunction. And a
   // globe, whose lines of a profile would have to follow the ground.)
-  if (cfg?.problem.globe && tool === 'profile') tool = null;
-  const lookOnly = !!follower || (!!cfg?.viewOnly && !pending) || !!cfg?.problem.quantum || !!cfg?.problem.globe;
+  const planet = !!cfg?.problem.globe;
+  /** What a planet's layer takes: the tools that read it, depth, a storm and dye; the last two, nothing else does. */
+  const unfit = (t: ToolKind) => (planet ? !(t === 'query' || t === 'mass' || GLOBE_TOOLS.includes(t)) : GLOBE_TOOLS.includes(t));
+  if (tool !== null && unfit(tool)) tool = null;
+  const lookOnly = !!follower || (!!cfg?.viewOnly && !pending) || !!cfg?.problem.quantum;
   if (lookOnly && tool !== null && !readsOnly(tool)) tool = null;
   for (const t of TOOLS) {
     const b = $<HTMLButtonElement>(`tool-${t.kind}`);
-    b.hidden = (lookOnly && !readsOnly(t.kind)) || (t.kind === 'profile' && !!cfg?.problem.globe) || (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink) || (t.kind === 'source' && !!noSource);
+    b.hidden = (lookOnly && !readsOnly(t.kind)) || unfit(t.kind) || (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink) || (t.kind === 'source' && !!noSource);
     b.setAttribute('aria-pressed', String(tool === t.kind));
     b.disabled = (t.kind === 'temperature' && noTemp) || (t.kind === 'star' && !!noStar) || (t.kind === 'obstacle' && !!noObstacle) || (t.kind === 'sink' && !!noSink);
     b.title = !b.disabled ? toolTitle(t) : t.kind === 'star' ? noStar : t.kind === 'obstacle' ? noObstacle : t.kind === 'sink' ? noSink : 'This equation of state ties the temperature to the density';
@@ -804,13 +823,13 @@ function syncTools() {
     return;
   }
   const q = toolParams[tool];
-  $('tp-amount-row').hidden = tool !== 'mass' && tool !== 'source' && tool !== 'sink' && tool !== 'pull';
+  $('tp-amount-row').hidden = tool !== 'mass' && tool !== 'storm' && tool !== 'dye' && tool !== 'source' && tool !== 'sink' && tool !== 'pull';
   $('tp-mass-row').hidden = tool !== 'sink';
   // Only a point mass has gravity to soften.
   $('tp-soften-row').hidden = !(tool === 'sink' && sinkHasMass());
   // A sink has no soft edge to set: it always fades from the center. A star's edge is its
   // own profile.
-  $('tp-softness-row').hidden = tool === 'sink' || tool === 'star';
+  $('tp-softness-row').hidden = tool === 'sink' || tool === 'star' || tool === 'storm';
   $('tp-rhoc-row').hidden = $('tool-index').hidden = $('tool-star-field').hidden = tool !== 'star';
   $('tp-beta-row').hidden = tool !== 'star' || starField === 'none';
   for (const n of STAR_INDICES) $(starId(n)).setAttribute('aria-pressed', String(starN === n));
@@ -829,8 +848,12 @@ function syncTools() {
       ? 'Flux: how fast the sink takes gas away. Without a mass, 100% empties its center in the time the fastest signal takes to cross it; with one, 25% is the orbital rate at its edge. At the far left it is exactly 0: a particle that takes no gas, and only moves'
       : tool === 'pull'
         ? 'Grip: how much of the drag the field at the brush\u2019s center moves by. The rest slips through the brush, so the field it sweeps up ahead of it can at most grow by 1 / (1 \u2212 grip): twice as strong at 50%, ten times at 90%'
-        : 'Gas added per click, as a share of the densest gas';
-  $('tp-amount-row').querySelector('span')!.firstChild!.textContent = flux ? 'Flux' : tool === 'pull' ? 'Grip' : 'Amt';
+        : tool === 'storm'
+          ? 'The storm\u2019s strongest wind, at Size from its center. One stronger than the layer can hold in balance starts weaker'
+          : tool === 'dye'
+            ? 'Dye added per click, as a share of the fluid'
+            : planet ? 'Fluid added per click, as a share of the deepest' : 'Gas added per click, as a share of the densest gas';
+  $('tp-amount-row').querySelector('span')!.firstChild!.textContent = flux ? 'Flux' : tool === 'pull' ? 'Grip' : tool === 'storm' ? 'Wind' : 'Amt';
   // For a source or a sink the softness is how its rate fades toward its edge, and is called
   // that: "Soft" is the softening of a point mass's gravity, a slider of the sink tool's own.
   $('tp-softness-row').querySelector('span')!.firstChild!.textContent = flux ? 'Edge' : 'Soft';
@@ -970,7 +993,8 @@ function toolReadout(k: ToolSlider): { factor: number; unit: string } {
     case 'rhoc': return pu ? { factor: (starMassPerRho() * unitOf(pu, 'mass')) / ASTRO.Msun, unit: ' M☉' } : { factor: starMassPerRho(), unit: '' };
     case 'amount': {
       // A point mass's flux is a share of the orbital rate at its edge, in any units.
-      if (!shown || tool === 'pull' || (tool === 'sink' && sinkHasMass())) return { factor: 100, unit: '%' };
+      if (tool === 'storm') return shown ? phys(stormUnit(), 'velocity') : { factor: 100, unit: '%' };
+      if (!shown || cfg.problem.globe || tool === 'pull' || (tool === 'sink' && sinkHasMass())) return { factor: 100, unit: '%' };
       // As the source code below measures it: against the densest gas and the time a signal
       // takes to cross the source.
       const perAmount = (vRef || 1) / (q.size * box);
@@ -979,6 +1003,8 @@ function toolReadout(k: ToolSlider): { factor: number; unit: string } {
   }
 }
 
+/** The wind the storm tool's slider measures against: that of long waves over the mean depth. */
+const stormUnit = () => Math.sqrt(cfg.problem.globe?.g ?? 1);
 /** The number a tool slider shows (without its unit). */
 const toolShown = (k: ToolSlider) => (logSlider(k) ? 10 ** toolSetting(k) : toolSetting(k)) * toolReadout(k).factor;
 
@@ -4179,7 +4205,10 @@ function locate(px: number, py: number, depth: number): { pos: Vec3; right: Vec3
   if (cfg?.problem.globe) {
     const [w, h] = [canvas.clientWidth, canvas.clientHeight];
     const on = flatView() ? [l.pos[0], 2 * l.pos[1] - 0.5] : globePoint(view, w / h, (2 * px) / w - 1, 1 - (2 * py) / h);
-    return { ...l, pos: on && on.every((v) => v >= 0 && v < 1) ? [on[0], on[1], 0] : [-1, -1, 0] };
+    // (The brush's Size is a share of the way around the planet, which the box's middle half radius draws: on the globe,
+    // pi boxes to that way, at the distance of its near side.)
+    const scale = flatView() ? l.scale : Math.PI * locateInView(px, py, Math.max(0.1, view.dist - 0.5)).scale;
+    return { ...l, scale, pos: on && on.every((v) => v >= 0 && v < 1) ? [on[0], on[1], 0] : [-1, -1, 0] };
   }
   // An (R, z) run across its axis, or revolved about it: the point of the half-plane under the
   // pointer (folded across the axis; in the volume, at its distance from the axis), off the grid
@@ -6756,7 +6785,7 @@ function beginStroke(e: PointerEvent) {
   const r = canvas.getBoundingClientRect();
   const [x, y] = [e.clientX - r.left, e.clientY - r.top];
   const s: Stroke = {
-    id: e.pointerId, kind: tool!, x0: x, y0: y, x, y, shift: e.shiftKey, depth: brushDepth(), ready: flatView() || ballOffset !== 0,
+    id: e.pointerId, kind: tool!, x0: x, y0: y, x, y, shift: e.shiftKey, depth: brushDepth(), ready: flatView() || ballOffset !== 0 || !!cfg.problem.globe,
     released: false, dabbed: false, t0: performance.now(), flowed: 0,
     ...toolRefs(),
   };
@@ -7160,7 +7189,19 @@ async function toolApi(name: string, o: Record<string, unknown> = {}): Promise<R
   };
   toolNotice = '';
   const out: Record<string, unknown> = { tool: name };
+  if (cfg.problem.globe ? !['mass', 'storm', 'dye', 'query'].includes(name) : GLOBE_TOOLS.includes(name as ToolKind)) {
+    throw new Error(cfg.problem.globe ? `${name}: a planet's layer takes the tools mass, storm, dye and query` : `${name}: for a layer of fluid on a planet`);
+  }
   switch (name) {
+    case 'storm':
+      known(['pos', 'radius', 'amount']);
+      // Its strongest wind as a share of the waves' speed: positive a cyclone, negative an anticyclone.
+      brushNow(stormBrush(point('pos'), scalar('radius', 0.01, 0.001, 0.2), scalar('amount', 0.15, -1, 1)));
+      break;
+    case 'dye':
+      known(['pos', 'radius', 'softness', 'amount']);
+      brushNow({ kind: 'dye', pos: point('pos'), radius: scalar('radius', 0.02, 0.001, 1), softness: scalar('softness', 0.5, 0, 1), amount: scalar('amount', 1, -1, 1), vel: [0, 0, 0] });
+      break;
     case 'mass': {
       known(['pos', 'radius', 'softness', 'amount', 'atRest']);
       // Density added at the center, as a share of the densest gas (negative removes gas).
@@ -7442,6 +7483,11 @@ function drawOrbit(path: Orbit | null) {
   svg.querySelector('path.orbit-others')!.setAttribute('d', d[3]);
 }
 
+/** The brush that starts a storm: its strongest wind as a share of the waves' speed, positive for a cyclone wherever it is. */
+function stormBrush(pos: Vec3, radius: number, wind: number): BrushOp {
+  return { kind: 'storm', pos, radius, softness: 0, amount: wind * stormUnit() * (pos[1] < 0.5 ? -1 : 1), vel: [0, 0, 0] };
+}
+
 /** Turn the stroke in progress into this frame's edit. Called once per frame. */
 function advanceStroke(now: number) {
   const s = stroke;
@@ -7500,7 +7546,18 @@ function advanceStroke(now: number) {
     s.pulled = step.at;
     return;
   }
-  // Mass, temperature and field strength: one full application on the press, then, if the press is held for
+  // Off the planet's edge there is nothing to change.
+  if (cfg.problem.globe && locate(s.x, s.y, s.depth).pos[0] < 0) {
+    if (s.released) stroke = null;
+    return;
+  }
+  if (s.kind === 'storm') {
+    // One a click, turning as the planet does under it; Shift, the other way.
+    stroke = null;
+    pendingBrush = stormBrush(locate(s.x0, s.y0, s.depth).pos, q.size, (s.shift ? -1 : 1) * q.amount);
+    return;
+  }
+  // Mass, dye, temperature and field strength: one full application on the press, then, if the press is held for
   // a quarter of a second, a steady flow of four applications a second.
   let strength = 0;
   if (!s.dabbed) {
@@ -7522,7 +7579,7 @@ function advanceStroke(now: number) {
   }
   if (strength === 0) return;
   const sign = s.shift ? -1 : 1;
-  const amount = sign * strength * (s.kind === 'mass' ? q.amount * s.rhoMax : Math.log(1.5));
+  const amount = sign * strength * (s.kind === 'mass' ? q.amount * s.rhoMax : s.kind === 'dye' ? q.amount : Math.log(1.5));
   pendingBrush = { ...base, pos: locate(s.x, s.y, s.depth).pos, amount, atRest: massAtRest };
 }
 

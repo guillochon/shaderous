@@ -93,10 +93,13 @@ export interface DomainSpec {
    */
   hyper?: HyperSetup;
   /**
-   * A thin layer of fluid over a whole turning Earth (src/sphere/): the shallow-water equations on a
+   * A thin layer of fluid over a whole turning planet (src/sphere/): the shallow-water equations on a
    * Goldberg grid of hexagons, `n` cells along a side of its ten diamonds (16 to 256). The code's units
    * are the planet's radius, the day and the mean depth. `flow`: a jet at northern middle latitudes, its
-   * top speed `peak` in m/s, with a hill `bump` meters high (0 for none), or a wind around the axis.
+   * top speed `peak` in m/s, with a hill `bump` meters high (0 for none); a wind around the axis; a
+   * layer at rest; or jets both ways with a great spot between two of them. The planet is the Earth
+   * unless its radius, day or wave speed is given, and heating, drag and random eddies are off unless
+   * asked for (src/sphere/flows.ts GlobeSetup).
    */
   globe?: GlobeSetup;
   /**

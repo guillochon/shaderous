@@ -13,8 +13,12 @@ What changed in each release of Shaderous. A release's section here is the body 
   grid of up to 655,362 hexagons (and 12 pentagons) with no singular poles. A new Globe view with its
   cells, contours and a graticule, and a Flat map; fields for the wind east and north, vorticity,
   potential vorticity and divergence; diagnostics of angular momentum, enstrophy and the fastest
-  wind; and the query tool on both views. The preset `jet-stream` is the unstable jet of Galewsky,
-  Scott & Polvani (2004). Checked against a float64 reference and the standard tests (the
+  wind; and the query tool on both views. What drives the weather can be set: the planet's radius and spin,
+  heating (even, from a star that never sets, from a sun, or at the equator), drag, and random eddies.
+  New tools: Storm puts down a cyclone in balance (with Shift, an anticyclone), and Dye colors the air.
+  Five presets: `hot-jupiter-weather`, checked against Showman & Polvani (2011); `jupiter-bands`;
+  `great-red-spot`; `planet-weather`, a planet of your own; and `jet-stream`, the unstable jet of Galewsky,
+  Scott & Polvani (2004). The solver is checked against a float64 reference and the standard tests (the
   `globe-*` validation tests; docs/numerics.md section 32).
 - **Fuzzy dark matter.** A wavefunction of ultralight bosons evolved under the
   Schrödinger-Poisson equations on a periodic uniform 3D grid, with the spectral kick-drift-kick

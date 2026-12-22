@@ -10,6 +10,10 @@ struct Globe {
   g: f32,
   h0: f32,       // the mean depth at the start, which pressures are taken from
   map: vec4<u32>, // the map's width and height
+  // What drives the layer (src/sphere/forcing.ts packForcing):
+  heat: vec4<f32>, // the relaxation's rate, its pattern's size and kind, and the drag's rate
+  stir: vec4<f32>, // the random eddies' energy per mass and time, their degree, the seed, and the bank's width
+  deep: vec4<f32>, // the deep wind's angular speed at the equator, its jets, and the bank's size and latitude
 }
 @group(0) @binding(0) var<uniform> G: Globe;
 const NONE = 0xffffffffu;

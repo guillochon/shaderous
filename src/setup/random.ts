@@ -1103,7 +1103,7 @@ function apply(doc: SetupSpec, f: Feature, ctx: Ctx): { ok: boolean; part?: Part
           const want = g.pick(o.show.is);
           const showOpt = flatten(OPTIONS).find((x) => x.path === o.show!.path);
           const choice = showOpt?.control.type === 'select' ? showOpt.control.choices.find((c) => c.value === want) : undefined;
-          optionHooks(doc, o.show.path, want, ctx);
+          if (!optionHooks(doc, o.show.path, want, ctx)) setPath(doc, o.show.path, want);
           if (!satisfy(doc, [showOpt ?? {}, choice ?? {}], ctx)) return { ok: false };
         }
       }

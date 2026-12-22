@@ -2,14 +2,28 @@
 // Lengths are in the planet's radii, times in days of 86400 s and depths in units of the mean depth
 // unless a flow says otherwise.
 import type { ShallowState } from '../reference/shallow';
+import type { UnitSystem } from '../units/units';
+import { bankDepth, holdStorm, NO_FORCING, stormAt, type GlobeForcing, type GlobeHeat, type Storm } from './forcing';
 
 /** The Earth of the tests: radius 6371.22 km, 7.292e-5 rad/s, g = 9.80616 m/s^2 (Williamson et al. 1992). */
 export const EARTH = { radius: 6.37122e6, omega: 7.292e-5, g: 9.80616 };
 const DAY = 86400;
 
-/** The code's units for an Earth whose depths are in units of H meters: radii and days. */
-export function earthUnits(H: number) {
+/** The code's units: radii and days. `g` is that of a unit of depth, and `speed` a meter a second. */
+export interface PlanetUnits {
+  radius: number;
+  omega: number;
+  g: number;
+  speed: number;
+}
+/** For an Earth whose depths are in units of H meters. */
+export function earthUnits(H: number): PlanetUnits {
   return { radius: 1, omega: EARTH.omega * DAY, g: (EARTH.g * H * DAY * DAY) / (EARTH.radius * EARTH.radius), speed: DAY / EARTH.radius };
+}
+/** For a planet of a radius in meters that turns at `omega` radians a second, under a layer whose long waves run at `wave` m/s (the root of gravity times the mean depth). */
+export function planetUnits(p: { radius: number; omega: number; wave: number }): PlanetUnits {
+  const speed = DAY / p.radius;
+  return { radius: 1, omega: p.omega * DAY, g: (p.wave * speed) ** 2, speed };
 }
 
 /**
@@ -27,9 +41,7 @@ function zonal(u: (lat: number) => number, h: (lat: number) => number): ShallowS
 }
 
 /** Williamson et al. (1992) test 2: solid rotation in balance, once around in `days` (12). */
-export function solidZonal(days = 12): { init: ShallowState; units: ReturnType<typeof earthUnits> } {
-  const H = 2.94e4 / EARTH.g;
-  const units = earthUnits(H);
+export function solidZonal(days = 12, units = earthUnits(2.94e4 / EARTH.g)): { init: ShallowState; units: PlanetUnits } {
   const u0 = (2 * Math.PI) / days;
   const drop = (units.omega * u0 + 0.5 * u0 * u0) / units.g;
   return { units, init: zonal((l) => u0 * Math.cos(l), (l) => 1 - drop * Math.sin(l) ** 2) };
@@ -67,8 +79,7 @@ export function rossbyHaurwitz(): { init: ShallowState; units: ReturnType<typeof
  * Galewsky, Scott & Polvani (2004): a jet of 80 m/s between latitudes of about 26 and 64 degrees north,
  * in balance over a mean depth of 10 km. With `bump` a hill in the depth sets off its instability: of their 120 m, or of so many meters.
  */
-export function galewskyJet(bump: boolean | number, peak = 80): { init: ShallowState; units: ReturnType<typeof earthUnits> } {
-  const units = earthUnits(1e4);
+export function galewskyJet(bump: boolean | number, peak = 80, units = earthUnits(1e4)): { init: ShallowState; units: PlanetUnits } {
   const l0 = Math.PI / 7;
   const l1 = Math.PI / 2 - l0;
   const en = Math.exp(-4 / (l1 - l0) ** 2);
@@ -107,11 +118,136 @@ export function galewskyJet(bump: boolean | number, peak = 80): { init: ShallowS
   };
 }
 
-/** A setup document's globe (domain.globe): the flow it starts from, the jet's top speed (m/s) and its hill (m). */
-export interface GlobeSetup {
-  flow?: 'jet' | 'zonal';
-  peak?: number;
-  bump?: number;
+/**
+ * Jets that blow east and west by turns, `jets` of each to a whole circle of latitude, over deep
+ * fluid that moves as they do, so that the layer is of even depth and nothing pushes it (Ingersoll &
+ * Cuong 1981). Between two of them south of the equator, where the winds on either side turn as an anticyclone does, a large storm and
+ * smaller ones of the same sense, as `storms` says.
+ */
+export function bandedJets(peak: number, jets: number, units: PlanetUnits, storms: Storm[], bank: GlobeForcing['bank'] = NO_FORCING.bank): { init: ShallowState; units: PlanetUnits; deep: Pick<GlobeForcing, 'deep' | 'jets' | 'bank'>; dye: (x: number, y: number, z: number) => number } {
+  const w0 = peak * units.speed;
+  const held = storms.map((s) => holdStorm(s, units));
+  return {
+    units, deep: { deep: w0, jets, bank },
+    init: (x, y, z) => {
+      const lat = Math.asin(Math.min(1, Math.max(-1, z)));
+      const w = w0 * Math.cos(jets * lat);
+      const s = { h: bankDepth(bank, lat), v: [-w * y, w * x, 0] as [number, number, number] };
+      for (const storm of held) {
+        const a = stormAt(storm, units, x, y, z);
+        s.h += a.h;
+        for (let i = 0; i < 3; i++) s.v[i] += a.v[i];
+      }
+      s.h = Math.max(s.h, 0.05);
+      return s;
+    },
+    // Bands of the jets' own width, half and half, with the storms marked over them.
+    dye: (x, y, z) => {
+      let c = 0.3 + 0.2 * Math.cos(jets * Math.asin(Math.min(1, Math.max(-1, z))));
+      for (const s of held) {
+        const d = Math.acos(Math.min(1, Math.max(-1, x * s.at[0] + y * s.at[1] + z * s.at[2]))) / s.size;
+        c += (1 - c) * Math.exp(-0.5 * (d / 1.1) ** 4);
+      }
+      return c;
+    },
+  };
 }
-export const GLOBE_FLOWS = ['jet', 'zonal'] as const;
-export const globeFlow = (s: GlobeSetup) => (s.flow === 'zonal' ? solidZonal() : galewskyJet(s.bump ?? 120, s.peak ?? 80));
+
+/** A point of the unit sphere, from degrees. */
+const place = (lon: number, lat: number): [number, number, number] => {
+  const [a, b] = [(lon * Math.PI) / 180, (lat * Math.PI) / 180];
+  return [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)];
+};
+
+/** The jets of the red spot's setup: that many each way around a circle of latitude. */
+const SPOT_JETS = 14;
+/** The latitude (degrees) midway between its first westward jet south of the equator and the eastward one after it. */
+export const SPOT_LAT = -270 / SPOT_JETS;
+/** Its storms: the spot, and small ones around the planet between the same two jets: longitude (degrees), size (radii) and share of the spot's wind. */
+export const SPOT_STORMS: readonly (readonly [number, number, number])[] = [[40, 0.07, 1], [80, 0.03, 0.6], [115, 0.025, 0.5], [150, 0.035, 0.6], [-170, 0.025, 0.5], [-120, 0.03, 0.6], [-70, 0.035, 0.6], [-10, 0.03, 0.6]];
+
+/**
+ * The bank under the spot's lane. The spin's part along the vertical grows toward the pole, which would send a
+ * storm drifting equatorward and wear it down into waves. Where the layer is deeper in nearly the same proportion, a
+ * parcel that moves north or south gains little spin of its own (the potential vorticity is nearly even), and
+ * storms last: this share of that proportion, which measured best (0.6 to 0.9 differ little).
+ */
+const SPOT_BANK = 0.75;
+const spotBank = (): GlobeForcing['bank'] => {
+  const lat = (SPOT_LAT * Math.PI) / 180;
+  const width = 0.12;
+  return { lat, width, size: (SPOT_BANK * width) / Math.tan(lat) };
+};
+
+/**
+ * A setup document's globe (domain.globe): the planet, the flow it starts from and what drives it, in
+ * the units a person would give. What is left out is the Earth's, or off.
+ */
+export interface GlobeSetup {
+  flow?: 'jet' | 'zonal' | 'rest' | 'spot';
+  /** The jets' top speed, m/s. */
+  peak?: number;
+  /** The hill in the depth that sets the jet stream off, m. */
+  bump?: number;
+  /** The red spot's strongest wind, m/s. */
+  spot?: number;
+  /** The planet's radius in km, and the hours it takes to turn once (against the stars). */
+  radius?: number;
+  day?: number;
+  /** The speed of long waves, m/s: the root of gravity (as the layer feels it) times the mean depth. */
+  wave?: number;
+  heat?: GlobeHeat;
+  /** The pattern's size, in mean depths, and the days the depth takes to follow it. */
+  contrast?: number;
+  tRad?: number;
+  /** The days that drag takes to stop a wind; 0 for no drag. */
+  tDrag?: number;
+  /** Random eddies: the rms wind they would stir up in a day from rest, m/s, and how many waves of them go around the planet. */
+  stir?: number;
+  eddies?: number;
+}
+export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot'] as const;
+
+/** Each flow's own wave speed where the setup gives none: the depths of the papers' tests on Earth, else 10 km of it. */
+const flowWave = (s: GlobeSetup) => Math.sqrt(s.flow === 'zonal' ? 2.94e4 : EARTH.g * 1e4);
+const planetOf = (s: GlobeSetup) => ({
+  radius: s.radius === undefined ? EARTH.radius : 1e3 * s.radius,
+  omega: s.day === undefined ? EARTH.omega : (2 * Math.PI) / (3600 * s.day),
+  wave: s.wave ?? flowWave(s),
+});
+
+/** The physical units of a setup's globe: its radius and a day, and depths of the mean one, for a fluid of 1 kg/m^3 under the Earth's gravity. */
+export function globeUnitSystem(s: GlobeSetup): UnitSystem {
+  const p = planetOf(s);
+  return { name: 'planet', length: p.radius, mass: (p.wave ** 2 / EARTH.g) * p.radius ** 2, time: DAY };
+}
+
+export function globeForcing(s: GlobeSetup): GlobeForcing {
+  const { speed } = planetUnits(planetOf(s));
+  const heat = s.heat ?? 'none';
+  return {
+    ...NO_FORCING, heat,
+    heatRate: heat === 'none' ? 0 : 1 / Math.max(s.tRad ?? 1, 0.01),
+    contrast: s.contrast ?? 0.2,
+    dragRate: s.tDrag ? 1 / Math.max(s.tDrag, 0.01) : 0,
+    // (Kicks that add up at random: half the mean square speed grows by this much a day.)
+    stir: 0.5 * ((s.stir ?? 0) * speed) ** 2,
+    eddies: s.eddies ?? 42,
+  };
+}
+
+export function globeFlow(s: GlobeSetup): { init: ShallowState; units: PlanetUnits; forcing: GlobeForcing; dye?: (x: number, y: number, z: number) => number } {
+  const units = planetUnits(planetOf(s));
+  const forcing = globeForcing(s);
+  switch (s.flow) {
+    case 'zonal': return { ...solidZonal(12, units), forcing };
+    case 'rest': return { units, forcing, init: () => ({ h: 1, v: [0, 0, 0] }) };
+    case 'spot': {
+      // (Counterclockwise south of the equator: an anticyclone.)
+      const wind = (s.spot ?? 100) * units.speed;
+      const f = bandedJets(s.peak ?? 50, SPOT_JETS, units, SPOT_STORMS.map(([lon, size, share]) => ({ at: place(lon, SPOT_LAT), size, wind: share * wind })), spotBank());
+      return { init: f.init, units, dye: f.dye, forcing: { ...forcing, ...f.deep } };
+    }
+    default: return { ...galewskyJet(s.bump ?? 120, s.peak ?? 80, units), forcing };
+  }
+}

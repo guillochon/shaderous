@@ -5,7 +5,8 @@ import { all, PERIODIC, type GlobeSpec, type Problem } from '../problems/types';
 import { configFor, type SimConfig } from '../sim';
 import { RefShallow, type ShallowState } from '../reference/shallow';
 import { SphereRun } from '../sphere/sphere_run';
-import { galewskyJet, rossbyHaurwitz, solidZonal } from '../sphere/flows';
+import { bandedJets, galewskyJet, globeFlow, rossbyHaurwitz, solidZonal, type GlobeSetup } from '../sphere/flows';
+import { NO_FORCING, type GlobeForcing } from '../sphere/forcing';
 import type { GlobeGrid } from '../sphere/grid';
 import { withSim, type TestDef } from './tests';
 
@@ -36,8 +37,9 @@ export function flatVortex(fr: number, f: number, R = 0.08, turns = 5): Problem 
   });
 }
 
-export function globeProblem(f: { init: ShallowState; units: { radius: number; omega: number; g: number } }, tEnd = Infinity): Problem {
-  const globe: GlobeSpec = { ...f.units, init: () => f.init };
+export function globeProblem(f: { init: ShallowState; units: { radius: number; omega: number; g: number }; forcing?: GlobeForcing; dye?: (x: number, y: number, z: number) => number }, tEnd = Infinity): Problem {
+  const { forcing, dye } = f;
+  const globe: GlobeSpec = { ...f.units, init: () => f.init, forcing: forcing && (() => forcing), dye: dye && (() => dye) };
   return layer({ id: 'globe-test', eosParams: { gamma: 2, K: f.units.g / 2 }, box: 2 * Math.PI * f.units.radius, tEnd, globe });
 }
 
@@ -48,6 +50,22 @@ async function withGlobe<T>(gpu: Gpu, p: Problem, n: number, over: Partial<SimCo
   } finally {
     sim.destroy();
   }
+}
+
+/** The hot Jupiter of Showman & Polvani (2011), section 3.2: 8.2e7 m, 3.2e-5 rad/s and gH = 4e6 m^2/s^2, one face to its star. */
+export const HOT_JUPITER: GlobeSetup = { flow: 'rest', radius: 82000, day: (2 * Math.PI) / 3.2e-5 / 3600, wave: 2000, heat: 'locked' };
+
+/** The mean wind eastward (code units) in `bands` of latitude, south to north, over the fluid's area. */
+export function zonalWind(g: GlobeGrid, u: ArrayLike<number>, bands: number): number[] {
+  const s = new Array<number>(bands).fill(0);
+  const w = new Array<number>(bands).fill(0);
+  for (let c = 0; c < g.cells; c++) {
+    const [x, y, z] = [g.center[3 * c], g.center[3 * c + 1], g.center[3 * c + 2]];
+    const b = Math.min(bands - 1, Math.floor((0.5 + Math.asin(Math.max(-1, Math.min(1, z))) / Math.PI) * bands));
+    s[b] += (g.area[c] * (x * u[4 * c + 2] - y * u[4 * c + 1])) / (u[4 * c] * Math.hypot(x, y));
+    w[b] += g.area[c];
+  }
+  return s.map((v, i) => v / w[i]);
 }
 
 /** A pattern's phase in longitude (radians) and size: its part with `m` lobes, over the northern middle latitudes. */
@@ -248,6 +266,158 @@ export const GLOBE_TESTS: TestDef[] = [
       const ratio = rates[1] / f.rate;
       m.of_fixed_depth = ratio;
       return { pass: ratio > 0.75 && ratio < 1 && Math.abs(rates[0] / rates[1] - 1) < 0.01 && kept > 0.9, metrics: m };
+    },
+  },
+  {
+    id: 'globe-forced-reference',
+    name: 'Globe: heating, drag, eddies and a deep wind take the steps of the CPU reference',
+    criterion: 'A layer at rest at n = 16 under each pattern of heating with drag, random eddies and a deep wind of 14 jets, 50 steps: depth and momentum within 2e-5 (relative to the largest) of the float64 reference taking the same steps',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      for (const heat of ['locked', 'sun', 'equator'] as const) {
+        const f = globeFlow({ ...HOT_JUPITER, heat, contrast: 0.5, tRad: 0.5, tDrag: 2, stir: 200, eddies: 12 });
+        const forcing: GlobeForcing = { ...f.forcing, deep: 0.2, jets: 14, bank: { size: -0.2, lat: -0.3, width: 0.15 } };
+        await withGlobe(gpu, globeProblem({ ...f, forcing }), 16, {}, async (sim) => {
+          const enc = gpu.device.createCommandEncoder();
+          sim.encodeSteps(enc, 50);
+          gpu.device.queue.submit([enc.finish()]);
+          const u = await sim.readState();
+          const ref = new RefShallow(sim.grid, f.init, { ...f.units, limit: true, forcing });
+          for (let i = 0; i < 50; i++) ref.step();
+          const top = [0, 0];
+          const err = [0, 0];
+          for (let i = 0; i < u.length; i++) {
+            const q = i % 4 ? 1 : 0;
+            top[q] = Math.max(top[q], Math.abs(ref.u[i]));
+            err[q] = Math.max(err[q], Math.abs(u[i] - ref.u[i]));
+          }
+          m[`depth_${heat}`] = err[0] / top[0];
+          m[`momentum_${heat}`] = err[1] / top[1];
+          pass &&= err[0] < 2e-5 * top[0] && err[1] < 2e-5 * top[1];
+        });
+      }
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'globe-hot-jupiter',
+    name: 'Globe: a planet locked to its star has the winds of Showman and Polvani (2011)',
+    criterion: 'The two steady states of their Fig. 8 at n = 64: heating in 1 day with a contrast of 1.25 and drag in 1 day (mean eastward wind of 115 m/s at the equator and -215 m/s at 40 to 45 degrees; gH from 1.1 to 5.4e6 m^2/s^2), and heating in 0.1 days with a contrast of 0.2 and no drag (720 and -115 m/s; 3.3 to 4.6e6): winds within 15% of the values read off the figure and gH within 0.2e6',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const cases = [
+        { name: 'drag', set: { contrast: 1.25, tRad: 1, tDrag: 1 }, days: 30, equator: 115, side: -215, range: [1.1, 5.4] },
+        { name: 'free', set: { contrast: 0.2, tRad: 0.1 }, days: 100, equator: 720, side: -115, range: [3.3, 4.6] },
+      ];
+      for (const k of cases) {
+        const f = globeFlow({ ...HOT_JUPITER, ...k.set });
+        await withGlobe(gpu, globeProblem(f, k.days), 64, {}, async (sim) => {
+          await sim.runToEnd();
+          const v = zonalWind(sim.grid, await sim.readState(), 61).map((x) => x / f.units.speed);
+          const d = await sim.diagnostics();
+          const [eq, side] = [v[30], Math.min(...v)];
+          const range = d.ranges[0].map((h) => h * 4);
+          m[`equator_${k.name}`] = eq;
+          m[`side_${k.name}`] = side;
+          m[`gh_min_${k.name}`] = range[0];
+          m[`gh_max_${k.name}`] = range[1];
+          m[`steps_${k.name}`] = d.steps;
+          pass &&= Math.abs(eq / k.equator - 1) < 0.15 && Math.abs(side / k.side - 1) < 0.15 && range.every((r, i) => Math.abs(r - k.range[i]) < 0.2);
+        });
+      }
+      return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'globe-dye',
+    name: 'Globe: dye goes where the wind takes it',
+    criterion: 'A round patch of dye (a cosine bell 0.35 radii in size, on the equator) in a steady solid wind that goes once around in 12 days: back at its start its rms error falls by more than 3 times from n = 32 to 64, all the dye is there to 1e-5, and its share stays between 0 and 1; and an even dye stays even to 1e-6',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const f = solidZonal();
+      const bell = (x: number, y: number, z: number) => {
+        const d = Math.atan2(Math.hypot(y, z), x) / 0.35;
+        return d < 1 ? 0.5 * (1 + Math.cos(Math.PI * d)) : 0;
+      };
+      const errs: number[] = [];
+      let ok = true;
+      for (const n of [32, 64]) {
+        await withGlobe(gpu, globeProblem({ ...f, dye: bell }, 12), n, {}, async (sim) => {
+          const g = sim.grid;
+          const total = async () => {
+            const [c, u] = [(await sim.readDye())!, await sim.readState()];
+            let s = 0;
+            for (let i = 0; i < g.cells; i++) s += g.area[i] * u[4 * i] * c[i];
+            return { c, s };
+          };
+          const a = await total();
+          await sim.runToEnd();
+          const b = await total();
+          let [e, s] = [0, 0];
+          for (let i = 0; i < g.cells; i++) {
+            e += g.area[i] * (b.c[i] - a.c[i]) ** 2;
+            s += g.area[i] * a.c[i] ** 2;
+          }
+          errs.push(Math.sqrt(e / s));
+          m[`error_n${n}`] = errs[errs.length - 1];
+          m[`kept_n${n}`] = b.s / a.s - 1;
+          m[`least_n${n}`] = b.c.reduce((x, y) => Math.min(x, y), 1);
+          m[`most_n${n}`] = b.c.reduce((x, y) => Math.max(x, y), 0);
+          ok &&= Math.abs(b.s / a.s - 1) < 1e-5 && m[`least_n${n}`] > -1e-6 && m[`most_n${n}`] < 1 + 1e-6;
+        });
+      }
+      const jet = galewskyJet(true);
+      await withGlobe(gpu, globeProblem({ ...jet, dye: () => 0.7 }, 1), 32, {}, async (sim) => {
+        await sim.runToEnd();
+        m.even = (await sim.readDye())!.reduce((x, y) => Math.max(x, Math.abs(y - 0.7)), 0);
+      });
+      return { pass: ok && errs[1] < errs[0] / 3 && m.even < 1e-6, metrics: m };
+    },
+  },
+  {
+    id: 'globe-storm',
+    name: 'Globe: a storm put in by hand starts in balance',
+    criterion: 'The storm brush at 45 degrees north on an Earth at rest (30 m/s, 0.06 radii) at n = 128, as a cyclone and an anticyclone: a day later its strongest wind is within 15% of the start, and outside 0.6 radii of its center the wind of the waves it sent off stays under 1 m/s; and jets over a deep wind that moves with them keep their speeds to 2% for 20 days at n = 64',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const rest = globeFlow({ flow: 'rest' });
+      const at = [Math.SQRT1_2, 0, Math.SQRT1_2];
+      for (const sign of [1, -1]) {
+        await withGlobe(gpu, globeProblem(rest, 1), 128, {}, async (sim) => {
+          const enc = gpu.device.createCommandEncoder();
+          sim.encodeBrush(enc, { kind: 'storm', pos: [0.5, 0.75, 0], radius: 0.06 / (2 * Math.PI), softness: 0, amount: sign * 30 * rest.units.speed, vel: [0, 0, 0] });
+          gpu.device.queue.submit([enc.finish()]);
+          const wind = async (far: boolean) => {
+            const u = await sim.readState();
+            let top = 0;
+            for (let c = 0; c < sim.grid.cells; c++) {
+              if (far && at[0] * sim.grid.center[3 * c] + at[2] * sim.grid.center[3 * c + 2] > Math.cos(0.6)) continue;
+              top = Math.max(top, Math.hypot(u[4 * c + 1], u[4 * c + 2], u[4 * c + 3]) / u[4 * c]);
+            }
+            return top / rest.units.speed;
+          };
+          const a = await wind(false);
+          await sim.runToEnd();
+          const [b, waves] = [await wind(false), await wind(true)];
+          const name = sign > 0 ? 'cyclone' : 'anticyclone';
+          m[`${name}_start`] = a;
+          m[`${name}_day`] = b;
+          m[`${name}_waves`] = waves;
+          pass &&= Math.abs(a / 30 - 1) < 0.02 && Math.abs(b / a - 1) < 0.15 && waves < 1;
+        });
+      }
+      const spot = globeFlow({ flow: 'spot', radius: 71492, day: 9.925, wave: 400 });
+      const jets = bandedJets(50, 14, spot.units, []);
+      await withGlobe(gpu, globeProblem({ ...jets, forcing: { ...NO_FORCING, ...jets.deep } }, 20), 64, {}, async (sim) => {
+        const a = zonalWind(sim.grid, await sim.readState(), 61);
+        await sim.runToEnd();
+        const b = zonalWind(sim.grid, await sim.readState(), 61);
+        m.jets = Math.max(...b.map((v, i) => Math.abs(v - a[i]))) / Math.max(...a);
+      });
+      return { pass: pass && m.jets < 0.02, metrics: m };
     },
   },
 ];

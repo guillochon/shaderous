@@ -7,6 +7,7 @@ import type { UnitSystem } from '../units/units';
 import type { Composition } from '../units/composition';
 import type { SetupSpec } from '../setup/spec';
 import type { ViewMode } from '../render/view_options';
+import type { GlobeForcing } from '../sphere/forcing';
 import { cosmoUnits } from '../cosmo';
 
 /** A layer of fluid on a planet (Problem.globe). */
@@ -17,6 +18,10 @@ export interface GlobeSpec {
   g: number;
   /** Depth and wind (a Cartesian vector along the ground) at a point of the unit sphere, for the preset's parameters. */
   init: (params: Record<string, number>) => (x: number, y: number, z: number) => { h: number; v: readonly [number, number, number] };
+  /** What drives the layer: heating, drag, random eddies, a deep wind (src/sphere/forcing.ts). Absent: nothing does. */
+  forcing?: (params: Record<string, number>) => GlobeForcing;
+  /** A dye carried with the layer: its share of the fluid at the start, from 0 to 1. */
+  dye?: (params: Record<string, number>) => (x: number, y: number, z: number) => number;
 }
 
 /** A box on the D-dimensional solver (Problem.hyper). */
@@ -204,7 +209,7 @@ export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18
  * together, over the depth. Such a run shows these fields alone, some under names of their own.
  */
 export const POTENTIAL_VORTICITY_FIELD = 54;
-export const GLOBE_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Depth'], [4, 'Wind speed'], [5, 'Wind, eastward'], [6, 'Wind, northward'], [8, 'Froude number'], [11, 'Vorticity'], [12, 'Divergence'], [POTENTIAL_VORTICITY_FIELD, 'Potential vorticity']]);
+export const GLOBE_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Depth'], [2, 'Dye'], [4, 'Wind speed'], [5, 'Wind, eastward'], [6, 'Wind, northward'], [8, 'Froude number'], [11, 'Vorticity'], [12, 'Divergence'], [POTENTIAL_VORTICITY_FIELD, 'Potential vorticity']]);
 export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
 export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];

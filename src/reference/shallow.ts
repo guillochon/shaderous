@@ -5,6 +5,7 @@
 // Riemann problem on each side, and turns the momentum by the Coriolis force, implicitly.
 import type { GlobeGrid } from '../sphere/grid';
 import { globeWeights, type GlobeFit, type GlobeWeights } from '../sphere/fit';
+import { balancedDepth, deepPush, eddies, NO_FORCING, type GlobeForcing } from '../sphere/forcing';
 
 export interface ShallowOptions {
   /** Gravity times the depth's unit, the sphere's radius, and its spin about z. */
@@ -19,6 +20,8 @@ export interface ShallowOptions {
   lowMach?: boolean;
   /** Single precision state, as the GPU's. */
   f32?: boolean;
+  /** What drives the layer. */
+  forcing?: GlobeForcing;
 }
 
 export type ShallowState = (x: number, y: number, z: number) => { h: number; v: readonly [number, number, number] };
@@ -107,6 +110,7 @@ export class RefShallow {
   private predict(dt: number) {
     const { u, grid: G, o, side } = this;
     const { grad, face } = this.w;
+    const F = o.forcing ?? NO_FORCING;
     if (!this.slope.length) this.slope = new Float64Array(12 * G.cells);
     const a1 = 1 / o.radius;
     const q = new Float64Array(4);
@@ -140,7 +144,11 @@ export class RefShallow {
       ax -= out * rx;
       ay -= out * ry;
       az -= out * rz;
-      const half4 = [dh, ax, ay, az];
+      // The heating, the drag and the deep wind's push (update() below).
+      const add = F.heat === 'none' ? 0 : F.heatRate * (balancedDepth(F, o.omega, this.t, rx, ry, rz) - h);
+      const slow = F.dragRate + Math.max(add, 0) / h;
+      const D = deepPush(F, o.omega, o.g / o.radius, rx, ry, rz);
+      const half4 = [dh + 0.5 * dt * add, ax + 0.5 * dt * (D[0] - slow * vx), ay + 0.5 * dt * (D[1] - slow * vy), az + 0.5 * dt * (D[2] - slow * vz)];
       for (let i = 0; i < 4; i++) {
         const slack = 0.01 * (i ? Math.sqrt(o.g * h) : h);
         let [lo, hi] = [0, 0];
@@ -241,6 +249,9 @@ export class RefShallow {
 
   private update(dt: number) {
     const { u, grid: G, o, flux, h0 } = this;
+    const F = o.forcing ?? NO_FORCING;
+    const q = F.heat === 'none' ? 0 : 0.5 * dt * F.heatRate;
+    const kick = F.stir > 0 ? { size: Math.sqrt(2 * F.stir * dt), wind: eddies(F, this.steps) } : null;
     for (let c = 0; c < G.cells; c++) {
       const h = u[4 * c];
       const pc = 0.5 * o.g * (h - h0) * (h + h0);
@@ -259,18 +270,26 @@ export class RefShallow {
       const [mx, my, mz] = [u[4 * c + 1], u[4 * c + 2], u[4 * c + 3]];
       // The Coriolis force at the mean of the old and new momenta: a turn that keeps its size.
       const k = o.omega * rz * dt;
-      let bx = mx + w * x - k * (ry * mz - rz * my);
-      let by = my + w * y - k * (rz * mx - rx * mz);
-      let bz = mz + w * z - k * (rx * my - ry * mx);
+      // Heating and drag at that mean too. Fluid that heating adds brings no momentum, and fluid that
+      // cooling takes away goes with its own.
+      const goal = q ? balancedDepth(F, o.omega, this.t + 0.5 * dt, rx, ry, rz) : h;
+      const m = 0.5 * dt * F.dragRate + q * Math.max(0, 1 - goal / h);
+      const a = 1 + m;
+      const D = deepPush(F, o.omega, o.g / o.radius, rx, ry, rz);
+      let bx = (1 - m) * mx + w * x - k * (ry * mz - rz * my) + dt * h * D[0];
+      let by = (1 - m) * my + w * y - k * (rz * mx - rx * mz) + dt * h * D[1];
+      let bz = (1 - m) * mz + w * z - k * (rx * my - ry * mx) + dt * h * D[2];
       const out = bx * rx + by * ry + bz * rz;
       bx -= out * rx;
       by -= out * ry;
       bz -= out * rz;
-      const n = 1 / (1 + k * k);
-      u[4 * c] = h + w * dh;
-      u[4 * c + 1] = n * (bx - k * (ry * bz - rz * by));
-      u[4 * c + 2] = n * (by - k * (rz * bx - rx * bz));
-      u[4 * c + 3] = n * (bz - k * (rx * by - ry * bx));
+      const n = 1 / (a * a + k * k);
+      const h1 = Math.max((h + w * dh + q * (2 * goal - h)) / (1 + q), 0.05 * h);
+      u[4 * c] = h1;
+      u[4 * c + 1] = n * (a * bx - k * (ry * bz - rz * by));
+      u[4 * c + 2] = n * (a * by - k * (rz * bx - rx * bz));
+      u[4 * c + 3] = n * (a * bz - k * (rx * by - ry * bx));
+      if (kick) kick.wind(rx, ry, rz).forEach((v, i) => (u[4 * c + 1 + i] += h1 * kick.size * v));
     }
   }
 

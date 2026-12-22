@@ -6,7 +6,7 @@
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
 import { hyperOfSetup } from '../hyper/init';
-import { globeFlow } from '../sphere/flows';
+import { globeFlow, globeUnitSystem } from '../sphere/flows';
 import { galaxyStatic } from './parts/galaxy';
 import { buildLiveGalaxy, joinParticles, liveCount } from './parts/live_galaxy';
 import type { ParticleData } from '../particles/particles';
@@ -115,6 +115,8 @@ function scales(spec: SetupSpec): { units?: UnitSystem; G: number } {
   // Comoving coordinates: G is what makes the mean comoving density 1 that of omegaM.
   const k = cosmologyOfSetup(spec);
   if (k) return { G: cosmoG(k) };
+  // A globe's units are its planet's.
+  if (spec.domain?.globe) return { units: globeUnitSystem(spec.domain.globe), G: typeof g === 'number' ? g : 1 };
   if (!u) return { G: typeof g === 'number' ? g : 1 };
   if (g === 'units') {
     const units = unitSystem(u, () => {
@@ -831,8 +833,9 @@ export function compileSetup(input: SetupSpec): Compiled {
   if (d.globe) {
     // A globe's gas is its layer of fluid, whatever the document says: p = g h^2 / 2. The page's box
     // is the map, 2 pi radii around.
-    const { units } = globeFlow(d.globe);
-    problem.globe = { radius: units.radius, omega: units.omega, g: units.g, init: (params) => globeFlow(at(params).domain!.globe!).init };
+    const { units, dye } = globeFlow(d.globe);
+    const flow = (params: Record<string, number>) => globeFlow(at(params).domain!.globe!);
+    problem.globe = { radius: units.radius, omega: units.omega, g: units.g, init: (params) => flow(params).init, forcing: (params) => flow(params).forcing, dye: dye && ((params) => flow(params).dye!) };
     problem.eos = 'barotropic';
     problem.eosParams = { gamma: 2, K: units.g / 2 };
     problem.bcLo = problem.bcHi = all(PERIODIC);

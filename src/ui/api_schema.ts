@@ -314,16 +314,16 @@ export const API_METHODS: ApiMethod[] = [
   },
   {
     name: 'tool',
-    summary: 'Use one of the editing tools, as a person would with the pointer, applied now between steps and logged: mass (add or remove gas), velocity, temperature, obstacle (a shape in a plane of the box, cut through it along the plane normal), field (make the magnetic field stronger or weaker), pull (drag the field lines from one point to another), source, sink, star (3D), clear (the sources or the sinks), or query (the gas at a point). Positions are fractions of the box ([x, y] or [x, y, z]), velocities code units; the rest as the tool’s sliders take them. Unknown options are an error.',
+    summary: 'Use one of the editing tools, as a person would with the pointer, applied now between steps and logged: mass (add or remove gas), velocity, temperature, obstacle (a shape in a plane of the box, cut through it along the plane normal), field (make the magnetic field stronger or weaker), pull (drag the field lines from one point to another), source, sink, star (3D), storm and dye (a layer of fluid on a planet, whose positions are longitude from -180 and latitude from -90 degrees as fractions of the map, and radii shares of the way around), clear (the sources or the sinks), or query (the gas at a point). Positions are fractions of the box ([x, y] or [x, y, z]), velocities code units; the rest as the tool’s sliders take them. Unknown options are an error.',
     args: [
-      { name: 'name', type: 'string', enum: ['mass', 'velocity', 'temperature', 'obstacle', 'field', 'pull', 'source', 'sink', 'star', 'clear', 'query'] },
+      { name: 'name', type: 'string', enum: ['mass', 'velocity', 'temperature', 'obstacle', 'field', 'pull', 'source', 'sink', 'star', 'clear', 'query', 'storm', 'dye'] },
       {
         name: 'options', optional: true, type: 'object',
         properties: {
           pos: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 3, description: 'Center, in fractions of the box (z defaults to the middle)' },
           radius: { type: 'number', exclusiveMinimum: 0, description: 'Brush radius, or the radius of a source, sink or star, as a fraction of the box' },
           softness: { type: 'number', minimum: 0, maximum: 1, description: 'Brush edge: 0 hard, 1 fading all the way from the center' },
-          amount: { type: 'number', minimum: -1, maximum: 1, description: 'mass: density added at the center as a share of the densest gas (negative removes; default 0.25)' },
+          amount: { type: 'number', minimum: -1, maximum: 1, description: 'mass: density added at the center as a share of the densest gas (negative removes; default 0.25); storm: its strongest wind as a share of the speed of long waves (positive a cyclone, negative an anticyclone; default 0.15); dye: the share added (default 1)' },
           atRest: { type: 'boolean', description: 'mass: new gas arrives at rest, sharing the momentum there (default true)' },
           vel: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 3, description: 'velocity: the velocity to set; source, sink, star: its velocity (code units)' },
           factor: { type: 'number', exclusiveMinimum: 0, description: 'temperature, field: the factor applied at the center (default 1.5; below 1 lowers it)' },

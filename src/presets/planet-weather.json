@@ -1,0 +1,101 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "planet-weather",
+  "name": "A planet of your own",
+  "group": "Weather on a planet",
+  "family": "planet-weather",
+  "familyName": "A planet of your own",
+  "variant": "Warm equator",
+  "blurb": "A planet of the Earth’s size starts with still air. Warmth at the equator and cold at the poles set the winds going, and small random storms stir them. Change the planet’s size, spin and heating, or put storms on it by hand.",
+  "about": [
+    "This planet is yours to change. It starts as a smooth ball of the Earth's size and spin under a layer of still air. The air is kept warm at the equator and cold at the poles, and small storms stir it at random.\n\nWithin some weeks winds set in that a sailor would recognize: in the tropics they blow from the east, like the trade winds, and at higher latitudes they blow from the west, with storms and bends along them.\n\nThen change something. A planet that turns slowly has broad, simple winds, and a fast one has narrow bands. A stronger contrast between equator and poles gives stronger winds. The storm tool puts a cyclone on the planet with a click, or with Shift held a storm that turns the other way; the depth tool adds air; and the dye tool colors the air so that you can see where the wind takes it.",
+    "The run solves the shallow-water equations over a whole sphere. The gas is one layer of depth $h$, whose wind $\\mathbf{v}$ is the same at every height:\n\n$$\\frac{\\partial h}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}) = Q$$\n\n$$\\frac{\\partial (h\\mathbf{v})}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}\\mathbf{v}) + \\nabla\\frac{g h^2}{2} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times h\\mathbf{v} + \\mathbf{S}$$\n\nwith $\\phi$ the latitude. The planet has a radius of 6371.22 km and turns once in 23.934 hours. Long waves run at $\\sqrt{gH} = 300$ m/s, with $H$ the mean depth. The layer starts at rest with an even depth.\n\nHeating moves the depth toward a layer that is thick (warm) at the equator and thin (cold) at the poles:\n\n$$Q = \\frac{h_{\\rm eq} - h}{\\tau_{\\rm rad}}$$\n\n$$h_{\\rm eq} = H\\left[1 + 0.4\\left(\\frac{1}{3} - \\sin^2\\phi\\right)\\right]$$\n\nwith $\\tau_{\\rm rad} = 10$ days, so that the target is 1.13 mean depths at the equator and 0.73 at the poles. Gas that the heating adds brings no momentum, and gas that the cooling removes takes its own away. $\\mathbf{S}$ holds this loss, a drag that stops a wind in 20 days, and the stirring. The stirring is a random swirl, drawn anew at every step, with about 12 waves around the planet; it would raise a typical wind of 10 m/s in a day from rest.\n\nAt this resolution (163,842 cells, about 56 km apart) the mean wind at day 40 is 15 m/s from the east at the equator and about 40 m/s from the west at middle and high latitudes. These numbers come from one run and shift from week to week with the random storms.\n\nThe heating and the drag are chosen by hand and are not measured values for the Earth. One layer has no rising and sinking air, so the trade winds here do not come from the circulation that drives the real ones. There are no mountains, seas, seasons, clouds or rain, and this is not a forecast. A storm placed by hand starts with its pressure in balance with its wind.",
+    "**Physics:** Wikipedia, [Atmospheric circulation](https://en.wikipedia.org/wiki/Atmospheric_circulation#Latitudinal_circulation_features), [Trade winds](https://en.wikipedia.org/wiki/Trade_winds#Cause), [Shallow water equations](https://en.wikipedia.org/wiki/Shallow_water_equations#Equations) and [Balanced flow](https://en.wikipedia.org/wiki/Balanced_flow#Gradient_flow), on the wind around a storm.\n\n**Numerics and code:** Dedalus, [Spherical shallow water](https://dedalus-project.readthedocs.io/en/latest/pages/examples/ivp_sphere_shallow_water.html), a short Python script that solves the same equations with spherical harmonics, without heating. Wikipedia, [Geodesic grid](https://en.wikipedia.org/wiki/Geodesic_grid#Construction), on grids made from an icosahedron.\n\n**Research:** Showman & Polvani (2011), [Equatorial superrotation on tidally locked exoplanets](https://arxiv.org/abs/1103.3101), whose form of the heating is used here with another pattern. Scott & Polvani (2008), [Equatorial superrotation in shallow atmospheres](https://www.columbia.edu/~lmp/paps/scott+polvani-GRL-2008.pdf), on what the cooling and the friction do to the winds at the equator."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "supports2d": true,
+    "globe": {
+      "flow": "rest",
+      "radius": 6371.22,
+      "day": 23.934,
+      "wave": 300,
+      "heat": "equator",
+      "contrast": 0.4,
+      "tRad": 10,
+      "tDrag": 20,
+      "stir": 10,
+      "eddies": 12
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.radius",
+      "id": "radius",
+      "label": "Radius (km)",
+      "min": 2000,
+      "max": 80000,
+      "step": 500,
+      "tip": "The planet’s radius: 6371 km for the Earth"
+    },
+    {
+      "path": "domain.globe.day",
+      "id": "day",
+      "label": "Turns once in (hours)",
+      "min": 4,
+      "max": 500,
+      "step": 1,
+      "tip": "The time the planet takes to turn once"
+    },
+    {
+      "path": "domain.globe.contrast",
+      "id": "contrast",
+      "label": "Equator to pole",
+      "min": 0,
+      "max": 1.2,
+      "step": 0.05,
+      "tip": "How much thicker the heating would make the layer at the equator than at the poles, in mean depths"
+    },
+    {
+      "path": "domain.globe.stir",
+      "id": "stir",
+      "label": "Storms (m/s in a day)",
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "tip": "How hard small random storms push the air: the rms wind they would raise from rest in a day"
+    }
+  ],
+  "view": {
+    "field": 4,
+    "colormap": "viridis",
+    "log": false,
+    "mode": "volume",
+    "pitch": 0.5,
+    "dist": 1.9
+  }
+}

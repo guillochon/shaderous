@@ -368,17 +368,19 @@
       "flow": {
        "enum": [
         "jet",
-        "zonal"
+        "zonal",
+        "rest",
+        "spot"
        ],
        "title": "Weather",
-       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004), or a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992)"
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; or jets that blow east and west by turns, with a great spot and small storms between two of them"
       },
       "peak": {
        "type": "number",
        "title": "Jet speed (m/s)",
-       "description": "The jet’s top speed",
+       "description": "The jets’ top speed",
        "minimum": 0,
-       "maximum": 120
+       "maximum": 200
       },
       "bump": {
        "type": "number",
@@ -386,6 +388,80 @@
        "description": "The height of the hill in the depth of the layer that sets the jet’s instability off; 0 leaves the jet alone",
        "minimum": 0,
        "maximum": 1000
+      },
+      "spot": {
+       "type": "number",
+       "title": "Spot’s wind (m/s)",
+       "description": "The strongest wind around the great spot. A storm stronger than the layer can hold in balance starts weaker",
+       "minimum": 0,
+       "maximum": 300
+      },
+      "radius": {
+       "type": "number",
+       "title": "Radius (km)",
+       "description": "The planet’s radius: 6371 km for the Earth, 71,492 for Jupiter",
+       "minimum": 1000,
+       "maximum": 200000
+      },
+      "day": {
+       "type": "number",
+       "title": "Turns once in (hours)",
+       "description": "The time the planet takes to turn once, against the stars. A planet that turns faster has narrower jets and smaller storms",
+       "minimum": 2,
+       "maximum": 5000
+      },
+      "wave": {
+       "type": "number",
+       "title": "Wave speed (m/s)",
+       "description": "The speed of long waves in the layer: the root of gravity times the mean depth. Over twice the spin it is the deformation radius, the size that storms settle to",
+       "minimum": 50,
+       "maximum": 5000
+      },
+      "heat": {
+       "enum": [
+        "none",
+        "even",
+        "locked",
+        "sun",
+        "equator"
+       ],
+       "title": "Heating",
+       "description": "The depth of the layer that heating and cooling pull it toward. A thicker layer stands for warmer air. Even: the mean depth everywhere. Locked: a planet that keeps one face to its star, thick under the star and thin on the night side. Turning: the star goes around the sky once a turn. Equator: thick at the equator and thin at the poles"
+      },
+      "contrast": {
+       "type": "number",
+       "title": "Heating contrast",
+       "description": "How far the depth that heating asks for rises above the mean where it is warmest, in mean depths (a warm equator: from pole to equator)",
+       "minimum": 0,
+       "maximum": 1.5
+      },
+      "tRad": {
+       "type": "number",
+       "title": "Heating time (days)",
+       "description": "The days (of 24 hours) the depth takes to follow the heating",
+       "minimum": 0.01,
+       "maximum": 10000
+      },
+      "tDrag": {
+       "type": "number",
+       "title": "Drag time (days)",
+       "description": "The days that drag on the layer takes to stop a wind; 0 for no drag",
+       "minimum": 0,
+       "maximum": 100000
+      },
+      "stir": {
+       "type": "number",
+       "title": "Eddies (m/s in a day)",
+       "description": "Random eddies that stir the layer everywhere, as storms rising from below do: the rms wind they would raise from rest in a day",
+       "minimum": 0,
+       "maximum": 100
+      },
+      "eddies": {
+       "type": "integer",
+       "title": "Eddies around",
+       "description": "How many waves of those eddies go around the planet",
+       "minimum": 4,
+       "maximum": 85
       }
      },
      "additionalProperties": false

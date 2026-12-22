@@ -1,8 +1,8 @@
 # Plan: weather on a whole planet
 
-Status (2026-12-21): stages 0 to 3 are built (`src/sphere/`, `src/reference/shallow.ts`,
-`src/render/globe.wgsl`, the preset `jet-stream`, the tests `globe-*`; docs/numerics.md section
-32). Stage 4 is next. The box "As built" below says what differs from the text of the
+Status (2026-12-22): stages 0 to 4 are built (`src/sphere/`, `src/reference/shallow.ts`,
+`src/render/globe.wgsl`, five presets, the tests `globe-*`; docs/numerics.md section
+32). Stage 5 is next. The box "As built" below says what differs from the text of the
 sections, which is left as planned.
 
 > **As built.**
@@ -20,11 +20,18 @@ sections, which is left as planned.
 > - *Stage 0.* A balanced vortex in a flat box lost 26, 16 and 8.4% of its kinetic energy in 5 turns
 >   at $`128^2`$ with HLL, at Froude numbers 0.05, 0.1 and 0.2. A barotropic gas has since been given
 >   HLLC, as section 4 argues for the globe: the low-Mach one now loses 2.7% at 0.05 and 1.0% at 0.2.
-> - *Tests of section 8 not built:* `globe-advect` (it needs the dye), `globe-mountain` (stage 5),
->   `globe-hot-jupiter` (stage 4), the steady flow at 45 degrees to the axis, and the jet with its hill
+> - *Stage 4.* The hot Jupiter agrees with two cases of Showman & Polvani (2011) (`globe-hot-jupiter`).
+>   Jupiter's bands are stirred by random eddies only: Showman (2007)'s pulses of mass were not built,
+>   because we could read only its abstract. Section 7 says that one layer always gives a westward jet at the
+>   equator. That is wrong: with cooling and not drag it blows eastward (Scott & Polvani 2008), and so it
+>   does here. The red spot has a slope chosen by us to make its lane's potential vorticity nearly even, not Dowling &
+>   Ingersoll's measured one. Without it the spot goes to waves in some weeks. Its small storms
+>   fade; they do not merge into it.
+> - *Tests of section 8 not built:* `globe-advect` (`globe-dye` does part of it), `globe-mountain` (stage 5),
+>   the steady flow at 45 degrees to the axis, and the jet with its hill
 >   against a reference at higher resolution. Angular momentum, energy and enstrophy are
 >   measured inside `globe-jet` and `globe-rossby-haurwitz`.
-> - *Page (section 7).* Not built: arrows of the wind, relief, day and night, dye, the graph of the mean
+> - *Page (section 7).* Not built: arrows of the wind, relief, day and night, the graph of the mean
 >   eastward wind, profiles, saves and restarts. The map is $`8n \times 4n`$ texels.
 
 Written from the code (`src/create.ts`, `src/hyper/`,

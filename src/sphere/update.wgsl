@@ -1,6 +1,9 @@
 // The step (src/reference/shallow.ts update): the fluxes through a cell's sides, with the pressure
-// as differences from the cell's own, and the Coriolis force at the mean of the old and new momenta.
+// as differences from the cell's own, and the Coriolis force, the heating and the drag at the mean of
+// the old and new states. Fluid that heating adds brings no momentum, and fluid that cooling takes
+// away goes with its own (Showman & Polvani 2011). Random eddies are a kick at the step's end.
 #include "sphere/common.wgsl"
+#include "sphere/forcing.wgsl"
 @group(0) @binding(1) var<storage, read> U: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(3) var<storage, read> GEOM: array<vec4<f32>>;
@@ -33,7 +36,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let r = geom.xyz;
   let w = -dt * geom.w / G.radius;
   let k = G.omega * r.z * dt;
-  var b = u.yzw + w * sum.yzw - k * cross(r, u.yzw);
+  let q = 0.5 * dt * G.heat.x;
+  var goal = u.x;
+  if (q > 0.0) { goal = balanced_depth(r, CLOCK[1] + 0.5 * dt); }
+  let h = max((u.x + w * sum.x + q * (2.0 * goal - u.x)) / (1.0 + q), 0.05 * u.x);
+  let m = 0.5 * dt * G.heat.w + q * max(0.0, 1.0 - goal / u.x);
+  let a = 1.0 + m;
+  var b = (1.0 - m) * u.yzw + w * sum.yzw - k * cross(r, u.yzw) + dt * u.x * deep_push(r);
   b -= dot(b, r) * r;
-  OUT[c] = vec4<f32>(u.x + w * sum.x, (b - k * cross(r, b)) / (1.0 + k * k));
+  var p = (a * b - k * cross(r, b)) / (a * a + k * k);
+  if (G.stir.x > 0.0) {
+    p += h * sqrt(2.0 * G.stir.x * dt) * eddies(r, u32(CLOCK[3]));
+    p -= dot(p, r) * r;
+  }
+  OUT[c] = vec4<f32>(h, p);
 }

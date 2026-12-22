@@ -33,22 +33,6 @@
         0,
         0
       ]
-    },
-    "units": {
-      "name": "earth",
-      "length": {
-        "value": 6371.22,
-        "unit": "km"
-      },
-      "density": {
-        "value": 0.00156956,
-        "unit": "kg/m3"
-      },
-      "velocity": {
-        "value": 6371220,
-        "unit": "m/s",
-        "per": 86400
-      }
     }
   },
   "physics": {

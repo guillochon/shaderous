@@ -1881,9 +1881,11 @@ export interface BrushOp {
   /**
    * `eos-out` and `eos-in` act on every cell: see switchEos in ui/app.ts and edit/brush_core.wgsl.
    * `field` and `pull` change the magnetic field (edit/field_brush_core.wgsl): scale it by
-   * exp(amount) at full weight, or carry it by `vel` (fractions of the box).
+   * exp(amount) at full weight, or carry it by `vel` (fractions of the box). `storm` and `dye` are a
+   * globe's (sphere/brush.wgsl): a vortex in balance, its strongest wind `amount` at `radius` from
+   * its center, counterclockwise where positive, and dye in the layer.
    */
-  kind: 'mass' | 'velocity' | 'temperature' | 'obstacle' | 'eos-out' | 'eos-in' | 'star' | 'field' | 'pull';
+  kind: 'mass' | 'velocity' | 'temperature' | 'obstacle' | 'eos-out' | 'eos-in' | 'star' | 'field' | 'pull' | 'storm' | 'dye';
   /** center and radius, in fractions of the box */
   pos: [number, number, number];
   radius: number;

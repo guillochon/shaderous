@@ -6417,8 +6417,55 @@ scheme did not meet at 128. Leaning the icosahedron's axis from the planet's by 
 6.6 m/s at 128, so the result does not rest on how the pentagons line up with the jet.
 Moving the points to their cells' centroids, or halving the step, changed nothing.
 
-**Limits.** One layer has no temperature, moisture or height. There are no mountains, heating, drag, dye
-or brush yet, no saves or restarts, and no adaptive mesh. Nothing dissipates but the scheme: threads of vorticity are lost
+**What drives the layer** (`forcing.ts`, `forcing.wgsl`), each part off unless a setup turns it on
+(`domain.globe`):
+
+- *Heating and cooling* pull the depth toward a pattern, $`Q = (h_{\rm eq} - h)/\tau_{\rm rad}`$, where a
+  thick layer stands for warm gas. The pattern is even, fixed to one longitude (a planet locked to
+  its star), carried around once a turn (a sun), or thick at the equator. As in
+  [Showman & Polvani (2011)](https://arxiv.org/abs/1103.3101), fluid that is added brings no
+  momentum and fluid that leaves takes its own.
+- *Drag* slows the wind in $`\tau_{\rm drag}`$. Heating and drag are taken with the Coriolis force at the mean
+  of the old and new states, and enter the half step too.
+- *Eddies*: at every step a random stream function of one scale kicks the wind, so the force is white in time.
+  It is the sum of harmonics about 8 random axes, of degrees within 2 of the one asked for. They come from a hash of the step's
+  number, so a run repeats.
+- *A steady deep wind* under the layer pushes on it as sloping ground would
+  ([Dowling & Ingersoll 1989](https://authors.library.caltech.edu/records/v5b9c-r6850)). Where it
+  equals the layer's jets, a layer of even depth holds them.
+
+The red spot's setup also has a slope of the depth across the spot's lane, 0.75 of the one that would make
+the potential vorticity $`(\zeta + f)/h`$ even there. This matters more than the scheme. Without it a
+storm of 0.07 radii loses half its wind in 20 days to Rossby waves. With it, at $`n = 128`$ and
+waves of 400 m/s, the wind goes from 141 m/s to 135 in 120 days. At $`n = 64`$ it falls to 45, so
+128 is the least for that setup.
+
+**Dye** (`dye_*.wgsl`) is a mass of marked fluid per cell, carried by the stored mass flux with limited
+values at the sides, so an even dye stays even. Its buffers are made when a setup or a tool first
+needs them. **The storm brush** (`brush.wgsl`) adds a vortex whose wind grows to its strongest at a
+radius $`R`$ and falls off as $`(d/R)\,e^{(1 - d^2/R^2)/2}`$, with the depth in gradient balance with it. The depth it takes
+from its center is held to 60% of the mean, by a weaker wind if need be.
+
+**Checked.** With all of these on, the GPU agrees with the reference to $`7\times10^{-7}`$ in depth and
+$`3\times10^{-6}`$ in momentum (`globe-forced-reference`). `globe-hot-jupiter` runs two cases of
+Showman & Polvani's Fig. 8 at $`n = 64`$. Mean eastward winds in m/s; `gH` in 10⁶ m²/s²:
+
+| Case | At the equator | Strongest westward | $`gH`$ |
+|---|---|---|---|
+| $`\tau_{\rm rad} = \tau_{\rm drag} = 1`$ day, contrast 1.25 | 114 (paper 115) | −216 (−215) | 1.2 to 5.4 (1.1 to 5.4) |
+| $`\tau_{\rm rad} = 0.1`$ day, no drag, contrast 0.2 | 669 (720); 690 at $`n = 128`$ | −115 (−115) | 3.3 to 4.6 (3.3 to 4.6) |
+
+A dyed bell carried around by a solid rotation keeps its mass to $`8\times10^{-8}`$ (`globe-dye`). A storm set down
+by the brush changes from 30 to 32 m/s in a day and sends out waves of 0.3 m/s, and the red
+spot's jets change by 1.1% in 20 days (`globe-storm`).
+
+One layer can make Jupiter's jet at the equator blow eastward, as
+[Scott & Polvani (2008)](https://doi.org/10.1029/2008GL036060) found: it depends on what removes the energy.
+At $`n = 64`$ with the same eddies, cooling in 30 days gives 139 m/s eastward at day 600, and a drag of
+100 days in its place gives 32.
+
+**Limits.** One layer has no temperature, moisture or height. There are no mountains yet, no saves or restarts, and
+no adaptive mesh. With no drag or cooling, nothing dissipates but the scheme: threads of vorticity are lost
 at the size of a cell.
 
 ## References

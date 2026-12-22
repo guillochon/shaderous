@@ -2,6 +2,7 @@
 // quadratics fitted to the neighbors (src/sphere/fit.ts), held within their range, and the
 // equations' own rates of change from the fitted slopes.
 #include "sphere/common.wgsl"
+#include "sphere/forcing.wgsl"
 @group(0) @binding(1) var<storage, read> U: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(3) var<storage, read> GEOM: array<vec4<f32>>;   // centroid, 1 / area
@@ -73,8 +74,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let div = sx.y + sy.z + sz.w;
   let grad_h = vec3<f32>(sx.x, sy.x, sz.x);
   let half_dt = 0.5 * CLOCK[0];
-  let dh = -half_dt * (along.x + q.x * div);
+  var dh = -half_dt * (along.x + q.x * div);
   var dv = -half_dt * (along.yzw + G.g * grad_h + 2.0 * G.omega * r.z * cross(r, v));
+  // The heating, the drag and the deep wind's push (update.wgsl).
+  var slow = G.heat.w;
+  if (G.heat.x > 0.0) {
+    let add = G.heat.x * (balanced_depth(r, CLOCK[1]) - q.x);
+    dh += half_dt * add;
+    slow += max(add, 0.0) / q.x;
+  }
+  dv += half_dt * (deep_push(r) - slow * v);
   dv -= dot(dv, r) * r;
   let base = q + vec4<f32>(dh, dv);
   // (A depth stays above a tenth of the cell's own.)

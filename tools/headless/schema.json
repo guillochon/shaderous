@@ -1791,7 +1791,7 @@
   },
   {
    "name": "tool",
-   "summary": "Use one of the editing tools, as a person would with the pointer, applied now between steps and logged: mass (add or remove gas), velocity, temperature, obstacle (a shape in a plane of the box, cut through it along the plane normal), field (make the magnetic field stronger or weaker), pull (drag the field lines from one point to another), source, sink, star (3D), clear (the sources or the sinks), or query (the gas at a point). Positions are fractions of the box ([x, y] or [x, y, z]), velocities code units; the rest as the tool’s sliders take them. Unknown options are an error.",
+   "summary": "Use one of the editing tools, as a person would with the pointer, applied now between steps and logged: mass (add or remove gas), velocity, temperature, obstacle (a shape in a plane of the box, cut through it along the plane normal), field (make the magnetic field stronger or weaker), pull (drag the field lines from one point to another), source, sink, star (3D), storm and dye (a layer of fluid on a planet, whose positions are longitude from -180 and latitude from -90 degrees as fractions of the map, and radii shares of the way around), clear (the sources or the sinks), or query (the gas at a point). Positions are fractions of the box ([x, y] or [x, y, z]), velocities code units; the rest as the tool’s sliders take them. Unknown options are an error.",
    "args": [
     {
      "name": "name",
@@ -1807,7 +1807,9 @@
       "sink",
       "star",
       "clear",
-      "query"
+      "query",
+      "storm",
+      "dye"
      ]
     },
     {
@@ -1839,7 +1841,7 @@
        "type": "number",
        "minimum": -1,
        "maximum": 1,
-       "description": "mass: density added at the center as a share of the densest gas (negative removes; default 0.25)"
+       "description": "mass: density added at the center as a share of the densest gas (negative removes; default 0.25); storm: its strongest wind as a share of the speed of long waves (positive a cyclone, negative an anticyclone; default 0.15); dye: the share added (default 1)"
       },
       "atRest": {
        "type": "boolean",
@@ -2607,7 +2609,7 @@
    "name": "edit",
    "method": "tool",
    "brief": "Uses an editing tool on the run, as a person would: `name` (mass, velocity, temperature, obstacle, field, pull, source, sink, star, clear, query) and its `options`",
-   "description": "Use one of the editing tools, as a person would with the pointer, applied now between steps and logged: mass (add or remove gas), velocity, temperature, obstacle (a shape in a plane of the box, cut through it along the plane normal), field (make the magnetic field stronger or weaker), pull (drag the field lines from one point to another), source, sink, star (3D), clear (the sources or the sinks), or query (the gas at a point). Positions are fractions of the box ([x, y] or [x, y, z]), velocities code units; the rest as the tool’s sliders take them. Unknown options are an error.",
+   "description": "Use one of the editing tools, as a person would with the pointer, applied now between steps and logged: mass (add or remove gas), velocity, temperature, obstacle (a shape in a plane of the box, cut through it along the plane normal), field (make the magnetic field stronger or weaker), pull (drag the field lines from one point to another), source, sink, star (3D), storm and dye (a layer of fluid on a planet, whose positions are longitude from -180 and latitude from -90 degrees as fractions of the map, and radii shares of the way around), clear (the sources or the sinks), or query (the gas at a point). Positions are fractions of the box ([x, y] or [x, y, z]), velocities code units; the rest as the tool’s sliders take them. Unknown options are an error.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2624,7 +2626,9 @@
        "sink",
        "star",
        "clear",
-       "query"
+       "query",
+       "storm",
+       "dye"
       ]
      },
      "options": {
@@ -2654,7 +2658,7 @@
         "type": "number",
         "minimum": -1,
         "maximum": 1,
-        "description": "mass: density added at the center as a share of the densest gas (negative removes; default 0.25)"
+        "description": "mass: density added at the center as a share of the densest gas (negative removes; default 0.25); storm: its strongest wind as a share of the speed of long waves (positive a cyclone, negative an anticyclone; default 0.15); dye: the share added (default 1)"
        },
        "atRest": {
         "type": "boolean",

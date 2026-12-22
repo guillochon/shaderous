@@ -34,6 +34,10 @@ export const PRESET_ORDER: readonly string[] = [
   'radiating-sphere', 'sedov-rad-transport', 'radiation-shadow', 'radiative-shock', 'radiative-shock-supercritical', 'radiation-star',
   // Weather on a planet
   'jet-stream',
+  'hot-jupiter-weather',
+  'jupiter-bands',
+  'great-red-spot',
+  'planet-weather',
   // Stars and planets: single bodies in their own gravity
   'polytrope', 'polytrope-dipole', 'polytrope-random', 'polytrope-rotating', 'white-dwarf', 'sub-chandra', 'planet', 'icy-world',
   // Gravitational collapse

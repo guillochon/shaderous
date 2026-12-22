@@ -1,0 +1,90 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "jupiter-bands",
+  "name": "Jupiter’s bands from small storms",
+  "group": "Weather on a planet",
+  "family": "jupiter-bands",
+  "familyName": "Jupiter’s bands from small storms",
+  "variant": "Random eddies",
+  "blurb": "Small storms push the clouds of a giant planet about at random, with no direction preferred. The planet’s turning gathers them into bands of wind that blow east and west by turns, with a strong jet eastward at the equator.",
+  "about": [
+    "Jupiter is striped. Its clouds lie in bands around the planet, and between the bands blow jets of wind that change direction from one to the next. The strongest jet blows eastward along the equator, at about 100 meters a second.\n\nIn this run nobody draws the bands. The gas of the planet starts at rest, and small storms push it at random, in every direction alike. Each push is weak and soon gives way to others. But the planet turns fast, and its turning lets motions grow long from east to west while it keeps them narrow from north to south. Over some months the small swirls feed a jet along the equator, and weaker jets the other way on both sides of it.\n\nThe colors show the wind: red blows eastward and blue westward. Let the run go for a hundred days or more, which takes less than a minute on a fast graphics card. Then try a planet that turns more slowly: its bands are fewer and broader.",
+    "The run solves the shallow-water equations over a whole sphere. The gas is one layer of depth $h$, whose wind $\\mathbf{v}$ is the same at every height:\n\n$$\\frac{\\partial h}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}) = Q$$\n\n$$\\frac{\\partial (h\\mathbf{v})}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}\\mathbf{v}) + \\nabla\\frac{g h^2}{2} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times h\\mathbf{v} + \\mathbf{S}$$\n\nwith $\\phi$ the latitude. The planet has the radius of Jupiter, 71,492 km, and turns once in 9.925 hours. Long waves run at $\\sqrt{gH} = 1250$ m/s, with $H$ the mean depth. At the poles this gives a deformation radius $\\sqrt{gH}/(2\\Omega)$ of 0.05 planet radii, about twice the estimates for Jupiter.\n\nThe layer starts at rest with an even depth. The stirring in $\\mathbf{S}$ is a random swirl, drawn anew at every step, with about 42 waves around the planet and no preferred place or direction. It would raise a typical wind of 8 m/s in a day from rest.\n\nWhat removes energy is cooling, which moves the depth back to an even one:\n\n$$Q = \\frac{h_{\\rm eq} - h}{\\tau_{\\rm rad}}$$\n\nwith $h_{\\rm eq} = H$ and $\\tau_{\\rm rad} = 30$ days. Gas that the cooling removes takes its own momentum away, and gas that is added brings none. Scott & Polvani (2008) showed that this choice matters: with cooling the jet at the equator blows eastward, as on Jupiter and Saturn, and with plain friction it does not.\n\nAt this resolution (163,842 cells, about 630 km apart) the mean wind at the equator is about 50 m/s eastward at day 100 and 140 m/s at day 300, and it is still growing then. The nearest jets on both sides blow westward at 50 to 65 m/s at day 300.\n\nThe jets away from the equator come out weaker and less steady than those of Jupiter. One layer has no water clouds or thunderstorms: the random stirring stands in for them, and its strength is a choice, not a measurement. The run shows how small swirls can make bands. It does not predict the number of bands on Jupiter.",
+    "**Physics:** Wikipedia, [Atmosphere of Jupiter](https://en.wikipedia.org/wiki/Atmosphere_of_Jupiter#Zones,_belts_and_jets), with [the shallow models](https://en.wikipedia.org/wiki/Atmosphere_of_Jupiter#Shallow_models) of its jets, and [Atmospheric super-rotation](https://en.wikipedia.org/wiki/Atmospheric_super-rotation#Jupiter_and_Saturn).\n\n**Numerics and code:** Dedalus, [Spherical shallow water](https://dedalus-project.readthedocs.io/en/latest/pages/examples/ivp_sphere_shallow_water.html), a short Python script that solves the same equations with spherical harmonics, without heating. Wikipedia, [Geodesic grid](https://en.wikipedia.org/wiki/Geodesic_grid#Construction), on grids made from an icosahedron.\n\n**Research:** Scott & Polvani (2008), [Equatorial superrotation in shallow atmospheres](https://www.columbia.edu/~lmp/paps/scott+polvani-GRL-2008.pdf), whose model this setup follows. Scott & Polvani (2007), [Forced-dissipative shallow-water turbulence on the sphere and the atmospheric circulation of the giant planets](https://www.columbia.edu/~lmp/paps/scott+polvani-JAS-2007.pdf). Warneford & Dellar (2014), [Super- and sub-rotating equatorial jets: Newtonian cooling versus Rayleigh friction](https://arxiv.org/abs/1401.6406), on why the cooling sets the direction."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "supports2d": true,
+    "globe": {
+      "flow": "rest",
+      "radius": 71492,
+      "day": 9.925,
+      "wave": 1250,
+      "heat": "even",
+      "tRad": 30,
+      "stir": 8,
+      "eddies": 42
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.stir",
+      "id": "stir",
+      "label": "Eddies (m/s in a day)",
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "tip": "How hard the small storms push: the rms wind they would raise from rest in a day"
+    },
+    {
+      "path": "domain.globe.tRad",
+      "id": "trad",
+      "label": "Cooling time (days)",
+      "min": 2,
+      "max": 500,
+      "step": 1,
+      "tip": "The days the layer takes to settle back to an even depth"
+    },
+    {
+      "path": "domain.globe.day",
+      "id": "day",
+      "label": "Turns once in (hours)",
+      "min": 4,
+      "max": 200,
+      "step": 0.5,
+      "tip": "The time the planet takes to turn once: a slower planet makes fewer, broader bands"
+    }
+  ],
+  "view": {
+    "field": 5,
+    "colormap": "coolwarm",
+    "log": false,
+    "mode": "volume",
+    "pitch": 0.3,
+    "dist": 1.9
+  }
+}

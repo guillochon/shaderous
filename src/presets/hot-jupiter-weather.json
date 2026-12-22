@@ -1,0 +1,90 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "hot-jupiter-weather",
+  "name": "Hot Jupiter: one face to its star",
+  "group": "Weather on a planet",
+  "family": "hot-jupiter-weather",
+  "familyName": "Hot Jupiter: one face to its star",
+  "variant": "Locked to its star",
+  "blurb": "A giant planet keeps one face to its star. Heating on the day side and cooling on the night side drive a jet eastward around the equator, and the hottest air ends up beside the point under the star.",
+  "about": [
+    "Many giant planets circle so close to their stars that a year lasts only a few days. The pull of the star has slowed the spin of such a planet until one side always faces the star and the other lies in endless night. Astronomers call them hot Jupiters.\n\nThe day side is heated and swells, and the night side cools and sinks. Wind blows from one to the other, and the turning of the planet bends it. Within a few days a fast jet forms that blows eastward all the way around the equator, with slower wind toward the west on both sides of it. Along the equator, the thickest and hottest gas then lies east of the point under the star, not right below it.\n\nTelescopes have measured this: on several hot Jupiters the hottest place lies to the east of the point that faces the star. Drag the globe to see the night side, or choose the wind toward the east as the field to see the jet.",
+    "The run solves the shallow-water equations over a whole sphere. The gas is one layer of depth $h$, whose wind $\\mathbf{v}$ is the same at every height:\n\n$$\\frac{\\partial h}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}) = Q$$\n\n$$\\frac{\\partial (h\\mathbf{v})}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}\\mathbf{v}) + \\nabla\\frac{g h^2}{2} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times h\\mathbf{v} + \\mathbf{S}$$\n\nwith $\\phi$ the latitude. The planet has a radius of 82,000 km and turns once in 54.54 hours ($\\Omega = 3.2\\times10^{-5}$ rad/s), the time of its orbit. Long waves run at $\\sqrt{gH} = 2000$ m/s, with $H$ the mean depth. The layer starts at rest with an even depth.\n\nHeating and cooling move the depth toward a pattern that is fixed to the star:\n\n$$Q = \\frac{h_{\\rm eq} - h}{\\tau_{\\rm rad}}$$\n\n$$h_{\\rm eq} = H\\,(1 + 0.2\\cos\\lambda\\cos\\phi)$$\n\nwith $\\lambda$ the longitude from the point under the star and $\\tau_{\\rm rad} = 0.1$ days. A thick layer stands for hot gas. Gas that the heating adds comes from still layers below and brings no momentum with it, and gas that the cooling removes takes its own momentum away; $\\mathbf{S}$ is this loss. There is no other drag, though a drag time can be set.\n\nThese are the equations and the numbers of Showman & Polvani (2011) for a planet without drag. At this resolution (163,842 cells, about 720 km apart) the mean wind along the equator is 690 m/s eastward after 40 days, and 115 m/s westward on both sides; they found about 720 and 115 m/s. Along the equator the layer is thickest 20 degrees east of the point under the star.\n\nOne layer cannot show how temperature and wind change with height, and there are no clouds, chemistry or magnetic field. The run shows why the jet blows eastward and about how wide it is. The speed of the jet on a real planet depends on its drag, which is poorly known.",
+    "**Physics:** Wikipedia, [Hot Jupiter](https://en.wikipedia.org/wiki/Hot_Jupiter#General_characteristics), [Tidal locking](https://en.wikipedia.org/wiki/Tidal_locking#Mechanism) and [Atmospheric super-rotation](https://en.wikipedia.org/wiki/Atmospheric_super-rotation#Exoplanets).\n\n**Numerics and code:** Dedalus, [Spherical shallow water](https://dedalus-project.readthedocs.io/en/latest/pages/examples/ivp_sphere_shallow_water.html), a short Python script that solves the same equations with spherical harmonics, without heating. Wikipedia, [Geodesic grid](https://en.wikipedia.org/wiki/Geodesic_grid#Construction), on grids made from an icosahedron.\n\n**Research:** Showman & Polvani (2011), [Equatorial superrotation on tidally locked exoplanets](https://arxiv.org/abs/1103.3101), the source of this setup. Perez-Becker & Showman (2013), [Atmospheric heat redistribution on hot Jupiters](https://arxiv.org/abs/1306.4673), who used the same model to explain why the hottest planets have the coldest nights."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "supports2d": true,
+    "globe": {
+      "flow": "rest",
+      "radius": 82000,
+      "day": 54.54,
+      "wave": 2000,
+      "heat": "locked",
+      "contrast": 0.2,
+      "tRad": 0.1,
+      "tDrag": 0
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.contrast",
+      "id": "contrast",
+      "label": "Heating contrast",
+      "min": 0,
+      "max": 1.5,
+      "step": 0.05,
+      "tip": "How much thicker than the mean the heating would make the layer under the star, in mean depths"
+    },
+    {
+      "path": "domain.globe.tRad",
+      "id": "trad",
+      "label": "Heating time (days)",
+      "min": 0.05,
+      "max": 10,
+      "step": 0.05,
+      "tip": "The days the layer takes to follow the heating"
+    },
+    {
+      "path": "domain.globe.tDrag",
+      "id": "tdrag",
+      "label": "Drag time (days)",
+      "min": 0,
+      "max": 100,
+      "step": 0.5,
+      "tip": "The days that drag takes to stop a wind; 0 for no drag"
+    }
+  ],
+  "view": {
+    "field": 0,
+    "colormap": "inferno",
+    "log": false,
+    "mode": "volume",
+    "pitch": 0.3,
+    "dist": 1.9
+  }
+}
