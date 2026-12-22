@@ -6,6 +6,7 @@
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
 import { hyperOfSetup } from '../hyper/init';
+import { globeFlow } from '../sphere/flows';
 import { galaxyStatic } from './parts/galaxy';
 import { buildLiveGalaxy, joinParticles, liveCount } from './parts/live_galaxy';
 import type { ParticleData } from '../particles/particles';
@@ -57,7 +58,7 @@ export interface Compiled {
  * SimConfig.params, by the featured option's id. Every other path is a setting SimConfig has a
  * field for.
  */
-const PARAM_ROOTS = ['parts.', 'background.', 'domain.box', 'domain.units.', 'physics.burn.'];
+const PARAM_ROOTS = ['parts.', 'background.', 'domain.box', 'domain.globe.', 'domain.units.', 'physics.burn.'];
 export const isParamPath = (path: string): boolean => PARAM_ROOTS.some((r) => path === r || path.startsWith(r));
 
 /** The featured options that are parameters, in order. */
@@ -827,6 +828,17 @@ export function compileSetup(input: SetupSpec): Compiled {
     setup: input,
   };
   // Only what the setup gives: an absent key is the Problem's own default (sim.ts configFor).
+  if (d.globe) {
+    // A globe's gas is its layer of fluid, whatever the document says: p = g h^2 / 2. The page's box
+    // is the map, 2 pi radii around.
+    const { units } = globeFlow(d.globe);
+    problem.globe = { radius: units.radius, omega: units.omega, g: units.g, init: (params) => globeFlow(at(params).domain!.globe!).init };
+    problem.eos = 'barotropic';
+    problem.eosParams = { gamma: 2, K: units.g / 2 };
+    problem.bcLo = problem.bcHi = all(PERIODIC);
+    problem.box = 2 * Math.PI * units.radius;
+    optional.supports2d = true;
+  }
   for (const [k, v] of Object.entries(optional)) if (v !== undefined) (problem as unknown as Record<string, unknown>)[k] = v;
 
   const overrides: Partial<SimConfig> = {};

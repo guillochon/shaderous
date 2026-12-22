@@ -70,6 +70,7 @@ units of the setup's own box, which is the cube `[-box/2, box/2]³` centered on 
 | `bc` | `{ "lo": [x, y, z], "hi": [x, y, z] }`: 0 periodic, 1 outflow, 2 reflecting, 3 outflow only, 4 line-tied wall (no slip, and it holds the magnetic field lines that cross it), 5 moving wall (a line-tied wall sliding along itself at the velocity `wallVelocity` gives its face). Periodic faces come in pairs |
 | `wallVelocity` | `{ "xlo": [vx, vy, vz], "xhi": ..., "ylo": ..., "yhi": ..., "zlo": ..., "zhi": ... }`: the velocity of each face that is a moving wall, along it |
 | `bc2d` | The same for a 2D run, where it differs |
+| `globe` | A layer of fluid over a whole planet in place of a box ([numerics, section 32](numerics.md#32-weather-on-a-globe)): `flow` is the state it starts from (`jet` or `zonal`), `peak` the jet's top speed in m/s and `bump` the height in m of the hill that disturbs it. Needs `ndim` 2 and a barotropic gas with `gamma` 2; `n` is 16, 32, 64, 128 or 256, for $10n^2 + 2$ cells |
 | `units` | What one code unit is (below). Without it the setup is scale free |
 
 Units are a length and a mass (the time unit then makes G = 1), or a length, a density and a
@@ -482,6 +483,9 @@ default, and what it does. A number out of its range is held to it when the file
 | `domain.ndim` | Dimensions | `6`, `5`, `4`, `3`, `2`, `1` | One to six dimensions. A 2D run is one layer of cells in x and y; a 1D run one row along x (or r, or R), drawn repeated across the axis it does not resolve. Past three, a box of a barotropic or ideal gas whose axes past z are w, v and u; the page shows the 3D cut through it at a place along each. A document writes those as domain.hyper.dims, with domain.ndim 3, and the faces along w, v and u (periodic unless domain.hyper.bc says otherwise) and the obstacles in it (balls, cylinders, boxes and tori in its own coordinates) in domain.hyper too (plans/four-dimensional.md) |
 | `domain.n` | Resolution | a whole number, 16 to 262144 | Cells across the box; on an adaptive mesh, at its finest level (up to 16384 in 2D, 262144 in 1D) |
 | `domain.hyper.precision` | Precision | `f32`, `f16`. Default `f32` | A box of more than three dimensions: how its state is stored. Half precision (f16, about three significant digits) halves the memory, so a box of twice the cells fits: 128^4 in 8.6 GB rather than 17. Every step is still computed in single precision, and its result rounded up or down at random, weighted by nearness, so that the rounding does not drift: at 64^4 the stirred 4D box’s Mach number and density spread agree with single precision within 0.2%. Needs a GPU with shader-f16 (most desktop GPUs) |
+| `domain.globe.flow` | Weather | `jet`, `zonal`. Default `jet` | A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004), or a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992) |
+| `domain.globe.peak` | Jet speed (m/s) | a number, 0 to 120. Default `80` | The jet’s top speed |
+| `domain.globe.bump` | Hill (m) | a number, 0 to 1000. Default `120` | The height of the hill in the depth of the layer that sets the jet’s instability off; 0 leaves the jet alone |
 | `domain.amr` | Refinement | a whole number, 0 to 7 | Adaptive mesh: levels of refinement below the coarsest grid. 0 puts every cell at the full resolution |
 | `domain.box` | Box size | a number, 1e-12 to 1e+30. Default `1` | Side of the box, in code units: the domain is a cube of this side centered on the origin |
 | `domain.geometry` | Geometry | `cartesian`, `cylindrical`, `spherical`. Default `cartesian` | Cartesian, or a 2D body of revolution about the y axis, in (R, z): x is then R from the axis (the lower x face) to the box side, and cells are rings; or in (r, theta): x is then r from the inner radius to the box side, y theta from pole to pole. In 3D, spherical is (r, theta, phi) over the half of space x > 0, with cones about the poles left out (Polar cut) |
@@ -682,7 +686,7 @@ default, and what it does. A number out of its range is held to it when the file
 | Key | In the dialog | Values | Meaning |
 | --- | --- | --- | --- |
 | `view.mode` | Opening view | `volume`, `slice`, `projection`. Default `volume` | How the gas is drawn when the setup opens in 3D |
-| `view.field` | Opening field | a whole number, 0 to 53. Default `0` | The quantity shown when the setup opens (the View panel’s Field, by its number) |
+| `view.field` | Opening field | a whole number, 0 to 54. Default `0` | The quantity shown when the setup opens (the View panel’s Field, by its number) |
 | `view.log` | Logarithmic colors | `true` or `false`. Default `true` | The color scale the setup opens with |
 | `view.axis` | Slice normal | `2`, `1`, `0`. Default `2` | The axis the opening slice is perpendicular to (0 x, 1 y, 2 z) |
 | `view.colormap` | Color ramp | `inferno`, `magma`, `plasma`, `viridis`, `cividis`, `turbo`, `cubehelix`, `hot`, `coolwarm`, `blue-red`, `spectral`, `hue`, `twilight`, `jet`, `rainbow`, `bone`, `copper`, `rdbu`, `rdylbu`, `blues`, `ylgnbu`, `ylorrd`, `greens`, `puor`, `seismic`, `piyg`, `gray`. Default `inferno` | The color ramp the setup opens with |

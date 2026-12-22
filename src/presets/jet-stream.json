@@ -1,0 +1,92 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "jet-stream",
+  "name": "Jet stream breaking into storms",
+  "group": "Weather on a planet",
+  "family": "jet-stream",
+  "familyName": "Jet stream breaking into storms",
+  "variant": "Unstable jet",
+  "blurb": "A jet of westerly wind circles a turning planet. A small hill in the layer of air grows into waves, and in about five days the jet curls up into storms.",
+  "about": [
+    "High in the air above the middle latitudes, a river of fast wind circles the Earth from west to east: the jet stream. Here a jet of that kind blows around a smooth planet of the Earth's size and spin, with no mountains, seas or clouds. A low, broad hill in the layer of air sits in the path of the jet at the start.\n\nThe hill soon spreads out as waves that travel around the planet. For three or four days little else can be seen. Then the jet begins to bend, the bends grow into deep loops, and by the sixth day the loops curl over into separate storms. Drag the globe to look down on the pole, or choose the flat map to see the whole planet at once.\n\nMeteorologists call this a shear instability: a narrow stream of wind between slower air on both sides cannot stay straight. The same process makes the loops of the real jet stream, although there the contrast between warm and cold air drives most of the growth. Bands of wind with waves and storms along them are also seen on Jupiter and Saturn.",
+    "The run solves the shallow-water equations over a whole sphere. The air is one layer of depth $h$, whose wind $\\mathbf{v}$ is the same at every height:\n\n$$\\frac{\\partial h}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial (h\\mathbf{v})}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}\\mathbf{v}) + \\nabla\\frac{g h^2}{2} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times h\\mathbf{v}$$\n\nwith $\\phi$ the latitude. The planet has a radius of 6371.22 km, $\\Omega = 7.292\\times10^{-5}$ rad/s and $g = 9.80616$ m/s². The code's units are the radius, the day and the mean depth of 10 km.\n\nThe jet blows between latitudes of 25.7 and 64.3 degrees north, with 80 m/s at its center, and the depth is in balance with it. The hill is 120 m high and is centered at 45 degrees north. The speed of the jet and the height of the hill can be changed; with a hill of 0 the jet should stay as it is, and what grows then is the error of the grid.\n\nThe grid is a Goldberg polyhedron: 163,842 cells about 56 km apart, twelve of them pentagons and all the others hexagons. It has no pole where cells crowd together. Each cell keeps the means of its depth and momentum, and a finite-volume scheme of second order moves them with an HLLC solver on every side.\n\nNo viscosity, friction, heating, moisture or mountains are included. The vorticity is wound into threads that thin until they are as narrow as a cell, where the scheme smooths them, so the finest threads depend on the resolution. The onset, the number of waves and their places are the parts to trust. In our test without the hill at this resolution, errors of the grid made a wind across the jet of about 6 m/s after 5 days, and more later.",
+    "**Physics:** Wikipedia, [Jet stream](https://en.wikipedia.org/wiki/Jet_stream#Cause), [Rossby wave](https://en.wikipedia.org/wiki/Rossby_wave#Atmospheric_waves) and [Shallow water equations](https://en.wikipedia.org/wiki/Shallow_water_equations#Equations).\n\n**Numerics and code:** Dedalus, [Spherical shallow water](https://dedalus-project.readthedocs.io/en/latest/pages/examples/ivp_sphere_shallow_water.html), a short Python script that solves this same problem with spherical harmonics and some viscosity. Wikipedia, [Geodesic grid](https://en.wikipedia.org/wiki/Geodesic_grid#Construction), on grids made from an icosahedron. Thuburn, Cotter & Dubos (2014), [A mimetic, semi-implicit, forward-in-time, finite volume shallow water model: comparison of hexagonal-icosahedral and cubed-sphere grids](https://gmd.copernicus.org/articles/7/909/2014/).\n\n**Research:** Galewsky, Scott & Polvani (2004), [An initial-value problem for testing numerical models of the global shallow-water equations](https://tellusjournal.org/articles/10.3402/tellusa.v56i5.14436), who set this problem up. Williamson et al. (1991), [A standard test set for numerical approximations to the shallow water equations in spherical geometry](https://www.osti.gov/servlets/purl/5232139#page=18)."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "supports2d": true,
+    "globe": {
+      "flow": "jet",
+      "peak": 80,
+      "bump": 120
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    },
+    "units": {
+      "name": "earth",
+      "length": {
+        "value": 6371.22,
+        "unit": "km"
+      },
+      "density": {
+        "value": 0.00156956,
+        "unit": "kg/m3"
+      },
+      "velocity": {
+        "value": 6371220,
+        "unit": "m/s",
+        "per": 86400
+      }
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.peak",
+      "id": "peak",
+      "label": "Jet speed (m/s)",
+      "min": 0,
+      "max": 120,
+      "step": 5,
+      "tip": "The top speed of the jet at the start"
+    },
+    {
+      "path": "domain.globe.bump",
+      "id": "bump",
+      "label": "Hill (m)",
+      "min": 0,
+      "max": 1000,
+      "step": 20,
+      "tip": "The height of the hill that sets the instability off; 0 leaves the jet undisturbed"
+    }
+  ],
+  "view": {
+    "field": 11,
+    "colormap": "coolwarm",
+    "log": false,
+    "mode": "volume",
+    "pitch": 0.75,
+    "dist": 1.9
+  }
+}

@@ -93,6 +93,8 @@ src/
   cooling/     WGSL cooling functions and their float64 mirrors
   fdm/         fuzzy dark matter: the wavefunction's run (fdm_run.ts), which a uniform grid
                owns; its FFT, kick and Poisson passes, and the pass that draws it as a fluid
+  sphere/      weather on a globe: the Goldberg grid and its tables, the shallow-water passes, and
+               the run (sphere_run.ts), a kind of its own beside the uniform grid and the mesh
   species/     packing and bookkeeping of mass fractions
   amr/         block tree (tree.ts), atlas passes and the adaptive driver (amr_sim.ts);
                gravity/ for the Poisson solve on blocks
@@ -496,6 +498,10 @@ directly. Nothing is copied to the CPU.
     $`512^3`$.
   - The color range comes from the same pass, each cell counted as the number of finest cells
     it covers.
+- **Globe** (`globe.wgsl`): a run on a globe (`src/sphere/`) seen as one. Each pixel's ray meets the
+  sphere, and the cell there is found by the halving that made the grid. After each batch a pass
+  resamples the cells onto a map of longitude and latitude, which the slice view, the query tool
+  and the color range read as any 2D run.
 - **Slice** (`slice.wgsl`): an axis-aligned slice with zoom up to 64× and a color bar.
 - **Lines** (`lines.wgsl`): block outlines of the adaptive mesh and tool guides over the volume
   view.

@@ -64,6 +64,8 @@ const HYPER: Schema = obj({
   bc: obj({ lo: HYPER_BC, hi: HYPER_BC }),
   obstacles: { array: obj({ shape: { enum: ['ball', 'box', 'torus'] }, center: { array: 'number', max: 6 }, radius: 'number', axes: { array: 'int', max: 6 }, min: { array: { nullable: 'number' }, max: 6 }, max: { array: { nullable: 'number' }, max: 6 }, tube: 'number', radius2: 'number', axes2: { array: 'int', max: 2 } }), max: 8 },
 });
+/** A layer of fluid on a planet (src/sphere/flows.ts GlobeSetup). */
+const GLOBE: Schema = obj({ flow: { enum: ['jet', 'zonal'] }, peak: 'number', bump: 'number' });
 const ID: Schema = 'string';
 /** A number or a formula of t. */
 const AMOUNT: Schema = { any: ['number', 'string'] };
@@ -102,7 +104,7 @@ const FEATURED: Schema = { any: ['string', obj({
 
 const DOCUMENT: Record<string, Schema> = {
   format: 'string', version: 'int', id: 'string', name: 'string', group: 'string', family: 'string', familyName: 'string', variant: 'string', blurb: 'string', about: { array: 'string', max: 8 }, extends: 'string',
-  domain: obj({ ndim: { enum: [1, 2, 3] }, n: 'int', amr: 'int', box: 'number', supports2d: 'boolean', supports1d: 'boolean', symmetric: choice('domain.symmetric'), symmetricField: 'boolean', mirror: choice('domain.mirror'), geometry: choice('domain.geometry'), hyper: HYPER, rMin: 'number', logR: 'boolean', thetaCut: 'number', bc: FACES, bc2d: FACES, wallVelocity: obj({ xlo: 'vec3', xhi: 'vec3', ylo: 'vec3', yhi: 'vec3', zlo: 'vec3', zhi: 'vec3' }), units: obj({ name: 'string', length: UNIT, mass: UNIT, density: UNIT, velocity: UNIT }) }),
+  domain: obj({ ndim: { enum: [1, 2, 3] }, n: 'int', amr: 'int', box: 'number', supports2d: 'boolean', supports1d: 'boolean', symmetric: choice('domain.symmetric'), symmetricField: 'boolean', mirror: choice('domain.mirror'), geometry: choice('domain.geometry'), hyper: HYPER, globe: GLOBE, rMin: 'number', logR: 'boolean', thetaCut: 'number', bc: FACES, bc2d: FACES, wallVelocity: obj({ xlo: 'vec3', xhi: 'vec3', ylo: 'vec3', yhi: 'vec3', zlo: 'vec3', zhi: 'vec3' }), units: obj({ name: 'string', length: UNIT, mass: UNIT, density: UNIT, velocity: UNIT }) }),
   physics: obj({
     eos: choice('physics.eos'),
     eosParams: { object: { aneosA: choice('physics.eosParams.aneosA') }, open: 'number' },

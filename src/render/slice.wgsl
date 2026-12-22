@@ -145,6 +145,11 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     off = f.z == 0.0;
     flip = f.z < 0.0 && C.cy.y != 0.0;
   }
+  // A map of a globe: twice as wide as it is tall, in the middle of the square.
+  if (C.cy.x == 3.0) {
+    st = vec2<f32>(sd.x, 2.0 * sd.y - 0.5);
+    off = any(st < vec2<f32>(0.0)) || any(st >= vec2<f32>(1.0));
+  }
   // A 1D run's map over a window of its grid along x (renderer.ts mapWindow): st in that window.
   if (C.o.w > C.o.z) { st.x = (st.x - C.o.z) / (C.o.w - C.o.z); }
   let line = contour(st, flip);

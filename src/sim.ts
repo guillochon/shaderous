@@ -48,6 +48,7 @@ import { hydrogenParticles, materialEosParams, mixMoments, problemCoefficients, 
 import { cellField, initialFaces, MhdPasses, mhdOn, mhdUnsupported, type MagDiagnostics } from './mhd/mhd';
 import { compiledFrom } from './setup/compile';
 import { hyperUnsupported } from './hyper/shape';
+import { globeUnsupported } from './sphere/shape';
 import { domainHi, domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 export { gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 import { spherical, sphGrid, sphParams } from './spherical';
@@ -381,6 +382,8 @@ export interface CellProbe {
   spacetime?: MetricAbout;
   /** A box of more than three dimensions (src/hyper/sim_n.ts): the cell's position and momentum (rho v) along w, v, u, as many as it has. */
   past?: { pos: number[]; mom: number[] };
+  /** A globe (src/sphere/sphere_run.ts): where the point is, in degrees, and the derivatives of the wind there. */
+  globe?: { lon: number; lat: number; vorticity: number; potentialVorticity: number; divergence: number };
 }
 
 /** A stored metric's numbers at a texel, as its three textures hold them (gr/stored.ts storedCells). */
@@ -703,6 +706,8 @@ export interface Simulation {
   /** The volume view hues the gas by this texture (render/raymarch.wgsl HUE) while hyperHue holds: a box past three dimensions' hypervolume (src/hyper/sim_n.ts). */
   readonly hue?: GPUTexture;
   readonly hyperHue?: boolean;
+  /** A globe (Problem.globe): what its view finds the cell under a pixel by (render/globe.wgsl). */
+  readonly globeFind?: GPUBuffer;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
   /** Hold the tracer at this place among the run's masses where it is, or let it move, as gravity or (`withGas`) the gas takes it (writeTracerFixed). */
@@ -1142,6 +1147,7 @@ export function refusal(c: SimConfig, limits?: GPUSupportedLimits): string | nul
   const why: [string, string | null][] = [
     ['Fuzzy dark matter', quantumUnsupported(c, limits)],
     [`${c.problem.hyper?.dims}-dimensional box`, hyperUnsupported(c)],
+    ['Globe', globeUnsupported(c)],
     ['One-dimensional run', c.problem.hyper ? null : oneDimUnsupported(c)],
     ['MHD', mhdOn(c) ? (uniformFieldTooBig(c) ?? mhdUnsupported(c)) : null],
     ['Liquid', c.eos === 'liquid' ? liquidUnsupported(c) : null],
@@ -2330,6 +2336,8 @@ export interface Diagnostics {
   momentum: [number, number, number];
   /** A box of more than three dimensions (Problem.hyper): the momentum along the axes past z. */
   momentumExtra?: number[];
+  /** A globe (Problem.globe): the angular momentum about its axis, the enstrophy of its absolute vorticity, the fastest wind, and the vorticities' ranges. */
+  globe?: { angularMomentum: number; enstrophy: number; maxWind: number; vorticity: [number, number]; potentialVorticity: [number, number] };
   /** The same: the volume-weighted rms Mach number. */
   machRms?: number;
   eKin: number;

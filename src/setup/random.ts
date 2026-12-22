@@ -114,7 +114,8 @@ function optionFeatures(options: Option[], idPrefix: string, type: 'option' | 'p
         // (A box past three dimensions is the D-dimensional solver's, and so is its precision: its
         // validation tests check them, hyper-vs-sim, hyper-higher, hyper-energy and hyper-half.)
         if (o.path === 'domain.ndim' && Number(ch.value) > 3) continue;
-        if (o.path === 'domain.hyper.precision') continue;
+        // (And a globe's settings do nothing without one.)
+        if (o.path === 'domain.hyper.precision' || o.path.startsWith('domain.globe.')) continue;
         out.push({ ...base, id: `${idPrefix}${o.path}=${ch.value}`, choice: ch });
       }
     } else if (c.type === 'group' && c.forms) {

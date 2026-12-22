@@ -8,6 +8,8 @@ import { memoryBudget } from './gpu/memory';
 import type { Problem } from './problems/types';
 import { SimN } from './hyper/sim_n';
 import { hyperOn } from './hyper/shape';
+import { SphereRun } from './sphere/sphere_run';
+import { globeOn } from './sphere/shape';
 
 /**
  * Whether a preset can run on the adaptive grid: all but a shearing box and fuzzy dark matter,
@@ -53,7 +55,7 @@ export function minAmrLevels(n: number, ndim: 1 | 2 | 3): number {
 }
 
 /** The shader that displays a configuration's run (Simulation.fieldShader), before it exists. */
-export const fieldShaderFor = (cfg: SimConfig) => (hyperOn(cfg) ? 'render/field.wgsl' : onBlocks(cfg) ? AmrSim.fieldShader : Sim.fieldShader);
+export const fieldShaderFor = (cfg: SimConfig) => (hyperOn(cfg) || globeOn(cfg) ? 'render/field.wgsl' : onBlocks(cfg) ? AmrSim.fieldShader : Sim.fieldShader);
 
 /**
  * @param opts.deferUpdate on the adaptive mesh, return before the slowest pass has compiled: the
@@ -63,5 +65,7 @@ export async function createSim(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: 
   // (A uniform 1D or 2D grid past a 3D texture's side runs on blocks with no levels: onBlocks.)
   // A box of any number of dimensions on its own solver (src/hyper/sim_n.ts).
   if (hyperOn(cfg)) return SimN.create(gpu, cfg);
+  // A layer of fluid on a planet, on its own grid (src/sphere/sphere_run.ts).
+  if (globeOn(cfg)) return SphereRun.create(gpu, cfg);
   return onBlocks(cfg) ? AmrSim.create(gpu, cfg, opts) : Sim.create(gpu, cfg);
 }

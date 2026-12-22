@@ -6,6 +6,7 @@
 // SimConfig overrides the solvers already take. No code and no formulas: a file from a
 // stranger is safe to open.
 import type { HyperSetup } from '../hyper/init';
+import type { GlobeSetup } from '../sphere/flows';
 import type { Motion } from '../geometry/motion';
 import type { CoolingKind, CoolingParams } from '../cooling/cooling';
 import type { OpacityKind, OpacityParams } from '../opacity/opacity';
@@ -91,6 +92,13 @@ export interface DomainSpec {
    * velocity modes. ndim is then min(dims, 3), the cut the page shows.
    */
   hyper?: HyperSetup;
+  /**
+   * A thin layer of fluid over a whole turning Earth (src/sphere/): the shallow-water equations on a
+   * Goldberg grid of hexagons, `n` cells along a side of its ten diamonds (16 to 256). The code's units
+   * are the planet's radius, the day and the mean depth. `flow`: a jet at northern middle latitudes, its
+   * top speed `peak` in m/s, with a hill `bump` meters high (0 for none), or a wind around the axis.
+   */
+  globe?: GlobeSetup;
   /**
    * 'spherical' (2D, in (r, theta)): the inner radius, above zero, and whether the cells are
    * spaced evenly in ln r (`logR`) rather than in r. The box side is the outer radius; x is r,

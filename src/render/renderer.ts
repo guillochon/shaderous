@@ -334,6 +334,23 @@ export const revolvable = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string 
  */
 export const marchedView = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string } }, v: { mode: ViewMode }): boolean =>
   v.mode === 'volume' && (cfg.ndim === 3 || revolvable(cfg));
+/** A layer of fluid on a planet (Problem.globe) drawn as a globe (render/globe.wgsl): its volume view. Its other view is the map, flat. */
+export const globeView = (cfg: { problem: { globe?: unknown } }, v: { mode: ViewMode }): boolean => !!cfg.problem.globe && v.mode === 'volume';
+/**
+ * Where the line of sight through a point of the canvas (ux, uy in [-1, 1], y up) meets the globe, as
+ * fractions of its map (longitude from -180 degrees, latitude from the south pole); null beside it.
+ */
+export function globePoint(v: ViewState, aspect: number, ux: number, uy: number): [number, number] | null {
+  const f = cameraFrame(v, aspect);
+  const d = f.fwd.map((c, i) => c + ux * aspect * f.tan * f.right[i] + uy * f.tan * f.up[i]);
+  const l = Math.hypot(d[0], d[1], d[2]);
+  const b = f.eye.reduce((s, c, i) => s + (c * d[i]) / l, 0);
+  const q = b * b - (f.eye.reduce((s, c) => s + c * c, 0) - 0.25);
+  if (q < 0 || b >= 0) return null;
+  const t = -b - Math.sqrt(q);
+  const p = f.eye.map((c, i) => 2 * (c + (t * d[i]) / l));
+  return [Math.min(0.9999999, Math.atan2(p[1], p[0]) / (2 * Math.PI) + 0.5), Math.min(0.9999999, Math.asin(Math.max(-1, Math.min(1, p[2]))) / Math.PI + 0.5)];
+}
 /**
  * A slice of an (R, z) run shown across the axis (mirrorImages): the whole meridional plane, R
  * from -R_max to R_max, in a square as wide, the run's z the middle half of its height. The
@@ -372,6 +389,7 @@ export function revolvedPoint(p: readonly number[]): { r: number; z: number; phi
 }
 /** Cam.cy (render/camera.wgsl): the (R, z) view, 1 mirrored slice and 2 revolved volume (0 neither), and 1 for a field odd across the axis. */
 function cylCam(cfg: SimConfig, v: ViewState): [number, number, number, number] {
+  if (cfg.problem.globe) return [3, 0, 0, 0];
   const kind = revolvable(cfg) ? (marchedView(cfg, v) ? 2 : axisMirrored(cfg, v) ? 1 : 0) : 0;
   return [kind, kind && AXIS_ODD_FIELDS.has(v.field) ? 1 : 0, 0, 0];
 }
@@ -514,6 +532,9 @@ export class Renderer {
   private sampler: GPUSampler;
   private pSlice!: GPURenderPipeline;
   private gSlice?: GPUBindGroup;
+  /** The globe's own pipeline (globeView), compiled with the first such run, and its bindings to the run's map. */
+  private pGlobe?: GPURenderPipeline;
+  private gGlobe?: GPUBindGroup;
   /**
    * Slice and projection views: the 2D map they draw, one texel per cell of the finest level
    * (render/project.wgsl), and the passes that fill it.
@@ -946,7 +967,9 @@ export class Renderer {
       });
       this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView() });
     }
-    const [fieldPipes, pipe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe]);
+    const [fieldPipes, pipe, globe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe, sim.globeFind ? (this.pGlobe ?? this.fullScreen('render/globe.wgsl')) : undefined]);
+    if (globe) this.pGlobe = globe;
+    this.gGlobe = globe && sim.globeFind ? bindGroup(d, globe, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind }) : undefined;
     [this.pField, this.pPlane, this.pProject, this.pAtlas] = fieldPipes;
     if (pipe) this.setVolume(pipe, volumeRes);
     else {
@@ -1382,7 +1405,7 @@ export class Renderer {
         ...fwd, v.surfaceOpacity,
         tan, aspect, v.opacity, samples,
         v.sliceAxis, v.slicePos, nx, nz,
-        v.showBlocks && sim.cfg.amrLevels > 0 ? 1 : 0, v.zoom, v.cx, v.cy,
+        v.showBlocks && (sim.cfg.amrLevels > 0 || !!sim.globeFind) ? 1 : 0, v.zoom, v.cx, v.cy,
         v.contours ? Math.max(1, Math.round(v.nContours)) : 0, ...contourRange(v.lo, v.hi), v.contours ? this.hoverLevel : 0,
         // The color scale, for the color of each contour's level (as in the View uniform).
         // Without isosurfaces the fog is all there is to see.
@@ -1501,8 +1524,9 @@ export class Renderer {
         }
         : {}),
     });
-    rp.setPipeline(volume ? (lens?.pipe ?? this.volumePipe!) : this.pSlice);
-    rp.setBindGroup(0, volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : this.gSlice!);
+    const globe = globeView(sim.cfg, v) && this.pGlobe && this.gGlobe;
+    rp.setPipeline(volume ? (lens?.pipe ?? this.volumePipe!) : globe ? this.pGlobe! : this.pSlice);
+    rp.setBindGroup(0, volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : globe ? this.gGlobe! : this.gSlice!);
     rp.draw(3);
     // (The blocks of an (R, z) run's half-plane are not outlined in its revolved volume.)
     if (volume) this.drawLines(rp, sim, v.showBlocks && !revolved && !lens);

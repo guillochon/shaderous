@@ -92,8 +92,8 @@ export function viewDefaults(problem: Problem, ndim: 1 | 2 | 3): ViewState {
   const v = defaultView();
   v.field = problem.view?.field ?? 0;
   v.log = problem.view?.log ?? true;
-  // (A 2D run shows its plane; an (R, z) run may open revolved about its axis, as a volume.)
-  v.mode = ndim < 3 && !(ndim === 2 && problem.geometry === 'cylindrical') ? 'slice' : (problem.view?.mode ?? (ndim < 3 ? 'slice' : 'volume'));
+  // (A globe opens as one, or as its map. A 2D run shows its plane; an (R, z) run may open revolved about its axis, as a volume.)
+  v.mode = problem.globe ? (problem.view?.mode === 'slice' ? 'slice' : 'volume') : ndim < 3 && !(ndim === 2 && problem.geometry === 'cylindrical') ? 'slice' : (problem.view?.mode ?? (ndim < 3 ? 'slice' : 'volume'));
   v.sliceAxis = ndim < 3 ? 2 : (problem.view?.axis ?? 2);
   v.pitch = problem.view?.pitch ?? 0.45;
   // The volume view's camera, cut, fog and isosurfaces, where the setup sets them.

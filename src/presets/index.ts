@@ -32,6 +32,8 @@ export const PRESET_ORDER: readonly string[] = [
   'aneos-shock-rock', 'aneos-shock-iron', 'aneos-shock-water',
   // Radiation
   'radiating-sphere', 'sedov-rad-transport', 'radiation-shadow', 'radiative-shock', 'radiative-shock-supercritical', 'radiation-star',
+  // Weather on a planet
+  'jet-stream',
   // Stars and planets: single bodies in their own gravity
   'polytrope', 'polytrope-dipole', 'polytrope-random', 'polytrope-rotating', 'white-dwarf', 'sub-chandra', 'planet', 'icy-world',
   // Gravitational collapse

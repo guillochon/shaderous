@@ -362,6 +362,34 @@
      },
      "additionalProperties": false
     },
+    "globe": {
+     "type": "object",
+     "properties": {
+      "flow": {
+       "enum": [
+        "jet",
+        "zonal"
+       ],
+       "title": "Weather",
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004), or a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992)"
+      },
+      "peak": {
+       "type": "number",
+       "title": "Jet speed (m/s)",
+       "description": "The jet’s top speed",
+       "minimum": 0,
+       "maximum": 120
+      },
+      "bump": {
+       "type": "number",
+       "title": "Hill (m)",
+       "description": "The height of the hill in the depth of the layer that sets the jet’s instability off; 0 leaves the jet alone",
+       "minimum": 0,
+       "maximum": 1000
+      }
+     },
+     "additionalProperties": false
+    },
     "rMin": {
      "type": "number",
      "title": "Inner radius",
@@ -1835,7 +1863,7 @@
      "title": "Opening field",
      "description": "The quantity shown when the setup opens (the View panel’s Field, by its number)",
      "minimum": 0,
-     "maximum": 53
+     "maximum": 54
     },
     "log": {
      "type": "boolean",

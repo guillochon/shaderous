@@ -9,6 +9,13 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Added
 
+- **Weather on a planet.** The shallow-water equations over a whole turning sphere, on a Goldberg
+  grid of up to 655,362 hexagons (and 12 pentagons) with no singular poles. A new Globe view with its
+  cells, contours and a graticule, and a Flat map; fields for the wind east and north, vorticity,
+  potential vorticity and divergence; diagnostics of angular momentum, enstrophy and the fastest
+  wind; and the query tool on both views. The preset `jet-stream` is the unstable jet of Galewsky,
+  Scott & Polvani (2004). Checked against a float64 reference and the standard tests (the
+  `globe-*` validation tests; docs/numerics.md section 32).
 - **Fuzzy dark matter.** A wavefunction of ultralight bosons evolved under the
   Schrödinger-Poisson equations on a periodic uniform 3D grid, with the spectral kick-drift-kick
   scheme and units (kpc, km/s, solar masses) of [jaxion](https://github.com/JaxionProject/jaxion).

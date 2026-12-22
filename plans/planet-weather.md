@@ -1,9 +1,34 @@
 # Plan: weather on a whole planet
 
-Status (2026-12-21): not started. Revised the same day: the grid is a Goldberg grid of hexagons, and
-the cubed sphere of the first draft is the fallback. Written from the code (`src/create.ts`, `src/hyper/`,
-`src/eos/barotropic.wgsl`, `src/render/`) and `docs/numerics.md` sections 6, 11 and 22. Nothing was
-run for it but the grid itself, built and measured in section 3: costs are estimates made from
+Status (2026-12-21): stages 0 to 3 are built (`src/sphere/`, `src/reference/shallow.ts`,
+`src/render/globe.wgsl`, the preset `jet-stream`, the tests `globe-*`; docs/numerics.md section
+32). Stage 4 is next. The box "As built" below says what differs from the text of the
+sections, which is left as planned.
+
+> **As built.**
+> - *Layout (sections 3, 5).* Tables of neighbors and sides in storage buffers, with no ghosts and no
+>   texture arrays. It takes 624 bytes a cell and the map's, not 270: 409 MB for the cells at
+>   $`n = 256`$, the largest offered.
+> - *Scheme (sections 3, 4).* The fit is a quadratic, not a plane; the limiter has 1% of slack;
+>   and the products of the slopes along a side are added to its flux. The last was not planned,
+>   and is what brought the jet's error down. The Coriolis force is taken at the mean of the old and new momenta.
+>   The balanced slopes and the gentler limiter were not needed.
+> - *Gate of stage 1.* Passed: at $`n = 128`$ the undisturbed jet does not break up by day 5. Its largest
+>   wind across the jet is then 5.6 m/s of 80, and it grows some 4.5-fold a day; 28 at 64 and 2.5 at
+>   256. With the icosahedron's axis leaned by 31.7 degrees it is 6.6. Relaxed points and a shorter
+>   step changed nothing. The cubed sphere was not built.
+> - *Stage 0.* A balanced vortex in a flat box loses 4.9, 2.5 and 1.2% of its kinetic energy in 5 turns
+>   at $`256^2`$ with HLL, at Froude numbers 0.05, 0.1 and 0.2; 26, 16 and 8.4% at $`128^2`$.
+> - *Tests of section 8 not built:* `globe-advect` (it needs the dye), `globe-mountain` (stage 5),
+>   `globe-hot-jupiter` (stage 4), the steady flow at 45 degrees to the axis, and the jet with its hill
+>   against a reference at higher resolution. Angular momentum, energy and enstrophy are
+>   measured inside `globe-jet` and `globe-rossby-haurwitz`.
+> - *Page (section 7).* Not built: arrows of the wind, relief, day and night, dye, the graph of the mean
+>   eastward wind, profiles, saves and restarts. The map is $`8n \times 4n`$ texels.
+
+Written from the code (`src/create.ts`, `src/hyper/`,
+`src/eos/barotropic.wgsl`, `src/render/`) and `docs/numerics.md` sections 6, 11 and 22. When it was written,
+nothing had been run for it but the grid itself, built and measured in section 3: costs are estimates made from
 measurements in the docs, and say which. The papers of
 section 10 were looked up in Crossref or OpenAlex (title, authors, year). Test parameters quoted
 here are from memory, and must be read in the papers before they are coded.
@@ -24,8 +49,8 @@ and the turbulence that organizes into bands.
 | 0 | The equations in a flat box on today's code: a vortex and gravity waves in rotation. Checks the numerics before a sphere exists | Small |
 | 1 | The Goldberg grid and a float64 reference on it, its float32 twin, and the standard tests. Decides the scheme, and whether the cubed sphere is needed | Medium |
 | 2 | The GPU solver, `SphereRun`, with the standard tests | Medium |
-| 3 | The globe: a view mode, a flat map, probes, a storm brush, the diagnostics | Medium |
-| 4 | Presets: an unstable jet, Jupiter's bands and spot, a hot Jupiter; relaxation, drag and stirring | Medium |
+| 3 | The globe: a view mode, a flat map, probes, the diagnostics | Medium |
+| 4 | Presets: an unstable jet, Jupiter's bands and spot, a hot Jupiter; relaxation, drag and stirring; the storm brush | Medium |
 | 5 | Mountains, and Earth's own | Small |
 | 6 | Two layers: storms that feed on the contrast between equator and pole | Large |
 
@@ -235,7 +260,7 @@ halves under mirrors), so the first version is a square of samples drawn at 2:1.
 $`(\zeta + f)/h`$, divergence, dye. Potential vorticity is the one to show by default: it is
 carried by the flow, and bands and spots stand out in it.
 
-**Tools.** The brush adds mass, a vortex of either sign in balance (the wind from the depth, so that it does not ring), or
+**Tools.** The brush (stage 4) adds mass, a vortex of either sign in balance (the wind from the depth, so that it does not ring), or
 dye. Diagnostics: mass, energy, enstrophy, angular momentum about the axis, the fastest wind and
 where it is, and a graph of the mean eastward wind against latitude.
 

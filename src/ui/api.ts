@@ -1328,6 +1328,13 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         reactions: cell.edges.map((e) => ({ label: e.label, fwd: e.fwd, rev: e.rev, net: e.signed, energy: e.energy })),
       };
     };
+    // A globe: a point is a fraction of its map, longitude from -180 and latitude from -90 degrees.
+    if (cfgNow.problem.globe) {
+      const s = current();
+      const t = (await s.diagnostics()).t;
+      const cells = await Promise.all(points.map((p) => s.probe([p[0], p[1], 0.5])));
+      return { t, points: cells.map((c, i) => ({ at: points[i], ...c!.globe!, depth: c!.u1[0], vel: [c!.u1[1] / c!.u1[0], c!.u1[2] / c!.u1[0]] })) };
+    }
     // A view that holds one field: the file's own cells.
     const fromFile = await app.viewProbe(points as number[][]);
     if (fromFile) {

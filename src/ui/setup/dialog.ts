@@ -8,6 +8,7 @@
 // A setting that costs a running simulation nothing (`live`) is applied as it is changed;
 // everything else waits for Apply, whose label says what it will do.
 import { GB } from '../../gpu/memory';
+import { GLOBE_RES } from '../../sphere/shape';
 import { gridSize, HYPER_RES, setSpecDims, specDims } from '../../hyper/shape';
 import { MAX_AMR_LEVELS } from '../../amr/tree';
 import { extensionOf } from '../../geometry';
@@ -710,6 +711,16 @@ function build() {
     const g = safe(() => host.grids(), null);
     if (!g) return undefined;
     const hyper = draft.domain?.hyper;
+    if (draft.domain?.globe && path === 'domain.n') {
+      return {
+        type: 'select',
+        choices: GLOBE_RES.map((n): FormChoice => {
+          const label = `${(10 * n * n + 2).toLocaleString('en-US')} cells`;
+          const big = tooLarge(n);
+          return big ? offChoice(n, label, big) : { value: n, label };
+        }),
+      };
+    }
     // Every side, those too large for the GPU memory greyed out with the reason (forms.ts draws
     // a choice with `off` disabled, its reason the tooltip).
     if (hyper && path === 'domain.n') {
@@ -760,6 +771,11 @@ function build() {
     const g = safe(() => host.grids(), null);
     const d = draft.domain;
     if (!g || !d) return;
+    // A globe: a grid of its own menu.
+    if (d.globe) {
+      if (d.n === undefined || !GLOBE_RES.includes(d.n)) d.n = 64;
+      return;
+    }
     // A box past three dimensions: a uniform grid, at a side from its own menu that fits.
     if (d.hyper) {
       const list = hyperRes();

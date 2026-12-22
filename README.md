@@ -154,7 +154,10 @@ degenerate electrons. It uses the methods of production simulation codes:
 - fuzzy dark matter: a wavefunction of ultralight bosons under the Schrödinger-Poisson equations,
   on a periodic uniform 3D grid, with the spectral kick-drift-kick scheme and units of
   [jaxion](https://github.com/JaxionProject/jaxion), drawn as a fluid (density, velocity,
-  potential and phase); its soliton binary merger preset is jaxion's own example.
+  potential and phase); its soliton binary merger preset is jaxion's own example;
+- weather on a whole planet: the shallow-water equations over a turning sphere of hexagons (a
+  Goldberg grid, with no poles where cells crowd), seen as a globe or a flat map, with a jet stream
+  that breaks into storms as its preset.
 
 WebGPU is a graphics interface, and fitting a conservative scheme into it shaped the design.
 No face flux is ever stored: the two cells that share a face compute bit-identical fluxes, so

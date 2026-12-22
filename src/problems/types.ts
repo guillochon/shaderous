@@ -9,6 +9,16 @@ import type { SetupSpec } from '../setup/spec';
 import type { ViewMode } from '../render/view_options';
 import { cosmoUnits } from '../cosmo';
 
+/** A layer of fluid on a planet (Problem.globe). */
+export interface GlobeSpec {
+  /** The planet's radius, its spin about z (radians per unit time), and gravity times the unit of depth. */
+  radius: number;
+  omega: number;
+  g: number;
+  /** Depth and wind (a Cartesian vector along the ground) at a point of the unit sphere, for the preset's parameters. */
+  init: (params: Record<string, number>) => (x: number, y: number, z: number) => { h: number; v: readonly [number, number, number] };
+}
+
 /** A box on the D-dimensional solver (Problem.hyper). */
 export interface HyperSpec {
   /** Number of dimensions, 1 to 6. */
@@ -147,6 +157,7 @@ export const FIELDS = [
   'Lapse α', 'Conformal factor χ', 'Mean curvature K', 'Shift |β|', 'Gravitational wave r Re ψ4', 'Gravitational wave r Im ψ4', 'Hamiltonian constraint',
   'Velocity w', 'Velocity v', 'Velocity u',
   'Phase',
+  'Potential vorticity',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -188,6 +199,12 @@ export const HYPER_VELOCITY_FIELDS: readonly number[] = [50, 51, 52];
  */
 export const PHASE_FIELD = 53;
 export const GAS_ONLY_FIELDS: readonly number[] = [1, 2, 3, 8, 9, 10, 14, 17, 18, 20];
+/**
+ * A layer of fluid on a planet (Problem.globe; src/sphere/): the vorticity of its wind and of the planet's spin
+ * together, over the depth. Such a run shows these fields alone, some under names of their own.
+ */
+export const POTENTIAL_VORTICITY_FIELD = 54;
+export const GLOBE_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Depth'], [4, 'Wind speed'], [5, 'Wind, eastward'], [6, 'Wind, northward'], [8, 'Froude number'], [11, 'Vorticity'], [12, 'Divergence'], [POTENTIAL_VORTICITY_FIELD, 'Potential vorticity']]);
 export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
 export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];
@@ -200,7 +217,7 @@ export const ANEOS_FIELDS: readonly number[] = [38, 39];
 export const FIELD_MENU: { group: string; fields: number[] }[] = [
   { group: 'Gas', fields: [0, 3, 1, 9, 38, 39, 10, 30, 2] },
   { group: 'Flow', fields: [4, 5, 6, 7, 50, 51, 52, 8, 37, 41, 42, 16] },
-  { group: 'Derivatives', fields: [11, 12, 13, 20] },
+  { group: 'Derivatives', fields: [11, POTENTIAL_VORTICITY_FIELD, 12, 13, 20] },
   { group: 'Gravity', fields: [15, 17] },
   { group: 'Mesh and timestep', fields: [14, 21, 18] },
   { group: 'Magnetic field', fields: [25, 22, 23, 24, 26, 40, 27, 28, 29] },
@@ -264,9 +281,10 @@ export const FIELD_TIPS = [
   'A box of five or six dimensions: the velocity along v, the fifth axis, signed, at the cut shown',
   'A box of six dimensions: the velocity along u, the sixth axis, signed, at the cut shown',
   'Fuzzy dark matter: the phase of the wavefunction, arg \u03c8, between \u2212\u03c0 and \u03c0. Its gradient is the velocity (times \u0127 / m)',
+  'A globe: the vorticity of the wind and of the planet\u2019s spin together, over the depth of the layer. Each parcel of fluid keeps its own as it moves, so the field shows how the wind stirs the layer',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
-export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, 50, 51, 52, PHASE_FIELD]);
+export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, 50, 51, 52, PHASE_FIELD, POTENTIAL_VORTICITY_FIELD]);
 /** Fields always shown on a linear scale: the signed ones, refinement levels, the potential and the shock flag. */
 export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41, 43, 44, 46]);
 
@@ -504,6 +522,12 @@ export interface Problem {
    * usual grid's.
    */
   hyper?: HyperSpec;
+  /**
+   * A thin layer of fluid on a turning planet (src/sphere/sphere_run.ts, plans/planet-weather.md):
+   * the shallow-water equations over a whole sphere. The run is 2D, the page's box a map of
+   * longitude and latitude, and `n` the cells along a side of the grid's ten diamonds.
+   */
+  globe?: GlobeSpec;
   /**
    * 'spherical' geometry (docs/numerics.md section 22): a 2D run in (r, theta), a body of
    * revolution about the z axis. Code x is r from `rMin` to rMin + box (uniform spacing, or

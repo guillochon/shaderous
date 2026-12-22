@@ -17,7 +17,8 @@ export function fieldMeasure(field: number, gamma: number): Measure {
     case 4: case 5: case 6: case 7: case 50: case 51: case 52: return 'velocity';
     case 9: return [1 - gamma, 3 * gamma - 1, -2];
     case 10: case 30: return 'powerDensity';
-    case 11: case 12: return 'rate';
+    // (A globe's potential vorticity: the rate per mean depth, src/sphere/.)
+    case 11: case 12: case 54: return 'rate';
     case 13: return [1, -4, 0];
     case 15: return 'specificEnergy';
     case 16: return 'pressure';
