@@ -2,8 +2,8 @@
 
 Status (2026-12-22): stages 0 to 4 are built (`src/sphere/`, `src/reference/shallow.ts`,
 `src/render/globe.wgsl`, five presets, the tests `globe-*`; docs/numerics.md section
-32). Stage 5 is next. Stages 7 to 11, atmospheres in three dimensions, were added the same day
-(section 10) and are not started. The box "As built" below says what differs from the text of the
+32). Stage 5 is next: atmospheres in three dimensions (stages 5 to 9, section 10), not started. The order was
+changed the same day: many layers come before mountains (now stage 10), and an earlier stage of two layers was dropped. The box "As built" below says what differs from the text of the
 sections, which is left as planned.
 
 > **As built.**
@@ -28,7 +28,7 @@ sections, which is left as planned.
 >   does here. The red spot has a slope chosen by us to make its lane's potential vorticity nearly even, not Dowling &
 >   Ingersoll's measured one. Without it the spot goes to waves in some weeks. Its small storms
 >   fade; they do not merge into it.
-> - *Tests of section 8 not built:* `globe-advect` (`globe-dye` does part of it), `globe-mountain` (stage 5),
+> - *Tests of section 8 not built:* `globe-advect` (`globe-dye` does part of it), `globe-mountain` (stage 10),
 >   the steady flow at 45 degrees to the axis, and the jet with its hill
 >   against a reference at higher resolution. Angular momentum, energy and enstrophy are
 >   measured inside `globe-jet` and `globe-rossby-haurwitz`.
@@ -60,20 +60,19 @@ and the turbulence that organizes into bands.
 | 2 | The GPU solver, `SphereRun`, with the standard tests | Medium |
 | 3 | The globe: a view mode, a flat map, probes, the diagnostics | Medium |
 | 4 | Presets: an unstable jet, Jupiter's bands and spot, a hot Jupiter; relaxation, drag and stirring; the storm brush | Medium |
-| 5 | Mountains, and Earth's own | Small |
-| 6 | Two layers: storms that feed on the contrast between equator and pole. Can be skipped for 7 and 8 | Large |
-| 7 | **3D**: a stack of some 30 layers with temperature, on the CPU, with the standard dry tests | Large |
-| 8 | The 3D solver on the GPU, and a storm track that grows from a small push | Large |
-| 9 | The page in 3D: heights and pressure levels, temperature, the wind against latitude and height | Medium |
-| 10 | Heating and drag in 3D: an Earth with its own jet streams, a hot Jupiter | Medium |
-| 11 | Moisture: rain, and hurricanes that form over a warm sea | Large |
+| 5 | **3D**: a stack of many layers with temperature, on the CPU, with the standard dry tests | Large |
+| 6 | The 3D solver on the GPU, and a storm track that grows from a small push | Large |
+| 7 | The page in 3D: heights and pressure levels, temperature, the wind against latitude and height | Medium |
+| 8 | Heating, drag and vertical mixing in 3D: an Earth with its own jet streams, a hot Jupiter | Medium |
+| 9 | Moisture: rain, and hurricanes that form over a warm sea | Large |
+| 10 | Mountains, and Earth's own, under one layer and under many | Medium |
 
-Stages 1 to 4 are the product. Stages 5 and 6 are independent of each other. Stages 7 to 11 are section 10, in that
-order, and need neither 5 nor 6.
+Stages 1 to 4 are the one-layer product, and are built. Stages 5 to 9 are section 10, in that order. Stage 10 needs only
+stage 4 for one layer and stage 6 for many.
 
 ### Non-goals
 
-These hold for one layer (stages 0 to 6); section 10 gives the limits in three dimensions.
+These hold for one layer (stages 0 to 4); section 10 gives the limits in three dimensions.
 
 - **A forecast, or a climate.** There is no temperature, moisture, cloud, rain or season in one
   layer. The docs and each preset say which feature of the real planet the run shows and which it
@@ -327,14 +326,12 @@ a pentagon and also tilted, so that the pentagons do not line up with the jet.
    shipping.
 4. **Stage 4**, one planet at a time: the hot Jupiter first, which settles within some tens of days
    and has a published answer; Jupiter last, which needs long runs.
-5. **Stage 5.** Mountains are $`b`$ and hydrostatic reconstruction. Earth's heights come from a
+5. **Stages 5 to 9**: section 10.
+6. **Stage 10.** Mountains are $`b`$ and hydrostatic reconstruction for one layer. For many, the lowest
+   surface follows the ground, and the pressure force of section 10 must hold air at rest over it. Earth's heights come from a
    public elevation set, averaged to half a degree (its license to be checked, and its credit
-   shown). Himalayan heights in a 10 km layer make extreme flow: they are scaled down, and
+   shown). Himalayan heights in one 10 km layer make extreme flow: they are scaled down there, and
    the page says by how much.
-6. **Stage 6.** Real storms at mid-latitudes grow from the temperature contrast between equator and
-   pole, which one layer cannot hold. Two layers of different density, coupled by pressure, can: each
-   is this solver again, with the other's depth in its pressure gradient. Two things make it large:
-   the coupled system can lose hyperbolicity where the layers shear too fast, and a layer can vanish.
 
 | Risk | Sign | Remedy |
 |---|---|---|
@@ -405,18 +402,24 @@ first is not a dead end.
 
 | Stage | Result | Size |
 |---|---|---|
-| 7 | A float64 reference of the stack on the CPU, its float32 twin, and the dry tests below. Settles the three points above | Large |
-| 8 | The GPU solver, `AtmosphereRun`, and one preset: a storm track grows from a small push in ten days | Large |
-| 9 | The page: choose a height or a pressure level; temperature, wind and surface pressure; the mean wind against latitude and height; a probe that reads a whole column | Medium |
-| 10 | Heating and drag: an Earth that keeps its own jet streams and storms, and a hot Jupiter in 3D | Medium |
-| 11 | Moisture: vapor, rain and the heat it frees, evaporation from a warm sea, mixing near the ground. Hurricanes that form and strengthen | Large |
+| 5 | A float64 reference of the stack on the CPU, its float32 twin, and the dry tests below. Settles the three points above | Large |
+| 6 | The GPU solver, `AtmosphereRun`, and one preset: a storm track grows from a small push in ten days | Large |
+| 7 | The page: choose a height or a pressure level; temperature, wind and surface pressure; the mean wind against latitude and height; a probe that reads a whole column | Medium |
+| 8 | Heating, drag and vertical mixing: an Earth that keeps its own jet streams and storms, and a hot Jupiter in 3D | Medium |
+| 9 | Moisture: vapor, rain and the heat it frees, evaporation from a warm sea, mixing near the ground. Hurricanes that form and strengthen | Large |
 
-**Stage 6 can be skipped.** Its two layers were to give storms that grow on the contrast between equator and pole. Stages
-7 and 8 give those with real temperatures, and need no answer to a layer that vanishes, since the remap restores it. It
-stays in the plan as the cheaper end point if 3D is not built.
+**Many layers from the start.** The number of layers is a setting of the reference and of the GPU solver from their first
+version, 30 by default. There is no version for two layers on the way: two layers of fixed density are other equations, in which a
+layer can vanish and strong shear makes the system ill-posed, and what they would teach does not carry over. Small counts
+serve only as quick tests. Today's one-layer solver stays as it is, for the presets built on it.
 
-**Stage 5 is worth doing first**, since the lowest surface then follows the ground, but nothing here waits for it: the
-first presets have flat ground.
+**Exchange between layers** comes in two kinds. The remap hands on the mass, heat and momentum that rising and
+sinking air has carried past the standard surfaces. Thunderstorms and thermals are far smaller than a cell, so their mixing is a rule
+(stage 8): where a column has warm air (by potential temperature) under cold, neighboring layers mix until it does not, keeping
+the column's mass, heat and momentum. Heating from below needs that rule even in dry air.
+
+The ground is flat until stage 10. The reference takes the ground's height as an input from the start, so that mountains
+do not change its layout.
 
 ### Cost
 
@@ -432,20 +435,21 @@ stack (two more sums, a scalar more in each fit and flux) and as many steps a da
 | 256 | 28 km | 20 million | 3 100 | 5 min | 50 min |
 
 So 64 is the page's default and 128 is for a movie. A climate of 1 000 days takes 10 minutes at 32
-and over an hour at 64, so stage 10's presets start from saved states, as section 5 has it for Jupiter.
+and over an hour at 64, so stage 8's presets start from saved states, as section 5 has it for Jupiter.
 
 **Memory.** Everything today's solver stores for each cell, with two more quantities, would be about 340 bytes: 0.4, 1.7
 and 6.8 GB at 64, 128 and 256. Slopes, side values and fluxes are needed for one group of layers at a time, so they can share
 one scratch buffer. That leaves some 60 bytes a cell: 0.3 GB at 128 and 1.2 GB at 256, plus the scratch and the grid's tables.
 This only works if the pressure force comes from the columns' sums and not from the sides' values of all
-layers at once, so stage 7 must decide it. The passes must also keep to 8 storage buffers each (`gpu/device.ts`).
+layers at once, so stage 5 must decide it. The passes must also keep to 8 storage buffers each (`gpu/device.ts`).
 
 ### Tests
 
 | Test | Pass |
 |---|---|
-| `atmosphere-rest` | An isothermal column and a stratified one stay at rest for ten days, on flat ground and later over a mountain; the wind that errors make is reported |
+| `atmosphere-rest` | An isothermal column and a stratified one stay at rest for ten days, on flat ground, and over a mountain in stage 10; the wind that errors make is reported |
 | `atmosphere-remap` (unit) | Mass, heat and momentum kept to round-off; a column already on its surfaces is unchanged |
+| `atmosphere-mixing` (unit) | An unstable column mixes to a neutral one; mass, heat and momentum kept to round-off (stage 8) |
 | `atmosphere-layers` | The same uniform-in-height wind in every layer gives the one-layer solver's Rossby-Haurwitz wave |
 | `atmosphere-baroclinic` | [Jablonowski & Williamson (2006)][Jablonowski2006]: the balanced state holds with no push, then with one the storm's depth at day 9 lies within the spread of the published codes |
 | `atmosphere-held-suarez` | [Held & Suarez (1994)][Held1994]: the mean wind and temperature of a long run against theirs |
@@ -456,16 +460,16 @@ layers at once, so stage 7 must decide it. The passes must also keep to 8 storag
 Reed & Jablonowski found that the storm forms at spacings of about 55 km and finer, so on Earth the hurricane needs
 $`n = 128`$ at least.
 
-**Gate after stage 7:** at $`n = 32`$ and 64 the resting column, the balanced state and the storm pass. As with one
+**Gate after stage 5:** at $`n = 32`$ and 64 the resting column, the balanced state and the storm pass. As with one
 layer, the balanced state without a push is the strict test, since only the grid can break it.
 
 ### Limits, to be said on the page
 
-- Dry until stage 11, and even then with no clouds that shade, no seasons and no real radiation: heating is a pull toward
+- Dry until stage 9, and even then with no clouds that shade, no seasons and no real radiation: heating is a pull toward
   a set temperature, as in Held & Suarez.
 - Not a forecast. Starting from today's weather needs observations and a balance step that are not planned.
 - The deep interior of Jupiter is out: the layer is thin beside the planet's radius. A thin 3D Jupiter
-  with a heat flux from below, after [Schneider & Liu (2008)][Schneider2008], is a candidate preset once stage 10 works.
+  with a heat flux from below, after [Schneider & Liu (2008)][Schneider2008], is a candidate preset once stage 8 works.
 
 ## 11. References
 
