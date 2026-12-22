@@ -40,6 +40,8 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Fixed
 
+- **`view()` while a movie records** applies at once, as its documentation says, so a script can move the
+  camera. It waited until the recording ended.
 - **A barotropic gas keeps its vortices.** It took the HLL flux whatever solver was chosen, which
   smears shear at the sound speed. It now takes the chosen solver, HLLC by default, as any other gas
   does. A balanced vortex at Mach 0.05 on 128² cells lost 26% of its kinetic energy in five turns; it

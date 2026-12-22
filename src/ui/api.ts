@@ -2030,12 +2030,15 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
 
     /** Change what the view shows (ViewState keys, plus colormap and autoRange). The run is untouched. */
     // (A view that holds one field bakes the field shown first, if it changed: app.settleView.)
-    view: (changes: Partial<ViewState> & { colormap?: string; invert?: boolean; autoRange?: boolean; tf?: string } = {}) =>
-      serial(async () => {
+    view: (changes: Partial<ViewState> & { colormap?: string; invert?: boolean; autoRange?: boolean; tf?: string } = {}) => {
+      const job = async () => {
         const r = setView(changes);
         await app.settleView();
         return r;
-      }),
+      };
+      // (Not behind a recording under way, whose frames it is to change.)
+      return recording ? job() : serial(job);
+    },
 
     /**
      * The state of the gas as an .athdf file (HDF5, readable by yt and Athena++'s tools), base64.
