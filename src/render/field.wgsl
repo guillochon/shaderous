@@ -185,7 +185,7 @@ fn map_cell(ij: vec2<i32>, ab: vec2<i32>) -> vec2<i32> {
   return vec2<i32>((ij.x * i32(P.dims[ab.x])) / side, (ij.y * i32(P.dims[ab.y])) / side);
 }
 
-// Slice: the cell under texel `ij` of the map (one texel per cell), no outlines.
+// Slice: the cell under texel `ij` of the map (one texel per cell).
 fn plane(ij: vec2<i32>, ab: vec2<i32>, axis: i32) -> Plane {
   let depth = f32(P.dims[axis]);
   var c = vec3<i32>(0);
@@ -193,7 +193,7 @@ fn plane(ij: vec2<i32>, ab: vec2<i32>, axis: i32) -> Plane {
   c[ab.x] = mc.x;
   c[ab.y] = mc.y;
   c[axis] = i32(clamp(floor(V.cut.z * depth), 0.0, depth - 1.0));
-  return Plane(voxel(c), 0.0, 1.0);
+  return Plane(voxel(c), 1.0);
 }
 
 // Projection: the cells along `axis` through cell `ij` of the map (one map texel per cell).

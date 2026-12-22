@@ -225,8 +225,7 @@ fn leaf(v: vec3<i32>) -> Leaf {
 }
 
 // Slice: the leaf cell under the center of texel `ij` of the map, in the middle of the layer of
-// finest cells V.cut.z of the way along `axis`, and 1 on the lower edges of its block, one texel
-// wide.
+// finest cells V.cut.z of the way along `axis`.
 fn plane(ij: vec2<i32>, ab: vec2<i32>, axis: i32) -> Plane {
   // (In fractions of the computed box, then of the tree's cube: cube_scale.)
   let s = cube_scale();
@@ -242,12 +241,7 @@ fn plane(ij: vec2<i32>, ab: vec2<i32>, axis: i32) -> Plane {
   p[axis] = (clamp(floor(V.cut.z * finest), 0.0, finest - 1.0) + 0.5) / finest;
   p *= s;
   let f = leaf_at(p);
-  // Position within the block, in texels of the map.
-  var within = (p * f32(f.nblk) - vec3<f32>(blk_coord(f.slot))) * side / (f32(f.nblk) * s);
-  within[ab.x] /= ws;
-  // (A 1D run's blocks are bounded along x alone: their edges are lines across the repeat.)
-  let edge = select(0.0, 1.0, within[ab.x] < 1.0 || (within[ab.y] < 1.0 && !is1d()));
-  return Plane(leaf_value(f), edge, side / f32(f.nblk * BS) / ws);
+  return Plane(leaf_value(f), side / f32(f.nblk * BS) / ws);
 }
 
 // Projection: the leaf cells along `axis` through the center of texel `ij` of the map, each

@@ -1,7 +1,7 @@
 // Shared by the display passes of the uniform grid (render/field.wgsl) and the block grid
 // (amr/field.wgsl): the normalization of a value for the transfer function, and the passes that
 // fill the 2D map the slice and projection views draw (render/slice.wgsl), one texel per cell of
-// the finest level: r the value normalized as display_t() makes it, g 1 on a block's outline,
+// the finest level: r the value normalized as display_t() makes it,
 // b log10 |value| (for the contour lines, whatever the color scale), a the side of the cell the
 // texel shows, in texels (1 on a uniform grid; a power of two on an adaptive mesh), so the contour
 // lines can be interpolated between the centers of the cells themselves.
@@ -68,10 +68,9 @@ fn map_axes(axis: i32) -> vec2<i32> {
   return vec2<i32>(0, 1);
 }
 
-// The value under a texel of the slice, and whether the texel lies on a block's outline.
+// The value under a texel of the slice, and the size of its cell.
 struct Plane {
   q: Cell,
-  edge: f32,
   texels: f32,   // the side of the cell, in map texels
 }
 
@@ -81,7 +80,7 @@ fn slice(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (all(gid.xy < vec2<u32>(V.nd.w))) {
     let axis = i32(V.sp.w);
     let s = plane(vec2<i32>(gid.xy), map_axes(axis), axis);
-    textureStore(PROJ, vec2<i32>(gid.xy), vec4<f32>(display_t(s.q.x, s.q.solid), s.edge, log10_abs(s.q.x), s.texels));
+    textureStore(PROJ, vec2<i32>(gid.xy), vec4<f32>(display_t(s.q.x, s.q.solid), 0.0, log10_abs(s.q.x), s.texels));
   }
 }
 

@@ -465,6 +465,37 @@ test('cell boundaries are drawn where cells are large enough, in the slice and o
   expect(await changed({ mode: 'volume', dist: 6 })).toBe(0);
 });
 
+test('blocks and cells are outlined each on its own or both, the blocks thicker', async ({ page }) => {
+  await page.goto('/?headless=1');
+  await page.evaluate(() => (window as any).shaderous.ready);
+  await call(page, 'load', { problem: 'kelvin-helmholtz', dim: 2, n: 128, amr: 2 });
+  await call(page, 'view', { colormap: 'gray', autoRange: false, lo: 0, hi: 10, log: false, contours: false, zoom: 4 });
+  const shot = async (showBlocks: boolean, showCells: boolean) => {
+    await call(page, 'view', { showBlocks, showCells });
+    return call(page, 'screenshot', { width: 512, height: 512 });
+  };
+  const [[, , none], [, , blocks], [, , cells], [, , both]] = await reds(page, [await shot(false, false), await shot(true, false), await shot(false, true), await shot(true, true)]);
+  // (The picture is dark, so lines are lighter than it.) How much each pixel is lit by the lines.
+  let [nb, nc, lost, weak] = [0, 0, 0, 0];
+  let [strong, thin] = [0, 0];
+  for (let i = 0; i < none.length; i++) {
+    const [b, c, bc] = [blocks[i] - none[i], cells[i] - none[i], both[i] - none[i]];
+    if (b > 3) nb++;
+    if (c > 3) nc++;
+    strong = Math.max(strong, b);
+    thin = Math.max(thin, c);
+    // Every line of either is there with both on.
+    if (b > 3 && bc < b - 2) lost++;
+    if (c > 3 && bc < c - 2) weak++;
+  }
+  expect(nb).toBeGreaterThan(1000);
+  expect(nc).toBeGreaterThan(3 * nb);
+  expect(strong).toBeGreaterThan(1.5 * thin);
+  expect(lost).toBe(0);
+  // (A cell's line may dim a little under the soft edge of a block's.)
+  expect(weak).toBeLessThan(0.02 * nc);
+});
+
 test('a native screenshot has one pixel per cell, the overlays beside it', async ({ page }) => {
   await page.goto('/?headless=1');
   await page.evaluate(() => (window as any).shaderous.ready);

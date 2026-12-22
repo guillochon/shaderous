@@ -23,7 +23,8 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **Cell boundaries.** A Cells checkbox beside the picture (`showCells`, link key `cells`) draws the
   boundaries of the grid's cells: in a slice, each at its own size on an adaptive mesh and curved on a
   spherical grid, and the hexagons of a planet, on the globe and on its flat map. The lines show where
-  cells are more than about 6 pixels wide, and the status line says when to zoom in.
+  cells are more than about 6 pixels wide, and the status line says when to zoom in. In a slice, Blocks
+  now draws crisp lines about three times as thick, so the two can be shown together or each alone.
 - **Fuzzy dark matter.** A wavefunction of ultralight bosons evolved under the
   Schrödinger-Poisson equations on a periodic uniform 3D grid, with the spectral kick-drift-kick
   scheme and units (kpc, km/s, solar masses) of [jaxion](https://github.com/JaxionProject/jaxion).

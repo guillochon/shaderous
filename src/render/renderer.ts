@@ -1,6 +1,6 @@
 // Volume, slice and projection rendering on the simulation's own device.
 import type { ParticleSet } from '../particles/particles';
-import { domainLo, domainSide, rectangular, type GridShape } from '../domain';
+import { domainLo, domainSide, gridDims, rectangular, type GridShape } from '../domain';
 import { assemble } from '../gpu/shaders';
 import { bindGroup, bindGroupUsed, computePipeline, type Gpu } from '../gpu/device';
 import { countCompile } from '../gpu/progress';
@@ -339,7 +339,19 @@ export const marchedView = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string
   v.mode === 'volume' && (cfg.ndim === 3 || revolvable(cfg));
 /** Whether the view can draw the cells' boundaries: a slice (a 1D or 2D run's plane) or a globe. */
 export const cellsDrawable = (cfg: SimConfig, v: ViewState): boolean => globeView(cfg, v) || !(marchedView(cfg, v) || (v.mode === 'projection' && cfg.ndim === 3));
-const cellsShown = (cfg: SimConfig, v: ViewState) => v.showCells && cellsDrawable(cfg, v);
+/**
+ * What the shaders outline (camera.wgsl C.r.x): 1 the blocks of an adaptive mesh; and in a slice or on a globe, 2 the
+ * cells, with 4 and 8 where the slice's first and second axis have half the cells (a mirrored one, gridDims).
+ */
+function lineFlags(cfg: SimConfig, v: ViewState): number {
+  const blocks = v.showBlocks && cfg.amrLevels > 0 ? 1 : 0;
+  if (marchedView(cfg, v)) return blocks;
+  if (!cellsDrawable(cfg, v)) return 0;
+  const dims = gridDims(cfg);
+  const [a, b] = cfg.ndim < 3 || v.sliceAxis === 2 ? [0, 1] : v.sliceAxis === 1 ? [0, 2] : [1, 2];
+  const half = (k: number) => k < cfg.ndim && 2 * dims[k] === cfg.n;
+  return blocks + (v.showCells ? 2 : 0) + (cfg.problem.globe ? 0 : (half(a) ? 4 : 0) + (half(b) ? 8 : 0));
+}
 /**
  * About how many pixels wide the largest cells are on the screen (seen from above, on a globe):
  * under 6 or so their boundaries are not drawn (render/cell_lines.wgsl). `span`: the slice's width at
@@ -1426,8 +1438,7 @@ export class Renderer {
         ...fwd, v.surfaceOpacity,
         tan, aspect, v.opacity, samples,
         v.sliceAxis, v.slicePos, nx, nz,
-        // (Blocks outlined: 1; and 2 for the cells' boundaries, which a volume and a projection do not have.)
-        (v.showBlocks && sim.cfg.amrLevels > 0 ? 1 : 0) + (cellsShown(sim.cfg, v) ? 2 : 0), v.zoom, v.cx, v.cy,
+        lineFlags(sim.cfg, v), v.zoom, v.cx, v.cy,
         v.contours ? Math.max(1, Math.round(v.nContours)) : 0, ...contourRange(v.lo, v.hi), v.contours ? this.hoverLevel : 0,
         // The color scale, for the color of each contour's level (as in the View uniform).
         // Without isosurfaces the fog is all there is to see.

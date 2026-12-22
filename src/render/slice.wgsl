@@ -3,8 +3,8 @@
 // reference plots.
 #include "render/camera.wgsl"
 
-// r: the value as the transfer function reads it (-1 for a solid); g: 1 on a block's outline;
-// b: log10 |value|.
+// r: the value as the transfer function reads it (-1 for a solid); b: log10 |value|; a: the side
+// of the cell, in texels.
 @group(0) @binding(4) var MAP: texture_2d<f32>;
 // A globe's lookup of the cell at a point (zeros for any other run).
 struct Find {
@@ -12,6 +12,8 @@ struct Find {
   tri: array<vec4<f32>, 60>,
 }
 @group(0) @binding(5) var<uniform> FIND: Find;
+// Cells along a block's side (amr/grid.wgsl BS).
+const BLOCK = 16.0;
 #include "sphere/find.wgsl"
 #include "render/cell_lines.wgsl"
 
@@ -158,9 +160,13 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     st = vec2<f32>(sd.x, 2.0 * sd.y - 0.5);
     off = any(st < vec2<f32>(0.0)) || any(st >= vec2<f32>(1.0));
   }
-  // The pixel's place in the grid, in cells (texels, one to a cell; a 1D run's map may show a window of them).
+  // The pixel's place in the grid, in cells of the finest level: one to a texel, but where a 1D
+  // run's map shows a window of them, and along an axis of half the cells (flags 4 and 8: a mirrored
+  // one, whose cells are two texels wide).
   let dims = vec2<f32>(textureDimensions(MAP));
-  let place = st * vec2<f32>(select(dims.x, C.q.z, dims.y == 1.0), dims.y);
+  let flags = u32(C.r.x);
+  let line1d = dims.y == 1.0;
+  let place = st * vec2<f32>(select(dims.x * select(1.0, 0.5, (flags & 4u) != 0u), C.q.z, line1d), dims.y * select(1.0, 0.5, (flags & 8u) != 0u));
   let dx = dpdx(place);
   let dy = dpdy(place);
   // (A globe's map: the point of the sphere.)
@@ -175,7 +181,8 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   if (off) { return vec4<f32>(C.bg.rgb, 1.0); }
   var m = textureLoad(MAP, vec2<i32>(floor(st * dims)), 0);
   var edge = 0.0;
-  if (C.r.x >= 2.0) {
+  var block = 0.0;
+  if ((flags & 3u) != 0u) {
     if (C.cy.x == 3.0) {
       // The hexagon under the pixel, its value whole, and its sides with its two nearest neighbors.
       let f = globe_find(p);
@@ -189,21 +196,28 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
       let at = vec2<f32>(atan2(own.y, own.x) / (2.0 * PI) + 0.5, asin(clamp(own.z, -1.0, 1.0)) / PI + 0.5);
       m = textureLoad(MAP, clamp(vec2<i32>(floor(at * dims)), vec2<i32>(0), vec2<i32>(dims) - 1), 0);
     } else {
-      // The sides of the cell under the pixel, which on an adaptive mesh spans m.a texels.
-      let cell = max(m.a, 1.0);
+      // The sides of the cell under the pixel, a power of two of the finest on an adaptive mesh,
+      // and of its block of BLOCK cells a side.
+      let window = select(1.0, C.o.w - C.o.z, C.o.w > C.o.z);
+      let cell = exp2(max(round(log2(max(m.a * select(1.0, window * C.q.z / dims.x, line1d), 1.0e-6))), 0.0));
       let slope = max(vec2<f32>(length(vec2<f32>(dx.x, dy.x)), length(vec2<f32>(dx.y, dy.y))), vec2<f32>(1.0e-12));
-      let away = abs(place - round(place / cell) * cell) / slope;
-      edge = cell_line(away.x, cell / slope.x);
-      if (dims.y > 1.0) { edge = max(edge, cell_line(away.y, cell / slope.y)); }
+      if ((flags & 2u) != 0u) {
+        let away = abs(place - round(place / cell) * cell) / slope;
+        edge = max(cell_line(away.x, cell / slope.x), select(cell_line(away.y, cell / slope.y), 0.0, line1d));
+      }
+      if ((flags & 1u) != 0u) {
+        let side = BLOCK * cell;
+        let away = abs(place - round(place / side) * side) / slope;
+        block = max(block_line(away.x, side / slope.x), select(block_line(away.y, side / slope.y), 0.0, line1d));
+      }
     }
   }
   var t = m.r;
   if (flip && t >= 0.0) { t = flipped_t(t, m.b); }
   var col = textureSampleLevel(TF, S, vec2<f32>(t, 0.5), 0.0).rgb;
   if (m.r < -0.5) { col = SOLID; }
-  // Block outlines of an adaptive mesh.
-  if (C.r.x % 2.0 == 1.0) { col = mix(col, vec3<f32>(0.75, 0.8, 0.9), 0.3 * m.g); }
-  col = cell_inked(col, edge);
+  // The cells' sides, then the outlines of an adaptive mesh's blocks: thicker and stronger.
+  col = inked(col, max(0.45 * edge * (1.0 - block), 0.8 * block));
   col = mix(col, line.ink, 0.85 * line.a);
   return vec4<f32>(col, 1.0);
 }
