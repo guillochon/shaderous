@@ -2,7 +2,8 @@
 
 Status (2026-12-22): stages 0 to 4 are built (`src/sphere/`, `src/reference/shallow.ts`,
 `src/render/globe.wgsl`, five presets, the tests `globe-*`; docs/numerics.md section
-32). Stage 5 is next. The box "As built" below says what differs from the text of the
+32). Stage 5 is next. Stages 7 to 11, atmospheres in three dimensions, were added the same day
+(section 10) and are not started. The box "As built" below says what differs from the text of the
 sections, which is left as planned.
 
 > **As built.**
@@ -38,7 +39,7 @@ Written from the code (`src/create.ts`, `src/hyper/`,
 `src/eos/barotropic.wgsl`, `src/render/`) and `docs/numerics.md` sections 6, 11 and 22. When it was written,
 nothing had been run for it but the grid itself, built and measured in section 3: costs are estimates made from
 measurements in the docs, and say which. The papers of
-section 10 were looked up in Crossref or OpenAlex (title, authors, year). Test parameters quoted
+section 11 were looked up in Crossref or OpenAlex (title, authors, year). Test parameters quoted
 here are from memory, and must be read in the papers before they are coded.
 
 ## 1. Goal
@@ -60,11 +61,19 @@ and the turbulence that organizes into bands.
 | 3 | The globe: a view mode, a flat map, probes, the diagnostics | Medium |
 | 4 | Presets: an unstable jet, Jupiter's bands and spot, a hot Jupiter; relaxation, drag and stirring; the storm brush | Medium |
 | 5 | Mountains, and Earth's own | Small |
-| 6 | Two layers: storms that feed on the contrast between equator and pole | Large |
+| 6 | Two layers: storms that feed on the contrast between equator and pole. Can be skipped for 7 and 8 | Large |
+| 7 | **3D**: a stack of some 30 layers with temperature, on the CPU, with the standard dry tests | Large |
+| 8 | The 3D solver on the GPU, and a storm track that grows from a small push | Large |
+| 9 | The page in 3D: heights and pressure levels, temperature, the wind against latitude and height | Medium |
+| 10 | Heating and drag in 3D: an Earth with its own jet streams, a hot Jupiter | Medium |
+| 11 | Moisture: rain, and hurricanes that form over a warm sea | Large |
 
-Stages 1 to 4 are the product. Stages 5 and 6 are independent of each other.
+Stages 1 to 4 are the product. Stages 5 and 6 are independent of each other. Stages 7 to 11 are section 10, in that
+order, and need neither 5 nor 6.
 
 ### Non-goals
+
+These hold for one layer (stages 0 to 6); section 10 gives the limits in three dimensions.
 
 - **A forecast, or a climate.** There is no temperature, moisture, cloud, rain or season in one
   layer. The docs and each preset say which feature of the real planet the run shows and which it
@@ -73,7 +82,7 @@ Stages 1 to 4 are the product. Stages 5 and 6 are independent of each other.
   as a real one does, but does not form or strengthen as one.
 - Local weather over real ground: `plans/hyperlocal-weather.md`, which is a 3D run in a box and
   shares nothing with this but the subject.
-- Three-dimensional atmospheres (the primitive equations), and adaptive refinement.
+- Adaptive refinement.
 
 ## 2. The equations
 
@@ -336,7 +345,129 @@ a pentagon and also tilted, so that the pentagons do not line up with the jet.
 | Bands take too long to form | Jupiter's preset is dull for minutes | Saved starting states |
 | The view asks for many special cases | Tools that assume a box fail on a globe | They are refused by name, as `SimN` refuses its own |
 
-## 10. References
+## 10. Three dimensions
+
+Added 2026-12-22; nothing in this section is built or run. Costs are estimates from the measured speed of the one-layer
+solver, and say so.
+
+**What it adds.** One layer has no temperature, so it cannot hold the contrast between a warm equator and a
+cold pole that real storms feed on. With height come weather fronts, a jet stream that the heating makes and
+keeps, day and night sides with a wind that differs from one height to the next, and, with moisture, hurricanes.
+
+### The method: a stack of today's layers
+
+Cut the air into some 30 layers by pressure, and let the surfaces between them move with the air. No air then
+crosses a surface during a step, and each layer obeys nearly the equations of section 2, as
+[Lin (2004)][Lin2004] shows. With $`\delta p`$ the pressure difference across a layer (its mass, times $`g`$), $`\theta`$ the
+potential temperature, $`\Phi = gz`$ and $`\Pi = (p/p_0)^{R/c_p}`$:
+
+```math
+\partial_t\,\delta p + \nabla\cdot(\delta p\,\mathbf v) = 0, \qquad
+\partial_t(\delta p\,\theta) + \nabla\cdot(\delta p\,\theta\mathbf v) = 0,
+```
+
+```math
+\partial_t(\delta p\,\mathbf v) + \nabla\cdot(\delta p\,\mathbf v\mathbf v)
+= -f\,\hat{\mathbf r}\times\delta p\,\mathbf v - \delta p\,(\nabla\Phi + c_p\theta\,\nabla\Pi) .
+```
+
+The layers feel each other only through the last term. The pressure at a surface is the sum of the $`\delta p`$ above it, and
+the height is a sum over the layers below it (hydrostatic balance): two running sums in each column. Every few steps the
+layers have drifted, and a **remap** puts the column back on its standard surfaces, conserving mass, heat and momentum.
+
+What carries over unchanged is the grid, its tables, the fits and limiters, the Coriolis step, the clock's
+form, the map and the globe. The tables are the same for every layer, so they are stored once. What is new is the column
+sums, the pressure force, the flux at a side, and the remap.
+
+| Way | For | Against |
+|---|---|---|
+| **Stacked layers, hydrostatic** | Reuses the solver; the step is set by the horizontal spacing alone | No vertical acceleration: wrong below a spacing of some 10 km, which the finest grid here (28 km on Earth) does not reach |
+| Full Euler equations on the same columns | Deep atmospheres, small planets; THOR does it on GPUs on an icosahedral grid ([Mendonça et al. 2016][Mendonca2016]) | Sound crosses a 500 m layer in 1.5 s, so the vertical must be solved implicitly, with a second set of fast waves to split off |
+| The code's 3D gas on $`(r, \theta, \phi)`$ | Exists | Cells vanish at the poles, and the vertical sound step is about a second against some 50 |
+
+If the second is ever wanted, [Chen et al. (2013)][Chen2013] extend the first to it with the same layers. So the
+first is not a dead end.
+
+### Three things to settle in the reference, before the GPU
+
+1. **The flux at a side.** HLLC takes a layer's own pressure to drive its waves. In a stack, the
+   pressure is that of the whole column, and the fastest wave (about 340 m/s on Earth) moves all layers together.
+   Start from a low-Mach flux in the manner of Chen et al.: the side's wind is the mean of the two, less a term in
+   the jump of the *column's* pressure, and mass, heat and momentum are carried upwind by it.
+   Too much of that term damps the storms, and too little lets the grid ring.
+2. **The pressure force.** Its two parts are large and nearly cancel where the layers slope. An atmosphere at
+   rest must stay at rest. [Lin (1997)][Lin1997] gives a form from the pressure on the layer's faces, which is the
+   first to try. Heights are kept as departures from a standard column, for single precision.
+3. **The remap.** It blurs the column a little each time. Measure how often it is needed, and whether parabolas in the
+   vertical are enough.
+
+### Stages
+
+| Stage | Result | Size |
+|---|---|---|
+| 7 | A float64 reference of the stack on the CPU, its float32 twin, and the dry tests below. Settles the three points above | Large |
+| 8 | The GPU solver, `AtmosphereRun`, and one preset: a storm track grows from a small push in ten days | Large |
+| 9 | The page: choose a height or a pressure level; temperature, wind and surface pressure; the mean wind against latitude and height; a probe that reads a whole column | Medium |
+| 10 | Heating and drag: an Earth that keeps its own jet streams and storms, and a hot Jupiter in 3D | Medium |
+| 11 | Moisture: vapor, rain and the heat it frees, evaporation from a warm sea, mixing near the ground. Hurricanes that form and strengthen | Large |
+
+**Stage 6 can be skipped.** Its two layers were to give storms that grow on the contrast between equator and pole. Stages
+7 and 8 give those with real temperatures, and need no answer to a layer that vanishes, since the remap restores it. It
+stays in the plan as the cheaper end point if 3D is not built.
+
+**Stage 5 is worth doing first**, since the lowest surface then follows the ground, but nothing here waits for it: the
+first presets have flat ground.
+
+### Cost
+
+Measured 2026-12-22 on an RTX 3080 that another program was also using: the one-layer solver takes 0.10, 0.40 and 1.5 to 2.2 ms a step at
+$`n = 64`$, 128 and 256, about 2.4 ns a cell. The table **assumes** twice that for a cell of a 30-layer
+stack (two more sums, a scalar more in each fit and flux) and as many steps a day as the unstable jet takes now.
+
+| $`n`$ | Spacing on Earth | Cells, 30 layers | Steps a day | Time a day | Ten days |
+|---|---|---|---|---|---|
+| 32 | 224 km | 0.3 million | 380 | 0.6 s | 6 s |
+| 64 | 112 km | 1.2 million | 770 | 5 s | 50 s |
+| 128 | 56 km | 4.9 million | 1 550 | 40 s | 6 min |
+| 256 | 28 km | 20 million | 3 100 | 5 min | 50 min |
+
+So 64 is the page's default and 128 is for a movie. A climate of 1 000 days takes 10 minutes at 32
+and over an hour at 64, so stage 10's presets start from saved states, as section 5 has it for Jupiter.
+
+**Memory.** Everything today's solver stores for each cell, with two more quantities, would be about 340 bytes: 0.4, 1.7
+and 6.8 GB at 64, 128 and 256. Slopes, side values and fluxes are needed for one group of layers at a time, so they can share
+one scratch buffer. That leaves some 60 bytes a cell: 0.3 GB at 128 and 1.2 GB at 256, plus the scratch and the grid's tables.
+This only works if the pressure force comes from the columns' sums and not from the sides' values of all
+layers at once, so stage 7 must decide it. The passes must also keep to 8 storage buffers each (`gpu/device.ts`).
+
+### Tests
+
+| Test | Pass |
+|---|---|
+| `atmosphere-rest` | An isothermal column and a stratified one stay at rest for ten days, on flat ground and later over a mountain; the wind that errors make is reported |
+| `atmosphere-remap` (unit) | Mass, heat and momentum kept to round-off; a column already on its surfaces is unchanged |
+| `atmosphere-layers` | The same uniform-in-height wind in every layer gives the one-layer solver's Rossby-Haurwitz wave |
+| `atmosphere-baroclinic` | [Jablonowski & Williamson (2006)][Jablonowski2006]: the balanced state holds with no push, then with one the storm's depth at day 9 lies within the spread of the published codes |
+| `atmosphere-held-suarez` | [Held & Suarez (1994)][Held1994]: the mean wind and temperature of a long run against theirs |
+| `atmosphere-hot-jupiter` | The shallow hot Jupiter of [Heng, Menou & Phillipps (2011)][Heng2011]. Not their deep one: their two solvers did not agree on it |
+| `atmosphere-cyclone` | [Reed & Jablonowski (2012)][Reed2012]: a weak vortex over a warm sea becomes a hurricane within ten days |
+| `atmosphere-gpu-reference` | Fields after 50 steps against the reference |
+
+Reed & Jablonowski found that the storm forms at spacings of about 55 km and finer, so on Earth the hurricane needs
+$`n = 128`$ at least.
+
+**Gate after stage 7:** at $`n = 32`$ and 64 the resting column, the balanced state and the storm pass. As with one
+layer, the balanced state without a push is the strict test, since only the grid can break it.
+
+### Limits, to be said on the page
+
+- Dry until stage 11, and even then with no clouds that shade, no seasons and no real radiation: heating is a pull toward
+  a set temperature, as in Held & Suarez.
+- Not a forecast. Starting from today's weather needs observations and a balance step that are not planned.
+- The deep interior of Jupiter is out: the layer is thin beside the planet's radius. A thin 3D Jupiter
+  with a heat flux from below, after [Schneider & Liu (2008)][Schneider2008], is a candidate preset once stage 10 works.
+
+## 11. References
 
 - [Williamson et al. (1992)][Williamson1992], "A standard test set for numerical approximations to
   the shallow water equations in spherical geometry".
@@ -369,6 +500,25 @@ a pentagon and also tilted, so that the pentagons do not line up with the jet.
   [Perez-Becker & Showman (2013)][PerezBecker2013], "Atmospheric Heat Redistribution on Hot
   Jupiters", for how the day-night contrast depends on heating and drag.
 
+For section 10:
+
+- [Lin (2004)][Lin2004], "A 'Vertically Lagrangian' Finite-Volume Dynamical Core for Global Models";
+  [Lin (1997)][Lin1997], "A finite-volume integration method for computing pressure gradient force in
+  general vertical coordinates".
+- [Chen et al. (2013)][Chen2013], "A Control-Volume Model of the Compressible Euler Equations with a
+  Vertical Lagrangian Coordinate".
+- [Mendonça et al. (2016)][Mendonca2016], "THOR: A New and Flexible Global Circulation Model to Explore
+  Planetary Atmospheres".
+- [Jablonowski & Williamson (2006)][Jablonowski2006], "A baroclinic instability test case for atmospheric
+  model dynamical cores".
+- [Held & Suarez (1994)][Held1994], "A Proposal for the Intercomparison of the Dynamical Cores of
+  Atmospheric General Circulation Models".
+- [Heng, Menou & Phillipps (2011)][Heng2011], "Atmospheric circulation of tidally locked exoplanets: a
+  suite of benchmark tests for dynamical solvers".
+- [Reed & Jablonowski (2012)][Reed2012], "Idealized tropical cyclone simulations of intermediate
+  complexity: A test case for AGCMs".
+- [Schneider & Liu (2008)][Schneider2008], "Formation of Jets and Equatorial Superrotation on Jupiter".
+
 [Williamson1992]: https://doi.org/10.1016/S0021-9991(05)80016-6
 [Galewsky2004]: https://doi.org/10.1111/j.1600-0870.2004.00071.x
 [Tomita2001]: https://doi.org/10.1006/jcph.2001.6897
@@ -386,3 +536,12 @@ a pentagon and also tilted, so that the pentagons do not line up with the jet.
 [Scott2007]: https://doi.org/10.1175/JAS4003.1
 [Showman2011]: https://doi.org/10.1088/0004-637X/738/1/71
 [PerezBecker2013]: https://doi.org/10.1088/0004-637X/776/2/134
+[Lin2004]: https://doi.org/10.1175/1520-0493(2004)132%3C2293:AVLFDC%3E2.0.CO;2
+[Lin1997]: https://doi.org/10.1002/qj.49712354214
+[Chen2013]: https://doi.org/10.1175/MWR-D-12-00129.1
+[Mendonca2016]: https://doi.org/10.3847/0004-637X/829/2/115
+[Jablonowski2006]: https://doi.org/10.1256/qj.06.12
+[Held1994]: https://doi.org/10.1175/1520-0477(1994)075%3C1825:APFTIO%3E2.0.CO;2
+[Heng2011]: https://doi.org/10.1111/j.1365-2966.2011.18315.x
+[Reed2012]: https://doi.org/10.1029/2011MS000099
+[Schneider2008]: https://doi.org/10.1175/2008JAS2798.1
