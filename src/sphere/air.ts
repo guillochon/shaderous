@@ -297,6 +297,146 @@ export function ullrich(layers: number, push = 0, warm = 310, cold = 240, planet
   };
 }
 
+/** Jupiter's air: hydrogen and helium, under the gravity near its cloud tops. */
+export const JUPITER_AIR: AirPlanet = { radius: 7.1492e7, omega: (2 * Math.PI) / (3600 * 9.925), g: 24.8, R: 3615, cp: 12050 };
+
+/** A round storm: its center (a unit vector), the distance to its strongest wind in radii, and that wind, m/s, counterclockwise seen from above. */
+export interface AirStorm {
+  at: readonly [number, number, number];
+  size: number;
+  wind: number;
+}
+export interface SpotAir {
+  /** The jets' top speed, m/s: peak cos(lat) cos(jets lat + shift), the same at every height. */
+  peak: number;
+  jets: number;
+  shift: number;
+  /** The extra wind to the east at the bottom, m/s, around a latitude (radians), and the width of its bell. */
+  deep: number;
+  lat: number;
+  width: number;
+  storms: readonly AirStorm[];
+}
+
+/**
+ * Jets, and storms that are strongest at a fifth of the ground's pressure and fade above and below, in balance.
+ * The ground's height holds the jets up, so its pressure is even. The storms are lenses of high pressure (or low),
+ * with cold air above their middle and warm air below (or the reverse). An extra wind that grows with depth, held by
+ * air that is warmer toward the pole below, makes the potential vorticity more even across the storms' lane:
+ * without it they give their energy to waves within days. Winds that would leave the air top-heavy start weaker.
+ */
+export function spotAir(layers: number, o: SpotAir, planet: AirPlanet = JUPITER_AIR): AirSpec {
+  const K = layers;
+  const { R, cp, radius, omega } = planet;
+  const kappa = R / cp;
+  const sigma = airLevels(K);
+  const pi = Array.from(sigma, (s) => s ** kappa);
+  // At rest: 174 K at the bottom, cooling slowly to 110 K high up.
+  const temp = (s: number) => (110 ** 6 + (165 * (3 * s) ** 0.05) ** 6) ** (1 / 6);
+  const units = airUnits(planet, temp(1));
+  const { speed } = units;
+  const each = <T,>(f: (k: number) => T) => Array.from({ length: K }, (_, k) => f(k));
+  const rest = each((k) => (cp * GAUSS.reduce((m, [s, w]) => m + w * temp(sigma[k] + s * (sigma[k + 1] - sigma[k])), 0)) / meanExner(sigma[k], sigma[k + 1], kappa));
+  // How strong the storms, and the deep wind, are at a pressure: at the layers' surfaces, and their means over the layers.
+  const lens = (s: number) => (s <= 0 ? 0 : Math.exp(-((Math.log(s / 0.2) / 1.1) ** 2)) * (1 - s ** 4));
+  const soft = (y: number) => Math.log(1 + Math.exp((y + Math.log(12)) / 0.5));
+  const deep = (s: number) => (s <= 0 ? 0 : soft(Math.log(s)) / soft(0));
+  const mean = (f: (s: number) => number) => each((k) => (f(sigma[k]) + 4 * f(0.5 * (sigma[k] + sigma[k + 1])) + f(sigma[k + 1])) / 6);
+  const [lensAt, lensIn, deepAt, deepIn] = [Array.from(sigma, lens), mean(lens), Array.from(sigma, deep), mean(deep)];
+
+  // Over latitude: the ground's potential under the jets, and what the deep wind adds to it, in parts that grow as its speed and as its square.
+  const jet = (l: number) => o.peak * Math.cos(l) * Math.cos(o.jets * l + o.shift);
+  const bell = (l: number) => Math.exp(-(((l - o.lat) / o.width) ** 2));
+  const N = 20000;
+  const [under, one, two] = [new Float64Array(N + 1), new Float64Array(N + 1), new Float64Array(N + 1)];
+  for (let i = 0; i < N; i++) {
+    const l = ((i + 0.5) / N - 0.5) * Math.PI;
+    const [w, d, t, h] = [jet(l), bell(l), Math.tan(l), Math.PI / N];
+    const f = 2 * omega * Math.sin(l) * radius;
+    under[i + 1] = under[i] - h * w * (f + w * t);
+    one[i + 1] = one[i] - h * d * (f + 2 * w * t);
+    two[i + 1] = two[i] - h * d * d * t;
+  }
+  const look = (a: Float64Array, l: number) => {
+    const f = (l / Math.PI + 0.5) * N;
+    const i = Math.min(N - 1, Math.floor(f));
+    return a[i] + (f - i) * (a[i + 1] - a[i]);
+  };
+  const [one0, two0] = [look(one, o.lat), look(two, o.lat)];
+
+  // The heat that holds up a potential a F + b F^2 over the layers' surfaces, and whether it leaves each layer
+  // lighter than the one below by a fair share of what it is at rest.
+  const extra = (k: number, F: readonly number[], a: number, b: number) => (a * (F[k] - F[k + 1]) + b * (F[k] ** 2 - F[k + 1] ** 2)) / (pi[k + 1] - pi[k]);
+  const stable = (F: readonly number[], a: number, b: number) => {
+    for (let k = 1; k < K; k++) if (rest[k - 1] + extra(k - 1, F, a, b) - rest[k] - extra(k, F, a, b) < 0.2 * (rest[k - 1] - rest[k])) return false;
+    return true;
+  };
+  const most = (want: number, ok: (v: number) => boolean) => {
+    if (ok(want)) return want;
+    let [lo, hi] = [0, want];
+    for (let i = 0; i < 30; i++) {
+      const m = 0.5 * (lo + hi);
+      if (ok(m)) lo = m;
+      else hi = m;
+    }
+    return lo;
+  };
+  const D = most(o.deep, (d) => {
+    for (let i = 1; i < 180; i++) {
+      const l = (i / 180 - 0.5) * Math.PI;
+      if (!stable(deepAt, d * (look(one, l) - one0), d * d * (look(two, l) - two0))) return false;
+    }
+    return true;
+  });
+  const e = Math.exp(0.5);
+  const storms = o.storms.map((s) => {
+    const f = 2 * omega * s.at[2] * s.size * radius * e;
+    return { ...s, near: Math.cos(Math.min(Math.PI, 7 * s.size)), wind: most(s.wind, (w) => stable(lensAt, -f * w, -0.5 * w * w * e * e)) };
+  });
+
+  return {
+    ...units, layers,
+    init: {
+      ground: (_x, _y, z) => {
+        const l = Math.asin(Math.min(1, Math.max(-1, z)));
+        return (look(under, l) + D * (look(one, l) - one0) + D * D * (look(two, l) - two0)) * speed * speed;
+      },
+      sample: (x, y, z, out) => {
+        const l = Math.asin(Math.min(1, Math.max(-1, z)));
+        const c = Math.max(Math.hypot(x, y), 1e-12);
+        const [w, d] = [jet(l) / c, (D * bell(l)) / c];
+        const [a1, a2] = [D * (look(one, l) - one0), D * D * (look(two, l) - two0)];
+        let [a, b, vx, vy, vz] = [0, 0, 0, 0, 0];
+        for (const s of storms) {
+          const [px, py, pz] = s.at;
+          const dot = x * px + y * py + z * pz;
+          if (dot < s.near) continue;
+          // The wind is W r exp((1 - r^2) / 2), at r sizes from the center, and the potential is in gradient balance with it.
+          const [cx, cy, cz] = [py * z - pz * y, pz * x - px * z, px * y - py * x];
+          const sin = Math.hypot(cx, cy, cz);
+          const r = Math.atan2(sin, dot) / s.size;
+          const g = s.wind * Math.exp(0.5 * (1 - r * r));
+          const m = sin > 1e-9 ? (g * r) / sin : g / s.size;
+          vx += m * cx;
+          vy += m * cy;
+          vz += m * cz;
+          a -= 2 * omega * z * g * s.size * radius;
+          b -= 0.5 * g * g;
+        }
+        for (let k = 0; k < K; k++) {
+          const q = sigma[k + 1] - sigma[k];
+          const u = w + d * deepIn[k];
+          out[5 * k] = q;
+          out[5 * k + 1] = q * speed * (-y * u + vx * lensIn[k]);
+          out[5 * k + 2] = q * speed * (x * u + vy * lensIn[k]);
+          out[5 * k + 3] = q * speed * vz * lensIn[k];
+          out[5 * k + 4] = q * speed * speed * (rest[k] + extra(k, lensAt, a, b) + extra(k, deepAt, a1, a2));
+        }
+      },
+    },
+  };
+}
+
 /** Air at rest of one temperature (K), or with `lapse` its fall per meter up to 11 km, over ground of a given height (m). */
 export function restingAir(layers: number, T: number, lapse = 0, hill?: (x: number, y: number, z: number) => number): AirSpec {
   const p = EARTH_AIR;

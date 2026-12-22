@@ -38,6 +38,7 @@ export const PRESET_ORDER: readonly string[] = [
   'storm-track',
   'jupiter-bands',
   'great-red-spot',
+  'great-red-spot-layers',
   'planet-weather',
   // Stars and planets: single bodies in their own gravity
   'polytrope', 'polytrope-dipole', 'polytrope-random', 'polytrope-rotating', 'white-dwarf', 'sub-chandra', 'planet', 'icy-world',

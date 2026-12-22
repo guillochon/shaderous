@@ -31,7 +31,8 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **A planet's air in many layers.** A new kind of weather, `storms`: 5 to 60 layers of dry air with
   temperature, in hydrostatic balance, that move with the air and hand it across standard levels
   (after Lin 2004). In the preset `storm-track` a gust of 1 m/s on the jets of Ullrich et al. (2014)
-  grows into a line of deep storms in ten days. The view is cut at a pressure or a height (`view.level`,
+  grows into a line of deep storms in ten days, and in `great-red-spot-layers` (weather `deepspot`) Jupiter's great spot is a lens of
+  spinning air, held together by a deep wind that can be turned off. The view is cut at a pressure or a height (`view.level`,
   `view.atHeight`; link keys `level`, `levelkm`), with the temperature, wind, height of the level and the pressure at the ground as
   fields. Section shows the mean wind and temperature against latitude and height, and the query tool draws the column of air over a place.
   Checked against a float64 reference, air at rest, balanced jets, and the storm of Jablonowski & Williamson (2006), as deep as in their four models

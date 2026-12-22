@@ -3,6 +3,7 @@ import type { Gpu } from '../gpu/device';
 import type { Problem } from '../problems/types';
 import { RefAtmosphere } from '../reference/atmosphere';
 import { configFor, readTexels, type SimConfig } from '../sim';
+import { airFlow } from '../sphere/flows';
 import { jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
 import { airColumn, AirRun } from '../sphere/air_run';
 import type { GlobeGrid } from '../sphere/grid';
@@ -133,6 +134,27 @@ export const AIR_TESTS: TestDef[] = [
         });
       }
       return { pass: pass && m.north_n32 < 0.6 && m.spread_n32_hpa < 2 && m.spread_n64_hpa < 0.5 * m.spread_n32_hpa, metrics: m };
+    },
+  },
+  {
+    id: 'air-spot',
+    name: 'Air in layers: a great spot over a deep wind',
+    criterion: 'Jupiter\'s air of the preset great-red-spot-layers, 20 layers. Without storms, the jets and the deep wind stay in balance for 3 days: the wind north is under 7 m/s at n = 32 (of winds up to 200), and under half of that at n = 64. With the spot at n = 64, after 3 days its high still has over 1.3 times the largest wind north with the deep wind than without it, and the mass is kept to 1e-5',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const planet = { flow: 'deepspot', radius: 71492, day: 9.925, layers: 20 } as const;
+      for (const [name, n, over] of [['still_n32', 32, { spot: 0 }], ['still_n64', 64, { spot: 0 }], ['spot', 64, {}], ['spot_no_deep', 64, { deep: 0 }]] as const) {
+        const air = airFlow({ ...planet, ...over });
+        await withAir(gpu, air, n, { tEnd: 3 }, async (sim) => {
+          const a = await sim.diagnostics();
+          await sim.runToEnd();
+          const b = await sim.diagnostics();
+          m[`north_${name}`] = look(sim.grid, air, (await sim.readState()).u).north;
+          m[`mass_${name}`] = b.mass / a.mass - 1;
+        });
+      }
+      const mass = Object.entries(m).every(([k, v]) => !k.startsWith('mass') || Math.abs(v) < 1e-5);
+      return { pass: mass && m.north_still_n32 < 7 && m.north_still_n64 < 0.5 * m.north_still_n32 && m.north_spot > 1.3 * m.north_spot_no_deep, metrics: m };
     },
   },
   {

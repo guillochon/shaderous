@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { handed, RefAtmosphere } from '../../src/reference/atmosphere';
 import { RefShallow } from '../../src/reference/shallow';
 import { airLevels, meanExner, restingAir, ullrich, type AirSpec } from '../../src/sphere/air';
-import { AIR_CONTRAST, airFlow, airLayers } from '../../src/sphere/flows';
+import { AIR_CONTRAST, airFlow, airLayers, SPOT_LAT } from '../../src/sphere/flows';
 import { buildGlobe } from '../../src/sphere/grid';
 
 const g8 = buildGlobe(8);
@@ -183,6 +183,36 @@ describe('the storms preset’s settings', () => {
       }
     }
     expect(AIR_CONTRAST).toBe(120);
+  });
+  it('give a great spot in air that is nowhere top-heavy, however strong the winds asked for', () => {
+    const P = { flow: 'deepspot', radius: 71492, day: 9.925 } as const;
+    const strongest: number[] = [];
+    for (const s of [{ ...P, layers: 20 }, { ...P, layers: 60 }, { ...P, spot: 300, peak: 200, deep: 300 }, { ...P, radius: 2e5, day: 2, spot: 300, deep: 300 }, { ...P, radius: 1000, day: 5000, spot: 300, deep: 300 }]) {
+      const a = airFlow(s);
+      const K = a.layers;
+      const out = new Float64Array(5 * K);
+      let wind = 0;
+      for (let lat = -88; lat <= 88; lat += 4) for (const lon of [40, 42, 80, 200]) {
+        const [l, b] = [(lon * Math.PI) / 180, ((lat === -20 ? SPOT_LAT : lat) * Math.PI) / 180];
+        a.init.sample(Math.cos(b) * Math.cos(l), Math.cos(b) * Math.sin(l), Math.sin(b), out);
+        let p = 0;
+        for (let k = 0; k < K; k++) {
+          const d = out[5 * k];
+          const H = out[5 * k + 4] / d;
+          if (k) expect(H, JSON.stringify(s)).toBeLessThan(out[5 * k - 1] / out[5 * k - 5]);
+          const T = (H * meanExner(p, p + d, a.kappa)) / a.cp;
+          expect(T).toBeGreaterThan(100);
+          expect(T).toBeLessThan(300);
+          wind = Math.max(wind, Math.hypot(out[5 * k + 1], out[5 * k + 2], out[5 * k + 3]) / d / a.speed);
+          p += d;
+        }
+        expect(p).toBeCloseTo(1, 12);
+      }
+      strongest.push(wind);
+    }
+    expect(strongest[0]).toBeGreaterThan(150); // the spot's own wind and the jets', not made weaker
+    expect(strongest[0]).toBeLessThan(230);
+    expect(strongest[3]).toBeLessThan(150); // held, on a large planet that turns fast
   });
   it('hold the number of layers within what the solver takes', () => {
     expect([airLayers(undefined), airLayers({ flow: 'jet' }), airLayers({ flow: 'storms' }), airLayers({ flow: 'storms', layers: 2 }), airLayers({ flow: 'storms', layers: 900 })]).toEqual([0, 0, 30, 5, 60]);

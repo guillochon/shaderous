@@ -3,7 +3,7 @@
 Status (2026-12-22): stages 0 to 4 are built (`src/sphere/`, `src/reference/shallow.ts`,
 `src/render/globe.wgsl`, five presets, the tests `globe-*`; docs/numerics.md section
 32). Stages 5 to 7, dry air in many layers, are built too (section 10; `src/sphere/air_run.ts`, `src/reference/atmosphere.ts`, the preset
-`storm-track`, the tests `air-*`; docs/numerics.md section 33). Stage 8 is next: heating, drag and mixing. The order was
+`storm-track` and `great-red-spot-layers`, the tests `air-*`; docs/numerics.md section 33). Stage 8 is next: heating, drag and mixing. The order was
 changed the same day: many layers come before mountains (now stage 10), and an earlier stage of two layers was dropped. The box "As built" below says what differs from the text of the
 sections, which is left as planned.
 

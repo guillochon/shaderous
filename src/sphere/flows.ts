@@ -3,7 +3,7 @@
 // unless a flow says otherwise.
 import type { ShallowState } from '../reference/shallow';
 import type { UnitSystem } from '../units/units';
-import { EARTH_AIR, ullrich, type AirSpec } from './air';
+import { EARTH_AIR, JUPITER_AIR, spotAir, ullrich, type AirSpec } from './air';
 import { bankDepth, holdStorm, NO_FORCING, stormAt, type GlobeForcing, type GlobeHeat, type Storm } from './forcing';
 
 /** The Earth of the tests: radius 6371.22 km, 7.292e-5 rad/s, g = 9.80616 m/s^2 (Williamson et al. 1992). */
@@ -205,7 +205,7 @@ const spotBank = (): GlobeForcing['bank'] => {
  * the units a person would give. What is left out is the Earth's, or off.
  */
 export interface GlobeSetup {
-  flow?: 'jet' | 'zonal' | 'rest' | 'spot' | 'storms';
+  flow?: 'jet' | 'zonal' | 'rest' | 'spot' | 'storms' | 'deepspot';
   /** The jets' top speed, m/s. */
   peak?: number;
   /** The hill in the depth that sets the jet stream off, m. */
@@ -226,22 +226,34 @@ export interface GlobeSetup {
   /** Random eddies: the rms wind they would stir up in a day from rest, m/s, and how many waves of them go around the planet. */
   stir?: number;
   eddies?: number;
-  /** 'storms', air in many layers (src/sphere/air.ts): how many; the push that sets the jets off, m/s; and the air's temperature near the ground at the equator and the poles, K. */
+  /** Air in many layers (src/sphere/air.ts): how many; for 'storms' the push that sets the jets off, m/s; and the air's temperature near the ground at the equator and the poles, K. */
   layers?: number;
   push?: number;
   warm?: number;
   cold?: number;
+  /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
+  deep?: number;
 }
-export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot', 'storms'] as const;
+export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot', 'storms', 'deepspot'] as const;
+/** The flows of air in many layers (src/sphere/air.ts); the others are one layer of fluid. */
+export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'deepspot'];
 /** Layers of a planet's air where the setup gives none. */
 export const AIR_LAYERS = 30;
 /** Whether a planet has air in many layers, and how many: 0 for one layer of fluid. */
-export const airLayers = (s: GlobeSetup | undefined): number => (s?.flow === 'storms' ? Math.min(60, Math.max(5, Math.round(s.layers ?? AIR_LAYERS))) : 0);
+export const airLayers = (s: GlobeSetup | undefined): number => (s && AIR_FLOWS.includes(s.flow) ? Math.min(60, Math.max(5, Math.round(s.layers ?? AIR_LAYERS))) : 0);
 /** The most the equator may be warmer than the poles, K: the balanced air was checked up to it, with no temperature under 100 K. */
 export const AIR_CONTRAST = 120;
 /** The state a planet's air in many layers starts from. */
 export function airFlow(s: GlobeSetup): AirSpec {
   const p = planetOf(s);
+  if (s.flow === 'deepspot') {
+    // (The jets are moved so that the spot sits beside a westward one, where the wind's own curve makes up for part of the change of the spin with latitude.)
+    const rad = Math.PI / 180;
+    return spotAir(airLayers(s), {
+      peak: s.peak ?? 80, jets: SPOT_JETS, shift: 45 * rad, deep: s.deep ?? 200, lat: SPOT_LAT * rad, width: 0.25,
+      storms: SPOT_STORMS.map(([lon, size, share]) => ({ at: place(lon, SPOT_LAT), size, wind: share * (s.spot ?? 120) })),
+    }, { ...JUPITER_AIR, radius: p.radius, omega: p.omega });
+  }
   const warm = s.warm ?? 310;
   return ullrich(airLayers(s), s.push ?? 1, warm, Math.min(warm, Math.max(s.cold ?? 240, warm - AIR_CONTRAST)), { ...EARTH_AIR, radius: p.radius, omega: p.omega });
 }
@@ -258,7 +270,7 @@ const planetOf = (s: GlobeSetup) => ({
 export function globeUnitSystem(s: GlobeSetup): UnitSystem {
   const p = planetOf(s);
   // (Air in many layers: its unit of pressure is the ground's mean, 1000 hPa, whose weight is that of p / g on each square meter.)
-  const column = airLayers(s) ? 1e5 / EARTH_AIR.g : p.wave ** 2 / EARTH.g;
+  const column = airLayers(s) ? 1e5 / (s.flow === 'deepspot' ? JUPITER_AIR : EARTH_AIR).g : p.wave ** 2 / EARTH.g;
   return { name: 'planet', length: p.radius, mass: column * p.radius ** 2, time: DAY };
 }
 

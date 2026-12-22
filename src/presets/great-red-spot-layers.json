@@ -1,0 +1,98 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "great-red-spot-layers",
+  "name": "Great red spot",
+  "group": "Weather on a planet",
+  "family": "great-red-spot",
+  "familyName": "Great red spot",
+  "variant": "In many layers",
+  "blurb": "The great spot with its depth: a lens of spinning air between two of Jupiter’s jets, in 20 layers. Surfaces of equal spin show it from the side as well as from above. It sheds a long wake and drifts toward the equator over ten days.",
+  "about": [
+    "Pictures of Jupiter show the tops of its clouds, so they show the Great Red Spot from above. This setup gives the storm a depth. It starts as a flat lens of spinning air, thousands of miles wide and tens of miles thick, that lies between two jets blowing opposite ways. Seven smaller storms share its lane around the planet.\n\nThe colored surfaces join the places where the air spins equally fast: red where it turns counterclockwise, as the spot does, and blue where it turns clockwise. The spot appears as shells, one inside another. In the first days it sheds a long wake to the east, and air that spins the other way wraps around it. The spot then stays in one piece for the rest of the ten days, but it weakens and drifts toward the equator.\n\nHeights are drawn 100 times larger than they are, because at its true scale the air would be about as thin as a coat of paint on the globe. Turn the globe to see the spot from the side, or change Exaggeration. Set the deep wind to zero and start again to see a spot that does not last. The real spot has been watched for well over a century, and the space probe Juno found that it reaches far below the clouds, much deeper than the air in this run.",
+    "The run solves the hydrostatic equations of dry air over a whole sphere, in 20 layers that move with the air. A layer has the mass $\\delta p$ (the pressure across it), the wind $\\mathbf{v}$ and the potential temperature $\\theta$:\n\n$$\\frac{\\partial\\,\\delta p}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial(\\delta p\\,\\theta)}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\theta\\,\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial \\mathbf{v}}{\\partial t} + \\mathbf{v}\\cdot\\nabla\\mathbf{v} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times\\mathbf{v} - \\nabla\\Phi - c_p\\theta\\,\\nabla\\Pi$$\n\nHere $\\phi$ is the latitude, $\\Phi$ the height times gravity, and $\\Pi = (p/p_0)^{R/c_p}$. The planet has Jupiter's radius of 71,492 km and turns once in 9.925 hours. Its air has $R = 3615$ and $c_p = 12050$ J/kg/K under a gravity of 24.8 m/s². The air ends at a floor where the pressure is 1000 hPa. At rest it would be 174 K there and cool slowly to 110 K at the top. These are rough values, and air this stable is a simplification: on Jupiter the air is thought to be well mixed below the clouds.\n\nThe jets blow at $80\\cos\\phi\\cos(14\\phi + 45^\\circ)$ m/s at every height, and the height of the floor balances them. The spot is centered 19.3 degrees south. Its strongest wind, 120 m/s, is 0.07 planet radii (5000 km) from the center at a pressure of 200 hPa, and fades to nothing at the floor. The small storms have 60 or 72 m/s at 0.025 to 0.035 radii. Each is a high in balance with its wind, with cold air above its middle and warm air below.\n\nAn extra wind to the east grows with depth, to 200 m/s at the floor under the spot. It is our choice, found by trial, and not a measured wind. To balance it, the air near the floor ranges from about 150 K north of the spot to 233 K near the south pole, a contrast that Jupiter does not have. A storm spreads its energy into waves because the spin along the vertical changes with latitude. The deep wind and the place beside a westward jet offset most of that change. Without the deep wind the jets pulled the spot into streaks by day 4 in our test.\n\nThe grid has 163,842 cells about 630 km apart, so the spot is about eight cells in radius. A run with 16 times the cells and 24 layers showed the same history with much finer filaments, and its spot was near 11 degrees south on day 10. The run stops there. There are no clouds, heating, friction or deeper air, so it shows how such a storm is built and how it can come apart. It does not show why the real spot stays at its latitude.",
+    "**Physics:** Wikipedia, [Great Red Spot](https://en.wikipedia.org/wiki/Great_Red_Spot#Internal_depth_and_structure), on its depth, [Thermal wind](https://en.wikipedia.org/wiki/Thermal_wind#Physical_explanation), on how the temperature sets the change of the wind with height, and [Rossby wave](https://en.wikipedia.org/wiki/Rossby_wave#Atmospheric_waves), on the waves that wear a storm down.\n\n**Numerics and code:** Harris et al. (2021), [A Scientific Description of the GFDL Finite-Volume Cubed-Sphere Dynamical Core](https://github.com/NOAA-GFDL/GFDL_atmos_cubed_sphere/blob/main/docs/fv3_technical_2021.pdf), sections 5.1 (page 40) and 5.3 (page 44), on layers that move with the air.\n\n**Research:** Zhang & Marcus (2023), [Stable 3-dimensional Vortex Families Consistent with Jovian Observations Including the Great Red Spot](https://arxiv.org/abs/2310.01435), who computed storms that last in three dimensions. Hassanzadeh et al. (2012), [The Universal Aspect Ratio of Vortices in Rotating Stratified Flows: Theory and Simulation](https://arxiv.org/abs/1203.1561), on how thick such a lens is. Neither uses the state that this run starts from."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "supports2d": true,
+    "globe": {
+      "flow": "deepspot",
+      "layers": 20,
+      "radius": 71492,
+      "day": 9.925,
+      "peak": 80,
+      "spot": 120,
+      "deep": 200
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": 10
+  },
+  "featured": [
+    {
+      "path": "domain.globe.deep",
+      "id": "deep",
+      "label": "Deep wind (m/s)",
+      "min": 0,
+      "max": 300,
+      "step": 10,
+      "tip": "The extra wind to the east below the spot. Without it, the spot breaks up into waves within days"
+    },
+    {
+      "path": "domain.globe.spot",
+      "id": "spot",
+      "label": "Spot’s wind (m/s)",
+      "min": 0,
+      "max": 200,
+      "step": 10,
+      "tip": "The strongest wind around the great spot, at the height where it is strongest"
+    },
+    {
+      "path": "domain.globe.peak",
+      "id": "peak",
+      "label": "Jet speed (m/s)",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "tip": "The top speed of the jets"
+    }
+  ],
+  "view": {
+    "field": 11,
+    "colormap": "coolwarm",
+    "log": false,
+    "lo": -5.2,
+    "hi": 5.2,
+    "mode": "volume",
+    "pitch": -0.6,
+    "dist": 1.6,
+    "level": 200,
+    "airVolume": true,
+    "airHeight": 100,
+    "contours": true,
+    "nContours": 3,
+    "surfaceOpacity": 0.75,
+    "fog": false
+  }
+}

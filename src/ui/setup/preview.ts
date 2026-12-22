@@ -729,7 +729,7 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
         const most = globe.contrast;
         note.textContent = [
           globe.fastest > 0 ? `Red blows east and blue west, up to ${globe.fastest.toFixed(0)} m/s.` : '',
-          globe.kelvin ? `Bright is warm and dark is cold: ${globe.kelvin[0].toFixed(0)} to ${globe.kelvin[1].toFixed(0)} K. The push is not drawn.` : globe.heat ? `Bright is thick, for warm air, and dark is thin: the colors span ${+Math.max(0, 1 - most).toFixed(2)} to ${+(1 + most).toFixed(2)} mean depths.` : '',
+          globe.kelvin ? `Bright is warm and dark is cold: ${globe.kelvin[0].toFixed(0)} to ${globe.kelvin[1].toFixed(0)} K.${spec_.domain.globe.flow === 'storms' ? ' The push is not drawn.' : ''}` : globe.heat ? `Bright is thick, for warm air, and dark is thin: the colors span ${+Math.max(0, 1 - most).toFixed(2)} to ${+(1 + most).toFixed(2)} mean depths.` : '',
           !globe.kelvin && (spec_.domain.globe.stir ?? 0) > 0 ? 'The random eddies are not drawn.' : '',
         ].filter(Boolean).join(' ');
         redraw();

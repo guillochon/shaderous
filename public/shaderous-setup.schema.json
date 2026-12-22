@@ -371,10 +371,11 @@
         "zonal",
         "rest",
         "spot",
-        "storms"
+        "storms",
+        "deepspot"
        ],
        "title": "Weather",
-       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; or air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014)"
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
       },
       "peak": {
        "type": "number",
@@ -424,6 +425,13 @@
        "description": "The temperature of the air near the ground at the poles, at most 120 K below the equator’s",
        "minimum": 180,
        "maximum": 340
+      },
+      "deep": {
+       "type": "number",
+       "title": "Deep wind (m/s)",
+       "description": "An extra wind to the east under the spot, strongest at the bottom of the air. It makes up for the change of the planet’s spin with latitude, which would otherwise break the spot up into waves within days. A wind that would leave the air top-heavy starts weaker",
+       "minimum": 0,
+       "maximum": 300
       },
       "radius": {
        "type": "number",

@@ -130,6 +130,10 @@ describe('the setup dialog on a planet', () => {
     for (const p of ['layers', 'push', 'warm', 'cold']) expect(air).toContain(`domain.globe.${p}`);
     for (const p of ['wave', 'heat', 'contrast', 'stir', 'tDrag', 'peak']) expect(air).not.toContain(`domain.globe.${p}`);
     expect(paths('jet-stream')).not.toContain('domain.globe.layers');
+    const spot = paths('great-red-spot-layers');
+    for (const p of ['layers', 'peak', 'spot', 'deep']) expect(spot).toContain(`domain.globe.${p}`);
+    for (const p of ['push', 'warm', 'cold', 'wave', 'heat']) expect(spot).not.toContain(`domain.globe.${p}`);
+    expect(paths('great-red-spot')).not.toContain('domain.globe.deep');
     const s = spec('storm-track');
     s.domain!.globe!.cold = 150;
     expect(checkSetup(s).map((i) => i.text)).toEqual(['The poles are held at 190 K, 120 K below the equator']);

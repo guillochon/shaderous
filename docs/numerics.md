@@ -6547,6 +6547,15 @@ changed the largest wind by less than 0.02 m/s, and straight lines in place of t
 
   The south half has no push, so what appears there is the error of the grid.
 
+**A great spot in layers** (`spotAir`, the preset `great-red-spot-layers`). Jets of the same speed at every height are balanced by the height
+of the ground, so its pressure is even. A storm adds the potential $`aF(p) + bF(p)^2`$, with $`F`$ its strength with pressure (1 or so at 0.2 of the ground's, 0 at
+the ground) and $`a`$, $`b`$ those of a wind $`W r\,e^{(1-r^2)/2}`$ in gradient balance. The heat of each layer follows from
+$`\Delta\Phi = -H\,\Delta\Pi`$. A wind to the east that grows with depth is balanced in the same way, and evens out the potential vorticity
+of the storm's lane. A wind that would leave less than a fifth of the air's stability at rest between two layers is made weaker.
+At $`n = 128`$ with 20 layers, without that deep wind, the largest spin at 300 hPa fell from $`7.9`$ to $`4.5\times10^{-5}`$ 1/s in 4 days as the spot
+was pulled into streaks. With 200 m/s of it the spot stayed whole for 10 days, at $`8.4\times10^{-5}`$ on day 4 and $`5.5\times10^{-5}`$ on day 8;
+at $`n = 512`$ with 24 layers these are $`8.3`$ and $`5.7\times10^{-5}`$. It drifts from 19 to 11 degrees south.
+
 **Cost.** About 10 ns for each cell of each layer and step on an RTX 3080 that other programs were also using: ten days
 at $`n = 64`$ with 20 layers took 58 s, and at 128 six minutes.
 

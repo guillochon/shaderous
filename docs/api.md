@@ -672,7 +672,7 @@ The state at a list of points `[x, y, z]`. Each point returns `rho`, `press`, `v
 `r0`, `temp` (and `tempK` with physical units, as for `slice`; `entropy` and `vapor` in an ANEOS
 run), `level`, and `X`, the species'
 mass fractions by name, when the run has species. On a planet it also gives `lonLat` and the vorticity and its kin. A planet's air in many layers
-(`domain.globe.flow` `storms`) has `groundPressure` in place of the depth, and `air`: the `temperature` (K) at
+(`domain.globe.flow` `storms` or `deepspot`) has `groundPressure` in place of the depth, and `air`: the `temperature` (K) at
 the level the view is cut at, `groundPressure` in units of 1000 hPa, the `level` itself (its height in km, or its pressure where the view is cut at a height), and
 `column`, the air over the place from the top layer down: `pressure` (hPa), `height` (km), `temperature`
 (K), and the wind `east` and `north` (code units: radii a day).
