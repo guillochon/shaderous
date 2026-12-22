@@ -378,7 +378,7 @@
       "peak": {
        "type": "number",
        "title": "Jet speed (m/s)",
-       "description": "The jets’ top speed",
+       "description": "The jets’ top speed. A jet stream faster than the layer can hold in balance starts slower",
        "minimum": 0,
        "maximum": 200
       },
@@ -431,7 +431,7 @@
       "contrast": {
        "type": "number",
        "title": "Heating contrast",
-       "description": "How far the depth that heating asks for rises above the mean where it is warmest, in mean depths (a warm equator: from pole to equator)",
+       "description": "How far the depth that heating asks for rises above the mean where it is warmest, in mean depths (a warm equator: from pole to equator). Above 1, a planet locked to its star would lose all of the layer on its night side but for the wind that feeds it: it is held near a hundredth of the mean depth",
        "minimum": 0,
        "maximum": 1.5
       },
@@ -1953,7 +1953,7 @@
       "projection"
      ],
      "title": "Opening view",
-     "description": "How the gas is drawn when the setup opens in 3D"
+     "description": "How the gas is drawn when the setup opens in 3D. On a planet, Volume is the globe and Slice its flat map"
     },
     "axis": {
      "enum": [

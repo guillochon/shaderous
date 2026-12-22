@@ -12,7 +12,7 @@ import type { PointMass } from '../problems/types';
 import { COMPOSITIONS, composition, type Composition } from '../units/composition';
 import { codeG, type UnitSystem } from '../units/units';
 import { compileSetup, setupScales } from './compile';
-import { FACTS, PART_OPTIONS, ruleIssues, type Issue } from './options';
+import { FACTS, OPTIONS, PART_OPTIONS, ruleIssues, worksOnGlobe, type Issue, type Option } from './options';
 import { buildBodies, partIds, type Bodies, type BuiltStar } from './parts/bodies';
 import { FLOWS, flowValues } from './parts/flow';
 import { NET_SPECIES } from '../burn/network';
@@ -20,6 +20,8 @@ import { eggleton } from '../problems/roche';
 import { ANEOS_MATERIALS } from '../eos/aneos';
 import { speciesMaterials, speciesNuclides } from '../species/mixture';
 import type { DiskPart, OrbitPart, Part, SetupSpec } from './spec';
+import { getPath } from './spec';
+import { GLOBE_RES } from '../sphere/shape';
 import { unitSystem } from './units';
 import { configFor, metricOf } from '../sim';
 import { metricAt } from '../reference/gr_metric';
@@ -318,6 +320,11 @@ function checkBodies(spec: SetupSpec, built: BuiltSetup, out: Issue[]): void {
  * Everything wrong with a setup: errors stop Apply, warnings do not. `env.memory` is what the
  * page says the grid needs and may take.
  */
+/** What a planet's own document may say of its layer: the solver fixes them (compile.ts). */
+const GLOBE_FIXED = new Set(['domain.ndim', 'domain.supports1d', 'domain.supports2d', 'domain.bc', 'physics.eos', 'physics.eosParams.gamma']);
+/** Whether an option is set to something other than its default or off. */
+const idleValue = (o: Option, v: unknown) => v !== undefined && v !== null && v !== false && v !== 0 && v !== 'off' && v !== 'none' && String(v) !== String(o.default);
+
 export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
   const out: Issue[] = [];
   const guard = (what: () => void) => {
@@ -329,6 +336,22 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
   };
   guard(() => out.push(...ruleIssues(spec)));
   if (env.refusal) out.push({ level: 'error', text: env.refusal });
+  // A planet's layer of fluid has its own gas, gravity and grid (options.ts worksOnGlobe): what else
+  // a document sets is refused by its solver (above) or does nothing.
+  guard(() => {
+    if (!spec.domain?.globe) return;
+    if (partsOf(spec).length) out.push({ level: 'error', path: 'parts', text: 'A layer of fluid on a planet takes no objects' });
+    const idle = OPTIONS.filter((o) => !worksOnGlobe(o.path) && !GLOBE_FIXED.has(o.path) && idleValue(o, getPath(spec, o.path))).map((o) => o.label);
+    // Around the equator there are 5 n cells: eddies of fewer than six a wave stir the grid, not the air.
+    const { stir = 0, eddies = 42 } = spec.domain.globe;
+    const n = spec.domain.n ?? 128;
+    const most = Math.floor((5 * n) / 6);
+    if (stir > 0 && eddies > most) {
+      const enough = GLOBE_RES.find((m) => (5 * m) / 6 >= eddies);
+      out.push({ level: 'warning', path: 'domain.globe.eddies', text: `Eddies of ${eddies} waves around the planet are too small for this grid, which holds at most ${most}: they stir single cells${enough ? `. A grid of ${(10 * enough * enough + 2).toLocaleString('en-US')} cells holds them` : ''}` });
+    }
+    if (idle.length) out.push({ level: 'warning', text: `These settings do nothing on a planet: ${idle.join(', ')}` });
+  });
   // A shearing box's equilibrium is the background flow v_y = -q Omega x: gas started at rest
   // is flung about by the tidal and Coriolis forces (densities 0.4 to 6 in a box of uniform gas).
   guard(() => {

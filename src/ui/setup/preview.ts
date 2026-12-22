@@ -19,6 +19,7 @@ import { buildSetupBodies, type BuiltSetup } from '../../setup/check';
 import { BC_CHOICES } from '../../setup/options';
 import type { DiskPart, Part, SetupSpec, Shape, Vec3 } from '../../setup/spec';
 import { h } from './forms';
+import { drawGlobe, globePictures, type GlobePictures } from './globe_preview';
 
 // ---- the bodies as point masses ----
 
@@ -660,12 +661,14 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
   const time = h('input', { type: 'number', id: 'sp-time', min: 0, step: 'any', 'data-factor': 2, inputmode: 'decimal' });
   const note = h('p', { class: 'sp-note' });
   const captions = [h('div', { class: 'sp-cap', text: 'From above (x, y)' }), h('div', { class: 'sp-cap', text: 'From the side (x, z)' })];
-  const el = h('div', { class: 'sp' },
-    captions[0], views[0].canvas, captions[1], views[1].canvas,
-    h('label', { class: 'f', for: 'sp-time', title: 'How long the paths of the bodies are followed, in code units of time. The bodies move as point masses: no gas pulls on them here. Empty: the setup’s dynamical time, or one orbit' }, h('span', { text: 'Paths for time' }), time),
-    note);
+  const boxCaptions = captions.map((c) => c.textContent!);
+  const boxLabels = views.map((v) => v.canvas.getAttribute('aria-label')!);
+  const timeRow = h('label', { class: 'f', for: 'sp-time', title: 'How long the paths of the bodies are followed, in code units of time. The bodies move as point masses: no gas pulls on them here. Empty: the setup’s dynamical time, or one orbit' }, h('span', { text: 'Paths for time' }), time);
+  const el = h('div', { class: 'sp' }, captions[0], views[0].canvas, captions[1], views[1].canvas, timeRow, note);
 
   let scene: Scene | null = null;
+  /** a planet's pictures, in place of the box's */
+  let globe: GlobePictures | null = null;
   let paths: number[][][] = [];
   let extent = 0.55;
   /** what the pointer is over, and what was last taken hold of (keyOf) */
@@ -694,6 +697,15 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
 
   const redraw = () => {
     fit();
+    if (globe) {
+      const top = Math.max(globe.fastest, 1e-3);
+      drawGlobe(views[0].canvas, globe.wind, -top, top, 'coolwarm');
+      if (globe.heat) {
+        const c = globe.contrast;
+        drawGlobe(views[1].canvas, globe.heat, Math.max(0, 1 - c), 1 + c, 'inferno');
+      }
+      return;
+    }
     if (!scene) return;
     views.forEach((v, i) => {
       if (!v.canvas.hidden) draw(v, scene!, paths, extent, i === 0, hover, picked);
@@ -702,7 +714,30 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
 
   const compute = () => {
     if (!spec_) return;
+    globe = null;
+    timeRow.hidden = !!spec_.domain?.globe;
     try {
+      if (spec_.domain?.globe) {
+        scene = null;
+        paths = [];
+        globe = globePictures(spec_);
+        views[0].canvas.hidden = !(globe.fastest > 0);
+        views[1].canvas.hidden = captions[1].hidden = !globe.heat;
+        captions[0].textContent = globe.fastest > 0 ? 'The wind it starts with' : 'It starts at rest';
+        captions[1].textContent = 'The depth that heating pulls it toward';
+        views.forEach((v, i) => v.canvas.setAttribute('aria-label', captions[i].textContent!));
+        const most = globe.contrast;
+        note.textContent = [
+          globe.fastest > 0 ? `Red blows east and blue west, up to ${globe.fastest.toFixed(0)} m/s.` : '',
+          globe.heat ? `Bright is thick, for warm air, and dark is thin: the colors span ${+Math.max(0, 1 - most).toFixed(2)} to ${+(1 + most).toFixed(2)} mean depths.` : '',
+          (spec_.domain.globe.stir ?? 0) > 0 ? 'The random eddies are not drawn.' : '',
+        ].filter(Boolean).join(' ');
+        redraw();
+        return;
+      }
+      views[0].canvas.hidden = false;
+      captions.forEach((c, i) => (c.textContent = boxCaptions[i]));
+      views.forEach((v, i) => v.canvas.setAttribute('aria-label', boxLabels[i]));
       scene = sceneOf(spec_);
       const typed = time.value.trim() === '' ? NaN : Number(time.value);
       const guess = spec_.run?.tDyn ?? guessTime(scene);

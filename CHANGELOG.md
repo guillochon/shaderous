@@ -20,6 +20,10 @@ What changed in each release of Shaderous. A release's section here is the body 
   `great-red-spot`; `planet-weather`, a planet of your own; and `jet-stream`, the unstable jet of Galewsky,
   Scott & Polvani (2004). The solver is checked against a float64 reference and the standard tests (the
   `globe-*` validation tests; docs/numerics.md section 32).
+  The Setup dialog of a planet shows only the settings that its solver reads, on two pages, and previews
+  the wind that the layer starts with and the depth that heating pulls it toward. Planets at the ends of
+  the settings (very large, fast-spinning, strongly heated, winds faster than the waves) run on. `npm run random-test --
+  --planets` draws random planets.
 - **Cell boundaries.** A Cells checkbox beside the picture (`showCells`, link key `cells`) draws the
   boundaries of the grid's cells: in a slice, each at its own size on an adaptive mesh and curved on a
   spherical grid, and the hexagons of a planet, on the globe and on its flat map. The lines show where

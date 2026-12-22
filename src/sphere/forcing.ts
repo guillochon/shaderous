@@ -27,6 +27,22 @@ export interface GlobeForcing {
 
 export const NO_FORCING: GlobeForcing = { heat: 'none', heatRate: 0, contrast: 0, dragRate: 0, stir: 0, eddies: 42, seed: 1, deep: 0, jets: 0, bank: { size: 0, lat: 0, width: 1 } };
 
+/**
+ * The least depth a step leaves in a cell: a twentieth of what it had, and a ten-thousandth of the
+ * mean. Wind faster than the waves can drain a cell; one that would fall below this keeps the wind
+ * it had, for its momentum over a sliver of depth would be a wind without bound.
+ */
+export const leastDepth = (h: number): number => Math.max(0.05 * h, 1e-4);
+
+/**
+ * The longest step (days) that follows the layer's own clocks, whatever its cells and waves allow:
+ * half a radian of the planet's turn, and the times of the heating and the drag. The half step
+ * ahead that the fluxes are taken at is explicit, and past these it overshoots.
+ */
+export function longestStep(f: GlobeForcing, omega: number): number {
+  return Math.min(0.5 / Math.max(Math.abs(omega), 1e-30), 1 / Math.max(f.heat === 'none' ? 0 : f.heatRate, 1e-30), 1 / Math.max(f.dragRate, 1e-30));
+}
+
 /** The 12 floats that follow the map's size in the uniform (common.wgsl). */
 export function packForcing(f: GlobeForcing): Float32Array<ArrayBuffer> {
   return new Float32Array([
@@ -44,6 +60,19 @@ export function balancedDepth(f: GlobeForcing, omega: number, t: number, x: numb
     case 'equator': return 1 + f.contrast * (1 / 3 - z * z);
     default: return 1;
   }
+}
+
+/**
+ * The depth that a layer of depth `h` is really pulled toward. A strong pattern asks for less than
+ * nothing on the night side (Showman & Polvani 2011 go to a contrast of 1.25), and cools a layer that
+ * the wind does not feed until none is left: below 5% of the mean depth it is pulled less and less far,
+ * and at 1% no thinner.
+ */
+export const THIN_LAYER = 0.01;
+export function heatingGoal(goal: number, h: number): number {
+  const s = Math.min(1, Math.max(0, (h / THIN_LAYER - 1) / 4));
+  const w = s * s * (3 - 2 * s);
+  return Math.max(goal, THIN_LAYER) * (1 - w) + goal * w;
 }
 
 /**

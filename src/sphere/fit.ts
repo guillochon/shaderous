@@ -11,24 +11,36 @@ export interface GlobeWeights {
   face: Float64Array;
 }
 
-/** Solve the small symmetric system A x = B for several right-hand sides, in place (Gauss-Jordan with pivoting). */
-function solve(A: number[][], B: number[][]): number[][] {
-  const n = A.length;
+/**
+ * Solve the small symmetric system A x = B (n unknowns, `sides` right-hand sides, both by rows, n and 6
+ * to a row) in place, by Gauss-Jordan with pivoting: B becomes x.
+ */
+function solve(n: number, sides: number, A: Float64Array, B: Float64Array): void {
   for (let i = 0; i < n; i++) {
     let p = i;
-    for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
-    [A[i], A[p]] = [A[p], A[i]];
-    [B[i], B[p]] = [B[p], B[i]];
-    const d = A[i][i];
+    for (let r = i + 1; r < n; r++) if (Math.abs(A[r * n + i]) > Math.abs(A[p * n + i])) p = r;
+    if (p !== i) {
+      for (let c = 0; c < n; c++) {
+        const t = A[i * n + c];
+        A[i * n + c] = A[p * n + c];
+        A[p * n + c] = t;
+      }
+      for (let c = 0; c < sides; c++) {
+        const t = B[i * 6 + c];
+        B[i * 6 + c] = B[p * 6 + c];
+        B[p * 6 + c] = t;
+      }
+    }
+    const d = A[i * n + i];
     for (let r = 0; r < n; r++) {
       if (r === i) continue;
-      const f = A[r][i] / d;
+      const f = A[r * n + i] / d;
       if (f === 0) continue;
-      for (let c = i; c < n; c++) A[r][c] -= f * A[i][c];
-      for (let c = 0; c < B[r].length; c++) B[r][c] -= f * B[i][c];
+      for (let c = i; c < n; c++) A[r * n + c] -= f * A[i * n + c];
+      for (let c = 0; c < sides; c++) B[r * 6 + c] -= f * B[i * 6 + c];
     }
   }
-  return B.map((row, i) => row.map((v) => v / A[i][i]));
+  for (let i = 0; i < n; i++) for (let c = 0; c < sides; c++) B[i * 6 + c] /= A[i * n + i];
 }
 
 /** Each cell's second moments about its centroid, over its area: xx, xy, xz, yy, yz, zz. */
@@ -76,61 +88,100 @@ export function globeWeights(g: GlobeGrid, fit: GlobeFit): GlobeWeights {
   const face = new Float64Array(36 * g.cells);
   const quad = fit === 'quadratic';
   const M3 = quad ? moments(g) : null;
+  const U = quad ? 5 : 2;
+  // (Nothing is allocated for a cell: a grid has up to millions, and small arrays took most of the time.)
+  const rows = new Float64Array(6 * 5); // the basis at each neighbor
+  const A = new Float64Array(U * U);
+  const X = new Float64Array(U * 6); // X[6 unknown + neighbor]
+  const w = new Float64Array(5);
+  const own = new Float64Array(3);
+  const o = new Float64Array(3);
+  // The tangent plane's axes at the cell in hand, and its size.
+  let [ax, ay, az, bx, by, bz, h] = [0, 0, 0, 0, 0, 0, 1];
+  /** The basis at a point of the sphere, in the cell's plane, into w. */
+  const basis = (p: Float64Array, q: number) => {
+    let x = p[q] * ax + p[q + 1] * ay + p[q + 2] * az;
+    let y = p[q] * bx + p[q + 1] * by + p[q + 2] * bz;
+    const s = Math.sqrt(x * x + y * y);
+    const k = s > 0 ? Math.asin(Math.min(1, s)) / s / h : 0;
+    x *= k;
+    y *= k;
+    w[0] = x;
+    w[1] = y;
+    if (quad) {
+      w[2] = 0.5 * x * x;
+      w[3] = x * y;
+      w[4] = 0.5 * y * y;
+    }
+  };
+  /** A cell's moments in the plane's axes: xx, xy, yy. */
+  const plane = (M: Float64Array, b: number, out: Float64Array) => {
+    const q = 6 * b;
+    const [ux, uy, uz] = [M[q] * ax + M[q + 1] * ay + M[q + 2] * az, M[q + 1] * ax + M[q + 3] * ay + M[q + 4] * az, M[q + 2] * ax + M[q + 4] * ay + M[q + 5] * az];
+    const [vx, vy, vz] = [M[q] * bx + M[q + 1] * by + M[q + 2] * bz, M[q + 1] * bx + M[q + 3] * by + M[q + 4] * bz, M[q + 2] * bx + M[q + 4] * by + M[q + 5] * bz];
+    out[0] = (ax * ux + ay * uy + az * uz) / (h * h);
+    out[1] = (ax * vx + ay * vy + az * vz) / (h * h);
+    out[2] = (bx * vx + by * vy + bz * vz) / (h * h);
+  };
   for (let c = 0; c < g.cells; c++) {
     const m = g.nbr[6 * c + 5] < 0 ? 5 : 6;
-    const r = [g.center[3 * c], g.center[3 * c + 1], g.center[3 * c + 2]];
-    // Two axes of the tangent plane.
-    const ax = Math.abs(r[0]) < 0.6 ? [1, 0, 0] : [0, 1, 0];
-    const d0 = ax[0] * r[0] + ax[1] * r[1] + ax[2] * r[2];
-    let e1 = ax.map((v, a) => v - d0 * r[a]);
-    const l1 = Math.hypot(...e1);
-    e1 = e1.map((v) => v / l1);
-    const e2 = [r[1] * e1[2] - r[2] * e1[1], r[2] * e1[0] - r[0] * e1[2], r[0] * e1[1] - r[1] * e1[0]];
-    const h = Math.sqrt(g.area[c]);
-    const local = (p: Float64Array, q: number): [number, number] => {
-      const x = p[q] * e1[0] + p[q + 1] * e1[1] + p[q + 2] * e1[2];
-      const y = p[q] * e2[0] + p[q + 1] * e2[1] + p[q + 2] * e2[2];
-      const s = Math.hypot(x, y);
-      const k = s > 0 ? Math.asin(Math.min(1, s)) / s / h : 0;
-      return [x * k, y * k];
-    };
-    const U = quad ? 5 : 2;
-    const basis = (x: number, y: number) => (quad ? [x, y, 0.5 * x * x, x * y, 0.5 * y * y] : [x, y]);
-    const rows: number[][] = [];
-    // A cell's moments in the plane's axes: xx, xy, yy.
-    const plane = (b: number): [number, number, number] => {
-      const q = 6 * b;
-      const dot = (u: number[], v: number[]) => (u[0] * (M3![q] * v[0] + M3![q + 1] * v[1] + M3![q + 2] * v[2]) + u[1] * (M3![q + 1] * v[0] + M3![q + 3] * v[1] + M3![q + 4] * v[2]) + u[2] * (M3![q + 2] * v[0] + M3![q + 4] * v[1] + M3![q + 5] * v[2])) / (h * h);
-      return [dot(e1, e1), dot(e1, e2), dot(e2, e2)];
-    };
-    const own = quad ? plane(c) : [0, 0, 0];
+    const rx = g.center[3 * c], ry = g.center[3 * c + 1], rz = g.center[3 * c + 2];
+    // Two axes of the tangent plane: x or y less its part along the radius, and the one across both.
+    const alongX = Math.abs(rx) < 0.6;
+    const d0 = alongX ? rx : ry;
+    ax = (alongX ? 1 : 0) - d0 * rx;
+    ay = (alongX ? 0 : 1) - d0 * ry;
+    az = -d0 * rz;
+    const l1 = Math.sqrt(ax * ax + ay * ay + az * az);
+    ax /= l1;
+    ay /= l1;
+    az /= l1;
+    bx = ry * az - rz * ay;
+    by = rz * ax - rx * az;
+    bz = rx * ay - ry * ax;
+    h = Math.sqrt(g.area[c]);
+    if (M3) plane(M3, c, own);
     for (let k = 0; k < m; k++) {
-      const w = basis(...local(g.center, 3 * g.nbr[6 * c + k]));
-      if (quad) {
-        const o = plane(g.nbr[6 * c + k]);
+      basis(g.center, 3 * g.nbr[6 * c + k]);
+      if (M3) {
+        plane(M3, g.nbr[6 * c + k], o);
         w[2] += 0.5 * (o[0] - own[0]);
         w[3] += o[1] - own[1];
         w[4] += 0.5 * (o[2] - own[2]);
       }
-      rows.push(w);
+      for (let i = 0; i < U; i++) rows[5 * k + i] = w[i];
     }
-    const A = [...Array(U).keys()].map((i) => [...Array(U).keys()].map((j) => rows.reduce((s, w) => s + w[i] * w[j], 0)));
-    const B = [...Array(U).keys()].map((i) => rows.map((w) => w[i]));
-    const X = solve(A, B); // X[unknown][neighbor]
-    for (let k = 0; k < m; k++) for (let a = 0; a < 3; a++) grad[18 * c + 3 * k + a] = (X[0][k] * e1[a] + X[1][k] * e2[a]) / h;
+    for (let i = 0; i < U; i++) {
+      for (let j = 0; j < U; j++) {
+        let s = 0;
+        for (let k = 0; k < m; k++) s += rows[5 * k + i] * rows[5 * k + j];
+        A[i * U + j] = s;
+      }
+      for (let k = 0; k < m; k++) X[6 * i + k] = rows[5 * k + i];
+    }
+    solve(U, m, A, X);
+    for (let k = 0; k < m; k++) {
+      grad[18 * c + 3 * k] = (X[k] * ax + X[6 + k] * bx) / h;
+      grad[18 * c + 3 * k + 1] = (X[k] * ay + X[6 + k] * by) / h;
+      grad[18 * c + 3 * k + 2] = (X[k] * az + X[6 + k] * bz) / h;
+    }
     for (let e = 0; e < m; e++) {
       const q = g.cellEdge[6 * c + e];
-      const [x, y] = local(g.mid, 3 * q);
-      const b = basis(x, y);
+      basis(g.mid, 3 * q);
       if (quad) {
         // The curvature's mean along the side (a twelfth of its length squared), less that over the cell.
-        const [nx, ny] = [g.normal[3 * q] * e1[0] + g.normal[3 * q + 1] * e1[1] + g.normal[3 * q + 2] * e1[2], g.normal[3 * q] * e2[0] + g.normal[3 * q + 1] * e2[1] + g.normal[3 * q + 2] * e2[2]];
+        const nx = g.normal[3 * q] * ax + g.normal[3 * q + 1] * ay + g.normal[3 * q + 2] * az;
+        const ny = g.normal[3 * q] * bx + g.normal[3 * q + 1] * by + g.normal[3 * q + 2] * bz;
         const s = (g.length[q] / h) ** 2 / 12;
-        b[2] += 0.5 * (s * ny * ny - own[0]);
-        b[3] += -s * nx * ny - own[1];
-        b[4] += 0.5 * (s * nx * nx - own[2]);
+        w[2] += 0.5 * (s * ny * ny - own[0]);
+        w[3] += -s * nx * ny - own[1];
+        w[4] += 0.5 * (s * nx * nx - own[2]);
       }
-      for (let k = 0; k < m; k++) face[36 * c + 6 * e + k] = b.reduce((s, v, i) => s + v * X[i][k], 0);
+      for (let k = 0; k < m; k++) {
+        let s = 0;
+        for (let i = 0; i < U; i++) s += w[i] * X[6 * i + k];
+        face[36 * c + 6 * e + k] = s;
+      }
     }
   }
   return { grad, face };

@@ -51,6 +51,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     w4 += FACE[f + 24u] * d;
     w5 += FACE[f + 30u] * d;
   }
+  let ratio_hi = hi.x;
+  let ratio_lo = lo.x;
   var phi = vec4<f32>(1.0);
   if (LIMIT) {
     // (An overshoot of 1% of the depth, or of the wave speed, is let be: smooth flow is not touched,
@@ -64,6 +66,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     phi = min(phi, select(vec4<f32>(1.0), hi / max(top, tiny), top > hi));
     phi = min(phi, select(vec4<f32>(1.0), lo / min(low, -tiny), low < lo));
   }
+  // (A neighbor more than twice as deep, or less than half: from there to a ratio of four the fit gives
+  // way to the cell's own mean.)
+  var keep = 1.0;
+  if (LIMIT) { keep = 1.0 - smoothstep(2.0, 4.0, max(1.0 + ratio_hi / q.x, q.x / (q.x + ratio_lo))); }
+  phi *= keep;
   let a1 = 1.0 / G.radius;
   sx *= a1;
   sy *= a1;
@@ -79,13 +86,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // The heating, the drag and the deep wind's push (update.wgsl).
   var slow = G.heat.w;
   if (G.heat.x > 0.0) {
-    let add = G.heat.x * (balanced_depth(r, CLOCK[1]) - q.x);
+    let add = G.heat.x * (heating_goal(r, CLOCK[1], q.x) - q.x);
     dh += half_dt * add;
     slow += max(add, 0.0) / q.x;
   }
   dv += half_dt * (deep_push(r) - slow * v);
   dv -= dot(dv, r) * r;
-  let base = q + vec4<f32>(dh, dv);
+  let base = q + keep * vec4<f32>(dh, dv);
   // (A depth stays above a tenth of the cell's own.)
   let least = vec4<f32>(0.1 * q.x, vec3<f32>(-1.0e30));
   SLOPE[3u * c] = phi * sx;

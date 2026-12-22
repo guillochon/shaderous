@@ -4,6 +4,7 @@
 // last test: give it a hint, a hook or a fixer there (or list it in EXCLUDED, with why).
 // `npm run random-test -- --coverage 3000` reports how often the seeds reach each feature.
 import { describe, expect, it } from 'vitest';
+import { checkSetup } from '../../src/setup/check';
 import { attempt, errorsOf, features, generate } from '../../src/setup/random';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
@@ -19,6 +20,14 @@ describe('random setups', () => {
 
   it('makes the same document from the same seed', () => {
     for (const s of [1001, 1002, 1077]) expect(JSON.stringify(generate(s).doc)).toBe(JSON.stringify(gens[s - 1000].doc));
+  });
+
+  it('keeps a planet to its own settings', () => {
+    const planets = Array.from({ length: 60 }, (_, i) => generate(3000 + i, { planets: true }));
+    expect(planets.every((g) => g.doc.domain?.globe && g.doc.domain.ndim === 2)).toBe(true);
+    expect(planets.flatMap((g) => checkSetup(g.doc).filter((i) => i.path !== 'domain.globe.eddies').map((i) => `${g.seed}: ${i.text}`))).toEqual([]);
+    const seen = new Set(planets.flatMap((g) => g.features));
+    expect(features().filter((f) => f.id.startsWith('domain.globe.') && !seen.has(f.id)).map((f) => f.id)).toEqual([]);
   });
 
   it('can put every feature of the option table into a document', () => {

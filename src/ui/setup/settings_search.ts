@@ -2,7 +2,7 @@
 // part and refinement zone, matched by name (and, for less, by where it sits and by its tip) as
 // the preset search matches setups (ui/setup_search.ts). Nothing here touches the page: the
 // dialog renders each hit with the same form code its pages use.
-import { flatten, formOf, OPTIONS, otherForm, PART_OPTIONS, partFields, ZONE_FIELDS, type Option, type Page } from '../../setup/options';
+import { factsOf, flatten, formOf, hiddenOption, OPTIONS, otherForm, PART_OPTIONS, partFields, ZONE_FIELDS, type Option, type Page } from '../../setup/options';
 import { partIds } from '../../setup/parts/bodies';
 import { getPath, type SetupSpec, type ZoneSpec } from '../../setup/spec';
 import { matchParts } from '../setup_search';
@@ -69,12 +69,15 @@ function roots(spec: SetupSpec, pageLabel: (p: Page) => string): Root[] {
 export function searchSettings(spec: SetupSpec, query: string, pageLabel: (p: Page) => string = (p) => p): SettingHit[] {
   if (!query.trim()) return [];
   const out = new Map<string, SettingHit>();
+  const facts = factsOf(spec);
   for (const root of roots(spec, pageLabel)) {
     const siblings = flatten(root.options);
     // ancestors: the groups above an option, outermost first, with their whole relative paths
     const visit = (options: Option[], base: string, above: Option[]) => {
       for (const o of options) {
         const rel = base + o.path;
+        // (A setting that its page leaves out of this setup is not found either.)
+        if (hiddenOption(o, root.prefix + rel, facts)) continue;
         const flat = { ...o, path: rel };
         const crumbs = [...(root.crumbs.length ? root.crumbs : [pageLabel(o.page)]), ...above.map((a) => a.label)];
         const m = matchParts(query, [o.label, crumbs.join(' '), o.tip], [0, CRUMB_PENALTY, TIP_PENALTY], [false, true, true]);

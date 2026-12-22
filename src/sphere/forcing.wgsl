@@ -12,6 +12,13 @@ fn balanced_depth(r: vec3<f32>, t: f32) -> f32 {
   return 1.0;
 }
 
+// The depth a layer of depth h is really pulled toward: one nearly gone is not cooled to nothing (heatingGoal).
+const THIN_LAYER = 0.01;
+fn heating_goal(r: vec3<f32>, t: f32, h: f32) -> f32 {
+  let goal = balanced_depth(r, t);
+  return mix(max(goal, THIN_LAYER), goal, smoothstep(THIN_LAYER, 5.0 * THIN_LAYER, h));
+}
+
 // The push per unit mass of the steady deep wind under the layer.
 fn deep_push(r: vec3<f32>) -> vec3<f32> {
   if (G.deep.x == 0.0) { return vec3<f32>(0.0); }

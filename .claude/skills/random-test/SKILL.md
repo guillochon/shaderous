@@ -47,6 +47,8 @@ npm run random-test -- --coverage 3000 --seed 1000      # no browser: what the s
 - `--dim 1` (or 2, 3) makes every setup that many dimensions: presets that do not take it are
   not drawn, and features that would change it are dropped. Seeds give other documents with
   it than without.
+- `--planets` makes every setup a layer of fluid on a planet (`domain.globe`), which takes only its own
+  settings. Without it, one composed setup in 25 is a planet. Its grids are small: use `--steps 3000`.
 - `--steps 1000` finds slower failures. `--gpu-memory 4` (the default) keeps runs under about
   4 GB; 3D grids are capped at 256³ on blocks and 128³ uniform.
 - The runner serves the page itself with reloads off, so other edits do not kill a batch;
@@ -143,6 +145,11 @@ norm; a field too strong for relativistic gas (B²/ρ past the solver's 100); wa
 faces about a fixed hole (the shift crosses them; now refused); and hot thin gas failing in the
 band from 0.6 to 0.8 of the horizon (the default excised radius is now 0.8 of it; an explicit
 0.6, as the presets use, can still fail with a blast's cavity falling in).
+A 200-run batch of planets (22 December 2026, seeds 71000 to 71199 with `--planets --steps 3000`, after a
+trial of eight) found: a steady wind whose balanced depth was negative on a large planet; cells drained by
+winds of several times the wave speed (NaN; `globe-extremes`); a night side heated toward a negative depth;
+steps longer than the planet's turn, heating or drag; a steady wind over a layer that was not 1 deep in the
+mean, so that heating added up to 36% of mass; and eddies finer than the grid, now a warning. A heated planet is not a closed box.
 `peek.mjs SEED doc` prints a seed's document for bisecting. Open issues it found are on GitHub (label them `random-test`). When a new failure is real,
 fix it, add a validation test that would have caught it (`src/validation/*.ts`, listed in
 `tests/gpu/validation.spec.ts`), and rerun the seeds that found it.

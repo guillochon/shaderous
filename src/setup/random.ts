@@ -24,12 +24,14 @@
 // 0 to 1e30, a point mass of any G M).
 import { checkSetup } from './check';
 import { compiledFrom } from './compile';
-import { faces, factsOf, factsWithout, flatten, formOf, OPTIONS, PART_OPTIONS, partFields, type Choice, type Option, type Rule, type Value } from './options';
+import { faces, factsOf, factsWithout, flatten, formOf, OPTIONS, PART_OPTIONS, partFields, worksOnGlobe, type Choice, type Option, type Rule, type Value } from './options';
 import { partIds } from './parts/bodies';
 import { FLOWS } from './parts/flow';
 import { cloneSetup, getPath, setPath, SETUP_FORMAT, SETUP_VERSION, type Part, type PartKind, type SetupSpec, type Vec3 } from './spec';
 import { BOUNDARIES, FACE_KEYS, MOVING_WALL, OUTFLOW, PERIODIC } from '../problems/boundaries';
 import { PRESET_IDS, presetSpec } from '../presets';
+import { GLOBE_FLOWS } from '../sphere/flows';
+import { GLOBE_RES } from '../sphere/shape';
 import { ANEOS_MATERIALS } from '../eos/aneos';
 import { G_KPC } from '../fdm/units';
 import { configFor, refusal } from '../sim';
@@ -114,8 +116,7 @@ function optionFeatures(options: Option[], idPrefix: string, type: 'option' | 'p
         // (A box past three dimensions is the D-dimensional solver's, and so is its precision: its
         // validation tests check them, hyper-vs-sim, hyper-higher, hyper-energy and hyper-half.)
         if (o.path === 'domain.ndim' && Number(ch.value) > 3) continue;
-        // (And a globe's settings do nothing without one.)
-        if (o.path === 'domain.hyper.precision' || o.path.startsWith('domain.globe.')) continue;
+        if (o.path === 'domain.hyper.precision') continue;
         out.push({ ...base, id: `${idPrefix}${o.path}=${ch.value}`, choice: ch });
       }
     } else if (c.type === 'group' && c.forms) {
@@ -214,6 +215,7 @@ const ndimOf = (d: SetupSpec) => (d.domain?.ndim ?? 3) as 1 | 2 | 3;
 /** A resolution and refinement that run in a few seconds and fit in about 4 GB. */
 function setGrid(doc: SetupSpec, g: Rng, amr?: number) {
   const d = (doc.domain ??= {});
+  if (d.globe) return void (d.n = g.pick(GLOBE_RES.filter((n) => n <= 128)));
   d.amr = amr ?? g.pick([0, 0, 1, 2]);
   // (1D: past 2048 cells a uniform grid runs on blocks with no levels, sim.ts onBlocks.)
   d.n = ndimOf(doc) === 1 ? g.pick([512, 1024, 2048, 2048, 8192]) : ndimOf(doc) === 2 ? g.pick([128, 256, 512]) : d.amr ? g.pick([128, 256]) : g.pick([64, 64, 128]);
@@ -235,6 +237,19 @@ function clampGrid(doc: SetupSpec) {
   if (ndimOf(doc) === 2) d.n = (d.amr ?? 0) >= 6 && !doc.physics?.shear ? 16 << d.amr! : Math.min(d.n ?? 256, 1024);
   // 1D: uniform up to 2048 cells (a 3D texture's side); on blocks, at least two root blocks.
   if (ndimOf(doc) === 1) d.n = d.amr ? Math.max(32 << d.amr, Math.min(d.n ?? 1024, 16384)) : Math.min(d.n ?? 1024, 8192);
+}
+
+/** Whether a feature is one of a planet's own settings: drawn for a planet, and nothing else is. */
+const planetary = (f: Feature) => f.type === 'option' && f.path!.startsWith('domain.globe.');
+const suitsPlanet = (f: Feature) => planetary(f) || (f.type === 'option' && worksOnGlobe(f.path!));
+const planets = (id: string) => !!presetSpec(id)?.domain?.globe;
+
+/** The document made a layer of fluid on a planet, which takes nothing but its own settings (options.ts worksOnGlobe). */
+function makePlanet(doc: SetupSpec, g: Rng) {
+  for (const k of ['background', 'parts', 'mesh'] as const) delete doc[k];
+  doc.domain = { ndim: 2, supports2d: true, globe: { flow: g.pick(GLOBE_FLOWS) }, bc: { lo: [0, 0, 0], hi: [0, 0, 0] } };
+  doc.physics = { eos: 'barotropic', eosParams: { gamma: 2 }, gravity: 'off' };
+  setGrid(doc, g);
 }
 
 /** A place for a body or a shape: on the axis in (R, z) and (r, theta) runs. */
@@ -602,6 +617,12 @@ function liquidRho(doc: SetupSpec): number | undefined {
 /** Values for numbers whose table range is too wide, by path ('physics.viscosity', 'mass.gm'). */
 const HINTS: Record<string, (g: Rng, doc: SetupSpec, part?: Part) => unknown> = {
   'domain.amr': (g) => g.int(1, 7),
+  // A planet's: the whole range that the dialog offers, evenly in the logarithm.
+  'domain.globe.radius': (g) => r3(g.L(1000, 2e5)),
+  'domain.globe.day': (g) => r3(g.L(2, 5000)),
+  'domain.globe.wave': (g) => r3(g.L(50, 5000)),
+  'domain.globe.tRad': (g) => r3(g.L(0.01, 1e4)),
+  'domain.globe.tDrag': (g) => r3(g.L(0.01, 1e5)),
   'domain.box': (g) => g.pick([0.5, 2]),
   // A black hole the box holds: its mass an eighth to a 32nd of the box, its excised sphere inside
   // its horizon, its outer held radius inside the box, and the hole near the middle (on the axis in (R, z)).
@@ -1023,6 +1044,9 @@ function satisfy(doc: SetupSpec, rulesets: { requires?: Rule[]; excludes?: Rule[
 /** Set a feature in the document; false where it cannot be. Returns the part it is on, if any. */
 function apply(doc: SetupSpec, f: Feature, ctx: Ctx): { ok: boolean; part?: Part } {
   const { g } = ctx;
+  if (planetary(f)) {
+    if (!doc.domain?.globe) makePlanet(doc, g);
+  } else if (doc.domain?.globe && !suitsPlanet(f)) return { ok: false };
   switch (f.type) {
     case 'face': {
       const k = ndimOf(doc);
@@ -1143,6 +1167,10 @@ function optionHooks(doc: SetupSpec, path: string, value: Value | Record<string,
       return true;
     case 'domain.ndim':
       return setNdim(doc, value as 1 | 2 | 3, ctx) || true;
+    // (A planet's number of eddies counts only while they stir it.)
+    case 'domain.globe.eddies':
+      doc.domain!.globe!.stir ||= r3(g.L(1, 100));
+      return false;
     case 'domain.amr':
     case 'domain.n':
       setPath(doc, path, value);
@@ -1335,6 +1363,7 @@ export interface Generated {
 /** Whether a preset runs in this many dimensions (its file says it makes sense in them). */
 function presetFits(id: string, ndim: 1 | 2 | 3): boolean {
   const d = presetSpec(id)?.domain ?? {};
+  if (d.globe) return ndim === 2;
   if (ndim === 1) return !!d.supports1d;
   if (ndim === 2) return !!d.supports2d || ['cylindrical', 'spherical'].includes(d.geometry ?? 'cartesian');
   // (A spherical preset may be 3D: docs/numerics.md.)
@@ -1381,6 +1410,8 @@ function dress(doc: SetupSpec, ctx: Ctx): SetupSpec {
 export function closedBox(doc: SetupSpec): boolean {
   const shut = new Set(BOUNDARIES.filter((b) => b.periodic || b.wall).map((b) => b.code));
   if (!faces(doc).every((b) => shut.has(b))) return false;
+  // (Heating pulls a planet's layer to its mean depth, which storms and hills start it a little off.)
+  if ((doc.domain?.globe?.heat ?? 'none') !== 'none') return false;
   if ((doc.physics?.fluff?.va ?? 0) > 0) return false;
   // (A black hole takes gas through its horizon into the held cells, and its floor, rising inward,
   // adds it: random test seeds 61000 to 61005.)
@@ -1406,6 +1437,8 @@ export interface GenerateOptions {
   pool?: (f: Feature) => boolean;
   /** the presets a preset-built document may start from; one listed twice is drawn twice as often */
   presets?: readonly string[];
+  /** every document is a layer of fluid on a planet (the runner's --planets) */
+  planets?: boolean;
   /** features drawn: a count, or a range [lo, hi] (default: 0 to 3 on a preset, 2 to 6 composed) */
   count?: number | [number, number];
 }
@@ -1418,7 +1451,7 @@ export function generate(seed: number, opts: GenerateOptions = {}): Generated {
   let preset: string | undefined;
   let count: number;
   if (mode === 'preset') {
-    const from = opts.presets ?? PRESET_IDS;
+    const from = opts.presets ?? (opts.planets ? PRESET_IDS.filter(planets) : PRESET_IDS);
     preset = g.pick(opts.ndim ? from.filter((id) => presetFits(id, opts.ndim!)) : from);
     doc = cloneSetup(presetSpec(preset)!);
     delete doc.featured;
@@ -1427,7 +1460,7 @@ export function generate(seed: number, opts: GenerateOptions = {}): Generated {
     doc.domain ??= {};
     const own = cloneSetup(doc);
     if (opts.ndim) doc.domain.ndim = opts.ndim;
-    else if (!curved(doc)) doc.domain.ndim = doc.domain.supports2d && g.rnd() < 0.5 ? 2 : 3;
+    else if (!curved(doc) && !doc.domain.globe) doc.domain.ndim = doc.domain.supports2d && g.rnd() < 0.5 ? 2 : 3;
     setGrid(doc, g);
     if (opts.ndim) {
       // The dimensions are fixed: another grid if the one drawn does not take the preset (a
@@ -1438,13 +1471,15 @@ export function generate(seed: number, opts: GenerateOptions = {}): Generated {
     count = counted(g, opts.count, 0, 3);
   } else {
     doc = baseDoc(seed, g);
+    // (One in 25 is a planet: its settings go with nothing else.)
+    if (opts.planets || (!opts.ndim && !opts.pool && g.rnd() < 0.04)) makePlanet(doc, g);
     if (opts.ndim && ndimOf(doc) !== opts.ndim) {
       doc.domain!.ndim = opts.ndim;
       setGrid(doc, g);
     }
     count = counted(g, opts.count, 2, 6);
   }
-  const drawn = opts.pool ? all.filter(opts.pool) : all;
+  const suits = (f: Feature) => (doc.domain?.globe ? suitsPlanet(f) && f.path !== 'domain.n' : !planetary(f)) && (!opts.pool || opts.pool(f));
   const ctx: Ctx = { g, preset, ndim: opts.ndim };
   const tried: Generated['tried'] = [];
   for (const id of opts.focus ?? []) {
@@ -1455,14 +1490,15 @@ export function generate(seed: number, opts: GenerateOptions = {}): Generated {
     tried.push({ id: f.id, ok });
     if (ok) doc = next.doc;
   }
-  for (let i = 0; i < count; i++) {
+  const drawn = all.filter(suits);
+  for (let i = 0; i < count && drawn.length; i++) {
     const f = g.pick(drawn);
     const next = tryFeature(doc, f, ctx);
     const ok = !('why' in next);
     tried.push({ id: f.id, ok });
     if (ok) doc = next.doc;
   }
-  if (mode === 'compose') doc = dress(doc, ctx);
+  if (mode === 'compose' && !doc.domain?.globe) doc = dress(doc, ctx);
   // The grid held to the caps once more: a repair or the dressing can change the dimensions or the
   // refinement after a feature's clamp (seed 32319: a 2D grid of 512 left on a 3D uniform run,
   // 17 GB, which the page refused).

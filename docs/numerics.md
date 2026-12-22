@@ -6446,6 +6446,15 @@ needs them. **The storm brush** (`brush.wgsl`) adds a vortex whose wind grows to
 radius $`R`$ and falls off as $`(d/R)\,e^{(1 - d^2/R^2)/2}`$, with the depth in gradient balance with it. The depth it takes
 from its center is held to 60% of the mean, by a weaker wind if need be.
 
+**At the ends of the settings.** A step is at most half a radian of the planet's turn, and at most the heating's
+and the drag's times: the half step ahead of the fluxes is explicit, and overshoots past them. A flow in balance that would
+leave less than a fifth of the mean depth (a steady wind on a planet of 200,000 km, say) starts with a weaker
+wind. A contrast above 1 asks for less than nothing on the night side: a layer thinner than 5% of the mean
+is pulled less and less far, and at 1% no thinner. Winds of several times the wave speed tear the layer open.
+There the fit across a jump in depth says little, so from a ratio of 2 to one of 4 between neighbors the
+values at the sides go over to the cell's own mean, and a cell left with less than a twentieth of its depth keeps the
+wind it had. `globe-extremes` runs six such planets.
+
 **Checked.** With all of these on, the GPU agrees with the reference to $`7\times10^{-7}`$ in depth and
 $`3\times10^{-6}`$ in momentum (`globe-forced-reference`). `globe-hot-jupiter` runs two cases of
 Showman & Polvani's Fig. 8 at $`n = 64`$. Mean eastward winds in m/s; `gH` in 10⁶ m²/s²:

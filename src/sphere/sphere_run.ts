@@ -16,7 +16,7 @@ import { globeMeans } from '../reference/shallow';
 import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type BrushOp, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
 import { writeDrive } from '../hydro/drive';
 import { globeWeights, type GlobeWeights } from './fit';
-import { holdStorm, NO_FORCING, packForcing, type GlobeForcing } from './forcing';
+import { holdStorm, longestStep, NO_FORCING, packForcing, type GlobeForcing } from './forcing';
 import { buildGlobe, diamondCorners, type GlobeGrid } from './grid';
 import { globeMap } from './shape';
 
@@ -201,7 +201,9 @@ export class SphereRun implements Simulation {
   }
 
   writeParams() {
-    this.device.queue.writeBuffer(this.params, 0, packParams(this.cfg, { dims: this.displayDims, dx: this.dx, rhoMean: 0, selfGravity: false, masses: 0 }));
+    const { forcing, omega } = this.spec;
+    const dtMax = Math.min(this.cfg.dtMax ?? Infinity, longestStep(forcing?.(this.cfg.params) ?? NO_FORCING, omega));
+    this.device.queue.writeBuffer(this.params, 0, packParams({ ...this.cfg, dtMax }, { dims: this.displayDims, dx: this.dx, rhoMean: 0, selfGravity: false, masses: 0 }));
     this.onParams?.();
   }
 

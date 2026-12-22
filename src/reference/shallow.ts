@@ -5,7 +5,7 @@
 // Riemann problem on each side, and turns the momentum by the Coriolis force, implicitly.
 import type { GlobeGrid } from '../sphere/grid';
 import { globeWeights, type GlobeFit, type GlobeWeights } from '../sphere/fit';
-import { balancedDepth, deepPush, eddies, NO_FORCING, type GlobeForcing } from '../sphere/forcing';
+import { balancedDepth, deepPush, eddies, heatingGoal, leastDepth, longestStep, NO_FORCING, type GlobeForcing } from '../sphere/forcing';
 
 export interface ShallowOptions {
   /** Gravity times the depth's unit, the sphere's radius, and its spin about z. */
@@ -26,33 +26,50 @@ export interface ShallowOptions {
 
 export type ShallowState = (x: number, y: number, z: number) => { h: number; v: readonly [number, number, number] };
 
-/** The means over the cells of a state given by point: depth and momentum, by a rule exact for quadratics on each cell's triangles. */
+/**
+ * The means over the cells of a state given by point: depth and momentum, by a rule exact for quadratics on
+ * each cell's triangles, which takes the middles of their sides. Each point is worked out once: two of a
+ * cell's triangles share the side between them, and two cells the one between those.
+ */
 export function globeMeans(g: GlobeGrid, f: ShallowState): Float64Array {
   const out = new Float64Array(4 * g.cells);
-  const p = [0, 0, 0];
+  const { point: P, corner: C, center: O } = g;
+  // Depth and momentum at the middle of p + q, into s at i.
+  const at = (x: number, y: number, z: number, s: Float64Array, i: number) => {
+    const l = Math.sqrt(x * x + y * y + z * z);
+    const { h, v } = f(x / l, y / l, z / l);
+    s[i] = h;
+    s[i + 1] = h * v[0];
+    s[i + 2] = h * v[1];
+    s[i + 3] = h * v[2];
+  };
+  const spoke = new Float64Array(24); // from the cell's point to its corners
+  const side = new Float64Array(4 * g.edges);
+  const v = new Float64Array(4);
   for (let c = 0; c < g.cells; c++) {
     const m = g.nbr[6 * c + 5] < 0 ? 5 : 6;
-    const v = [0, 0, 0, 0];
+    const px = P[3 * c], py = P[3 * c + 1], pz = P[3 * c + 2];
+    for (let k = 0; k < m; k++) {
+      const b = 3 * g.cellCorner[6 * c + k];
+      at(px + C[b], py + C[b + 1], pz + C[b + 2], spoke, 4 * k);
+    }
+    v.fill(0);
     let W = 0;
     for (let k = 0; k < m; k++) {
-      const a = 3 * g.cellCorner[6 * c + ((k + m - 1) % m)];
+      const j = (k + m - 1) % m;
+      const a = 3 * g.cellCorner[6 * c + j];
       const b = 3 * g.cellCorner[6 * c + k];
-      const V = [[g.point, 3 * c], [g.corner, a], [g.corner, b]] as const;
-      const [P, A, B] = V.map(([s, q]) => [s[q], s[q + 1], s[q + 2]]);
-      const w = Math.hypot((A[1] - P[1]) * (B[2] - P[2]) - (A[2] - P[2]) * (B[1] - P[1]), (A[2] - P[2]) * (B[0] - P[0]) - (A[0] - P[0]) * (B[2] - P[2]), (A[0] - P[0]) * (B[1] - P[1]) - (A[1] - P[1]) * (B[0] - P[0]));
-      for (const [s, t] of [[P, A], [A, B], [B, P]]) {
-        for (let q = 0; q < 3; q++) p[q] = s[q] + t[q];
-        const l = Math.hypot(p[0], p[1], p[2]);
-        const u = f(p[0] / l, p[1] / l, p[2] / l);
-        v[0] += w * u.h;
-        for (let q = 0; q < 3; q++) v[1 + q] += w * u.h * u.v[q];
-      }
+      const e = g.cellEdge[6 * c + k];
+      if (g.nbr[6 * c + k] > c) at(C[a] + C[b], C[a + 1] + C[b + 1], C[a + 2] + C[b + 2], side, 4 * e);
+      const ax = C[a] - px, ay = C[a + 1] - py, az = C[a + 2] - pz;
+      const bx = C[b] - px, by = C[b + 1] - py, bz = C[b + 2] - pz;
+      const w = Math.sqrt((ay * bz - az * by) ** 2 + (az * bx - ax * bz) ** 2 + (ax * by - ay * bx) ** 2);
+      for (let q = 0; q < 4; q++) v[q] += w * (spoke[4 * j + q] + spoke[4 * k + q] + side[4 * e + q]);
       W += 3 * w;
     }
-    const r = [g.center[3 * c], g.center[3 * c + 1], g.center[3 * c + 2]];
-    const d = v[1] * r[0] + v[2] * r[1] + v[3] * r[2];
+    const d = v[1] * O[3 * c] + v[2] * O[3 * c + 1] + v[3] * O[3 * c + 2];
     out[4 * c] = v[0] / W;
-    for (let q = 0; q < 3; q++) out[4 * c + 1 + q] = (v[1 + q] - d * r[q]) / W;
+    for (let q = 0; q < 3; q++) out[4 * c + 1 + q] = (v[1 + q] - d * O[3 * c + q]) / W;
   }
   return out;
 }
@@ -88,7 +105,7 @@ export class RefShallow {
       const h = u[4 * c];
       s = Math.max(s, Math.hypot(u[4 * c + 1], u[4 * c + 2], u[4 * c + 3]) / h + Math.sqrt(o.g * h));
     }
-    return ((o.cfl ?? 0.4) * grid.minSpacing * o.radius) / s;
+    return Math.min(((o.cfl ?? 0.4) * grid.minSpacing * o.radius) / s, longestStep(o.forcing ?? NO_FORCING, o.omega));
   }
 
   step(dt = this.maxDt()) {
@@ -145,10 +162,16 @@ export class RefShallow {
       ay -= out * ry;
       az -= out * rz;
       // The heating, the drag and the deep wind's push (update() below).
-      const add = F.heat === 'none' ? 0 : F.heatRate * (balancedDepth(F, o.omega, this.t, rx, ry, rz) - h);
+      const add = F.heat === 'none' ? 0 : F.heatRate * (heatingGoal(balancedDepth(F, o.omega, this.t, rx, ry, rz), h) - h);
       const slow = F.dragRate + Math.max(add, 0) / h;
       const D = deepPush(F, o.omega, o.g / o.radius, rx, ry, rz);
       const half4 = [dh + 0.5 * dt * add, ax + 0.5 * dt * (D[0] - slow * vx), ay + 0.5 * dt * (D[1] - slow * vy), az + 0.5 * dt * (D[2] - slow * vz)];
+      // (Where a neighbor is more than twice as deep, or less than half, as winds faster than the waves can
+      // leave them, the fit says little: from there to a ratio of four it gives way to the cell's own mean.)
+      let ratio = 1;
+      for (let k = 0; k < m; k++) ratio = Math.max(ratio, (d[4 * k] + h) / h, h / (d[4 * k] + h));
+      const r1 = Math.min(1, Math.max(0, 0.5 * (ratio - 2)));
+      const keep = o.limit ? 1 - r1 * r1 * (3 - 2 * r1) : 1;
       for (let i = 0; i < 4; i++) {
         const slack = 0.01 * (i ? Math.sqrt(o.g * h) : h);
         let [lo, hi] = [0, 0];
@@ -167,8 +190,9 @@ export class RefShallow {
             else if (w[e] < lo) phi = Math.min(phi, lo / w[e]);
           }
         }
+        phi *= keep;
         for (let a = 0; a < 3; a++) this.slope[12 * c + 3 * i + a] = phi * s[3 * i + a];
-        for (let e = 0; e < m; e++) side[24 * c + 4 * e + i] = q[i] + phi * w[e] + half4[i];
+        for (let e = 0; e < m; e++) side[24 * c + 4 * e + i] = q[i] + phi * w[e] + keep * half4[i];
       }
       // (A depth stays above a tenth of the cell's own.)
       for (let e = 0; e < m; e++) side[24 * c + 4 * e] = Math.max(side[24 * c + 4 * e], 0.1 * h);
@@ -272,7 +296,7 @@ export class RefShallow {
       const k = o.omega * rz * dt;
       // Heating and drag at that mean too. Fluid that heating adds brings no momentum, and fluid that
       // cooling takes away goes with its own.
-      const goal = q ? balancedDepth(F, o.omega, this.t + 0.5 * dt, rx, ry, rz) : h;
+      const goal = q ? heatingGoal(balancedDepth(F, o.omega, this.t + 0.5 * dt, rx, ry, rz), h) : h;
       const m = 0.5 * dt * F.dragRate + q * Math.max(0, 1 - goal / h);
       const a = 1 + m;
       const D = deepPush(F, o.omega, o.g / o.radius, rx, ry, rz);
@@ -284,11 +308,13 @@ export class RefShallow {
       by -= out * ry;
       bz -= out * rz;
       const n = 1 / (a * a + k * k);
-      const h1 = Math.max((h + w * dh + q * (2 * goal - h)) / (1 + q), 0.05 * h);
+      const next = (h + w * dh + q * (2 * goal - h)) / (1 + q);
+      const h1 = Math.max(next, leastDepth(h));
       u[4 * c] = h1;
       u[4 * c + 1] = n * (a * bx - k * (ry * bz - rz * by));
       u[4 * c + 2] = n * (a * by - k * (rz * bx - rx * bz));
       u[4 * c + 3] = n * (a * bz - k * (rx * by - ry * bx));
+      if (next < h1) [mx, my, mz].forEach((p, i) => (u[4 * c + 1 + i] = (h1 * p) / h));
       if (kick) kick.wind(rx, ry, rz).forEach((v, i) => (u[4 * c + 1 + i] += h1 * kick.size * v));
     }
   }

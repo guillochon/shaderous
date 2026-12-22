@@ -40,11 +40,19 @@ function zonal(u: (lat: number) => number, h: (lat: number) => number): ShallowS
   };
 }
 
-/** Williamson et al. (1992) test 2: solid rotation in balance, once around in `days` (12). */
-export function solidZonal(days = 12, units = earthUnits(2.94e4 / EARTH.g)): { init: ShallowState; units: PlanetUnits } {
-  const u0 = (2 * Math.PI) / days;
+/** The thinnest layer a flow in balance starts with, in mean depths: a wind that needs a thinner one starts weaker. */
+const THIN_START = 0.2;
+
+/**
+ * Williamson et al. (1992) test 2: solid rotation in balance, once around in `days` (12). On a planet so
+ * large, or with waves so slow, that the layer could not hold it, it takes longer. The test's depth is 1 at the
+ * equator; with `level` it is 1 in the mean, as a setup's wave speed and heating take it to be.
+ */
+export function solidZonal(days = 12, units = earthUnits(2.94e4 / EARTH.g), level = false): { init: ShallowState; units: PlanetUnits } {
+  const { g, omega } = units;
+  const u0 = Math.min((2 * Math.PI) / days, Math.sqrt(omega * omega + 2 * g * (1 - THIN_START)) - omega);
   const drop = (units.omega * u0 + 0.5 * u0 * u0) / units.g;
-  return { units, init: zonal((l) => u0 * Math.cos(l), (l) => 1 - drop * Math.sin(l) ** 2) };
+  return { units, init: zonal((l) => u0 * Math.cos(l), (l) => 1 + (level ? drop / 3 : 0) - drop * Math.sin(l) ** 2) };
 }
 
 /**
@@ -77,13 +85,13 @@ export function rossbyHaurwitz(): { init: ShallowState; units: ReturnType<typeof
 
 /**
  * Galewsky, Scott & Polvani (2004): a jet of 80 m/s between latitudes of about 26 and 64 degrees north,
- * in balance over a mean depth of 10 km. With `bump` a hill in the depth sets off its instability: of their 120 m, or of so many meters.
+ * in balance over a mean depth of 10 km (a jet that the layer cannot hold starts weaker). With `bump` a hill in the depth sets off its instability: of their 120 m, or of so many meters.
  */
 export function galewskyJet(bump: boolean | number, peak = 80, units = earthUnits(1e4)): { init: ShallowState; units: PlanetUnits } {
   const l0 = Math.PI / 7;
   const l1 = Math.PI / 2 - l0;
   const en = Math.exp(-4 / (l1 - l0) ** 2);
-  const umax = peak * units.speed;
+  let umax = peak * units.speed;
   const u = (l: number) => (l <= l0 || l >= l1 ? 0 : (umax / en) * Math.exp(1 / ((l - l0) * (l - l1))));
   // The depth in balance, by Simpson's rule from the south, on a fine table with linear interpolation of
   // its smooth integral (4e-7 radians between points at the jet).
@@ -91,6 +99,16 @@ export function galewskyJet(bump: boolean | number, peak = 80, units = earthUnit
   const tab = new Float64Array(N + 1);
   const dl = (l1 - l0) / N;
   const slope = (l: number) => (-u(l) * (2 * units.omega * Math.sin(l) + Math.tan(l) * u(l))) / units.g;
+  // (Across the jet the depth drops by a, from the spin, and by b, from the wind's own turn around the axis,
+  // which grow as the wind and as its square: the share of the wind that leaves enough of the layer.)
+  let a = 0;
+  let b = 0;
+  for (let i = 0; i < 400; i++) {
+    const l = l0 + ((i + 0.5) * (l1 - l0)) / 400;
+    a += (u(l) * 2 * units.omega * Math.sin(l) * (l1 - l0)) / 400 / units.g;
+    b += (u(l) ** 2 * Math.tan(l) * (l1 - l0)) / 400 / units.g;
+  }
+  if (a + b > 1 - THIN_START) umax *= (Math.sqrt(a * a + 4 * b * (1 - THIN_START)) - a) / (2 * b);
   for (let i = 0; i < N; i++) tab[i + 1] = tab[i] + (dl / 6) * (slope(l0 + i * dl) + 4 * slope(l0 + (i + 0.5) * dl) + slope(l0 + (i + 1) * dl));
   const dh = (l: number) => {
     const s = Math.min(N, Math.max(0, (l - l0) / dl));
@@ -126,7 +144,8 @@ export function galewskyJet(bump: boolean | number, peak = 80, units = earthUnit
  */
 export function bandedJets(peak: number, jets: number, units: PlanetUnits, storms: Storm[], bank: GlobeForcing['bank'] = NO_FORCING.bank): { init: ShallowState; units: PlanetUnits; deep: Pick<GlobeForcing, 'deep' | 'jets' | 'bank'>; dye: (x: number, y: number, z: number) => number } {
   const w0 = peak * units.speed;
-  const held = storms.map((s) => holdStorm(s, units));
+  // (Past nine of its radii a storm adds exp(-40) of its wind: nothing, in 64 bits.)
+  const held = storms.map((s) => ({ ...holdStorm(s, units), near: Math.cos(Math.min(Math.PI, 9 * s.size)) }));
   return {
     units, deep: { deep: w0, jets, bank },
     init: (x, y, z) => {
@@ -134,6 +153,7 @@ export function bandedJets(peak: number, jets: number, units: PlanetUnits, storm
       const w = w0 * Math.cos(jets * lat);
       const s = { h: bankDepth(bank, lat), v: [-w * y, w * x, 0] as [number, number, number] };
       for (const storm of held) {
+        if (x * storm.at[0] + y * storm.at[1] + z * storm.at[2] < storm.near) continue;
         const a = stormAt(storm, units, x, y, z);
         s.h += a.h;
         for (let i = 0; i < 3; i++) s.v[i] += a.v[i];
@@ -240,7 +260,7 @@ export function globeFlow(s: GlobeSetup): { init: ShallowState; units: PlanetUni
   const units = planetUnits(planetOf(s));
   const forcing = globeForcing(s);
   switch (s.flow) {
-    case 'zonal': return { ...solidZonal(12, units), forcing };
+    case 'zonal': return { ...solidZonal(12, units, true), forcing };
     case 'rest': return { units, forcing, init: () => ({ h: 1, v: [0, 0, 0] }) };
     case 'spot': {
       // (Counterclockwise south of the equator: an anticyclone.)

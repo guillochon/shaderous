@@ -377,6 +377,52 @@ export const GLOBE_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'globe-extremes',
+    name: 'Globe: planets at the ends of the settings',
+    criterion: 'Planets whose settings lie at the ends of their ranges (large, small, fast and slow ones, slow and fast waves, a heating contrast past the depth of the layer, heating and drag in a quarter of an hour): after 1500 steps at n = 16 every depth is above zero and every wind finite, the mass is kept to 1e-4, and the fastest wind stays under ten times the wave speed',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const cases: Record<string, GlobeSetup> = {
+        large_zonal: { flow: 'zonal', radius: 200000 },
+        fast_jet: { flow: 'jet', peak: 200, radius: 200000, day: 2, wave: 50 },
+        slow_wave_spot: { flow: 'spot', spot: 300, peak: 200, radius: 1000, day: 5000, wave: 50 },
+        dry_night: { flow: 'rest', heat: 'locked', contrast: 1.5, tRad: 0.1, wave: 2000, day: 50 },
+        dry_poles: { flow: 'rest', heat: 'equator', contrast: 1.5, tRad: 0.01, radius: 200000, wave: 50 },
+        fast_drag: { flow: 'jet', tDrag: 0.01, heat: 'sun', contrast: 1, tRad: 0.01, radius: 200000, wave: 50, stir: 100, eddies: 85 },
+      };
+      for (const [name, s] of Object.entries(cases)) {
+        const f = globeFlow(s);
+        await withGlobe(gpu, globeProblem(f), 16, {}, async (sim) => {
+          const g = sim.grid;
+          const look = async () => {
+            const u = await sim.readState();
+            let [mass, least, wind] = [0, Infinity, 0];
+            for (let c = 0; c < g.cells; c++) {
+              mass += g.area[c] * u[4 * c];
+              least = u[4 * c] > least ? least : u[4 * c];
+              const w = Math.hypot(u[4 * c + 1], u[4 * c + 2], u[4 * c + 3]) / u[4 * c];
+              wind = w <= wind ? wind : w;
+            }
+            return { mass, least, froude: wind / Math.sqrt(f.units.g) };
+          };
+          const a = await look();
+          for (let k = 0; k < 15; k++) {
+            const enc = gpu.device.createCommandEncoder();
+            sim.encodeSteps(enc, 100);
+            gpu.device.queue.submit([enc.finish()]);
+          }
+          const b = await look();
+          m[`least_${name}`] = b.least;
+          m[`froude_${name}`] = b.froude;
+          m[`mass_${name}`] = b.mass / a.mass - 1;
+          pass &&= a.least > 0 && b.least > 0 && b.froude < 10 && Math.abs(b.mass / a.mass - 1) < 1e-4;
+        });
+      }
+      return { pass, metrics: m };
+    },
+  },
+  {
     id: 'globe-storm',
     name: 'Globe: a storm put in by hand starts in balance',
     criterion: 'The storm brush at 45 degrees north on an Earth at rest (30 m/s, 0.06 radii) at n = 128, as a cyclone and an anticyclone: a day later its strongest wind is within 15% of the start, and outside 0.6 radii of its center the wind of the waves it sent off stays under 1 m/s; and jets over a deep wind that moves with them keep their speeds to 2% for 20 days at n = 64',

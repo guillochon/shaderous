@@ -20,7 +20,7 @@ const MESH_FILE = /\.(stl|obj|ply|gltf|glb|bin|dat|svg)$/i;
 import './setup.css';
 import { buildSetupBodies, checkSetup } from '../../setup/check';
 import { formatSetup, readSetup } from '../../setup/codec';
-import { factsOf, factsWithout, flatten, OPTIONS, optionAt, PART_OPTIONS, partFields, unavailable, ZONE_FIELDS, type Control, type Issue, type Option, type Page, type Value } from '../../setup/options';
+import { factsOf, factsWithout, flatten, OPTIONS, optionAt, PART_OPTIONS, partFields, unavailable, worksOnGlobe, ZONE_FIELDS, type Control, type Issue, type Option, type Page, type Value } from '../../setup/options';
 import { partIds } from '../../setup/parts/bodies';
 import { changeBetween, sameSetup } from '../../setup/running';
 import { cloneSetup, emptySetup, featuredOf, featuredPaths, getPath, setPath, type Featured, type Part, type PartKind, type SetupSpec, type ZoneSpec } from '../../setup/spec';
@@ -509,8 +509,9 @@ function build() {
   // Left and right move among the tabs, as a tab list does.
   tabsEl.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    const at = PAGES.findIndex((p) => p.page === page);
-    const next = PAGES[(at + (e.key === 'ArrowRight' ? 1 : PAGES.length - 1)) % PAGES.length].page;
+    const shown = PAGES.filter((p) => !tabs.get(p.page)!.hidden);
+    const at = shown.findIndex((p) => p.page === page);
+    const next = shown[(at + (e.key === 'ArrowRight' ? 1 : shown.length - 1)) % shown.length].page;
     showPage(next);
     tabs.get(next)!.focus();
     e.preventDefault();
@@ -550,7 +551,7 @@ function build() {
       // The note under a group that is off goes once it is on.
       if (f.hint) f.hint.hidden = getPath(draft, f.path) != null;
     }
-    if (hitCount) hitCount.textContent = n ? `${n} setting${n === 1 ? '' : 's'} match` : 'No setting matches';
+    if (hitCount) hitCount.textContent = n ? (n === 1 ? '1 setting matches' : `${n} settings match`) : 'No setting matches';
   }
 
   function runSearch() {
@@ -608,7 +609,15 @@ function build() {
     e.preventDefault();
   });
 
+  /** The pages with nothing to set on this setup lose their tabs: a planet keeps its grid's and its clock's. */
+  function syncTabs() {
+    const planet = !!draft.domain?.globe;
+    for (const [k, tab] of tabs) tab.hidden = planet && !OPTIONS.some((o) => o.page === k && worksOnGlobe(o.path));
+    if (tabs.get(page)!.hidden) showPage('domain');
+  }
+
   function showPage(p: Page) {
+    if (tabs.get(p)!.hidden) p = 'domain';
     page = p;
     for (const [k, panel] of panels) panel.hidden = k !== p;
     for (const [k, tab] of tabs) {
@@ -1234,6 +1243,7 @@ function build() {
       stripKey = sKey;
       buildStrip();
     }
+    syncTabs();
     unitsNow = safe(() => (host.physical() ? host.units(draft) : undefined), undefined);
     for (const f of forms) f.form.update();
     for (const f of strip) f.update();

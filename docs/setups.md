@@ -484,14 +484,14 @@ default, and what it does. A number out of its range is held to it when the file
 | `domain.n` | Resolution | a whole number, 16 to 262144 | Cells across the box; on an adaptive mesh, at its finest level (up to 16384 in 2D, 262144 in 1D) |
 | `domain.hyper.precision` | Precision | `f32`, `f16`. Default `f32` | A box of more than three dimensions: how its state is stored. Half precision (f16, about three significant digits) halves the memory, so a box of twice the cells fits: 128^4 in 8.6 GB rather than 17. Every step is still computed in single precision, and its result rounded up or down at random, weighted by nearness, so that the rounding does not drift: at 64^4 the stirred 4D box’s Mach number and density spread agree with single precision within 0.2%. Needs a GPU with shader-f16 (most desktop GPUs) |
 | `domain.globe.flow` | Weather | `jet`, `zonal`, `rest`, `spot`. Default `jet` | A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; or jets that blow east and west by turns, with a great spot and small storms between two of them |
-| `domain.globe.peak` | Jet speed (m/s) | a number, 0 to 200. Default `80` | The jets’ top speed |
+| `domain.globe.peak` | Jet speed (m/s) | a number, 0 to 200. Default `80` | The jets’ top speed. A jet stream faster than the layer can hold in balance starts slower |
 | `domain.globe.bump` | Hill (m) | a number, 0 to 1000. Default `120` | The height of the hill in the depth of the layer that sets the jet’s instability off; 0 leaves the jet alone |
 | `domain.globe.spot` | Spot’s wind (m/s) | a number, 0 to 300. Default `100` | The strongest wind around the great spot. A storm stronger than the layer can hold in balance starts weaker |
 | `domain.globe.radius` | Radius (km) | a number, 1000 to 200000. Default `6371.22` | The planet’s radius: 6371 km for the Earth, 71,492 for Jupiter |
 | `domain.globe.day` | Turns once in (hours) | a number, 2 to 5000. Default `23.934` | The time the planet takes to turn once, against the stars. A planet that turns faster has narrower jets and smaller storms |
 | `domain.globe.wave` | Wave speed (m/s) | a number, 50 to 5000. Default `313.16` | The speed of long waves in the layer: the root of gravity times the mean depth. Over twice the spin it is the deformation radius, the size that storms settle to |
 | `domain.globe.heat` | Heating | `none`, `even`, `locked`, `sun`, `equator`. Default `none` | The depth of the layer that heating and cooling pull it toward. A thicker layer stands for warmer air. Even: the mean depth everywhere. Locked: a planet that keeps one face to its star, thick under the star and thin on the night side. Turning: the star goes around the sky once a turn. Equator: thick at the equator and thin at the poles |
-| `domain.globe.contrast` | Heating contrast | a number, 0 to 1.5. Default `0.2` | How far the depth that heating asks for rises above the mean where it is warmest, in mean depths (a warm equator: from pole to equator) |
+| `domain.globe.contrast` | Heating contrast | a number, 0 to 1.5. Default `0.2` | How far the depth that heating asks for rises above the mean where it is warmest, in mean depths (a warm equator: from pole to equator). Above 1, a planet locked to its star would lose all of the layer on its night side but for the wind that feeds it: it is held near a hundredth of the mean depth |
 | `domain.globe.tRad` | Heating time (days) | a number, 0.01 to 10000. Default `1` | The days (of 24 hours) the depth takes to follow the heating |
 | `domain.globe.tDrag` | Drag time (days) | a number, 0 to 100000. Default `0` | The days that drag on the layer takes to stop a wind; 0 for no drag |
 | `domain.globe.stir` | Eddies (m/s in a day) | a number, 0 to 100. Default `0` | Random eddies that stir the layer everywhere, as storms rising from below do: the rms wind they would raise from rest in a day |
@@ -695,7 +695,7 @@ default, and what it does. A number out of its range is held to it when the file
 
 | Key | In the dialog | Values | Meaning |
 | --- | --- | --- | --- |
-| `view.mode` | Opening view | `volume`, `slice`, `projection`. Default `volume` | How the gas is drawn when the setup opens in 3D |
+| `view.mode` | Opening view | `volume`, `slice`, `projection`. Default `volume` | How the gas is drawn when the setup opens in 3D. On a planet, Volume is the globe and Slice its flat map |
 | `view.field` | Opening field | a whole number, 0 to 54. Default `0` | The quantity shown when the setup opens (the View panel’s Field, by its number) |
 | `view.log` | Logarithmic colors | `true` or `false`. Default `true` | The color scale the setup opens with |
 | `view.axis` | Slice normal | `2`, `1`, `0`. Default `2` | The axis the opening slice is perpendicular to (0 x, 1 y, 2 z) |

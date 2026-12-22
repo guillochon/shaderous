@@ -6,7 +6,7 @@
 // An option whose rules do not hold keeps its place: greyed, its reasons as its tooltip and,
 // where there is no hover, as a line under it when tapped.
 import { PERIODIC } from '../../problems/boundaries';
-import { BC_CHOICES, flatten, formOf, otherForm, PART_OPTIONS, unavailable, type Choice, type Control, type Option, type Value } from '../../setup/options';
+import { BC_CHOICES, flatten, formOf, hiddenOption, otherForm, PART_OPTIONS, unavailable, type Choice, type Control, type Option, type Value } from '../../setup/options';
 import { partIds } from '../../setup/parts/bodies';
 import { setPath, type SetupSpec } from '../../setup/spec';
 import { displayLabel, displayScale, type UnitSystem } from '../../units/units';
@@ -177,7 +177,7 @@ function buildField(o: Option, prefix: string, b: Build, inGroup: boolean): Fiel
   if (body.below) wrap.append(body.below);
 
   const showOk = (): boolean => {
-    if (o.hide && ctx.facts()[o.hide]) return false;
+    if (hiddenOption(o, path, ctx.facts())) return false;
     if (!o.show) return true;
     const at = b.root + o.show.path;
     const v = ctx.read(at) ?? b.all.find((k) => b.root + k.path === at)?.default;
