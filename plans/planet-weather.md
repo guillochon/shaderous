@@ -362,6 +362,7 @@ Added 2026-12-22. Stages 5 to 7 were built the same day; the box says what came 
 > - *Cost.* About 10 ns a cell and step with the GPU shared, twice the guess below: some 90 s for ten days at $`n = 64`$ with 30 layers.
 > - *Page.* A level in hPa or km, the section against latitude and height, and the column in the query tool. The storm and dye brushes do
 >   not work on it yet.
+> - *In depth.* Added after stage 7: a mode Atmosphere, which marches rays through the air over the globe, its height exaggerated (`air-depth`).
 
 **What it adds.** One layer has no temperature, so it cannot hold the contrast between a warm equator and a
 cold pole that real storms feed on. With height come weather fronts, a jet stream that the heating makes and

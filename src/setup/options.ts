@@ -15,7 +15,7 @@ import { EOS_LABELS, eosHasEnergy } from '../eos/eos';
 import { FUNCTIONS } from './expr';
 import { FLOWS } from './parts/flow';
 import { FIELDS, GRAVITY_MODES, LIMITER_KINDS, RIEMANN_KINDS } from '../problems/types';
-import { MAX_CONTOURS, MAX_DIST, MIN_DIST, VIEW_MODES } from '../render/view_options';
+import { MAX_AIR_HEIGHT, MAX_CONTOURS, MAX_DIST, MIN_DIST, VIEW_MODES } from '../render/view_options';
 import { COLORMAPS } from '../render/transfer';
 import { COMPOSITIONS } from '../units/composition';
 import { ANEOS_CODE_CREDIT, ANEOS_CREDITS, ANEOS_LABELS, ANEOS_MATERIALS } from '../eos/aneos';
@@ -379,7 +379,7 @@ const unavailableIn = unavailable;
  * own grid, gas and gravity, and takes no objects: nothing else of the table does
  * anything there. The dialog, its search, the check and the random generator all go by this list.
  */
-const GLOBE_SETTINGS = /^(name|blurb|domain\.n|domain\.globe|domain\.globe\..+|physics\.cfl|run\.(tEnd|tDyn|startPaused)|view\.(mode|field|log|colormap|invert|lo|hi|pitch|dist|contours|nContours|level|atHeight))$/;
+const GLOBE_SETTINGS = /^(name|blurb|domain\.n|domain\.globe|domain\.globe\..+|physics\.cfl|run\.(tEnd|tDyn|startPaused)|view\.(mode|field|log|colormap|invert|lo|hi|pitch|dist|contours|nContours|opacity|surfaceOpacity|fog|level|atHeight|airVolume|airHeight))$/;
 /** Whether an option (by its whole path in the document) does anything on a planet. */
 export const worksOnGlobe = (path: string): boolean => GLOBE_SETTINGS.test(path);
 /** Whether the dialog leaves an option out of a setup with these facts: the setup has no use for it. */
@@ -467,6 +467,8 @@ export const OPTIONS: Option[] = [
   { path: 'view.nContours', label: 'How many contours', tip: 'The number of contours (isosurfaces in the volume view) when the setup opens', page: 'run', control: num(1, MAX_CONTOURS, { integer: true, step: 1 }), apply: 'live', default: 8 },
   { path: 'view.level', hide: 'globe.oneLayer', label: 'Level shown', tip: 'Air in many layers on a planet: the pressure the view is cut at when the setup opens, in hPa (or its height in km, below)', page: 'run', control: num(0, 1100, { step: 10 }), apply: 'live', default: 850, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
   { path: 'view.atHeight', hide: 'globe.oneLayer', label: 'Level by height', tip: 'The level above is a height above sea level in km, and not a pressure', page: 'run', control: check, apply: 'live', default: false, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
+  { path: 'view.airVolume', hide: 'globe.oneLayer', label: 'Air in depth', tip: 'The globe opens with the whole depth of the air over it, as fog or (with contours) as surfaces of equal value, and not cut at one level', page: 'run', control: check, apply: 'live', default: false, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
+  { path: 'view.airHeight', hide: 'globe.oneLayer', label: 'Height exaggeration', tip: 'How many times taller than it is the air in depth is drawn', page: 'run', control: num(1, MAX_AIR_HEIGHT, { step: 1 }), apply: 'live', default: 40, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
   { path: 'view.surfaceOpacity', label: 'Isosurface opacity', tip: 'How opaque the volume view’s isosurfaces are when the setup opens', page: 'run', control: num(0.01, 1, { step: 0.05 }), apply: 'live', default: 0.5 },
 
   // ---- domain and grid ----

@@ -2093,6 +2093,18 @@
      "title": "Level by height",
      "description": "The level above is a height above sea level in km, and not a pressure"
     },
+    "airVolume": {
+     "type": "boolean",
+     "title": "Air in depth",
+     "description": "The globe opens with the whole depth of the air over it, as fog or (with contours) as surfaces of equal value, and not cut at one level"
+    },
+    "airHeight": {
+     "type": "number",
+     "title": "Height exaggeration",
+     "description": "How many times taller than it is the air in depth is drawn",
+     "minimum": 1,
+     "maximum": 200
+    },
     "surfaceOpacity": {
      "type": "number",
      "title": "Isosurface opacity",

@@ -347,6 +347,9 @@ export interface ViewSpec {
   /** a planet's air in many layers: the pressure (hPa) the view is cut at, or with atHeight its height (km) */
   level?: number;
   atHeight?: boolean;
+  /** ... or on the globe the air in depth, and how many times taller than it is it is drawn */
+  airVolume?: boolean;
+  airHeight?: number;
   surfaceOpacity?: number;
   /** the volume view's fog (off leaves the isosurfaces alone) */
   fog?: boolean;

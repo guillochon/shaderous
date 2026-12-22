@@ -602,6 +602,8 @@ details[open] > summary .sum { display: none; }
 #cell-pop .air-column { width: 230px; font-size: 11px; color: var(--text); }
 #cell-pop .air-column[hidden] { display: none; }
 #cell-pop .air-column canvas { display: block; width: 100%; height: 210px; }
+.airx-pair { display: grid; grid-template-columns: minmax(0, 1fr) 4ch; gap: 6px; align-items: center; }
+.airx-pair output { font-variant-numeric: tabular-nums; }
 .level-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
 #profile-pop .head { display: flex; align-items: center; gap: 6px; height: 26px; cursor: move; user-select: none; touch-action: none; }
 #profile-pop .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

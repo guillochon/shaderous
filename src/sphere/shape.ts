@@ -2,6 +2,7 @@
 // away. Types only from the rest of the code, so that src/sim.ts can import this.
 import type { SimConfig } from '../sim';
 
+
 /** Cells along a diamond's side that a globe may have: the grid is halved from an icosahedron. */
 export const GLOBE_RES = [16, 32, 64, 128, 256];
 
@@ -13,14 +14,25 @@ export function globeMap(n: number): [number, number, number] {
   return [w, w / 2, 1];
 }
 
+/** Longitude, latitude and height: some 1.2 texels to a cell at the equator on the finer grids. */
+export function airVolumeDims(n: number): [number, number, number] {
+  const w = Math.min(8 * n, 768);
+  return [w, w / 2, n > 128 ? 32 : 40];
+}
+/** Bytes the view in depth takes on the GPU, once it is shown. */
+export function airVolumeBytes(n: number): number {
+  const [w, h, z] = airVolumeDims(n);
+  return 8 * w * h * z + 16 * w * h + 4 * (10 * n * n + 2) * z;
+}
+
 /**
  * Bytes a globe takes on the GPU: 624 a cell for its state, fluxes and tables, and the map's. Air in many layers
- * (src/sphere/air_run.ts): 56 a cell and layer, up to 256 MB for the sides of the layers in hand, and 450 a cell for its tables.
+ * (src/sphere/air_run.ts): 56 a cell and layer, up to 256 MB for the sides of the layers in hand, and 450 a cell for its tables, and the view in depth's.
  */
 export function globeBytes(n: number, layers = 0): number {
   const [w, h] = globeMap(n);
   const cells = 10 * n * n + 2;
-  if (layers) return 56 * cells * layers + Math.max(264 * cells, Math.min(264 * cells * layers, 2 ** 28)) + 450 * cells + 52 * w * h;
+  if (layers) return 56 * cells * layers + Math.max(264 * cells, Math.min(264 * cells * layers, 2 ** 28)) + 450 * cells + 52 * w * h + airVolumeBytes(n);
   return 624 * (10 * n * n + 2) + 52 * w * h;
 }
 

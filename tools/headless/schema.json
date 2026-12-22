@@ -576,6 +576,16 @@
    "about": "A planet’s air in many layers: `level` is a height above sea level in km"
   },
   {
+   "key": "airvol",
+   "group": "view",
+   "about": "With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero"
+  },
+  {
+   "key": "airx",
+   "group": "view",
+   "about": "With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius)"
+  },
+  {
    "key": "parts",
    "group": "view",
    "about": "Draw the light particles over the gas"
@@ -852,6 +862,20 @@
    "link": "levelkm",
    "type": "boolean",
    "about": "A planet’s air in many layers: `level` is a height above sea level in km"
+  },
+  {
+   "key": "airVolume",
+   "link": "airvol",
+   "type": "boolean",
+   "about": "With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero"
+  },
+  {
+   "key": "airHeight",
+   "link": "airx",
+   "type": "number",
+   "min": 1,
+   "max": 200,
+   "about": "With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius)"
   },
   {
    "key": "showParticles",
@@ -1445,7 +1469,7 @@
     {
      "name": "changes",
      "type": "object",
-     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
+     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
     }
    ],
    "changesRun": false
@@ -2368,7 +2392,7 @@
    "name": "screenshot",
    "method": "screenshot",
    "brief": "Returns a PNG image of the view, optionally changing the `view` first and saving to `save_path`",
-   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
+   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2434,7 +2458,7 @@
     "properties": {
      "changes": {
       "type": "object",
-      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
+      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
      }
     },
     "required": [

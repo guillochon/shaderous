@@ -716,6 +716,8 @@ default, and what it does. A number out of its range is held to it when the file
 | `view.nContours` | How many contours | a whole number, 1 to 40. Default `8` | The number of contours (isosurfaces in the volume view) when the setup opens |
 | `view.level` | Level shown | a number, 0 to 1100. Default `850` | Air in many layers on a planet: the pressure the view is cut at when the setup opens, in hPa (or its height in km, below) |
 | `view.atHeight` | Level by height | `true` or `false`. Default `false` | The level above is a height above sea level in km, and not a pressure |
+| `view.airVolume` | Air in depth | `true` or `false`. Default `false` | The globe opens with the whole depth of the air over it, as fog or (with contours) as surfaces of equal value, and not cut at one level |
+| `view.airHeight` | Height exaggeration | a number, 1 to 200. Default `40` | How many times taller than it is the air in depth is drawn |
 | `view.surfaceOpacity` | Isosurface opacity | a number, 0.01 to 1. Default `0.5` | How opaque the volume view’s isosurfaces are when the setup opens |
 <!-- /gen:setup-options -->
 

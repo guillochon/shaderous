@@ -50,6 +50,7 @@ import { compiledFrom } from './setup/compile';
 import { hyperUnsupported } from './hyper/shape';
 import { globeUnsupported } from './sphere/shape';
 import type { AirLevel } from './sphere/air';
+import type { AirVolume } from './sphere/air_volume';
 import type { AirColumn, AirSection } from './sphere/air_run';
 import { domainHi, domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 export { gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
@@ -712,6 +713,8 @@ export interface Simulation {
   readonly globeFind?: GPUBuffer;
   /** Air in many layers (sphere/air_run.ts): cut the map the page is shown at this pressure or height. */
   setLevel?(level: AirLevel): void;
+  /** ... and its field in depth, for render/air_volume.wgsl. */
+  readonly airVolume?: AirVolume;
   /** Air in many layers: the mean over longitude of each layer, against latitude. */
   readSection?(): Promise<AirSection | null>;
   /** Remove the point masses added with addMass(), keeping the preset's. */

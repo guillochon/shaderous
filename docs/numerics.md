@@ -6554,6 +6554,20 @@ at $`n = 64`$ with 20 layers took 58 s, and at 128 six minutes.
 `view.atHeight`), interpolated between the two layers around it. Under the lowest layer's middle the lowest layer stands in. A
 pass gathers means over longitude in 90 bands of latitude for the section.
 
+**In depth.** The page's Atmosphere mode (`view.airVolume`) shows the whole height of the air over the globe. The field is taken at 40
+even heights (32 at $`n = 256`$) from the ground to the height of the 10 hPa level or so, linearly between the middles of the layers, and
+blended between the three cells around each point of a grid of longitude and latitude at most 768 points wide. A ray then crosses the shell
+
+```math
+R < r < R + \chi z_\mathrm{top} ,
+```
+
+where $`\chi`$ is the exaggeration (`view.airHeight`, 40 by default, 1 to 200): the Earth's 30 km are 1/200 of its radius, and too thin to see
+at $`\chi = 1`$. The opacity of the fog is set for the whole height of the air, so $`\chi`$ does not change how much of the ground shows from above.
+A field of either sign is as opaque as it is far from zero. With contours on, the surfaces of equal value are evenly spaced on the color
+scale, on both sides of zero for such a field; the other views space their contours in $`\log`$ of the magnitude. The test `air-depth` compares the
+texture with the state, to its own precision of 0.0005 of the color range.
+
 **Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Dry, with no heating, friction or mixing,
 so the jets run down and nothing renews them. No mountains on the page yet, no brushes, no saves or restarts.
 

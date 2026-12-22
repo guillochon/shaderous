@@ -18,7 +18,7 @@ struct Air {
   pvu: f32,        // potential vorticity: units of 1e-6 K m^2 / (kg s) in the code's
   _pad: f32,
   map: vec4<u32>,  // the map's width and height
-  level: vec4<f32>, // what the map shows: 0 the pressure y, 1 the height y (as a potential)
+  level: vec4<f32>, // what the map shows: 0 the pressure y, 1 the height y (as a potential); the view in depth (lift.wgsl): the potential at its top, and how many heights
 }
 // The standard column: each layer's mass, the pressure and Pi = p^kappa at its bottom, Pi's mean in it, its heat, and its potential.
 struct Std { d: f32, p: f32, e: f32, pi: f32, h: f32, phi: f32, fade: f32, _pad: f32 }

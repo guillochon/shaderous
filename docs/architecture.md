@@ -503,6 +503,11 @@ directly. Nothing is copied to the CPU.
   sphere, and the cell there is found by the halving that made the grid. After each batch a pass
   resamples the cells onto a map of longitude and latitude, which the slice view, the query tool
   and the color range read as any 2D run.
+- **Atmosphere** (`air_volume.wgsl`): a globe's air in many layers seen in depth. On each frame it is
+  shown, `src/sphere/air_volume.ts` takes the field at 40 even heights over every cell, then onto a
+  texture of longitude, latitude and height, and records its range for the colors. Rays are marched
+  through the shell of air, stretched in height, down to the ground or out past the edge. The texture
+  is made when the view is first opened.
 - **Slice** (`slice.wgsl`): an axis-aligned slice with zoom up to 64× and a color bar.
 - **Lines** (`lines.wgsl`): block outlines of the adaptive mesh and tool guides over the volume
   view.

@@ -17,6 +17,8 @@ export const MIN_DIST = 0.05625;
 export const MAX_DIST = 6;
 /** Most contour lines the slice and projection views draw. */
 export const MAX_CONTOURS = 40;
+/** The most a planet's air is stretched in height by the view in depth. */
+export const MAX_AIR_HEIGHT = 200;
 /** Most field lines drawn. */
 export const MAX_FIELD_LINES = 1024;
 
@@ -63,6 +65,8 @@ export const VIEW_OPTIONS = [
   { key: 'showCells', link: 'cells', type: 'boolean', doc: 'Slice view, and a planet’s globe and map: draw the boundaries of the grid’s cells, each at its own size on an adaptive mesh. They show where cells are more than about 6 pixels wide: zoom in' },
   { key: 'level', link: 'level', type: 'number', min: 0, max: 1100, doc: 'A planet’s air in many layers: the pressure the view is cut at, in hPa (850 by default, some 1.5 km up; 250 is the height of the jet streams), or with `atHeight` its height in km' },
   { key: 'atHeight', link: 'levelkm', type: 'boolean', doc: 'A planet’s air in many layers: `level` is a height above sea level in km' },
+  { key: 'airVolume', link: 'airvol', type: 'boolean', doc: 'With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero' },
+  { key: 'airHeight', link: 'airx', type: 'number', min: 1, max: MAX_AIR_HEIGHT, doc: 'With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius)' },
   { key: 'showParticles', link: 'parts', type: 'boolean', doc: 'Draw the light particles over the gas' },
   { key: 'contours', link: 'contours', type: 'boolean', doc: 'Contour lines (isosurfaces in the volume view)' },
   { key: 'nContours', link: 'ncont', type: 'int', min: 1, max: MAX_CONTOURS, doc: 'How many contours' },

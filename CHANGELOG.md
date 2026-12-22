@@ -24,6 +24,10 @@ What changed in each release of Shaderous. A release's section here is the body 
   the wind that the layer starts with and the depth that heating pulls it toward. Planets at the ends of
   the settings (very large, fast-spinning, strongly heated, winds faster than the waves) run on. `npm run random-test --
   --planets` draws random planets.
+- **A planet's air in depth.** For air in many layers, the view mode Atmosphere draws all of it over
+  the globe, as fog or, with Contours on, as surfaces of equal value: jet streams as tubes, storms as
+  columns. A slider exaggerates the height, 40 times by default. In links `airvol` and `airx`, in
+  setups `view.airVolume` and `view.airHeight`.
 - **A planet's air in many layers.** A new kind of weather, `storms`: 5 to 60 layers of dry air with
   temperature, in hydrostatic balance, that move with the air and hand it across standard levels
   (after Lin 2004). In the preset `storm-track` a gust of 1 m/s on the jets of Ullrich et al. (2014)

@@ -5,7 +5,7 @@ import { assemble } from '../gpu/shaders';
 import { bindGroup, bindGroupUsed, computePipeline, type Gpu } from '../gpu/device';
 import { countCompile } from '../gpu/progress';
 import { COOLING_MODULES } from '../cooling/cooling';
-import { LINEAR_FIELDS, MAGNETIC_FIELDS } from '../problems/types';
+import { LINEAR_FIELDS, MAGNETIC_FIELDS, SIGNED_FIELDS } from '../problems/types';
 import { hydroSlots, metricOf, type DisplayAtlas, type SimConfig, type Simulation } from '../sim';
 import { FieldLines } from './fieldlines';
 import { LENS_MAX, LensBox, lensStride } from './lens_box';
@@ -67,6 +67,9 @@ export interface ViewState {
   /** A planet's air in many layers: the pressure (hPa) the view is cut at, or with atHeight the height (km). */
   level: number;
   atHeight: boolean;
+  /** ... or, on the globe, the air in depth (render/air_volume.wgsl), drawn airHeight times taller than it is. */
+  airVolume: boolean;
+  airHeight: number;
   /** Draw the light particles over the gas (render/particles.wgsl), where the run has any. */
   showParticles: boolean;
   /**
@@ -234,6 +237,8 @@ export const defaultView = (): ViewState => ({
   showCells: false,
   level: 850,
   atHeight: false,
+  airVolume: false,
+  airHeight: 40,
   showParticles: true,
   contours: false,
   nContours: 8,
@@ -342,8 +347,8 @@ export const revolvable = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string 
  */
 export const marchedView = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string } }, v: { mode: ViewMode }): boolean =>
   v.mode === 'volume' && (cfg.ndim === 3 || revolvable(cfg));
-/** Whether the view can draw the cells' boundaries: a slice (a 1D or 2D run's plane) or a globe. */
-export const cellsDrawable = (cfg: SimConfig, v: ViewState): boolean => globeView(cfg, v) || !(marchedView(cfg, v) || (v.mode === 'projection' && cfg.ndim === 3));
+/** Whether the view can draw the cells' boundaries: a slice (a 1D or 2D run's plane) or a globe (not its air in depth). */
+export const cellsDrawable = (cfg: SimConfig, v: ViewState): boolean => !airInDepth(cfg, v) && (globeView(cfg, v) || !(marchedView(cfg, v) || (v.mode === 'projection' && cfg.ndim === 3)));
 /**
  * What the shaders outline (camera.wgsl C.r.x): 1 the blocks of an adaptive mesh; and in a slice or on a globe, 2 the
  * cells, with 4 and 8 where the slice's first and second axis have half the cells (a mirrored one, gridDims).
@@ -371,6 +376,8 @@ export function cellPixels(cfg: SimConfig, v: ViewState, span: number, height: n
 
 /** A layer of fluid on a planet (Problem.globe) drawn as a globe (render/globe.wgsl): its volume view. Its other view is the map, flat. */
 export const globeView = (cfg: { problem: { globe?: unknown } }, v: { mode: ViewMode }): boolean => !!cfg.problem.globe && v.mode === 'volume';
+/** A globe's air in many layers seen in depth (render/air_volume.wgsl). */
+export const airInDepth = (cfg: { problem: { globe?: { air?: unknown } } }, v: { mode: ViewMode; airVolume: boolean }): boolean => !!cfg.problem.globe?.air && v.mode === 'volume' && v.airVolume;
 /**
  * Where the line of sight through a point of the canvas (ux, uy in [-1, 1], y up) meets the globe, as
  * fractions of its map (longitude from -180 degrees, latitude from the south pole); null beside it.
@@ -572,6 +579,12 @@ export class Renderer {
   /** The globe's own pipeline (globeView), compiled with the first such run, and its bindings to the run's map. */
   private pGlobe?: GPURenderPipeline;
   private gGlobe?: GPUBindGroup;
+  /** The same, of its air in depth (airInDepth): the bindings are made when it is first drawn, as its texture is. */
+  private pAir?: GPURenderPipeline;
+  private gAir?: GPUBindGroup;
+  private airSampler?: GPUSampler;
+  /** The run attached has air to see in depth. */
+  private airy = false;
   /**
    * Slice and projection views: the 2D map they draw, one texel per cell of the finest level
    * (render/project.wgsl), and the passes that fill it.
@@ -1005,7 +1018,10 @@ export class Renderer {
     }
     this.noFind ??= d.createBuffer({ label: 'no globe', size: 16 * 61, usage: GPUBufferUsage.UNIFORM });
     this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind ?? this.noFind });
-    const [fieldPipes, pipe, globe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe, sim.globeFind ? (this.pGlobe ?? this.fullScreen('render/globe.wgsl')) : undefined]);
+    const [fieldPipes, pipe, globe, airPipe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe, sim.globeFind ? (this.pGlobe ?? this.fullScreen('render/globe.wgsl')) : undefined, sim.airVolume ? (this.pAir ?? this.fullScreen('render/air_volume.wgsl')) : undefined]);
+    if (airPipe) this.pAir = airPipe;
+    this.gAir = undefined;
+    this.airy = !!sim.airVolume;
     if (globe) this.pGlobe = globe;
     this.gGlobe = globe && sim.globeFind ? bindGroup(d, globe, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind }) : undefined;
     [this.pField, this.pPlane, this.pProject, this.pAtlas] = fieldPipes;
@@ -1062,9 +1078,10 @@ export class Renderer {
     return v.mode === 'projection' && this.dims[2] > 1 ? v.sliceAxis : null;
   }
 
-  /** What a range is drawn for: the field, and in the projection view the axis it is summed along. */
+  /** What a range is drawn for: the field, and in the projection view the axis it is summed along, or a planet's air in depth. */
   rangeKey(v: ViewState): string {
     const axis = this.projectionAxis(v);
+    if (this.airy && v.airVolume && v.mode === 'volume') return `${v.field}#depth`;
     return axis === null ? String(v.field) : `${v.field}@${axis}`;
   }
 
@@ -1463,6 +1480,9 @@ export class Renderer {
     ]);
     // (gl.w: the gas hued by the run's hue texture, a box past three dimensions' hypervolume.)
     cam[cam.length - 1] = marched && !lens && sim.hyperHue ? 1 : 0;
+    // (A planet's air in depth: how thick its shell is drawn, and zero's place on the scale of a field of either sign: gh.)
+    const air = airInDepth(sim.cfg, v) && this.pAir ? sim.airVolume : undefined;
+    if (air) cam.set([0.5 * v.airHeight * air.thickness, SIGNED_FIELDS.has(v.field) && lo < 0 && hi > 0 ? -lo / (hi - lo) : -1], cam.length - 8);
     const parity = 4 * (sim.radCur ?? 0) + 2 * sim.cur + sim.speciesCur;
 
     // Everything the picture is drawn from but the state itself. Field lines move with the gas,
@@ -1487,7 +1507,7 @@ export class Renderer {
     // The plane (a slice, or a 2D run) is drawn by the plane pass alone. The pass over the whole
     // box then only finds the range, so it runs on the frames that read the range back: at most
     // RANGE_HZ a second, as on a 3D adaptive mesh it costs some ten times the plane's own pass.
-    const plane = !marched;
+    const plane = !marched && !air;
     const now = performance.now();
     // Whether this frame's range can be read back: not while the last one is still on its way.
     // Between substeps of a cycle the play loop split (Simulation.midCycle) the blocks stand at
@@ -1500,7 +1520,9 @@ export class Renderer {
     const cp2 = enc.beginComputePass();
     // The plasma beta and the field's divergence read the largest |B| (render/field.wgsl).
     if (!mid && (v.field === MAGNETIC_FIELDS[4] || v.field === MAGNETIC_FIELDS[5])) sim.encodeMagnetic?.(cp2, sim.cur);
-    if (mid) {
+    if (air) {
+      air.encode(cp2, sim.cur, this.viewBuf, this.rangeBuf);
+    } else if (mid) {
       // (Drawn from what the last frame at a cycle's end made.)
     } else if (projAxis !== null) {
       cp2.setPipeline(this.pProject!);
@@ -1564,8 +1586,12 @@ export class Renderer {
         : {}),
     });
     const globe = globeView(sim.cfg, v) && this.pGlobe && this.gGlobe;
-    rp.setPipeline(volume ? (lens?.pipe ?? this.volumePipe!) : globe ? this.pGlobe! : this.pSlice);
-    rp.setBindGroup(0, volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : globe ? this.gGlobe! : this.gSlice!);
+    if (air && !this.gAir) {
+      this.airSampler ??= d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat' });
+      this.gAir = bindGroup(d, this.pAir!, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: air.texture.createView(), 5: this.airSampler });
+    }
+    rp.setPipeline(air ? this.pAir! : volume ? (lens?.pipe ?? this.volumePipe!) : globe ? this.pGlobe! : this.pSlice);
+    rp.setBindGroup(0, air ? this.gAir! : volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : globe ? this.gGlobe! : this.gSlice!);
     rp.draw(3);
     // (The blocks of an (R, z) run's half-plane are not outlined in its revolved volume.)
     if (volume) this.drawLines(rp, sim, v.showBlocks && !revolved && !lens);

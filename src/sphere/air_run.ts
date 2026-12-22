@@ -10,6 +10,8 @@ import { REMAP_EVERY, standardColumn } from '../reference/atmosphere';
 import { CLOCK_BYTES, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { airLevels, airMeans, meanExner, type AirLevel, type AirSpec } from './air';
 import { globeCellAt } from './grid';
+import { AirVolume } from './air_volume';
+import { airVolumeDims } from './shape';
 import { GlobeRun, globeSlots, groups, WG, type Pipe } from './globe_run';
 
 const DIAG_REC = 14;
@@ -39,7 +41,7 @@ export interface AirColumn {
   north: number[];
 }
 
-const PASSES = ['air/columns_now', 'air/columns_half', 'air/rates', 'reduce', 'air/predict', 'air/flux', 'air/carry', 'air/force', 'air/due', 'air/shift', 'air/remap', 'air/copy', 'air/map', 'air/diag', 'air/section', 'air/index'] as const;
+const PASSES = ['air/columns_now', 'air/columns_half', 'air/rates', 'reduce', 'air/predict', 'air/flux', 'air/carry', 'air/force', 'air/due', 'air/shift', 'air/remap', 'air/copy', 'air/map', 'air/diag', 'air/section', 'air/index', 'air/lift', 'air/spread', 'air/volume'] as const;
 type PassName = (typeof PASSES)[number];
 
 export class AirRun extends GlobeRun {
@@ -59,6 +61,8 @@ export class AirRun extends GlobeRun {
   private ready = false;
   private p!: Record<PassName, Pipe> & { clock: Pipe; clockPreview: Pipe };
   private g!: Record<'columns' | 'rates' | 'shift' | 'map' | 'diag' | 'section' | 'force' | 'remap' | 'copy', GPUBindGroup[]> & { half: GPUBindGroup; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; due: GPUBindGroup; index: GPUBindGroup; parts: { predict: GPUBindGroup[]; flux: GPUBindGroup[]; carry: GPUBindGroup[] }[] };
+  /** The air in depth, for the view that marches rays through it. */
+  airVolume?: AirVolume;
   private std: { phi: Float64Array; pi: Float64Array; heat: Float64Array } = { phi: new Float64Array(0), pi: new Float64Array(0), heat: new Float64Array(0) };
 
   private constructor(gpu: Gpu, cfg: SimConfig) {
@@ -172,7 +176,21 @@ export class AirRun extends GlobeRun {
       section: both((q) => bind('air/section', { 1: U[q], 2: H[q], 3: b.phi, 4: b.std, 5: b.cell, 6: b.order, 7: b.mean })),
       index: bind('air/index', { 1: this.globeFind, 2: this.index }),
     };
+    this.airVolume = new AirVolume({ device: this.device, n: this.grid.n, cells: this.grid.cells, uniform: this.parts[0].uniform, find: this.globeFind, U, H, phi: b.phi, std: b.std, cell: b.cell, pipes: { lift: p['air/lift'], spread: p['air/spread'], volume: p['air/volume'] } }, this.topOfView() / this.radiusKm());
     this.ready = true;
+  }
+
+  /** The height (km) the view in depth reaches: some 30 km on the Earth, over which 1% of the air lies. */
+  private topOfView(): number {
+    const { air } = this;
+    const s = new Float64Array(5 * air.layers);
+    air.init.sample(1, 0, 0, s);
+    const c = airColumn(air, [1, 0, 0], Array.from({ length: 4 * air.layers }, (_, i) => s[5 * (i >> 2) + (i & 3)]), Array.from({ length: air.layers }, (_, k) => s[5 * k + 4] / s[5 * k]));
+    return c.height[Math.max(0, c.pressure.findIndex((p) => p >= 10))];
+  }
+  /** The planet's radius (km): a meter a second is `speed` radii a day. */
+  private radiusKm(): number {
+    return (86.4 * this.air.radius) / this.air.speed;
   }
 
   /** The initial state: the setup's, as means over the cells. */
@@ -207,6 +225,7 @@ export class AirRun extends GlobeRun {
       new Float32Array(b, 32, 8).set([air.radius, air.omega, air.kappa, air.wave, air.cp, air.gravity * 1000, ((air.gravity / air.speed ** 2) * 1e6) / (86400 * 1e5 * air.cp), 0]);
       new Uint32Array(b, 64, 2).set(this.displayDims.slice(0, 2));
       new Float32Array(b, 80, 2).set(level.by === 'height' ? [1, level.at * 1000 * air.gravity] : [0, level.at / 1000]);
+      new Float32Array(b, 88, 2).set([this.topOfView() * 1000 * air.gravity, airVolumeDims(grid.n)[2]]);
       this.device.queue.writeBuffer(part.uniform, 0, b);
       first += part.count;
     }
@@ -392,6 +411,11 @@ export class AirRun extends GlobeRun {
 
   protected own(): GPUBuffer[] {
     return [...this.U, ...this.H, ...Object.values(this.b), ...this.parts.map((p) => p.uniform)];
+  }
+
+  destroy() {
+    super.destroy();
+    this.airVolume?.destroy();
   }
 
   /** (The tools add fluid to one layer: none here yet.) */

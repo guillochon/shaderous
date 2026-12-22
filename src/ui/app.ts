@@ -5,6 +5,7 @@ import type { HyperSpec } from '../problems/types';
 import { LENS_MAX } from '../render/lens_box';
 import { BUILD, reportError, setAdapterInfo } from './errors';
 import { decodeLink, DEFAULT_SETUP, encodeLink, snapshotSettings, viewDefaults, MAX_CONTOURS, MAX_DIST, MAX_ZOOM, MAX_ZOOM_1D, MIN_DIST, type LinkOverrides, type LinkProfiles } from './link';
+import { MAX_AIR_HEIGHT } from '../render/view_options';
 import { initGpu, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileProgress, endLoadStage, forgetCompileSetup, loadStage, resetCompileCount, setLoadStage, watchLoading } from '../gpu/progress';
 import { allocationSurvived, autoBudget, GB, lastCrash, memoryBudget, setAdapter, setUserBudget, userBudget, forgetCrashes } from '../gpu/memory';
@@ -54,7 +55,7 @@ import { horizonRadius } from '../gr/metric_run';
 import { ANEOS_FIELDS, HYPER_VELOCITY_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, LEVEL_HEIGHT_FIELD, planetFields, POTENTIAL_VORTICITY_FIELD, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
-import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, cellPixels, cellsDrawable, defaultView, lensKind, globePoint, globeView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
+import { AXIS_ODD_FIELDS, airInDepth, axisFold, axisMirrored, backgroundCss, cameraFrame, cellPixels, cellsDrawable, defaultView, lensKind, globePoint, globeView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
 import type { MhdSpec, PointMass } from '../problems/types';
@@ -238,12 +239,13 @@ side.innerHTML = `
   <details open>
     <summary title="How the gas is drawn">View<span class="sum" id="sum-view"></span></summary>
     <div class="g2">
-      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + '<option value="projection" id="mode-projection">Projection</option><option value="hypervolume" id="mode-hyper">Hypervolume</option>'), '', 'Volume renders the gas as a glowing fog seen through the box (an axisymmetric (R, z) run revolved about its axis); Slice shows one plane of cells (an (R, z) run’s across its axis too, with Show mirror images); Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass. Hypervolume, for a box of four or more dimensions: every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies; obstacles as a gray fog as thick as the share of that line they fill')}
+      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + '<option value="projection" id="mode-projection">Projection</option><option value="hypervolume" id="mode-hyper">Hypervolume</option><option value="air" id="mode-air">Atmosphere</option>'), '', 'Volume renders the gas as a glowing fog seen through the box (an axisymmetric (R, z) run revolved about its axis); Slice shows one plane of cells (an (R, z) run’s across its axis too, with Show mirror images); Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass. Hypervolume, for a box of four or more dimensions: every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies; obstacles as a gray fog as thick as the share of that line they fill')}
       ${field('Field', select('field', FIELD_MENU.map((g) => `<optgroup label="${g.group}">${g.fields.map((i) => `<option value="${i}" title="${FIELD_TIPS[i]}">${FIELDS[i]}</option>`).join('')}</optgroup>`).join('')), '', 'The quantity the colors show. Fields of either sign (velocity components, heating, vorticity, divergence) are shown on a linear scale centered on zero')}
       ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), '', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
       ${field('Level', `<span class="level-pair">${number('level', 'min="0" max="1100"')}${select('levelby', opt('pressure', 'hPa') + opt('height', 'km'))}</span>`, 'row-level', 'A planet’s air in many layers: where the view is cut, at a pressure in hPa (1000 is near the ground, 850 some 1.5 km up, 500 half way through the air, 250 at the jet streams) or at a height in km')}
+      ${field('Exaggeration', `<span class="airx-pair"><input id="airx" type="range" min="0" max="1" step="0.005" /><output id="airx-out"></output></span>`, 'row-airx', 'The atmosphere view: how many times taller than it is the air is drawn. At 1 the Earth’s air is a skin too thin to see')}
       ${['w', 'v', 'u'].map((a, j) => field(`Cut along ${a}`, `<input id="cut${a}" type="range" min="0" max="0.999" step="0.001" />`, `row-cut${a}`, `A box of ${j + 4} or more dimensions: where the three-dimensional cut the page shows sits along ${a}, the ${['fourth', 'fifth', 'sixth'][j]} axis, as a fraction of the box. It moves to the nearest cell, and changes only what is shown, so a paused run can be scrubbed through`, true)).join('\n      ')}
       ${field('Peak of', select('hvpeak', opt('density', 'Density') + opt('specific', 'Temperature') + opt('internal', 'Pressure') + opt('speed', 'Speed') + opt('mach', 'Mach number') + opt('kinetic', 'Kinetic energy')), 'row-hvpeak', 'Hypervolume: the quantity whose largest value along w (and v and u) picks the cell each point shows. An ideal gas’s pressure and temperature go as its internal energy per volume and per mass', true)}
       ${['x', 'y', 'z'].map((a) => field(`Turn ${a}w`, `<input id="hvrot${a}" type="range" min="-90" max="90" step="1" />`, `row-hvrot${a}`, `Hypervolume: turn the box in the ${a}–w plane, by -90 to 90 degrees, so the peaks are taken along a turned direction of the four-dimensional box (at 90 the drawn ${a} axis is w). The cells nearest each point are read, without interpolation`, true)).join('\n      ')}
@@ -1263,13 +1265,14 @@ const viewFieldName = () =>
 function airFieldName(): string {
   const name = cfg?.problem.globe?.air && planetFields(cfg.problem)!.get(view.field);
   if (!name || view.field === 0) return name || '';
+  if (airInDepth(cfg, view)) return view.field === LEVEL_HEIGHT_FIELD ? 'Pressure' : name;
   const at = view.atHeight ? `${view.level} km` : `${view.level} hPa`;
   return view.field === LEVEL_HEIGHT_FIELD ? (view.atHeight ? `Pressure at ${at}` : `Height of ${at}`) : `${name} at ${at}`;
 }
 /** The projection view (a 2D run is always shown as its plane). */
 const projecting = () => view.mode === 'projection' && cfg?.ndim === 3;
 /** What the field on view measures: density projected is a column density, mass per area. */
-const viewMeasure = (): Measure => (projecting() && view.field === 0 ? [1, -2, 0] : cfg?.problem.globe?.air ? airMeasure(view.field, view.atHeight) : globeDepth(view.field) ? null : fieldMeasure(view.field, cfg.eosParams.gamma));
+const viewMeasure = (): Measure => (projecting() && view.field === 0 ? [1, -2, 0] : cfg?.problem.globe?.air ? airMeasure(view.field, view.atHeight || airInDepth(cfg, view)) : globeDepth(view.field) ? null : fieldMeasure(view.field, cfg.eosParams.gamma));
 /** A globe's depth, a pure number: in units of the layer's mean depth. */
 const globeDepth = (field: number) => field === 0 && !!cfg?.problem.globe;
 
@@ -1584,6 +1587,8 @@ function pushTransfer() {
  */
 const OPACITY_RANGE = { lo: 1, hi: 300 };
 const SURFACE_RANGE = { lo: 0.01, hi: 1 };
+/** How much taller the air in depth is drawn. */
+const AIR_HEIGHT_RANGE = { lo: 1, hi: MAX_AIR_HEIGHT };
 const logPos = (v: number, r: { lo: number; hi: number }) => Math.min(1, Math.max(0, Math.log(v / r.lo) / Math.log(r.hi / r.lo)));
 const logAt = (p: number, r: { lo: number; hi: number }) => +(r.lo * (r.hi / r.lo) ** p).toPrecision(3);
 
@@ -1738,11 +1743,13 @@ function syncControls() {
   $<HTMLInputElement>('ncont').value = String(view.nContours);
   $<HTMLInputElement>('ncont').disabled = !view.contours;
   $<HTMLInputElement>('fog').checked = view.fog;
-  $<HTMLInputElement>('fog').disabled = !marching;
+  const fogged = marching || airInDepth(cfg, view);
+  $<HTMLInputElement>('fog').disabled = !fogged;
   $<HTMLInputElement>('exact').checked = view.exact;
   $<HTMLInputElement>('exact').disabled = !marching;
   // Fog and Exact are settings of the isosurfaces: shown under Contours while it is on.
-  $('fog-check').hidden = $('exact-check').hidden = !view.contours || !!cfg.problem.globe;
+  $('fog-check').hidden = !view.contours || (globe && !fogged);
+  $('exact-check').hidden = !view.contours || globe;
   $<HTMLInputElement>('box').checked = view.box;
   $('box').closest('label')!.hidden = !marching && !globeView(cfg, view);
   // Mirror images: an (R, z) run's slice across its axis; an octant's (or 2D quadrant's) images.
@@ -1761,7 +1768,7 @@ function syncControls() {
   $<HTMLInputElement>('lensed').disabled = $<HTMLSelectElement>('sky').disabled = !marching;
   $<HTMLSelectElement>('sky').value = String(view.sky);
   $<HTMLInputElement>('isoa').value = String(logPos(view.surfaceOpacity, SURFACE_RANGE));
-  $<HTMLInputElement>('isoa').disabled = !marching || !view.contours;
+  $<HTMLInputElement>('isoa').disabled = !fogged || !view.contours;
   // Field lines: only with a magnetic field, and not through a projection.
   // (A view that holds one field loads the face field when they are asked for: settleView.)
   const magnetic = !!cfg.problem.mhd;
@@ -1790,7 +1797,14 @@ function syncControls() {
   $('row-slicepos').hidden = globe;
   // Air in many layers: the level the view is cut at, and the panel that shows it from the side.
   const air = !!cfg.problem.globe?.air;
-  $('row-level').hidden = $('airside').closest('label')!.hidden = !air;
+  $('airside').closest('label')!.hidden = !air;
+  // (The air in depth: a mode of its own there, the globe with all its layers over it.)
+  const depth = airInDepth(cfg, view);
+  $('row-level').hidden = !air || depth;
+  $('row-airx').hidden = !depth;
+  $<HTMLOptionElement>('mode-air').hidden = $<HTMLOptionElement>('mode-air').disabled = !air;
+  $<HTMLInputElement>('airx').value = String(logPos(view.airHeight, AIR_HEIGHT_RANGE));
+  $('airx-out').textContent = `×${+view.airHeight.toPrecision(3)}`;
   if (document.activeElement !== $('level')) $<HTMLInputElement>('level').value = String(view.level);
   $<HTMLSelectElement>('levelby').value = view.atHeight ? 'height' : 'pressure';
   $<HTMLInputElement>('level').step = view.atHeight ? '0.5' : '25';
@@ -1846,7 +1860,7 @@ function syncControls() {
   // left in it (the magnetic and radiation groups come and go with their physics: syncSpeciesFields).
   for (const o of fieldSel.options) {
     o.disabled = o.hidden = noField(+o.value);
-    const name = (air && view.atHeight && +o.value === LEVEL_HEIGHT_FIELD ? 'Pressure at the level' : planetFields(cfg.problem)?.get(+o.value)) ?? FIELDS[+o.value];
+    const name = (air && +o.value === LEVEL_HEIGHT_FIELD && depth ? 'Pressure' : air && view.atHeight && +o.value === LEVEL_HEIGHT_FIELD ? 'Pressure at the level' : planetFields(cfg.problem)?.get(+o.value)) ?? FIELDS[+o.value];
     if (name && !o.value.includes(':')) o.textContent = name;
   }
   if (noField(view.field)) view.field = 0;
@@ -1871,7 +1885,7 @@ function syncControls() {
       : 'Changed, not loaded yet: press Run to start again with the new parameters.'
     : cfg.restart ? `${cfg.restart.tool ? 'A star’s magnetic field was added' : 'Loaded from a file'}, at t = ${num(cfg.restart.time)}. Reset returns to that state.` : null;
   showBlurb(blurb ?? cfg.problem.blurb, blurb === null ? cfg.problem.about : undefined, cfg.problem.label);
-  $<HTMLSelectElement>('mode').value = two ? (marching || globeView(cfg, view) ? 'volume' : 'slice') : hyperVol.on && view.mode === 'volume' ? 'hypervolume' : view.mode;
+  $<HTMLSelectElement>('mode').value = two ? (marching || globeView(cfg, view) ? (depth ? 'air' : 'volume') : 'slice') : hyperVol.on && view.mode === 'volume' ? 'hypervolume' : view.mode;
   $<HTMLSelectElement>('field').value = view.field === MASS_FRACTION_FIELD ? `${MASS_FRACTION_FIELD}:${view.species}` : String(view.field);
   $<HTMLSelectElement>('axis').value = String(two ? 2 : view.sliceAxis);
   // The slider places the slice, or in the volume view sets the least density drawn.
@@ -1886,7 +1900,7 @@ function syncControls() {
   $<HTMLInputElement>('log').checked = view.log;
   $<HTMLInputElement>('opacity').value = String(logPos(view.opacity, OPACITY_RANGE));
   // Opacity belongs to the volume view: a slice is drawn solid.
-  const solid = !marching;
+  const solid = !fogged;
   $<HTMLInputElement>('opacity').disabled = solid;
   syncOpacity();
   editor.setEditable(!solid);
@@ -2232,7 +2246,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       const dv = viewDefaults(problem, ndim);
       // A setup that names a color ramp opens with it (the user's choice stands where it does not).
       if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
-      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, level: dv.level, atHeight: dv.atHeight, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
+      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, level: dv.level, atHeight: dv.atHeight, airVolume: dv.airVolume, airHeight: dv.airHeight, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
       // A setup's own color range is held (Auto off) while its opening field is shown; the
       // next setup's is fitted again.
       const pv = problem.view;
@@ -3801,7 +3815,9 @@ function bind() {
   on('mode', (el) => {
     // (Hypervolume: the volume view of every axis past z at once.)
     hyperVol.on = el.value === 'hypervolume';
-    view.mode = (hyperVol.on ? 'volume' : el.value) as ViewState['mode'];
+    // (Atmosphere: the globe, with its air in depth.)
+    if (cfg.problem.globe) view.airVolume = el.value === 'air';
+    view.mode = (hyperVol.on || el.value === 'air' ? 'volume' : el.value) as ViewState['mode'];
     placeHyperCut(sim);
     syncControls();
   });
@@ -3861,6 +3877,10 @@ function bind() {
     view.level = view.atHeight ? Math.min(40, Math.max(0, v)) : Math.min(1100, Math.max(1, v));
     syncControls();
   });
+  on('airx', (el) => {
+    view.airHeight = Math.max(1, Math.round(logAt(+el.value, AIR_HEIGHT_RANGE)));
+    $('airx-out').textContent = `×${view.airHeight}`;
+  }, 'input');
   on('levelby', (el) => {
     // (To near the same place: the standard atmosphere's height for a pressure, and back.)
     const high = el.value === 'height';
@@ -6319,7 +6339,7 @@ function refreshContourHover() {
 }
 
 const contourViewKey = () =>
-  [contourPoint?.x, contourPoint?.y, view.field, view.species, view.mode, view.sliceAxis, view.slicePos, view.level, view.atHeight, view.lo, view.hi, view.log, view.nContours, view.zoom, view.cx, view.cy, unitSys].join();
+  [contourPoint?.x, contourPoint?.y, view.field, view.species, view.mode, view.sliceAxis, view.slicePos, view.level, view.atHeight, view.airVolume, view.lo, view.hi, view.log, view.nContours, view.zoom, view.cx, view.cy, unitSys].join();
 
 async function runContourHover() {
   const q = contourPoint;
@@ -8455,7 +8475,8 @@ const BUDGET_HZ = 30;
 const BUDGET_SHARE = 1 / 3;
 let drawMs = 0;
 let budgetDrawAt = -Infinity;
-const budgeted = () => running && !!cfg && marchedView(cfg, view) && view.contours;
+// (And a planet’s air in depth, resampled for each frame.)
+const budgeted = () => running && !!cfg && ((marchedView(cfg, view) && view.contours) || airInDepth(cfg, view));
 let queued = 0; // batches submitted and not yet reported done
 let queuedSteps = 0; // the steps in them
 let resuming = false; // stepping is held, waiting on a refinement check

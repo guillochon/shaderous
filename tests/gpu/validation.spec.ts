@@ -26,7 +26,7 @@ const TESTS = [
   'with-gas-star', 'with-gas-vortex', 'with-gas-contact', 'with-gas-magnetic',
   'hyper-vs-sim', 'hyper-higher', 'hyper-driving', 'hyper-energy', 'hyper-half', 'hyper-convergence', 'hyper-shock-tube', 'hyper-pdf-mach', 'hyper-walls', 'hyper-tools', 'hyper-hypervolume',
   'globe-flat-vortex', 'globe-gpu-reference', 'globe-rest', 'globe-zonal', 'globe-jet', 'globe-rossby-haurwitz', 'globe-forced-reference', 'globe-hot-jupiter', 'globe-dye', 'globe-extremes', 'globe-storm',
-  'air-gpu-reference', 'air-rest', 'air-balance', 'air-storm', 'air-storm-published', 'air-views',
+  'air-gpu-reference', 'air-rest', 'air-balance', 'air-storm', 'air-storm-published', 'air-views', 'air-depth',
 ];
 
 // One worker (playwright.config.ts), in order; a failure does not skip the tests after it.

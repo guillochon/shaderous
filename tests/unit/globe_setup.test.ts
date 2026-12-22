@@ -145,7 +145,7 @@ describe('the setup dialog on a planet', () => {
         if (!o.path.startsWith('domain.globe.') || o.path === 'domain.globe.flow') continue;
         setPath(s, o.path, o.default);
       }
-      s.view = { ...s.view, level: 5, atHeight: true };
+      s.view = { ...s.view, level: 5, atHeight: true, airVolume: true, airHeight: 60 };
       const { spec: back, report } = readSetup(JSON.parse(JSON.stringify(s)), (id) => presetSpec(id) ?? undefined);
       expect([report.error, report.notes], flow).toEqual([undefined, []]);
       expect(back!.domain!.globe).toEqual(s.domain!.globe);

@@ -6,6 +6,7 @@ import { configFor, readTexels, type SimConfig } from '../sim';
 import { jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
 import { airColumn, AirRun } from '../sphere/air_run';
 import type { GlobeGrid } from '../sphere/grid';
+import { airVolumeDims } from '../sphere/shape';
 import { layer } from './globe';
 import type { TestDef } from './tests';
 
@@ -233,7 +234,137 @@ export const AIR_TESTS: TestDef[] = [
       });
     },
   },
+  {
+    id: 'air-depth',
+    name: 'Air in layers: the view in depth shows the state at every height',
+    criterion: 'Jablonowski & Williamson\'s jets at n = 16 with 12 layers: over 60 places, at each of the 40 heights the view in depth holds, the temperature, wind speed and wind east are those worked out from the state read back: between the two layers around the height, blended between the three cells around the place (to 0.002 of the color range, the texture\'s own precision); its range for the colors is that of the columns over all cells, to 1e-4',
+    async run(gpu) {
+      const air = jablonowski(12, 1);
+      const n = 16;
+      return withAir(gpu, air, n, {}, async (sim) => {
+        steps(gpu, sim, 20);
+        const { u, h } = await sim.readState();
+        const g = sim.grid;
+        const N = g.cells;
+        const [W, H, Z] = airVolumeDims(n);
+        const depth = sim.airVolume!;
+        const radiusKm = (86.4 * air.radius) / air.speed;
+        const top = depth.thickness * radiusKm;
+        const d = gpu.device;
+        const view = d.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        const range = d.createBuffer({ size: 132 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+        const m: Record<string, number> = { top_km: top };
+        let pass = top > 20 && top < 45;
+        const key = (k: number) => {
+          const b = new Uint32Array([k & 0x80000000 ? k ^ 0x80000000 : ~k]);
+          return new Float32Array(b.buffer)[0];
+        };
+        // The columns at the view's heights, a field at a time.
+        const fields: [string, number, number, number, (c: ReturnType<typeof airColumn>) => number[]][] = [
+          ['temperature', 1, 150, 350, (c) => c.temperature],
+          ['speed', 4, 0, 50 * air.speed, (c) => c.east.map((e, k) => Math.hypot(e, c.north[k]))],
+          ['east', 5, -50 * air.speed, 50 * air.speed, (c) => c.east],
+        ];
+        for (const [name, id, lo, hi, of] of fields) {
+          const at = new Float64Array(N * Z);
+          for (let c = 0; c < N; c++) {
+            const a = new Float64Array(4 * air.layers);
+            const b = new Float64Array(air.layers);
+            for (let k = 0; k < air.layers; k++) {
+              for (let i = 0; i < 4; i++) a[4 * k + i] = u[4 * (N * k + c) + i];
+              b[k] = h[N * k + c];
+            }
+            const col = airColumn(air, g.center.subarray(3 * c, 3 * c + 3), a, b);
+            const v = of(col);
+            for (let j = 0; j < Z; j++) {
+              const z = ((j + 0.5) / Z) * top;
+              const k = col.height.findIndex((x) => x <= z);
+              at[N * j + c] = k === 0 ? v[0] : k < 0 ? v[air.layers - 1] : v[k] + ((z - col.height[k]) / (col.height[k - 1] - col.height[k])) * (v[k - 1] - v[k]);
+            }
+          }
+          const vb = new ArrayBuffer(80);
+          new Uint32Array(vb, 0, 2).set([id, 0]);
+          new Float32Array(vb, 8, 2).set([lo, hi]);
+          d.queue.writeBuffer(view, 0, vb);
+          d.queue.writeBuffer(range, 0, new Uint32Array([0xffffffff, 0, 0xffffffff, 0]));
+          const enc = d.createCommandEncoder();
+          const p = enc.beginComputePass();
+          depth.encode(p, sim.cur, view, range);
+          p.end();
+          d.queue.submit([enc.finish()]);
+          const tex = await readHalf(d, depth.texture, W, H, Z);
+          let off = 0;
+          for (let s = 0; s < 60; s++) {
+            const i = (s * 37 + 5) % W;
+            const j = Math.floor(((s + 0.5) / 60) * H);
+            const [lon, lat] = [2 * Math.PI * ((i + 0.5) / W - 0.5), Math.PI * ((j + 0.5) / H - 0.5)];
+            const q = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)];
+            const [cells, w] = around(g, q);
+            for (let z = 0; z < Z; z++) {
+              const x = cells.reduce((sum, c, k) => sum + w[k] * at[N * z + c], 0);
+              off = Math.max(off, Math.abs(tex[i + W * (j + H * z)] - (x - lo) / (hi - lo)));
+            }
+          }
+          const r = new Uint32Array((await sim.readBuffer(range)).buffer);
+          let [least, most] = [Infinity, -Infinity];
+          for (const x of at) [least, most] = [Math.min(least, x), Math.max(most, x)];
+          const ends = Math.max(Math.abs(key(r[0]) - least), Math.abs(key(r[1]) - most)) / (hi - lo);
+          m[name] = off;
+          m[`${name}_range`] = ends;
+          pass &&= off < 2e-3 && ends < 1e-4;
+        }
+        view.destroy();
+        range.destroy();
+        return { pass, metrics: m };
+      });
+    },
+  },
 ];
+
+/** The red channel of an rgba16float volume. */
+async function readHalf(d: GPUDevice, texture: GPUTexture, w: number, h: number, z: number): Promise<Float32Array> {
+  const row = Math.ceil((8 * w) / 256) * 256;
+  const buf = d.createBuffer({ size: row * h * z, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const enc = d.createCommandEncoder();
+  enc.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: row, rowsPerImage: h }, [w, h, z]);
+  d.queue.submit([enc.finish()]);
+  await buf.mapAsync(GPUMapMode.READ);
+  const a = new Uint16Array(buf.getMappedRange());
+  const out = new Float32Array(w * h * z);
+  for (let q = 0; q < out.length; q++) {
+    const b = a[(Math.floor(q / w) * row) / 2 + 4 * (q % w)];
+    const e = (b >> 10) & 31;
+    out[q] = (b & 0x8000 ? -1 : 1) * (e ? 2 ** (e - 15) * (1 + (b & 1023) / 1024) : 2 ** -14 * ((b & 1023) / 1024));
+  }
+  buf.destroy();
+  return out;
+}
+
+/** The three cells around a direction, and its place among them as shares: the nearest, and the two of its neighbors whose triangle holds it. */
+function around(g: GlobeGrid, q: number[]): [number[], number[]] {
+  const at = (c: number) => [0, 1, 2].map((a) => g.point[3 * c + a]);
+  const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  let [best, c] = [-2, 0];
+  for (let i = 0; i < g.cells; i++) {
+    const x = dot(q, at(i));
+    if (x > best) [best, c] = [x, i];
+  }
+  const near = [...g.nbr.subarray(6 * c, 6 * c + 6)].filter((x) => x >= 0 && x < g.cells);
+  let pick: [number, number[], number[]] = [-Infinity, [c], [1]];
+  for (const a of near)
+    for (const b of near) {
+      if (a >= b || !g.nbr.subarray(6 * a, 6 * a + 6).includes(b)) continue;
+      const [A, B, C] = [at(c), at(a), at(b)];
+
+      const det = dot(A, cross(B, C));
+      const w = [dot(q, cross(B, C)) / det, dot(A, cross(q, C)) / det, dot(A, cross(B, q)) / det];
+      const least = Math.min(...w);
+      const sum = w[0] + w[1] + w[2];
+      if (least > pick[0]) pick = [least, [c, a, b], w.map((x) => x / sum)];
+    }
+  return [pick[1], pick[2]];
+}
 
 function nearestCell(g: GlobeGrid, lon: number, lat: number): number {
   const [a, b] = [(lon * Math.PI) / 180, (lat * Math.PI) / 180];

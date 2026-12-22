@@ -220,6 +220,8 @@ by `npm run gen`.
 | `cells` | The view | Slice view, and a planet’s globe and map: draw the boundaries of the grid’s cells, each at its own size on an adaptive mesh. They show where cells are more than about 6 pixels wide: zoom in |
 | `level` | The view | A planet’s air in many layers: the pressure the view is cut at, in hPa (850 by default, some 1.5 km up; 250 is the height of the jet streams), or with `atHeight` its height in km |
 | `levelkm` | The view | A planet’s air in many layers: `level` is a height above sea level in km |
+| `airvol` | The view | With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero |
+| `airx` | The view | With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius) |
 | `parts` | The view | Draw the light particles over the gas |
 | `contours` | The view | Contour lines (isosurfaces in the volume view) |
 | `ncont` | The view | How many contours |
@@ -825,6 +827,8 @@ carries each under the key in the second column:
 | `showCells` | `cells` | Slice view, and a planet’s globe and map: draw the boundaries of the grid’s cells, each at its own size on an adaptive mesh. They show where cells are more than about 6 pixels wide: zoom in |
 | `level` | `level` | A planet’s air in many layers: the pressure the view is cut at, in hPa (850 by default, some 1.5 km up; 250 is the height of the jet streams), or with `atHeight` its height in km |
 | `atHeight` | `levelkm` | A planet’s air in many layers: `level` is a height above sea level in km |
+| `airVolume` | `airvol` | With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero |
+| `airHeight` | `airx` | With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius) |
 | `showParticles` | `parts` | Draw the light particles over the gas |
 | `contours` | `contours` | Contour lines (isosurfaces in the volume view) |
 | `nContours` | `ncont` | How many contours |
