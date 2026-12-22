@@ -62,6 +62,8 @@ export interface ViewState {
   cy: number;
   /** Outline the blocks of an adaptive mesh, in the slice view and the volume view. */
   showBlocks: boolean;
+  /** Draw the boundaries of the grid's cells, in the slice view and on a globe, where they are large enough on the screen. */
+  showCells: boolean;
   /** Draw the light particles over the gas (render/particles.wgsl), where the run has any. */
   showParticles: boolean;
   /**
@@ -226,6 +228,7 @@ export const defaultView = (): ViewState => ({
   cy: 0.5,
   // (Off: on a 3D mesh the outline of every block hides the gas; the checkbox puts it back.)
   showBlocks: false,
+  showCells: false,
   showParticles: true,
   contours: false,
   nContours: 8,
@@ -334,6 +337,21 @@ export const revolvable = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string 
  */
 export const marchedView = (cfg: { ndim: 1 | 2 | 3; problem: { geometry?: string } }, v: { mode: ViewMode }): boolean =>
   v.mode === 'volume' && (cfg.ndim === 3 || revolvable(cfg));
+/** Whether the view can draw the cells' boundaries: a slice (a 1D or 2D run's plane) or a globe. */
+export const cellsDrawable = (cfg: SimConfig, v: ViewState): boolean => globeView(cfg, v) || !(marchedView(cfg, v) || (v.mode === 'projection' && cfg.ndim === 3));
+const cellsShown = (cfg: SimConfig, v: ViewState) => v.showCells && cellsDrawable(cfg, v);
+/**
+ * About how many pixels wide the largest cells are on the screen (seen from above, on a globe):
+ * under 6 or so their boundaries are not drawn (render/cell_lines.wgsl). `span`: the slice's width at
+ * zoom 1, `height`: the canvas's, in pixels.
+ */
+export function cellPixels(cfg: SimConfig, v: ViewState, span: number, height: number): number {
+  // (An icosahedron's edge, 1.107 of the radius, holds n cells.)
+  if (globeView(cfg, v)) return ((1.107 / cfg.n) * 0.5 * height) / (2 * cameraFrame(v, 1).tan * Math.max(v.dist - 0.5, 1e-3));
+  if (cfg.problem.globe) return ((1.107 / cfg.n) * span * v.zoom) / (2 * Math.PI);
+  return (span * v.zoom * 2 ** cfg.amrLevels) / cfg.n;
+}
+
 /** A layer of fluid on a planet (Problem.globe) drawn as a globe (render/globe.wgsl): its volume view. Its other view is the map, flat. */
 export const globeView = (cfg: { problem: { globe?: unknown } }, v: { mode: ViewMode }): boolean => !!cfg.problem.globe && v.mode === 'volume';
 /**
@@ -532,6 +550,8 @@ export class Renderer {
   private sampler: GPUSampler;
   private pSlice!: GPURenderPipeline;
   private gSlice?: GPUBindGroup;
+  /** What the slice binds for a globe's lookup (sphere/sphere_run.ts FIND_BYTES) when the run is not on one. */
+  private noFind?: GPUBuffer;
   /** The globe's own pipeline (globeView), compiled with the first such run, and its bindings to the run's map. */
   private pGlobe?: GPURenderPipeline;
   private gGlobe?: GPUBindGroup;
@@ -965,8 +985,9 @@ export class Renderer {
         format: 'rgba16float',
         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       });
-      this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView() });
     }
+    this.noFind ??= d.createBuffer({ label: 'no globe', size: 16 * 61, usage: GPUBufferUsage.UNIFORM });
+    this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind ?? this.noFind });
     const [fieldPipes, pipe, globe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe, sim.globeFind ? (this.pGlobe ?? this.fullScreen('render/globe.wgsl')) : undefined]);
     if (globe) this.pGlobe = globe;
     this.gGlobe = globe && sim.globeFind ? bindGroup(d, globe, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind }) : undefined;
@@ -1405,7 +1426,8 @@ export class Renderer {
         ...fwd, v.surfaceOpacity,
         tan, aspect, v.opacity, samples,
         v.sliceAxis, v.slicePos, nx, nz,
-        v.showBlocks && (sim.cfg.amrLevels > 0 || !!sim.globeFind) ? 1 : 0, v.zoom, v.cx, v.cy,
+        // (Blocks outlined: 1; and 2 for the cells' boundaries, which a volume and a projection do not have.)
+        (v.showBlocks && sim.cfg.amrLevels > 0 ? 1 : 0) + (cellsShown(sim.cfg, v) ? 2 : 0), v.zoom, v.cx, v.cy,
         v.contours ? Math.max(1, Math.round(v.nContours)) : 0, ...contourRange(v.lo, v.hi), v.contours ? this.hoverLevel : 0,
         // The color scale, for the color of each contour's level (as in the View uniform).
         // Without isosurfaces the fog is all there is to see.

@@ -217,6 +217,7 @@ by `npm run gen`.
 | `cx` | The view | Slice view: the point at the center of the view, in fractions of the box |
 | `cy` | The view | The same, along the other axis of the slice |
 | `blocks` | The view | Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others |
+| `cells` | The view | Slice view, and a planet’s globe and map: draw the boundaries of the grid’s cells, each at its own size on an adaptive mesh. They show where cells are more than about 6 pixels wide: zoom in |
 | `parts` | The view | Draw the light particles over the gas |
 | `contours` | The view | Contour lines (isosurfaces in the volume view) |
 | `ncont` | The view | How many contours |
@@ -815,6 +816,7 @@ carries each under the key in the second column:
 | `cx` | `cx` | Slice view: the point at the center of the view, in fractions of the box |
 | `cy` | `cy` | The same, along the other axis of the slice |
 | `showBlocks` | `blocks` | Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others |
+| `showCells` | `cells` | Slice view, and a planet’s globe and map: draw the boundaries of the grid’s cells, each at its own size on an adaptive mesh. They show where cells are more than about 6 pixels wide: zoom in |
 | `showParticles` | `parts` | Draw the light particles over the gas |
 | `contours` | `contours` | Contour lines (isosurfaces in the volume view) |
 | `nContours` | `ncont` | How many contours |

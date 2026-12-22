@@ -114,9 +114,9 @@ describe('the view', () => {
   });
 
   it('a link carries every setting there and back', () => {
-    const q = new URLSearchParams({ problem: 'kelvin-helmholtz', mode: 'slice', field: '2', axis: '1', slice: '0.25', rhocut: '0.5', opacity: '80', yaw: '9', pitch: '1', dist: '3', tx: '0.1', ty: '0.2', tz: '0.3', zoom: '4', cx: '0.6', cy: '0.7', ncont: '12', isoa: '0.25', nflines: '300.4', log: '0', blocks: '0', contours: '1', fog: '0', light: '1', box: '0', flines: '1' });
+    const q = new URLSearchParams({ problem: 'kelvin-helmholtz', mode: 'slice', field: '2', axis: '1', slice: '0.25', rhocut: '0.5', opacity: '80', yaw: '9', pitch: '1', dist: '3', tx: '0.1', ty: '0.2', tz: '0.3', zoom: '4', cx: '0.6', cy: '0.7', ncont: '12', isoa: '0.25', nflines: '300.4', log: '0', blocks: '0', cells: '1', contours: '1', fog: '0', light: '1', box: '0', flines: '1' });
     const report: LinkReport = { ignored: [] };
-    expect(decodeLink(q, report).view).toEqual({ mode: 'slice', field: 2, sliceAxis: 1, slicePos: 0.25, minRho: 0.5, opacity: 80, yaw: 9, pitch: 1, dist: 3, tx: 0.1, ty: 0.2, tz: 0.3, zoom: 4, cx: 0.6, cy: 0.7, nContours: 12, surfaceOpacity: 0.25, fieldLineCount: 300, log: false, showBlocks: false, contours: true, fog: false, light: true, box: false, fieldLines: true });
+    expect(decodeLink(q, report).view).toEqual({ mode: 'slice', field: 2, sliceAxis: 1, slicePos: 0.25, minRho: 0.5, opacity: 80, yaw: 9, pitch: 1, dist: 3, tx: 0.1, ty: 0.2, tz: 0.3, zoom: 4, cx: 0.6, cy: 0.7, nContours: 12, surfaceOpacity: 0.25, fieldLineCount: 300, log: false, showBlocks: false, showCells: true, contours: true, fog: false, light: true, box: false, fieldLines: true });
     expect(report.ignored).toEqual([]);
     // Out of range: held, and said so.
     const held = decodeLink(new URLSearchParams({ problem: 'kelvin-helmholtz', zoom: '100000', axis: '7', field: '99', ncont: '0' }), report).view;

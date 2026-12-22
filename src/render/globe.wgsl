@@ -11,6 +11,7 @@ struct Find {
 }
 @group(0) @binding(5) var<uniform> FIND: Find;
 #include "sphere/find.wgsl"
+#include "render/cell_lines.wgsl"
 
 const PI = 3.14159265358979;
 
@@ -63,14 +64,13 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   let m = select(select(mc, mb, near_b), ma, near_a);
   var col = textureSampleLevel(TF, S, vec2<f32>(m.r, 0.5), 0.0).rgb;
   let facing = clamp(-dot(p, rd), 0.0, 1.0);
-  let size = max(length(f.a - f.b) * R / pixel, 1.0);   // a cell's width in pixels
-  // The cells' sides, where the cells are large enough to tell apart: where the two nearest are as near.
-  let far = min(d.x, min(d.y, d.z));
-  let top = max(d.x, max(d.y, d.z));
-  let mid = d.x + d.y + d.z - far - top;
-  let gap = (top - mid) / max(length(f.a - f.b), 1.0e-6) * R / pixel;
-  let line = (1.0 - smoothstep(0.4, 1.0, gap)) * smoothstep(8.0, 20.0, size * facing) * C.r.x;
-  col = mix(col, vec3<f32>(0.75, 0.8, 0.9), 0.35 * line);
+  // The cells' sides, with the other two of the three.
+  if (C.r.x >= 2.0) {
+    let o1 = select(f.a, f.b, near_a);
+    let o2 = select(f.c, f.b, !near_a && !near_b);
+    // (None at the disk's edge, where the next pixel may miss the globe.)
+    col = cell_inked(col, max(globe_line(p, px_, py_, own, o1), globe_line(p, px_, py_, own, o2)) * smoothstep(0.1, 0.25, facing));
+  }
   // Contours: of the value blended between the three cells' centers (its log10 on a logarithmic
   // scale; a field of either sign by the value itself, whose log runs off where it crosses zero).
   if (C.k.x > 0.0) {

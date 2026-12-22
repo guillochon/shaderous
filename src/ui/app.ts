@@ -52,7 +52,7 @@ import { horizonRadius } from '../gr/metric_run';
 import { ANEOS_FIELDS, HYPER_VELOCITY_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, GLOBE_FIELDS, POTENTIAL_VORTICITY_FIELD, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
-import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, defaultView, lensKind, globePoint, globeView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
+import { AXIS_ODD_FIELDS, axisFold, axisMirrored, backgroundCss, cameraFrame, cellPixels, cellsDrawable, defaultView, lensKind, globePoint, globeView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
 import { MAX_FIELD_LINES } from '../render/fieldlines';
 import { fitLumps, previewOrbit, type Lump, type Orbit } from '../gravity/preview';
 import type { MhdSpec, PointMass } from '../problems/types';
@@ -328,6 +328,7 @@ $('colorbar').innerHTML = `
   <div class="cb-checks">
     <label class="check" title="Logarithmic color scale"><input id="log" type="checkbox" />Log</label>
     <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view. In the volume view, a metric evolved with the gas has its own blocks outlined in teal, and the gas’s are gray-blue where they are others"><input id="blocks" type="checkbox" checked />Blocks</label>
+    <label class="check" title="Draw the boundaries of the grid’s cells, in the slice view and on a planet: each at its own size on an adaptive mesh. They show once cells are more than about 6 pixels wide: zoom in to see them"><input id="cells" type="checkbox" />Cells</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
     <label class="check sub" id="fog-check" hidden title="Volume view: draw the gas as a glowing fog as well as the isosurfaces. Off (the default), the isosurfaces show alone"><input id="fog" type="checkbox" />Fog</label>
     <label class="check sub" id="exact-check" hidden title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>
@@ -1716,6 +1717,7 @@ function syncControls() {
   showProblem(g.id, follower?.run);
   syncProblemParams();
   $<HTMLInputElement>('blocks').checked = view.showBlocks;
+  $<HTMLInputElement>('cells').checked = view.showCells;
   // Contours: lines in the slice and projection views, isosurfaces in the volume view (a 3D
   // run's, or an (R, z) run's revolved about its axis).
   const marching = marchedView(cfg, view);
@@ -1757,7 +1759,9 @@ function syncControls() {
   $<HTMLInputElement>('flines').disabled = view.mode === 'projection' && !two;
   $<HTMLInputElement>('nflines').value = String(view.fieldLineCount);
   $<HTMLInputElement>('nflines').disabled = !view.fieldLines;
-  $<HTMLInputElement>('blocks').disabled = cfg.amrLevels === 0 && !globeView(cfg, view);
+  $<HTMLInputElement>('blocks').disabled = cfg.amrLevels === 0;
+  $('blocks').closest('label')!.hidden = globe;
+  $<HTMLInputElement>('cells').disabled = !cellsDrawable(cfg, view);
   // A 2D run is always shown as its plane, and has no self-gravity; but an (R, z) run, which
   // may also be revolved about its axis (volume) and has no projection.
   $<HTMLSelectElement>('mode').disabled = two && !turns && !globe;
@@ -1773,7 +1777,6 @@ function syncControls() {
   // The volume view has no plane and no line of sight to pick.
   axisRow.hidden = marching || globe;
   $('row-slicepos').hidden = globe;
-  $('blocks').nextSibling!.textContent = globe ? 'Cells' : 'Blocks';
   $('box').nextSibling!.textContent = globe ? 'Grid lines' : 'Box';
   if (axisRow.querySelector('span')!.textContent !== axisLabel) axisRow.querySelector('span')!.textContent = axisLabel;
   axisRow.title = view.mode === 'projection' && !two ? 'The axis the projection sums along' : 'The axis the slice is perpendicular to';
@@ -3601,6 +3604,7 @@ function bind() {
     void surpriseMe();
   });
   on('blocks', (el) => (view.showBlocks = el.checked));
+  on('cells', (el) => (view.showCells = el.checked));
   on('contours', (el) => {
     view.contours = el.checked;
     syncControls();
@@ -8891,6 +8895,7 @@ function statusLine(s: Simulation, live: boolean): string {
   if (solveTally?.of === s && pressureNote(solveTally.stats)) parts.push(pressureNote(solveTally.stats));
   const mesh = s.status();
   if (mesh) parts.push(mesh);
+  if (live && view.showCells && cellsDrawable(cfg, view) && cellPixels(cfg, view, sliceSpan(), canvas.clientHeight) < 6) parts.push('zoom in to see the cells');
   if (live && toolNotice) parts.push(toolNotice);
   return parts.join('  •  ');
 }

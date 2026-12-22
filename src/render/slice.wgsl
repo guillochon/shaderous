@@ -6,6 +6,14 @@
 // r: the value as the transfer function reads it (-1 for a solid); g: 1 on a block's outline;
 // b: log10 |value|.
 @group(0) @binding(4) var MAP: texture_2d<f32>;
+// A globe's lookup of the cell at a point (zeros for any other run).
+struct Find {
+  n: vec4<u32>,
+  tri: array<vec4<f32>, 60>,
+}
+@group(0) @binding(5) var<uniform> FIND: Find;
+#include "sphere/find.wgsl"
+#include "render/cell_lines.wgsl"
 
 // A contour line at a pixel: how strongly the pixel lies on it, and the ink it is drawn in.
 struct Line {
@@ -150,17 +158,52 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     st = vec2<f32>(sd.x, 2.0 * sd.y - 0.5);
     off = any(st < vec2<f32>(0.0)) || any(st >= vec2<f32>(1.0));
   }
+  // The pixel's place in the grid, in cells (texels, one to a cell; a 1D run's map may show a window of them).
+  let dims = vec2<f32>(textureDimensions(MAP));
+  let place = st * vec2<f32>(select(dims.x, C.q.z, dims.y == 1.0), dims.y);
+  let dx = dpdx(place);
+  let dy = dpdy(place);
+  // (A globe's map: the point of the sphere.)
+  const PI = 3.14159265358979;
+  let ground = vec2<f32>(2.0 * PI * (st.x - 0.5), PI * (st.y - 0.5));
+  let p = vec3<f32>(cos(ground.y) * cos(ground.x), cos(ground.y) * sin(ground.x), sin(ground.y));
+  let px = dpdx(p);
+  let py = dpdy(p);
   // A 1D run's map over a window of its grid along x (renderer.ts mapWindow): st in that window.
   if (C.o.w > C.o.z) { st.x = (st.x - C.o.z) / (C.o.w - C.o.z); }
   let line = contour(st, flip);
   if (off) { return vec4<f32>(C.bg.rgb, 1.0); }
-  let m = textureLoad(MAP, vec2<i32>(floor(st * vec2<f32>(textureDimensions(MAP)))), 0);
+  var m = textureLoad(MAP, vec2<i32>(floor(st * dims)), 0);
+  var edge = 0.0;
+  if (C.r.x >= 2.0) {
+    if (C.cy.x == 3.0) {
+      // The hexagon under the pixel, its value whole, and its sides with its two nearest neighbors.
+      let f = globe_find(p);
+      let d = vec3<f32>(dot(p, f.a), dot(p, f.b), dot(p, f.c));
+      let near_a = d.x >= d.y && d.x >= d.z;
+      let near_b = !near_a && d.y >= d.z;
+      let own = select(select(f.c, f.b, near_b), f.a, near_a);
+      let o1 = select(f.a, f.b, near_a);
+      let o2 = select(f.c, f.b, !near_a && !near_b);
+      edge = max(globe_line(p, px, py, own, o1), globe_line(p, px, py, own, o2));
+      let at = vec2<f32>(atan2(own.y, own.x) / (2.0 * PI) + 0.5, asin(clamp(own.z, -1.0, 1.0)) / PI + 0.5);
+      m = textureLoad(MAP, clamp(vec2<i32>(floor(at * dims)), vec2<i32>(0), vec2<i32>(dims) - 1), 0);
+    } else {
+      // The sides of the cell under the pixel, which on an adaptive mesh spans m.a texels.
+      let cell = max(m.a, 1.0);
+      let slope = max(vec2<f32>(length(vec2<f32>(dx.x, dy.x)), length(vec2<f32>(dx.y, dy.y))), vec2<f32>(1.0e-12));
+      let away = abs(place - round(place / cell) * cell) / slope;
+      edge = cell_line(away.x, cell / slope.x);
+      if (dims.y > 1.0) { edge = max(edge, cell_line(away.y, cell / slope.y)); }
+    }
+  }
   var t = m.r;
   if (flip && t >= 0.0) { t = flipped_t(t, m.b); }
   var col = textureSampleLevel(TF, S, vec2<f32>(t, 0.5), 0.0).rgb;
   if (m.r < -0.5) { col = SOLID; }
   // Block outlines of an adaptive mesh.
-  col = mix(col, vec3<f32>(0.75, 0.8, 0.9), 0.3 * m.g * C.r.x);
+  if (C.r.x % 2.0 == 1.0) { col = mix(col, vec3<f32>(0.75, 0.8, 0.9), 0.3 * m.g); }
+  col = cell_inked(col, edge);
   col = mix(col, line.ink, 0.85 * line.a);
   return vec4<f32>(col, 1.0);
 }

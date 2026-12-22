@@ -60,6 +60,7 @@ export const VIEW_OPTIONS = [
   { key: 'cx', link: 'cx', type: 'number', min: 0, max: 1, doc: 'Slice view: the point at the center of the view, in fractions of the box' },
   { key: 'cy', link: 'cy', type: 'number', min: 0, max: 1, doc: 'The same, along the other axis of the slice' },
   { key: 'showBlocks', link: 'blocks', type: 'boolean', doc: 'Outline the blocks of an adaptive mesh; those of a metric evolved with the gas in another color, and the gas’s where they are others' },
+  { key: 'showCells', link: 'cells', type: 'boolean', doc: 'Slice view, and a planet’s globe and map: draw the boundaries of the grid’s cells, each at its own size on an adaptive mesh. They show where cells are more than about 6 pixels wide: zoom in' },
   { key: 'showParticles', link: 'parts', type: 'boolean', doc: 'Draw the light particles over the gas' },
   { key: 'contours', link: 'contours', type: 'boolean', doc: 'Contour lines (isosurfaces in the volume view)' },
   { key: 'nContours', link: 'ncont', type: 'int', min: 1, max: MAX_CONTOURS, doc: 'How many contours' },

@@ -437,6 +437,34 @@ const reds = (page: Page, urls: string[]) =>
     return out;
   }, urls);
 
+test('cell boundaries are drawn where cells are large enough, in the slice and on a planet', async ({ page }) => {
+  await page.goto('/?headless=1');
+  await page.evaluate(() => (window as any).shaderous.ready);
+  // How many pixels the lines change, of a 512 x 512 picture.
+  const changed = async (view: object) => {
+    await call(page, 'view', { ...view, showCells: false });
+    const off = await call(page, 'screenshot', { width: 512, height: 512 });
+    await call(page, 'view', { showCells: true });
+    const on = await call(page, 'screenshot', { width: 512, height: 512 });
+    const [[, , a], [, , b]] = await reds(page, [off, on]);
+    let n = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
+    return n;
+  };
+  await call(page, 'load', { problem: 'sedov', dim: 3, n: 64 });
+  // Cells of 15 pixels: a line of a pixel or two between them, both ways.
+  const lines = await changed({ mode: 'slice', zoom: 2, colormap: 'gray' });
+  expect(lines).toBeGreaterThan(30_000);
+  expect(lines).toBeLessThan(130_000);
+  // A projection has no cells.
+  expect(await changed({ mode: 'projection' })).toBe(0);
+  await call(page, 'load', { problem: 'jet-stream', n: 64 });
+  expect(await changed({ mode: 'volume', dist: 0.7, colormap: 'gray' })).toBeGreaterThan(20_000);
+  expect(await changed({ mode: 'slice', zoom: 8 })).toBeGreaterThan(20_000);
+  // Cells of a pixel or two: no lines. (On the map those by the poles are drawn wide, and have them.)
+  expect(await changed({ mode: 'volume', dist: 6 })).toBe(0);
+});
+
 test('a native screenshot has one pixel per cell, the overlays beside it', async ({ page }) => {
   await page.goto('/?headless=1');
   await page.evaluate(() => (window as any).shaderous.ready);
