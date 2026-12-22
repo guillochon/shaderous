@@ -1,8 +1,10 @@
 # Plan: weather on a whole planet
 
-Status (2026-12-21): not started. Written from the code (`src/create.ts`, `src/hyper/`,
+Status (2026-12-21): not started. Revised the same day: the grid is a Goldberg grid of hexagons, and
+the cubed sphere of the first draft is the fallback. Written from the code (`src/create.ts`, `src/hyper/`,
 `src/eos/barotropic.wgsl`, `src/render/`) and `docs/numerics.md` sections 6, 11 and 22. Nothing was
-run for it: costs are estimates made from measurements in the docs, and say which. The papers of
+run for it but the grid itself, built and measured in section 3: costs are estimates made from
+measurements in the docs, and say which. The papers of
 section 10 were looked up in Crossref or OpenAlex (title, authors, year). Test parameters quoted
 here are from memory, and must be read in the papers before they are coded.
 
@@ -20,7 +22,7 @@ and the turbulence that organizes into bands.
 | Stage | Result | Size |
 |---|---|---|
 | 0 | The equations in a flat box on today's code: a vortex and gravity waves in rotation. Checks the numerics before a sphere exists | Small |
-| 1 | Float64 reference on a cubed sphere, its float32 twin, and the standard tests. Decides the scheme | Medium |
+| 1 | The Goldberg grid and a float64 reference on it, its float32 twin, and the standard tests. Decides the scheme, and whether the cubed sphere is needed | Medium |
 | 2 | The GPU solver, `SphereRun`, with the standard tests | Medium |
 | 3 | The globe: a view mode, a flat map, probes, a storm brush, the diagnostics | Medium |
 | 4 | Presets: an unstable jet, Jupiter's bands and spot, a hot Jupiter; relaxation, drag and stirring | Medium |
@@ -53,9 +55,9 @@ $`f = 2\Omega\sin\varphi`$ at latitude $`\varphi`$:
 
 These are the equations of a gas with $`\rho = h`$ and $`p = \tfrac12 g\rho^2`$: the barotropic gas
 of `eos/barotropic.wgsl` with $`\gamma = 2`$ and $`K = g/2`$, whose sound speed is the speed
-$`\sqrt{gh}`$ of long waves. The code's Riemann solver, limiters and predictor carry over. So does stage 0:
-a periodic 2D box with that gas and `physics.rotation` with its centrifugal force off (an f-plane)
-runs with no new code.
+$`\sqrt{gh}`$ of long waves. The code's Riemann solver carries over, and the predictor's idea; its row-by-row limiters do not (section 3).
+Stage 0 is ready to run: a periodic 2D box with that gas and `physics.rotation` with its centrifugal force off (an f-plane)
+needs no new code.
 
 $`Q`$ and $`\mathbf S`$ are section 6's heating and drag. The layer's thickness need not be the
 air's. For an active layer over a deep quiet one, $`g`$ is a reduced gravity and $`h`$ an equivalent
@@ -64,43 +66,78 @@ matters, is the planet's.
 
 ## 3. The grid
 
-**Recommended: the cubed sphere**, six $`n\times n`$ faces with equal angles between grid lines
-([Ronchi, Iacono & Paolucci 1996][Ronchi1996]; [Putman & Lin 2007][Putman2007] compare its variants
-for finite volumes).
+**A Goldberg grid**: hexagons, and the 12 pentagons that no such tiling of a sphere can do without.
+The pentagons are ordinary cells with five sides. There is no pole and no singular point: the vectors
+and the equations are the same in every cell. The global weather model NICAM runs on this grid
+([Tomita et al. 2001][Tomita2001]; [Satoh et al. 2008][Satoh2008]), and MPAS on a relative of it
+([Skamarock et al. 2012][Skamarock2012]).
+
+**How it is built.** Start from the 12 corners of an icosahedron and halve every edge, pushing the
+midpoints out to the sphere, $`k`$ times. With $`n = 2^k`$ this leaves $`10n^2 + 2`$ points, each
+the center of a cell whose sides lie halfway to its neighbors (its Voronoi cell). How the points are
+placed matters. Measured on 2026-12-21, at up to 163 842 cells ($`n = 128`$) for the two that halve
+and 40 962 for the other:
+
+| Points placed by | Largest cell / smallest, in area | Largest spacing / smallest |
+|---|---|---|
+| **Halving edges on the sphere** | **1.36** | **1.20** |
+| Halving, then moving each point to its cell's centroid at every level | 1.57 | 1.34 |
+| Dividing the icosahedron's flat faces evenly | 2.05 | 1.47 |
+| (Cubed sphere, equal angles) | 1.41 | 1.41 along a grid line |
+
+Halving is the most even, its ratios no longer change past $`n = 32`$, and it needs no iteration. Its
+cost is that a point lies up to 4% of a cell from its cell's centroid. A cell's value is therefore
+taken to be at the centroid, in the slopes and in the reconstruction. Its spacing also changes direction
+abruptly along the icosahedron's 30 edges. If stage 1 finds errors there, the remedy is to relax the points as if
+joined by springs (Tomita et al. 2001).
+
+**Layout.** Pairs of the icosahedron's 20 triangles make 10 diamonds, each an $`n\times n`$ array,
+plus two single cells at the ends. Inside a diamond the six neighbors of cell $`(i, j)`$ are always
+$`(i\pm1, j)`$, $`(i, j\pm1)`$, $`(i+1, j-1)`$ and $`(i-1, j+1)`$ (or the mirror image, by
+convention), so no neighbor list is read. Each diamond has two rings of ghosts. A ghost is a **copy** of
+a real cell, found through a table made once. The cubed sphere has to interpolate there. A pentagon has a sixth side of
+length zero, so it needs no branch.
 
 | Grid | For | Against |
 |---|---|---|
-| Cubed sphere | Six square arrays; cells within a factor of 1.41 in area; no pole | Ghost cells across twelve edges, eight corners where three faces meet, and an imprint of the cube at low resolution |
-| Latitude-longitude | One rectangle; simple to draw | Cells vanish at the poles: at 1024 × 512 the last ring's are 330 times narrower than the equator's, and so is the step |
-| Spherical harmonics | The reference method; no imprint | Legendre transforms cost $`n^3`$, and it rings at steep fronts |
-| Icosahedral hexagons | The most even | Unstructured neighbors, and none of the code's dimension-by-dimension stencils |
+| **Goldberg** | Even; six like neighbors, so waves travel nearly alike in all directions; ghosts are copies | Six fluxes a cell for four; slopes from all neighbors at once; a cell must be searched for from a point |
+| Cubed sphere (**fallback**) | Six square arrays; the code's row-by-row stencils | Ghosts interpolated across 12 edges, 8 corners where three faces meet; steps set by cells 0.71 as wide as the widest |
+| Latitude-longitude | One rectangle | Cells vanish at the poles: at 1024 × 512 the last ring's are 330 times narrower than the equator's, and so is the step |
+| Spherical harmonics | No imprint of a grid | Legendre transforms cost $`n^3`$, and it rings at steep fronts |
+
+The fallback is described by [Ronchi, Iacono & Paolucci (1996)][Ronchi1996] and
+[Putman & Lin (2007)][Putman2007]. Sections 2 and 4 to 8 hold for it with little change.
+
+**Where the unknowns sit.** Depth and momentum are both at the cell, with a Riemann problem at each
+side. MPAS and its kin keep the wind's normal component on the sides instead (a C-grid), which can conserve
+energy and handle potential vorticity well ([Thuburn et al. 2009][Thuburn2009];
+[Ringler et al. 2010][Ringler2010]). That is a different code, and its operators have accuracy
+problems of their own on these grids ([Peixoto 2016][Peixoto2016]). It is the place to look if
+section 4's dissipation proves too strong.
 
 **Vectors stay in three dimensions.** The momentum of a cell is stored as a Cartesian 3-vector
-tangent to the sphere, not as components along the face's own curved, non-orthogonal axes. Then
+tangent to the sphere. Then a ghost needs no change of basis though the diamonds' axes turn from one to the next, no
+Christoffel terms appear, and $`(h, \mathbf m)`$ is one `vec4`. A cell sums its sides' fluxes of the
+3-vector and drops the part along $`\hat{\mathbf r}`$.
 
-- a ghost cell copied or interpolated from another face needs no change of basis, which is where cubed-sphere
-  codes gather their bugs;
-- no Christoffel terms appear. Each cell sums its faces' fluxes of the 3-vector, then drops the
-  part along $`\hat{\mathbf r}`$;
-- it fits the storage there is: $`(h, \mathbf m)`$ is one `rgba32float`.
+**The slopes** are new. Each quantity's gradient in the cell's tangent plane is the least-squares fit to
+its five or six neighbors, which is exact for a linear field on any cell shape. One limiter for
+each quantity then scales it so that no value at a side leaves the range of the neighbors. That is
+stricter than the limiters the code has and clips smooth peaks, so stage 1 also tries one that spares
+smooth extrema. The half step follows from the gradients and the equations, as in the
+code's predictor.
 
-The Riemann problem at a face takes the velocity along the face's unit normal in the tangent
-plane, and the one across it. Rotating into this pair and back is two dot products each way.
+**The fluxes** are computed once for each side, by the cell that owns it (three sides a cell), and
+stored. Both neighbors read the same numbers, so mass is kept to round-off with no care for the order
+of operations. The Riemann problem takes the velocity along the side's normal and the one across it,
+two dot products each.
 
-**Pressure as differences.** A uniform depth must stay at rest, but the pressures on a curved cell's four
-faces do not sum to zero in single precision. So the pressure force on a cell is
-$`-\sum_f \ell_f\hat{\mathbf n}_f\,(p_f - p_c)`$, with $`p_c`$ the cell's own. Uniform $`h`$
-then gives exactly zero, and the numbers stay small. The momentum's 3-vector was never conserved on
-a sphere. What is conserved is the angular momentum about the axis (without mountains or drag), and the tests
-measure it. Mass goes in flux form and is kept to round-off.
-
-**Ghost cells.** Grid lines continued past an edge do not meet the next face's cell centers, but
-they lie on its cross lines, so a ghost is a one-dimensional interpolation along the edge, by
-weights precomputed once. Two layers are needed. The flux through the edge itself must be
-computed from the same two states by both faces, so that mass is conserved: the edge's reconstructed
-states are exchanged, or the lower-numbered face computes the flux for both. Corner ghosts, which
-the predictor's transverse terms may ask for, have no owner: one-sided differences there, as on the
-rims of blocks (section 11 of the numerics).
+**Pressure as differences.** A uniform depth must stay at rest, but the pressures on a cell's sides
+do not sum to zero in single precision, nor on a curved cell at all. So the pressure force on a
+cell is $`-\sum_e \ell_e\hat{\mathbf n}_e\,(p_e - p_c)`$, with $`p_c`$ the cell's own. Uniform $`h`$
+then gives exactly zero, and the numbers stay small. The momentum's 3-vector is not conserved on
+a sphere. What is conserved is the angular momentum about the axis (without mountains or drag), and
+the tests measure it.
 
 ## 4. Balance
 
@@ -122,8 +159,8 @@ is not now used for a barotropic gas, which takes HLL. HLL also has no shear wav
 the jets: a slow vortex on 64² cells loses 8.4% of its energy in four turns with it and 2.2% with
 HLLC (section 9 of the numerics). So the solver takes the liquid's HLLC with $`\gamma = 2`$. If the energy and enstrophy still
 decay too fast in stage 1's tests, the alternatives are the fourth-order reconstruction of
-[Ullrich, Jablonowski & van Leer (2010)][Ullrich2010], whose method is the closest published one
-to this, or a vorticity-conserving scheme on staggered winds, which would be a different code.
+[Ullrich, Jablonowski & van Leer (2010)][Ullrich2010] (made for the cubed sphere; on hexagons it needs a
+fit over two rings of neighbors), or the C-grid of section 3, which would be a different code.
 
 ## 5. The solver on the GPU
 
@@ -132,27 +169,32 @@ to this, or a vorticity-conserving scheme on staggered winds, which would be a d
 mode of `Sim`, because the geometry, ghosts, tools and view all differ. `SimN` shows the pattern: some 35
 members to implement, the others stubs, and a refusal list (`sphereUnsupported`).
 
-- **State**: `texture_2d_array`, six layers of $`n + 4`$ cells a side with the ghosts in place:
-  $`(h, \mathbf m)`$, and $`(b, \text{dye}, h_\text{eq}, \cdot)`$. The geometry (normals, lengths,
-  areas, $`f`$) is a function of the cell's two angles: computed in the shader at first, stored if
-  it costs too much or loses digits.
-- **A step**: ghosts (one pass over the 12 edges), predictor, update, clock. Three passes and a
+- **State**: `texture_2d_array`, ten layers of $`n + 4`$ cells a side with the ghosts in place, the
+  two single cells in spare corners: $`(h, \mathbf m)`$, and $`(b, \text{dye}, h_\text{eq}, \cdot)`$.
+- **Geometry**: centroids, areas, and each owned side's normal, length and midpoint, made once in float64
+  on the CPU and stored. From float32 positions, a cell of 0.004 radians would have its sides to
+  only some $`10^{-5}`$ of their length.
+- **A step**: ghosts, slopes and half step, fluxes on the sides, update, clock. Four passes and a
   reduction.
-- **Memory**: 32 bytes a cell twice, and as much again for the half step: under 40 MB at
-  $`n = 256`$, 160 MB at 512.
+- **Memory**, estimated: 16 bytes a cell for each of two states and the half step, 48 for the
+  fluxes, 16 for the second texture and some 160 for geometry and slope weights: 270 bytes a cell, 180 MB at
+  $`n = 256`$ and 710 MB at 512.
 
-**Cost.** Cells are $`\pi a/2n`$ wide at a face's center and 0.71 of that at the middle of its edges. The
-estimates take 0.4 of the smallest cell at the wave speed plus the wind, and twice the 0.44 ms that the explicit scheme
-takes for 512² cells (Apple M4 Pro, section 9 of the numerics):
+**Cost.** The estimates take 0.4 of the smallest spacing at the wave speed plus the wind, and three times
+the 0.44 ms that the explicit scheme takes for 512² cells (Apple M4 Pro, section 9 of the numerics):
+twice for the sphere, and half as much again for six sides in place of four.
 
-| Run | $`n`$ | Cell | Step | Steps a planet's day | Time a planet's day |
-|---|---|---|---|---|---|
-| Earth, 10 km deep (313 m/s) | 256 | 39 km | 29 s | 3 000 | 4 s |
-| Jupiter, $`L_D`$ 2000 km (500 m/s) | 512 | 219 km | 100 s | 350 | 2 s |
+| Run | $`n`$ | Cells | Spacing | Step | Steps a planet's day | Time a planet's day |
+|---|---|---|---|---|---|---|
+| Earth, 10 km deep (313 m/s) | 128 | 163 842 | 56 km | 56 s | 1 500 | 1.3 s |
+| Earth | 256 | 655 362 | 28 km | 28 s | 3 100 | 10 s |
+| Jupiter, $`L_D`$ 2000 km (500 m/s) | 256 | 655 362 | 313 km | 206 s | 170 | 0.6 s |
+| Jupiter | 512 | 2 621 442 | 156 km | 103 s | 350 | 5 s |
 
-An unstable jet rolls up in about six days: half a minute. Jupiter's bands need some
-thousand rotations or more: half an hour or longer, so that preset starts from a saved, already
-banded state (`docs/headless.md` runs make it) and offers the start from rest as a choice.
+An unstable jet rolls up in about six days: 8 seconds at $`n = 128`$, a minute at 256. Jupiter's bands
+need some thousand rotations or more: 10 minutes at 256, over an hour at 512. So that preset starts
+from a saved, already banded state (`docs/headless.md` runs make it) and offers the start from rest
+as a choice.
 
 Single precision: $`p`$ is about $`5\times10^8`$ m³/s² on Earth and rounds at 30, which over a
 28 km cell is an acceleration of $`10^{-7}`$ m/s². That is $`3\times10^{-6}`$ m/s a step, and at
@@ -175,16 +217,18 @@ $`h`$ as its departure from the mean depth.
 ## 7. The page
 
 **The globe.** A fourth view mode beside volume, slice and projection (`VIEW_MODES`,
-`render/view_options.ts`), offered only for these runs. A ray meets the sphere in closed form;
-the point's direction gives the face and the cell; the color map does the rest. That is one lookup a
-pixel, so it is far cheaper than the volume view. Options: relief drawn from $`h`$ (exaggerated),
-arrows or streaks of the wind, latitude and longitude lines, day and night shading, and a frame
-that turns with the planet or stands still.
+`render/view_options.ts`), offered only for these runs. A ray meets the sphere in closed form. The
+cell is then found by the way the grid was built: the icosahedron's triangle that holds the point,
+then which of its four children, $`k`$ times (8 at $`n = 256`$). The nearest corner of the last
+triangle is the cell, and its three corners give a smooth value between cells. If that costs too much a pixel,
+a small direction-to-cell texture skips most of the descent. Options: the hexagons themselves, flat colored or outlined; relief
+drawn from $`h`$ (exaggerated); arrows or streaks of the wind; latitude and longitude lines; day and
+night shading; and a frame that turns with the planet or stands still.
 
 **The flat map.** After each batch a pass resamples the globe onto longitude and latitude in the
-layout the slice view reads (`U1`, `U2`), as `SimN`'s cut pass does. Probes, profiles, contours and the
+layout the slice view reads (`U1`, `U2`), as `SimN`'s cut pass does, by the same descent, its result kept. Probes, profiles, contours and the
 color range then work unchanged. The sampling must carry vectors as (east, north, up).
-A map of 4n by 2n is not a shape the uniform grid's view expects (`gridDims` gives squares, and
+A map twice as wide as it is high is not a shape the uniform grid's view expects (`gridDims` gives squares, and
 halves under mirrors), so the first version is a square of samples drawn at 2:1.
 
 **Fields**: depth, wind speed, wind east and north, **relative vorticity**, **potential vorticity**
@@ -196,8 +240,8 @@ dye. Diagnostics: mass, energy, enstrophy, angular momentum about the axis, the 
 where it is, and a graph of the mean eastward wind against latitude.
 
 **Files.** `.athdf` holds blocks in Cartesian, cylindrical or spherical coordinates and has no
-cubed sphere. Saves hold the six faces in a dataset of their own, as the wavefunction's do, with the map beside them for
-other readers.
+hexagons. Saves hold the cells in a dataset of their own, as the wavefunction's do, with their centers, and the map
+beside them for other readers.
 
 **Presets**, in a new group, "Planets' weather", each with its `about` as `CLAUDE.md` asks:
 
@@ -213,28 +257,30 @@ other readers.
 
 | Test | Pass |
 |---|---|
+| `globe-grid` (unit) | $`10n^2 + 2`$ cells, 12 of them pentagons; areas sum to the sphere's; every neighbor is mutual, across diamonds too; section 3's ratios |
 | `globe-rest` | Uniform depth, and level water over mountains, at rest to round-off for a day |
-| `globe-advect` | A cosine bell carried once around at several angles to the axis, over corners and edges: mass to $`10^{-6}`$, error falling at second order |
-| `globe-zonal` | Steady flow about the axis and at 45° to it ([Williamson et al. 1992][Williamson1992], test 2): order 1.8 or better; no pattern of the cube above a stated size |
+| `globe-advect` | A cosine bell carried once around at several angles to the axis, over pentagons and diamond edges: mass to $`10^{-6}`$, error falling at second order |
+| `globe-zonal` | Steady flow about the axis and at 45° to it ([Williamson et al. 1992][Williamson1992], test 2): order 1.8 or better; no five-fold pattern above a stated size |
 | `globe-mountain` | Their test 5, flow over a cone: against the reference at higher resolution |
 | `globe-rossby-haurwitz` | Their test 6, a wave with four lobes: its drift rate, and symmetric to round-off for some days |
-| `globe-jet` | Galewsky's jet without the bump stays zonal for 5 days at $`n = 256`$; with it, the vorticity at day 6 against the reference |
+| `globe-jet` | Galewsky's jet without the bump stays zonal for 5 days at $`n = 128`$; with it, the vorticity at day 6 against the reference |
 | `globe-angular-momentum` | Drift over 10 days, reported; also energy and enstrophy |
 | `globe-hot-jupiter` | The equatorial jet's direction and speed against a published case of Showman & Polvani (2011) |
 | `globe-gpu-reference` | Fields after 50 steps against the float32 reference |
 
-**The jet without a bump is the strict one**: nothing but the grid can break it, and a cubed
-sphere breaks it into four. If it does so before day 5 at $`n = 256`$, the edge treatment is not good
-enough.
+**The jet without a bump is the strict one**: nothing but the grid can break it. The
+Goldberg grid would break it into five waves, the cubed sphere into four. It is run with the axis through
+a pentagon and also tilted, so that the pentagons do not line up with the jet.
 
 ## 9. Order of work, gates and risks
 
 1. **Stage 0** is a few setups and their numbers: a balanced vortex on an f-plane at Froude numbers of
    0.05, 0.1 and 0.2, its decay against resolution with HLL. It says how much the flux matters before a
    sphere is written.
-2. **Stage 1** passes `globe-rest`, `globe-zonal` and the unperturbed jet, in float32 too. **Gate:** if
-   neither the balanced slopes nor the higher-order reconstruction holds the jet, stop and
-   reconsider the scheme (section 4).
+2. **Stage 1** builds the grid first, with its unit test, then passes `globe-rest`, `globe-zonal` and
+   the unperturbed jet, in float32 too. **Gate:** if the jet breaks up before day 5 at $`n = 128`$, try in
+   order the balanced slopes (section 4), the gentler limiter, relaxed points, and 256. If it still does, build
+   the cubed sphere's reference and compare the two at equal numbers of cells before any GPU work.
 3. **Stage 2**, then **stage 3** with the unstable jet as its one preset. This is the first thing worth
    shipping.
 4. **Stage 4**, one planet at a time: the hot Jupiter first, which settles within some tens of days
@@ -250,7 +296,9 @@ enough.
 
 | Risk | Sign | Remedy |
 |---|---|---|
-| The cube shows through | Four- or eight-fold patterns in a zonal flow | Better edge interpolation; the reference's higher order |
+| The grid shows through | Five-fold patterns in a zonal flow, or errors along the icosahedron's edges | Stage 1's list, ending in the cubed sphere |
+| The new slopes blur more than the code's limiters | The `globe-advect` bell loses its height | The gentler limiter; a fit over two rings |
+| Diamond edges joined wrongly | A seam, or mass that drifts | `globe-grid`; a slow neighbor-list version of the reference, which must agree to round-off |
 | Too much dissipation for long runs | Energy decays with stirring off | Section 4's list |
 | Bands take too long to form | Jupiter's preset is dull for minutes | Saved starting states |
 | The view asks for many special cases | Tools that assume a box fail on a globe | They are refused by name, as `SimN` refuses its own |
@@ -261,6 +309,17 @@ enough.
   the shallow water equations in spherical geometry".
 - [Galewsky, Scott & Polvani (2004)][Galewsky2004], "An initial-value problem for testing numerical
   models of the global shallow-water equations" (open access).
+- [Tomita et al. (2001)][Tomita2001], "Shallow Water Model on a Modified Icosahedral Geodesic Grid by
+  Using Spring Dynamics".
+- [Satoh et al. (2008)][Satoh2008], "Nonhydrostatic icosahedral atmospheric model (NICAM) for global
+  cloud resolving simulations".
+- [Skamarock et al. (2012)][Skamarock2012], "A Multiscale Nonhydrostatic Atmospheric Model Using
+  Centroidal Voronoi Tesselations and C-Grid Staggering".
+- [Thuburn et al. (2009)][Thuburn2009], "Numerical representation of geostrophic modes on arbitrarily
+  structured C-grids"; [Ringler et al. (2010)][Ringler2010], "A unified approach to energy
+  conservation and potential vorticity dynamics for arbitrarily-structured C-grids".
+- [Peixoto (2016)][Peixoto2016], "Accuracy analysis of mimetic finite volume operators on geodesic
+  grids and a consistent alternative".
 - [Ronchi, Iacono & Paolucci (1996)][Ronchi1996], "The 'Cubed Sphere': A New Method for the Solution
   of Partial Differential Equations in Spherical Geometry".
 - [Putman & Lin (2007)][Putman2007], "Finite-volume transport on various cubed-sphere grids".
@@ -279,6 +338,12 @@ enough.
 
 [Williamson1992]: https://doi.org/10.1016/S0021-9991(05)80016-6
 [Galewsky2004]: https://doi.org/10.1111/j.1600-0870.2004.00071.x
+[Tomita2001]: https://doi.org/10.1006/jcph.2001.6897
+[Satoh2008]: https://doi.org/10.1016/j.jcp.2007.02.006
+[Skamarock2012]: https://doi.org/10.1175/MWR-D-11-00215.1
+[Thuburn2009]: https://doi.org/10.1016/j.jcp.2009.08.006
+[Ringler2010]: https://doi.org/10.1016/j.jcp.2009.12.007
+[Peixoto2016]: https://doi.org/10.1016/j.jcp.2015.12.058
 [Ronchi1996]: https://doi.org/10.1006/jcph.1996.0047
 [Putman2007]: https://doi.org/10.1016/j.jcp.2007.07.022
 [Ullrich2010]: https://doi.org/10.1016/j.jcp.2010.04.044
