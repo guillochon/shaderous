@@ -34,6 +34,15 @@ What changed in each release of Shaderous. A release's section here is the body 
   A preset opens with what its document sets and the page's defaults for the rest. The soliton
   merger opens on three isosurfaces over the fog, with the camera close in.
 
+### Fixed
+
+- **A barotropic gas keeps its vortices.** It took the HLL flux whatever solver was chosen, which
+  smears shear at the sound speed. It now takes the chosen solver, HLLC by default, as any other gas
+  does. A balanced vortex at Mach 0.05 on 128² cells lost 26% of its kinetic energy in five turns; it
+  now loses 7.4% with HLLC and 2.7% with the low-Mach HLLC (`globe-flat-vortex`). Isothermal and other
+  barotropic runs will differ slightly from earlier releases. Boxes of four and more dimensions still
+  take HLL for such a gas.
+
 ## 0.5.2 (2026-12-09)
 
 ### Added

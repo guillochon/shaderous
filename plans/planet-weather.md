@@ -17,8 +17,9 @@ sections, which is left as planned.
 >   wind across the jet is then 5.6 m/s of 80, and it grows some 4.5-fold a day; 28 at 64 and 2.5 at
 >   256. With the icosahedron's axis leaned by 31.7 degrees it is 6.6. Relaxed points and a shorter
 >   step changed nothing. The cubed sphere was not built.
-> - *Stage 0.* A balanced vortex in a flat box loses 4.9, 2.5 and 1.2% of its kinetic energy in 5 turns
->   at $`256^2`$ with HLL, at Froude numbers 0.05, 0.1 and 0.2; 26, 16 and 8.4% at $`128^2`$.
+> - *Stage 0.* A balanced vortex in a flat box lost 26, 16 and 8.4% of its kinetic energy in 5 turns
+>   at $`128^2`$ with HLL, at Froude numbers 0.05, 0.1 and 0.2. A barotropic gas has since been given
+>   HLLC, as section 4 argues for the globe: the low-Mach one now loses 2.7% at 0.05 and 1.0% at 0.2.
 > - *Tests of section 8 not built:* `globe-advect` (it needs the dye), `globe-mountain` (stage 5),
 >   `globe-hot-jupiter` (stage 4), the steady flow at 45 degrees to the axis, and the jet with its hill
 >   against a reference at higher resolution. Angular momentum, energy and enstrophy are
@@ -180,7 +181,7 @@ percent, and the flow is the small difference. A scheme that treats them apart m
 
 **Dissipation.** Winds are 5 to 20% of the wave speed on Earth, where an upwind flux damps
 vortices. The low-Mach HLLC that the code has (section 6 of the numerics) is meant for this, but it
-is not now used for a barotropic gas, which takes HLL. HLL also has no shear wave, and would smear
+was not used for a barotropic gas, which took HLL, when this was written. HLL also has no shear wave, and would smear
 the jets: a slow vortex on 64² cells loses 8.4% of its energy in four turns with it and 2.2% with
 HLLC (section 9 of the numerics). So the solver takes the liquid's HLLC with $`\gamma = 2`$. If the energy and enstrophy still
 decay too fast in stage 1's tests, the alternatives are the fourth-order reconstruction of

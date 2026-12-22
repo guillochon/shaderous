@@ -240,7 +240,8 @@ The HLL solver of [Harten, Lax & van Leer (1983)][Harten1983] averages over the 
 ```
 
 with $`\mathbf{F} = \mathbf{F}_L`$ if $`S_L \ge 0`$ and $`\mathbf{F} = \mathbf{F}_R`$ if $`S_R \le 0`$.
-Barotropic gas always uses HLL, since it has no contact wave for HLLC to resolve.
+Barotropic gas has no contact wave, but it has the shear wave, which HLL smears at the sound speed.
+So it takes HLLC like any other gas.
 
 ### HLLC (default)
 
@@ -585,7 +586,7 @@ float64 TypeScript mirror for testing (`tests/unit/eos*.test.ts`).
 | Equation of state | Pressure | Notes |
 |---|---|---|
 | **Ideal gas** (`ideal.wgsl`) | $`p = (\gamma - 1)\rho e`$ | $`c_s^2 = \gamma p/\rho`$ |
-| **Barotropic** (`barotropic.wgsl`) | $`p = K\rho^{\Gamma}`$ (isothermal for $`\Gamma = 1`$) | The energy equation is not used; $`\rho e`$ follows the density; HLL fluxes |
+| **Barotropic** (`barotropic.wgsl`) | $`p = K\rho^{\Gamma}`$ (isothermal for $`\Gamma = 1`$) | The energy equation is not used; $`\rho e`$ follows the density; HLLC fluxes, for the shear wave |
 | **Liquid** (`liquid.wgsl`) | $`p = c_0^2(\rho - \rho_0)`$ | Weakly compressible: a constant, chosen sound speed; the pressure takes both signs; no energy equation; HLLC fluxes (below) |
 | **Gas + radiation** (`gas_radiation.wgsl`) | $`p = \dfrac{\rho k T}{\mu m_u} + \tfrac13 a T^4`$ | $`T`$ is the root of $`\rho e = \dfrac{\rho kT}{(\gamma - 1)\mu m_u} + aT^4`$, from 8 Newton steps started above the root (`quartic.wgsl`), taken for $`a^{1/4}T`$ so that no term leaves float32's range ([§22](#comoving-coordinates)) |
 | **Degenerate** (`degenerate.wgsl`) | $`p = p_\text{deg}(\rho) + p_\text{ion} + p_\text{rad}`$ | Zero-temperature electrons at any degree of relativity ([Chandrasekhar 1935][Chandrasekhar1935]), plus ideal ions and radiation |
@@ -757,12 +758,12 @@ $`1 + 1/M`$ times the steps the flow alone would need.
   smoothness scale take $`\rho c_0^2`$ in its place, the predictor's positivity check tests the
   density alone, and the refinement indicator measures pressure ripples against
   $`\rho c_0^2`$. Magnetic fields, self-gravity and comoving coordinates are refused with it.
-- *HLLC, not HLL.* A barotropic gas has no contact wave, and takes HLL. But HLL also has no
+- *HLLC, not HLL.* A liquid has no contact wave, which is what HLLC adds to HLL. But HLL also has no
   shear wave: it damps a jump in the transverse velocity at the sound speed, which in slow
   flow is most of the dissipation. A Gresho vortex at Mach 0.1 on $`64^2`$ cells loses 8.4% of
   its kinetic energy in four turns with HLL on scaled velocity jumps and 2.2% with the
-  low-Mach HLLC. The liquid therefore keeps HLLC (blended toward HLL beside flagged shocks, as
-  for a gas with an energy), and then loses what an ideal gas at the same Mach number loses, to
+  low-Mach HLLC. The liquid and a barotropic gas therefore take HLLC (blended toward HLL beside flagged shocks, as
+  for a gas with an energy). The liquid then loses what an ideal gas at the same Mach number loses, to
   four digits: 1.0%, 2.5% and 6.0% by $`t = 2`$ at Mach 0.1, 0.03 and 0.01.
 - The "internal energy" carried is the elastic energy of compression,
   $`\rho_0 c_0^2\,[(1+x)\ln(1+x) - x]`$ with $`x = p/\rho_0 c_0^2`$, to third order in $`x`$, so

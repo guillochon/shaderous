@@ -17,7 +17,7 @@ const layer = (over: Partial<Problem>): Problem => ({
 });
 
 /** A vortex of peak wind `fr` times the wave speed 1 at radius R in an f-plane, its depth in balance with it. */
-function flatVortex(fr: number, f: number, R = 0.08, turns = 5): Problem {
+export function flatVortex(fr: number, f: number, R = 0.08, turns = 5): Problem {
   const wind = (r: number) => fr * (r / R) * Math.exp(0.5 * (1 - (r / R) ** 2));
   // h' = f v + v^2 / r, both integrals in closed form, from zero far away.
   const dep = (r: number) => {
@@ -85,21 +85,25 @@ export const GLOBE_TESTS: TestDef[] = [
   {
     id: 'globe-flat-vortex',
     name: 'Shallow water in a flat box: a balanced vortex keeps its energy',
-    criterion: 'A vortex in balance with the Coriolis force (2D, the usual grid with a barotropic gas of gamma = 2, whose flux is HLL), at Froude numbers 0.05, 0.1 and 0.2: after 5 turns at 256^2 it keeps 90% of its kinetic energy at 0.2, and at each speed the loss falls by more than half from 128^2 to 256^2',
+    criterion: 'A vortex in balance with the Coriolis force (2D, the usual grid with a barotropic gas of gamma = 2 and the low-Mach HLLC flux), at Froude numbers 0.05, 0.1 and 0.2: after 5 turns it has lost under 4% of its kinetic energy at 128^2 at every speed, and under a third of that at 256^2; with the plain HLLC, under 10% at 128^2 (HLL, which a barotropic gas took before, lost 26% at 0.05)',
     async run(gpu) {
       const m: Record<string, number> = {};
       let pass = true;
       for (const fr of [0.05, 0.1, 0.2]) {
         const loss: number[] = [];
         for (const n of [128, 256]) {
-          loss.push(await withSim(gpu, flatVortex(fr, 2), n, { ndim: 2 }, async (sim) => {
-            const a = await sim.diagnostics();
-            await sim.runToEnd();
-            return 1 - (await sim.diagnostics()).eKin / a.eKin;
-          }));
-          m[`loss_fr${fr}_n${n}`] = loss[loss.length - 1];
+          for (const riemann of n === 128 ? (['hllclm', 'hllc'] as const) : (['hllclm'] as const)) {
+            const l = await withSim(gpu, flatVortex(fr, 2), n, { ndim: 2, riemann }, async (sim) => {
+              const a = await sim.diagnostics();
+              await sim.runToEnd();
+              return 1 - (await sim.diagnostics()).eKin / a.eKin;
+            });
+            m[`loss_${riemann}_fr${fr}_n${n}`] = l;
+            if (riemann === 'hllc') pass &&= l < 0.1;
+            else loss.push(l);
+          }
         }
-        pass &&= loss[1] < loss[0] / 2 && (fr < 0.2 || loss[1] < 0.1);
+        pass &&= loss[0] < 0.04 && Math.abs(loss[1]) < loss[0] / 3;
       }
       return { pass, metrics: m };
     },

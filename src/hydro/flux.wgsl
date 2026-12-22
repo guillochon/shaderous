@@ -117,12 +117,11 @@ fn to_side(pr: Q, s: Q, sgn: f32, axis: i32, lo: vec2<f32>, rf: vec4<f32>, df: f
 // speeds at the start of the step (load_q's b.z), for to_side.
 fn face_flux(l: Q, ls: Q, r: Q, rs: Q, axis: i32, kl: vec4<f32>, kr: vec4<f32>, dfl: f32, dfr: f32, rl: vec4<f32>, rr: vec4<f32>, csl: f32, csr: f32) -> Flux {
   var w = max(l.b.z, r.b.z);            // carbuncle fix: HLL next to flagged shocks
-  // A barotropic gas takes HLL: it has no contact wave to resolve (HLLC was tried on its
-  // collapse problems: no different). A liquid keeps HLLC, for the shear wave: HLL damps a jump
-  // in the transverse velocity at the sound speed, and a Gresho vortex at Mach 0.1 on 64 x 64
-  // cells then loses 8.4% of its kinetic energy in four turns where HLLC loses 2.2%
-  // (plans/incompressible.md, 2.4 and 3.3).
-  if (!EOS_HAS_ENERGY && !p_signed()) { w = 1.0; }
+  // (A gas without an energy, barotropic or liquid, has no contact wave but does have the shear
+  // wave, so it takes HLLC as any other: HLL damps a jump in the transverse velocity at the sound
+  // speed. A balanced vortex at Mach 0.05 on 128^2 cells lost 26% of its kinetic energy in five
+  // turns with HLL, and loses 7.4% with HLLC and 2.7% with its low-Mach version:
+  // validation test globe-flat-vortex.)
   // Neither face state may fall below half the smaller of the two cells' own values. For the
   // pressure, also below half of each cell's pressure carried to the face along hydrostatic
   // balance, p -/+ rho df / 2, where that is positive: in a column at rest that is the face

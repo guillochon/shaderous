@@ -409,7 +409,7 @@ export class RefHydro {
             const nb = this.predict(i + OFF[f][0], j + OFF[f][1], k + OFF[f][2]);
             const L = upper ? this.side(self, axis, 1) : this.side(nb, axis, 1);
             const R = upper ? this.side(nb, axis, -1) : this.side(self, axis, -1);
-            const w = eos.hasEnergy ? Math.max(self.flag, nb.flag) : 1;
+            const w = Math.max(self.flag, nb.flag);
             const F = riemannFlux(L, R, w, c.riemann);
             const sg = upper ? -1 : 1;
             dm += sg * F.m;
