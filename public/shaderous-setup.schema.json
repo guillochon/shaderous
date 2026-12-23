@@ -1221,7 +1221,7 @@
       "general"
      ],
      "title": "Relativity",
-     "description": "Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical (r, theta) coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity or burning. With a magnetic field (relativistic MHD): Cartesian or axisymmetric (R, z), on the uniform grid or the adaptive mesh, without resistivity. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time"
+     "description": "Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity or burning. With a magnetic field (relativistic MHD): Cartesian or axisymmetric (R, z), on the uniform grid or the adaptive mesh, without resistivity. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time"
     },
     "metric": {
      "type": "object",
@@ -1647,14 +1647,14 @@
     "vcycles": {
      "type": "integer",
      "title": "V-cycles",
-     "description": "Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh this is the most per step",
+     "description": "Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh with its levels solved together, this is the most per step",
      "minimum": 1,
      "maximum": 8
     },
     "levelsInOrder": {
      "type": "boolean",
      "title": "Solve levels in order",
-     "description": "Adaptive mesh: each step solves self-gravity level by level, each level against its coarser level’s finished potential, instead of all levels together. The potential energy then jumps less in the steps after the mesh changes. The number of GPU passes a step grows with the number of levels"
+     "description": "Adaptive mesh: each step solves self-gravity level by level, each level against its coarser level’s finished potential. Off, all levels relax together: fewer GPU passes, but the potential energy jumps in the steps after the mesh changes"
     },
     "gravEnergyFlux": {
      "type": "boolean",

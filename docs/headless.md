@@ -21,8 +21,9 @@ be running beforehand.
 1. [Requirements](#requirements)
 2. [Command-line runner](#command-line-runner)
 3. [MCP server](#mcp-server)
-4. [Cloud GPUs and Linux servers](#cloud-gpus-and-linux-servers), and the largest run so far
-5. [Troubleshooting](#troubleshooting)
+4. [Releases](#releases)
+5. [Cloud GPUs and Linux servers](#cloud-gpus-and-linux-servers), and the largest run so far
+6. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -297,20 +298,6 @@ claude mcp add shaderous -- npx -y shaderous mcp
 { "mcpServers": { "shaderous": { "command": "npx", "args": ["-y", "shaderous", "mcp"] } } }
 ```
 
-### Releases
-
-1. Add a section `## X.Y.Z (YYYY-MM-DD)` to [CHANGELOG.md](../CHANGELOG.md), above the last
-   release's, saying what was added, changed and fixed (`git log vA.B.C..HEAD` lists what went
-   in). `node tools/changelog.mjs X.Y.Z` prints it back.
-2. `node tools/version.mjs X.Y.Z` sets the version in package.json, server.json and the plugin's
-   manifest, and says so if the changelog has no section for it.
-3. Commit, then push the tag `vX.Y.Z`.
-
-The [release workflow](../.github/workflows/npm.yml) checks that the versions agree with the
-tag and that the changelog has the version, publishes the npm package (CHANGELOG.md is in it),
-creates the [GitHub release](https://github.com/guillochon/shaderous/releases) with the
-changelog's section as its notes, and updates the MCP Registry listing.
-
 The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
 `io.github.guillochon/shaderous` ([server.json](../server.json)); clients that browse the
 registry install it from there.
@@ -373,6 +360,20 @@ File paths are relative to the server's working directory, which for Claude Code
 project root. A tool that fails returns its error message as a tool error, with `isError` set,
 so the model can correct its call.
 
+## Releases
+
+1. Add a section `## X.Y.Z (YYYY-MM-DD)` to [CHANGELOG.md](../CHANGELOG.md), above the last
+   release's, saying what was added, changed and fixed (`git log vA.B.C..HEAD` lists what went
+   in). `node tools/changelog.mjs X.Y.Z` prints it back.
+2. `node tools/version.mjs X.Y.Z` sets the version in package.json, server.json and the plugin's
+   manifest, and says so if the changelog has no section for it.
+3. Commit, then push the tag `vX.Y.Z`.
+
+The [release workflow](../.github/workflows/npm.yml) checks that the versions agree with the
+tag and that the changelog has the version, publishes the npm package (CHANGELOG.md is in it),
+creates the [GitHub release](https://github.com/guillochon/shaderous/releases) with the
+changelog's section as its notes, and updates the MCP Registry listing.
+
 ## Cloud GPUs and Linux servers
 
 The runner works on a rented GPU (a Runpod pod, for example) as it does on a desktop. On
@@ -407,6 +408,7 @@ SwiftShader. What the machine needs:
   A WebGPU canvas cannot be read then, so with this switch screenshots and movie frames are
   drawn into a texture of their own and copied back from the GPU, as slices are (the pixels
   match the canvas's exactly on an RTX 3080).
+- Any other switch that Chrome needs goes in `SHADEROUS_CHROME_ARGS`, separated by spaces.
 
 On a cluster with Slurm and Apptainer (no Docker), [tools/headless/slurm](../tools/headless/slurm/README.md)
 runs the same image under Apptainer: a check job for the GPU's Vulkan driver, and a long run
@@ -414,7 +416,9 @@ split into jobs that each carry on from the last checkpoint (`--from`) and submi
 
 ### Largest run so far
 
-The magnetized accretion disk (`mri-disk`) at 512^3 with 3 levels of refinement and
+The largest mesh was the magnetized accretion disk (`mri-disk`) at 1024^3 with 4 levels, on an
+H200: 42,875 blocks, about 175 million cells, in 117 GB, followed for 10 steps (above). The
+largest that was followed for a whole orbit is the same disk at 512^3 with 3 levels of refinement and
 `--gpu-memory 16`, on an RTX 4090 (24 GB) on 2026-11-15. The adaptive mesh had room for
 5,832 blocks of 16^3 cells, about 24 million cells, and the run held 16.8 GB of GPU memory
 throughout. The load took 90 s, all of it building the initial disk on the CPU in one thread.

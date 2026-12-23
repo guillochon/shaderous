@@ -22,7 +22,7 @@ The relay (`tools/stream/relay.mjs`) runs behind nginx, which holds the TLS cert
 
 Update the relay after a change:
 
-    scp tools/stream/relay.mjs tools/stream/ws.mjs astrocrash.net:/opt/shaderous-relay/tools/stream/
+    scp tools/stream/relay.mjs tools/stream/store.mjs tools/stream/ws.mjs astrocrash.net:/opt/shaderous-relay/tools/stream/
     scp src/stream/wire.js src/stream/regions.js astrocrash.net:/opt/shaderous-relay/src/stream/
     ssh astrocrash.net 'systemctl restart shaderous-relay'
 

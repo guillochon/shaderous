@@ -1562,12 +1562,12 @@ export const TESTS: TestDef[] = [
     id: 'amr-gravity-depth',
     name: 'Adaptive mesh: the multigrid of self-gravity against the depth of the mesh (Evrard collapse, 256 finest, 2 to 4 levels)',
     criterion:
-      'The same collapse to t = 0.3 on 2, 3 and 4 levels below roots of 64, 32 and 16 cells (docs/numerics.md section 17): the last relative residual of the multigrid below 1e-3 at every depth, its V-cycles a step beyond the first no more than 2 more at 4 levels than at 2, and the energy lost within 1.5 times that at 2 levels',
+      'With all levels relaxed together (physics.levelsInOrder off), the same collapse to t = 0.3 on 2, 3 and 4 levels below roots of 64, 32 and 16 cells (docs/numerics.md section 17): the last relative residual of the multigrid below 1e-3 at every depth, its V-cycles a step beyond the first no more than 2 more at 4 levels than at 2, and the energy lost within 1.5 times that at 2 levels',
     async run(gpu) {
       const m: Record<string, number> = {};
       const out: { extra: number; residual: number; de: number }[] = [];
       for (const levels of [2, 3, 4]) {
-        await withAmr(gpu, evrard, 256, { amrLevels: levels, tEnd: 0.3 }, async (sim) => {
+        await withAmr(gpu, evrard, 256, { amrLevels: levels, levelsInOrder: false, tEnd: 0.3 }, async (sim) => {
           const d0 = await sim.diagnostics();
           const steps = await sim.runToEnd();
           const d1 = await sim.diagnostics();

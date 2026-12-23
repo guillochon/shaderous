@@ -21,17 +21,20 @@ the GPU. The physics and equations are in [numerics.md](numerics.md).
 13. [Rendering](#rendering)
 14. [Frame loop and pacing](#frame-loop-and-pacing)
 15. [GPU memory budget](#gpu-memory-budget)
-16. [Input, output and links](#input-output-and-links)
-17. [Testing](#testing)
-18. [Performance notes](#performance-notes)
-19. [Limitations and lessons that carry over](#limitations-and-lessons-that-carry-over)
+16. [Setups: one document, compiled](#setups-one-document-compiled)
+17. [Input, output and links](#input-output-and-links)
+18. [Testing](#testing)
+19. [Performance notes](#performance-notes)
+20. [Limitations and lessons that carry over](#limitations-and-lessons-that-carry-over)
 
 ---
 
 ## Overview
 
-Shaderous is a TypeScript application built with Vite. It has no runtime dependencies apart
-from [h5wasm](https://github.com/usnistgov/h5wasm), which it loads only when a user imports or
+Shaderous is a TypeScript application built with Vite. It uses four libraries:
+[KaTeX](https://katex.org/) for formulas, [Mediabunny](https://mediabunny.dev/) for movies,
+qrcode-generator for the code of a shared link, and
+[h5wasm](https://github.com/usnistgov/h5wasm), which it loads only when a user imports or
 exports a file. Every fluid, gravity and rendering computation runs in WGSL shaders on the
 user's GPU through [WebGPU](https://www.w3.org/TR/webgpu/). The CPU:
 
@@ -86,11 +89,16 @@ src/
   pressure/    the implicit pressure step: its multigrid for alpha p - div(beta grad p) = b,
                the face velocities it corrects, and their passes for the liquid and the gas
   radiation/   gray M1 radiation transport: advection, the implicit exchange with the gas,
-               escape and diagnostics; opacity/ has the opacity modules it slots in
+               escape and diagnostics
   mhd/         constrained transport, HLLD, the field's passes on blocks
   burn/        the nuclear network surrogate and its reference network
   debris/      bound and unbound mass, and the giant-impact census (impact.ts)
   cooling/     WGSL cooling functions and their float64 mirrors
+  opacity/     opacity modules, for cooling and radiation transport
+  particles/   light particles, and the sinks that gas collapses into
+  gr/          a black hole's metric, and metrics that evolve (z4c*.ts), alone or with a star's gas
+               (coupled.ts)
+  hyper/       the solver for boxes of up to six dimensions, its shaders written per dimension
   fdm/         fuzzy dark matter: the wavefunction's run (fdm_run.ts), which a uniform grid
                owns; its FFT, kick and Poisson passes, and the pass that draws it as a fluid
   sphere/      weather on a globe: the Goldberg grid and its tables, the shallow-water passes, and
@@ -107,23 +115,44 @@ src/
   presets/     one JSON setup document per problem of the menu
   problems/    the Problem type and the libraries the parts use: Lane-Emden polytropes, cold
                white dwarfs, settle.ts (discrete hydrostatic balance)
-  reference/   float64 CPU version of the hydro and fuzzy dark matter schemes, exact Riemann solver
+  geometry/    meshes of bodies: readers (STL, OBJ, PLY, glTF) and their distance fields
+  reference/   float64 CPU versions of the schemes (gas, fields, radiation, relativity, a globe's
+               layers, fuzzy dark matter), exact and linear solutions, the exact Riemann solver
   units/       physical constants, unit systems, composition
   validation/  the in-page validation suite (validate.html)
   io/          snapshots, Athena++ HDF5 reader and writer, checkpoints, capture
+  stream/      a run streamed live to people who watch
   ui/          the simulator front end, shareable links
   schema/      the generated schema and doc tables (`npm run gen`, below)
-  sim.ts       owns the textures and encodes a uniform-grid step
+  create.ts    picks the solver of a run (below)
+  domain.ts    the grid and its box; spherical.ts and cosmo.ts, coordinates and expansion
+  sim.ts       SimConfig and the Simulation interface; owns the textures and encodes a
+               uniform-grid step
 tests/         unit/ (Vitest, Node) and gpu/ (Playwright, real GPU)
 tools/burn/    offline Python tools for the nuclear-burning surrogate
 tools/eos/     offline tools that build the equation-of-state tables, and their notes (NOTES.md)
-tools/headless/ the command-line runner and the MCP server
+tools/headless/ the command-line runner and the MCP server; slurm/ to run them on a cluster
+tools/stream/  the relay that passes a live run on to its viewers
+tools/random-test/ setups drawn at random, run and checked
 paper/         the method paper (AASTeX)
+plans/         design notes, one per large feature
 ```
+
+`createSim` (`create.ts`) picks one of four solvers from the setup, all behind the `Simulation`
+interface that the page and the tools use:
+
+| Solver | Runs |
+|---|---|
+| `Sim` (`sim.ts`) | a uniform grid in one to three dimensions; it also owns the runs of fuzzy dark matter and of a metric that evolves alone |
+| `AmrSim` (`amr/amr_sim.ts`) | an adaptive mesh, and a uniform 1D or 2D grid with a side longer than a texture's |
+| `SimN` (`hyper/sim_n.ts`) | a box of four to six dimensions ([numerics.md](numerics.md#34-boxes-of-four-to-six-dimensions)) |
+| `SphereRun`, `AirRun` (`sphere/`) | weather on a globe, in one layer or many ([numerics.md](numerics.md#32-weather-on-a-globe)) |
+
+The rest of this page describes the first two, unless it says otherwise.
 
 ## Shader assembly
 
-`src/gpu/preprocess.ts` is a small preprocessor (about 60 lines). Vite's `import.meta.glob`
+`src/gpu/preprocess.ts` is a small preprocessor (about 50 lines). Vite's `import.meta.glob`
 bundles every `.wgsl` file under `src/` into a registry keyed by path, and `assemble(entry, slots)`
 expands two kinds of include:
 
@@ -162,8 +191,9 @@ On the uniform grid the state is two pairs of `rgba32float` 3D textures:
 Each pair has a ping and a pong copy; a step reads one and writes the other. Other storage:
 
 - **Gravity:** one `r32float` texture per multigrid level for each of $`\Phi`$, the right-hand side
-  and the residual, plus an `rgba32float` field texture holding $`-\nabla\Phi`$ (with the
-  point-mass pull added in).
+  and the residual, plus an `rgba32float` field texture holding $`-\nabla\Phi`$ and
+  $`\Phi`$. The pull of point masses, a frame or a galaxy is not in it: each pass that needs it adds it
+  (`gravity/ext.wgsl`).
 - **Species:** an extra `rgba32float` texture with four mass fractions per texel, the groups of
   four stacked along $`z`$. Group $`g`$ of cell $`(x, y, z)`$ is texel $`(x, y, z + g\,n_z)`$.
   When the species set the equation of state, one more `rgba32float` texture holds each cell's
@@ -175,7 +205,7 @@ Each pair has a ping and a pong copy; a step reads one and writes the other. Oth
   (`setSharedBinding` in `gpu/device.ts`). White dwarf matter, hydrogen and helium, and the
   ANEOS materials all use binding 22 (`EOS_TAB`, declared in `eos/table_tex.wgsl`), since a run has only one;
   for a pair of ANEOS materials, the mixture's levels are stacked along the texture's rows. The files are fetched only when a
-  run picks that equation of state: 2.2 MB per ANEOS material, 5.2 MB per hydrogen–helium
+  run picks that equation of state: 5.8 MB per ANEOS material, 5.2 MB per hydrogen–helium
   composition.
 - **Radiation:** $`(E, \mathbf{F})`$ and the gas's energy and momentum gained from it, each in
   two parities that the advection, the implicit sweeps and the commit to the gas alternate
@@ -291,7 +321,7 @@ through it, and the moving wall sets it to $`-\mathbf{v}_\text{wall}\times\mathb
 assembled faces on blocks). The CPU reference solvers (`src/reference`) keep their own mappings of the first
 four kinds, as independent checks.
 
-One trap when touching these: `map_cell` must be called inside the per-axis loop of
+One rule to keep when changing these: `map_cell` must be called inside the per-axis loop of
 `face_map`, as written. Hoisted out of the loop, it is inlined at every call site, and the MHD
 block passes took twice as long per step.
 
@@ -331,9 +361,10 @@ blocks each pass is dispatched over.
 
 The **data** lives in one 3D **texture atlas** per field. Each block of $`16^3`$ cells (with 2
 ghost layers, so $`20^3`$ texels, padded to $`24`$ where a pass needs it) occupies a slot in the
-atlas. Parents keep their slots, because gravity and restriction use them. In 3D the atlas
-holds at most 2197 ($`13^3`$) blocks, about 3 GB with gravity, and shrinks to fit the
-[memory budget](#gpu-memory-budget). When a re-mesh wants more blocks than the budget has,
+atlas. Parents keep their slots, because gravity and restriction use them. The atlas
+grows with the [memory budget](#gpu-memory-budget): in 3D without a magnetic field the desktop's
+2.5 GB hold 2197 ($`13^3`$) blocks, and a server's GPU has held 42,875 ($`35^3`$) with a field
+([headless.md](headless.md#largest-run-so-far)). When a re-mesh wants more blocks than the budget has,
 the most strongly flagged blocks are refined first, and room for them is made by merging the
 blocks least flagged (those closest to being merged anyway), as long as these are flagged under
 0.8 of the block that needs the room (`EVICT_MARGIN`). If the initial mesh of a
@@ -434,9 +465,9 @@ applied during the first construction too.
 `amr/gravity.ts`, `amr/gravity/*.wgsl`. Every block, parents included, holds $`\Phi`$. A cycle
 restricts the density upward, fills each level's ghosts from its neighbors or by interpolation
 from the level above, and runs a multigrid V-cycle *inside* each block (16, 8, 4, 2, 1 cells).
-All levels relax in the same dispatches, so their number does not grow with tree depth
-(`physics.levelsInOrder` solves them in turn instead: numerics.md section 13). A gate pass
-(`gate.wgsl`) skips later cycles once the residual stops falling. Prolongation reads the patch
+Each step solves the levels in turn, each against its coarser level's finished potential. With
+`physics.levelsInOrder` off all levels relax in the same dispatches (numerics.md section 13), and
+a gate pass (`gate.wgsl`) skips later cycles once the residual stops falling. Prolongation reads the patch
 of coarse cells a workgroup needs into workgroup memory once, and ghost fills launch threads
 only for face ghosts. These two changes cut a 3D Evrard step from 3.88 to 3.55 ms of GPU time,
 with identical results.
@@ -494,7 +525,9 @@ directly. Nothing is copied to the CPU.
   cell into a texture. The quantities are density, temperature, pressure, scalar, speed and
   velocity components, Mach number, entropy $`p/\rho^\gamma`$, net heating, vorticity,
   divergence, $`|\nabla\rho|/\rho`$, potential, kinetic energy density, Jeans length in cells,
-  timestep limit, mass fraction of each species, and refinement level. The color range follows
+  timestep limit, mass fraction of each species, and refinement level, with others where the physics has them: a
+  magnetic field's strength and plasma beta, the radiation's energy, the Lorentz factor, a
+  metric's lapse, a wavefunction's phase. The color range follows
   the field, ignoring the most extreme 0.5% of cells for derived fields.
 - **Ray-marcher** (`raymarch.wgsl`): front-to-back emission-absorption through the unit box with
   a 1D transfer function and a dithered start to hide banding. What it marches through comes
@@ -522,7 +555,7 @@ directly. Nothing is copied to the CPU.
   texture of longitude, latitude and height, and records its range for the colors. Rays are marched
   through the shell of air, stretched in height, down to the ground or out past the edge. The texture
   is made when the view is first opened.
-- **Slice** (`slice.wgsl`): an axis-aligned slice with zoom up to 64× and a color bar.
+- **Slice** (`slice.wgsl`): an axis-aligned slice with zoom up to 1024× (65,536× in 1D) and a color bar.
 - **Lines** (`lines.wgsl`): block outlines of the adaptive mesh and tool guides over the volume
   view.
 - **Picking** (`pick.wgsl`): the query tool reads one cell's state (and its block, level and
@@ -566,7 +599,7 @@ cannot make is retried smaller within seconds.
 ## Setups: one document, compiled
 
 Every setting of a simulation is a field of one JSON document, a `SetupSpec`
-(`setup/spec.ts`; [setups.md](setups.md) describes the format). The presets are 79 such files
+(`setup/spec.ts`; [setups.md](setups.md) describes the format). The presets are 196 such files
 in `src/presets/`, and a setup made in the Setup dialog is the same kind of file. A document
 holds numbers and names and no code, so one from a stranger is safe to open; `setup/codec.ts`
 reads it as untrusted input.
@@ -678,10 +711,9 @@ held bit for bit to the object it replaced before those objects were retired.
   the clock's stop, and the adaptive mesh's re-meshes as the steps the tree took (each block
   refined or merged, in order: `BlockTree.lastSteps`, about a hundred bytes a re-mesh). Each entry is stamped with the step it was applied at, from a copy of the GPU clock
   submitted at the moment it is applied. `replay()` (ui/api.ts) loads the setup, steps to each
-  entry and applies it, with the mesh's own refinement checks off. A re-mesh is the one thing a
-  live run decides by timing: its check is read back while the run goes on, so the step it
-  lands on varies. The replay takes the same steps on the same tree instead
-  (`BlockTree.replayAdapt`), which gives the same mesh slot for slot and makes it repeat to the
+  entry and applies it, with the mesh's own refinement checks off. The logged re-meshes
+  are applied in place of the checks' answers (`BlockTree.replayAdapt`), which gives the same mesh slot
+  for slot and makes the run repeat to the
   bit. The page saves the log (Save session log), and the API and the MCP server read and
   replay it.
 
@@ -691,7 +723,7 @@ held bit for bit to the object it replaced before those objects were retired.
   their float64 mirrors and analytic limits, white dwarf structure and the collision orbit, the
   exact Riemann solver, the float64 reference scheme, the AMR tree, links, units and checkpoints.
 - **GPU tests** (`npm run test:gpu`): Playwright drives an installed Chrome (or Edge with
-  `PW_CHANNEL=msedge`) through the 223-test validation suite on the real GPU. Each test closes
+  `PW_CHANNEL=msedge`) through the 427-test validation suite on the real GPU. Each test closes
   its page, bounded to 30 s, before its result is judged, and a global timeout (180 minutes,
   `PW_GLOBAL_TIMEOUT`) runs in the runner process, so a failed test cannot hold the suite. The
   specs take `test` from `tests/gpu/fixtures.ts`, whose browser fixture closes Chrome through
@@ -734,8 +766,9 @@ held bit for bit to the object it replaced before those objects were retired.
   on, the relativistic 2D blast lost its mirror symmetry by $`5\times10^{-5}`$ of its density.
 - Viscosity makes the flux update 1.6× (2D) to 1.8× (3D) as long, because of the extra diagonal
   loads. Conduction alone is not measurable.
-- Systematic throughput measurements (cell updates per second on named GPUs and browsers) have
-  not been made yet.
+- Throughput (cell updates per second) on named GPUs is in the paper, from
+  [performance-baseline.md](../paper/research/performance-baseline.md) and
+  [performance-unity.md](../paper/research/performance-unity.md).
 
 ## Limitations and lessons that carry over
 

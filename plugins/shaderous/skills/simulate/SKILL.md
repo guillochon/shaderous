@@ -41,7 +41,7 @@ values clamped, so **read back `state().query`** to see what actually took effec
 - Some presets open on a grid of their own (`describe` gives it as `grid`): leave out `n` and
   `amr` to get it. The γ = 4/3 tidal disruptions need theirs (256³, 3 levels): on a coarser
   grid the star settles too compact and survives encounters that should disrupt it.
-- Grid sizes: 2D runs take n from 128 up, 3D runs from 32 up. Above `resolutions.uniformMax`,
+- Grid sizes: 1D runs take n from 256 up, 2D runs from 128 up, 3D runs from 32 up. Above `resolutions.uniformMax`,
   a grid needs `amr` of 1 or more.
 - Some problems are 3D only (`supports2d: false`). For those, `dim=2` is ignored.
 - All values are in code units; positions are fractions of the box (0 to 1).
@@ -65,6 +65,10 @@ boundaries and refinement were tuned; a blank document has none of that.
 | one star at rest, or with a field | `polytrope`, `polytrope-random`, `white-dwarf` |
 | a disk around one or two masses | `mri-disk`, `binary` |
 | blasts, clouds, shocks, walls | `sedov`, `sphere`, `forward-step`, `empty` |
+| gas around a black hole in general relativity | `gr-torus-rz`, `gr-torus-field-rz` |
+| black holes or neutron stars that merge | `black-holes-orbit`, `relativistic-star-orbit` |
+| a planet's weather | `jet-stream`, `storm-track`, `earth-rain`, `hurricane` |
+| a disk galaxy, a star-forming cloud | `galaxy-gas`, `molecular-cloud` |
 
 Get the document with MCP `describe {problem}` (its `document`) or
 `npx -y shaderous describe <id>`. Change it, then run it: MCP `load {document, setup}`, or save
@@ -84,6 +88,8 @@ it as `name.shaderous.json` and `npx -y shaderous run --setup name.shaderous.jso
 | Accretion disk | `disk` | `about` masses or stars; `radialFn` and `verticalFn` take formulas |
 | Cloud, bubble, slab, hot spot | `region` | A sphere, box or half-space with its own density, pressure, velocity |
 | Wall, body in a wind, inlet | `obstacle`, `inflow` | |
+| Rocky planet with a core, resolved | `star`, `type: "planet"` | Needs `eos` `aneos` and physical units: start from `moon-forming-impact` |
+| Star cluster, tracers | `cluster` | Light particles; with `mass` 0 they are tracers |
 | Magnetic field | a star's `field`, a disk's `loops`, or a `field` part (uniform) | |
 
 **The rule of scale decides gas or point.** The finest cell is `box / n`. An object needs about
@@ -114,7 +120,7 @@ their own units.
   separation in tidal radii, 2.5 to 3.
 - `"type": "collision"`: two stars on a parabola about their center of mass. `impact` is the
   pericenter over the sum of the radii: 0 is head-on, 1 a graze. `starts`, in sums of radii.
-- `"type": "binary"`: two point masses, `separation`, `ecc`, `q`. `"onOrbit": true` on a mass
+- `"type": "binary"`: two point masses or stars, `separation`, `ecc`, `q`. `"onOrbit": true` on a mass
   holds it on its orbit whatever the gas does.
 - Or give `pos` and `vel` yourself, with no orbit part. Two bodies falling together from rest
   at infinity meet at relative speed sqrt(2 G (M₁ + M₂) / d) at separation d; share positions

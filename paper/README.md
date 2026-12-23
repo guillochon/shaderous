@@ -10,6 +10,7 @@ Run every command below from this directory (`paper/`), not from the repository 
 | `paper/references.bib` | Bibliography: ADS exports, plus hand-written entries for papers that ADS does not index |
 | `research/prior-art.md` | The literature search on hydrodynamics in graphics shaders, and what is new in Shaderous |
 | `research/measurements.md` | Where every number in the manuscript comes from |
+| `additions.md` | What the code has gained since the draft, and what in the draft is out of date |
 | `research/<citekey>/` | Downloaded sources used to check a claim |
 | `.cursor/rules/*.mdc` | Writing rules (style, readability, abstract, citations, figures, numbers) |
 | `.claude/skills/journal/` | How to format and submit for the AAS journals |

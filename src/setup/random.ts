@@ -872,7 +872,7 @@ const FIXERS: Record<string, (doc: SetupSpec, want: boolean, value: Value | unde
     return true;
   },
   'eos.energy': (doc, want, _v, ctx) => (setEos(doc, want ? 'ideal' : ctx.g.pick(['barotropic', 'liquid']), ctx.g), true),
-  'eos.tabulated': (doc, want, _v, ctx) => (setEos(doc, want ? ctx.g.pick(['helmholtz', 'hhe']) : 'ideal', ctx.g), true),
+  'eos.helmholtz': (doc, want, _v, ctx) => (setEos(doc, want ? 'helmholtz' : 'ideal', ctx.g), true),
   'eos.degenerate': (doc, want, _v, ctx) => (setEos(doc, want ? 'degenerate' : 'ideal', ctx.g), true),
   'eos.aneos': (doc, want, _v, ctx) => (setEos(doc, want ? 'aneos' : 'ideal', ctx.g), true),
   'domain.curvilinear': (doc, want, _v, ctx) => (want ? doc.domain?.supports2d && (setGeometry(doc, ctx.g.pick(['cylindrical', 'spherical']), ctx.g), true) : (setGeometry(doc, 'cartesian', ctx.g), true)) === true,

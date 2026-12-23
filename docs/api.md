@@ -170,8 +170,8 @@ by `npm run gen`.
 | `dseed` | Settings | Driving seed. Which random force: each seed gives another, and the same seed the same run |
 | `gravity` | Settings | Gravity: off, constant, periodic, isolated. Off, a uniform field, or the self-gravity of the gas. Point masses pull either way |
 | `G` | Settings | G. Gravitational constant in code units, or the strength of the uniform field. A setup with physical units may leave it to them |
-| `vcycles` | Settings | V-cycles. Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh this is the most per step |
-| `ginorder` | Settings | Solve levels in order (0 or 1). Adaptive mesh: each step solves self-gravity level by level, each level against its coarser level’s finished potential, instead of all levels together. The potential energy then jumps less in the steps after the mesh changes. The number of GPU passes a step grows with the number of levels |
+| `vcycles` | Settings | V-cycles. Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh with its levels solved together, this is the most per step |
+| `ginorder` | Settings | Solve levels in order (0 or 1). Adaptive mesh: each step solves self-gravity level by level, each level against its coarser level’s finished potential. Off, all levels relax together: fewer GPU passes, but the potential energy jumps in the steps after the mesh changes |
 | `jfloor` | Settings | Jeans floor (0 or 1). Pressure floor that keeps the Jeans length resolved (Truelove) |
 | `jcells` | Settings | Cells per Jeans length. The Jeans floor raises the pressure so the Jeans length spans at least this many cells |
 | `fluxwork` | Settings | Conserve energy (0 or 1). Flux-form gravitational work: conserves total energy |
@@ -187,7 +187,7 @@ by `npm run gen`.
 | `sdt` | Settings | Start-up damping time. Time from the start over which the start-up damping falls smoothly to zero (as a half cosine). 0 is off |
 | `psplit` | Settings | Pressure: explicit, implicit. How the pressure acts. Explicit: in the fluxes between cells, with a timestep that follows the sound speed. Implicit: advection is explicit and the pressure is solved for each step, so the timestep follows the flow speed, however fast the sound: for the liquid and the ideal gas, in Cartesian coordinates, on the uniform grid or the adaptive mesh |
 | `ref` | Settings | Reference state: off, uniform, column. Store the gas as its difference from a state at rest in hydrostatic balance, built from the initial state. Single precision then holds small differences to their own size: the pressure differences of slow flow under a large background pressure (below about Mach 0.003 the plain state rounds them away), and a steep atmosphere at rest over many decades of density. Uniform: the initial mean, for a run without gravity. Column: the initial mean in each layer across a uniform field. For the ideal gas with explicit pressure, on the uniform grid |
-| `sr` | Settings | Relativity: off, special, general. Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical (r, theta) coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity or burning. With a magnetic field (relativistic MHD): Cartesian or axisymmetric (R, z), on the uniform grid or the adaptive mesh, without resistivity. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time |
+| `sr` | Settings | Relativity: off, special, general. Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity or burning. With a magnetic field (relativistic MHD): Cartesian or axisymmetric (R, z), on the uniform grid or the adaptive mesh, without resistivity. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time |
 | `isen` | Settings | Density along the adiabat (0 or 1). Reconstruct the density from each neighbor brought to the cell’s pressure along the adiabat, as the balanced reconstruction does the pressure along hydrostatic balance. Where the gas is not smooth (across shocks, in reaction zones, in fast infall) its change to the face density is bounded to a quarter of the density step. Then a layer at the adiabat keeps its entropy at the faces of its cells: with the density reconstructed as it is, a layer stable by a part in 100,000 of the adiabatic gradient convected at Mach 0.008 on 128 cells. For the ideal gas |
 | `cut` | Settings | Partly filled cells (0 or 1). Obstacles cut the cells their surfaces cross: each cell holds gas in a share of its volume and each face is open in a share of its area, so a body keeps its true shape below a cell (a thin blade, its pitch), where the plain grid makes it a staircase of whole cells. For the liquid with implicit pressure, on the uniform grid, with obstacles at rest |
 | `pcycles` | Settings | Pressure V-cycles. Implicit pressure: multigrid V-cycles per step (warm-started). More converge the pressure further, at more cost |
@@ -285,13 +285,14 @@ page cannot start, for example when the browser has no WebGPU.
 Everything there is to choose from:
 
 - `problems`: one entry per preset, with `id`, `label`, `family`, `variant`, `blurb`,
-  `supports2d`, `debris` (whether `debris()` works for it), `grid` (the grid it opens on, or
+  `supports2d`, `supports1d`, `debris` (whether `debris()` works for it), `grid` (the grid it opens on, or
   null), `tEnd`, `species`, and `params`. Each parameter has `id`, `label`, `value`
   (the default), `min`, `max`, `title`, `live` and `kind`.
 - `fields`: the fields the view can show, as `{ index, name }`.
 - `variables`: what `slice` can read. `stats` reads the first six.
-- `resolutions`: the grid sizes on offer for 2 and 3 dimensions, and `uniformMax`. A larger
-  grid must be adaptive, with `amr` of 1 or more.
+- `resolutions`: the grid sizes on offer in 1, 2 and 3 dimensions (keys `1`, `2` and `3`), and
+  `uniformMax`, the largest uniform grid in each. A larger grid must be adaptive, with `amr` of 1 or
+  more.
 - `eos`, `cooling`, `riemann`, `limiter`, `gravity`, `colormaps`: the allowed values.
 - `methods`: this API's own methods, each with `name`, `summary`, `args` (as JSON Schema) and
   `changesRun`.
@@ -540,7 +541,23 @@ The run's diagnostics, read back now:
   preset (the magnetized accretion disk), `magnetic.disk` adds `alphaMaxwell` and
   `alphaReynolds` (the stresses over the pressure, summed over the disk's body) and `qz`,
   `qphi` (the mass-weighted MRI quality factors), shown as α M, α R, Q z and Q φ; see
-  numerics.md section 21, Disk diagnostics.
+  numerics.md section 21, Disk diagnostics;
+- `hole`, for gas around a black hole: what goes in through the horizon per unit time,
+  `mdot` (rest mass), `edot` (energy, rest mass included) and `ldot` (angular momentum about the
+  spin axis), and `flux` and `phi`, the magnetic flux through one hemisphere and that over
+  √`mdot` (0 without a field; [numerics.md](numerics.md#31-general-relativity));
+- `spacetime`, for black holes in vacuum whose metric evolves: `holes` (where each is),
+  `horizons` (each with `center`, `mass`, `spin` and `common`, true for one around both holes),
+  `mergedAt`, the constraints' norms `ham` and `mom`, `lapseMin`, and the wave: `psi4`, read at
+  `waveRadius`, and `radiated`, the energy that it has carried off as a fraction of the mass. The
+  gas's totals are then zero;
+- `particles`, for a run with light particles: `count`, `mass`, `momentum`, `eKin`, `eGrav`, the
+  `lost` ones that have left the box and their `lostMass`, and the number of `sinks` and their mass;
+- `globe`, for weather on a planet: `angularMomentum`, `enstrophy`, `maxWind`, and the ranges of
+  `vorticity` and `potentialVorticity`; for air in many layers also `air`, the ranges of the
+  `ground`'s pressure and of the `temperature`;
+- `momentumExtra` and `machRms`, for a box of more than three dimensions: the momentum along the
+  axes past z, and the rms Mach number.
 
 ### `debris() → object`
 
@@ -622,7 +639,7 @@ fraction. In an ANEOS run also `entropy` (specific entropy, J/(kg K)) and `vapor
 fraction in vapor), worked out cell by cell from the density and pressure. The whole state is
 read back from the GPU, which takes a moment on a large grid.
 
-In a special-relativistic run (`sr: special`) these, `slice` and `probe` give the primitives of the
+In a relativistic run (`sr: special` or `general`) these, `slice` and `probe` give the primitives of the
 gas in its own frame: `rho` is the proper density (not the conserved D = W rho), `press` the
 proper pressure, and `vel1` to `vel3` the velocity v = u / W (below 1, the speed of light), not
 S / D. The run's `diagnostics` give the largest Lorentz factor as `maxMach`.
@@ -670,13 +687,15 @@ A variable can be any of those listed for `stats`, or:
 On an adaptive mesh each sample is taken from the finest block covering it. In 2D the axis is
 always 2.
 
-### `probe(points) → { t, points }`
+### `probe(points, { reactions? }) → { t, points }`
 
 The state at a list of points `[x, y, z]`. Each point returns `rho`, `press`, `vel` (a 3-vector),
 `r0`, `temp` (and `tempK` with physical units, as for `slice`; `entropy` and `vapor` in an ANEOS
 run), `level`, and `X`, the species'
-mass fractions by name, when the run has species. On a planet it also gives `lonLat` and the vorticity and its kin. A planet's air in many layers
-(`domain.globe.flow` `storms`, `cyclone`, `climate`, `hotair` or `deepspot`) has `groundPressure` in place of the depth, and `air`: the `temperature` (K) at
+mass fractions by name, when the run has species. With `reactions` true, in a run that burns the
+network, each point also has `reactions`: each reaction's `label`, its forward, reverse and net rates (`fwd`,
+`rev`, `net`) and the `energy` it releases. On a planet it also gives `lonLat` and the vorticity and its kin. A planet's air in many layers
+(`domain.globe.flow` `storms`, `cyclone`, `atlantic`, `climate`, `hotair` or `deepspot`) has `groundPressure` in place of the depth, and `air`: the `temperature` (K) at
 the level the view is cut at, `groundPressure` in units of 1000 hPa, the `level` itself (its height in km, or its pressure where the view is cut at a height), and
 `column`, the air over the place from the top layer down: `pressure` (hPa), `height` (km), `temperature`
 (K), and the wind `east` and `north` (code units: radii a day). Moist air also has the `vapor` (g/kg) in each layer and
@@ -982,8 +1001,8 @@ Runs a session log again. It loads the setup the log started from, steps to each
 applies it. Then, with `untilSteps`, it runs on to that many steps. The adaptive mesh makes
 none of its own refinement checks meanwhile. Instead it re-meshes where the log says, taking
 the steps the log kept, so a replay needs no indicators and reaches the logged run's meshes
-even where its pointer edits changed the flow. (A live run's re-meshes no longer depend on when
-its checks are read back from the GPU: each is applied before the next step.) Per-block
+even where its pointer edits changed the flow. (A live run's re-meshes do not depend on when
+its checks are read back from the GPU either: each is applied at a fixed step.) Per-block
 timesteps likewise pause their cycles where the log says. (Logs of the first version kept every
 leaf's refinement indicator for each re-mesh instead, about 30 kB each; they still replay.) GPU runs repeat to the bit on the same
 machine and browser, so the replay reaches the state the logged run reached. `stopped` says why
