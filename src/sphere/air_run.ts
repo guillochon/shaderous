@@ -3,7 +3,7 @@
 // Layers are taken a few at a time where memory is dear: the values and fluxes at their sides share buffers.
 // Pressures, heights and the hand-over are worked out as departures from a standard column, in single precision.
 import type { Gpu } from '../gpu/device';
-import { bindGroupUsed } from '../gpu/device';
+import { bindGroupUsed, readBack } from '../gpu/device';
 import type { Slots } from '../gpu/preprocess';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
@@ -540,18 +540,13 @@ export class AirRun extends GlobeRun {
     const [lon, lat] = this.texelAt(f).map((x, i) => (2 - i) * Math.PI * ((x + 0.5) / this.displayDims[i] - 0.5));
     const c = globeCellAt(grid.n, zoomed(this.globeZoom, [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]), this.globeZoom);
     const K = air.layers;
-    const d = this.device;
-    const out = d.createBuffer({ size: 24 * K, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    for (let k = 0; k < K; k++) {
-      enc.copyBufferToBuffer(this.U[this.cur], 16 * (grid.cells * k + c), out, 16 * k, 16);
-      enc.copyBufferToBuffer(this.H[this.cur], 4 * (grid.cells * k + c), out, 16 * K + 4 * k, 4);
-      if (this.wet) enc.copyBufferToBuffer(this.wet.V[this.cur], 4 * (grid.cells * k + c), out, 20 * K + 4 * k, 4);
-    }
-    d.queue.submit([enc.finish()]);
-    await out.mapAsync(GPUMapMode.READ);
-    const a = new Float32Array(out.getMappedRange().slice(0));
-    out.destroy();
+    const a = new Float32Array(await readBack(this.device, 24 * K, (enc, out) => {
+      for (let k = 0; k < K; k++) {
+        enc.copyBufferToBuffer(this.U[this.cur], 16 * (grid.cells * k + c), out, 16 * k, 16);
+        enc.copyBufferToBuffer(this.H[this.cur], 4 * (grid.cells * k + c), out, 16 * K + 4 * k, 4);
+        if (this.wet) enc.copyBufferToBuffer(this.wet.V[this.cur], 4 * (grid.cells * k + c), out, 20 * K + 4 * k, 4);
+      }
+    }));
     return airColumn(air, grid.center.subarray(3 * c, 3 * c + 3), a.subarray(0, 4 * K), a.subarray(4 * K, 5 * K), this.wet ? a.subarray(5 * K) : undefined);
   }
 

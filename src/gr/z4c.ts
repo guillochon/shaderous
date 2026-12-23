@@ -9,7 +9,7 @@
 // can only be written, never read and written in one pass, which is what sets the count.
 // With `matter` (stage 5; gr/coupled.ts), three more textures hold what gas weighs in the
 // equations, which a caller fills before each rate through `onRate`.
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, readBack } from '../gpu/device';
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { METRIC_MATTER_BINDING, assemble, matterSlot } from '../gpu/shaders';
 import { DEFAULTS, NF, type Data, type Edge, type Params } from '../reference/z4c';
@@ -320,15 +320,8 @@ export class MetricGpu {
     const w = lo.map((v, a) => hi[a] - v + 1);
     const perImage = 256 * w[1];
     const size = perImage * w[2];
-    const d = this.device;
-    const buf = d.createBuffer({ size: 6 * size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    this.sets[this.order[0]].forEach((t, q) => enc.copyTextureToBuffer({ texture: t, origin: lo as [number, number, number] }, { buffer: buf, offset: q * size, bytesPerRow: 256, rowsPerImage: w[1] }, w as [number, number, number]));
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const raw = new Float32Array(buf.getMappedRange().slice(0));
-    buf.unmap();
-    buf.destroy();
+    const raw = new Float32Array(await readBack(this.device, 6 * size, (enc, buf) =>
+      this.sets[this.order[0]].forEach((t, q) => enc.copyTextureToBuffer({ texture: t, origin: lo as [number, number, number] }, { buffer: buf, offset: q * size, bytesPerRow: 256, rowsPerImage: w[1] }, w as [number, number, number]))));
     const u = new Float32Array(NF * ABOUT_CELLS);
     const at = [0, 0, 0];
     const sign: [number, number, number] = [1, 1, 1];
@@ -380,19 +373,13 @@ export class MetricGpu {
   /** The constraints' norms beyond rMin from the origin, and the state's extremes. */
   async norms(rMin = 0): Promise<MetricNorms> {
     this.writeParams(rMin);
-    const d = this.device;
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    this.onRate?.(pass, this.order[0]);
-    this.reducer.encode(pass, this.order[0]);
-    pass.end();
-    const buf = d.createBuffer({ size: 64, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.reducer.result, 0, buf, 0, 44);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const r = Array.from(new Float32Array(buf.getMappedRange(), 0, 11));
-    buf.unmap();
-    buf.destroy();
+    const r = Array.from(new Float32Array(await readBack(this.device, 64, (enc, buf) => {
+      const pass = enc.beginComputePass();
+      this.onRate?.(pass, this.order[0]);
+      this.reducer.encode(pass, this.order[0]);
+      pass.end();
+      enc.copyBufferToBuffer(this.reducer.result, 0, buf, 0, 44);
+    }), 0, 11));
     const n = Math.max(1, r[8]);
     return {
       ham: Math.sqrt(r[0] / n),

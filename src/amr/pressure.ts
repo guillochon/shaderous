@@ -3,7 +3,7 @@
 // multigrid over the tree's levels in full-approximation form, with the fine fluxes matched at
 // refinement faces, and the root level solved by the uniform grid's multigrid.
 import { assemble } from '../gpu/shaders';
-import { bindGroup, bindGroupUsed, computePipeline, tex3d, type Bindable } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, tex3d, readBuffer, type Bindable } from '../gpu/device';
 import { PressureSolver } from '../pressure/multigrid';
 
 const PRE = 2; // red-black sweeps of a level before restricting it
@@ -257,14 +257,7 @@ export class AmrPressure {
 
   /** Since the solver was made: solves, the last one's relative residual, and how many ended above the tolerance. */
   async stats(): Promise<{ solves: number; residual: number; unconverged: number }> {
-    const d = this.ctx.device;
-    const buf = d.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.tallies, 0, buf, 0, 16);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const u = new Uint32Array(buf.getMappedRange().slice(0));
-    buf.destroy();
+    const u = new Uint32Array(await readBuffer(this.ctx.device, this.tallies, 0, 16));
     return { solves: u[2], residual: new Float32Array(u.buffer)[1], unconverged: u[3] };
   }
 

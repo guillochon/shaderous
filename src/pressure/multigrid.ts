@@ -7,7 +7,7 @@
 // level: a few cells, solved in one invocation, with the mean fixed where no face of the box is
 // open.
 import { assemble } from '../gpu/shaders';
-import { bindGroup, computePipeline, readTexture, tex3d } from '../gpu/device';
+import { bindGroup, computePipeline, readTexture, tex3d, readBuffer } from '../gpu/device';
 
 const PRE = 2; // smoothing sweeps before restriction
 const POST = 2; // and after prolongation
@@ -187,13 +187,7 @@ export class PressureSolver {
 
   /** Since the solver was made: solves, the last one's relative residual, and how many ended above the tolerance. */
   async stats(): Promise<{ solves: number; residual: number; unconverged: number }> {
-    const buf = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.tallies, 0, buf, 0, 16);
-    this.device.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const u = new Uint32Array(buf.getMappedRange().slice(0));
-    buf.destroy();
+    const u = new Uint32Array(await readBuffer(this.device, this.tallies, 0, 16));
     return { solves: u[2], residual: new Float32Array(u.buffer)[1], unconverged: u[3] };
   }
 

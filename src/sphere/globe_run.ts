@@ -7,7 +7,7 @@
 // with the winds east and north as the velocity. The globe view (render/globe.wgsl) wraps the same map
 // around a sphere.
 import type { Gpu } from '../gpu/device';
-import { bindGroupUsed, computePipeline } from '../gpu/device';
+import { bindGroupUsed, computePipeline, readBuffer } from '../gpu/device';
 import type { Slots } from '../gpu/preprocess';
 import { assemble } from '../gpu/shaders';
 import { beginPass } from '../gpu/timing';
@@ -245,16 +245,7 @@ export abstract class GlobeRun implements Simulation {
   }
 
   async readBuffer(from: GPUBuffer): Promise<Float32Array> {
-    const d = this.device;
-    const size = from.size;
-    const buf = d.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(from, 0, buf, 0, size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(buf.getMappedRange().slice(0));
-    buf.destroy();
-    return out;
+    return new Float32Array(await readBuffer(this.device, from));
   }
 
   submitted() {}

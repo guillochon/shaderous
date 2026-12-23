@@ -12,7 +12,7 @@
 // (encodeSubstep(), docs/numerics.md section 21, Time bins).
 import { domainLo } from '../domain';
 import { assemble } from '../gpu/shaders';
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, type Bindable } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, readBuffer, readBack, type Bindable } from '../gpu/device';
 import { Reducer } from '../gpu/reduce';
 import type { SimConfig } from '../sim';
 import { BS, type Block } from '../amr/tree';
@@ -688,15 +688,7 @@ export class AmrMhd {
 
   /** Leaves the flux correction has updated again since the run started, both rounds counted (validation). */
   async correctedLeaves(): Promise<number> {
-    const d = this.dep.device;
-    const buf = d.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.redoList, this.redoList.size - 4, buf, 0, 4);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const n = new Uint32Array(buf.getMappedRange().slice(0))[0];
-    buf.destroy();
-    return n;
+    return new Uint32Array(await readBuffer(this.dep.device, this.redoList, this.redoList.size - 4))[0];
   }
 
   /** Copy the block table and leaf index, before a re-mesh uploads the new ones. */
@@ -727,19 +719,13 @@ export class AmrMhd {
 
   /** Magnetic energy and divergence of the state at `parity`. */
   async diagnostics(parity: number): Promise<MagDiagnostics> {
-    const d = this.dep.device;
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    this.redMag.encode(pass, parity);
-    pass.end();
     const size = 4 * MAG_OPS.length;
-    const buf = d.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.redMag.result, 0, buf, 0, size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const r = new Float32Array(buf.getMappedRange().slice(0));
-    buf.unmap();
-    buf.destroy();
+    const r = new Float32Array(await readBack(this.dep.device, size, (enc, buf) => {
+      const pass = enc.beginComputePass();
+      this.redMag.encode(pass, parity);
+      pass.end();
+      enc.copyBufferToBuffer(this.redMag.result, 0, buf, 0, size);
+    }));
     return magneticFrom(r, !!this.dep.cfg.problem.disk, this.dep.cfg.relativity === 'general', this.dep.cfg.relativity !== 'off');
   }
 

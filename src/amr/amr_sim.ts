@@ -20,7 +20,7 @@ import { domainSide, domainLo } from '../domain';
 import { ParticleSet, particleMassMax, particleMassSum, type ParticleHost } from '../particles/particles';
 import { prepareEosTable } from '../eos/tables';
 import { assemble } from '../gpu/shaders';
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, rendersTo3d, tex3d, type Bindable, type Gpu } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, rendersTo3d, tex3d, readBack, readBuffer, type Bindable, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from '../gpu/progress';
 import { MAX, Reducer, SUM } from '../gpu/reduce';
 import { LayzerIrvine, LI_FLOATS, withLayzerIrvine } from '../gravity/layzer_irvine';
@@ -1913,13 +1913,7 @@ export class AmrSim implements Simulation {
    */
   async binWork(): Promise<{ cycles: number; updates: number; single: number }> {
     this.closeCycle();
-    const buf = this.device.createBuffer({ size: BIN_ARGS_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.binArgs, 0, buf, 0, BIN_ARGS_BYTES);
-    this.device.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const later = new Uint32Array(buf.getMappedRange().slice(0))[BIN_TOTALS];
-    buf.destroy();
+    const later = new Uint32Array(await readBuffer(this.device, this.binArgs, 0, BIN_ARGS_BYTES))[BIN_TOTALS];
     return { cycles: this.binCycles, updates: this.binFirstWork + later, single: this.binFullWork };
   }
 
@@ -5415,15 +5409,8 @@ export class AmrSim implements Simulation {
   async gravityCycles(): Promise<{ extra: number; measured: number; residual: number } | null> {
     this.closeCycle();
     if (!this.grav) return null;
-    const d = this.device;
     this.flush();
-    const buf = d.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.grav.stats, 0, buf, 0, 16);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const u = new Uint32Array(buf.getMappedRange().slice(0));
-    buf.destroy();
+    const u = new Uint32Array(await readBuffer(this.device, this.grav.stats, 0, 16));
     return { extra: u[0], measured: u[2], residual: new Float32Array(u.buffer)[1] };
   }
 
@@ -5436,16 +5423,11 @@ export class AmrSim implements Simulation {
   async selfForce(): Promise<{ force: number[]; torque: number[]; forceOff: number[]; torqueOff: number[] } | null> {
     this.closeCycle();
     if (!this.grav || !this.redSelf) return null;
-    const d = this.device;
     this.flush();
-    const buf = d.createBuffer({ size: 64 + FIX_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.redSelf.result, 0, buf, 0, 64);
-    enc.copyBufferToBuffer(this.grav.fix, 0, buf, 64, FIX_BYTES);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const s = Array.from(new Float32Array(buf.getMappedRange()));
-    buf.destroy();
+    const s = Array.from(new Float32Array(await readBack(this.device, 64 + FIX_BYTES, (enc, buf) => {
+      enc.copyBufferToBuffer(this.redSelf!.result, 0, buf, 0, 64);
+      enc.copyBufferToBuffer(this.grav!.fix, 0, buf, 64, FIX_BYTES);
+    })));
     const m = s[0];
     const f = s.slice(1, 4);
     const c = s.slice(4, 7).map((x) => x / m);
@@ -5463,15 +5445,7 @@ export class AmrSim implements Simulation {
   /** Each slot's time bin (0 when they are off). */
   async readBins(): Promise<Uint32Array> {
     this.closeCycle();
-    const d = this.device;
-    const buf = d.createBuffer({ size: this.bins.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.bins, 0, buf, 0, this.bins.size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const r = new Uint32Array(buf.getMappedRange().slice(0)).subarray(1);
-    buf.destroy();
-    return r;
+    return new Uint32Array(await readBuffer(this.device, this.bins)).subarray(1);
   }
 
   /** Magnetic energy and divergence of the current state; null without a magnetic field. */

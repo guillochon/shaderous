@@ -1,5 +1,5 @@
 // The damping zone's rate and target state at one point, read from the GPU (hydro/damp_probe.wgsl).
-import { computePipeline } from '../gpu/device';
+import { computePipeline, readBack } from '../gpu/device';
 import { assemble } from '../gpu/shaders';
 
 export interface DampTarget {
@@ -30,7 +30,6 @@ export class DampProbe {
     const at = d.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(at, 0, new Float32Array([x[0], x[1], x[2] ?? 0, dx]));
     const out = d.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    const read = d.createBuffer({ size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const bg = d.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
       entries: [
@@ -40,23 +39,19 @@ export class DampProbe {
         { binding: 3, resource: { buffer: this.clock } },
       ],
     });
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, bg);
-    pass.dispatchWorkgroups(1);
-    pass.end();
-    enc.copyBufferToBuffer(out, 0, read, 0, 32);
-    d.queue.submit([enc.finish()]);
     try {
-      await read.mapAsync(GPUMapMode.READ);
-      const f = new Float32Array(read.getMappedRange().slice(0));
-      read.unmap();
+      const f = new Float32Array(await readBack(d, 32, (enc, read) => {
+        const pass = enc.beginComputePass();
+        pass.setPipeline(this.pipeline);
+        pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(1);
+        pass.end();
+        enc.copyBufferToBuffer(out, 0, read, 0, 32);
+      }));
       return { rate: f[0], rho: f[1], p: f[2], vel: [f[4], f[5], f[6]] };
     } finally {
       at.destroy();
       out.destroy();
-      read.destroy();
     }
   }
 }

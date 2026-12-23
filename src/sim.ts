@@ -10,7 +10,7 @@ import { defaultDrive, type DriveParams, writeDrive } from './hydro/drive';
 import { prepareEosTable } from './eos/tables';
 import { assemble, relativitySlot, shaderFiles } from './gpu/shaders';
 import { RegionPass, type RegionGroups } from './hydro/region_pass';
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, type Bindable, type Gpu } from './gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, readBack, type Bindable, type Gpu } from './gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from './gpu/progress';
 import { memoryBudget, noteAllocation } from './gpu/memory';
 import { MetricRun, halfTurnSymmetric, type MetricTallies } from './gr/metric_run';
@@ -482,20 +482,15 @@ export async function readStencil(d: GPUDevice, state: GPUTexture[], at: [number
   if (metric && metric.length >= 6) for (let q = 0; q < 3; q++) centers.push([`mr${q}`, metric[3 + q]]);
   const cOff = fOff + fRegion;
   const bhOff = cOff + 256 * centers.length;
-  const buf = d.createBuffer({ size: bhOff + 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const enc = d.createCommandEncoder();
-  wins.forEach((v, i) => {
-    const origin = w.from.map((f, a) => f + v.off[a]) as [number, number, number];
-    enc.copyTextureToBuffer({ texture: v.tex, origin }, { buffer: buf, offset: region * i, bytesPerRow: 256, rowsPerImage: w.size[1] }, w.size);
-  });
-  if (faces) enc.copyTextureToBuffer({ texture: faces, origin: fw.from }, { buffer: buf, offset: fOff, bytesPerRow: 256, rowsPerImage: fw.size[1] }, fw.size);
-  centers.forEach(([, t], i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: cOff + 256 * i }, [1, 1, 1]));
-  if (src.bh) enc.copyBufferToBuffer(src.bh, 0, buf, bhOff, 16);
-  d.queue.submit([enc.finish()]);
-  await buf.mapAsync(GPUMapMode.READ);
-  const all = new Float32Array(buf.getMappedRange().slice(0));
-  buf.unmap();
-  buf.destroy();
+  const all = new Float32Array(await readBack(d, bhOff + 256, (enc, buf) => {
+    wins.forEach((v, i) => {
+      const origin = w.from.map((f, a) => f + v.off[a]) as [number, number, number];
+      enc.copyTextureToBuffer({ texture: v.tex, origin }, { buffer: buf, offset: region * i, bytesPerRow: 256, rowsPerImage: w.size[1] }, w.size);
+    });
+    if (faces) enc.copyTextureToBuffer({ texture: faces, origin: fw.from }, { buffer: buf, offset: fOff, bytesPerRow: 256, rowsPerImage: fw.size[1] }, fw.size);
+    centers.forEach(([, t], i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: cOff + 256 * i }, [1, 1, 1]));
+    if (src.bh) enc.copyBufferToBuffer(src.bh, 0, buf, bhOff, 16);
+  }));
   const read: Record<string, (number[] | null)[]> = {};
   for (const v of wins) read[v.key] = new Array(27).fill(null);
   const b: (number[] | null)[] = new Array(27).fill(null);
@@ -561,14 +556,8 @@ export async function readStencil(d: GPUDevice, state: GPUTexture[], at: [number
  * own 256-byte offset of the buffer.
  */
 export async function readTexels(d: GPUDevice, textures: GPUTexture[], at: [number, number, number]): Promise<Float32Array[]> {
-  const buf = d.createBuffer({ size: 256 * textures.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const enc = d.createCommandEncoder();
-  textures.forEach((t, i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: 256 * i }, [1, 1, 1]));
-  d.queue.submit([enc.finish()]);
-  await buf.mapAsync(GPUMapMode.READ);
-  const all = new Float32Array(buf.getMappedRange().slice(0));
-  buf.unmap();
-  buf.destroy();
+  const all = new Float32Array(await readBack(d, 256 * textures.length, (enc, buf) =>
+    textures.forEach((t, i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: 256 * i }, [1, 1, 1]))));
   return textures.map((_, i) => all.slice(64 * i, 64 * i + 4));
 }
 
@@ -2453,15 +2442,10 @@ export function settledOrbit(c: SimConfig, set: Settling, omega0: number | undef
 
 /** Read the clock and the point masses back, for a snapshot. */
 export async function readRestart(d: GPUDevice, clock: GPUBuffer, bh: GPUBuffer, nMasses: number): Promise<RestartState> {
-  const buf = d.createBuffer({ size: CLOCK_BYTES + MASS_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const enc = d.createCommandEncoder();
-  enc.copyBufferToBuffer(clock, 0, buf, 0, CLOCK_BYTES);
-  enc.copyBufferToBuffer(bh, 0, buf, CLOCK_BYTES, MASS_FLOATS * 4);
-  d.queue.submit([enc.finish()]);
-  await buf.mapAsync(GPUMapMode.READ);
-  const f = new Float32Array(buf.getMappedRange().slice(0));
-  buf.unmap();
-  buf.destroy();
+  const f = new Float32Array(await readBack(d, CLOCK_BYTES + MASS_FLOATS * 4, (enc, buf) => {
+    enc.copyBufferToBuffer(clock, 0, buf, 0, CLOCK_BYTES);
+    enc.copyBufferToBuffer(bh, 0, buf, CLOCK_BYTES, MASS_FLOATS * 4);
+  }));
   // The clock holds the start of the step last taken and its dt, banked as the next step
   // begins: the state is at their sum, as diagnosticsFrom has it.
   const block = f.subarray(CLOCK_FLOATS);

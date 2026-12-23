@@ -10,7 +10,7 @@
 // grid's. Probes, slices, projections and profiles therefore work on the cut unchanged.
 import { HYPER_DRIVE_BYTES, hyperDriveOn, packHyperDrive } from './drive';
 import type { Gpu } from '../gpu/device';
-import { bindGroupUsed, computePipeline } from '../gpu/device';
+import { bindGroupUsed, computePipeline, readBack } from '../gpu/device';
 import { assemble, assembleCode } from '../gpu/shaders';
 import { beginPass } from '../gpu/timing';
 import { EOS_MODULES, makeEos } from '../eos/eos';
@@ -415,18 +415,12 @@ export class SimN implements Simulation {
 
   /** The state cell by cell (tests): the density, momenta and (an ideal gas) total energy, each `cells` long, x fastest. */
   async readState(): Promise<Float32Array[]> {
-    const d = this.device;
     const bytes = this.grid.cells * this.bytes;
     const F = stateFields(this.D, this.store.energy);
-    const buf = d.createBuffer({ size: F * bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    for (let f = 0; f < F; f++) enc.copyBufferToBuffer(this.U[this.cur][Math.floor(f / this.pu.perBuffer)], (f % this.pu.perBuffer) * bytes, buf, f * bytes, bytes);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const raw = buf.getMappedRange().slice(0);
+    const raw = await readBack(this.device, F * bytes, (enc, buf) => {
+      for (let f = 0; f < F; f++) enc.copyBufferToBuffer(this.U[this.cur][Math.floor(f / this.pu.perBuffer)], (f % this.pu.perBuffer) * bytes, buf, f * bytes, bytes);
+    });
     const all = this.store.half ? fromHalfBits(new Uint16Array(raw)) : new Float32Array(raw);
-    buf.unmap();
-    buf.destroy();
     return [...Array(F).keys()].map((f) => all.subarray(f * this.grid.cells, (f + 1) * this.grid.cells));
   }
 
@@ -452,16 +446,7 @@ export class SimN implements Simulation {
 
   /** The hypervolume's hue texel at a cell of the drawn box (BIND.hue; validation). */
   async readHue(at: [number, number, number]): Promise<number[]> {
-    const d = this.device;
-    const buf = d.createBuffer({ size: 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyTextureToBuffer({ texture: this.hue, origin: at }, { buffer: buf }, [1, 1, 1]);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const out = [...fromHalfBits(new Uint16Array(buf.getMappedRange().slice(0)))];
-    buf.unmap();
-    buf.destroy();
-    return out;
+    return [...fromHalfBits(new Uint16Array(await readBack(this.device, 8, (enc, buffer) => enc.copyTextureToBuffer({ texture: this.hue, origin: at }, { buffer }, [1, 1, 1]))))];
   }
 
   /** Show every axis past z at once, or the cut (D > 3): see `hypervolume`. */
