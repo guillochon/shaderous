@@ -6547,6 +6547,20 @@ changed the largest wind by less than 0.02 m/s, and straight lines in place of t
 
   The south half has no push, so what appears there is the error of the grid.
 
+**Heating, drag and mixing** (`src/sphere/drive.ts`, `air/drive.wgsl`; the flows `climate` and `hotair`). After each step a pass
+takes every column by itself. The temperature is pulled toward $`T_{\rm eq} = \max(T_{\min}, T_0(\Pi) + T_1(\Pi)\,s)`$, with $`T_0`$ and $`T_1`$ from a
+table of 512 points and $`s`$ a pattern over the globe: $`\sin^2\phi`$, or the height of a star that stands still or goes around.
+The winds near the ground are slowed. Both are taken at the end of the step, so a short time scale does not overshoot. Then, where a layer holds
+less heat than the one below, the air is top-heavy, and the two are mixed to one $`H`$, together with any neighbor that the mix would leave top-heavy.
+The sum of $`\delta p\,H\,\Pi`$ is kept to round-off. The winds are not mixed: when they were, the wind jumped wherever a column crossed from just stable to
+just not, and the GPU and the reference parted by $`4\times10^{-3}`$ in 50 steps. They now agree as they do without heating (`air-drive-reference`).
+
+| Mean over longitude | Here | Published |
+|---|---|---|
+| [Held & Suarez (1994)](https://www.gfdl.noaa.gov/bibliography/related_files/ih9401.pdf), $`n = 32`$, 20 layers, days 100 to 300 (`air-climate`): the jets | 34.3 m/s at 45° S, 34.7 at 43° N | roughly 30 m/s near 45° |
+| their winds near the ground at middle latitudes | 9.0 and 8.0 m/s | almost 8 |
+| [Menou & Rauscher (2009)](https://arxiv.org/abs/0809.1671)'s hot Jupiter, $`n = 32`$, 15 layers, days 100 to 200 (`air-hot-jupiter`) | −653 to 1249 m/s | −630 to 1239 (spectral) and −554 to 1096 (finite differences), [Heng et al. (2011)](https://arxiv.org/abs/1010.1257) |
+
 **A great spot in layers** (`spotAir`, the preset `great-red-spot-layers`). Jets of the same speed at every height are balanced by the height
 of the ground, so its pressure is even. A storm adds the potential $`aF(p) + bF(p)^2`$, with $`F`$ its strength with pressure (1 or so at 0.2 of the ground's, 0 at
 the ground) and $`a`$, $`b`$ those of a wind $`W r\,e^{(1-r^2)/2}`$ in gradient balance. The heat of each layer follows from

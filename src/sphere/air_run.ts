@@ -9,6 +9,7 @@ import type { GlobeSpec } from '../problems/types';
 import { REMAP_EVERY, standardColumn } from '../reference/atmosphere';
 import { CLOCK_BYTES, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { airLevels, airMeans, meanExner, type AirLevel, type AirSpec } from './air';
+import { driveTable } from './drive';
 import { globeCellAt } from './grid';
 import { AirVolume } from './air_volume';
 import { airVolumeDims } from './shape';
@@ -41,7 +42,7 @@ export interface AirColumn {
   north: number[];
 }
 
-const PASSES = ['air/columns_now', 'air/columns_half', 'air/rates', 'reduce', 'air/predict', 'air/flux', 'air/carry', 'air/force', 'air/due', 'air/shift', 'air/remap', 'air/copy', 'air/map', 'air/diag', 'air/section', 'air/index', 'air/lift', 'air/spread', 'air/volume'] as const;
+const PASSES = ['air/columns_now', 'air/columns_half', 'air/rates', 'reduce', 'air/predict', 'air/flux', 'air/carry', 'air/force', 'air/due', 'air/shift', 'air/remap', 'air/copy', 'air/drive', 'air/map', 'air/diag', 'air/section', 'air/index', 'air/lift', 'air/spread', 'air/volume'] as const;
 type PassName = (typeof PASSES)[number];
 
 export class AirRun extends GlobeRun {
@@ -55,12 +56,12 @@ export class AirRun extends GlobeRun {
   private readonly parts: { uniform: GPUBuffer; count: number }[] = [];
   private readonly U: GPUBuffer[];
   private readonly H: GPUBuffer[];
-  private readonly b: Record<'phi' | 'half' | 'ps' | 'ground' | 'std' | 'cell' | 'sides' | 'side' | 'slope' | 'flux' | 'rates' | 'args' | 'diag' | 'order' | 'mean', GPUBuffer>;
+  private readonly b: Record<'phi' | 'half' | 'ps' | 'ground' | 'std' | 'cell' | 'sides' | 'side' | 'slope' | 'flux' | 'rates' | 'args' | 'diag' | 'order' | 'mean' | 'drive' | 'driveTable', GPUBuffer>;
   private readonly diagGroups: number;
   private indexed = false;
   private ready = false;
   private p!: Record<PassName, Pipe> & { clock: Pipe; clockPreview: Pipe };
-  private g!: Record<'columns' | 'rates' | 'shift' | 'map' | 'diag' | 'section' | 'force' | 'remap' | 'copy', GPUBindGroup[]> & { half: GPUBindGroup; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; due: GPUBindGroup; index: GPUBindGroup; parts: { predict: GPUBindGroup[]; flux: GPUBindGroup[]; carry: GPUBindGroup[] }[] };
+  private g!: Record<'columns' | 'rates' | 'shift' | 'map' | 'diag' | 'section' | 'force' | 'remap' | 'copy' | 'drive', GPUBindGroup[]> & { half: GPUBindGroup; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; due: GPUBindGroup; index: GPUBindGroup; parts: { predict: GPUBindGroup[]; flux: GPUBindGroup[]; carry: GPUBindGroup[] }[] };
   /** The air in depth, for the view that marches rays through it. */
   airVolume?: AirVolume;
   private std: { phi: Float64Array; pi: Float64Array; heat: Float64Array } = { phi: new Float64Array(0), pi: new Float64Array(0), heat: new Float64Array(0) };
@@ -117,6 +118,8 @@ export class AirRun extends GlobeRun {
     this.U = [0, 1].map((i) => this.buf(`air ${i}`, 16 * N));
     this.H = [0, 1].map((i) => this.buf(`heat ${i}`, 4 * N));
     const [gx, gy] = groups(N);
+    const driven = this.air.drive && driveTable(this.air.drive);
+    const table_ = driven?.table ?? new Float32Array(4);
     this.b = {
       phi: this.buf('potentials', 8 * N),
       half: this.buf('half step', 8 * N),
@@ -133,7 +136,13 @@ export class AirRun extends GlobeRun {
       diag: this.buf('diagnostics', 4 * DIAG_REC * this.diagGroups),
       order: this.table('cells by latitude', order),
       mean: this.buf('means', 16 * AIR_BANDS * K),
+      drive: this.buf('drive', 32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST),
+      driveTable: this.table('drive table', table_),
     };
+  }
+
+  private get driven(): boolean {
+    return !!this.air.drive;
   }
 
   static async create(gpu: Gpu, cfg: SimConfig): Promise<AirRun> {
@@ -171,6 +180,7 @@ export class AirRun extends GlobeRun {
       shift: both((q) => bind('air/shift', { 1: U[q], 2: b.std, 3: b.half })),
       remap: both((q) => bind('air/remap', { 1: U[q], 2: H[q], 3: b.half, 4: U[1 - q], 5: H[1 - q] })),
       copy: both((q) => bind('air/copy', { 1: U[q], 2: H[q], 3: U[1 - q], 4: H[1 - q] })),
+      drive: both((q) => bind('air/drive', { 1: U[q], 2: H[q], 3: this.clock, 4: b.cell, 5: b.driveTable, 6: b.drive })),
       map: both((q) => bind('air/map', { 1: U[q], 2: H[q], 3: b.phi, 4: b.std, 5: b.cell, 6: this.index, 7: b.ps, 8: m0, 9: m1, 10: m2 })),
       diag: both((q) => bind('air/diag', { 1: U[q], 2: H[q], 3: b.phi, 4: b.std, 5: b.cell, 6: b.ps, 7: b.diag, 8: b.ground })),
       section: both((q) => bind('air/section', { 1: U[q], 2: H[q], 3: b.phi, 4: b.std, 5: b.cell, 6: b.order, 7: b.mean })),
@@ -209,6 +219,7 @@ export class AirRun extends GlobeRun {
     this.cur = 0;
     d.queue.writeBuffer(this.U[0], 0, Float32Array.from(m.u));
     d.queue.writeBuffer(this.H[0], 0, Float32Array.from(m.h));
+    if (air.drive) d.queue.writeBuffer(this.b.drive, 0, driveTable(air.drive).uniform);
     this.writeUniforms();
     this.resetClock();
     this.drawMap();
@@ -300,6 +311,7 @@ export class AirRun extends GlobeRun {
       turn('air/shift', g.shift[1 - q], 0);
       turn('air/remap', g.remap[1 - q], 12);
       turn('air/copy', g.copy[q], 12);
+      if (this.driven) this.run(pass, 'air/drive', g.drive[1 - q], grid.cells);
       this.cur = 1 - q;
     }
     if (count > 0) this.encodeMap(pass);

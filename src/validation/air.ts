@@ -4,7 +4,7 @@ import type { Problem } from '../problems/types';
 import { RefAtmosphere } from '../reference/atmosphere';
 import { configFor, readTexels, type SimConfig } from '../sim';
 import { airFlow } from '../sphere/flows';
-import { jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
+import { airLevels, jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
 import { airColumn, AirRun } from '../sphere/air_run';
 import type { GlobeGrid } from '../sphere/grid';
 import { airVolumeDims } from '../sphere/shape';
@@ -34,6 +34,24 @@ const runTo = async (sim: AirRun, t: number) => {
   sim.writeParams();
   await sim.runToEnd();
 };
+
+/** The wind to the east averaged over longitude and over days `from` to `to`, sampled every `every`: m/s, by latitude band and layer, with the layers' pressures (hPa). */
+async function climate(sim: AirRun, from: number, to: number, every: number) {
+  const air = sim.air;
+  await runTo(sim, from);
+  let sum: Float64Array | null = null;
+  let [count, bands] = [0, 0];
+  for (let t = from; t <= to; t += every) {
+    if (t > from) await runTo(sim, t);
+    const s = (await sim.readSection())!;
+    bands = s.bands;
+    sum ??= new Float64Array(bands * air.layers);
+    for (let i = 0; i < sum.length; i++) sum[i] += s.mean[4 * i] / air.speed;
+    count++;
+  }
+  const sigma = airLevels(air.layers);
+  return { bands, wind: sum!.map((v) => v / count), pressure: Array.from({ length: air.layers }, (_, k) => 500 * (sigma[k] + sigma[k + 1])) };
+}
 
 /** The ground's pressure (hPa) cell by cell, and the largest wind north (m/s). */
 function look(g: GlobeGrid, air: AirSpec, u: ArrayLike<number>) {
@@ -91,6 +109,44 @@ export const AIR_TESTS: TestDef[] = [
       }
       const m = whole.m;
       return { pass: m.mass < 3e-5 && m.momentum < 3e-5 && m.heat < 1e-5 && m.clock < 1e-5 && m.totals < 1e-5 && m.steps === 50 && differ === 0, metrics: { ...m, differ_by_groups: differ } };
+    },
+  },
+  {
+    id: 'air-drive-reference',
+    name: 'Air in layers: heating, drag and mixing on the GPU are the reference\'s',
+    criterion: 'The heated Earth and the hot Jupiter at n = 16 with 10 layers, 50 steps from a state with top-heavy columns: mass and momentum within 3e-5 (of the largest) of the float64 reference taking the same steps, the heat within 1e-5 of its own; and no column is left top-heavy by more than 1e-5',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      for (const flow of ['climate', 'hotair'] as const) {
+        const base = airFlow({ flow, layers: 10, ...(flow === 'hotair' ? { radius: 1e5, day: 83.11 } : {}) });
+        // (Every third or so stretch of longitude has its two middle layers the wrong way up.)
+        const air: AirSpec = { ...base, init: { sample: (x, y, z, out) => {
+          base.init.sample(x, y, z, out);
+          const f = 1 + 0.15 * Math.max(0, x * y * 2);
+          out[5 * 6 + 4] *= f;
+          out[5 * 8 + 4] *= f;
+        } } };
+        await withAir(gpu, air, 16, {}, async (sim) => {
+          steps(gpu, sim, 50);
+          const s = await sim.readState();
+          const ref = new RefAtmosphere(sim.grid, air);
+          for (let i = 0; i < 50; i++) ref.step();
+          const top = [0, 0];
+          const err = [0, 0];
+          let [heat, over] = [0, 0];
+          for (let i = 0; i < s.u.length; i++) {
+            const a = i % 4 ? 1 : 0;
+            top[a] = Math.max(top[a], Math.abs(ref.u[i]));
+            err[a] = Math.max(err[a], Math.abs(s.u[i] - ref.u[i]));
+          }
+          for (let i = 0; i < s.h.length; i++) {
+            heat = Math.max(heat, Math.abs(s.h[i] / ref.h[i] - 1));
+            if (i >= sim.grid.cells) over = Math.max(over, s.h[i] / s.h[i - sim.grid.cells] - 1);
+          }
+          Object.assign(m, { [`${flow}_mass`]: err[0] / top[0], [`${flow}_momentum`]: err[1] / top[1], [`${flow}_heat`]: heat, [`${flow}_top_heavy`]: over });
+        });
+      }
+      return { pass: Object.entries(m).every(([k, v]) => v < (/mass|momentum/.test(k) ? 3e-5 : 1e-5)), metrics: m };
     },
   },
   {
@@ -155,6 +211,54 @@ export const AIR_TESTS: TestDef[] = [
       }
       const mass = Object.entries(m).every(([k, v]) => !k.startsWith('mass') || Math.abs(v) < 1e-5);
       return { pass: mass && m.north_still_n32 < 7 && m.north_still_n64 < 0.5 * m.north_still_n32 && m.north_spot > 1.3 * m.north_spot_no_deep, metrics: m };
+    },
+  },
+  {
+    id: 'air-climate',
+    name: 'Air in layers: the heated Earth has the jets of Held and Suarez',
+    criterion: 'The heating and drag of Held & Suarez (1994) at n = 32 with 20 layers, averaged over longitude and days 100 to 300: in each half of the globe one jet of 24 to 36 m/s (theirs: roughly 30) at 35 to 55 degrees and 150 to 350 hPa; near the ground winds to the east of 5 to 11 m/s at middle latitudes (theirs: almost 8) and to the west in the tropics; the two halves agree to 4 m/s, and the mass is kept to 1e-5',
+    async run(gpu) {
+      const air = airFlow({ flow: 'climate', layers: 20 });
+      return withAir(gpu, air, 32, { tEnd: 100 }, async (sim) => {
+        const a = await sim.diagnostics();
+        const mean = await climate(sim, 100, 300, 2);
+        const b = await sim.diagnostics();
+        const { bands, wind } = mean;
+        const m: Record<string, number> = { mass: b.mass / a.mass - 1, tropics_ground: 0 };
+        for (const [name, half] of [['south', 0], ['north', 1]] as const) {
+          let [top, lat, hpa, ground] = [-Infinity, 0, 0, -Infinity];
+          for (let j = 0; j < bands; j++) {
+            const l = 180 * ((j + 0.5) / bands - 0.5);
+            if (l > 0 !== !!half) continue;
+            for (let k = 0; k < air.layers; k++) {
+              const v = wind[j + k * bands];
+              if (Math.abs(l) > 20 && mean.pressure[k] > 100 && v > top) [top, lat, hpa] = [v, l, mean.pressure[k]];
+            }
+            ground = Math.max(ground, wind[j + (air.layers - 1) * bands]);
+            if (Math.abs(l) < 20) m.tropics_ground += (wind[j + (air.layers - 1) * bands] * 180) / bands / 40;
+          }
+          Object.assign(m, { [`${name}_jet`]: top, [`${name}_lat`]: lat, [`${name}_hpa`]: hpa, [`${name}_ground`]: ground });
+        }
+        const ok = (s: 'north' | 'south') => m[`${s}_jet`] > 24 && m[`${s}_jet`] < 36 && Math.abs(m[`${s}_lat`]) > 35 && Math.abs(m[`${s}_lat`]) < 55 && m[`${s}_hpa`] > 150 && m[`${s}_hpa`] < 350 && m[`${s}_ground`] > 5 && m[`${s}_ground`] < 11;
+        return { pass: ok('north') && ok('south') && m.tropics_ground < -1 && Math.abs(m.north_jet - m.south_jet) < 4 && Math.abs(m.mass) < 1e-5, metrics: m };
+      });
+    },
+  },
+  {
+    id: 'air-hot-jupiter',
+    name: 'Air in layers: a hot Jupiter\'s air streams around it to the east',
+    criterion: 'The shallow hot Jupiter of Menou & Rauscher (2009) at n = 32 with 15 layers, averaged over longitude and days 100 to 200: the fastest wind to the east 1000 to 1350 m/s and to the west 500 to 750 (Heng et al. 2011: 1239 and 630 with a spectral code, 1096 and 554 with finite differences); the mass is kept to 1e-5',
+    async run(gpu) {
+      const air = airFlow({ flow: 'hotair', radius: 1e5, day: 83.11, layers: 15 });
+      return withAir(gpu, air, 32, { tEnd: 100 }, async (sim) => {
+        const a = await sim.diagnostics();
+        const { wind } = await climate(sim, 100, 200, 2);
+        const b = await sim.diagnostics();
+        let [east, west] = [0, 0];
+        for (const v of wind) [east, west] = [Math.max(east, v), Math.min(west, v)];
+        const m = { east, west, mass: b.mass / a.mass - 1, fastest: b.globe!.maxWind / air.speed };
+        return { pass: east > 1000 && east < 1350 && west < -500 && west > -750 && Math.abs(m.mass) < 1e-5, metrics: m };
+      });
     },
   },
   {

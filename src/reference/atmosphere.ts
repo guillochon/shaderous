@@ -11,6 +11,7 @@
 // pressure and Coriolis forces.
 import type { GlobeGrid } from '../sphere/grid';
 import { airLevels, airMeans, meanExner, type AirSpec } from '../sphere/air';
+import { driveColumn, driveTable, mixColumn, type Column } from '../sphere/drive';
 import { globeWeights, type GlobeWeights } from '../sphere/fit';
 
 export interface AtmosphereOptions {
@@ -46,6 +47,7 @@ export class RefAtmosphere {
   private side: Float64Array;
   private slope: Float64Array;
   private flux: Float64Array;
+  private table?: Float32Array;
   private std: { phi: Float64Array; pi: Float64Array; heat: Float64Array };
 
   constructor(readonly grid: GlobeGrid, readonly air: AirSpec, readonly o: AtmosphereOptions = {}) {
@@ -99,6 +101,31 @@ export class RefAtmosphere {
     this.dt = dt;
     this.steps++;
     if (this.steps % (this.o.remapEvery ?? REMAP_EVERY) === 0) this.remap();
+    this.drive(dt);
+  }
+
+  /** Heating, drag and the mixing of top-heavy columns (src/sphere/drive.ts), at the end of a step. */
+  private drive(dt: number) {
+    const { air: A, grid: G, u, h } = this;
+    if (!A.drive) return;
+    this.table ??= driveTable(A.drive).table;
+    const K = A.layers;
+    const col: Column = { u: new Float64Array(4 * K), h: new Float64Array(K) };
+    for (let c = 0; c < G.cells; c++) {
+      for (let k = 0; k < K; k++) {
+        const q = G.cells * k + c;
+        for (let a = 0; a < 4; a++) col.u[4 * k + a] = u[4 * q + a];
+        col.h[k] = h[q];
+      }
+      // (The clock that the GPU's pass reads is still the step's start.)
+      driveColumn(col, A, A.drive, this.table, [G.center[3 * c], G.center[3 * c + 1], G.center[3 * c + 2]], this.t - dt, dt);
+      mixColumn(col, A.kappa);
+      for (let k = 0; k < K; k++) {
+        const q = G.cells * k + c;
+        for (let a = 0; a < 4; a++) u[4 * q + a] = col.u[4 * k + a];
+        h[q] = col.h[k];
+      }
+    }
   }
 
   runTo(t: number) {

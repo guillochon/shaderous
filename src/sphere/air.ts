@@ -5,6 +5,7 @@
 // Lengths are in the planet's radii, times in days and pressures in units of the mean at the
 // ground. With Pi = p^kappa, the heat a layer holds is H = cp theta: cp T = H Pi, and the height's
 // potential Phi rises by H (Pi below - Pi above) across a layer.
+import type { AirDrive } from './drive';
 import type { GlobeGrid } from './grid';
 
 export interface AirSpec {
@@ -21,6 +22,8 @@ export interface AirSpec {
   /** The speed the fastest wave is taken to have where two cells meet (the clock finds its own). */
   wave: number;
   init: AirInit;
+  /** What drives it: heating, drag, and the mixing of top-heavy columns. Absent: nothing does. */
+  drive?: AirDrive;
 }
 
 /**
@@ -29,7 +32,13 @@ export interface AirSpec {
  */
 export interface AirInit {
   ground?: (x: number, y: number, z: number) => number;
-  sample: (x: number, y: number, z: number, out: Float64Array) => void;
+  sample: (x: number, y: number, z: number, out: Float64Array, ground?: number) => void;
+  /**
+   * The air is cut off by the ground: each cell's is sampled over the cell's own mean ground, given to `sample`
+   * as a potential, so that air in balance over even ground is so over mountains. The means are first
+   * averaged with the neighbors' this many times.
+   */
+  smooth?: number;
 }
 
 /** What the page shows of the air: the pressure (hPa) or the height (km) it is cut at. */
@@ -84,6 +93,36 @@ export function airMeans(g: GlobeGrid, layers: number, init: AirInit): { u: Floa
     return Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
   };
   const sideWeight = new Float64Array(2 * g.edges);
+  if (init.smooth !== undefined && init.ground) {
+    const under = groundMeans(g, init.ground, init.smooth);
+    for (let c = 0; c < N; c++) {
+      const m = g.nbr[6 * c + 5] < 0 ? 5 : 6;
+      let W = 0;
+      for (let k = 0; k < m; k++) {
+        const [a, b] = [3 * g.cellCorner[6 * c + ((k + m - 1) % m)], 3 * g.cellCorner[6 * c + k]];
+        const t = tri(c, a, b);
+        // (The middles of the triangle's three sides.)
+        for (const [i, j] of [[-1, a], [-1, b], [a, b]]) {
+          const p = [0, 1, 2].map((d) => (i < 0 ? P[3 * c + d] : C[i + d]) + C[j + d]);
+          const l = Math.hypot(p[0], p[1], p[2]);
+          init.sample(p[0] / l, p[1] / l, p[2] / l, s, under[c]);
+          W += t;
+          for (let q = 0; q < K; q++) {
+            for (let d = 0; d < 4; d++) u[4 * (N * q + c) + d] += t * s[5 * q + d];
+            h[N * q + c] += t * s[5 * q + 4];
+          }
+        }
+      }
+      for (let q = 0; q < K; q++) {
+        const o = 4 * (N * q + c);
+        h[N * q + c] /= W;
+        for (let d = 0; d < 4; d++) u[o + d] /= W;
+        const out = u[o + 1] * O[3 * c] + u[o + 2] * O[3 * c + 1] + u[o + 3] * O[3 * c + 2];
+        for (let d = 0; d < 3; d++) u[o + 1 + d] -= out * O[3 * c + d];
+      }
+    }
+    return { u, h, ground: under };
+  }
   for (let c = 0; c < N; c++) {
     const m = g.nbr[6 * c + 5] < 0 ? 5 : 6;
     const w = new Array<number>(m).fill(0);
@@ -125,6 +164,44 @@ export function airMeans(g: GlobeGrid, layers: number, init: AirInit): { u: Floa
     }
   }
   return { u, h, ground };
+}
+
+/** A height of the ground averaged over each cell, and then `smooth` times with its neighbors. */
+export function groundMeans(g: GlobeGrid, ground: (x: number, y: number, z: number) => number, smooth = 0): Float64Array {
+  const { point: P, corner: C } = g;
+  let out = new Float64Array(g.cells);
+  for (let c = 0; c < g.cells; c++) {
+    const m = g.nbr[6 * c + 5] < 0 ? 5 : 6;
+    let [sum, w] = [0, 0];
+    // (Two rings of points inside the cell, and its middle, weighted by the ground each stands for.)
+    for (const [f, v] of [[0, 1], [0.4, 2], [0.8, 4]] as const) {
+      for (let k = 0; k < (f ? m : 1); k++) {
+        for (const half of f ? [0, 1] : [0]) {
+          const [a, b] = [3 * g.cellCorner[6 * c + k], 3 * g.cellCorner[6 * c + ((k + half) % m)]];
+          const p = [0, 1, 2].map((d) => (1 - f) * P[3 * c + d] + 0.5 * f * (C[a + d] + C[b + d]));
+          const l = Math.hypot(p[0], p[1], p[2]);
+          sum += v * ground(p[0] / l, p[1] / l, p[2] / l);
+          w += v;
+        }
+      }
+    }
+    out[c] = sum / w;
+  }
+  for (let i = 0; i < smooth; i++) {
+    const next = new Float64Array(g.cells);
+    for (let c = 0; c < g.cells; c++) {
+      let [s, w] = [out[c] * g.area[c], g.area[c]];
+      for (let k = 0; k < 6; k++) {
+        const b = g.nbr[6 * c + k];
+        if (b < 0) continue;
+        s += (out[b] * g.area[b]) / 6;
+        w += g.area[b] / 6;
+      }
+      next[c] = s / w;
+    }
+    out = next;
+  }
+  return out;
 }
 
 /** Dry air on a planet: gas constant and heat capacity in J/kg/K, gravity in m/s^2, pressure at the ground in Pa. */
@@ -187,6 +264,59 @@ function zonalAir(p: AirPlanet, layers: number, column: (lat: number, wind: Floa
   };
 }
 
+/**
+ * Air that is the same all the way around, over uneven ground: `at` gives its height (m), temperature (K) and
+ * wind (m/s) at a latitude and -ln p, from a guess of the height, and `pressure` its pressure at a height. Both are looked
+ * up in a table over latitude and Pi. The layers are the standard shares of the pressure at the ground under them.
+ */
+function airOverGround(p: AirPlanet, K: number, units: { speed: number; gravity: number; kappa: number }, at: (lat: number, q: number, near: number) => [number, number, number], pressure: (z: number, lat: number) => number, push?: (x: number, y: number, z: number) => number, fade?: Float64Array): AirInit['sample'] {
+  const [L, M, TOP] = [720, 240, 1.1];
+  const { speed, gravity, kappa } = units;
+  const tab = new Float64Array(2 * (M + 1) * (L + 1));
+  for (let j = 0; j <= L; j++) {
+    let z = 0;
+    for (let i = M; i >= 0; i--) {
+      const [zz, T, w] = at((j / L - 0.5) * Math.PI, -Math.log(Math.max((TOP * i) / M, 0.05)) / kappa, z);
+      z = zz;
+      tab[2 * ((M + 1) * j + i)] = T;
+      tab[2 * ((M + 1) * j + i) + 1] = w;
+    }
+  }
+  const sigma = airLevels(K);
+  return (x, y, z, out, ground = 0) => {
+    const c = Math.hypot(x, y);
+    const lat = Math.atan2(z, c);
+    const f = (lat / Math.PI + 0.5) * L;
+    const j = Math.min(L - 1, Math.floor(f));
+    const s = f - j;
+    const ps = pressure(ground / gravity, lat);
+    const extra = push ? push(x, y, z) : 0;
+    const [ex, ey] = c > 0 ? [-y / c, x / c] : [0, 0];
+    for (let k = 0; k < K; k++) {
+      const [a, b] = [ps * sigma[k], ps * sigma[k + 1]];
+      let [T, w] = [0, 0];
+      for (const [t, v] of GAUSS) {
+        const g = Math.min(M - 1e-6, ((a + t * (b - a)) ** kappa / TOP) * M);
+        const i = Math.floor(g);
+        const look = (o: number) => {
+          const q = 2 * ((M + 1) * j + i) + o;
+          const r = q + 2 * (M + 1);
+          return (1 - s) * (tab[q] + (g - i) * (tab[q + 2] - tab[q])) + s * (tab[r] + (g - i) * (tab[r + 2] - tab[r]));
+        };
+        T += v * look(0);
+        w += v * look(1);
+      }
+      const d = b - a;
+      const u = d * speed * (w + extra * (fade ? fade[k] : 1));
+      out[5 * k] = d;
+      out[5 * k + 1] = u * ex;
+      out[5 * k + 2] = u * ey;
+      out[5 * k + 3] = 0;
+      out[5 * k + 4] = (d * p.cp * speed * speed * T) / meanExner(a, b, kappa);
+    }
+  };
+}
+
 const GAUSS: readonly (readonly [number, number])[] = [[0.5 - 0.5 * Math.sqrt(0.6), 5 / 18], [0.5, 8 / 18], [0.5 + 0.5 * Math.sqrt(0.6), 5 / 18]];
 
 /** A bell of wind around 20 degrees east and 40 north, a tenth of the radius wide: the push both tests below take. */
@@ -244,8 +374,9 @@ export function jablonowski(layers: number, push = 0): AirSpec {
  * Ullrich, Melvin, Jablonowski & Staniforth (2014), for a shallow atmosphere: two jets in balance over level ground
  * at even pressure, from a temperature of `warm` K at the equator to `cold` at the poles near the
  * ground. A push of `push` m/s (Jablonowski's bell, not their wider one), fading out by 15 km, grows into a line of storms.
+ * Over ground of a given height (m) it is the same air, cut off by the ground; `south` pushes the southern jet too.
  */
-export function ullrich(layers: number, push = 0, warm = 310, cold = 240, planet: AirPlanet = EARTH_AIR): AirSpec {
+export function ullrich(layers: number, push = 0, warm = 310, cold = 240, planet: AirPlanet = EARTH_AIR, more: { ground?: (x: number, y: number, z: number) => number; south?: boolean } = {}): AirSpec {
   const { R, g, cp, radius, omega } = planet;
   const kappa = R / cp;
   const lapse = 0.005;
@@ -272,6 +403,25 @@ export function ullrich(layers: number, push = 0, warm = 310, cold = 240, planet
     const s = Math.min(1, height(-Math.log(0.5 * (sigma[k] + sigma[k + 1])), it(Math.PI / 4), 0) / 15000);
     fade[k] = 1 - 3 * s * s + 2 * s ** 3;
   }
+  const north = bell(push);
+  const gust = more.south ? (x: number, y: number, z: number) => north(x, y, z) + north(-x, y, -z) : north;
+  const windAt = (z: number, i: number, cos: number, T: number) => {
+    const aO = radius * omega * cos;
+    return Math.sqrt(aO * aO + ((radius * cos * 3 * g) / radius) * C * z * e(z) * (cos ** 2 - cos ** 4) * T) - aO;
+  };
+  if (more.ground) {
+    const under = more.ground;
+    const units = airUnits(planet);
+    return {
+      ...units, layers,
+      init: { ground: (x, y, z) => under(x, y, z) * units.gravity, smooth: 1, sample: airOverGround(planet, layers, units, (l, q, near) => {
+        const i = it(l);
+        const z = height(q, i, near);
+        const T = 1 / inv(z, i);
+        return [z, T, windAt(z, i, Math.cos(l), T)];
+      }, (z, l) => Math.exp(-lnp(z, it(l))), push ? gust : undefined, fade) },
+    };
+  }
   return {
     ...airUnits(planet), layers,
     init: {
@@ -292,7 +442,7 @@ export function ullrich(layers: number, push = 0, warm = 310, cold = 240, planet
             heat[k] += (w * cp * T) / pi;
           }
         }
-      }, push ? bell(push) : undefined, fade),
+      }, push ? gust : undefined, fade),
     },
   };
 }
@@ -431,6 +581,60 @@ export function spotAir(layers: number, o: SpotAir, planet: AirPlanet = JUPITER_
           out[5 * k + 2] = q * speed * (x * u + vy * lensIn[k]);
           out[5 * k + 3] = q * speed * vz * lensIn[k];
           out[5 * k + 4] = q * speed * speed * (rest[k] + extra(k, lensAt, a, b) + extra(k, deepAt, a1, a2));
+        }
+      },
+    },
+  };
+}
+
+/** HD 209458 b's like: hydrogen under a star that never sets (Menou & Rauscher 2009, Table 1). */
+export const HOT_AIR: AirPlanet = { radius: 1e8, omega: 2.1e-5, g: 8, R: 3779, cp: 13226.5 };
+/** The days its air takes to follow the star: half a turn. */
+export const HOT_DAYS = Math.PI / (HOT_AIR.omega * DAY);
+
+/**
+ * Menou & Rauscher (2009): the outer bar of a hot Jupiter's air, at rest at first. Under the star it is pulled toward a
+ * temperature `contrast` K above that of a mean column, and on the other side as much below, less so higher up; the
+ * mean is 1600 K at the bottom and falls by 0.2 K a kilometer to some 1200 K from 2000 km up.
+ */
+export function hotAir(layers: number, contrast = 300, days = HOT_DAYS, dragDays = 0, planet: AirPlanet = HOT_AIR): AirSpec {
+  const { R, cp, g } = planet;
+  const kappa = R / cp;
+  const [ground, lapse, high, round] = [1600, 2e-4, 2e6, 10];
+  const at = (z: number) => ground - lapse * (high + (z - high) / 2) + Math.hypot(0.5 * lapse * (z - high), round);
+  // The mean column over Pi, up from the bottom by hydrostatic balance (dz / d ln Pi = -cp T / g).
+  const N = 4000;
+  const T = new Float64Array(N + 1);
+  let [z, share] = [0, 0];
+  T[N] = at(0);
+  for (let i = N - 1; i >= 0; i--) {
+    const dl = Math.log((i + 1) / Math.max(i, 0.5));
+    const half = z + (0.5 * dl * cp * at(z)) / g;
+    z += (dl * cp * at(half)) / g;
+    T[i] = at(z);
+    if (!share && z >= high) share = (i / N) ** (1 / kappa);
+  }
+  const base = (pi: number) => {
+    const f = Math.min(N, Math.max(0, pi * N));
+    const i = Math.min(N - 1, Math.floor(f));
+    return T[i] + (f - i) * (T[i + 1] - T[i]);
+  };
+  const units = airUnits(planet, ground);
+  const sigma = airLevels(layers);
+  const heat = Array.from({ length: layers }, (_, k) => GAUSS.reduce((m, [s, w]) => m + w * base((sigma[k] + s * (sigma[k + 1] - sigma[k])) ** kappa), 0) / meanExner(sigma[k], sigma[k + 1], kappa));
+  return {
+    ...units, layers,
+    drive: {
+      base, swing: (pi) => contrast * Math.sin((0.5 * Math.PI * Math.max(0, pi ** (1 / kappa) - share)) / (1 - share)),
+      pattern: 'locked', floor: 0, rate: 1 / days, ground: 1 / days, drag: dragDays > 0 ? 1 / dragDays : 0, depth: 0,
+    },
+    init: {
+      sample: (_x, _y, _z, out) => {
+        for (let k = 0; k < layers; k++) {
+          const d = sigma[k + 1] - sigma[k];
+          out[5 * k] = d;
+          out[5 * k + 1] = out[5 * k + 2] = out[5 * k + 3] = 0;
+          out[5 * k + 4] = d * heat[k] * units.cp;
         }
       },
     },

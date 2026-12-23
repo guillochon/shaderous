@@ -19,6 +19,7 @@ const MESH_ACCEPT = '.stl,.obj,.ply,.gltf,.glb,.bin,.dat,.svg';
 const MESH_FILE = /\.(stl|obj|ply|gltf|glb|bin|dat|svg)$/i;
 import './setup.css';
 import { buildSetupBodies, checkSetup } from '../../setup/check';
+import { flowStart } from '../../sphere/flows';
 import { formatSetup, readSetup } from '../../setup/codec';
 import { factsOf, factsWithout, flatten, OPTIONS, optionAt, PART_OPTIONS, partFields, unavailable, worksOnGlobe, ZONE_FIELDS, type Control, type Issue, type Option, type Page, type Value } from '../../setup/options';
 import { partIds } from '../../setup/parts/bodies';
@@ -804,6 +805,8 @@ function build() {
     // (domain.hyper), with the grid's own dimensions three.
     if (path === 'domain.ndim' && (Number(value) > 3 || draft.domain?.hyper)) setSpecDims(draft, value === undefined ? 3 : Number(value));
     else setPath(draft, path, value);
+    // (A planet's weather comes with the planet it blows on and the numbers it was made for.)
+    if (path === 'domain.globe.flow' && draft.domain?.globe) Object.assign(draft.domain.globe, flowStart(draft.domain.globe));
     if (path === 'domain.ndim' || path === 'domain.n' || path === 'domain.amr' || path === 'domain.hyper.precision') fixGrid(path);
     // A part's choice that brings fields of its own (a shape's kind, an orbit's) brings their
     // defaults with it: the compiler reads a box's corners, it does not make them up.

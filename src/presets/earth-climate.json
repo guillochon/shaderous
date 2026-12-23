@@ -1,0 +1,89 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "earth-climate",
+  "name": "The winds of a heated Earth",
+  "group": "Weather on a planet",
+  "blurb": "A planet of the Earth’s size, warm at the equator and cold at the poles, makes winds like ours: two jet streams with storms along them, trade winds in the tropics and westerlies near the ground on both sides.",
+  "about": [
+    "The Sun warms the tropics more than the poles, and the Earth turns. Those two facts are enough to make most of the winds that sailors and pilots know. This setup has nothing else: a smooth planet of the Earth's size, dry air, warmth at the equator, cold at the poles, and drag where the air rubs against the ground.\n\nIn the first two weeks the calm jet streams that the run starts with break up into storms, in both halves of the planet. The storms carry heat toward the poles and die, and the difference in warmth makes new ones. After some weeks the run settles into weather that never repeats but keeps the same averages. Fast jet streams meander around the planet above the middle latitudes. Near the ground the wind blows toward the west in the tropics, as the trade winds do, and toward the east farther from the equator.\n\nThe colors show the speed of the wind at the height where airliners fly. Tick Section to see the average winds of the whole planet from the side. Make the planet turn more slowly to see its bands of wind grow wider: Venus and Saturn's moon Titan turn slowly, and their winds are arranged in another way than ours.",
+    "The run solves the hydrostatic equations of dry air over a whole sphere, in 20 layers that move with the air. A layer has the mass $\\delta p$ (the pressure across it), the wind $\\mathbf{v}$ and the potential temperature $\\theta$:\n\n$$\\frac{\\partial\\,\\delta p}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial(\\delta p\\,\\theta)}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\theta\\,\\mathbf{v}) = \\delta p\\,Q$$\n\n$$\\frac{\\partial \\mathbf{v}}{\\partial t} + \\mathbf{v}\\cdot\\nabla\\mathbf{v} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times\\mathbf{v} - \\nabla\\Phi - c_p\\theta\\,\\nabla\\Pi - k_v\\mathbf{v}$$\n\nHere $\\phi$ is the latitude, $\\Phi$ the height times gravity, and $\\Pi = (p/p_0)^\\kappa$. The air has $R = 287$ and $c_p = 1004.5$ J/kg/K. The planet has a radius of 6371.22 km, turns once in 23.934 hours, and has a gravity of 9.80616 m/s².\n\nThe heating $Q$ and the drag are those of the test of Held & Suarez (1994). The temperature is pulled toward\n\n$$T_{\\rm eq} = \\left[315 - 60\\sin^2\\phi - 10\\ln\\frac{p}{p_0}\\cos^2\\phi\\right]\\left(\\frac{p}{p_0}\\right)^\\kappa$$\n\nin kelvins, and never below 200 K. It takes 40 days to follow, and as little as 4 days near the ground at the equator. The drag stops a wind at the ground in a day. The drag and the faster heating fade out where the pressure is 70% of that at the ground. Where a column of air would be top-heavy, its heat is mixed until it is not. Held & Suarez did not do this.\n\nThe start is the pair of jets in balance of the storm track setup, with 315 K at the equator and 255 K at the poles near the ground, and a gust of 1 m/s on each jet. Each layer has 40,962 cells about 112 km apart, on a Goldberg grid of hexagons and twelve pentagons.\n\nIn our test at half this resolution, the averages over days 100 to 300 have a jet of 34 m/s in each half, at 43 to 45 degrees of latitude and a pressure of 230 hPa. The winds toward the east near the ground reach 8 to 9 m/s. Held & Suarez found roughly 30 m/s near 45 degrees, and almost 8 m/s at the ground. Allow about 100 days for the start to be forgotten.\n\nThere are no seas, mountains, seasons, moisture or clouds, and no difference between day and night. The heating is a pull toward chosen temperatures, not sunlight, so the run shows how the winds follow from a contrast in temperature. It does not show how that contrast comes about.",
+    "**Physics:** Wikipedia, [Atmospheric circulation](https://en.wikipedia.org/wiki/Atmospheric_circulation#Latitudinal_circulation_features), on the cells of rising and sinking air and the belts of wind, and [Thermal wind](https://en.wikipedia.org/wiki/Thermal_wind#Physical_explanation), on why a contrast in temperature makes a jet high above the ground.\n\n**Numerics and code:** Harris et al. (2021), [A Scientific Description of the GFDL Finite-Volume Cubed-Sphere Dynamical Core](https://github.com/NOAA-GFDL/GFDL_atmos_cubed_sphere/blob/main/docs/fv3_technical_2021.pdf), sections 5.1 (page 40) and 5.3 (page 44), on layers that move with the air.\n\n**Research:** Held & Suarez (1994), [A Proposal for the Intercomparison of the Dynamical Cores of Atmospheric General Circulation Models](https://www.gfdl.noaa.gov/bibliography/related_files/ih9401.pdf#page=2), the source of the heating and the drag. Heng et al. (2011), [Atmospheric circulation of tidally locked exoplanets: a suite of benchmark tests for dynamical solvers](https://arxiv.org/abs/1010.1257), who ran the same test in two codes. Ullrich et al. (2014), [A proposed baroclinic wave test case for deep- and shallow-atmosphere dynamical cores](https://climate.ucdavis.edu/pubs/UMJS2013QJRMS.pdf#page=5), the source of the start."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 64,
+    "supports2d": true,
+    "globe": {
+      "flow": "climate",
+      "layers": 20,
+      "push": 1,
+      "warm": 315,
+      "cold": 255,
+      "tRad": 40,
+      "tDrag": 1,
+      "radius": 6371.22,
+      "day": 23.934
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.day",
+      "id": "day",
+      "label": "Turns once in (hours)",
+      "min": 8,
+      "max": 400,
+      "step": 1,
+      "tip": "The time the planet takes to turn once. A planet that turns slowly has one wide cell of rising and sinking air in each half, and jets nearer the poles"
+    },
+    {
+      "path": "domain.globe.cold",
+      "id": "cold",
+      "label": "Poles (K)",
+      "min": 200,
+      "max": 315,
+      "step": 5,
+      "tip": "The temperature that heating asks for near the ground at the poles. Colder poles make faster jets and stronger storms"
+    },
+    {
+      "path": "domain.globe.tDrag",
+      "id": "tdrag",
+      "label": "Drag time (days)",
+      "min": 0,
+      "max": 20,
+      "step": 0.5,
+      "tip": "The days that drag at the ground takes to stop a wind; 0 for no drag"
+    }
+  ],
+  "view": {
+    "field": 4,
+    "log": false,
+    "colormap": "viridis",
+    "mode": "volume",
+    "pitch": 0.6,
+    "dist": 1.7,
+    "level": 250
+  }
+}

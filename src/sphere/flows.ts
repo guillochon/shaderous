@@ -3,7 +3,8 @@
 // unless a flow says otherwise.
 import type { ShallowState } from '../reference/shallow';
 import type { UnitSystem } from '../units/units';
-import { EARTH_AIR, JUPITER_AIR, spotAir, ullrich, type AirSpec } from './air';
+import { EARTH_AIR, HOT_AIR, HOT_DAYS, hotAir, JUPITER_AIR, spotAir, ullrich, type AirPlanet, type AirSpec } from './air';
+import { heldSuarez } from './drive';
 import { bankDepth, holdStorm, NO_FORCING, stormAt, type GlobeForcing, type GlobeHeat, type Storm } from './forcing';
 
 /** The Earth of the tests: radius 6371.22 km, 7.292e-5 rad/s, g = 9.80616 m/s^2 (Williamson et al. 1992). */
@@ -205,7 +206,7 @@ const spotBank = (): GlobeForcing['bank'] => {
  * the units a person would give. What is left out is the Earth's, or off.
  */
 export interface GlobeSetup {
-  flow?: 'jet' | 'zonal' | 'rest' | 'spot' | 'storms' | 'deepspot';
+  flow?: (typeof GLOBE_FLOWS)[number];
   /** The jets' top speed, m/s. */
   peak?: number;
   /** The hill in the depth that sets the jet stream off, m. */
@@ -231,38 +232,57 @@ export interface GlobeSetup {
   push?: number;
   warm?: number;
   cold?: number;
+  /** 'hotair': how much warmer than the mean the star would make the air right under it, near the bottom, K. */
+  dayside?: number;
   /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
   deep?: number;
 }
-export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot', 'storms', 'deepspot'] as const;
+export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot', 'storms', 'climate', 'hotair', 'deepspot'] as const;
 /** The flows of air in many layers (src/sphere/air.ts); the others are one layer of fluid. */
-export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'deepspot'];
-/** Layers of a planet's air where the setup gives none. */
-export const AIR_LAYERS = 30;
+export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'hotair', 'deepspot'];
+/** Those that heating drives (src/sphere/drive.ts). */
+export const DRIVEN_FLOWS: readonly GlobeSetup['flow'][] = ['climate', 'hotair'];
 /** Whether a planet has air in many layers, and how many: 0 for one layer of fluid. */
-export const airLayers = (s: GlobeSetup | undefined): number => (s && AIR_FLOWS.includes(s.flow) ? Math.min(60, Math.max(5, Math.round(s.layers ?? AIR_LAYERS))) : 0);
+export const airLayers = (s: GlobeSetup | undefined): number => (s && AIR_FLOWS.includes(s.flow) ? Math.min(60, Math.max(5, Math.round(s.layers ?? flowStart(s).layers ?? 30))) : 0);
+/** What a flow of air in many layers takes where the setup gives nothing else: the setup dialog writes these when it is chosen. */
+const EARTHLY = { radius: 6371.22, day: 23.934 };
+const FLOW_START: { [F in (typeof GLOBE_FLOWS)[number]]?: GlobeSetup } = {
+  storms: { ...EARTHLY, layers: 30, push: 1, warm: 310, cold: 240 },
+  climate: { ...EARTHLY, layers: 20, push: 1, warm: 315, cold: 255, tRad: 40, tDrag: 1 },
+  hotair: { radius: 1e5, day: 83.11, layers: 20, dayside: 300, tRad: +HOT_DAYS.toFixed(3), tDrag: 0 },
+  deepspot: { radius: 71492, day: 9.925, layers: 20, peak: 80, spot: 120, deep: 200 },
+};
+export const flowStart = (s: GlobeSetup): GlobeSetup => FLOW_START[s.flow ?? 'jet'] ?? {};
 /** The most the equator may be warmer than the poles, K: the balanced air was checked up to it, with no temperature under 100 K. */
 export const AIR_CONTRAST = 120;
-/** The state a planet's air in many layers starts from. */
-export function airFlow(s: GlobeSetup): AirSpec {
+/** The planet whose air a flow has: its gas and gravity. */
+const airPlanet = (s: GlobeSetup): AirPlanet => (s.flow === 'deepspot' ? JUPITER_AIR : s.flow === 'hotair' ? HOT_AIR : EARTH_AIR);
+/** The state a planet's air in many layers starts from, and what drives it. */
+export function airFlow(given: GlobeSetup): AirSpec {
+  const s = { ...flowStart(given), ...given };
   const p = planetOf(s);
+  const planet = { ...airPlanet(s), radius: p.radius, omega: p.omega };
+  if (s.flow === 'hotair') return hotAir(airLayers(s), s.dayside, Math.max(s.tRad!, 0.01), s.tDrag, planet);
   if (s.flow === 'deepspot') {
     // (The jets are moved so that the spot sits beside a westward one, where the wind's own curve makes up for part of the change of the spin with latitude.)
     const rad = Math.PI / 180;
     return spotAir(airLayers(s), {
-      peak: s.peak ?? 80, jets: SPOT_JETS, shift: 45 * rad, deep: s.deep ?? 200, lat: SPOT_LAT * rad, width: 0.25,
-      storms: SPOT_STORMS.map(([lon, size, share]) => ({ at: place(lon, SPOT_LAT), size, wind: share * (s.spot ?? 120) })),
-    }, { ...JUPITER_AIR, radius: p.radius, omega: p.omega });
+      peak: s.peak!, jets: SPOT_JETS, shift: 45 * rad, deep: s.deep!, lat: SPOT_LAT * rad, width: 0.25,
+      storms: SPOT_STORMS.map(([lon, size, share]) => ({ at: place(lon, SPOT_LAT), size, wind: share * s.spot! })),
+    }, planet);
   }
-  const warm = s.warm ?? 310;
-  return ullrich(airLayers(s), s.push ?? 1, warm, Math.min(warm, Math.max(s.cold ?? 240, warm - AIR_CONTRAST)), { ...EARTH_AIR, radius: p.radius, omega: p.omega });
+  const climate = s.flow === 'climate';
+  const warm = s.warm!;
+  const cold = Math.min(warm, Math.max(s.cold!, warm - AIR_CONTRAST));
+  const air = ullrich(airLayers(s), s.push, warm, cold, planet, { south: climate });
+  return climate ? { ...air, drive: heldSuarez(air.kappa, { warm, contrast: warm - cold, days: Math.max(s.tRad!, 0.01), dragDays: s.tDrag }) } : air;
 }
 
 /** Each flow's own wave speed where the setup gives none: the depths of the papers' tests on Earth, else 10 km of it. */
 const flowWave = (s: GlobeSetup) => Math.sqrt(s.flow === 'zonal' ? 2.94e4 : EARTH.g * 1e4);
 const planetOf = (s: GlobeSetup) => ({
-  radius: s.radius === undefined ? EARTH.radius : 1e3 * s.radius,
-  omega: s.day === undefined ? EARTH.omega : (2 * Math.PI) / (3600 * s.day),
+  radius: 1e3 * (s.radius ?? flowStart(s).radius ?? EARTH.radius / 1e3),
+  omega: (s.day ?? flowStart(s).day) === undefined ? EARTH.omega : (2 * Math.PI) / (3600 * (s.day ?? flowStart(s).day!)),
   wave: s.wave ?? flowWave(s),
 });
 
@@ -270,7 +290,7 @@ const planetOf = (s: GlobeSetup) => ({
 export function globeUnitSystem(s: GlobeSetup): UnitSystem {
   const p = planetOf(s);
   // (Air in many layers: its unit of pressure is the ground's mean, 1000 hPa, whose weight is that of p / g on each square meter.)
-  const column = airLayers(s) ? 1e5 / (s.flow === 'deepspot' ? JUPITER_AIR : EARTH_AIR).g : p.wave ** 2 / EARTH.g;
+  const column = airLayers(s) ? 1e5 / airPlanet(s).g : p.wave ** 2 / EARTH.g;
   return { name: 'planet', length: p.radius, mass: column * p.radius ** 2, time: DAY };
 }
 

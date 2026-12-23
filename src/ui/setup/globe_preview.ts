@@ -3,6 +3,7 @@
 // document alone, a few thousand points of the near side of the sphere, with no GPU work.
 import { sampleColormap } from '../../render/transfer';
 import type { SetupSpec } from '../../setup/spec';
+import { driveGoal, drivePattern, driveTable } from '../../sphere/drive';
 import { airLevels, meanExner } from '../../sphere/air';
 import { airFlow, airLayers, globeFlow } from '../../sphere/flows';
 import { balancedDepth } from '../../sphere/forcing';
@@ -71,9 +72,12 @@ function airPictures(spec: SetupSpec) {
   const sigma = airLevels(K);
   const out = new Float64Array(5 * K);
   const jet = Array.from({ length: K }, (_, k) => Math.abs(0.5 * (sigma[k] + sigma[k + 1]) - 0.25)).reduce((b, d, k, a) => (d < a[b] ? k : b), 0);
+  const table = air.drive && driveTable(air.drive).table;
   const ground = meanExner(sigma[K - 1], 1, air.kappa) / air.cp / (1 - sigma[K - 1]);
   return (x: number, y: number, z: number) => {
     air.init.sample(x, y, z, out);
+    // (Where heating drives the air: the temperature it pulls that near the ground toward.)
+    if (air.drive) return { wind: (x * out[5 * jet + 2] - y * out[5 * jet + 1]) / Math.max(Math.hypot(x, y), 1e-9) / out[5 * jet] / air.speed, kelvin: driveGoal(table!, 1, drivePattern(air.drive.pattern, 0, 0, x, y, z), air.drive.floor) };
     return { wind: (x * out[5 * jet + 2] - y * out[5 * jet + 1]) / Math.max(Math.hypot(x, y), 1e-9) / out[5 * jet] / air.speed, kelvin: out[5 * (K - 1) + 4] * ground };
   };
 }

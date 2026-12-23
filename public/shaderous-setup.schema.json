@@ -372,10 +372,12 @@
         "rest",
         "spot",
         "storms",
+        "climate",
+        "hotair",
         "deepspot"
        ],
        "title": "Weather",
-       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); the same air with heating and drag, which keep it going into a climate (Held and Suarez 1994); a hot Jupiter’s air in many layers, at rest until the star that stands over one side heats it (Menou and Rauscher 2009); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
       },
       "peak": {
        "type": "number",
@@ -408,7 +410,7 @@
       "push": {
        "type": "number",
        "title": "Push (m/s)",
-       "description": "A gust of wind on the northern jet, a tenth of the planet’s radius wide, that sets the storms off; 0 leaves the jets in balance",
+       "description": "A gust of wind on the northern jet, a tenth of the planet’s radius wide, that sets the storms off; 0 leaves the jets in balance. The heated Earth has one in each half",
        "minimum": 0,
        "maximum": 20
       },
@@ -432,6 +434,13 @@
        "description": "An extra wind to the east under the spot, strongest at the bottom of the air. It makes up for the change of the planet’s spin with latitude, which would otherwise break the spot up into waves within days. A wind that would leave the air top-heavy starts weaker",
        "minimum": 0,
        "maximum": 300
+      },
+      "dayside": {
+       "type": "number",
+       "title": "Day side (K)",
+       "description": "How much warmer than the planet’s mean the star would make the air near the bottom right under it, if the wind carried no heat away. The far side is pulled as far below the mean. The contrast fades with height",
+       "minimum": 0,
+       "maximum": 600
       },
       "radius": {
        "type": "number",
@@ -475,14 +484,14 @@
       "tRad": {
        "type": "number",
        "title": "Heating time (days)",
-       "description": "The days (of 24 hours) the depth takes to follow the heating",
+       "description": "The days (of 24 hours) the depth of the layer, or the temperature of air in many layers, takes to follow the heating. The heated Earth’s air near the ground at the equator follows ten times sooner",
        "minimum": 0.01,
        "maximum": 10000
       },
       "tDrag": {
        "type": "number",
        "title": "Drag time (days)",
-       "description": "The days that drag on the layer takes to stop a wind; 0 for no drag",
+       "description": "The days that drag takes to stop a wind; 0 for no drag. In air of many layers it acts near the ground, and fades out by a height of some 3 km on the heated Earth and at the top on the hot Jupiter",
        "minimum": 0,
        "maximum": 100000
       },

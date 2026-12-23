@@ -24,6 +24,10 @@ What changed in each release of Shaderous. A release's section here is the body 
   the wind that the layer starts with and the depth that heating pulls it toward. Planets at the ends of
   the settings (very large, fast-spinning, strongly heated, winds faster than the waves) run on. `npm run random-test --
   --planets` draws random planets.
+- **A planet's air, heated.** Air in many layers can be driven: heating toward the temperatures that a star would
+  set, drag near the ground, and the mixing of columns that are warm below and cold above. Two presets: `earth-climate`, whose jet
+  streams, trade winds and storms keep themselves going, with the averages of Held & Suarez (1994), and `hot-jupiter-layers`, the hot
+  Jupiter of Menou & Rauscher (2009) with a jet of 1.2 km/s. Choosing another weather in the Setup dialog now brings the planet and the numbers it was made for.
 - **A planet's air in depth.** For air in many layers, the view mode Atmosphere draws all of it over
   the globe, as fog or, with Contours on, as surfaces of equal value: jet streams as tubes, storms as
   columns. A slider exaggerates the height, 40 times by default. In links `airvol` and `airx`, in
