@@ -48,6 +48,10 @@ What changed in each release of Shaderous. A release's section here is the body 
   grows to 66 m/s in days, and `earth-rain`, the heated Earth with a belt of rain on the equator, dry belts beside it and faster jets, as in the test of
   Thatcher & Jablonowski (2016). New fields show the vapor and the rain. Settings `domain.globe.moist`, `sea` and `depth`; the `air-water-reference`, `air-cyclone` and
   `air-moist-climate` validation tests.
+- **A planet as it looks from space** (Mode, From space). A planet with the Earth's land or with water in its air shows in its own colors: land and sea
+  floor from a map six times finer than the solver's (sixty times, on the coasts of the western Atlantic), white clouds where the air is damp,
+  the rain over them as a weather radar shows it, and the haze at the horizon. Tilt leans the camera of any globe toward the horizon. Setups and links hold
+  both (`view.fromSpace`, `view.tilt`). The map, 3.6 MB, is fetched when the view is first opened.
 - **A hurricane in the Atlantic, on a grid that crowds around a place.** The preset `hurricane-atlantic` starts a weak storm east of the Caribbean, in the trade winds and over the Earth's land. The sliders set
   where it starts, how deep it is and how warm the sea is. Any planet can now have its cells up to 10 times smaller around a place of your choice (`domain.globe.zoom`, `zoomLat`, `zoomLon`; the `air-zoom` validation test).
   Relief draws the coasts, and a setup can open with it (`view.relief`) and with the camera at a longitude (`view.yaw`).

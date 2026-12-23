@@ -6,7 +6,7 @@
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
 import { hyperOfSetup } from '../hyper/init';
-import { airFlow, airLayers, globeFlow, globeUnitSystem, globeZoomOf, moistAir } from '../sphere/flows';
+import { airFlow, airLayers, globeFlow, globeUnitSystem, globeZoomOf, moistAir, spaceOf } from '../sphere/flows';
 import { galaxyStatic } from './parts/galaxy';
 import { buildLiveGalaxy, joinParticles, liveCount } from './parts/live_galaxy';
 import type { ParticleData } from '../particles/particles';
@@ -835,7 +835,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     // is the map, 2 pi radii around.
     const { units, dye, ground } = globeFlow(d.globe);
     const flow = (params: Record<string, number>) => globeFlow(at(params).domain!.globe!);
-    problem.globe = { radius: units.radius, omega: units.omega, g: units.g, init: (params) => flow(params).init, ground: ground && ((params) => flow(params).ground!), forcing: (params) => flow(params).forcing, dye: dye && ((params) => flow(params).dye!), zoom: (params) => globeZoomOf(at(params).domain!.globe!) };
+    problem.globe = { space: spaceOf(d.globe), radius: units.radius, omega: units.omega, g: units.g, init: (params) => flow(params).init, ground: ground && ((params) => flow(params).ground!), forcing: (params) => flow(params).forcing, dye: dye && ((params) => flow(params).dye!), zoom: (params) => globeZoomOf(at(params).domain!.globe!) };
     // Air in many layers has its own state and solver (src/sphere/air_run.ts).
     if (airLayers(d.globe)) problem.globe = { ...problem.globe, forcing: undefined, dye: undefined, ground: undefined, layers: airLayers(d.globe), moist: moistAir(d.globe), air: (params) => airFlow(at(params).domain!.globe!) };
     problem.eos = 'barotropic';

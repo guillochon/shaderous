@@ -549,6 +549,11 @@ directly. Nothing is copied to the CPU.
   resamples the cells onto a map of longitude and latitude (those of the even grid, where the cells crowd
   around a place: `globe_map_place` in `sphere/find.wgsl` converts), which the slice view, the query tool
   and the color range read as any 2D run.
+- **From space** (`earth.wgsl`): a planet with the Earth's land, or with water in its air, in its own colors. The first
+  time it is shown, `src/render/earth_ground.ts` fetches the maps of the land and sea floor (`src/sphere/earth_map.ts`, 3.6 MB,
+  made by `tools/earth_map.py`) and makes textures of them, and `src/sphere/sky.ts` compiles its passes. On each frame that is shown
+  those give the humidity and rain of every column on the map of longitude and latitude, which the shader draws clouds from.
+  Until all of that has come the globe shows its field; a screenshot or movie waits for it (`Renderer.viewReady`).
 - **Atmosphere** (`air_volume.wgsl`): a globe's air in many layers seen in depth. On each frame it is
   shown, `src/sphere/air_volume.ts` takes the field at 40 even heights over every cell, then onto a
   texture of longitude, latitude and height, and records its range for the colors. Rays are marched

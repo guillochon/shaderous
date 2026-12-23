@@ -11,6 +11,7 @@ import { SphereRun } from '../sphere/sphere_run';
 import { readAthdf, writeAthdf } from '../io/athdf';
 import { capture, restartFrom } from '../io/capture';
 import { airLevels, jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
+import { saturation, VAPOR } from '../sphere/moist';
 import { terrainHeights } from '../sphere/terrain';
 import { airColumn, AirRun } from '../sphere/air_run';
 import { globeCellAt, zoomedMap, type GlobeGrid } from '../sphere/grid';
@@ -751,10 +752,73 @@ export const AIR_TESTS: TestDef[] = [
       });
     },
   },
+  {
+    id: 'air-sky',
+    name: 'Air in layers: the view from space draws its clouds from the state',
+    criterion: 'A broad storm over a warm sea, with half as much vapor again, at n = 16 with 10 layers, 20 steps: over 200 places, the relative humidity of the high, middle and low air and the root of the rain on the map that the clouds are drawn from are those worked out from the state read back and blended between the three cells around, within 2e-3 (the rain within 1e-3 of its largest); and the wind that carries the small clouds nowhere passes the 9 m/s that it is held to',
+    async run(gpu) {
+      const wet = cyclone(10, { size: 1500, depth: 20 });
+      // (Half as much vapor again, so that it rains, as in air-water-reference.)
+      const air: AirSpec = { ...wet, moist: { ...wet.moist!, vapor: (x, y, z, out) => { wet.moist!.vapor(x, y, z, out); for (let k = 0; k < 10; k++) out[k] *= 1.5; } } };
+      const n = 16;
+      return withAir(gpu, air, n, {}, async (sim) => {
+        steps(gpu, sim, 20);
+        const [{ u, h }, water] = await Promise.all([sim.readState(), sim.readWater()]);
+        const { q, rain } = water!;
+        const { cells: N } = sim.grid;
+        const K = air.layers;
+        const of = [0, 1, 2, 3].map(() => new Float64Array(N));
+        for (let c = 0; c < N; c++) {
+          let top = 0;
+          const sum = [0, 0, 0];
+          const mass = [0, 0, 0];
+          for (let k = 0; k < K; k++) {
+            const i = N * k + c;
+            const p = top + 0.5 * u[4 * i];
+            top += u[4 * i];
+            const b = p > 0.12 && p <= 0.42 ? 0 : p > 0.42 && p <= 0.7 ? 1 : p > 0.7 && p < 0.93 ? 2 : -1;
+            if (b < 0) continue;
+            const T = (h[i] * p ** air.kappa) / air.cp / (1 + VAPOR.lighter * q[i]);
+            sum[b] += (u[4 * i] * q[i]) / saturation(1e5 * p, T, air.moist!.R);
+            mass[b] += u[4 * i];
+          }
+          for (let b = 0; b < 3; b++) of[b][c] = sum[b] / mass[b];
+          of[3][c] = Math.sqrt(rain[c]);
+        }
+        const sky = sim.sky!;
+        while (!sky.textures) await new Promise((r) => setTimeout(r, 10));
+        const d = gpu.device;
+        const enc = d.createCommandEncoder();
+        const pass = enc.beginComputePass();
+        sky.encode(pass, sim.cur);
+        pass.end();
+        d.queue.submit([enc.finish()]);
+        const [W, H] = sim.displayDims;
+        const m: Record<string, number> = {};
+        for (const [b, name] of ['high', 'middle', 'low', 'rain'].entries()) {
+          const tex = await readHalf(d, sky.textures.clouds, W, H, 1, b);
+          const most = Math.max(...of[b]);
+          let off = 0;
+          for (let s = 0; s < 200; s++) {
+            const [i, j] = [(s * 37 + 5) % W, Math.floor(((s + 0.5) / 200) * H)];
+            const [lon, lat] = [2 * Math.PI * ((i + 0.5) / W - 0.5), Math.PI * ((j + 0.5) / H - 0.5)];
+            const [cells, w] = around(sim.grid, [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]);
+            off = Math.max(off, Math.abs(tex[i + W * j] - cells.reduce((a, c, k) => a + w[k] * of[b][c], 0)));
+          }
+          m[name] = b === 3 ? off / most : off;
+          m[`${name}_most`] = most;
+        }
+        const [e, nn] = await Promise.all([0, 1].map((c) => readHalf(d, sky.textures!.wind, 72, 36, 1, c)));
+        // (A meter a second, in radians a day on this planet.)
+        m.carry_m_s = e.reduce((a, x, i) => Math.max(a, Math.hypot(x, nn[i])), 0) / air.speed;
+        return { pass: m.high < 2e-3 && m.middle < 2e-3 && m.low < 2e-3 && m.rain < 1e-3 && m.rain_most > 0.1 && m.carry_m_s > 0.5 && m.carry_m_s < 9.01, metrics: m };
+      });
+    },
+  },
 ];
 
-/** The red channel of an rgba16float volume. */
-async function readHalf(d: GPUDevice, texture: GPUTexture, w: number, h: number, z: number): Promise<Float32Array> {
+/** A channel (the red one, unless told) of an rgba16float volume. */
+async function readHalf(d: GPUDevice, texture: GPUTexture, w: number, h: number, z: number, channel = 0): Promise<Float32Array> {
   const row = Math.ceil((8 * w) / 256) * 256;
   const buf = d.createBuffer({ size: row * h * z, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   const enc = d.createCommandEncoder();
@@ -764,7 +828,7 @@ async function readHalf(d: GPUDevice, texture: GPUTexture, w: number, h: number,
   const a = new Uint16Array(buf.getMappedRange());
   const out = new Float32Array(w * h * z);
   for (let q = 0; q < out.length; q++) {
-    const b = a[(Math.floor(q / w) * row) / 2 + 4 * (q % w)];
+    const b = a[(Math.floor(q / w) * row) / 2 + 4 * (q % w) + channel];
     const e = (b >> 10) & 31;
     out[q] = (b & 0x8000 ? -1 : 1) * (e ? 2 ** (e - 15) * (1 + (b & 1023) / 1024) : 2 ** -14 * ((b & 1023) / 1024));
   }

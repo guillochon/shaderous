@@ -11,6 +11,7 @@ import { FieldLines } from './fieldlines';
 import { LENS_MAX, LensBox, lensStride } from './lens_box';
 import type { ViewFromOptions, ViewMode } from './view_options';
 import { PathTube } from './pathtube';
+import { EarthGround } from './earth_ground';
 import { padded3d } from '../amr/dispatch';
 import { halfToFloat } from '../io/arrays';
 import { sphViewParam } from '../spherical';
@@ -72,6 +73,10 @@ export interface ViewState {
   arrows: boolean;
   relief: boolean;
   night: boolean;
+  /** ... or, on the globe, the planet as it looks from space (render/earth.wgsl). */
+  fromSpace: boolean;
+  /** The globe's camera leans over the place in the middle of the view, by this angle (radians), toward the horizon. */
+  tilt: number;
   /** ... or, on the globe, the air in depth (render/air_volume.wgsl), drawn airHeight times taller than it is. */
   airVolume: boolean;
   airHeight: number;
@@ -247,6 +252,8 @@ export const defaultView = (): ViewState => ({
   arrows: false,
   relief: false,
   night: false,
+  fromSpace: false,
+  tilt: 0,
   showParticles: true,
   contours: false,
   nContours: 8,
@@ -385,7 +392,7 @@ export function cellPixels(cfg: SimConfig, v: ViewState, span: number, height: n
     const zoom = cfg.problem.globe.zoom?.(cfg.params) ?? null;
     const [a, b] = [2 * Math.PI * (v.cx - 0.5), Math.PI * (v.cy - 0.5)];
     const on = globeView(cfg, v);
-    const eye = cameraFrame(v, 1).fwd.map((c) => -c);
+    const eye = cameraFrame({ ...v, tilt: 0 }, 1).fwd.map((c) => -c);
     const cell = 1.107 / cfg.n / zoomAt(zoom, on ? eye : [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)]);
     return on ? (cell * 0.5 * height) / (2 * cameraFrame(v, 1).tan * Math.max(v.dist - 0.5, 1e-3)) : (cell * span * v.zoom) / (2 * Math.PI);
   }
@@ -396,6 +403,8 @@ export function cellPixels(cfg: SimConfig, v: ViewState, span: number, height: n
 export const globeView = (cfg: { problem: { globe?: unknown } }, v: { mode: ViewMode }): boolean => !!cfg.problem.globe && v.mode === 'volume';
 /** A globe's air in many layers seen in depth (render/air_volume.wgsl). */
 export const airInDepth = (cfg: { problem: { globe?: { air?: unknown } } }, v: { mode: ViewMode; airVolume: boolean }): boolean => !!cfg.problem.globe?.air && v.mode === 'volume' && v.airVolume;
+/** A planet as it looks from space (render/earth.wgsl), in the place of its colors. */
+export const spaceView = (cfg: { problem: { globe?: { space?: unknown } } }, v: { mode: ViewMode; airVolume: boolean; fromSpace: boolean }): boolean => !!cfg.problem.globe?.space && v.mode === 'volume' && v.fromSpace && !v.airVolume;
 /**
  * Where the line of sight through a point of the canvas (ux, uy in [-1, 1], y up) meets the globe, as
  * fractions of its map (longitude from -180 degrees, latitude from the south pole); null beside it.
@@ -542,6 +551,17 @@ export function cameraFrame(v: ViewState, aspect: number) {
     right[2] * fwd[0] - right[0] * fwd[2],
     right[0] * fwd[1] - right[1] * fwd[0],
   ];
+  // Leaning over a globe: about the place on it that the camera looked straight down on, as far from it as before.
+  if (v.tilt) {
+    const [c, s] = [Math.cos(v.tilt), Math.sin(v.tilt)];
+    const far = v.dist - 0.5;
+    for (let i = 0; i < 3; i++) {
+      const [o, u] = [out[i], up[i]];
+      eye[i] = target[i] + 0.5 * o + far * (c * o - s * u);
+      fwd[i] = s * u - c * o;
+      up[i] = c * u + s * o;
+    }
+  }
   // The field of view applies to the shorter side, so the box always fits.
   const tan = Math.tan(0.35) / Math.min(aspect, 1);
   // Turning with a rotating frame: the frame has turned by Omega t since t = 0, about its axis
@@ -597,6 +617,14 @@ export class Renderer {
   /** The globe's own pipeline (globeView), compiled with the first such run, and its bindings to the run's map. */
   private pGlobe?: GPURenderPipeline;
   private gGlobe?: GPUBindGroup;
+  /** The view from space: its pipeline and textures, made when it is first shown. */
+  private pSpace?: GPURenderPipeline;
+  private spaceComing: Promise<void> | null = null;
+  private earth?: EarthGround;
+  private gSpace: { group: GPUBindGroup; sim: Simulation; version: number; clouds: unknown } | null = null;
+  private spaceSampler?: GPUSampler;
+  /** Told once when the view from space could not be made. */
+  onSpaceError?: (e: unknown) => void;
   private noMap?: GPUTexture;
   private noWind?: GPUTexture;
   /** The same, of its air in depth (airInDepth): the bindings are made when it is first drawn, as its texture is. */
@@ -1411,6 +1439,39 @@ export class Renderer {
     }
   }
 
+  /** The view from space's bindings to a run, once all it draws has come (until then the globe's colors show, and frames are owed). */
+  private spaceGroup(sim: Simulation): GPUBindGroup | null {
+    const d = this.device;
+    const failed = (e: unknown) => this.onSpaceError?.(e);
+    this.spaceComing ??= this.fullScreen('render/earth.wgsl').then((p) => void (this.pSpace = p)).catch(failed);
+    const earth = (this.earth ??= new EarthGround(d));
+    const land = !!sim.cfg.problem.globe!.space!.earth;
+    if (land) earth.fetch(failed);
+    const sky = sim.sky?.textures ?? null;
+    if (!this.pSpace || (sim.sky && !sky) || (land && !earth.maps.globe)) return null;
+    const g = this.gSpace;
+    if (g && g.sim === sim && g.version === earth.version && g.clouds === sky?.clouds) return g.group;
+    this.spaceSampler ??= d.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
+    this.noSky ??= d.createTexture({ label: 'no clouds', size: [1, 1, 1], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
+    const group = bindGroup(d, this.pSpace, {
+      0: this.cam, 4: ((land && earth.maps.globe) || earth.sea).createView(), 5: sim.globeFind!, 6: sim.globeLook!.wind.createView(), 8: this.spaceSampler,
+      9: (sky?.clouds ?? this.noSky).createView(), 10: (sky?.wind ?? earth.sea).createView(), 11: earth.noise.createView(), 12: ((land && earth.maps.atlantic) || earth.sea).createView(),
+    });
+    this.gSpace = { group, sim, version: earth.version, clouds: sky?.clouds };
+    return group;
+  }
+  private noSky?: GPUTexture;
+  /** Whether the finer map of a planet shown from space is still on its way: the picture changes once more when it comes. */
+  private spaceOwed(sim: Simulation): boolean {
+    return !!sim.cfg.problem.globe!.space!.earth && !this.earth?.maps.atlantic;
+  }
+  /** Wait until the view from space can be drawn in full, where the view is that one (else nothing). */
+  async viewReady(sim: Simulation, v: ViewState): Promise<void> {
+    if (!spaceView(sim.cfg, v)) return;
+    const until = performance.now() + 30000;
+    while ((!this.spaceGroup(sim) || this.spaceOwed(sim)) && performance.now() < until) await new Promise((r) => setTimeout(r, 30));
+  }
+
   /** What the frame last drawn was drawn from (see encode()). */
   private drawn: { sim: Simulation; inputs: string } | null = null;
   /** Something the picture shows changed outside encode()'s sight (the colors, the passes). */
@@ -1511,6 +1572,10 @@ export class Renderer {
       const { relief, star, fastest } = sim.globeLook.at(drawTime);
       cam.set([v.relief ? relief[0] : 0, relief[1], ...star, v.night ? 1 : 0, v.arrows ? fastest : 0], cam.length - 6);
     }
+    // (From space: the clock the clouds drift by, the planet's radius, and whether it has clouds.)
+    const spaced = spaceView(sim.cfg, v);
+    const space = spaced ? this.spaceGroup(sim) : null;
+    if (space) cam.set([drawTime, sim.cfg.problem.globe!.space!.km, sim.sky ? 1 : 0, 0], cam.length - 8);
     const parity = 4 * (sim.radCur ?? 0) + 2 * sim.cur + sim.speciesCur;
 
     // Everything the picture is drawn from but the state itself. Field lines move with the gas,
@@ -1524,7 +1589,8 @@ export class Renderer {
     if (!force && same && !this.stale && !this.rangeOwed) return false;
     this.drawn = { sim, inputs };
     // (A lensed view whose box or ray-marcher is not ready yet: drawn straight, and owed again.)
-    this.stale = kind !== null && !lens;
+    // (The view from space, too, until its land and its shaders have come.)
+    this.stale = (kind !== null && !lens) || (spaced && (!space || this.spaceOwed(sim)));
     d.queue.writeBuffer(this.viewBuf, 0, vb);
     d.queue.writeBuffer(this.cam, 0, cam);
 
@@ -1578,6 +1644,7 @@ export class Renderer {
         cp2.dispatchWorkgroups(Math.ceil(side / 16), Math.ceil(this.map!.height / 8));
       }
     }
+    if (space && !mid) sim.sky?.encode(cp2, sim.cur);
     cp2.end();
     if (copyRange) {
       enc.copyBufferToBuffer(this.rangeBuf, 0, this.rangeStage, 0, RANGE_WORDS * 4);
@@ -1618,8 +1685,8 @@ export class Renderer {
       this.airSampler ??= d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat' });
       this.gAir = bindGroup(d, this.pAir!, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: air.texture.createView(), 5: this.airSampler, 6: sim.globeFind!, 7: sim.globeLook!.wind.createView(), 8: sim.globeLook!.ground.createView() });
     }
-    rp.setPipeline(air ? this.pAir! : volume ? (lens?.pipe ?? this.volumePipe!) : globe ? this.pGlobe! : this.pSlice);
-    rp.setBindGroup(0, air ? this.gAir! : volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : globe ? this.gGlobe! : this.gSlice!);
+    rp.setPipeline(air ? this.pAir! : volume ? (lens?.pipe ?? this.volumePipe!) : space ? this.pSpace! : globe ? this.pGlobe! : this.pSlice);
+    rp.setBindGroup(0, air ? this.gAir! : volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : space ?? (globe ? this.gGlobe! : this.gSlice!));
     rp.draw(3);
     // (The blocks of an (R, z) run's half-plane are not outlined in its revolved volume.)
     if (volume) this.drawLines(rp, sim, v.showBlocks && !revolved && !lens);

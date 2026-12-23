@@ -51,6 +51,7 @@ import { hyperUnsupported } from './hyper/shape';
 import { globeUnsupported } from './sphere/shape';
 import type { AirLevel } from './sphere/air';
 import type { AirVolume } from './sphere/air_volume';
+import type { Sky } from './sphere/sky';
 import type { AirColumn, AirSection } from './sphere/air_run';
 import { domainHi, domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 export { gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
@@ -721,6 +722,8 @@ export interface Simulation {
   setLevel?(level: AirLevel): void;
   /** ... and its field in depth, for render/air_volume.wgsl. */
   readonly airVolume?: AirVolume;
+  /** ... and moist air's clouds and rain, for the view from space. */
+  readonly sky?: Sky;
   /** Air in many layers: the mean over longitude of each layer, against latitude. */
   readSection?(): Promise<AirSection | null>;
   /** One layer of fluid on a planet: the mean over longitude of the wind east (code units), in even bands of latitude from the south. */

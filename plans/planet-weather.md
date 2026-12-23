@@ -37,6 +37,9 @@ sections, which is left as planned.
 >   storm blew up without. The mass of the rain is not taken from the pressure. The presets are `hurricane` and `earth-rain`.
 > - *After stage 9.* A grid that crowds around a place (Schmidt's transformation, `domain.globe.zoom`), in place of an adaptive one. The mixing near the ground reaches at least 600 m, and
 >   Smagorinsky's mixing acts along the layers, on every moist planet. The preset `hurricane-atlantic` uses both.
+>
+>   A view from space (`view.fromSpace`) draws a planet's land, sea and clouds in their own colors, after the movie of that storm; docs/numerics.md section 33.
+>   Not brought over from the movie: a camera that follows the storm, the storm's track and category, and the infrared style.
 
 Written from the code (`src/create.ts`, `src/hyper/`,
 `src/eos/barotropic.wgsl`, `src/render/`) and `docs/numerics.md` sections 6, 11 and 22. When it was written,
