@@ -44,6 +44,9 @@ struct Masses {
   // below which gas is not counted, and (released) how much the mass still looks like a binary,
   // smoothed (negative: not yet taken).
   track2: vec4<f32>,
+  // x: the Kahan compensation of the angular velocity (track.x). A step changes it by some 1e-8,
+  // about float32's resolution of it. The rest are free.
+  track3: vec4<f32>,
   list: array<Mass, 32>,   // MAX_MASSES (src/sim.ts)
 }
 

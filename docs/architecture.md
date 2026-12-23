@@ -453,6 +453,18 @@ the potential it stores (`amr/gravity/fix_on.wgsl`). Not along a plane of mirror
 where the image's pull is real. A 0.6 $`M_\odot`$ white dwarf moving at 182 km/s lost 1.8% of
 its momentum in 27 s before and 0.02% after; the step costs no measurable time more.
 
+The net torque about the center of mass is taken off too. The same reduction sums
+$`\rho\,\mathbf{x}\times\mathbf{g}`$ and the second moments of the mass, the torque over the inertia
+tensor is an angular acceleration $`\boldsymbol\alpha`$, and the next field pass subtracts
+$`\boldsymbol\alpha\times(\mathbf{x}-\mathbf{x}_c)`$, the acceleration of a rigid turn. That has a curl and
+so no potential: it is in the kicks alone. With mirror symmetry only the torque about an axis that
+every mirror is normal to is taken off, and with particles of mass none is. In a double white dwarf
+(4096³ finest, 7 levels) the torque was 1e-4 of the stars' pull times their separation after 90 orbits,
+two thirds of it from the refinement boundaries and the rest the lag's. It put in three times the
+angular momentum that the gas leaving the box took away, and the orbit widened. With it taken off, the angular
+momentum falls at the rate that gas takes it away, to 1.5e-6 a unit of time (the torque was 2.7e-5). Test
+`amr-gravity-torque`.
+
 ## Per-block timesteps on the GPU
 
 Per-block timesteps ([numerics.md](numerics.md#18-local-per-block-timesteps)) are scheduled

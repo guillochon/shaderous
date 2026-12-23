@@ -4,10 +4,10 @@
 //         time-centered energy source (interior cells and the first ghost layer) and the
 //         well-balanced pressure reconstruction (both ghost layers)
 // The point masses and the frame are not in it: each pass adds them itself (gravity/ext.wgsl).
-// Self-gravity's net force on the gas, which the adaptive mesh does not keep at zero, is taken
-// off as a uniform acceleration a, and a . x put on the potential so that what the energy and
-// the balanced reconstruction difference is the field the kicks use (<fix>, amr/amr_sim.ts
-// encodeSelfForce).
+// Self-gravity's net force and torque on the gas, which the adaptive mesh does not keep at zero,
+// are taken off as a uniform acceleration a, with a . x put on the potential so that what the
+// energy and the balanced reconstruction difference is the field the kicks use, and as a rigid
+// turn's acceleration, which has no potential (<fix>, amr/amr_sim.ts encodeSelfForce).
 // With per-block timesteps the half step is the block's own, and the pass runs over the
 // blocks about to start a step.
 #include "hydro/common.wgsl"
@@ -59,9 +59,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   var ph = 0.0;
   if (self_gravity) {
-    let a = fix_accel();
-    if (nout == 0) { g -= a; }
-    ph = phi_half(c, inv.slot) + dot(a, blk_pos(inv.slot, l));
+    let x = blk_pos(inv.slot, l);
+    if (nout == 0) { g -= fix_accel(x); }
+    ph = phi_half(c, inv.slot) + fix_phi(x);
   }
   textureStore(GOUT, c, vec4<f32>(g, ph));
 }

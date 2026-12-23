@@ -14,7 +14,9 @@ const NSUB = 5; // sublevels: 16, 8, 4, 2, 1 cells per block side
 export const FIELD_SLOTS = { bins: 'amr/bins_off.wgsl', half: 'amr/gravity/half_off.wgsl', fix: 'amr/gravity/fix_off.wgsl' };
 /** And with per-block timesteps: the half step is each block's own. */
 export const FIELD_SLOTS_BINS = { bins: 'amr/bins_on.wgsl', half: '#include "amr/gravity/half_on.wgsl"\n#include "amr/gravity/half_field.wgsl"', fix: 'amr/gravity/fix_off.wgsl' };
-/** Self-gravity's field takes off its net force on the gas (AmrGravity.fix). */
+/** Self-gravity's field takes off its net force and torque on the gas (AmrGravity.fix). */
+/** Bytes of AmrGravity.fix (amr/gravity/fix.wgsl). */
+export const FIX_BYTES = 48;
 const FIX_ON = { fix: 'amr/gravity/fix_on.wgsl' };
 const SEQUENTIAL = !!(globalThis as { AMR_GRAVITY_SEQUENTIAL?: boolean }).AMR_GRAVITY_SEQUENTIAL; // debugging: always level by level
 /**
@@ -77,10 +79,10 @@ export class AmrGravity {
   private sub: Sub[] = [];
   phiOld!: GPUTexture;
   /**
-   * The uniform acceleration taken off self-gravity's field (xyz), and its potential put on
-   * (amr/gravity/field.wgsl): the net force of the gas's gravity on itself, which is zero for
-   * an isolated body but not on the adaptive mesh. Zero unless amr/amr_sim.ts encodeSelfForce
-   * keeps it.
+   * What is taken off self-gravity's field (amr/gravity/fix.wgsl, amr/gravity/field.wgsl): the
+   * net force of the gas's gravity on itself as a uniform acceleration, and its net torque as a
+   * rigid turn's. Both are zero for an isolated body but not on the adaptive mesh. Zero unless
+   * amr/amr_sim.ts encodeSelfForce keeps it.
    */
   fix!: GPUBuffer;
   private pSmooth!: GPUComputePipeline;
@@ -224,7 +226,7 @@ export class AmrGravity {
     g.gGhostCoarseB = bindGroup(d, g.pGhostCoarse, { 0: ctx.params, 2: phi0, 30: ctx.bt, 31: ctx.listAct });
     g.gGhostRestB = bindGroup(d, g.pGhostRest, { 0: ctx.params, 2: phi0, 30: ctx.bt, 31: ctx.listAct });
     g.gBoundaryB = bindGroup(d, g.pBoundary, { 0: ctx.params, 2: phi0, 10: ctx.multipole, 30: ctx.bt, 31: ctx.listAct });
-    g.fix = d.createBuffer({ label: 'amr self-gravity net force', size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    g.fix = d.createBuffer({ label: 'amr self-gravity net force', size: FIX_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     g.gField = bindGroup(d, g.pField, { 0: ctx.params, 1: phi0, 2: v(g.phiOld), 3: v(ctx.gfield), 5: ctx.clock, 8: g.fix, 30: ctx.bt, 31: ctx.listAll });
     g.gNew = bindGroup(d, g.pNew, { 0: ctx.params, 2: phi0, 7: ctx.rg, 30: ctx.bt, 31: ctx.listLeaf });
 

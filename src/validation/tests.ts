@@ -1587,6 +1587,61 @@ export const TESTS: TestDef[] = [
     },
   },
   {
+    id: 'amr-gravity-torque',
+    name: 'Adaptive mesh: self-gravity gives an isolated binary no net force or torque (128 finest, 3 levels)',
+    criterion:
+      'Two balls of gas of masses 0.6 and 0.9, turning about each other along an axis askew to the mesh. On the mesh the run starts with, refined unevenly about them, a net force and a net torque are there to take off (each above 1e-4 of the balls’ pull, times their separation for the torque), and over steps 5 to 14 the field leaves on the gas under 5% of either (amr/self_force.wgsl). From ten steps after the first re-meshing, over 200, what is left sums to a mean below 1e-5 of the pull and 1e-6 of the torque: each step takes off what the last one had',
+    async run(gpu) {
+      const metrics: Record<string, number | string> = {};
+      const s = 0.22;
+      const balls = [{ m: 0.6, x: [-0.63, -0.39, 0.15] }, { m: 0.9, x: [0.42, 0.26, -0.1] }];
+      const a = Math.hypot(1.05, 0.65, 0.25);
+      const w = Math.sqrt(1.5 / a ** 3);
+      const binary: Problem = {
+        ...polytrope, id: 'askew-binary', box: 4, G: 1, tEnd: Infinity, eos: 'ideal', eosParams: { gamma: 5 / 3 },
+        init: () => (x, y, z) => {
+          let rho = 1e-6;
+          for (const b of balls) rho += (b.m / (Math.PI ** 1.5 * s ** 3)) * Math.exp(-((x - b.x[0]) ** 2 + (y - b.x[1]) ** 2 + (z - b.x[2]) ** 2) / (s * s));
+          return { rho, vx: -w * y, vy: w * x, vz: 0, p: rho, s: 0 };
+        },
+      };
+      let pass = true;
+      await withAmr(gpu, binary, 128, { amrLevels: 3 }, async (sim) => {
+        const pull = (0.6 * 0.9) / a ** 2;
+        const span = async (n: number) => {
+          const left = [[0, 0, 0], [0, 0, 0]];
+          const off = [[0, 0, 0], [0, 0, 0]];
+          for (let i = 0; i < n; i++) {
+            await stepN(sim, 1);
+            const r = (await sim.selfForce())!;
+            [r.force, r.torque].forEach((v, k) => v.forEach((q, c) => (left[k][c] += q / n)));
+            [r.forceOff, r.torqueOff].forEach((v, k) => v.forEach((q, c) => (off[k][c] += q / n)));
+          }
+          return { left: [Math.hypot(...left[0]) / pull, Math.hypot(...left[1]) / pull / a], off: [Math.hypot(...off[0]) / pull, Math.hypot(...off[1]) / pull / a] };
+        };
+        await stepN(sim, 4);
+        const first = await span(10);
+        const regrids = sim.regrids;
+        // On to the next mesh, and some steps of it.
+        for (let i = 0; i < 40 && sim.regrids === regrids; i++) await stepN(sim, 1);
+        for (let i = 0; i < 10; i++) await stepN(sim, 1);
+        const later = await span(200);
+        ['force', 'torque'].forEach((k, i) => {
+          metrics[`uneven_mesh_net_${k}_left`] = first.left[i];
+          metrics[`uneven_mesh_net_${k}_taken_off`] = first.off[i];
+          metrics[`later_net_${k}_left`] = later.left[i];
+          metrics[`later_net_${k}_taken_off`] = later.off[i];
+          pass &&= first.off[i] > 1e-4 && first.left[i] < 0.05 * first.off[i] && later.left[i] < [1e-5, 1e-6][i];
+        });
+        metrics.regrids = sim.regrids - regrids;
+        metrics.deepest_level = sim.tree.stats().deepest;
+        metrics.steps = (await sim.diagnostics()).steps;
+        pass &&= sim.tree.stats().deepest === 3 && sim.regrids > regrids;
+      });
+      return { pass, metrics };
+    },
+  },
+  {
     id: 'amr-instabilities',
     name: 'Adaptive mesh: Kelvin-Helmholtz and Rayleigh-Taylor (2D, 512 finest, 2 levels)',
     criterion:
