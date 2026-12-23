@@ -136,11 +136,14 @@ const LN10 = Math.LN10;
 let weights: Float32Array | null = null;
 
 /** Load the weights, which netWeights and netStep need. A run that burns with the network loads them as it is built. */
-export async function loadNetWeights(): Promise<Float32Array> {
-  if (weights) return weights;
-  const b = await loadAsset(new URL('./aprox13_weights.bin', import.meta.url), 'The burning network');
-  return (weights = Float32Array.from({ length: b.length / 2 }, (_, i) => halfToFloat(b[2 * i] | (b[2 * i + 1] << 8))));
+export function loadNetWeights(): Promise<Float32Array> {
+  if (!loading) {
+    loading = loadAsset(new URL('./aprox13_weights.bin', import.meta.url), 'The burning network').then((b) => (weights = Float32Array.from({ length: b.length / 2 }, (_, i) => halfToFloat(b[2 * i] | (b[2 * i + 1] << 8)))));
+    loading.catch(() => (loading = null)); // a failed fetch is tried again
+  }
+  return loading;
 }
+let loading: Promise<Float32Array> | null = null;
 
 export const netLoaded = () => weights !== null;
 
