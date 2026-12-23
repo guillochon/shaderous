@@ -1,0 +1,92 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "earth-mountains",
+  "name": "The winds of a heated Earth",
+  "group": "Weather on a planet",
+  "family": "earth-climate",
+  "familyName": "The winds of a heated Earth",
+  "variant": "With its mountains",
+  "blurb": "The heated Earth with its real mountains. Tibet, the Rocky Mountains, the Andes, Greenland and Antarctica turn the wind aside, and storms form downwind of them.",
+  "about": [
+    "This is the heated Earth of the first setup with one thing added: the ground now has the real height of the land. Air flows around Tibet and the Rocky Mountains, is held back by the Andes, and pours off the high ice of Greenland and Antarctica.\n\nThe map shows the wind toward the east in red and toward the west in blue, 1.5 kilometers above the sea. The mountains appear as sharp edges in it within a day. Then the west winds of the middle latitudes begin to bend in the same places again and again, and storms tend to form just downwind of the great ranges, as they do over the plains east of the Rocky Mountains.\n\nCompare the two halves of the planet. The north has the great ranges in the way of its west winds, so its jet stream is held in standing bends. The south has mostly open ocean at those latitudes, and its winds run around the planet more evenly. The seas here do nothing but lie flat: they do not warm the coasts, as the real ones do.",
+    "The run solves the hydrostatic equations of dry air over a whole sphere, in 20 layers that move with the air. A layer has the mass $\\delta p$ (the pressure across it), the wind $\\mathbf{v}$ and the potential temperature $\\theta$:\n\n$$\\frac{\\partial\\,\\delta p}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial(\\delta p\\,\\theta)}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\theta\\,\\mathbf{v}) = \\delta p\\,Q$$\n\n$$\\frac{\\partial \\mathbf{v}}{\\partial t} + \\mathbf{v}\\cdot\\nabla\\mathbf{v} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times\\mathbf{v} - \\nabla\\Phi - c_p\\theta\\,\\nabla\\Pi - k_v\\mathbf{v}$$\n\nHere $\\phi$ is the latitude, $\\Phi$ the height times gravity, and $\\Pi = (p/p_0)^\\kappa$. The planet, the air, the heating $Q$ and the drag are those of the smooth heated Earth, from Held & Suarez (1994): the temperature is pulled toward 315 K near the ground at the equator and 255 K at the poles, in 40 days or in as few as 4 near the ground. The drag stops a wind at the ground in a day.\n\nThe ground is the mean height of the land in every square of a degree, from the ETOPO1 model of NOAA, with the ice included and the sea at zero. Where less than half of a square is land, it counts as sea. Each cell takes the mean of the ground under it, so on this grid of 40,962 cells about 112 km apart the ranges are lower and wider than the real ones. The layers near the ground follow it, and the highest places have about half the pressure of sea level above them.\n\nThe start is a pair of jets in balance over this ground, with a gust of 1 m/s on each. Where the level shown lies under the ground, the map shows the lowest layer of air.\n\nIn our test at half this resolution, averaged over days 100 to 260, the jets blow at 32 m/s at 41 degrees north and 33 m/s at 45 degrees south. The wind to the north or south at 300 hPa that remains in the average is 5.1 m/s (rms) between 40 and 55 degrees north, and 1.6 m/s in the south.\n\nSloping layers leave a small false wind. Still air over this ground should stay still. In our test at this resolution it reached 6 m/s at the worst place in a day, and 0.13 m/s in the mean over the planet. Take the wind within a cell or two of the steepest ground with care. There are no seasons, moisture, rain or warm seas, so the winds are not a forecast or a true climate.",
+    "**Physics:** Wikipedia, [Atmospheric circulation](https://en.wikipedia.org/wiki/Atmospheric_circulation#Latitudinal_circulation_features), on the belts of wind, [Rossby wave](https://en.wikipedia.org/wiki/Rossby_wave#Atmospheric_waves), on the bends of the jet stream, and [Cyclogenesis](https://en.wikipedia.org/wiki/Cyclogenesis#Modes_of_development), on storms that form downwind of mountains.\n\n**Numerics and code:** Harris et al. (2021), [A Scientific Description of the GFDL Finite-Volume Cubed-Sphere Dynamical Core](https://github.com/NOAA-GFDL/GFDL_atmos_cubed_sphere/blob/main/docs/fv3_technical_2021.pdf), sections 5.1 (page 40) and 5.3 (page 44), on layers that move with the air. NOAA, [ETOPO Global Relief Model](https://www.ncei.noaa.gov/products/etopo-global-relief-model), the source of the land's height (an older version, ETOPO1).\n\n**Research:** Held & Suarez (1994), [A Proposal for the Intercomparison of the Dynamical Cores of Atmospheric General Circulation Models](https://www.gfdl.noaa.gov/bibliography/related_files/ih9401.pdf#page=2), the source of the heating and the drag. Ullrich et al. (2014), [A proposed baroclinic wave test case for deep- and shallow-atmosphere dynamical cores](https://climate.ucdavis.edu/pubs/UMJS2013QJRMS.pdf#page=5), the source of the start."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 64,
+    "supports2d": true,
+    "globe": {
+      "flow": "climate",
+      "layers": 20,
+      "push": 1,
+      "warm": 315,
+      "cold": 255,
+      "tRad": 40,
+      "tDrag": 1,
+      "terrain": "earth",
+      "relief": 1,
+      "radius": 6371.22,
+      "day": 23.934
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.relief",
+      "id": "relief",
+      "label": "Mountains’ height",
+      "min": 0,
+      "max": 2,
+      "step": 0.25,
+      "tip": "Times the Earth’s own. At 0 the planet is smooth"
+    },
+    {
+      "path": "domain.globe.day",
+      "id": "day",
+      "label": "Turns once in (hours)",
+      "min": 8,
+      "max": 400,
+      "step": 1,
+      "tip": "The time the planet takes to turn once"
+    },
+    {
+      "path": "domain.globe.cold",
+      "id": "cold",
+      "label": "Poles (K)",
+      "min": 200,
+      "max": 315,
+      "step": 5,
+      "tip": "The temperature that heating asks for near the ground at the poles. Colder poles make faster jets and stronger storms"
+    }
+  ],
+  "view": {
+    "field": 5,
+    "log": false,
+    "colormap": "coolwarm",
+    "mode": "slice",
+    "level": 850
+  }
+}

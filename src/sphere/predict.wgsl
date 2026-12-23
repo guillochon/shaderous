@@ -19,6 +19,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (c >= G.cells) { return; }
   let u = U[c];
   let q = vec4<f32>(u.x, u.yzw / u.x);
+  var bed = 0.0;
+  if (GROUND) { bed = bitcast<f32>(NBR[6u * G.cells + c]); }
+  // The ground at the sides less that under the cell, and its slope along the wind; the neighbors' depths.
+  var up0 = vec3<f32>(0.0);
+  var up1 = vec3<f32>(0.0);
+  var climb = 0.0;
+  var deepest = q.x;
+  var thinnest = q.x;
   // The slopes: s[a] is the derivative of (h, v) along axis a.
   var sx = vec4<f32>(0.0);
   var sy = vec4<f32>(0.0);
@@ -36,10 +44,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let b = NBR[6u * c + k];
     if (b == NONE) { continue; }
     let ub = U[b];
-    let d = vec4<f32>(ub.x, ub.yzw / ub.x) - q;
+    var d = vec4<f32>(ub.x, ub.yzw / ub.x) - q;
+    deepest = max(deepest, ub.x);
+    thinnest = min(thinnest, ub.x);
+    let i = 18u * c + 3u * k;
+    if (GROUND) {
+      // (The surface's differences: over uneven ground it is what is smooth.)
+      let rise = bitcast<f32>(NBR[6u * G.cells + b]) - bed;
+      d.x += rise;
+      climb += rise * dot(vec3<f32>(GRAD[i], GRAD[i + 1u], GRAD[i + 2u]), q.yzw);
+      let one = 0.5 * rise * vec3<f32>(vec3<u32>(k % 3u) == vec3<u32>(0u, 1u, 2u));
+      if (k < 3u) { up0 += one; } else { up1 += one; }
+    }
     lo = min(lo, d);
     hi = max(hi, d);
-    let i = 18u * c + 3u * k;
     sx += GRAD[i] * d;
     sy += GRAD[i + 1u] * d;
     sz += GRAD[i + 2u] * d;
@@ -51,8 +69,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     w4 += FACE[f + 24u] * d;
     w5 += FACE[f + 30u] * d;
   }
-  let ratio_hi = hi.x;
-  let ratio_lo = lo.x;
   var phi = vec4<f32>(1.0);
   if (LIMIT) {
     // (An overshoot of 1% of the depth, or of the wave speed, is let be: smooth flow is not touched,
@@ -69,7 +85,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // (A neighbor more than twice as deep, or less than half: from there to a ratio of four the fit gives
   // way to the cell's own mean.)
   var keep = 1.0;
-  if (LIMIT) { keep = 1.0 - smoothstep(2.0, 4.0, max(1.0 + ratio_hi / q.x, q.x / (q.x + ratio_lo))); }
+  if (LIMIT) { keep = 1.0 - smoothstep(2.0, 4.0, max(deepest / q.x, q.x / thinnest)); }
   phi *= keep;
   let a1 = 1.0 / G.radius;
   sx *= a1;
@@ -81,12 +97,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let div = sx.y + sy.z + sz.w;
   let grad_h = vec3<f32>(sx.x, sy.x, sz.x);
   let half_dt = 0.5 * CLOCK[0];
-  var dh = -half_dt * (along.x + q.x * div);
+  var dh = -half_dt * (along.x - climb * a1 + q.x * div);
   var dv = -half_dt * (along.yzw + G.g * grad_h + 2.0 * G.omega * r.z * cross(r, v));
   // The heating, the drag and the deep wind's push (update.wgsl).
   var slow = G.heat.w;
   if (G.heat.x > 0.0) {
-    let add = G.heat.x * (heating_goal(r, CLOCK[1], q.x) - q.x);
+    let add = G.heat.x * (heating_goal(r, CLOCK[1], q.x, bed) - q.x);
     dh += half_dt * add;
     slow += max(add, 0.0) / q.x;
   }
@@ -99,10 +115,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   SLOPE[3u * c + 1u] = phi * sy;
   SLOPE[3u * c + 2u] = phi * sz;
   let s = 6u * c;
-  SIDE[s] = max(base + phi * w0, least);
-  SIDE[s + 1u] = max(base + phi * w1, least);
-  SIDE[s + 2u] = max(base + phi * w2, least);
-  SIDE[s + 3u] = max(base + phi * w3, least);
-  SIDE[s + 4u] = max(base + phi * w4, least);
-  SIDE[s + 5u] = max(base + phi * w5, least);
+  SIDE[s] = max(base + phi * w0 - vec4<f32>(up0.x, 0.0, 0.0, 0.0), least);
+  SIDE[s + 1u] = max(base + phi * w1 - vec4<f32>(up0.y, 0.0, 0.0, 0.0), least);
+  SIDE[s + 2u] = max(base + phi * w2 - vec4<f32>(up0.z, 0.0, 0.0, 0.0), least);
+  SIDE[s + 3u] = max(base + phi * w3 - vec4<f32>(up1.x, 0.0, 0.0, 0.0), least);
+  SIDE[s + 4u] = max(base + phi * w4 - vec4<f32>(up1.y, 0.0, 0.0, 0.0), least);
+  SIDE[s + 5u] = max(base + phi * w5 - vec4<f32>(up1.z, 0.0, 0.0, 0.0), least);
 }

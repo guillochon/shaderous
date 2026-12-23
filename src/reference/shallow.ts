@@ -22,6 +22,17 @@ export interface ShallowOptions {
   f32?: boolean;
   /** What drives the layer. */
   forcing?: GlobeForcing;
+  /** The height of the ground, in units of depth: the layer's surface is then the depth over it. */
+  ground?: (x: number, y: number, z: number) => number;
+}
+
+/** The least share of the jump in the normal velocity that the flux keeps: with none at rest, ripples as small as the cells grew over uneven ground, e-folding in 4 days. */
+const LEAST_DAMPING = 0.01;
+
+/** The ground's means over the cells, by the rule of the depths' (so that a level surface over it is level). */
+export function bedMeans(g: GlobeGrid, ground: (x: number, y: number, z: number) => number): Float64Array {
+  const m = globeMeans(g, (x, y, z) => ({ h: ground(x, y, z), v: [0, 0, 0] }));
+  return Float64Array.from({ length: g.cells }, (_, c) => m[4 * c]);
 }
 
 export type ShallowState = (x: number, y: number, z: number) => { h: number; v: readonly [number, number, number] };
@@ -85,10 +96,14 @@ export class RefShallow {
   private flux: Float64Array;
   /** Depth the pressures are taken from, so that they keep their digits. */
   readonly h0: number;
+  /** The ground under each cell. */
+  readonly bed: Float64Array;
 
   constructor(readonly grid: GlobeGrid, init: ShallowState, readonly o: ShallowOptions) {
     const m = globeMeans(grid, init);
     this.u = o.f32 ? new Float32Array(m) : m;
+    this.bed = o.ground ? bedMeans(grid, o.ground) : new Float64Array(grid.cells);
+    if (o.f32) this.bed = Float64Array.from(Float32Array.from(this.bed));
     this.w = globeWeights(grid, o.fit ?? 'quadratic');
     this.side = new Float64Array(24 * grid.cells);
     this.flux = new Float64Array(4 * grid.edges);
@@ -121,11 +136,11 @@ export class RefShallow {
     while (this.t < t - 1e-12 * Math.abs(t)) this.step(Math.min(this.maxDt(), t - this.t));
   }
 
-  /** Each cell's limited slopes: (h, v)'s derivatives along x, y and z. */
+  /** Each cell's limited slopes: those of the surface and of the velocity, along x, y and z. */
   private slope = new Float64Array(0);
 
   private predict(dt: number) {
-    const { u, grid: G, o, side } = this;
+    const { u, grid: G, o, side, bed } = this;
     const { grad, face } = this.w;
     const F = o.forcing ?? NO_FORCING;
     if (!this.slope.length) this.slope = new Float64Array(12 * G.cells);
@@ -142,7 +157,8 @@ export class RefShallow {
       for (let k = 0; k < m; k++) {
         const b = 4 * G.nbr[6 * c + k];
         const hb = u[b];
-        d[4 * k] = hb - h;
+        // (The surface's: over uneven ground it is what is smooth.)
+        d[4 * k] = hb - h + (bed[b / 4] - bed[c]);
         for (let i = 1; i < 4; i++) d[4 * k + i] = u[b + i] / hb - q[i];
         for (let i = 0; i < 4; i++) for (let a = 0; a < 3; a++) s[3 * i + a] += grad[18 * c + 3 * k + a] * d[4 * k + i];
       }
@@ -153,7 +169,10 @@ export class RefShallow {
       const along = (i: number) => vx * s[3 * i] + vy * s[3 * i + 1] + vz * s[3 * i + 2];
       const div = s[3] + s[7] + s[11];
       const half = -0.5 * dt;
-      const dh = half * (along(0) + h * div);
+      // (The depth's own slope: the surface's less the ground's.)
+      let up = 0;
+      if (o.ground) for (let k = 0; k < m; k++) for (let a = 0; a < 3; a++) up += q[1 + a] * grad[18 * c + 3 * k + a] * a1 * (bed[G.nbr[6 * c + k]] - bed[c]);
+      const dh = half * (along(0) - up + h * div);
       let ax = half * (along(1) + o.g * s[0] + f * (ry * vz - rz * vy));
       let ay = half * (along(2) + o.g * s[1] + f * (rz * vx - rx * vz));
       let az = half * (along(3) + o.g * s[2] + f * (rx * vy - ry * vx));
@@ -162,14 +181,17 @@ export class RefShallow {
       ay -= out * ry;
       az -= out * rz;
       // The heating, the drag and the deep wind's push (update() below).
-      const add = F.heat === 'none' ? 0 : F.heatRate * (heatingGoal(balancedDepth(F, o.omega, this.t, rx, ry, rz), h) - h);
+      const add = F.heat === 'none' ? 0 : F.heatRate * (heatingGoal(balancedDepth(F, o.omega, this.t, rx, ry, rz) - bed[c], h) - h);
       const slow = F.dragRate + Math.max(add, 0) / h;
       const D = deepPush(F, o.omega, o.g / o.radius, rx, ry, rz);
       const half4 = [dh + 0.5 * dt * add, ax + 0.5 * dt * (D[0] - slow * vx), ay + 0.5 * dt * (D[1] - slow * vy), az + 0.5 * dt * (D[2] - slow * vz)];
       // (Where a neighbor is more than twice as deep, or less than half, as winds faster than the waves can
       // leave them, the fit says little: from there to a ratio of four it gives way to the cell's own mean.)
       let ratio = 1;
-      for (let k = 0; k < m; k++) ratio = Math.max(ratio, (d[4 * k] + h) / h, h / (d[4 * k] + h));
+      for (let k = 0; k < m; k++) {
+        const hb = u[4 * G.nbr[6 * c + k]];
+        ratio = Math.max(ratio, hb / h, h / hb);
+      }
       const r1 = Math.min(1, Math.max(0, 0.5 * (ratio - 2)));
       const keep = o.limit ? 1 - r1 * r1 * (3 - 2 * r1) : 1;
       for (let i = 0; i < 4; i++) {
@@ -195,7 +217,8 @@ export class RefShallow {
         for (let e = 0; e < m; e++) side[24 * c + 4 * e + i] = q[i] + phi * w[e] + keep * half4[i];
       }
       // (A depth stays above a tenth of the cell's own.)
-      for (let e = 0; e < m; e++) side[24 * c + 4 * e] = Math.max(side[24 * c + 4 * e], 0.1 * h);
+      // (And it is the surface less the ground at the side, halfway between the two cells': one value for both.)
+      for (let e = 0; e < m; e++) side[24 * c + 4 * e] = Math.max(side[24 * c + 4 * e] - 0.5 * (bed[G.nbr[6 * c + e]] - bed[c]), 0.1 * h);
     }
   }
 
@@ -224,7 +247,7 @@ export class RefShallow {
         const cl = Math.sqrt(o.g * hl);
         const cr = Math.sqrt(o.g * hr);
         if (o.lowMach !== false) {
-          const z = Math.min(1, Math.max(Math.sqrt(ul * ul + tl[0] ** 2 + tl[1] ** 2 + tl[2] ** 2) / cl, Math.sqrt(ur * ur + tr[0] ** 2 + tr[1] ** 2 + tr[2] ** 2) / cr));
+          const z = Math.min(1, Math.max(LEAST_DAMPING, Math.sqrt(ul * ul + tl[0] ** 2 + tl[1] ** 2 + tl[2] ** 2) / cl, Math.sqrt(ur * ur + tr[0] ** 2 + tr[1] ** 2 + tr[2] ** 2) / cr));
           const mean = 0.5 * (ul + ur);
           const jump = 0.5 * z * (ur - ul);
           ul = mean - jump;
@@ -272,7 +295,7 @@ export class RefShallow {
   }
 
   private update(dt: number) {
-    const { u, grid: G, o, flux, h0 } = this;
+    const { u, grid: G, o, flux, h0, bed } = this;
     const F = o.forcing ?? NO_FORCING;
     const q = F.heat === 'none' ? 0 : 0.5 * dt * F.heatRate;
     const kick = F.stir > 0 ? { size: Math.sqrt(2 * F.stir * dt), wind: eddies(F, this.steps) } : null;
@@ -285,9 +308,13 @@ export class RefShallow {
         if (e < 0) continue;
         const s = (G.edgeCell[2 * e] === c ? 1 : -1) * G.length[e];
         dh += s * flux[4 * e];
-        x += s * (flux[4 * e + 1] - pc * G.normal[3 * e]);
-        y += s * (flux[4 * e + 2] - pc * G.normal[3 * e + 1]);
-        z += s * (flux[4 * e + 3] - pc * G.normal[3 * e + 2]);
+        // The ground's push, from the depth that still fluid with the cell's surface would have at the side: it is
+        // then the difference of the pressures there, to the last digit, and still fluid stays still.
+        const up = 0.5 * (bed[G.nbr[6 * c + k]] - bed[c]);
+        const p = up === 0 ? pc : 0.5 * o.g * (h - up - h0) * (h - up + h0);
+        x += s * (flux[4 * e + 1] - p * G.normal[3 * e]);
+        y += s * (flux[4 * e + 2] - p * G.normal[3 * e + 1]);
+        z += s * (flux[4 * e + 3] - p * G.normal[3 * e + 2]);
       }
       const w = -dt / (G.area[c] * o.radius);
       const [rx, ry, rz] = [G.center[3 * c], G.center[3 * c + 1], G.center[3 * c + 2]];
@@ -296,7 +323,7 @@ export class RefShallow {
       const k = o.omega * rz * dt;
       // Heating and drag at that mean too. Fluid that heating adds brings no momentum, and fluid that
       // cooling takes away goes with its own.
-      const goal = q ? heatingGoal(balancedDepth(F, o.omega, this.t + 0.5 * dt, rx, ry, rz), h) : h;
+      const goal = q ? heatingGoal(balancedDepth(F, o.omega, this.t + 0.5 * dt, rx, ry, rz) - bed[c], h) : h;
       const m = 0.5 * dt * F.dragRate + q * Math.max(0, 1 - goal / h);
       const a = 1 + m;
       const D = deepPush(F, o.omega, o.g / o.radius, rx, ry, rz);
@@ -330,7 +357,7 @@ export class RefShallow {
       const h = u[4 * c];
       const [x, y, z] = [G.center[3 * c], G.center[3 * c + 1], G.center[3 * c + 2]];
       mass += w * h;
-      energy += w * (0.5 * (u[4 * c + 1] ** 2 + u[4 * c + 2] ** 2 + u[4 * c + 3] ** 2) / h + 0.5 * o.g * h * h);
+      energy += w * (0.5 * (u[4 * c + 1] ** 2 + u[4 * c + 2] ** 2 + u[4 * c + 3] ** 2) / h + o.g * h * (0.5 * h + this.bed[c]));
       angular += w * o.radius * (x * u[4 * c + 2] - y * u[4 * c + 1] + h * o.omega * o.radius * (x * x + y * y));
       enstrophy += (w * 0.5 * (zeta[c] + 2 * o.omega * z) ** 2) / h;
     }

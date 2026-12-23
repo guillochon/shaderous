@@ -21,5 +21,8 @@ const NONE = 0xffffffffu;
 fn cell_of(gid: vec3<u32>) -> u32 { return gid.x + gid.y * G.row; }
 fn side_of(gid: vec3<u32>) -> u32 { return gid.x + gid.y * G.row_side; }
 
+// Over uneven ground (GlobeSpec.ground), NBR holds the ground's height under each cell after the neighbors.
+override GROUND: bool = false;
+
 // The pressure g h^2 / 2 less that of the mean depth, from the difference, so that it keeps its digits.
 fn press(h: f32) -> f32 { return 0.5 * G.g * (h - G.h0) * (h + G.h0); }

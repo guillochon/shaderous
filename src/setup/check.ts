@@ -22,7 +22,8 @@ import { speciesMaterials, speciesNuclides } from '../species/mixture';
 import type { DiskPart, OrbitPart, Part, SetupSpec } from './spec';
 import { getPath } from './spec';
 import { GLOBE_RES } from '../sphere/shape';
-import { AIR_CONTRAST, airLayers, flowStart } from '../sphere/flows';
+import { AIR_CONTRAST, airLayers, flowStart, reliefOf } from '../sphere/flows';
+import { HIGHEST } from '../sphere/terrain';
 import { unitSystem } from './units';
 import { configFor, metricOf } from '../sim';
 import { metricAt } from '../reference/gr_metric';
@@ -356,6 +357,11 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
       const { warm = flowStart(spec.domain.globe).warm!, cold = flowStart(spec.domain.globe).cold! } = spec.domain.globe;
       if (cold > warm) out.push({ level: 'warning', path: 'domain.globe.cold', text: `The poles are warmer than the equator (${cold} K over ${warm} K): they are taken as warm as it, which leaves no jets` });
       else if (warm - cold > AIR_CONTRAST) out.push({ level: 'warning', path: 'domain.globe.cold', text: `The poles are held at ${warm - AIR_CONTRAST} K, ${AIR_CONTRAST} K below the equator` });
+    }
+    {
+      const s = { ...flowStart(spec.domain.globe), ...spec.domain.globe };
+      const relief = reliefOf(s);
+      if (relief > 0 && relief < (s.relief ?? 1) * 0.999) out.push({ level: 'warning', path: 'domain.globe.relief', text: `The layer is too thin for mountains ${Math.round((s.relief ?? 1) * HIGHEST[s.terrain!])} m high: they are held at ${Math.round(relief * HIGHEST[s.terrain!])} m` });
     }
     if (idle.length) out.push({ level: 'warning', text: `These settings do nothing on a planet: ${idle.join(', ')}` });
   });

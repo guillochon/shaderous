@@ -6466,14 +6466,32 @@ Showman & Polvani's Fig. 8 at $`n = 64`$. Mean eastward winds in m/s; `gH` in 10
 
 A dyed bell carried around by a solid rotation keeps its mass to $`8\times10^{-8}`$ (`globe-dye`). A storm set down
 by the brush changes from 30 to 32 m/s in a day and sends out waves of 0.3 m/s, and the red
-spot's jets change by 1.1% in 20 days (`globe-storm`).
+spot's jets change by 1.1% in 20 days (`globe-storm`). [Williamson et al. (1992)](https://doi.org/10.1016/S0021-9991(05)80016-6)'s
+bell, carried around in 12 days about an axis at 0, 45 and 90 degrees to the grid's, comes back with an rms error of 0.67 to 0.70% of it
+at $`n = 128`$, order 2.0 in all three directions (`globe-advect`).
+
+**Uneven ground** (`terrain.ts`, `GlobeSpec.ground`; `domain.globe.terrain`). The ground's height $`b`$, as its means over the cells, is a lone mountain
+or the Earth's land at every degree, from [ETOPO1](https://www.ncei.noaa.gov/products/etopo-global-relief-model). The fit and the limiter
+work on the height of the surface $`h + b`$, which is what is smooth, and the depth at a side is that less the mean $`b_e`$ of the two cells' ground. The ground pushes
+on a cell through each side of length $`l`$ and normal $`\mathbf n`$ with
+
+```math
+-\tfrac12 g\,l\,\mathbf n\left[h^2 - (h + b - b_e)^2\right] ,
+```
+
+which is what the pressure of still fluid with the cell's surface lacks, so still water stays still (hydrostatic reconstruction in the manner of
+[Audusse et al. (2004)](https://doi.org/10.1137/S1064827503431090), with one $`b_e`$ for both cells). Over the Earth's land it does so to 0.01 m/s for 40 days in single precision. For
+that the flux keeps at least 1% of the jump in the normal velocity: with none at rest, ripples as small as the cells grew,
+e-folding in some 4 days. One layer must cover its mountains, so they are held to 0.6 of the mean depth. In their test 5, a wind of 20 m/s over a
+mountain 2000 m high, the depth after 5 days differs from that at $`n = 256`$ by an rms of $`4.7\times10^{-4}`$, $`1.35\times10^{-4}`$ and
+$`5.4\times10^{-5}`$ of the mean at 32, 64 and 128 (`globe-mountain`). The unstable jet with its hill, on day 6, differs by 1.1, 0.9 and 0.22% (`globe-jet-hill`).
 
 One layer can make Jupiter's jet at the equator blow eastward, as
 [Scott & Polvani (2008)](https://doi.org/10.1029/2008GL036060) found: it depends on what removes the energy.
 At $`n = 64`$ with the same eddies, cooling in 30 days gives 139 m/s eastward at day 600, and a drag of
 100 days in its place gives 32.
 
-**Limits.** One layer has no temperature, moisture or height. There are no mountains yet, no saves or restarts, and
+**Limits.** One layer has no temperature, moisture or height. There are no saves or restarts, and
 no adaptive mesh. With no drag or cooling, nothing dissipates but the scheme: threads of vorticity are lost
 at the size of a cell.
 
@@ -6570,6 +6588,14 @@ At $`n = 128`$ with 20 layers, without that deep wind, the largest spin at 300 h
 was pulled into streaks. With 200 m/s of it the spot stayed whole for 10 days, at $`8.4\times10^{-5}`$ on day 4 and $`5.5\times10^{-5}`$ on day 8;
 at $`n = 512`$ with 24 layers these are $`8.3`$ and $`5.7\times10^{-5}`$. It drifts from 19 to 11 degrees south.
 
+**Mountains.** The ground enters as its potential, from which the heights in each column are summed. A cell's air starts as that in balance over the cell's own mean
+ground (`airOverGround`), in layers that share out the pressure there, so the lowest layers follow the ground. Where the ground is
+steep, $`\Delta\Phi`$ and $`H\,\Delta\Pi`$ are large and cancel only to the error of the layers, which leaves a false wind: in still air of 288 K that cools by 6.5 K/km, at
+$`n = 64`$ with 20 layers, it is 5.9 m/s at the worst place after a day over the Earth's land and 0.13 m/s in the rms, and 1.1 and 0.02 over a lone mountain
+of 2000 m (`air-mountains`). With Held & Suarez's heating over the Earth's land (`air-earth`, the preset `earth-mountains`; $`n = 32`$, days 100 to
+260) the jets are 32 m/s at 41° N and 33 at 45° S. The wind north or south near 300 hPa that stands still in the average is 5.1 m/s
+rms between 40 and 55° N and 1.6 in the south.
+
 **Cost.** About 10 ns for each cell of each layer and step on an RTX 3080 that other programs were also using: ten days
 at $`n = 64`$ with 20 layers took 58 s, and at 128 six minutes.
 
@@ -6591,8 +6617,8 @@ A field of either sign is as opaque as it is far from zero. With contours on, th
 scale, on both sides of zero for such a field; the other views space their contours in $`\log`$ of the magnitude. The test `air-depth` compares the
 texture with the state, to its own precision of 0.0005 of the color range.
 
-**Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Dry, with no heating, friction or mixing,
-so the jets run down and nothing renews them. No mountains on the page yet, no brushes, no saves or restarts.
+**Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Dry, and unheated but in the driven flows,
+so the jets of `storms` run down and nothing renews them. No brushes, no saves or restarts.
 
 ## References
 

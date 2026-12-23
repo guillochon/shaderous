@@ -24,6 +24,9 @@ What changed in each release of Shaderous. A release's section here is the body 
   the wind that the layer starts with and the depth that heating pulls it toward. Planets at the ends of
   the settings (very large, fast-spinning, strongly heated, winds faster than the waves) run on. `npm run random-test --
   --planets` draws random planets.
+- **Mountains on a planet.** The ground of a planet can be level, a lone mountain, or the Earth's land (from NOAA's ETOPO1), under one layer of fluid or under
+  air in many layers. Two presets: `mountain-waves`, the wind over a mountain of Williamson et al. (1992), and `earth-mountains`, the heated
+  Earth with Tibet, the Rocky Mountains and the Andes in the way of its winds. A new field shows the height of a layer's surface.
 - **A planet's air, heated.** Air in many layers can be driven: heating toward the temperatures that a star would
   set, drag near the ground, and the mixing of columns that are warm below and cold above. Two presets: `earth-climate`, whose jet
   streams, trade winds and storms keep themselves going, with the averages of Held & Suarez (1994), and `hot-jupiter-layers`, the hot

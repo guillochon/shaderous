@@ -5,6 +5,7 @@ import { RefAtmosphere } from '../reference/atmosphere';
 import { configFor, readTexels, type SimConfig } from '../sim';
 import { airFlow } from '../sphere/flows';
 import { airLevels, jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
+import { terrainHeights } from '../sphere/terrain';
 import { airColumn, AirRun } from '../sphere/air_run';
 import type { GlobeGrid } from '../sphere/grid';
 import { airVolumeDims } from '../sphere/shape';
@@ -36,7 +37,7 @@ const runTo = async (sim: AirRun, t: number) => {
 };
 
 /** The wind to the east averaged over longitude and over days `from` to `to`, sampled every `every`: m/s, by latitude band and layer, with the layers' pressures (hPa). */
-async function climate(sim: AirRun, from: number, to: number, every: number) {
+async function climate(sim: AirRun, from: number, to: number, every: number, each?: () => Promise<void>) {
   const air = sim.air;
   await runTo(sim, from);
   let sum: Float64Array | null = null;
@@ -48,6 +49,7 @@ async function climate(sim: AirRun, from: number, to: number, every: number) {
     sum ??= new Float64Array(bands * air.layers);
     for (let i = 0; i < sum.length; i++) sum[i] += s.mean[4 * i] / air.speed;
     count++;
+    await each?.();
   }
   const sigma = airLevels(air.layers);
   return { bands, wind: sum!.map((v) => v / count), pressure: Array.from({ length: air.layers }, (_, k) => 500 * (sigma[k] + sigma[k + 1])) };
@@ -168,6 +170,31 @@ export const AIR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'air-mountains',
+    name: 'Air in layers: still air over mountains nearly stays still',
+    criterion: 'n = 64, 20 layers, a day: still air that is colder with height moves at no more than 8 m/s anywhere over the Earth\'s land and 0.25 m/s in the rms, and at 2 and 0.05 m/s over a lone mountain 2000 m high',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      const ms = (k: 'earth' | 'mountain') => terrainHeights(k)!;
+      for (const [name, air] of [['earth', restingAir(20, 288, 0.0065, ms('earth'))], ['mountain', restingAir(20, 288, 0.0065, ms('mountain'))]] as const) {
+        await withAir(gpu, air, 64, { tEnd: 1 }, async (sim) => {
+          await sim.runToEnd();
+          const d = await sim.diagnostics();
+          m[`${name}_wind_m_s`] = d.globe!.maxWind / air.speed;
+          const { u } = await sim.readState();
+          let [s, w] = [0, 0];
+          for (let q = 0; q < u.length; q += 4) {
+            const a = sim.grid.area[(q / 4) % sim.grid.cells] * u[q];
+            s += a * (u[q + 1] ** 2 + u[q + 2] ** 2 + u[q + 3] ** 2) / u[q] ** 2 / air.speed ** 2;
+            w += a;
+          }
+          m[`${name}_rms_m_s`] = Math.sqrt(s / w);
+        });
+      }
+      return { pass: m.earth_wind_m_s < 8 && m.earth_rms_m_s < 0.25 && m.mountain_wind_m_s < 2 && m.mountain_rms_m_s < 0.05, metrics: m };
+    },
+  },
+  {
     id: 'air-balance',
     name: 'Air in layers: jets in balance keep their shape',
     criterion: 'The balanced jets of Ullrich et al. (2014) without a push, 20 layers, 5 days: at n = 32 the wind north stays under 0.6 m/s and the ground\'s pressure within 1 hPa of even; at n = 64 the pressure\'s spread is under half of that at n = 32; the energy of motion is kept to 2% and 1%, the mass to 1e-5 and all the energy to 1e-4',
@@ -241,6 +268,47 @@ export const AIR_TESTS: TestDef[] = [
         }
         const ok = (s: 'north' | 'south') => m[`${s}_jet`] > 24 && m[`${s}_jet`] < 36 && Math.abs(m[`${s}_lat`]) > 35 && Math.abs(m[`${s}_lat`]) < 55 && m[`${s}_hpa`] > 150 && m[`${s}_hpa`] < 350 && m[`${s}_ground`] > 5 && m[`${s}_ground`] < 11;
         return { pass: ok('north') && ok('south') && m.tropics_ground < -1 && Math.abs(m.north_jet - m.south_jet) < 4 && Math.abs(m.mass) < 1e-5, metrics: m };
+      });
+    },
+  },
+  {
+    id: 'air-earth',
+    name: 'Air in layers: the heated Earth with its mountains keeps its jets, bent into standing waves',
+    criterion: 'As air-climate, over the Earth\'s land, days 100 to 260: a jet of 20 to 40 m/s in each half at 30 to 60 degrees; the wind north and south near 300 hPa, averaged over those days, is what waves that stand still leave, and its rms between 40 and 55 degrees is over 1.5 times larger in the north, where the great ranges are, than in the south; and the mass is kept to 1e-5',
+    async run(gpu) {
+      const air = airFlow({ flow: 'climate', layers: 20, terrain: 'earth' });
+      return withAir(gpu, air, 32, { tEnd: 100 }, async (sim) => {
+        const a = await sim.diagnostics();
+        const g = sim.grid;
+        const heights = new Float64Array(g.cells * air.layers);
+        let count = 0;
+        const mean = await climate(sim, 100, 260, 2, async () => {
+          // The wind north at each layer: averaged over the days, what is left of it stands still.
+          const { u } = await sim.readState();
+          for (let q = 0; q < heights.length; q++) heights[q] += u[4 * q + 3] / u[4 * q] / Math.max(Math.hypot(g.center[3 * (q % g.cells)], g.center[3 * (q % g.cells) + 1]), 1e-3) / air.speed;
+          count++;
+        });
+        const b = await sim.diagnostics();
+        const m: Record<string, number> = { mass: b.mass / a.mass - 1 };
+        for (const [name, half] of [['south', -1], ['north', 1]] as const) {
+          let [top, lat, hpa] = [-Infinity, 0, 0];
+          for (let j = 0; j < mean.bands; j++) {
+            const l = 180 * ((j + 0.5) / mean.bands - 0.5);
+            if (l * half < 20) continue;
+            for (let k = 0; k < air.layers; k++) if (mean.pressure[k] > 100 && mean.wind[j + k * mean.bands] > top) [top, lat, hpa] = [mean.wind[j + k * mean.bands], l, mean.pressure[k]];
+          }
+          const jet = mean.pressure.reduce((i, p, k, p_) => (Math.abs(p - 300) < Math.abs(p_[i] - 300) ? k : i), 0);
+          let [s, w] = [0, 0];
+          for (let c = 0; c < g.cells; c++) {
+            const l = (Math.asin(g.center[3 * c + 2]) * 180) / Math.PI;
+            if (Math.abs(l - 47.5 * half) > 7.5) continue;
+            s += g.area[c] * (heights[jet * g.cells + c] / count) ** 2;
+            w += g.area[c];
+          }
+          Object.assign(m, { [`${name}_jet`]: top, [`${name}_lat`]: lat, [`${name}_hpa`]: hpa, [`${name}_standing`]: Math.sqrt(s / w) });
+        }
+        const ok = (s: 'north' | 'south') => m[`${s}_jet`] > 20 && m[`${s}_jet`] < 40 && Math.abs(m[`${s}_lat`]) > 30 && Math.abs(m[`${s}_lat`]) < 60;
+        return { pass: ok('north') && ok('south') && m.north_standing > 1.5 * m.south_standing && Math.abs(m.mass) < 1e-5, metrics: m };
       });
     },
   },

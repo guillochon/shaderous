@@ -37,9 +37,9 @@ export function flatVortex(fr: number, f: number, R = 0.08, turns = 5): Problem 
   });
 }
 
-export function globeProblem(f: { init: ShallowState; units: { radius: number; omega: number; g: number }; forcing?: GlobeForcing; dye?: (x: number, y: number, z: number) => number }, tEnd = Infinity): Problem {
-  const { forcing, dye } = f;
-  const globe: GlobeSpec = { ...f.units, init: () => f.init, forcing: forcing && (() => forcing), dye: dye && (() => dye) };
+export function globeProblem(f: { init: ShallowState; units: { radius: number; omega: number; g: number }; forcing?: GlobeForcing; dye?: (x: number, y: number, z: number) => number; ground?: (x: number, y: number, z: number) => number }, tEnd = Infinity): Problem {
+  const { forcing, dye, ground } = f;
+  const globe: GlobeSpec = { ...f.units, init: () => f.init, forcing: forcing && (() => forcing), dye: dye && (() => dye), ground: ground && (() => ground) };
   return layer({ id: 'globe-test', eosParams: { gamma: 2, K: f.units.g / 2 }, box: 2 * Math.PI * f.units.radius, tEnd, globe });
 }
 
@@ -54,6 +54,56 @@ async function withGlobe<T>(gpu: Gpu, p: Problem, n: number, over: Partial<SimCo
 
 /** The hot Jupiter of Showman & Polvani (2011), section 3.2: 8.2e7 m, 3.2e-5 rad/s and gH = 4e6 m^2/s^2, one face to its star. */
 export const HOT_JUPITER: GlobeSetup = { flow: 'rest', radius: 82000, day: (2 * Math.PI) / 3.2e-5 / 3600, wave: 2000, heat: 'locked' };
+
+/** A run's end at n = 32, 64 and 128 against that at 256, at the cells' own points, which are points of the finer grids too. */
+async function converge(gpu: Gpu, p: Problem, order: number, least: number, energy: number) {
+  const m: Record<string, number> = {};
+  const ends = new Map<number, { grid: GlobeGrid; u: Float32Array }>();
+  for (const n of [256, 128, 64, 32]) {
+    await withGlobe(gpu, p, n, {}, async (sim) => {
+      const a = await sim.diagnostics();
+      await sim.runToEnd();
+      const b = await sim.diagnostics();
+      ends.set(n, { grid: sim.grid, u: await sim.readState() });
+      m[`mass_n${n}`] = b.mass / a.mass - 1;
+      m[`energy_n${n}`] = b.eTot / a.eTot - 1;
+    });
+  }
+  const fine = ends.get(256)!;
+  // Where the finest grid's cells are, by boxes of a tenth of a radius.
+  const boxes = new Map<number, number[]>();
+  const key = (x: number, y: number, z: number) => Math.floor((x + 1.1) * 25) + 64 * (Math.floor((y + 1.1) * 25) + 64 * Math.floor((z + 1.1) * 25));
+  const P = fine.grid.point;
+  for (let c = 0; c < fine.grid.cells; c++) {
+    const k = key(P[3 * c], P[3 * c + 1], P[3 * c + 2]);
+    (boxes.get(k) ?? boxes.set(k, []).get(k)!).push(c);
+  }
+  let far = 0;
+  const rms: number[] = [];
+  for (const n of [32, 64, 128]) {
+    const { grid, u } = ends.get(n)!;
+    let [s, area] = [0, 0];
+    for (let c = 0; c < grid.cells; c++) {
+      const q = [grid.point[3 * c], grid.point[3 * c + 1], grid.point[3 * c + 2]];
+      let [best, d2] = [-1, 1e-3];
+      for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (let k = -1; k < 2; k++) {
+        for (const b of boxes.get(key(q[0] + i / 25, q[1] + j / 25, q[2] + k / 25)) ?? []) {
+          const d = (P[3 * b] - q[0]) ** 2 + (P[3 * b + 1] - q[1]) ** 2 + (P[3 * b + 2] - q[2]) ** 2;
+          if (d < d2) [best, d2] = [b, d];
+        }
+      }
+      far = Math.max(far, Math.sqrt(d2) / fine.grid.minSpacing);
+      s += grid.area[c] * (u[4 * c] - fine.u[4 * best]) ** 2;
+      area += grid.area[c];
+    }
+    rms.push(Math.sqrt(s / area));
+    m[`depth_n${n}`] = rms.at(-1)!;
+  }
+  m.order = Math.log2(rms[1] / rms[2]);
+  m.points_apart = far;
+  const kept = [32, 64, 128, 256].every((n) => Math.abs(m[`mass_n${n}`]) < 1e-6 && Math.abs(m[`energy_n${n}`]) < energy);
+  return { pass: kept && rms[1] < rms[0] && rms[2] < rms[1] && m.order > order && rms[2] < least, metrics: m };
+}
 
 /** The mean wind eastward (code units) in `bands` of latitude, south to north, over the fluid's area. */
 export function zonalWind(g: GlobeGrid, u: ArrayLike<number>, bands: number): number[] {
@@ -197,6 +247,54 @@ export const GLOBE_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'globe-ground-reference',
+    name: 'Globe: uneven ground on the GPU is the reference\'s, and still water over the Earth\'s mountains stays still',
+    criterion: 'The wind over a mountain of Williamson\'s test 5 at n = 16, 50 steps: depth and momentum within 2e-5 (of the largest) of the float64 reference taking the same steps. A level layer 10 km deep over the Earth\'s land at n = 32, 15 days: no wind above 0.02 m/s',
+    async run(gpu) {
+      const f = globeFlow({ flow: 'mountain' });
+      const m = await withGlobe(gpu, globeProblem(f), 16, {}, async (sim) => {
+        const enc = gpu.device.createCommandEncoder();
+        sim.encodeSteps(enc, 50);
+        gpu.device.queue.submit([enc.finish()]);
+        const u = await sim.readState();
+        const ref = new RefShallow(sim.grid, f.init, { ...f.units, limit: true, ground: f.ground });
+        for (let i = 0; i < 50; i++) ref.step();
+        const top = [0, 0];
+        const err = [0, 0];
+        for (let i = 0; i < u.length; i++) {
+          const q = i % 4 ? 1 : 0;
+          top[q] = Math.max(top[q], Math.abs(ref.u[i]));
+          err[q] = Math.max(err[q], Math.abs(u[i] - ref.u[i]));
+        }
+        const energy = ref.totals().energy;
+        return { depth: err[0] / top[0], momentum: err[1] / top[1], energy: Math.abs((await sim.diagnostics()).eTot / energy - 1), still_wind_m_s: 0 } as Record<string, number>;
+      });
+      const still = globeFlow({ flow: 'rest', terrain: 'earth' });
+      await withGlobe(gpu, globeProblem(still, 15), 32, {}, async (sim) => {
+        await sim.runToEnd();
+        m.still_wind_m_s = (await sim.diagnostics()).globe!.maxWind / still.units.speed;
+      });
+      return { pass: m.depth < 2e-5 && m.momentum < 2e-5 && m.energy < 1e-5 && m.still_wind_m_s < 0.02, metrics: m };
+    },
+  },
+  {
+    id: 'globe-mountain',
+    name: 'Globe: the wind over a mountain approaches the finest grid\'s',
+    criterion: 'Williamson\'s test 5 (a wind of 20 m/s that meets a mountain 2000 m high), 5 days: the depth\'s rms difference from a run at n = 256 falls from n = 32 to 64 to 128, the last at order 1.2 or better (the mountain has a sharp foot and top), and is under 1e-3 of the mean depth at n = 128; the mass is kept to 1e-6 and the energy to 2e-3',
+    async run(gpu) {
+      const f = globeFlow({ flow: 'mountain' });
+      return converge(gpu, globeProblem(f, 5), 1.2, 1e-3, 2e-3);
+    },
+  },
+  {
+    id: 'globe-jet-hill',
+    name: 'Globe: the jet with its hill approaches the finest grid\'s',
+    criterion: 'Galewsky\'s jet with its hill, 6 days, when it has rolled up: the depth\'s rms difference from a run at n = 256 falls from n = 32 to 64 to 128, the last at order 1.7 or better, and is under 4e-3 of the mean depth at n = 128',
+    async run(gpu) {
+      return converge(gpu, globeProblem(galewskyJet(true), 6), 1.7, 4e-3, 1e-2);
+    },
+  },
+  {
     id: 'globe-jet',
     name: 'Globe: an undisturbed jet does not feel the grid',
     criterion: 'Galewsky\'s jet without its bump at n = 128: after 5 days the jet has not broken up, with no wind to the north or south over 8 m/s (10% of the jet\'s 80), an rms of it under 1.2 m/s and a depth within 1.5e-3 of the start; and the largest such wind is under half that at n = 64',
@@ -328,6 +426,51 @@ export const GLOBE_TESTS: TestDef[] = [
         });
       }
       return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'globe-advect',
+    name: 'Globe: a bell of dye is carried alike in every direction',
+    criterion: 'Williamson\'s test 1 with dye: a cosine bell a third of a radius in size, carried once around in 12 days by a solid wind about an axis at 0, 45 and 90 degrees to the planet\'s (which does not turn): back at its start the rms error falls at order 1.5 or better from n = 64 to 128, and at 128 is under 5% of the bell; the dye is kept to 1e-5; and the largest error of the three is under 1.5 times the least',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let ok = true;
+      const units = { ...solidZonal().units, omega: 0 };
+      const u0 = (2 * Math.PI) / 12;
+      const last: number[] = [];
+      for (const angle of [0, 45, 90]) {
+        const a = [-Math.sin((angle * Math.PI) / 180), 0, Math.cos((angle * Math.PI) / 180)];
+        // The bell's center is on the great circle a quarter turn from the axis, off the pentagons' line.
+        const init: ShallowState = (x, y, z) => ({ h: 1 - ((u0 * u0) / (2 * units.g)) * (a[0] * x + a[2] * z) ** 2, v: [u0 * -a[2] * y, u0 * (a[2] * x - a[0] * z), u0 * a[0] * y] });
+        const dye = (x: number, y: number, z: number) => {
+          const d = Math.atan2(Math.hypot(x, z), y) * 3;
+          return d < 1 ? 0.5 * (1 + Math.cos(Math.PI * d)) : 0;
+        };
+        const errs: number[] = [];
+        for (const n of [64, 128]) {
+          await withGlobe(gpu, globeProblem({ units, init, dye }, 12), n, {}, async (sim) => {
+            const g = sim.grid;
+            const read = async () => [(await sim.readDye())!, await sim.readState()] as const;
+            const [c0, h0] = await read();
+            await sim.runToEnd();
+            const [c1, h1] = await read();
+            let [e, s, m0, m1] = [0, 0, 0, 0];
+            for (let i = 0; i < g.cells; i++) {
+              e += g.area[i] * (c1[i] - c0[i]) ** 2;
+              s += g.area[i] * c0[i] ** 2;
+              m0 += g.area[i] * c0[i] * h0[4 * i];
+              m1 += g.area[i] * c1[i] * h1[4 * i];
+            }
+            errs.push(Math.sqrt(e / s));
+            m[`error_${angle}_n${n}`] = errs.at(-1)!;
+            ok &&= Math.abs(m1 / m0 - 1) < 1e-5;
+          });
+        }
+        m[`order_${angle}`] = Math.log2(errs[0] / errs[1]);
+        ok &&= m[`order_${angle}`] > 1.5 && errs[1] < 0.05;
+        last.push(errs[1]);
+      }
+      return { pass: ok && Math.max(...last) < 1.5 * Math.min(...last), metrics: m };
     },
   },
   {

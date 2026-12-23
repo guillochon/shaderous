@@ -14,8 +14,8 @@ fn balanced_depth(r: vec3<f32>, t: f32) -> f32 {
 
 // The depth a layer of depth h is really pulled toward: one nearly gone is not cooled to nothing (heatingGoal).
 const THIN_LAYER = 0.01;
-fn heating_goal(r: vec3<f32>, t: f32, h: f32) -> f32 {
-  let goal = balanced_depth(r, t);
+fn heating_goal(r: vec3<f32>, t: f32, h: f32, bed: f32) -> f32 {
+  let goal = balanced_depth(r, t) - bed;
   return mix(max(goal, THIN_LAYER), goal, smoothstep(THIN_LAYER, 5.0 * THIN_LAYER, h));
 }
 

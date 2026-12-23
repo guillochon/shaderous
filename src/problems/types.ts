@@ -19,6 +19,8 @@ export interface GlobeSpec {
   g: number;
   /** Depth and wind (a Cartesian vector along the ground) at a point of the unit sphere, for the preset's parameters. */
   init: (params: Record<string, number>) => (x: number, y: number, z: number) => { h: number; v: readonly [number, number, number] };
+  /** The height of the ground under the layer, in units of depth: `init` gives the depth over it (src/sphere/terrain.ts). Absent: level ground. */
+  ground?: (params: Record<string, number>) => (x: number, y: number, z: number) => number;
   /** What drives the layer: heating, drag, random eddies, a deep wind (src/sphere/forcing.ts). Absent: nothing does. */
   forcing?: (params: Record<string, number>) => GlobeForcing;
   /** A dye carried with the layer: its share of the fluid at the start, from 0 to 1. */
@@ -221,7 +223,9 @@ export const LEVEL_HEIGHT_FIELD = 55;
 /** The fields of a planet's air in many layers, at the level the view is cut at, under their names there. */
 export const AIR_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Ground pressure'], [1, 'Temperature'], [LEVEL_HEIGHT_FIELD, 'Height of the level'], [4, 'Wind speed'], [5, 'Wind, eastward'], [6, 'Wind, northward'], [11, 'Vorticity'], [12, 'Divergence'], [POTENTIAL_VORTICITY_FIELD, 'Potential vorticity']]);
 /** The fields a planet shows, by its kind; null for a run that is not on one. */
-export const planetFields = (p: { globe?: { air?: unknown } } | undefined): ReadonlyMap<number, string> | null => (p?.globe ? (p.globe.air ? AIR_FIELDS : GLOBE_FIELDS) : null);
+/** One layer over uneven ground has a surface whose height is not its depth. */
+const HILLY_FIELDS: ReadonlyMap<number, string> = new Map([...GLOBE_FIELDS, [LEVEL_HEIGHT_FIELD, 'Height of the surface']]);
+export const planetFields = (p: { globe?: { air?: unknown; ground?: unknown } } | undefined): ReadonlyMap<number, string> | null => (p?.globe ? (p.globe.air ? AIR_FIELDS : p.globe.ground ? HILLY_FIELDS : GLOBE_FIELDS) : null);
 export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
 export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];

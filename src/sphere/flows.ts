@@ -5,6 +5,7 @@ import type { ShallowState } from '../reference/shallow';
 import type { UnitSystem } from '../units/units';
 import { EARTH_AIR, HOT_AIR, HOT_DAYS, hotAir, JUPITER_AIR, spotAir, ullrich, type AirPlanet, type AirSpec } from './air';
 import { heldSuarez } from './drive';
+import { HIGHEST, terrainHeights, type Terrain } from './terrain';
 import { bankDepth, holdStorm, NO_FORCING, stormAt, type GlobeForcing, type GlobeHeat, type Storm } from './forcing';
 
 /** The Earth of the tests: radius 6371.22 km, 7.292e-5 rad/s, g = 9.80616 m/s^2 (Williamson et al. 1992). */
@@ -219,6 +220,9 @@ export interface GlobeSetup {
   /** The speed of long waves, m/s: the root of gravity (as the layer feels it) times the mean depth. */
   wave?: number;
   heat?: GlobeHeat;
+  /** The ground: level, a lone mountain 2000 m high, or the Earth's; and how many times its height it has. */
+  terrain?: Terrain;
+  relief?: number;
   /** The pattern's size, in mean depths, and the days the depth takes to follow it. */
   contrast?: number;
   tRad?: number;
@@ -237,7 +241,7 @@ export interface GlobeSetup {
   /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
   deep?: number;
 }
-export const GLOBE_FLOWS = ['jet', 'zonal', 'rest', 'spot', 'storms', 'climate', 'hotair', 'deepspot'] as const;
+export const GLOBE_FLOWS = ['jet', 'zonal', 'mountain', 'rest', 'spot', 'storms', 'climate', 'hotair', 'deepspot'] as const;
 /** The flows of air in many layers (src/sphere/air.ts); the others are one layer of fluid. */
 export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'hotair', 'deepspot'];
 /** Those that heating drives (src/sphere/drive.ts). */
@@ -247,6 +251,7 @@ export const airLayers = (s: GlobeSetup | undefined): number => (s && AIR_FLOWS.
 /** What a flow of air in many layers takes where the setup gives nothing else: the setup dialog writes these when it is chosen. */
 const EARTHLY = { radius: 6371.22, day: 23.934 };
 const FLOW_START: { [F in (typeof GLOBE_FLOWS)[number]]?: GlobeSetup } = {
+  mountain: { ...EARTHLY, peak: 20, wave: 241.75, terrain: 'mountain', relief: 1 },
   storms: { ...EARTHLY, layers: 30, push: 1, warm: 310, cold: 240 },
   climate: { ...EARTHLY, layers: 20, push: 1, warm: 315, cold: 255, tRad: 40, tDrag: 1 },
   hotair: { radius: 1e5, day: 83.11, layers: 20, dayside: 300, tRad: +HOT_DAYS.toFixed(3), tDrag: 0 },
@@ -274,7 +279,7 @@ export function airFlow(given: GlobeSetup): AirSpec {
   const climate = s.flow === 'climate';
   const warm = s.warm!;
   const cold = Math.min(warm, Math.max(s.cold!, warm - AIR_CONTRAST));
-  const air = ullrich(airLayers(s), s.push, warm, cold, planet, { south: climate });
+  const air = ullrich(airLayers(s), s.push, warm, cold, planet, { south: climate, ground: terrainHeights(s.terrain, reliefOf(s)) ?? undefined });
   return climate ? { ...air, drive: heldSuarez(air.kappa, { warm, contrast: warm - cold, days: Math.max(s.tRad!, 0.01), dragDays: s.tDrag }) } : air;
 }
 
@@ -283,7 +288,7 @@ const flowWave = (s: GlobeSetup) => Math.sqrt(s.flow === 'zonal' ? 2.94e4 : EART
 const planetOf = (s: GlobeSetup) => ({
   radius: 1e3 * (s.radius ?? flowStart(s).radius ?? EARTH.radius / 1e3),
   omega: (s.day ?? flowStart(s).day) === undefined ? EARTH.omega : (2 * Math.PI) / (3600 * (s.day ?? flowStart(s).day!)),
-  wave: s.wave ?? flowWave(s),
+  wave: s.wave ?? flowStart(s).wave ?? flowWave(s),
 });
 
 /** The physical units of a setup's globe: its radius and a day, and depths of the mean one, for a fluid of 1 kg/m^3 under the Earth's gravity. */
@@ -308,11 +313,50 @@ export function globeForcing(s: GlobeSetup): GlobeForcing {
   };
 }
 
-export function globeFlow(s: GlobeSetup): { init: ShallowState; units: PlanetUnits; forcing: GlobeForcing; dye?: (x: number, y: number, z: number) => number } {
+/** The flows whose ground may have mountains: the others need it as it is. */
+export const HILLY_FLOWS: readonly GlobeSetup['flow'][] = ['jet', 'zonal', 'mountain', 'rest', 'storms', 'climate'];
+/** The most of the layer's mean depth that a mountain may fill. */
+const HIGHEST_SHARE = 0.6;
+/** How many times its own height the ground of a setup has: less than it asks for where one layer of fluid would not cover it. */
+export function reliefOf(given: GlobeSetup): number {
+  const s = { ...flowStart(given), ...given };
+  if (!HILLY_FLOWS.includes(s.flow ?? 'jet') || !s.terrain || s.terrain === 'flat') return 0;
+  const relief = Math.max(0, s.relief ?? 1);
+  if (airLayers(s)) return relief;
+  return Math.min(relief, (HIGHEST_SHARE * planetOf(s).wave ** 2) / EARTH.g / HIGHEST[s.terrain]);
+}
+
+export function globeFlow(s: GlobeSetup): GlobeFlow {
+  const f = levelFlow(s);
+  const { g, speed } = f.units;
+  const heights = terrainHeights({ ...flowStart(s), ...s }.terrain, reliefOf(s));
+  if (!heights || airLayers(s)) return f;
+  // (Heights are under the Earth's gravity, as the depths are.)
+  const unit = (EARTH.g * speed * speed) / g;
+  const ground = (x: number, y: number, z: number) => unit * heights(x, y, z);
+  return {
+    ...f, ground,
+    init: (x, y, z) => {
+      const a = f.init(x, y, z);
+      return { h: Math.max(a.h - ground(x, y, z), 0.05), v: a.v };
+    },
+  };
+}
+export interface GlobeFlow {
+  init: ShallowState;
+  units: PlanetUnits;
+  forcing: GlobeForcing;
+  dye?: (x: number, y: number, z: number) => number;
+  /** The ground under the layer, in units of depth. */
+  ground?: (x: number, y: number, z: number) => number;
+}
+function levelFlow(s: GlobeSetup): GlobeFlow {
   const units = planetUnits(planetOf(s));
   const forcing = globeForcing(s);
   switch (s.flow) {
     case 'zonal': return { ...solidZonal(12, units, true), forcing };
+    // (Williamson et al. test 5: solid rotation whose depth is the mean one at the equator.)
+    case 'mountain': return { ...solidZonal((2 * Math.PI) / Math.max((s.peak ?? 20) * units.speed, 1e-9), units), forcing };
     case 'rest': return { units, forcing, init: () => ({ h: 1, v: [0, 0, 0] }) };
     case 'spot': {
       // (Counterclockwise south of the equator: an anticyclone.)

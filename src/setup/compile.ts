@@ -833,11 +833,11 @@ export function compileSetup(input: SetupSpec): Compiled {
   if (d.globe) {
     // A globe's gas is its layer of fluid, whatever the document says: p = g h^2 / 2. The page's box
     // is the map, 2 pi radii around.
-    const { units, dye } = globeFlow(d.globe);
+    const { units, dye, ground } = globeFlow(d.globe);
     const flow = (params: Record<string, number>) => globeFlow(at(params).domain!.globe!);
-    problem.globe = { radius: units.radius, omega: units.omega, g: units.g, init: (params) => flow(params).init, forcing: (params) => flow(params).forcing, dye: dye && ((params) => flow(params).dye!) };
+    problem.globe = { radius: units.radius, omega: units.omega, g: units.g, init: (params) => flow(params).init, ground: ground && ((params) => flow(params).ground!), forcing: (params) => flow(params).forcing, dye: dye && ((params) => flow(params).dye!) };
     // Air in many layers has its own state and solver (src/sphere/air_run.ts).
-    if (airLayers(d.globe)) problem.globe = { ...problem.globe, forcing: undefined, dye: undefined, layers: airLayers(d.globe), air: (params) => airFlow(at(params).domain!.globe!) };
+    if (airLayers(d.globe)) problem.globe = { ...problem.globe, forcing: undefined, dye: undefined, ground: undefined, layers: airLayers(d.globe), air: (params) => airFlow(at(params).domain!.globe!) };
     problem.eos = 'barotropic';
     problem.eosParams = { gamma: 2, K: units.g / 2 };
     problem.bcLo = problem.bcHi = all(PERIODIC);

@@ -1274,7 +1274,7 @@ const projecting = () => view.mode === 'projection' && cfg?.ndim === 3;
 /** What the field on view measures: density projected is a column density, mass per area. */
 const viewMeasure = (): Measure => (projecting() && view.field === 0 ? [1, -2, 0] : cfg?.problem.globe?.air ? airMeasure(view.field, view.atHeight || airInDepth(cfg, view)) : globeDepth(view.field) ? null : fieldMeasure(view.field, cfg.eosParams.gamma));
 /** A globe's depth, a pure number: in units of the layer's mean depth. */
-const globeDepth = (field: number) => field === 0 && !!cfg?.problem.globe;
+const globeDepth = (field: number) => (field === 0 || (field === LEVEL_HEIGHT_FIELD && !cfg?.problem.globe?.air)) && !!cfg?.problem.globe;
 
 /**
  * Volume view: the least density drawn, from the slider's place between the smallest and largest
@@ -5869,6 +5869,7 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
     num('dx', 'Cell size', c.dx, 'length');
     if (g.air) num('rho', 'Ground pressure', c.u1[0], airMeasure(0, false), `${(1000 * c.u1[0]).toFixed(1)} hPa`);
     else num('rho', 'Depth', c.u1[0], null, `${c.u1[0].toFixed(4)} of the mean`);
+    if (cfg.problem.globe!.ground) num('surface', 'Height of the surface', c.u2[0], null, `${c.u2[0].toFixed(4)} mean depths`);
     if (g.air) {
       num('T', `Temperature at ${view.level} ${view.atHeight ? 'km' : 'hPa'}`, g.air.temperature, airMeasure(1, false), `${g.air.temperature.toFixed(1)} K`);
       num('level', g.air.by === 'height' ? 'Pressure there' : 'Height there', g.air.level, airMeasure(LEVEL_HEIGHT_FIELD, g.air.by === 'height'));

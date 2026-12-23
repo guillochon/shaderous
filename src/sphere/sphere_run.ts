@@ -7,7 +7,7 @@ import type { Gpu } from '../gpu/device';
 import { bindGroupUsed } from '../gpu/device';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
-import { globeMeans } from '../reference/shallow';
+import { bedMeans, globeMeans } from '../reference/shallow';
 import { CLOCK_BYTES, type BrushOp, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { holdStorm, longestStep, NO_FORCING, packForcing, type GlobeForcing } from './forcing';
 import { globeSlots, GlobeRun, groups, WG, type Pipe } from './globe_run';
@@ -28,6 +28,8 @@ export class SphereRun extends GlobeRun {
   private sideGroups: [number, number];
   private diagGroups: number;
   private indexed = false;
+  /** Whether the ground under the layer is uneven. */
+  private uneven = false;
   private p!: Record<'rates' | 'reduce' | 'clock' | 'clockPreview' | 'predict' | 'flux' | 'update' | 'diag' | 'index' | 'map' | 'dyeSide' | 'dyeFlux' | 'dyeUpdate' | 'brush', Pipe>;
   private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; predict: GPUBindGroup[]; flux: GPUBindGroup; update: GPUBindGroup[]; diag: GPUBindGroup[]; index: GPUBindGroup; map: GPUBindGroup[]; dyeSide: GPUBindGroup[]; dyeFlux: GPUBindGroup | null; dyeUpdate: GPUBindGroup[]; brush: GPUBindGroup[] };
 
@@ -60,13 +62,19 @@ export class SphereRun extends GlobeRun {
       return o;
     };
     const { slots, cellSide } = globeSlots(grid);
+    // (The ground under each cell after the neighbors: the passes that need it have no binding to spare.)
+    const under = this.spec.ground?.(cfg.params);
+    const nbr = new Uint32Array((under ? 7 : 6) * cells);
+    nbr.set(Uint32Array.from(grid.nbr));
+    if (under) new Float32Array(nbr.buffer).set(bedMeans(grid, under), 6 * cells);
+    this.uneven = !!under;
     this.b = {
       side: buf('side values', 96 * cells),
       slope: buf('slopes', 48 * cells),
       flux: buf('fluxes', 16 * edges),
       rates: buf('rates', 4 * this.cellGroups[0] * this.cellGroups[1]),
       geom: table('centers', four(grid.center, (i) => 1 / grid.area[i])),
-      nbr: table('neighbors', Uint32Array.from(grid.nbr)),
+      nbr: table('neighbors', nbr),
       grad: table('slope weights', Float32Array.from(w.grad)),
       face: table('side weights', Float32Array.from(w.face)),
       slots: table('sides of cells', slots),
@@ -87,9 +95,10 @@ export class SphereRun extends GlobeRun {
 
   async buildHydro(): Promise<void> {
     const pass = (name: string) => this.pass(name);
+    const over = (name: string) => this.pass(name, { GROUND: this.uneven ? 1 : 0 });
     const [rates, reduce, [clock, clockPreview], predict, flux, update, diag, index, map, dyeSide, dyeFlux, dyeUpdate, brush] = await Promise.all([
       pass('rates'), pass('reduce'), this.clocks(),
-      pass('predict'), pass('flux'), pass('update'), pass('diag'), pass('index'), pass('map'),
+      over('predict'), pass('flux'), over('update'), over('diag'), pass('index'), over('map'),
       pass('dye_side'), pass('dye_flux'), pass('dye_update'), pass('brush'),
     ]);
     if (this.destroyed) return;
@@ -113,7 +122,7 @@ export class SphereRun extends GlobeRun {
       clockPreview: this.clockGroup(clockPreview, this.clockPreview),
       predict: both.map((q) => bind(predict, { 1: U[q], 2: this.clock, 3: b.geom, 4: b.nbr, 5: b.grad, 6: b.face, 7: b.side, 8: b.slope })),
       flux: bind(flux, { 1: b.side, 2: b.slots, 3: b.normal, 4: b.mid, 5: b.flux, 6: b.slope }),
-      update: both.map((q) => bind(update, { 1: U[q], 2: this.clock, 3: b.geom, 4: b.cellSide, 5: b.normal, 6: b.flux, 7: U[1 - q] })),
+      update: both.map((q) => bind(update, { 1: U[q], 2: this.clock, 3: b.geom, 4: b.cellSide, 5: b.normal, 6: b.flux, 7: U[1 - q], 8: b.nbr })),
       diag: both.map((q) => bind(diag, { 1: U[q], 3: b.geom, 4: b.nbr, 5: b.grad, 6: b.diag })),
       index: bind(index, { 1: this.globeFind, 2: this.index }),
       map: both.map((q) => bind(map, { 1: U[q], 2: this.index, 3: b.geom, 4: b.nbr, 5: b.grad, ...M, 9: dye ? dye.D[q] : this.noDye })),

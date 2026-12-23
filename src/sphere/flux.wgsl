@@ -8,6 +8,10 @@
 @group(0) @binding(5) var<storage, read_write> FLUX: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read> SLOPE: array<vec4<f32>>;
 
+// (Fluid nearly at rest keeps this much of the damping: with none, ripples as small as the cells grew over uneven
+// ground, e-folding in 4 days.)
+const LEAST_DAMPING: f32 = 0.01;
+
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let e = side_of(gid);
@@ -22,7 +26,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let tr = R.yzw - ur * n - dot(R.yzw, m) * m;
   let cl = sqrt(G.g * L.x);
   let cr = sqrt(G.g * R.x);
-  let z = min(1.0, max(sqrt(ul * ul + dot(tl, tl)) / cl, sqrt(ur * ur + dot(tr, tr)) / cr));
+  let z = min(1.0, max(LEAST_DAMPING, max(sqrt(ul * ul + dot(tl, tl)) / cl, sqrt(ur * ur + dot(tr, tr)) / cr)));
   let mean = 0.5 * (ul + ur);
   let jump = 0.5 * z * (ur - ul);
   ul = mean - jump;

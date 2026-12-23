@@ -170,7 +170,7 @@ fn voxel(c: vec3<i32>) -> Cell {
     if (V.field == F_POTENTIAL_VORTICITY) { x = hx.y; }
     if (V.field == F_DIVERGENCE) { x = hx.z; }
     if (hx.w == 2.0 && V.field == 1u) { x = u2.x; }
-    if (hx.w == 2.0 && V.field == F_LEVEL_HEIGHT) { x = u2.y; }
+    if (V.field == F_LEVEL_HEIGHT) { x = select(u2.x, u2.y, hx.w == 2.0); }
   }
   if (V.field == F_MASS_FRACTION) { x = mass_fraction(c); }
   if (V.field == F_NUCLEAR_HEATING) { x = textureLoad(HEAT, c, 0).x; }

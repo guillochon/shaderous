@@ -4,6 +4,9 @@
   "id": "earth-climate",
   "name": "The winds of a heated Earth",
   "group": "Weather on a planet",
+  "family": "earth-climate",
+  "familyName": "The winds of a heated Earth",
+  "variant": "Smooth planet",
   "blurb": "A planet of the Earth’s size, warm at the equator and cold at the poles, makes winds like ours: two jet streams with storms along them, trade winds in the tropics and westerlies near the ground on both sides.",
   "about": [
     "The Sun warms the tropics more than the poles, and the Earth turns. Those two facts are enough to make most of the winds that sailors and pilots know. This setup has nothing else: a smooth planet of the Earth's size, dry air, warmth at the equator, cold at the poles, and drag where the air rubs against the ground.\n\nIn the first two weeks the calm jet streams that the run starts with break up into storms, in both halves of the planet. The storms carry heat toward the poles and die, and the difference in warmth makes new ones. After some weeks the run settles into weather that never repeats but keeps the same averages. Fast jet streams meander around the planet above the middle latitudes. Near the ground the wind blows toward the west in the tropics, as the trade winds do, and toward the east farther from the equator.\n\nThe colors show the speed of the wind at the height where airliners fly. Tick Section to see the average winds of the whole planet from the side. Make the planet turn more slowly to see its bands of wind grow wider: Venus and Saturn's moon Titan turn slowly, and their winds are arranged in another way than ours.",

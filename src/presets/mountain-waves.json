@@ -1,0 +1,77 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "mountain-waves",
+  "name": "Wind over a mountain",
+  "group": "Weather on a planet",
+  "blurb": "A steady west wind meets a single mountain on a smooth planet. The wind is turned aside, and waves thousands of kilometers long spread from the mountain across the whole globe.",
+  "about": [
+    "A steady wind blows from west to east around a smooth planet of the Earth's size and spin. In its way stands one round mountain, 2000 meters high and more than 4000 kilometers across: about as wide as a continent. Nothing else disturbs the wind.\n\nAir that is pushed over the mountain is squeezed between it and the top of the layer, and the turning of the planet then bends its path. Behind the mountain the air swings south, overshoots, and swings back north. The swings spread downwind and across the equator, until after two weeks the whole planet is covered in long waves. The colors show the wind toward the north in red and toward the south in blue, so each pair of colors is one wave.\n\nThe real Earth has waves of this kind. The Rocky Mountains and the mountains of Asia help to hold the great bends of the jet stream in much the same places, which is one reason why places at the same latitude have such different winters. Set the height of the mountain to zero and the wind blows on without a bend.",
+    "The run solves the shallow-water equations over a whole sphere. The air is one layer of depth $h$ over ground of height $b$, and its wind $\\mathbf{v}$ is the same at every height:\n\n$$\\frac{\\partial h}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial (h\\mathbf{v})}{\\partial t} + \\nabla\\cdot(h\\mathbf{v}\\mathbf{v}) + g h\\nabla(h + b) = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times h\\mathbf{v}$$\n\nwith $\\phi$ the latitude. The planet has a radius of 6371.22 km, turns once in 23.934 hours, and has $g = 9.80616$ m/s².\n\nThis is test 5 of Williamson et al. (1992). The wind blows around the planet's axis at 20 m/s at the equator and falls as $\\cos\\phi$ toward the poles. The surface of the layer is in balance with it, 5960 m high at the equator. The mountain is a cone 2000 m high at 30 degrees north and 90 degrees west, whose foot is 20 degrees from its top. It appears at the start all at once, so the first days also have fast gravity waves that run around the planet.\n\nThe grid is a Goldberg polyhedron of 163,842 cells about 56 km apart. The scheme is a finite-volume one of second order. The slope of the ground pushes on the layer in a way that cancels the pressure of still water exactly, so water at rest stays at rest over the mountain. In our test, the depth after 5 days differs from that on a grid twice as fine by an rms of 0.005% of the mean depth.\n\nNo friction, heating, moisture or change with height are included. One layer cannot show air that rises, cools and rains on the windward side, nor the short waves that form right behind a real mountain. The shape of the long waves is the part to trust.",
+    "**Physics:** Wikipedia, [Rossby wave](https://en.wikipedia.org/wiki/Rossby_wave#Atmospheric_waves), on the long waves, and [Potential vorticity](https://en.wikipedia.org/wiki/Potential_vorticity#Interpretation_2), on why mountains such as the Andes make a west wind swerve toward the equator and back. [Shallow water equations](https://en.wikipedia.org/wiki/Shallow_water_equations#Non-conservative_form) has the equations with uneven ground.\n\n**Numerics and code:** Gusto, [williamson_5.py](https://github.com/firedrakeproject/gusto/blob/main/examples/shallow_water/williamson_5.py), a short Python script that sets up this same test for a finite-element code. Wikipedia, [Geodesic grid](https://en.wikipedia.org/wiki/Geodesic_grid#Construction), on grids made from an icosahedron.\n\n**Research:** Williamson et al. (1991), [A standard test set for numerical approximations to the shallow water equations in spherical geometry](https://www.osti.gov/servlets/purl/5232139#page=18), the source of the setup."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 128,
+    "supports2d": true,
+    "globe": {
+      "flow": "mountain",
+      "terrain": "mountain",
+      "relief": 1,
+      "peak": 20,
+      "radius": 6371.22,
+      "day": 23.934,
+      "wave": 241.75
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.peak",
+      "id": "peak",
+      "label": "Wind (m/s)",
+      "min": 0,
+      "max": 60,
+      "step": 5,
+      "tip": "The speed of the wind at the equator before it meets the mountain"
+    },
+    {
+      "path": "domain.globe.relief",
+      "id": "relief",
+      "label": "Mountain’s height",
+      "min": 0,
+      "max": 1.75,
+      "step": 0.25,
+      "tip": "Times 2000 m. At 0 there is no mountain, and the wind blows on unchanged"
+    }
+  ],
+  "view": {
+    "field": 6,
+    "log": false,
+    "colormap": "coolwarm",
+    "mode": "volume",
+    "pitch": 0.6,
+    "dist": 1.9
+  }
+}

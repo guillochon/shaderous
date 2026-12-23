@@ -12,6 +12,8 @@
 @group(0) @binding(6) var<storage, read> FLUX: array<vec4<f32>>;
 @group(0) @binding(7) var<storage, read_write> OUT: array<vec4<f32>>;
 
+@group(0) @binding(8) var<storage, read> NBR: array<u32>;
+
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let c = cell_of(gid);
@@ -24,13 +26,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   let pc = press(u.x);
+  var bed = 0.0;
+  if (GROUND) { bed = bitcast<f32>(NBR[6u * G.cells + c]); }
   var sum = vec4<f32>(0.0);
   for (var k = 0u; k < 6u; k++) {
     let j = CELL_SIDE[6u * c + k];
     if (j == NONE) { continue; }
     let n = NORMAL[j >> 1u];
     let s = select(n.w, -n.w, (j & 1u) != 0u);
-    sum += s * (FLUX[j >> 1u] - vec4<f32>(0.0, pc * n.xyz));
+    // The ground's push, from the depth that still fluid with the cell's surface would have at the side: it is then the
+    // difference of the pressures there, and still fluid stays still.
+    var p = pc;
+    if (GROUND) { p = press(u.x - 0.5 * (bitcast<f32>(NBR[6u * G.cells + NBR[6u * c + k]]) - bed)); }
+    sum += s * (FLUX[j >> 1u] - vec4<f32>(0.0, p * n.xyz));
   }
   let geom = GEOM[c];
   let r = geom.xyz;
@@ -38,7 +46,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let k = G.omega * r.z * dt;
   let q = 0.5 * dt * G.heat.x;
   var goal = u.x;
-  if (q > 0.0) { goal = heating_goal(r, CLOCK[1] + 0.5 * dt, u.x); }
+  if (q > 0.0) { goal = heating_goal(r, CLOCK[1] + 0.5 * dt, u.x, bed); }
   let next = (u.x + w * sum.x + q * (2.0 * goal - u.x)) / (1.0 + q);
   let h = max(next, max(0.05 * u.x, 1.0e-4));
   let m = 0.5 * dt * G.heat.w + q * max(0.0, 1.0 - goal / u.x);

@@ -1,9 +1,8 @@
 # Plan: weather on a whole planet
 
-Status (2026-12-22): stages 0 to 4 are built (`src/sphere/`, `src/reference/shallow.ts`,
-`src/render/globe.wgsl`, five presets, the tests `globe-*`; docs/numerics.md section
-32). Stages 5 to 7, dry air in many layers, are built too (section 10; `src/sphere/air_run.ts`, `src/reference/atmosphere.ts`, the preset
-`storm-track` and `great-red-spot-layers`, the tests `air-*`; docs/numerics.md section 33). Stage 8 is next: heating, drag and mixing. The order was
+Status (2026-12-22): stages 0 to 8 and 10 are built (`src/sphere/`, `src/reference/{shallow,atmosphere}.ts`,
+`src/render/globe.wgsl`, the presets under "Weather on a planet", the tests `globe-*` and `air-*`; docs/numerics.md sections
+32 and 33). Stage 9, moisture, is next. The order was
 changed the same day: many layers come before mountains (now stage 10), and an earlier stage of two layers was dropped. The box "As built" below says what differs from the text of the
 sections, which is left as planned.
 
@@ -29,9 +28,8 @@ sections, which is left as planned.
 >   does here. The red spot has a slope chosen by us to make its lane's potential vorticity nearly even, not Dowling &
 >   Ingersoll's measured one. Without it the spot goes to waves in some weeks. Its small storms
 >   fade; they do not merge into it.
-> - *Tests of section 8 not built:* `globe-advect` (`globe-dye` does part of it), `globe-mountain` (stage 10),
->   the steady flow at 45 degrees to the axis, and the jet with its hill
->   against a reference at higher resolution. Angular momentum, energy and enstrophy are
+> - *Tests of section 8.* The jet with its hill is `globe-jet-hill`. The steady flow at 45 degrees is a unit test on the reference (`tests/unit/shallow.test.ts`), with
+>   the grid leaned. Angular momentum, energy and enstrophy are
 >   measured inside `globe-jet` and `globe-rossby-haurwitz`.
 > - *Page (section 7).* Not built: arrows of the wind, relief, day and night, the graph of the mean
 >   eastward wind, profiles, saves and restarts. The map is $`8n \times 4n`$ texels.
@@ -363,6 +361,14 @@ Added 2026-12-22. Stages 5 to 7 were built the same day; the box says what came 
 > - *Page.* A level in hPa or km, the section against latitude and height, and the column in the query tool. The storm and dye brushes do
 >   not work on it yet.
 > - *In depth.* Added after stage 7: a mode Atmosphere, which marches rays through the air over the globe, its height exaggerated (`air-depth`).
+
+> **As built (stage 8).** `src/sphere/drive.ts` and the pass `air/drive`. Top-heavy columns have their heat mixed and not their winds: mixed too, the winds jumped where a
+> column crossed from just stable to just not, and the GPU left the reference by 4e-3. The presets start from balanced jets (`earth-climate`) or rest (`hot-jupiter-layers`), not
+> from saved states: storms are there within two weeks. The averages agree with Held & Suarez and with Heng et al. (`air-climate`, `air-hot-jupiter`).
+>
+> **As built (stage 10).** Heights from ETOPO1 at every degree (`earth_land.ts`, `terrain.ts`), or Williamson et al.'s mountain. One layer: hydrostatic reconstruction, with a floor on the flux's damping
+> that still water needed. Many layers: the ground's potential, and air that starts in balance over it; the false wind over the steepest slopes is 6 m/s at `n = 64` (`air-mountains`).
+> The page has no shading for relief yet.
 
 **What it adds.** One layer has no temperature, so it cannot hold the contrast between a warm equator and a
 cold pole that real storms feed on. With height come weather fronts, a jet stream that the heating makes and

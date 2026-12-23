@@ -5,7 +5,8 @@ import { sampleColormap } from '../../render/transfer';
 import type { SetupSpec } from '../../setup/spec';
 import { driveGoal, drivePattern, driveTable } from '../../sphere/drive';
 import { airLevels, meanExner } from '../../sphere/air';
-import { airFlow, airLayers, globeFlow } from '../../sphere/flows';
+import { airFlow, airLayers, flowStart, globeFlow, reliefOf } from '../../sphere/flows';
+import { terrainHeights } from '../../sphere/terrain';
 import { balancedDepth } from '../../sphere/forcing';
 
 /** Pixels across a globe's picture, stretched to the canvas. */
@@ -22,6 +23,8 @@ export interface GlobePictures {
   heat: Float32Array | null;
   /** how far that rises above and falls below the mean */
   contrast: number;
+  /** no heating, but mountains: the ground's height, m, stands in `heat`'s place; this is the highest */
+  ground?: number;
   /** air in many layers: its temperature near the ground, K, stands in `heat`'s place, with its range; the wind is the one at 250 hPa */
   kelvin?: [number, number];
 }
@@ -32,19 +35,24 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
   const { init, units, forcing } = globeFlow(spec.domain!.globe!);
   const wind = new Float32Array(size * size).fill(NaN);
   const heated = !!air || forcing.heat !== 'none' && forcing.heat !== 'even' && forcing.contrast !== 0;
-  const heat = heated ? new Float32Array(size * size).fill(NaN) : null;
+  const chosen = { ...flowStart(spec.domain!.globe!), ...spec.domain!.globe! };
+  const land = heated ? null : terrainHeights(chosen.terrain, reliefOf(chosen));
+  let highest = 0;
+  const heat = heated || land ? new Float32Array(size * size).fill(NaN) : null;
   let fastest = 0;
   const kelvin: [number, number] = [Infinity, -Infinity];
   const c = Math.cos(TILT);
   const s = Math.sin(TILT);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
-      const a = (2 * (i + 0.5)) / size - 1;
+      const across = (2 * (i + 0.5)) / size - 1;
       const b = 1 - (2 * (j + 0.5)) / size;
-      const d2 = a * a + b * b;
+      const d2 = across * across + b * b;
       if (d2 >= 1) continue;
       const out = Math.sqrt(1 - d2);
-      const x = out * c - b * s;
+      const ahead = out * c - b * s;
+      // (The lone mountain is seen from over its own longitude, 90 degrees west.)
+      const [x, a] = chosen.terrain === 'mountain' ? [across, -ahead] : [ahead, across];
       const z = out * s + b * c;
       const q = air?.(x, a, z);
       if (q) {
@@ -59,10 +67,11 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
       const u = (x * v[1] - a * v[0]) / Math.max(Math.hypot(x, a), 1e-9) / units.speed;
       wind[j * size + i] = u;
       fastest = Math.max(fastest, Math.abs(u));
-      if (heat) heat[j * size + i] = balancedDepth(forcing, units.omega, 0, x, a, z);
+      if (land) highest = Math.max(highest, (heat![j * size + i] = land(x, a, z)));
+      else if (heat) heat[j * size + i] = balancedDepth(forcing, units.omega, 0, x, a, z);
     }
   }
-  return { wind, fastest, heat, contrast: forcing.contrast, ...(air ? { kelvin } : {}) };
+  return { wind, fastest, heat, contrast: forcing.contrast, ...(land ? { ground: highest } : {}), ...(air ? { kelvin } : {}) };
 }
 
 /** Air in many layers over a point: the wind east at 250 hPa (m/s) and the temperature in the lowest layer. */

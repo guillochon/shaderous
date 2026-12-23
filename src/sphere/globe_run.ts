@@ -178,8 +178,8 @@ export abstract class GlobeRun implements Simulation {
     this.onParams?.();
   }
 
-  protected pass(name: string): Promise<Pipe> {
-    return computePipeline(this.device, assemble(`sphere/${name}.wgsl`), `globe ${name}`);
+  protected pass(name: string, constants?: Record<string, number>): Promise<Pipe> {
+    return computePipeline(this.device, assemble(`sphere/${name}.wgsl`), `globe ${name}`, constants);
   }
   protected clocks(): Promise<[Pipe, Pipe]> {
     const make = (label: string) => computePipeline(this.device, assemble('hydro/clock.wgsl'), label, { ADVANCE_DRIVE: 0 });

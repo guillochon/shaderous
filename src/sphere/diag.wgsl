@@ -28,9 +28,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let q = curl_div(c);
     let abs_vort = q.x + 2.0 * G.omega * r.z;
     let axis = r.x * u.z - r.y * u.y;
+    var bed = 0.0;
+    if (GROUND) { bed = bitcast<f32>(NBR[6u * G.cells + c]); }
     let speed = length(v);
     let fr = speed / sqrt(G.g * u.x);
-    s0 += a * vec4<f32>(u.x, 0.5 * dot(u.yzw, v), 0.5 * G.g * u.x * u.x, G.radius * (axis + u.x * G.omega * G.radius * dot(r.xy, r.xy)));
+    s0 += a * vec4<f32>(u.x, 0.5 * dot(u.yzw, v), G.g * u.x * (0.5 * u.x + bed), G.radius * (axis + u.x * G.omega * G.radius * dot(r.xy, r.xy)));
     s1 += a * vec2<f32>(0.5 * abs_vort * abs_vort / u.x, fr * fr);
     let rc = max(length(r.xy), 1.0e-6);
     let east = axis / (rc * u.x);
