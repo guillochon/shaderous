@@ -796,26 +796,31 @@ export class NetBurnPass {
     private tileY = 0,
   ) {}
 
-  static async create(d: GPUDevice, spec: NetworkBurnSpec, species: readonly string[] | undefined, units: NetUnits, t: NetBurnTargets): Promise<NetBurnPass> {
-    checkNetSpecies(species);
+  /**
+   * The pass's pipeline: the slowest of a run that burns (11 to 15 s, which Chrome does not cache),
+   * so createSim (create.ts) asks for it before the run is built, and `create` finds it compiling.
+   */
+  static pipeline(d: GPUDevice, spec: NetworkBurnSpec, t: { comp: boolean; leaves: boolean; groups: number; slots: Record<string, string> }) {
     // Writes O1, O2, the species and, where the species set the equation of state, their moments.
     const heat = burnHeatSlot(d, t.comp ? 4 : 3);
-    const tables = spec.tables !== false;
     const slots = {
       eos: t.slots.eos, comp: t.slots.comp, species_n: speciesConst(t.groups), burn_net: netSlot(), burn_heat: heat.slot,
-      burn_grid: t.leaves ? BURN_GRID_ATLAS : BURN_GRID_UNIFORM, burn_hybrid: hybridSlot(tables),
+      burn_grid: t.leaves ? BURN_GRID_ATLAS : BURN_GRID_UNIFORM, burn_hybrid: hybridSlot(spec.tables !== false),
     };
-    // The files (11 MB with the tables) come while the pass compiles.
-    const files = Promise.all([loadNetWeights(), tables ? hybridBuffer(d) : null]);
-    files.catch(() => {}); // awaited below, after the pass
     // Batched: tiles of 8 x (cells / 8) texels, the most cells (32, 16 or 8) whose activations fit.
     const fit = netBatchCells(NET_SHAPE, 'f32', d.limits.maxComputeWorkgroupStorageSize - 16);
     const cells = spec.batched === false ? 0 : fit >= 32 ? 32 : fit >= 16 ? 16 : 8;
     const code = cells
       ? assemble('hydro/burn_net_batch.wgsl', { ...slots, burn_net_batch: netBatchSlot(NET_SHAPE, 'f32', cells), net_enable: '\n' })
       : assemble('hydro/burn_net.wgsl', slots);
-    const pipe = await computePipeline(d, code, cells ? 'burn network batched' : 'burn network');
-    const [w, hbuf] = await files;
+    return { pipe: computePipeline(d, code, cells ? 'burn network batched' : 'burn network'), cells, heat: heat.bound };
+  }
+
+  static async create(d: GPUDevice, spec: NetworkBurnSpec, species: readonly string[] | undefined, units: NetUnits, t: NetBurnTargets): Promise<NetBurnPass> {
+    checkNetSpecies(species);
+    const { pipe: pending, cells, heat } = NetBurnPass.pipeline(d, spec, { comp: !!t.comp, leaves: !!t.leaves, groups: t.groups, slots: t.slots });
+    // The files (11 MB with the tables) come while the pass compiles.
+    const [pipe, w, hbuf] = await Promise.all([pending, loadNetWeights(), spec.tables !== false ? hybridBuffer(d) : null]);
     const uniform = d.createBuffer({ label: 'burn network', size: NET_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const buf = new ArrayBuffer(NET_UNIFORM_BYTES);
     new Float32Array(buf, 0, 8).set([
@@ -838,7 +843,7 @@ export class NetBurnPass {
           6: v(t.state[1 - s][0]), 7: v(t.state[1 - s][1]), 8: v(t.species[1 - q]), 9: uniform, 10: wbuf, 12: wtbuf,
         };
         if (t.comp) r[26] = v(t.comp);
-        if (heat.bound) r[11] = v(t.heat);
+        if (heat) r[11] = v(t.heat);
         if (hbuf) r[13] = hbuf;
         // The limiter reads each cell's size from it (burn_cell_dx), on or off: the code is there either way.
         if (t.blockTable) r[30] = t.blockTable;
