@@ -1537,9 +1537,10 @@ same.) This was the only way before, and after the mesh changes that lag shows. 
 companion of a common envelope, on six levels below a root of 32 cells, had their potential energy
 depart by up to 1.8% from its starting value and come back within 0.15 in time; at most 8 V-cycles
 a step in place of 3 cut that to 0.13%. Level by level, with 3 V-cycles, it stayed within 0.06%
-(validation `amr-gravity-in-order`). On an NVIDIA A40 that other runs shared, with three V-cycles,
-a step took about half as long level by level as with the levels together, on three, five and six
-levels. The dispatches grow with depth, so other GPUs may differ. With time bins the setting applies
+(validation `amr-gravity-in-order`). On an NVIDIA A40, with
+three V-cycles, a step took 31 ms level by level and 95 ms with the levels together on three levels
+(428 blocks), and 173 and 243 ms on five (4,908 blocks). The dispatches grow with depth, so other
+GPUs may differ. With time bins the setting applies
 to the solve that ends each cycle; those in between relax the levels together.
 
 ## 14. Coupling gravity to the gas
