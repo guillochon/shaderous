@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 
 // Shown in the page footer and in error reports, so a stale cached page is recognizable.
@@ -12,7 +13,24 @@ function build(): string {
   }
 }
 
+/**
+ * The shaders of a build, without their comments and indentation: half of what a visitor would
+ * otherwise download. The workers assemble none, so theirs is a text that fails to assemble.
+ */
+const shaderText = (inWorker: boolean) => ({
+  name: 'shader-text',
+  apply: 'build' as const,
+  enforce: 'pre' as const,
+  load(id: string) {
+    if (!id.endsWith('.wgsl?raw')) return;
+    const text = inWorker ? '#include <none in a worker (vite.config.ts)>' : readFileSync(id.slice(0, -4), 'utf8').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '\n');
+    return `export default ${JSON.stringify(text)}`;
+  },
+});
+
 export default defineConfig({
+  plugins: [shaderText(false)],
+  worker: { plugins: () => [shaderText(true)] },
   define: { __BUILD__: JSON.stringify(build()) },
   base: './', // relative asset paths, so the build works under a GitHub Pages subpath
   server: {
