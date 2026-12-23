@@ -4,6 +4,7 @@
 // profile). Nothing here looks at the page but the plot, which draws into a canvas it is given.
 
 import { FIELDS, MASS_FRACTION_FIELD } from '../problems/types';
+import { unzoomedMap, type GlobeZoom } from '../sphere/grid';
 import { fmt3 } from './diag_plot';
 
 export type Vec3 = [number, number, number];
@@ -506,14 +507,14 @@ export function globeAlong(a: readonly number[], b: readonly number[], t: number
   const [c, s] = [Math.cos(t * angle), Math.sin(t * angle)];
   return p.map((v, i) => c * v + (s * e[i]) / l) as Vec3;
 }
-/** A great-circle line: its samples' places on the map, and how far each lies from the start on a planet of this radius. */
-export function globeLine(a: readonly number[], b: readonly number[], count: number, radius: number): { points: Float32Array<ArrayBuffer>; s: Float64Array } {
+/** A great-circle line: its samples' places on the map (of the even grid, where `zoom` crowds the cells around a place), and how far each lies from the start on a planet of this radius. */
+export function globeLine(a: readonly number[], b: readonly number[], count: number, radius: number, zoom: GlobeZoom | null = null): { points: Float32Array<ArrayBuffer>; s: Float64Array } {
   const points = new Float32Array(4 * count);
   const length = globeAngle(a, b) * radius;
   const s = new Float64Array(count);
   for (let i = 0; i < count; i++) {
     const t = count > 1 ? i / (count - 1) : 0;
-    points.set(globePlace(globeAlong(a, b, t)), 4 * i);
+    points.set(unzoomedMap(zoom, globePlace(globeAlong(a, b, t))), 4 * i);
     s[i] = t * length;
   }
   return { points, s };

@@ -43,6 +43,8 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
   const kelvin: [number, number] = [Infinity, -Infinity];
   const c = Math.cos(TILT);
   const s = Math.sin(TILT);
+  const over = chosen.flow === 'atlantic' ? (chosen.stormLon! * Math.PI) / 180 : chosen.terrain === 'mountain' ? -Math.PI / 2 : 0;
+  const seen = [Math.cos(over), Math.sin(over)];
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const across = (2 * (i + 0.5)) / size - 1;
@@ -51,8 +53,8 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
       if (d2 >= 1) continue;
       const out = Math.sqrt(1 - d2);
       const ahead = out * c - b * s;
-      // (The lone mountain is seen from over its own longitude, 90 degrees west.)
-      const [x, a] = chosen.terrain === 'mountain' ? [across, -ahead] : [ahead, across];
+      // (The lone mountain is seen from over its own longitude, 90 degrees west, and a storm in the Atlantic from over its.)
+      const [x, a] = [ahead * seen[0] - across * seen[1], ahead * seen[1] + across * seen[0]];
       const z = out * s + b * c;
       const q = air?.(x, a, z);
       if (q) {
@@ -80,7 +82,7 @@ function airPictures(spec: SetupSpec) {
   const K = air.layers;
   const sigma = airLevels(K);
   const out = new Float64Array(5 * K);
-  const at = spec.domain!.globe!.flow === 'cyclone' ? 0.95 : 0.25;
+  const at = ['cyclone', 'atlantic'].includes(spec.domain!.globe!.flow!) ? 0.95 : 0.25;
   const jet = Array.from({ length: K }, (_, k) => Math.abs(0.5 * (sigma[k] + sigma[k + 1]) - at)).reduce((b, d, k, a) => (d < a[b] ? k : b), 0);
   const table = air.drive && driveTable(air.drive).table;
   const vapor = new Float64Array(K);

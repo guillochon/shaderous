@@ -32,7 +32,7 @@ export function airVolumeBytes(n: number): number {
 export function globeBytes(n: number, layers = 0): number {
   const [w, h] = globeMap(n);
   const cells = 10 * n * n + 2;
-  if (layers) return 56 * cells * layers + Math.max(264 * cells, Math.min(264 * cells * layers, 2 ** 28)) + 450 * cells + 52 * w * h + airVolumeBytes(n);
+  if (layers) return 56 * cells * layers + Math.max(264 * cells, Math.min(264 * cells * layers, 2 ** 28)) + 522 * cells + 52 * w * h + airVolumeBytes(n);
   return 624 * (10 * n * n + 2) + 52 * w * h;
 }
 
@@ -55,6 +55,9 @@ export function globeUnsupported(c: SimConfig): string | null {
     const saved = c.restart.globe;
     if (!saved) return 'a saved state of a planet, which this is not (it has no ShaderousGlobe)';
     if (saved.info.n !== c.n || saved.info.layers !== (p.globe.layers ?? 0)) return `the grid that the state was saved on: ${saved.info.n} cells a side and ${saved.info.layers || 1} layers, not ${c.n} and ${p.globe.layers || 1}`;
+    const [was, now] = [saved.info.zoom, p.globe.zoom?.(c.params)];
+    const same = !was === !now && (!was || !now || [...now.at, now.by].every((v, i) => Math.abs(v - was[i]) < 1e-5 * Math.max(1, Math.abs(v))));
+    if (!same) return 'the place that the cells of the saved state crowd around, and as strongly';
   }
   if (p.hyper || p.mhd || p.species?.length || p.shear || p.cosmology || p.quantum || p.burn || p.damping || p.rotation) return 'the layer alone: no magnetic field, species, burning or other frames';
   if (p.geometry && p.geometry !== 'cartesian') return 'no other coordinates';

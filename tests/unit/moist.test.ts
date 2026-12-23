@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { RefAtmosphere } from '../../src/reference/atmosphere';
 import { airLevels, meanExner, type AirSpec } from '../../src/sphere/air';
 import { cyclone } from '../../src/sphere/cyclone';
-import { buildGlobe } from '../../src/sphere/grid';
-import { moistColumn, saturation, seaTemperature, VAPOR, type AirMoist } from '../../src/sphere/moist';
+import { buildGlobe, zoomOn } from '../../src/sphere/grid';
+import { airFlow } from '../../src/sphere/flows';
+import { globeWeights } from '../../src/sphere/fit';
+import { aroundTable, mixSideways, moistColumn, saturation, seaTemperature, VAPOR, type AirMoist } from '../../src/sphere/moist';
 
 const K = 30;
 const air = cyclone(K);
@@ -101,5 +103,84 @@ describe('the seed of a hurricane', () => {
     expect(Math.abs(r.groundPressure().reduce((a, b) => Math.min(a, b)) - low0)).toBeLessThan(1.5e-3);
     expect(r.q.reduce((a, b) => Math.max(a, b))).toBeLessThanOrEqual(3e-6 + 1e-14);
     expect(r.rain.reduce((a, b) => Math.max(a, b))).toBe(0);
+  });
+});
+
+describe('sideways mixing', () => {
+  it('spreads wind, heat and vapor without making any, and leaves even air alone', () => {
+    const g = buildGlobe(16, zoomOn(20, 40, 4));
+    const w = globeWeights(g, 'quadratic');
+    const N = g.cells;
+    const strong: AirMoist = { ...air.moist!, sideways: 3e5 };
+    // (Half the ground is 80 m higher, across which less heat and vapor pass.)
+    const around = aroundTable(g, Float64Array.from({ length: N }, (_, c) => (g.center[3 * c] > 0 ? 80 * air.gravity : 0)), air);
+    const make = (f: (c: number, i: number) => number) => {
+      const u = new Float64Array(4 * N);
+      const [h, q] = [new Float64Array(N), new Float64Array(N)];
+      for (let c = 0; c < N; c++) {
+        const [x, y, z] = g.center.subarray(3 * c, 3 * c + 3);
+        u[4 * c] = 0.05 * (1 + 0.1 * f(c, 0));
+        u.set([-y, x, 0].map((v) => u[4 * c] * v * (1 + f(c, 1)) * (1 - z * z)), 4 * c + 1);
+        h[c] = 1 + 0.1 * f(c, 2);
+        q[c] = 0.01 * (1 + f(c, 3));
+      }
+      return { u, h, q };
+    };
+    const noise = (c: number, i: number) => Math.sin(12.9898 * (c + 1) * (i + 1)) * 0.5;
+    const s = make(noise);
+    const sums = () => {
+      const o = [0, 0, 0, 0, 0, 0];
+      for (let c = 0; c < N; c++) {
+        const [a, d] = [g.area[c], s.u[4 * c]];
+        [d, s.u[4 * c + 1], s.u[4 * c + 2], d * s.h[c], d * s.q[c], d * s.q[c] ** 2].forEach((v, i) => { o[i] += a * v; });
+      }
+      return o;
+    };
+    const a = sums();
+    for (let i = 0; i < 5; i++) mixSideways(g, w.grad, around, strong, air, s.u, s.h, s.q, 0.01);
+    const b = sums();
+    // (To the single precision of the table of the cells' surroundings.)
+    for (const i of [0, 3, 4]) expect(b[i] / a[i]).toBeCloseTo(1, 10);
+    for (const i of [1, 2]) expect(Math.abs(b[i] - a[i])).toBeLessThan(1e-9);
+    expect(b[5]).toBeLessThan(0.99 * a[5]);
+    // Solid rotation bends nothing.
+    const turning = make(() => 0);
+    for (let c = 0; c < N; c++) turning.u.set([-g.center[3 * c + 1], g.center[3 * c], 0].map((v) => 0.05 * v), 4 * c + 1);
+    const was = turning.u.slice();
+    mixSideways(g, w.grad, around, { ...strong, sideways: 3e4 }, air, turning.u, turning.h, turning.q, 0.001);
+    expect(turning.u.reduce((m, v, i) => Math.max(m, Math.abs(v - was[i])), 0)).toBeLessThan(1e-6);
+  });
+  it('mixes the lowest air at least 600 m deep', () => {
+    const run = (deep: number) => { const c = column(); moistColumn(c, air, { ...air.moist!, deep }, 0.2, true, 0.02); return Math.abs(c.q[K - 1] - c.q[K - 4]); };
+    expect(run(600)).toBeLessThan(0.9 * run(0));
+  });
+});
+
+describe('the storm in the Atlantic', () => {
+  const spec = airFlow({ flow: 'atlantic', layers: 10 });
+  const at = (lon: number, lat: number) => {
+    const [a, b] = [(lon * Math.PI) / 180, (lat * Math.PI) / 180];
+    const r = [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)] as const;
+    const s = new Float64Array(50);
+    const q = new Float64Array(10);
+    spec.init.sample(...r, s, spec.init.ground!(...r));
+    spec.moist!.vapor(...r, q);
+    const wind = (k: number) => [5 * k + 1, 5 * k + 2, 5 * k + 3].map((i) => s[i] / s[5 * k] / spec.speed);
+    return { ps: Array.from({ length: 10 }, (_, k) => s[5 * k]).reduce((x, y) => x + y, 0), q, wind, east: (k: number) => { const v = wind(k); return Math.cos(a) * v[1] - Math.sin(a) * v[0]; } };
+  };
+  it('has its lowest pressure where it is put, trade winds south of it, and vapor under saturation', () => {
+    expect(at(-56.5, 20.5).ps).toBeLessThan(at(-56.5, 27).ps - 0.008);
+    expect(at(-150, 14).east(8)).toBeLessThan(-2);
+    expect(at(-150, 45).east(8)).toBeGreaterThan(5);
+    for (const [x, y] of [[-56.5, 20.5], [-75, 28], [-100, 40], [90, 32], [0, -89]] as const) for (const v of at(x, y).q) { expect(v).toBeGreaterThan(0); expect(v).toBeLessThan(0.025); }
+    expect(spec.init.ground!(...([Math.cos(0.7) * Math.cos(-1.85), Math.cos(0.7) * Math.sin(-1.85), Math.sin(0.7)] as const)) / spec.gravity).toBeGreaterThan(800);
+  });
+  it('stays in balance over the land for a while', () => {
+    const calm: AirSpec = { ...airFlow({ flow: 'atlantic', layers: 10, depth: 0 }) };
+    const r = new RefAtmosphere(buildGlobe(16), { ...calm, moist: { ...calm.moist!, exchange: 0, friction: false, vapor: (_x, _y, _z, out) => out.fill(0) } });
+    const top = () => { let m = 0; for (let i = 0; i < r.h.length; i++) m = Math.max(m, Math.hypot(r.u[4 * i + 1], r.u[4 * i + 2], r.u[4 * i + 3]) / r.u[4 * i] / calm.speed); return m; };
+    const first = top();
+    for (let i = 0; i < 40; i++) r.step();
+    expect(top()).toBeLessThan(2 * first + 5);
   });
 });

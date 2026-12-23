@@ -39,6 +39,7 @@ export const PRESET_ORDER: readonly string[] = [
   'hot-jupiter-layers',
   'storm-track',
   'hurricane',
+  'hurricane-atlantic',
   'earth-climate',
   'earth-mountains',
   'earth-rain',

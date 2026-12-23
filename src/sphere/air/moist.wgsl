@@ -4,7 +4,8 @@
 struct Moist {
   sea: f32, poles: f32, width: f32, exchange: f32,
   friction: f32, speed: f32, R: f32, cp: f32,
-  g: f32, shore: f32, days: f32, _pad: f32,
+  g: f32, shore: f32, days: f32, deep: f32,  // deep: the least depth whose turbulence mixes the lowest air, m
+  length2: f32, _p0: f32, _p1: f32, _p2: f32, // (mix_rate.wgsl)
 }
 @group(0) @binding(1) var<storage, read_write> U: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> HEAT: array<f32>;
@@ -80,7 +81,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     VAPOR[b] = (VAPOR[b] + w * saturation(1.0e5 * p, sea)) / (1.0 + w);
   }
   // The mixing between neighbors, at the step's end: down the column, and back up. U holds the wind meanwhile, HEAT the potential temperature.
-  let strength = wind * za * s;
+  let strength = wind * max(za, M.deep) * s;
   var up = 0.0;
   var e1 = 0.0;
   var e2 = 0.0;

@@ -9,6 +9,7 @@
 struct Find {
   n: vec4<u32>,
   tri: array<vec4<f32>, 60>,
+  zoom: vec4<f32>,
 }
 @group(0) @binding(6) var<uniform> FIND: Find;
 @group(0) @binding(7) var WIND: texture_3d<f32>;
@@ -22,8 +23,7 @@ const MOST = 320;
 
 fn air_at(p: vec3<f32>) -> f32 {
   let l = length(p);
-  let q = p / l;
-  return textureSampleLevel(AIR, WRAP, vec3<f32>(atan2(q.y, q.x) / (2.0 * PI) + 0.5, asin(clamp(q.z, -1.0, 1.0)) / PI + 0.5, (l - R) / C.gh.x), 0.0).r;
+  return textureSampleLevel(AIR, WRAP, vec3<f32>(globe_map_place(p / l), (l - R) / C.gh.x), 0.0).r;
 }
 
 // The contour levels are evenly spaced on the color scale here, or for a field of either sign to both sides of zero
@@ -72,7 +72,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     let lat = asin(clamp(g.z, -1.0, 1.0));
     let line = max(ruled(lat, length(vec2<f32>(dot(n, gx), dot(n, gy)))), ruled(atan2(g.y, g.x), length(vec2<f32>(dot(e, gx), dot(e, gy))) / rc) * step(abs(lat), 1.4));
     ground = select(vec3<f32>(0.13, 0.155, 0.2), vec3<f32>(0.78, 0.8, 0.83), pale);
-    if (C.gh.z > 0.0) { ground *= relief(g, C.up.xyz - C.right.xyz); }
+    if (C.gh.z > 0.0) { ground = relieved(ground, g, C.up.xyz - C.right.xyz, max(length(gx), length(gy))); }
     ground = mix(ground, select(vec3<f32>(0.75), vec3<f32>(0.3), pale), 0.35 * line * C.bg.w * smoothstep(0.05, 0.3, facing));
     ground *= (0.45 + 0.55 * sqrt(facing)) * daylight(g);
   }
@@ -117,7 +117,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
         let east = normalize(cross(vec3<f32>(0.0, 0.0, 1.0), up) + vec3<f32>(1.0e-6, 0.0, 0.0));
         let north = cross(up, east);
         // Its slope, over a texel or two of the map and of the height.
-        let w = 0.012;
+        let w = 0.012 / globe_zoom_at(up);
         let wz = 0.05 * C.gh.x;
         let grad = east * (air_at(h + w * east) - air_at(h - w * east)) / w + north * (air_at(h + w * north) - air_at(h - w * north)) / w
           + up * (air_at(up * min(length(h) + wz, top)) - air_at(up * max(length(h) - wz, R))) / wz;

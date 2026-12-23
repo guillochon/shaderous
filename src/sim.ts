@@ -713,7 +713,7 @@ export interface Simulation {
   readonly globeFind?: GPUBuffer;
   /**
    * ... and what its views draw over the colors (render/globe_look.wgsl): the map that holds the wind, the ground's height on the same map,
-   * and at a time: how steep to draw the relief and of what (1 the ground, 0 the layer's surface; steepness 0: there is none), the
+   * and at a time: how steep to draw the relief and of what (the height of a shore, for the ground; 0, the layer's surface; steepness 0: there is none), the
    * direction of the star over the equator, and the fastest wind.
    */
   readonly globeLook?: { wind: GPUTexture; ground: GPUTexture; at(t: number): { relief: [number, number]; star: [number, number]; fastest: number } };

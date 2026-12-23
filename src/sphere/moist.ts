@@ -5,6 +5,7 @@
 // The heat that a layer holds is then cp times its virtual potential temperature, so that the dry equations carry moist air:
 // T (1 + 0.608 q) = H Pi / cp, with q the share of vapor in the air's mass.
 import { meanExner, type AirSpec } from './air';
+import type { GlobeGrid } from './grid';
 
 export interface AirMoist {
   /** The sea's temperature, K: `sea` at the equator, `poles` toward the poles, as a bell of `width` radians of latitude (0: even). */
@@ -15,6 +16,10 @@ export interface AirMoist {
   exchange: number;
   /** Whether the ground slows the wind and the lowest air mixes it (else AirSpec.drive's drag does). */
   friction: boolean;
+  /** The least depth, m, whose turbulence mixes the lowest air: that of the lowest layer, where it is more. Eddies are not as thin as a layer may be. */
+  deep: number;
+  /** The length, m, of the sideways eddies that mix wind, heat and vapor along the layers where the wind changes from place to place (0: none). */
+  sideways: number;
   /** The share of vapor each layer starts with, from the top, over a point of the unit sphere. */
   vapor: (x: number, y: number, z: number, out: Float64Array) => void;
   /** Gas constant, heat capacity (J/kg/K) and gravity (m/s^2). */
@@ -22,6 +27,11 @@ export interface AirMoist {
   cp: number;
   g: number;
 }
+
+/** What a planet's moist air takes: the mixing near the ground at least 600 m deep (for an exchange of 0.0011: the two are multiplied), and Smagorinsky's length. */
+export const TURBULENCE = { deep: 600, sideways: 3000 };
+/** A step of this height (m) between two cells' ground: across it the layers' heat and vapor hardly mix, since they lie at other heights. */
+const SLOPE = 100;
 
 export const VAPOR = { latent: 2.5e6, R: 461.5, at: 273.16, pressure: 610.78, lighter: 0.608 };
 /** The days over which the rain shown is averaged. */
@@ -34,10 +44,74 @@ export const saturation = (p: number, T: number, R: number): number => ((R / VAP
 
 export const seaTemperature = (m: AirMoist, z: number): number => m.poles + (m.sea - m.poles) * (m.width > 0 ? Math.exp(-0.5 * (Math.asin(Math.min(1, Math.max(-1, z))) / m.width) ** 2) : 1);
 
+/** The length of the sideways mixing on the unit sphere. */
+const sidewaysLength = (m: AirMoist, air: AirSpec) => (m.sideways * air.speed) / 86400 / air.radius;
+
+/**
+ * What the sideways mixing knows of the grid: for each cell its six neighbors (-1: none), what each side conducts (its length over the
+ * distance between the two cells and the cell's area), and the share of heat and vapor that the ground's slope between them leaves to mix. 72 bytes a cell.
+ */
+export function aroundTable(g: GlobeGrid, ground: ArrayLike<number>, air: AirSpec): ArrayBuffer {
+  const b = new ArrayBuffer(72 * g.cells);
+  const [u, f] = [new Uint32Array(b), new Float32Array(b)];
+  const C = g.center;
+  for (let c = 0; c < g.cells; c++) {
+    for (let j = 0; j < 6; j++) {
+      const m = g.nbr[6 * c + j];
+      u[18 * c + j] = m;
+      if (m < 0) continue;
+      f[18 * c + 6 + j] = g.length[g.cellEdge[6 * c + j]] / Math.hypot(C[3 * m] - C[3 * c], C[3 * m + 1] - C[3 * c + 1], C[3 * m + 2] - C[3 * c + 2]) / g.area[c];
+      f[18 * c + 12 + j] = Math.exp(-(((ground[m] - ground[c]) / air.gravity / SLOPE) ** 2));
+    }
+  }
+  return b;
+}
+
+/**
+ * The sideways turbulent mixing of one layer over a step of `dt` days (Smagorinsky 1963): wind, heat and vapor spread with a
+ * viscosity of the length squared times the rate at which the wind is deformed. src/sphere/air/mix_rate.wgsl and mix.wgsl are the same.
+ */
+export function mixSideways(g: GlobeGrid, grad: ArrayLike<number>, around: ArrayBuffer, m: AirMoist, air: AirSpec, u: Float64Array | Float32Array, h: Float64Array | Float32Array, q: Float64Array, dt: number) {
+  const N = g.cells;
+  const f = new Float32Array(around);
+  const length2 = sidewaysLength(m, air) ** 2;
+  const rate = new Float64Array(N);
+  const v = (c: number, a: number) => u[4 * c + 1 + a] / u[4 * c];
+  for (let c = 0; c < N; c++) {
+    const G = new Float64Array(9);
+    let most = 0;
+    for (let j = 0; j < 6; j++) {
+      const b = g.nbr[6 * c + j];
+      if (b < 0) continue;
+      most += f[18 * c + 6 + j];
+      for (let i = 0; i < 3; i++) for (let a = 0; a < 3; a++) G[3 * i + a] += (v(b, i) - v(c, i)) * grad[18 * c + 3 * j + a];
+    }
+    const [x, y, z] = [g.center[3 * c], g.center[3 * c + 1], g.center[3 * c + 2]];
+    const turn = x * (G[7] - G[5]) + y * (G[2] - G[6]) + z * (G[3] - G[1]);
+    const open = G[0] + G[4] + G[8];
+    const bend = Math.sqrt(Math.max(0, 2 * G.reduce((s, e) => s + e * e, 0) - turn * turn - open * open));
+    rate[c] = Math.min(((length2 * bend) / air.radius) * dt, 0.5 / most);
+  }
+  const was = [Float64Array.from(u), Float64Array.from(h), Float64Array.from(q)];
+  for (let c = 0; c < N; c++) {
+    const d = was[0][4 * c];
+    for (let j = 0; j < 6; j++) {
+      const b = g.nbr[6 * c + j];
+      if (b < 0) continue;
+      const w = f[18 * c + 6 + j] * 0.25 * (rate[c] + rate[b]) * (d + was[0][4 * b]);
+      const s = (w * f[18 * c + 12 + j]) / d;
+      for (let a = 1; a < 4; a++) u[4 * c + a] += w * (was[0][4 * b + a] / was[0][4 * b] - was[0][4 * c + a] / d);
+      h[c] += s * (was[1][b] - was[1][c]);
+      q[c] += s * (was[2][b] - was[2][c]);
+    }
+  }
+}
+
 /** src/sphere/air/moist.wgsl Moist. */
+export const MOIST_BYTES = 64;
 export function moistUniform(m: AirMoist, air: AirSpec): ArrayBuffer {
-  const b = new ArrayBuffer(48);
-  new Float32Array(b).set([m.sea, m.poles, m.width, m.exchange, m.friction ? 1 : 0, air.speed, m.R, m.cp, m.g, SHORE, RAIN_DAYS, 0]);
+  const b = new ArrayBuffer(MOIST_BYTES);
+  new Float32Array(b).set([m.sea, m.poles, m.width, m.exchange, m.friction ? 1 : 0, air.speed, m.R, m.cp, m.g, SHORE, RAIN_DAYS, m.deep, sidewaysLength(m, air) ** 2]);
   return b;
 }
 
@@ -98,7 +172,7 @@ export function moistColumn(c: MoistColumn, a: AirSpec, m: AirMoist, z: number, 
     const p = 1e5 * top[k];
     const near = p > 85000 ? 1 : Math.exp(-(((85000 - p) / 10000) ** 2));
     const rho = p / (m.R * 0.5 * (T[k - 1] * (1 + VAPOR.lighter * q0[k - 1]) + T[k] * (1 + VAPOR.lighter * q0[k])));
-    return (near * wind * za * s * (m.g * rho) ** 2) / (pm[k] - pm[k - 1]);
+    return (near * wind * Math.max(za, m.deep) * s * (m.g * rho) ** 2) / (pm[k] - pm[k - 1]);
   };
   const q0 = q.slice();
   let up = 0;

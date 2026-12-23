@@ -95,7 +95,7 @@ src/
                owns; its FFT, kick and Poisson passes, and the pass that draws it as a fluid
   sphere/      weather on a globe: the Goldberg grid and its tables, the shallow-water passes, and
                the runs, a kind of their own beside the uniform grid and the mesh (globe_run.ts): one
-               layer (sphere_run.ts), or dry air in many (air_run.ts and air/, set up by air.ts)
+               layer (sphere_run.ts), or air in many, dry or moist (air_run.ts and air/, set up by air.ts)
   species/     packing and bookkeeping of mass fractions
   amr/         block tree (tree.ts), atlas passes and the adaptive driver (amr_sim.ts);
                gravity/ for the Poisson solve on blocks
@@ -501,7 +501,8 @@ directly. Nothing is copied to the CPU.
     it covers.
 - **Globe** (`globe.wgsl`): a run on a globe (`src/sphere/`) seen as one. Each pixel's ray meets the
   sphere, and the cell there is found by the halving that made the grid. After each batch a pass
-  resamples the cells onto a map of longitude and latitude, which the slice view, the query tool
+  resamples the cells onto a map of longitude and latitude (those of the even grid, where the cells crowd
+  around a place: `globe_map_place` in `sphere/find.wgsl` converts), which the slice view, the query tool
   and the color range read as any 2D run.
 - **Atmosphere** (`air_volume.wgsl`): a globe's air in many layers seen in depth. On each frame it is
   shown, `src/sphere/air_volume.ts` takes the field at 40 even heights over every cell, then onto a

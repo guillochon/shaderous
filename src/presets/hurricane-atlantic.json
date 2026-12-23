@@ -1,0 +1,106 @@
+{
+  "format": "shaderous-setup",
+  "version": 1,
+  "id": "hurricane-atlantic",
+  "name": "A hurricane in the Atlantic",
+  "group": "Weather on a planet",
+  "blurb": "A weak storm east of the Caribbean drifts west in the trade winds over a warm sea. Within three days it is a hurricane with an eye, and on the sixth day it comes ashore on the East Coast of the United States and fades.",
+  "about": [
+    "Most of the hurricanes that reach North America start as weak storms far out over the tropical Atlantic. The trade winds carry them west. On the way they draw heat from the warm sea, and some of them grow. Near the coast they often turn north around the edge of a large area of high pressure that sits over the ocean, and that turn decides who is in the way.\n\nThis setup starts such a storm east of the Caribbean, over a planet with the Earth's land. In the first day the storm gathers itself, and rain sets in near its center. By the third day it is a strong hurricane with a calm eye. It passes north of the Bahamas, turns toward the coast, and comes ashore in the southeastern United States on the sixth day. Over land it has no warm water to feed on, and it fades.\n\nThe colors show the speed of the wind a little over a kilometer above the sea, and the white lines are the coasts. Move the storm's starting place and run it again: from a few degrees farther north, it turns out to sea. Cool the sea by seven degrees, and two days later the storm is still as weak as it was. This is an invented storm in invented weather. It is not a forecast, and not a copy of any storm that happened. Other storms, some of them strong, grow by themselves elsewhere in the tropics, more of them than on the real Earth.",
+    "The run solves the hydrostatic equations of moist air over a whole sphere, in 30 layers that move with the air. A layer has the mass $\\delta p$ (the pressure across it), the wind $\\mathbf{v}$, the share of vapor $q$ and the virtual potential temperature $\\theta_v = \\theta\\,(1 + 0.608\\,q)$:\n\n$$\\frac{\\partial\\,\\delta p}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\mathbf{v}) = 0$$\n\n$$\\frac{\\partial(\\delta p\\,q)}{\\partial t} + \\nabla\\cdot(\\delta p\\,q\\,\\mathbf{v}) = \\delta p\\,(E - C)$$\n\n$$\\frac{\\partial(\\delta p\\,\\theta_v)}{\\partial t} + \\nabla\\cdot(\\delta p\\,\\theta_v\\,\\mathbf{v}) = \\delta p\\,Q$$\n\n$$\\frac{\\partial \\mathbf{v}}{\\partial t} + \\mathbf{v}\\cdot\\nabla\\mathbf{v} = -2\\Omega\\sin\\phi\\,\\hat{\\mathbf{r}}\\times\\mathbf{v} - \\nabla\\Phi - c_p\\theta_v\\,\\nabla\\Pi + \\mathbf{D}$$\n\nHere $\\phi$ is the latitude, $\\Phi$ the height times gravity, and $\\Pi = (p/p_0)^\\kappa$. The air has $R = 287$ and $c_p = 1004.5$ J/kg/K. The planet has the Earth's radius, spin and gravity, and its land at the mean height of every square of a degree (ETOPO1). There are no boundaries: the grid covers the whole sphere.\n\nEach layer has 40,962 cells, which crowd around a place at 28° north and 75.5° west. They are 19 km apart there, 41 km where the storm starts, and 690 km on the far side of the planet. The transformation that draws them together is that of Schmidt (1977), with a factor of 6.\n\nThe storm at the start is the balanced vortex of Reed & Jablonowski (2011), made wider and deeper. Its center is at 20.5° north and 56.5° west, 14 hPa below the air around it, and its size is 400 km. The air has a virtual temperature that falls by 7 K a kilometer up to 15 km, and vapor of 21 g/kg at the sea that thins out with height.\n\nThe winds around the storm are ours. They have trade winds of 4 m/s near 14° of latitude, westerlies of 10 m/s near 45°, a high centered at 36° north and 60.5° west, and weak random eddies, each in balance with its pressure. The air is drier or moister in random patches, which make showers and clouds away from the storm. The patches are the same in every run.\n\nThe water follows the simple physics of Reed & Jablonowski (2012). Vapor over saturation rains out at once and heats the air ($C$, and with it $Q$). The sea is at 303.15 K at the equator and falls to 292 K toward the poles. It gives vapor ($E$) and heat in proportion to the wind, with a coefficient of 0.0011, and it slows the wind ($\\mathbf{D}$). Land gives neither heat nor vapor.\n\nTwo parts of the turbulence are ours. The mixing near the ground acts as if its eddies were 600 m deep, where Reed & Jablonowski take the height of the lowest layer's middle. Along each layer, wind, heat and vapor mix with the viscosity of Smagorinsky (1963), $\\nu = \\ell^2 |S|$. Here $\\ell = 3$ km, and $|S|$ is the rate at which the wind is deformed.\n\nIn our test the wind at 850 hPa was 38 m/s after 1 day, 69 m/s after 3 and 65 m/s after 4, when the pressure at the center was lowest, at 949 hPa. The center crossed the coast of the Carolinas near 33° north at about day 6. A storm at this resolution is not converged. Its eye is a few cells wide, larger than most real ones, and its strongest winds lie too far from the center. The path depends on the resolution too.\n\nThere are no clouds that drift, no ice and no sunlight, and the storm does not cool the sea. The mass of the rain is not taken out of the air's pressure. Showers are smaller than a cell, so rain that should fall in many of them falls in single cells instead. That is one reason why too many storms form.",
+    "**Physics:** Wikipedia, Atlantic hurricane, on the winds that [steer](https://en.wikipedia.org/wiki/Atlantic_hurricane#Steering_factors) these storms, and Tropical cyclone, on their [structure](https://en.wikipedia.org/wiki/Tropical_cyclone#Structure).\n\n**Numerics and code:** Harris et al. (2021), [A Scientific Description of the GFDL Finite-Volume Cubed-Sphere Dynamical Core](https://github.com/NOAA-GFDL/GFDL_atmos_cubed_sphere/blob/main/docs/fv3_technical_2021.pdf), section 5.1 (page 40) on layers that move with the air, section 8.4 (page 75) on Smagorinsky's mixing, and section 11.1 (page 93) on a grid drawn toward one place. The DCMIP 2016 workshop's Fortran, [tropical_cyclone_test.f90](https://github.com/ClimateGlobalChange/DCMIP2016/blob/master/interface/tropical_cyclone_test.f90) for the vortex and [simple_physics_v6.f90](https://github.com/ClimateGlobalChange/DCMIP2016/blob/master/interface/simple_physics_v6.f90) for the rain, the sea and the mixing.\n\n**Research:** Reed & Jablonowski (2012), [Idealized tropical cyclone simulations of intermediate complexity: A test case for AGCMs](https://hdl.handle.net/2027.42/96307), the source of the vortex's setting and of the physics of the water."
+  ],
+  "domain": {
+    "ndim": 2,
+    "n": 64,
+    "supports2d": true,
+    "globe": {
+      "flow": "atlantic",
+      "layers": 30,
+      "sea": 303.15,
+      "depth": 14,
+      "stormLat": 20.5,
+      "stormLon": -56.5,
+      "terrain": "earth",
+      "relief": 1,
+      "zoom": 6,
+      "zoomLat": 28,
+      "zoomLon": -75.5,
+      "radius": 6371.22,
+      "day": 23.934
+    },
+    "bc": {
+      "lo": [
+        0,
+        0,
+        0
+      ],
+      "hi": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "physics": {
+    "eos": "barotropic",
+    "eosParams": {
+      "gamma": 2
+    },
+    "gravity": "off"
+  },
+  "run": {
+    "tEnd": null
+  },
+  "featured": [
+    {
+      "path": "domain.globe.sea",
+      "id": "sea",
+      "label": "Sea (K)",
+      "min": 285,
+      "max": 306,
+      "step": 1,
+      "tip": "The temperature of the sea at the equator: 303 K is 30 °C. It falls toward the poles"
+    },
+    {
+      "path": "domain.globe.depth",
+      "id": "depth",
+      "label": "First storm (hPa)",
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "tip": "How far the pressure in the weak storm at the start lies below the air around it. At 0 there is no storm to grow"
+    },
+    {
+      "path": "domain.globe.stormLat",
+      "id": "stormLat",
+      "label": "Storm’s latitude",
+      "min": 8,
+      "max": 35,
+      "step": 0.5,
+      "tip": "Where the weak storm starts, in degrees north. The winds around it stay as they are, so it takes another path"
+    },
+    {
+      "path": "domain.globe.stormLon",
+      "id": "stormLon",
+      "label": "Storm’s longitude",
+      "min": -95,
+      "max": -20,
+      "step": 0.5,
+      "tip": "Where the weak storm starts, in degrees east: -56.5 is 56.5 degrees west"
+    }
+  ],
+  "view": {
+    "field": 4,
+    "log": false,
+    "colormap": "inferno",
+    "mode": "volume",
+    "yaw": -1.2,
+    "pitch": 0.5,
+    "dist": 1.05,
+    "relief": true,
+    "level": 850,
+    "lo": 0,
+    "hi": 0.8
+  }
+}

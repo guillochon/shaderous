@@ -26,9 +26,14 @@ What changed in each release of Shaderous. A release's section here is the body 
   --planets` draws random planets.
 - **Rain and hurricanes.** Air in many layers can hold water: vapor that the wind carries, rain with the heat that it frees, a sea that evaporates, and
   mixing near the ground, after the simple physics of Reed & Jablonowski (2012). Two presets: `hurricane`, a weak storm over a sea at 29 °C that
-  grows to 50 m/s in days, and `earth-rain`, the heated Earth with a belt of rain on the equator, dry belts beside it and faster jets, as in the test of
+  grows to 66 m/s in days, and `earth-rain`, the heated Earth with a belt of rain on the equator, dry belts beside it and faster jets, as in the test of
   Thatcher & Jablonowski (2016). New fields show the vapor and the rain. Settings `domain.globe.moist`, `sea` and `depth`; the `air-water-reference`, `air-cyclone` and
   `air-moist-climate` validation tests.
+- **A hurricane in the Atlantic, on a grid that crowds around a place.** The preset `hurricane-atlantic` starts a weak storm east of the Caribbean, in the trade winds and over the Earth's land. The sliders set
+  where it starts, how deep it is and how warm the sea is. Any planet can now have its cells up to 10 times smaller around a place of your choice (`domain.globe.zoom`, `zoomLat`, `zoomLon`; the `air-zoom` validation test).
+  Relief draws the coasts, and a setup can open with it (`view.relief`) and with the camera at a longitude (`view.yaw`).
+- **Better storms.** On every planet with rain, the turbulence near the sea has a least strength, that of eddies 600 m deep, however thin the layers are, and wind, heat and vapor mix sideways where the wind changes
+  sharply (Smagorinsky 1963). Moist air also takes less time a step.
 - **Profiles on a planet.** The Profile tool and `profile()` work on the globe and its map: a line is an arc of a great circle, and its part behind the globe is
   hidden.
 - **Planets: wind, relief, night, and saved states.** The globe and the map can show arrows of the wind, the relief of the land or of a layer's surface, and the night side,

@@ -99,7 +99,7 @@ export class SphereRun extends GlobeRun {
   }
 
   protected heights() {
-    return this.uneven ? { buffer: this.b.nbr, first: 6 * this.grid.cells, highest: this.highest } : null;
+    return this.uneven ? { buffer: this.b.nbr, first: 6 * this.grid.cells, highest: this.highest, shore: 0.004 * this.highest } : null;
   }
   protected starStill(): boolean {
     return this.forcing.heat === 'locked';
@@ -290,7 +290,7 @@ export class SphereRun extends GlobeRun {
       }
       this.cur = 1 - q;
     }
-    if (count > 0) this.encodeMap(pass);
+    if (count > 0 && !this.unseen) this.encodeMap(pass);
     pass.end();
     return count;
   }

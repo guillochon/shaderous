@@ -1,6 +1,7 @@
 // The cell a direction lies in (src/sphere/grid.ts globeCellAt): the icosahedron's triangle, then which of its four
-// children, log2 n times. Requires FIND: { n: vec4<u32>, tri: array<vec4<f32>, 60> }, the 20
-// triangles' corners, two triangles to a diamond.
+// children, log2 n times. Requires FIND: { n: vec4<u32>, tri: array<vec4<f32>, 60>, zoom: vec4<f32> }, the 20
+// triangles' corners, two triangles to a diamond, and zoom: vec4<f32>, the place that the grid's cells crowd around and
+// how many times (1: an even grid).
 struct Found {
   a: vec3<f32>,
   b: vec3<f32>,
@@ -12,7 +13,34 @@ struct Found {
   d: i32,
 }
 
-fn globe_find(q: vec3<f32>) -> Found {
+// A point of the even grid drawn toward FIND.zoom's place, and back (src/sphere/grid.ts GlobeZoom).
+fn globe_scaled(q: vec3<f32>, F: f32) -> vec3<f32> {
+  let C = FIND.zoom.xyz;
+  let m = dot(q, C);
+  return normalize((1.0 - F + (1.0 + F) * m) * C + 2.0 * sqrt(F) * (q - m * C));
+}
+fn globe_zoomed(q: vec3<f32>) -> vec3<f32> {
+  if (FIND.zoom.w <= 1.0) { return q; }
+  return globe_scaled(q, 1.0 / (FIND.zoom.w * FIND.zoom.w));
+}
+fn globe_unzoomed(q: vec3<f32>) -> vec3<f32> {
+  if (FIND.zoom.w <= 1.0) { return q; }
+  return globe_scaled(q, FIND.zoom.w * FIND.zoom.w);
+}
+// How many times smaller the cells at a place are than the even grid's.
+fn globe_zoom_at(p: vec3<f32>) -> f32 {
+  if (FIND.zoom.w <= 1.0) { return 1.0; }
+  let F = FIND.zoom.w * FIND.zoom.w;
+  return 2.0 * FIND.zoom.w / (1.0 + F + (1.0 - F) * dot(p, FIND.zoom.xyz));
+}
+// The place of a point on the page's map, in fractions of it: longitude and latitude on the even grid.
+fn globe_map_place(p: vec3<f32>) -> vec2<f32> {
+  let q = globe_unzoomed(p);
+  return vec2<f32>(atan2(q.y, q.x) / 6.28318530718 + 0.5, asin(clamp(q.z, -1.0, 1.0)) / 3.14159265359 + 0.5);
+}
+
+fn globe_find(place: vec3<f32>) -> Found {
+  let q = globe_unzoomed(place);
   var best = -1.0e30;
   var t = 0u;
   for (var i = 0u; i < 20u; i++) {
@@ -46,6 +74,9 @@ fn globe_find(q: vec3<f32>) -> Found {
       f.a = ab; f.b = bc; f.c = ca; f.ia = iab; f.ib = ibc; f.ic = ica;
     }
   }
+  f.a = globe_zoomed(f.a);
+  f.b = globe_zoomed(f.b);
+  f.c = globe_zoomed(f.c);
   return f;
 }
 

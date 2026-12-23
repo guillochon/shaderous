@@ -9,6 +9,7 @@ import type { SetupSpec } from '../setup/spec';
 import type { ViewMode } from '../render/view_options';
 import type { GlobeForcing } from '../sphere/forcing';
 import type { AirSpec } from '../sphere/air';
+import type { GlobeZoom } from '../sphere/grid';
 import { cosmoUnits } from '../cosmo';
 
 /** A layer of fluid on a planet (Problem.globe). */
@@ -31,6 +32,8 @@ export interface GlobeSpec {
   layers?: number;
   /** ... and whether that air holds water. */
   moist?: boolean;
+  /** The place that the grid's cells crowd around. Absent or null: an even grid. */
+  zoom?: (params: Record<string, number>) => GlobeZoom | null;
 }
 
 /** A box on the D-dimensional solver (Problem.hyper). */
@@ -642,8 +645,8 @@ export interface Problem {
    * holds next to nothing to measure them by.
    */
   toolScale?: { rho: number; v: number };
-  /** Default view; `axis` is the slice normal in 3D (0 x, 1 y, 2 z), `pitch` the camera elevation in radians. */
-  view?: { level?: number; atHeight?: boolean; airVolume?: boolean; airHeight?: number; field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
+  /** Default view; `axis` is the slice normal in 3D (0 x, 1 y, 2 z), `pitch` the camera elevation and `yaw` its direction around the vertical in radians (over a planet, its longitude). */
+  view?: { level?: number; atHeight?: boolean; airVolume?: boolean; airHeight?: number; field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; yaw?: number; relief?: boolean; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
   /**
    * A magnetic field, which makes the run ideal MHD (mhd/mhd.ts). Units: the magnetic pressure
    * is B^2 / 2, so plasma beta is 2 p / B^2.

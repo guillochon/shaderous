@@ -11,7 +11,7 @@
 // pressure and Coriolis forces.
 import type { GlobeGrid } from '../sphere/grid';
 import { airLevels, airMeans, meanExner, vaporStart, type AirSpec } from '../sphere/air';
-import { moistColumn, RAIN_DAYS, SHORE, type MoistColumn } from '../sphere/moist';
+import { aroundTable, mixSideways, moistColumn, RAIN_DAYS, SHORE, type MoistColumn } from '../sphere/moist';
 import { driveColumn, driveOf, driveTable, mixColumn, type Column } from '../sphere/drive';
 import { globeWeights, type GlobeWeights } from '../sphere/fit';
 
@@ -55,6 +55,7 @@ export class RefAtmosphere {
   private slope: Float64Array;
   private flux: Float64Array;
   private table?: Float32Array;
+  private around?: ArrayBuffer;
   private std: { phi: Float64Array; pi: Float64Array; heat: Float64Array };
 
   constructor(readonly grid: GlobeGrid, readonly air: AirSpec, readonly o: AtmosphereOptions = {}) {
@@ -112,6 +113,7 @@ export class RefAtmosphere {
     this.steps++;
     if (this.steps % (this.o.remapEvery ?? remapEvery(this.air)) === 0) this.remap();
     this.drive(dt);
+    this.sideways(dt);
     this.water(dt);
   }
 
@@ -190,6 +192,15 @@ export class RefAtmosphere {
       next[c] = q[off + c] + (w * s) / Math.max(d + w * m, 0.05 * d);
     }
     q.set(next, off);
+  }
+
+  /** The sideways mixing of moist air's layers (src/sphere/moist.ts). */
+  private sideways(dt: number) {
+    const { air: A, grid: G, u, h, q } = this;
+    if (!A.moist || !(A.moist.sideways > 0)) return;
+    this.around ??= aroundTable(G, this.ground, A);
+    const N = G.cells;
+    for (let k = 0; k < A.layers; k++) mixSideways(G, this.w.grad, this.around, A.moist, A, u.subarray(4 * N * k, 4 * N * (k + 1)), h.subarray(N * k, N * (k + 1)), q.subarray(N * k, N * (k + 1)), dt);
   }
 
   /** Rain, evaporation, and the mixing of the lowest air (src/sphere/moist.ts), last in a step. */

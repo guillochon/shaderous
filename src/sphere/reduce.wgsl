@@ -4,10 +4,20 @@
 @group(0) @binding(2) var<storage, read> RATES: array<f32>;
 @group(0) @binding(3) var<storage, read_write> RED: array<f32>;
 
-@compute @workgroup_size(1)
-fn main() {
+var<workgroup> LARGEST: array<f32, 256>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) l: u32) {
   var s = 0.0;
-  for (var i = 0u; i < arrayLength(&RATES); i++) { s = max(s, RATES[i]); }
-  RED[0] = 2.0 * s;
-  RED[1] = 0.0;
+  for (var i = l; i < arrayLength(&RATES); i += 256u) { s = max(s, RATES[i]); }
+  LARGEST[l] = s;
+  workgroupBarrier();
+  for (var half = 128u; half > 0u; half /= 2u) {
+    if (l < half) { LARGEST[l] = max(LARGEST[l], LARGEST[l + half]); }
+    workgroupBarrier();
+  }
+  if (l == 0u) {
+    RED[0] = 2.0 * LARGEST[0];
+    RED[1] = 0.0;
+  }
 }

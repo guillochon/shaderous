@@ -4,7 +4,7 @@ import type { Problem } from '../problems/types';
 import { RefAtmosphere } from '../reference/atmosphere';
 import { configFor, readTexels, type SimConfig } from '../sim';
 import { cyclone } from '../sphere/cyclone';
-import { airFlow, globeFlow } from '../sphere/flows';
+import { airFlow, globeFlow, globeZoomOf } from '../sphere/flows';
 import { NO_FORCING } from '../sphere/forcing';
 import type { GlobeRun } from '../sphere/globe_run';
 import { SphereRun } from '../sphere/sphere_run';
@@ -13,8 +13,8 @@ import { capture, restartFrom } from '../io/capture';
 import { airLevels, jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
 import { terrainHeights } from '../sphere/terrain';
 import { airColumn, AirRun } from '../sphere/air_run';
-import { globeCellAt, type GlobeGrid } from '../sphere/grid';
-import { airVolumeDims } from '../sphere/shape';
+import { globeCellAt, zoomedMap, type GlobeGrid } from '../sphere/grid';
+import { airVolumeDims, globeUnsupported } from '../sphere/shape';
 import { globeProblem, layer } from './globe';
 import type { TestDef } from './tests';
 
@@ -80,7 +80,7 @@ export const AIR_TESTS: TestDef[] = [
   {
     id: 'air-gpu-reference',
     name: 'Air in layers: the GPU takes the steps of the CPU reference',
-    criterion: 'Jablonowski & Williamson\'s jets with their push, over their hills, at n = 16 with 10 layers, 50 steps (6 of them with the hand-over across the standard surfaces): every layer\'s mass and momentum within 3e-5 (of the largest) of the float64 reference taking the same steps, the heat within 1e-5 of its own, the clocks to 1e-5 and the totals to 1e-5; and the same to the bit with the layers taken 3 at a time',
+    criterion: 'Jablonowski & Williamson\'s jets with their push, over their hills, at n = 16 with 10 layers, 50 steps (6 of them with the hand-over across the standard surfaces): every layer\'s mass and momentum within 3e-5 (of the largest) of the float64 reference taking the same steps, the heat within 1e-5 of its own, the clocks to 1e-5 and the totals to 1e-5; and the same to the bit with the layers taken 3 at a time, and with the wind and the vapor in passes of their own',
     async run(gpu) {
       const air = jablonowski(10, 1);
       const whole = await withAir(gpu, air, 16, {}, async (sim) => {
@@ -122,7 +122,7 @@ export const AIR_TESTS: TestDef[] = [
   {
     id: 'air-water-reference',
     name: 'Air in layers: vapor, rain and the mixing over the sea on the GPU are the reference\'s',
-    criterion: 'A broad storm over a warm sea with half as much vapor again than Reed & Jablonowski\'s, and over a hill 100 m high, at n = 16 with 10 layers, 50 steps: mass within 3e-5 and momentum within 1e-4 (of the largest) of the float64 reference taking the same steps, the heat within 3e-5 of its own, the vapor within 1e-4 of the most there is and the rain within 1% of the most; it rains; and the same to the bit with the layers taken 3 at a time',
+    criterion: 'A broad storm over a warm sea with half as much vapor again than Reed & Jablonowski\'s, and over a hill 100 m high, at n = 16 with 10 layers, 50 steps: mass within 3e-5 and momentum within 1e-4 (of the largest) of the float64 reference taking the same steps, the heat within 3e-5 of its own, the vapor within 1e-4 of the most there is and the rain within 1% of the most; it rains; and the same to the bit with the layers taken 3 at a time, and with the wind and the vapor in passes of their own',
     async run(gpu) {
       const wet = cyclone(10, { size: 1500, depth: 20 });
       const hill = terrainHeights('mountain', 0.05)!;
@@ -144,19 +144,85 @@ export const AIR_TESTS: TestDef[] = [
         for (let i = 0; i < s.h.length; i++) heat = Math.max(heat, Math.abs(s.h[i] / ref.h[i] - 1));
         return { mass: worst(s.u, ref.u, (i) => i % 4 === 0), momentum: worst(s.u, ref.u, (i) => i % 4 > 0), heat, vapor: worst(w.q, ref.q), rain: worst(w.rain, ref.rain), most_rain_mm_day: ref.rain.reduce((a, b) => Math.max(a, b)), t_days: ref.t };
       });
+      const again = (name: string) => run(async (sim) => {
+        const [s, w] = [await sim.readState(), (await sim.readWater())!];
+        let differ = 0;
+        for (const [a, b] of [[s.u, first.u], [s.h, first.h], [w.q, first.q], [w.rain, first.rain]]) for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
+        return { [name]: differ };
+      });
       const before = AirRun.scratch;
-      AirRun.scratch = 264 * 2562 * 3;
       try {
-        Object.assign(m, await run(async (sim) => {
-          const [s, w] = [await sim.readState(), (await sim.readWater())!];
-          let differ = 0;
-          for (const [a, b] of [[s.u, first.u], [s.h, first.h], [w.q, first.q], [w.rain, first.rain]]) for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
-          return { differ_by_groups: differ };
-        }));
+        AirRun.scratch = 264 * 2562 * 3;
+        Object.assign(m, await again('differ_by_groups'));
+        AirRun.scratch = before;
+        // (As on a GPU whose passes may bind only 8 buffers: wind and vapor in passes of their own.)
+        AirRun.join = false;
+        Object.assign(m, await again('differ_apart'), { buffers: gpu.device.limits.maxStorageBuffersPerShaderStage });
       } finally {
         AirRun.scratch = before;
+        AirRun.join = true;
       }
-      return { pass: m.mass < 3e-5 && m.momentum < 1e-4 && m.heat < 3e-5 && m.vapor < 1e-4 && m.rain < 0.01 && m.most_rain_mm_day > 1 && m.differ_by_groups === 0, metrics: m };
+      return { pass: m.mass < 3e-5 && m.momentum < 1e-4 && m.heat < 3e-5 && m.vapor < 1e-4 && m.rain < 0.01 && m.most_rain_mm_day > 1 && m.differ_by_groups === 0 && m.differ_apart === 0, metrics: m };
+    },
+  },
+  {
+    id: 'air-zoom',
+    name: 'Air in layers: a grid whose cells crowd around a place',
+    criterion: 'The storm in the Atlantic at n = 16 with 10 layers on a grid crowded 4 times around 28 degrees north, 75.5 west, 30 steps: every layer\'s mass within 3e-5 and momentum within 1e-4 (of the largest) of the float64 reference on the same grid, the heat within 3e-5 of its own and the vapor within 1e-4; the page\'s map holds, at every one of 3000 places, the ground\'s pressure of the cell that the grid\'s own tables find there, and so do the probe and the file\'s map; and a state saved on it is not read back onto an even grid',
+    async run(gpu) {
+      const setup = { flow: 'atlantic', layers: 10, zoom: 4 } as const;
+      const air = airFlow(setup);
+      const zoom = globeZoomOf(setup)!;
+      const problem = airProblem(air);
+      problem.globe = { ...problem.globe!, layers: 10, moist: true, zoom: () => zoom };
+      const cfg = configFor(problem, 16, { ndim: 2 });
+      const sim = await AirRun.create(gpu, cfg);
+      try {
+        steps(gpu, sim, 30);
+        const [s, w] = [await sim.readState(), (await sim.readWater())!];
+        const ref = new RefAtmosphere(sim.grid, air);
+        for (let i = 0; i < 30; i++) ref.step();
+        const worst = (a: ArrayLike<number>, b: ArrayLike<number>, use = (_i: number) => true) => {
+          let [e, top] = [0, 0];
+          for (let i = 0; i < a.length; i++) if (use(i)) { e = Math.max(e, Math.abs(a[i] - b[i])); top = Math.max(top, Math.abs(b[i])); }
+          return e / top;
+        };
+        let heat = 0;
+        for (let i = 0; i < s.h.length; i++) heat = Math.max(heat, Math.abs(s.h[i] / ref.h[i] - 1));
+        const { ps } = look(sim.grid, air, s.u);
+        const snap = await capture(sim);
+        const [W, H] = sim.displayDims;
+        const map = (await sim.readMaps())[0];
+        let [wrong, off] = [0, 0];
+        for (let q = 0; q < 3000; q++) {
+          // (The middles of texels of the file's map, spread evenly over the sphere.)
+          const z = 1 - (2 * (q + 0.5)) / 3000;
+          const f = [((2.399963 * q) / (2 * Math.PI)) % 1, Math.asin(z) / Math.PI + 0.5];
+          const [i, j] = [Math.floor(f[0] * W), Math.floor(f[1] * H)];
+          const texel = sim.texelAt([(i + 0.5) / W, (j + 0.5) / H]);
+          const on = zoomedMap(zoom, [(texel[0] + 0.5) / W, (texel[1] + 0.5) / H]);
+          const [a, b] = [2 * Math.PI * (on[0] - 0.5), Math.PI * (on[1] - 0.5)];
+          const here = ps[globeCellAt(16, [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)], zoom)] / 1000;
+          if (Math.abs(map[4 * (texel[1] * W + texel[0])] - here) > 1e-5) wrong++;
+          if (Math.abs(snap.data.rho![j * W + i] - here) > 1e-5) wrong++;
+          if (q % 100) continue;
+          const p = (await sim.probe([f[0], f[1], 0.5]))!;
+          if (Math.abs(p.u1[0] - ps[globeCellAt(16, [Math.cos((p.globe!.lat * Math.PI) / 180) * Math.cos((p.globe!.lon * Math.PI) / 180), Math.cos((p.globe!.lat * Math.PI) / 180) * Math.sin((p.globe!.lon * Math.PI) / 180), Math.sin((p.globe!.lat * Math.PI) / 180)], zoom)] / 1000) > 1e-5) wrong++;
+          const d = Math.abs(p.globe!.lon - 360 * (f[0] - 0.5));
+          off = Math.max(off, Math.min(d, 360 - d) * Math.cos((p.globe!.lat * Math.PI) / 180), Math.abs(p.globe!.lat - 180 * (f[1] - 0.5)));
+        }
+        const file = await readAthdf(await writeAthdf(snap, undefined, 1));
+        const even = airProblem(air);
+        even.globe = { ...even.globe!, layers: 10, moist: true };
+        const saved = { ...cfg, ...restartFrom(file, problem, false, 16) };
+        const m = {
+          mass: worst(s.u, ref.u, (i) => i % 4 === 0), momentum: worst(s.u, ref.u, (i) => i % 4 > 0), heat, vapor: worst(w.q, ref.q),
+          spacing_km: sim.grid.minSpacing * 6371.22, wrong_places: wrong, probe_off_degrees: off, taken_back: +!globeUnsupported(saved), taken_by_even: +!globeUnsupported({ ...saved, problem: even }),
+        };
+        return { pass: m.mass < 3e-5 && m.momentum < 1e-4 && m.heat < 3e-5 && m.vapor < 1e-4 && wrong === 0 && off < 8 && m.taken_back === 1 && m.taken_by_even === 0, metrics: m };
+      } finally {
+        sim.destroy();
+      }
     },
   },
   {

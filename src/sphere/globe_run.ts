@@ -8,13 +8,14 @@
 // around a sphere.
 import type { Gpu } from '../gpu/device';
 import { bindGroupUsed, computePipeline } from '../gpu/device';
+import type { Slots } from '../gpu/preprocess';
 import { assemble } from '../gpu/shaders';
 import { beginPass } from '../gpu/timing';
 import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type BrushOp, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
 import type { SnapshotGlobe } from '../io/snapshot';
 import { writeDrive } from '../hydro/drive';
 import { globeWeights, type GlobeWeights } from './fit';
-import { buildGlobe, diamondCorners, type GlobeGrid } from './grid';
+import { buildGlobe, diamondCorners, unzoomedMap, zoomedMap, type GlobeGrid, type GlobeZoom } from './grid';
 import { globeMap } from './shape';
 
 export type Pipe = GPUComputePipeline;
@@ -23,18 +24,19 @@ export const WG = 256;
 export const NONE = 0xffffffff;
 
 /** The last grid built, with its weights: a run started again on it does not wait for them. */
-let kept: { grid: GlobeGrid; w: GlobeWeights } | null = null;
-export function globeTables(n: number): { grid: GlobeGrid; w: GlobeWeights } {
-  if (kept?.grid.n !== n) {
-    const grid = buildGlobe(n);
-    kept = { grid, w: globeWeights(grid, 'quadratic') };
+let kept: { zoom: string; grid: GlobeGrid; w: GlobeWeights } | null = null;
+export function globeTables(n: number, zoom: GlobeZoom | null = null): { grid: GlobeGrid; w: GlobeWeights } {
+  const key = JSON.stringify(zoom);
+  if (kept?.grid.n !== n || kept.zoom !== key) {
+    const grid = buildGlobe(n, zoom);
+    kept = { zoom: key, grid, w: globeWeights(grid, 'quadratic') };
   }
   return kept;
 }
 
-/** The uniform of globe_find() (src/sphere/find.wgsl): n, and the corners of the icosahedron's 20 triangles. */
-export const FIND_BYTES = 16 * 61;
-export function packFind(n: number): ArrayBuffer {
+/** The uniform of globe_find() (src/sphere/find.wgsl): n, the corners of the icosahedron's 20 triangles, and what the cells crowd around. */
+export const FIND_BYTES = 16 * 62;
+export function packFind(n: number, zoom: GlobeZoom | null = null): ArrayBuffer {
   const b = new ArrayBuffer(FIND_BYTES);
   new Uint32Array(b, 0, 1)[0] = n;
   const f = new Float32Array(b);
@@ -42,6 +44,7 @@ export function packFind(n: number): ArrayBuffer {
     const c = diamondCorners(d);
     [c[0], c[1], c[2], c[3], c[2], c[1]].forEach((p, i) => f.set(p, 4 + 4 * (6 * d + i)));
   }
+  f.set(zoom ? [...zoom.at, zoom.by] : [0, 0, 1, 1], 4 * 61);
   return b;
 }
 
@@ -86,6 +89,8 @@ export abstract class GlobeRun implements Simulation {
   readonly fieldShader = 'render/field.wgsl';
   readonly displayDims: [number, number, number];
   readonly grid: GlobeGrid;
+  /** The place that the cells crowd around, if any: the map is then of the even grid (grid.ts zoomedMap). */
+  readonly globeZoom: GlobeZoom | null;
   protected readonly w: GlobeWeights;
   /** The page's cell size, which the clock takes: the nearest two cells' distance. */
   readonly dx: number;
@@ -113,7 +118,8 @@ export abstract class GlobeRun implements Simulation {
     const d = gpu.device;
     this.device = d;
     this.cfg = cfg;
-    const { grid, w } = globeTables(cfg.n);
+    this.globeZoom = cfg.problem.globe!.zoom?.(cfg.params) ?? null;
+    const { grid, w } = globeTables(cfg.n, this.globeZoom);
     this.grid = grid;
     this.w = w;
     this.dx = grid.minSpacing * radius;
@@ -121,7 +127,7 @@ export abstract class GlobeRun implements Simulation {
     this.n = this.displayDims[0];
     this.params = this.buf('params', PARAM_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.globeFind = this.buf('lookup', FIND_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    d.queue.writeBuffer(this.globeFind, 0, packFind(cfg.n));
+    d.queue.writeBuffer(this.globeFind, 0, packFind(cfg.n, this.globeZoom));
     this.clock = this.buf('clock', CLOCK_BYTES);
     this.clockPreview = this.buf('clock preview', CLOCK_BYTES);
     this.bh = this.buf('(no point masses)', MASS_FLOATS * 4);
@@ -147,7 +153,9 @@ export abstract class GlobeRun implements Simulation {
   protected abstract longest(): number;
   abstract buildHydro(): Promise<void>;
   abstract reset(): void;
+  /** The page's map is drawn after them, but in runToEnd (`unseen`). */
   abstract encodeSteps(enc: GPUCommandEncoder, count: number): number;
+  protected unseen = false;
   protected abstract encodeMap(pass: GPUComputePassEncoder): void;
   /** The fastest signal, into the clock's rate. */
   protected abstract encodeRate(pass: GPUComputePassEncoder): void;
@@ -155,7 +163,7 @@ export abstract class GlobeRun implements Simulation {
   /** The diagnostics' records, after the clock in the buffer they are read from. */
   protected abstract diagBuffer(): GPUBuffer;
   /** The heights of the ground under the cells, from `first` in a buffer, and the highest: null where it is level. */
-  protected abstract heights(): { buffer: GPUBuffer; first: number; highest: number } | null;
+  protected abstract heights(): { buffer: GPUBuffer; first: number; highest: number; shore: number } | null;
   /** Whether the star that heats the planet stands still over longitude 0 (else it goes around as the planet turns). */
   protected abstract starStill(): boolean;
   /** The planet's spin, radians a day. */
@@ -207,7 +215,7 @@ export abstract class GlobeRun implements Simulation {
     const depth = this.last?.ranges?.[0];
     const layer = !this.cfg.problem.globe!.air;
     // (Mountains stand on a few cells and slope steeply; a layer's surface rises and falls over much of the planet.)
-    const relief: [number, number] = h ? [0.12 / h.highest, 1] : [layer && depth && depth[1] > depth[0] ? 0.4 / Math.max(depth[1] - depth[0], 1e-4) : 0, 0];
+    const relief: [number, number] = h ? [0.12 / h.highest, h.shore] : [layer && depth && depth[1] > depth[0] ? 0.4 / Math.max(depth[1] - depth[0], 1e-4) : 0, 0];
     const a = this.starStill() ? 0 : -this.omega * t;
     return { relief, star: [Math.cos(a), Math.sin(a)], fastest: Math.max(this.last?.globe?.maxWind ?? 0, 1e-6) };
   }
@@ -218,8 +226,8 @@ export abstract class GlobeRun implements Simulation {
     this.onParams?.();
   }
 
-  protected pass(name: string, constants?: Record<string, number>): Promise<Pipe> {
-    return computePipeline(this.device, assemble(`sphere/${name}.wgsl`), `globe ${name}`, constants);
+  protected pass(name: string, constants?: Record<string, number>, slots?: Slots): Promise<Pipe> {
+    return computePipeline(this.device, assemble(`sphere/${name}.wgsl`, slots), `globe ${name}`, constants);
   }
   protected clocks(): Promise<[Pipe, Pipe]> {
     const make = (label: string) => computePipeline(this.device, assemble('hydro/clock.wgsl'), label, { ADVANCE_DRIVE: 0 });
@@ -312,30 +320,56 @@ export abstract class GlobeRun implements Simulation {
   async runToEnd(batch = 16, maxSteps = 1e6): Promise<number> {
     if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');
     const d = this.device;
-    const buf = d.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const bufs = [0, 1].map(() => d.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
     let size = batch;
+    // Two batches are in flight, so that the GPU has the next while the page reads the last one's clock. The map is drawn at the end.
+    const flying: { buf: GPUBuffer; mapped: Promise<void>; at: number; steps: number }[] = [];
+    // (How many steps the clock last read leaves; steps past the end are held, and change nothing.)
+    let left = size;
+    let last = performance.now();
+    const send = () => {
+      const steps = Math.max(1, Math.min(size, left));
+      left -= steps;
+      const buf = bufs.find((b) => !flying.some((f) => f.buf === b))!;
+      const enc = d.createCommandEncoder();
+      this.unseen = true;
+      this.encodeSteps(enc, steps);
+      this.unseen = false;
+      enc.copyBufferToBuffer(this.clock, 0, buf, 0, CLOCK_BYTES);
+      d.queue.submit([enc.finish()]);
+      const mapped = buf.mapAsync(GPUMapMode.READ);
+      mapped.catch(() => {});
+      flying.push({ buf, mapped, at: performance.now(), steps });
+    };
     try {
       for (;;) {
-        const enc = d.createCommandEncoder();
-        this.encodeSteps(enc, size);
-        enc.copyBufferToBuffer(this.clock, 0, buf, 0, CLOCK_BYTES);
-        d.queue.submit([enc.finish()]);
-        const t0 = performance.now();
-        await buf.mapAsync(GPUMapMode.READ);
-        const ms = performance.now() - t0;
-        const c = new Float32Array(buf.getMappedRange().slice(0));
-        buf.unmap();
+        do send(); while (flying.length < 2 && left > 0);
+        const f = flying.shift()!;
+        await f.mapped;
+        const now = performance.now();
+        const ms = now - Math.max(f.at, last);
+        last = now;
+        const c = new Float32Array(f.buf.getMappedRange().slice(0));
+        f.buf.unmap();
         const [dt, t] = c;
         const steps = c[3];
         if (!(dt === dt) || !(t === t)) throw new Error(`clock is NaN after ${steps} steps`);
-        if (dt === 0 && t > 0) return steps;
+        if (dt === 0 && t > 0) {
+          await flying[0]?.mapped;
+          const enc = d.createCommandEncoder();
+          const pass = enc.beginComputePass();
+          this.encodeMap(pass);
+          pass.end();
+          d.queue.submit([enc.finish()]);
+          return steps;
+        }
         if (steps > maxSteps) throw new Error(`no convergence to tEnd after ${steps} steps (t = ${t})`);
         if (ms < 150) size = Math.min(size * 2, 512);
         else if (ms > 400) size = Math.max(1, size >> 1);
-        if (dt > 0) size = Math.max(1, Math.min(size, Math.ceil(((this.cfg.tEnd - t - dt) / dt) * 1.1) + 1));
+        left = dt > 0 ? Math.ceil(((this.cfg.tEnd - t - dt) / dt) * 1.1) + 1 - flying.reduce((s, x) => s + x.steps, 0) : size;
       }
     } finally {
-      buf.destroy();
+      for (const b of bufs) b.destroy();
     }
   }
 
@@ -345,7 +379,7 @@ export abstract class GlobeRun implements Simulation {
   async saveCells(): Promise<{ time: number; steps: number; globe: SnapshotGlobe }> {
     const { t: time, steps } = await this.diagnostics();
     const { layers, rows, cells } = await this.cellRows();
-    return { time, steps, globe: { info: { n: this.cfg.n, layers, rows }, cells, centers: Float32Array.from(this.grid.center) } };
+    return { time, steps, globe: { info: { n: this.cfg.n, layers, rows, ...(this.globeZoom ? { zoom: [...this.globeZoom.at, this.globeZoom.by] } : {}) }, cells, centers: Float32Array.from(this.grid.center) } };
   }
   /** The saved cells this run starts from, as a reader of their rows; null for a new run. */
   protected savedRows(): ((name: string) => Float32Array) | null {
@@ -383,9 +417,15 @@ export abstract class GlobeRun implements Simulation {
   /** The texel of the map under a point, in fractions of it, and its longitude and latitude in degrees. */
   protected async probeTexel(f: [number, number, number]) {
     const [w, h] = this.displayDims;
-    const at: [number, number, number] = [Math.min(w - 1, Math.max(0, Math.floor(f[0] * w))), Math.min(h - 1, Math.max(0, Math.floor(f[1] * h))), 0];
-    const u = await readTexels(this.device, this.M, at);
-    return { at, u, lon: ((at[0] + 0.5) / w - 0.5) * 360, lat: ((at[1] + 0.5) / h - 0.5) * 180 };
+    const at = this.texelAt(f);
+    const u = await readTexels(this.device, this.M, [...at, 0]);
+    const place = zoomedMap(this.globeZoom, [(at[0] + 0.5) / w, (at[1] + 0.5) / h]);
+    return { at, u, lon: (place[0] - 0.5) * 360, lat: (place[1] - 0.5) * 180 };
+  }
+  /** The texel of the map under a longitude and latitude, in fractions from -180 and -90 degrees. */
+  texelAt(f: readonly number[]): [number, number] {
+    const on = unzoomedMap(this.globeZoom, f);
+    return [0, 1].map((i) => Math.min(this.displayDims[i] - 1, Math.max(0, Math.floor(on[i] * this.displayDims[i])))) as [number, number];
   }
   abstract probe(f: [number, number, number]): Promise<CellProbe | null>;
 

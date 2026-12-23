@@ -68,7 +68,7 @@ export const VIEW_OPTIONS = [
   { key: 'airVolume', link: 'airvol', type: 'boolean', doc: 'With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero' },
   { key: 'airHeight', link: 'airx', type: 'number', min: 1, max: MAX_AIR_HEIGHT, doc: 'With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius)' },
   { key: 'arrows', link: 'arrows', type: 'boolean', doc: 'A planet’s globe and map: arrows of the wind, longer for a faster one (as the root of the speed). Zooming in shows more of them' },
-  { key: 'relief', link: 'relief', type: 'boolean', doc: 'A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, else the surface of a layer of fluid. Air over level ground has none' },
+  { key: 'relief', link: 'relief', type: 'boolean', doc: 'A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, with its coasts, else the surface of a layer of fluid. Air over level ground has none' },
   { key: 'night', link: 'night', type: 'boolean', doc: 'A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns' },
   { key: 'showParticles', link: 'parts', type: 'boolean', doc: 'Draw the light particles over the gas' },
   { key: 'contours', link: 'contours', type: 'boolean', doc: 'Contour lines (isosurfaces in the volume view)' },

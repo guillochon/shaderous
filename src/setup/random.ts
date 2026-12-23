@@ -618,6 +618,10 @@ function liquidRho(doc: SetupSpec): number | undefined {
 const HINTS: Record<string, (g: Rng, doc: SetupSpec, part?: Part) => unknown> = {
   'domain.amr': (g) => g.int(1, 7),
   // A planet's: the whole range that the dialog offers, evenly in the logarithm.
+  'domain.globe.stormLat': (g) => Math.round(g.U(5, 40)),
+  'domain.globe.stormLon': (g) => Math.round(g.U(-180, 180)),
+  'domain.globe.zoomLat': (g) => Math.round(g.U(-90, 90)),
+  'domain.globe.zoomLon': (g) => Math.round(g.U(-180, 180)),
   'domain.globe.warm': (g) => Math.round(g.U(300, 340)),
   'domain.globe.cold': (g) => Math.round(g.U(220, 300)),
   'domain.globe.radius': (g) => r3(g.L(1000, 2e5)),
@@ -1169,7 +1173,11 @@ function optionHooks(doc: SetupSpec, path: string, value: Value | Record<string,
       return true;
     case 'domain.ndim':
       return setNdim(doc, value as 1 | 2 | 3, ctx) || true;
-    // (A planet's number of eddies counts only while they stir it.)
+    // (The place of a planet's small cells counts only where there are any, and its number of eddies while they stir it.)
+    case 'domain.globe.zoomLat':
+    case 'domain.globe.zoomLon':
+      if ((doc.domain!.globe!.zoom ?? 1) <= 1) doc.domain!.globe!.zoom = g.pick([2, 4, 6]);
+      return false;
     case 'domain.globe.eddies':
       doc.domain!.globe!.stir ||= r3(g.L(1, 100));
       return false;

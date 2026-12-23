@@ -1,6 +1,6 @@
 # Plan: weather on a whole planet
 
-Status (2026-12-22): stages 0 to 10 are built (`src/sphere/`, `src/reference/{shallow,atmosphere}.ts`,
+Status (2026-12-23): stages 0 to 10 are built, and a grid that crowds around a place (`src/sphere/`, `src/reference/{shallow,atmosphere}.ts`,
 `src/render/globe.wgsl`, the presets under "Weather on a planet", the tests `globe-*` and `air-*`; docs/numerics.md sections
 32 and 33). The order was
 changed the same day: many layers come before mountains (now stage 10), and an earlier stage of two layers was dropped. The box "As built" below says what differs from the text of the
@@ -35,6 +35,8 @@ sections, which is left as planned.
 >   stage 9; profiles with stage 9. Not built: the storm and dye brushes on air in many layers, where a storm out of balance would ring. The map is $`8n \times 4n`$ texels.
 > - *Stage 9.* As planned, with the simple physics of Reed & Jablonowski (2012). Moist air hands its layers across every 2 steps and mixes top-heavy columns: a
 >   storm blew up without. The mass of the rain is not taken from the pressure. The presets are `hurricane` and `earth-rain`.
+> - *After stage 9.* A grid that crowds around a place (Schmidt's transformation, `domain.globe.zoom`), in place of an adaptive one. The mixing near the ground reaches at least 600 m, and
+>   Smagorinsky's mixing acts along the layers, on every moist planet. The preset `hurricane-atlantic` uses both.
 
 Written from the code (`src/create.ts`, `src/hyper/`,
 `src/eos/barotropic.wgsl`, `src/render/`) and `docs/numerics.md` sections 6, 11 and 22. When it was written,

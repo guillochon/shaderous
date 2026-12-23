@@ -8,6 +8,7 @@
 struct Find {
   n: vec4<u32>,
   tri: array<vec4<f32>, 60>,
+  zoom: vec4<f32>,
 }
 @group(0) @binding(5) var<uniform> FIND: Find;
 @group(0) @binding(6) var WIND: texture_3d<f32>;    // (the depth, or the pressure at the ground, times (1, the wind east, north))
@@ -20,8 +21,7 @@ const PI = 3.14159265358979;
 
 fn map_at(p: vec3<f32>) -> vec4<f32> {
   let side = vec2<f32>(textureDimensions(MAP));
-  let st = vec2<f32>(atan2(p.y, p.x) / (2.0 * PI) + 0.5, asin(clamp(p.z, -1.0, 1.0)) / PI + 0.5);
-  return textureLoad(MAP, clamp(vec2<i32>(floor(st * side)), vec2<i32>(0), vec2<i32>(side) - 1), 0);
+  return textureLoad(MAP, globe_texel(p, side), 0);
 }
 
 // How strongly a pixel lies on a line at the multiples of 30 degrees of an angle a that changes by w from pixel to pixel.
@@ -67,7 +67,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   let m = select(select(mc, mb, near_b), ma, near_a);
   var col = textureSampleLevel(TF, S, vec2<f32>(m.r, 0.5), 0.0).rgb;
   let facing = clamp(-dot(p, rd), 0.0, 1.0);
-  if (C.gh.z > 0.0) { col *= relief(p, C.up.xyz - C.right.xyz); }
+  if (C.gh.z > 0.0) { col = relieved(col, p, C.up.xyz - C.right.xyz, pixel / R); }
   // The cells' sides, with the other two of the three.
   if (C.r.x >= 2.0) {
     let o1 = select(f.a, f.b, near_a);

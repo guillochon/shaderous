@@ -9,6 +9,8 @@
 @group(0) @binding(6) var<storage, read_write> SIDE: array<f32>;   // 36 a cell: six a side
 @group(0) @binding(7) var<storage, read_write> SLOPE: array<f32>;  // 15 a cell: (mass, wind) and heat along x, y, z
 @group(0) @binding(8) var<storage, read_write> HALF: array<vec2<f32>>;
+// (Where a pass may bind enough buffers, the vapor's own values at the sides: src/sphere/air_run.ts VAPOR_TOO.)
+#include <vapor_bindings>
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -43,6 +45,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var y3 = vec2<f32>(0.0);
   var y4 = vec2<f32>(0.0);
   var y5 = vec2<f32>(0.0);
+  #include <vapor_start>
   for (var k = 0u; k < 6u; k++) {
     let n = CELL[c].nbr[k];
     if (n == NONE) { continue; }
@@ -84,6 +87,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     y3 += a3 * g;
     y4 += a4 * g;
     y5 += a5 * g;
+    #include <vapor_neighbor>
   }
   // The limiter (sphere/predict.wgsl), with its slack.
   let slack = vec4<f32>(0.01 * now.x, vec3<f32>(0.01 * A.wave));
@@ -134,6 +138,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   put(36u * i + 18u, base + l * w3, hh + lh * y3.x, y3.y, least);
   put(36u * i + 24u, base + l * w4, hh + lh * y4.x, y4.y, least);
   put(36u * i + 30u, base + l * w5, hh + lh * y5.x, y5.y, least);
+  #include <vapor_end>
 }
 
 fn put(o: u32, x: vec4<f32>, h: f32, push: f32, least: f32) {

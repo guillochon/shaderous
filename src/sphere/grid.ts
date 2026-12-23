@@ -36,6 +36,48 @@ export interface GlobeGrid {
   minSpacing: number;
 }
 
+/**
+ * A grid whose cells crowd around a place (domain.globe.zoom; Schmidt 1977): every point is drawn toward it as in a photograph taken
+ * from over the far side and enlarged `by` times. Circles stay circles, so that cells keep their shapes and their neighbors: those at the
+ * place are `by` times smaller than the even grid's, and those on the planet's far side as much larger.
+ */
+export interface GlobeZoom {
+  /** The place, a unit vector. */
+  at: readonly [number, number, number];
+  by: number;
+}
+/** A place at a longitude and latitude in degrees, enlarged so many times; null for the even grid. */
+export function zoomOn(lon: number, lat: number, by: number): GlobeZoom | null {
+  if (!(by > 1)) return null;
+  const [a, b] = [(lon * Math.PI) / 180, (lat * Math.PI) / 180];
+  return { at: [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)], by };
+}
+// (src/sphere/find.wgsl globe_scaled.)
+function scaled(z: GlobeZoom, F: number, q: readonly number[]): [number, number, number] {
+  const C = z.at;
+  const m = q[0] * C[0] + q[1] * C[1] + q[2] * C[2];
+  const [a, b] = [1 - F + (1 + F) * m, 2 * Math.sqrt(F)];
+  const v = [0, 1, 2].map((i) => a * C[i] + b * (q[i] - m * C[i]));
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+/** Where a point (a unit vector) of the even grid goes, and back. */
+export const zoomed = (z: GlobeZoom | null, q: readonly number[]): readonly number[] => (z ? scaled(z, 1 / z.by ** 2, q) : q);
+export const unzoomed = (z: GlobeZoom | null, q: readonly number[]): readonly number[] => (z ? scaled(z, z.by ** 2, q) : q);
+/** How many times smaller the cells at a place are than the even grid's. */
+export const zoomAt = (z: GlobeZoom | null, p: readonly number[]): number => (z ? (2 * z.by) / (1 + z.by ** 2 + (1 - z.by ** 2) * (p[0] * z.at[0] + p[1] * z.at[1] + p[2] * z.at[2])) : 1);
+/**
+ * The page's map of longitude and latitude is laid out on the even grid, so that every cell has as many texels however it is zoomed: the
+ * fractions of the map under a longitude and latitude, themselves given as fractions, and back.
+ */
+const fromMap = (f: readonly number[]) => {
+  const [a, b] = [2 * Math.PI * (f[0] - 0.5), Math.PI * (f[1] - 0.5)];
+  return [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)];
+};
+const toMap = (q: readonly number[]): [number, number] => [Math.atan2(q[1], q[0]) / (2 * Math.PI) + 0.5, Math.asin(Math.max(-1, Math.min(1, q[2]))) / Math.PI + 0.5];
+export const zoomedMap = (z: GlobeZoom | null, f: readonly number[]): [number, number] => (z ? toMap(zoomed(z, fromMap(f))) : [f[0], f[1]]);
+export const unzoomedMap = (z: GlobeZoom | null, f: readonly number[]): [number, number] => (z ? toMap(unzoomed(z, fromMap(f))) : [f[0], f[1]]);
+
 export const globeCells = (n: number): number => 10 * n * n + 2;
 
 /** The icosahedron's corners as the diamonds use them: north, south, the upper five, the lower five. */
@@ -72,8 +114,8 @@ export function globeCell(n: number, d: number, i: number, j: number): number {
   return i < n ? own(5 + e, n, i) : N + 1;
 }
 
-/** The grid of n = 2^k. */
-export function buildGlobe(n: number): GlobeGrid {
+/** The grid of n = 2^k, even or crowded around a place. */
+export function buildGlobe(n: number, zoom: GlobeZoom | null = null): GlobeGrid {
   if (!Number.isInteger(Math.log2(n)) || n < 1) throw new Error(`a globe's n is a power of two, not ${n}`);
   const cells = globeCells(n);
   const s = n + 1;
@@ -118,6 +160,7 @@ export function buildGlobe(n: number): GlobeGrid {
       }
   }
   point.set([...icosahedron().N, ...icosahedron().S], 30 * n * n);
+  if (zoom) for (let q = 0; q < point.length; q += 3) point.set(zoomed(zoom, [point[q], point[q + 1], point[q + 2]]), q);
 
   const corner = new Float64Array(3 * nt);
   // (Each cell's triangles as it sees them: after neighbor `from` comes `to`, past corner `at`.)
@@ -227,7 +270,8 @@ export function buildGlobe(n: number): GlobeGrid {
 }
 
 /** The cell a direction (need not be a unit vector) lies in: down the halved triangles, then the nearest of the last one's corners. */
-export function globeCellAt(n: number, q: readonly number[]): number {
+export function globeCellAt(n: number, place: readonly number[], zoom: GlobeZoom | null = null): number {
+  const q = unzoomed(zoom, place);
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const cross = (a: readonly number[], b: readonly number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const mid = (a: readonly number[], b: readonly number[]) => {
@@ -258,6 +302,7 @@ export function globeCellAt(n: number, q: readonly number[]): number {
     else [T, I] = [[M[0], M[1], M[2]], [J[0], J[1], J[2]]];
   }
   let k = 0;
-  for (let a = 1; a < 3; a++) if (dot(T[a], q) > dot(T[k], q)) k = a;
+  if (zoom) T = T.map((t) => [...zoomed(zoom, t)]);
+  for (let a = 1; a < 3; a++) if (dot(T[a], place) > dot(T[k], place)) k = a;
   return globeCell(n, d0, I[k][0], I[k][1]);
 }

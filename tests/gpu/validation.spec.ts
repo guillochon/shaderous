@@ -26,7 +26,7 @@ const TESTS = [
   'with-gas-star', 'with-gas-vortex', 'with-gas-contact', 'with-gas-magnetic',
   'hyper-vs-sim', 'hyper-higher', 'hyper-driving', 'hyper-energy', 'hyper-half', 'hyper-convergence', 'hyper-shock-tube', 'hyper-pdf-mach', 'hyper-walls', 'hyper-tools', 'hyper-hypervolume',
   'globe-flat-vortex', 'globe-gpu-reference', 'globe-rest', 'globe-zonal', 'globe-ground-reference', 'globe-mountain', 'globe-jet-hill', 'globe-jet', 'globe-rossby-haurwitz', 'globe-forced-reference', 'globe-hot-jupiter', 'globe-advect', 'globe-dye', 'globe-extremes', 'globe-storm',
-  'air-gpu-reference', 'air-water-reference', 'air-restart', 'air-cyclone', 'air-moist-climate', 'air-rest', 'air-mountains', 'air-balance', 'air-storm', 'air-spot', 'air-drive-reference', 'air-climate', 'air-earth', 'air-hot-jupiter', 'air-storm-published', 'air-views', 'air-depth',
+  'air-gpu-reference', 'air-water-reference', 'air-zoom', 'air-restart', 'air-cyclone', 'air-moist-climate', 'air-rest', 'air-mountains', 'air-balance', 'air-storm', 'air-spot', 'air-drive-reference', 'air-climate', 'air-earth', 'air-hot-jupiter', 'air-storm-published', 'air-views', 'air-depth',
 ];
 
 // One worker (playwright.config.ts), in order; a failure does not skip the tests after it.

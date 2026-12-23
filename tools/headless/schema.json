@@ -593,7 +593,7 @@
   {
    "key": "relief",
    "group": "view",
-   "about": "A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, else the surface of a layer of fluid. Air over level ground has none"
+   "about": "A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, with its coasts, else the surface of a layer of fluid. Air over level ground has none"
   },
   {
    "key": "night",
@@ -902,7 +902,7 @@
    "key": "relief",
    "link": "relief",
    "type": "boolean",
-   "about": "A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, else the surface of a layer of fluid. Air over level ground has none"
+   "about": "A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, with its coasts, else the surface of a layer of fluid. Air over level ground has none"
   },
   {
    "key": "night",

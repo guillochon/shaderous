@@ -1,9 +1,8 @@
 // What a planet's views draw over their colors (ViewState.arrows, relief, night): shared by the globe, its flat map and the air in
-// depth. C.gh.z is how steep the relief is drawn (0 for none) and C.gh.w what it is of (1 the ground, 0 the layer's own surface);
+// depth. C.gh.z is how steep the relief is drawn (0 for none) and C.gh.w what it is of (the height of a shore, for the ground: 0 for the layer's own surface);
 // C.gl.xy is the direction of the star over the equator, C.gl.z 1 to darken the night, and C.gl.w the wind of the longest arrow (0 for none).
 fn globe_texel(p: vec3<f32>, side: vec2<f32>) -> vec2<i32> {
-  let st = vec2<f32>(atan2(p.y, p.x) / 6.28318530718 + 0.5, asin(clamp(p.z, -1.0, 1.0)) / 3.14159265359 + 0.5);
-  return clamp(vec2<i32>(floor(st * side)), vec2<i32>(0), vec2<i32>(side) - 1);
+  return clamp(vec2<i32>(floor(globe_map_place(p) * side)), vec2<i32>(0), vec2<i32>(side) - 1);
 }
 fn globe_east(p: vec3<f32>) -> vec3<f32> {
   return select(vec3<f32>(0.0, 1.0, 0.0), normalize(vec3<f32>(-p.y, p.x, 0.0)), dot(p.xy, p.xy) > 1.0e-10);
@@ -24,16 +23,20 @@ fn globe_height(p: vec3<f32>) -> f32 {
   let wc = dot(cross(v0, on), nn) / dot(nn, nn);
   return (1.0 - wb - wc) * cell_height(f.a) + wb * cell_height(f.b) + wc * cell_height(f.c);
 }
-// How brightly the ground at p is lit, 1 where it is level, by a light from the direction `from_` over the horizon. The slope is taken
-// across two cells, so that no cell shows as a facet.
-fn relief(p: vec3<f32>, from_: vec3<f32>) -> f32 {
-  let d = 1.107 / f32(FIND.n.x);
+// A color as the ground at p is lit, 1 where it is level, by a light from the direction `from_` over the horizon, with the shore drawn in
+// where the ground crosses its height. The slope is taken across two cells, so that no cell shows as a facet. `pixel`: radians of one.
+fn relieved(col: vec3<f32>, p: vec3<f32>, from_: vec3<f32>, pixel: f32) -> vec3<f32> {
+  let d = 1.107 / f32(FIND.n.x) / globe_zoom_at(p);
   let e = d * globe_east(p);
   let n = cross(p, e);
-  let g = (e * (globe_height(normalize(p + e)) - globe_height(normalize(p - e))) + n * (globe_height(normalize(p + n)) - globe_height(normalize(p - n)))) * C.gh.z / (2.0 * d * d);
+  let slope = (e * (globe_height(normalize(p + e)) - globe_height(normalize(p - e))) + n * (globe_height(normalize(p + n)) - globe_height(normalize(p - n)))) / (2.0 * d * d);
+  let g = slope * C.gh.z;
   let side = from_ - dot(from_, p) * p;
   let light = normalize(0.75 * p + 0.66 * side / max(length(side), 1.0e-6));
-  return clamp(dot(normalize(p - g), light) / dot(p, light), 0.25, 1.35);
+  let lit = col * clamp(dot(normalize(p - g), light) / dot(p, light), 0.25, 1.35);
+  if (C.gh.w <= 0.0) { return lit; }
+  let away = abs(globe_height(p) - C.gh.w) / max(length(slope) * pixel, 1.0e-20);
+  return mix(lit, vec3<f32>(select(0.85, 0.1, dot(lit, vec3<f32>(0.299, 0.587, 0.114)) > 0.55)), 0.75 * (1.0 - smoothstep(0.4, 1.4, away)));
 }
 
 // The share of its light that a place keeps, by how high the star stands there: a third in the night, with a narrow dusk.
@@ -59,8 +62,7 @@ fn arrow_gap(pixel: f32) -> f32 { return 0.52359877560 * exp2(min(ceil(log2(36.0
 // The wind east and north at a place, and the share of the gap that its arrow fills: as the root of the speed, so that a gentle wind shows too.
 fn arrow_wind(lon: f32, lat: f32) -> vec3<f32> {
   let side = vec2<f32>(textureDimensions(WIND).xy);
-  let st = vec2<f32>(fract(lon / 6.28318530718 + 0.5), lat / 3.14159265359 + 0.5);
-  let u = textureLoad(WIND, vec3<i32>(clamp(vec2<i32>(floor(st * side)), vec2<i32>(0), vec2<i32>(side) - 1), 0), 0);
+  let u = textureLoad(WIND, vec3<i32>(globe_texel(vec3<f32>(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat)), side), 0), 0);
   let v = u.yz / u.x;
   return vec3<f32>(v, 0.9 * sqrt(min(length(v) / C.gl.w, 1.0)));
 }

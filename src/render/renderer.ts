@@ -14,6 +14,7 @@ import { PathTube } from './pathtube';
 import { padded3d } from '../amr/dispatch';
 import { halfToFloat } from '../io/arrays';
 import { sphViewParam } from '../spherical';
+import { zoomAt } from '../sphere/grid';
 
 /** The display pass's range record (render/field_value.wgsl): four words, then a histogram. */
 const HIST_BINS = 128;
@@ -379,8 +380,15 @@ function lineFlags(cfg: SimConfig, v: ViewState): number {
  */
 export function cellPixels(cfg: SimConfig, v: ViewState, span: number, height: number): number {
   // (An icosahedron's edge, 1.107 of the radius, holds n cells.)
-  if (globeView(cfg, v)) return ((1.107 / cfg.n) * 0.5 * height) / (2 * cameraFrame(v, 1).tan * Math.max(v.dist - 0.5, 1e-3));
-  if (cfg.problem.globe) return ((1.107 / cfg.n) * span * v.zoom) / (2 * Math.PI);
+  if (cfg.problem.globe) {
+    // (Where cells crowd around a place: those in the middle of the view.)
+    const zoom = cfg.problem.globe.zoom?.(cfg.params) ?? null;
+    const [a, b] = [2 * Math.PI * (v.cx - 0.5), Math.PI * (v.cy - 0.5)];
+    const on = globeView(cfg, v);
+    const eye = cameraFrame(v, 1).fwd.map((c) => -c);
+    const cell = 1.107 / cfg.n / zoomAt(zoom, on ? eye : [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)]);
+    return on ? (cell * 0.5 * height) / (2 * cameraFrame(v, 1).tan * Math.max(v.dist - 0.5, 1e-3)) : (cell * span * v.zoom) / (2 * Math.PI);
+  }
   return (span * v.zoom * 2 ** cfg.amrLevels) / cfg.n;
 }
 
@@ -1028,7 +1036,7 @@ export class Renderer {
         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       });
     }
-    this.noFind ??= d.createBuffer({ label: 'no globe', size: 16 * 61, usage: GPUBufferUsage.UNIFORM });
+    this.noFind ??= d.createBuffer({ label: 'no globe', size: 16 * 62, usage: GPUBufferUsage.UNIFORM });
     this.noMap ??= d.createTexture({ label: 'no ground', size: [1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING });
     this.noWind ??= d.createTexture({ label: 'no wind', size: [1, 1, 1], dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING });
     const look = { 6: (sim.globeLook?.wind ?? this.noWind).createView(), 7: (sim.globeLook?.ground ?? this.noMap).createView() };

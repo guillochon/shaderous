@@ -375,11 +375,12 @@
         "storms",
         "climate",
         "cyclone",
+        "atlantic",
         "hotair",
         "deepspot"
        ],
        "title": "Weather",
-       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); that wind over a mountain (their test 5); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); the same air with heating and drag, which keep it going into a climate (Held and Suarez 1994); a weak round storm over a warm sea in air full of vapor, which grows into a hurricane (Reed and Jablonowski 2012); a hot Jupiter’s air in many layers, at rest until the star that stands over one side heats it (Menou and Rauscher 2009); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); that wind over a mountain (their test 5); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); the same air with heating and drag, which keep it going into a climate (Held and Suarez 1994); a weak round storm over a warm sea in air full of vapor, which grows into a hurricane (Reed and Jablonowski 2012); such a storm in the Atlantic, with winds that carry it toward North America; a hot Jupiter’s air in many layers, at rest until the star that stands over one side heats it (Menou and Rauscher 2009); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
       },
       "peak": {
        "type": "number",
@@ -436,6 +437,41 @@
        "description": "An extra wind to the east under the spot, strongest at the bottom of the air. It makes up for the change of the planet’s spin with latitude, which would otherwise break the spot up into waves within days. A wind that would leave the air top-heavy starts weaker",
        "minimum": 0,
        "maximum": 300
+      },
+      "stormLat": {
+       "type": "number",
+       "title": "Storm’s latitude",
+       "description": "Where the weak storm starts, in degrees north. The winds around it stay as they are: a storm that starts elsewhere takes another path",
+       "minimum": 5,
+       "maximum": 40
+      },
+      "stormLon": {
+       "type": "number",
+       "title": "Storm’s longitude",
+       "description": "Where the weak storm starts, in degrees east: less than 0 is west of Greenwich",
+       "minimum": -180,
+       "maximum": 180
+      },
+      "zoom": {
+       "type": "number",
+       "title": "Zoomed-in grid",
+       "description": "How many times smaller the cells are at one place on the planet than on an even grid of as many cells. They grow smoothly away from it, to as many times larger on the far side. The step is set by the smallest cells: twice the zoom takes twice the steps. 1 keeps the cells even",
+       "minimum": 1,
+       "maximum": 10
+      },
+      "zoomLat": {
+       "type": "number",
+       "title": "Zoomed latitude",
+       "description": "The place that the small cells crowd around, in degrees north",
+       "minimum": -90,
+       "maximum": 90
+      },
+      "zoomLon": {
+       "type": "number",
+       "title": "Zoomed longitude",
+       "description": "The place that the small cells crowd around, in degrees east: less than 0 is west of Greenwich",
+       "minimum": -180,
+       "maximum": 180
       },
       "dayside": {
        "type": "number",
@@ -521,7 +557,7 @@
       "sea": {
        "type": "number",
        "title": "Sea (K)",
-       "description": "The temperature of the sea, which does not change: 302 K is 29 °C. A hurricane’s sea is as warm everywhere; that under a storm track or a heated Earth is this warm at the equator and 271 K at the poles",
+       "description": "The temperature of the sea, which does not change: 302 K is 29 °C. A lone hurricane’s sea is as warm everywhere; that in the Atlantic falls from this at the equator to 292 K; that under a storm track or a heated Earth is this warm at the equator and 271 K at the poles",
        "minimum": 275,
        "maximum": 308
       },
@@ -2053,6 +2089,18 @@
      "description": "Elevation of the volume view’s camera when the setup opens, in radians",
      "minimum": -1.5,
      "maximum": 1.5
+    },
+    "yaw": {
+     "type": "number",
+     "title": "Camera direction",
+     "description": "Where the volume view’s camera stands around the vertical axis when the setup opens, in radians from x toward y. Over a planet it is the longitude in the middle of the view: -1.2 is 69° west",
+     "minimum": -3.2,
+     "maximum": 3.2
+    },
+    "relief": {
+     "type": "boolean",
+     "title": "Relief",
+     "description": "The planet opens with its mountains shaded and its coasts drawn over the colors"
     },
     "colormap": {
      "enum": [

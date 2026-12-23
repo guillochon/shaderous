@@ -398,7 +398,8 @@ export interface SnapshotSpacetime {
  * for one layer `depth`, the momenta and the `dye`.
  */
 export interface SnapshotGlobe {
-  info: { n: number; layers: number; rows: string[] };
+  /** `zoom`: the place that the grid's cells crowd around (a unit vector), and how many times (src/sphere/grid.ts GlobeZoom). */
+  info: { n: number; layers: number; rows: string[]; zoom?: number[] };
   cells: Float32Array;
   /** Each cell's center on the unit sphere, three numbers a cell: for other readers, and not read back. */
   centers?: Float32Array;

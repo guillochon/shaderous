@@ -237,9 +237,11 @@ async function captureGlobe(sim: GlobeRun, meta?: Omit<SnapshotMeta, 'masses' | 
   const maps = await sim.readMaps();
   const air = sim.cfg.problem.globe!.air;
   const moist = sim.cfg.problem.globe!.moist;
+  // (Where the grid's cells crowd around a place its map is of the even grid; the file's is of longitude and latitude.)
+  const from = sim.globeZoom ? Uint32Array.from({ length: w * h }, (_, o) => { const [a, b] = sim.texelAt([((o % w) + 0.5) / w, (Math.floor(o / w) + 0.5) / h]); return b * w + a; }) : null;
   const pick = (m: number, i: number, f: (v: number, o: number) => number = (v) => v) => {
     const out = new Float32Array(w * h);
-    for (let o = 0; o < out.length; o++) out[o] = f(maps[m][4 * o + i], o);
+    for (let o = 0; o < out.length; o++) out[o] = f(maps[m][4 * (from ? from[o] : o) + i], o);
     return out;
   };
   const rho = pick(0, 0);

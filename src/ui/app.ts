@@ -21,6 +21,7 @@ import { DiagHistory, drawFull, drawSpark, fmt3 } from './diag_plot';
 import { airMeasure, fieldMeasure, readout, type Measure, type Readout } from './units_view';
 import { drawAirColumn, drawAirSection, drawZonalWind } from './air_view';
 import { airLayers } from '../sphere/flows';
+import { unzoomedMap, zoomAt } from '../sphere/grid';
 import { unitOf, type DisplaySystem } from '../units/units';
 import { ASTRO } from '../units/constants';
 import { dipoleField, randomField, type StarProfile } from '../mhd/star_fields';
@@ -335,7 +336,7 @@ $('colorbar').innerHTML = `
     <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view. In the volume view, a metric evolved with the gas has its own blocks outlined in teal, and the gas’s are gray-blue where they are others"><input id="blocks" type="checkbox" checked />Blocks</label>
     <label class="check" title="Draw the boundaries of the grid’s cells, in the slice view and on a planet: each at its own size on an adaptive mesh. They show once cells are more than about 6 pixels wide: zoom in to see them"><input id="cells" type="checkbox" />Cells</label>
     <label class="check" title="Arrows of the wind on a planet, longer where it is faster (as the root of the speed). Zoom in for more of them"><input id="arrows" type="checkbox" />Wind</label>
-    <label class="check" title="Shade a planet’s heights as on a relief map, much steeper than they are: the ground where it is uneven, else the surface of the layer of fluid"><input id="relief" type="checkbox" />Relief</label>
+    <label class="check" title="Shade a planet’s heights as on a relief map, much steeper than they are: the ground where it is uneven, with its coasts, else the surface of the layer of fluid"><input id="relief" type="checkbox" />Relief</label>
     <label class="check" title="Darken the planet’s night side. The star is the one that heats it, or without one a sun that stands over the equator and goes around as the planet turns"><input id="night" type="checkbox" />Night</label>
     <label class="check" title="A planet’s air from the side: the mean over longitude of the wind eastward (colors) and the temperature (lines), against latitude and height. Of one layer of fluid, a graph of its mean wind"><input id="airside" type="checkbox" />Section</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
@@ -2254,7 +2255,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       const dv = viewDefaults(problem, ndim);
       // A setup that names a color ramp opens with it (the user's choice stands where it does not).
       if (!link && problem.view?.colormap) editor.set(editor.points, problem.view.colormap, problem.view.invert ?? false), pushTransfer();
-      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, level: dv.level, atHeight: dv.atHeight, airVolume: dv.airVolume, airHeight: dv.airHeight, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
+      Object.assign(view, { field: dv.field, log: dv.log, mode: ndim === 2 && problem.geometry === 'cylindrical' ? dv.mode : problem.view?.mode ?? 'volume', sliceAxis: dv.sliceAxis, pitch: dv.pitch, yaw: dv.yaw, zoom: 1, cx: 0.5, cy: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, minRho: dv.minRho, dist: dv.dist, opacity: dv.opacity, contours: dv.contours, nContours: dv.nContours, surfaceOpacity: dv.surfaceOpacity, fog: dv.fog, level: dv.level, atHeight: dv.atHeight, airVolume: dv.airVolume, airHeight: dv.airHeight, relief: dv.relief, fieldLines: dv.fieldLines, fieldLineCount: dv.fieldLineCount });
       // A setup's own color range is held (Auto off) while its opening field is shown; the
       // next setup's is fitted again.
       const pv = problem.view;
@@ -4496,6 +4497,8 @@ function lockedLine(a: Vec3, b: Vec3, moving: 0 | 1 = 1, c: SimConfig = cfg): [V
 /** A 1D spherical or axisymmetric run, whose profile lines are radial (lockedLine). */
 /** A planet, whose profile lines are arcs of great circles between places of its map. */
 const onGlobe = (c: SimConfig | undefined = cfg) => !!c?.problem.globe;
+/** The place that a planet's cells crowd around (sphere/grid.ts GlobeZoom), if they do. */
+const globeZoom = () => cfg.problem.globe?.zoom?.(cfg.params) ?? null;
 /** The part of a line that a run can sample (clipSegment); null for none. */
 function profileSegment(a: Vec3, b: Vec3, shown = false, c: SimConfig = cfg): [Vec3, Vec3] | null {
   if (!onGlobe(c)) return clipSegment(a, b, c.ndim, profileXLo(shown, c));
@@ -4914,7 +4917,7 @@ function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<Array
     return { points, s: distances(pa, pb, count), off };
   }
   // A planet: along the great circle, two samples a cell (whose width is 1.107 / n of the radius).
-  if (onGlobe()) return globeLine(a, b, sampleCount((globeAngle(a, b) * cfg.n) / 1.107, n), cfg.problem.globe!.radius);
+  if (onGlobe()) return globeLine(a, b, sampleCount((globeAngle(a, b) * cfg.n * (globeZoom()?.by ?? 1)) / 1.107, n), cfg.problem.globe!.radius, globeZoom());
   const dims = gridDims(cfg);
   const cells = Math.hypot(...[0, 1, 2].map((k) => (b[k] - a[k]) * dims[k]));
   const count = sampleCount(cells, n);
@@ -6444,7 +6447,10 @@ async function runContourHover() {
     let b = view.cy - (q.y - r.top - canvas.clientHeight / 2) / span;
     // A spherical run's slice: the point of the (r, theta) map under the (R, z) one.
     if (curvedView(cfg, view.sliceAxis)) [a, b] = sphFromView(cfg, a, b, view.sliceAxis) ?? [-1, -1];
-    const hit = a >= 0 && a < 1 && b >= 0 && b < 1 ? await renderer.contourAt(a, b, view, span) : null;
+    // (Around a planet whose cells crowd around a place, the map is of the even grid.)
+    const near = onGlobe() ? zoomAt(globeZoom(), globeUnit([a, b])) : 1;
+    if (onGlobe() && a >= 0 && a < 1 && b >= 0 && b < 1) [a, b] = unzoomedMap(globeZoom(), [a, b]);
+    const hit = a >= 0 && a < 1 && b >= 0 && b < 1 ? await renderer.contourAt(a, b, view, span / near) : null;
     if (contourPoint !== q || !contoursHoverable()) return;
     contourKey = key;
     if (!hit) {

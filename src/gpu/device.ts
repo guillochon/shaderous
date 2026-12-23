@@ -79,6 +79,8 @@ export async function initGpu(): Promise<Gpu> {
       // For the flux update's stencil tile (hydro/tile.wgsl).
       maxComputeWorkgroupStorageSize: adapter.limits.maxComputeWorkgroupStorageSize,
       // Up to 8 (most adapters): the network's burn pass writes a fifth, its heating rate (burn/network.ts).
+      // Up to 16 (8 always): the passes of moist air that do wind and vapor in one (sphere/air_run.ts) take 11.
+      maxStorageBuffersPerShaderStage: Math.min(16, adapter.limits.maxStorageBuffersPerShaderStage),
       maxStorageTexturesPerShaderStage: Math.min(8, adapter.limits.maxStorageTexturesPerShaderStage),
     },
   });

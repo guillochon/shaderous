@@ -1,7 +1,7 @@
 // A weak round storm over a warm sea, the start of a hurricane (plans/planet-weather.md stage 9): the analytic vortex of Reed &
 // Jablonowski (2011) in the balance of its winds, over air at rest with the temperature and moisture of the tropics.
 import { airLevels, airUnits, EARTH_AIR, type AirPlanet, type AirSpec } from './air';
-import { VAPOR, type AirMoist } from './moist';
+import { TURBULENCE, VAPOR, type AirMoist } from './moist';
 
 export interface CycloneSeed {
   /** How far the pressure at the center lies below the rest, hPa, and the storm's size, km. */
@@ -94,4 +94,4 @@ export function cyclone(layers: number, o: CycloneSeed = {}, planet: AirPlanet =
 }
 
 /** The exchange with an even warm sea of Reed & Jablonowski (2012). */
-const tropics = (p: AirPlanet, sea: number): Omit<AirMoist, 'vapor'> => ({ sea, poles: sea, width: 0, exchange: 1.1e-3, friction: true, R: p.R, cp: p.cp, g: p.g });
+const tropics = (p: AirPlanet, sea: number): Omit<AirMoist, 'vapor'> => ({ sea, poles: sea, width: 0, exchange: 1.1e-3, friction: true, ...TURBULENCE, R: p.R, cp: p.cp, g: p.g });

@@ -6621,7 +6621,13 @@ what the "simple physics" of [Reed & Jablonowski (2012)](https://doi.org/10.1029
 2. *The sea* gives heat and vapor to the lowest layer at the rate $`C_E|\mathbf v|/z_a`$, toward its own temperature and the saturation there, and slows it with
    $`C_D = 7\times10^{-4} + 6.5\times10^{-5}|\mathbf v|`$, 0.002 above 20 m/s. $`C_E`$ is 0.0011 in `cyclone`, and 0.0044 in the other flows, where the drag of §33's heating
    stands in for $`C_D`$. Ground more than 20 m high is land, which gives neither.
-3. *Mixing.* Wind, heat and vapor mix between neighbors with a diffusivity of $`C|\mathbf v|z_a`$ below 850 hPa, which fades out above it. The columns are solved implicitly, so a thin layer does not limit the step.
+3. *Mixing.* Wind, heat and vapor mix between neighbors with a diffusivity of $`C|\mathbf v|\max(z_a, 600\ \mathrm{m})`$ below 850 hPa, which fades out above it. Reed & Jablonowski take
+   $`z_a`$ alone, the height of the lowest layer's middle, which makes the turbulence weaker the thinner the layers are. The columns are solved implicitly, so a thin layer does not limit the step.
+   The heated Earth's $`C`$ is four times that of the storms, and its floor is 150 m, for a diffusivity as large. With 600 m there it rained 4.8 mm a day.
+4. *Sideways mixing* (`mixSideways`, `air/mix_rate.wgsl`, `air/mix.wgsl`; not in their physics). Wind, heat and vapor also mix between a cell and its six neighbors in the same layer, with the
+   viscosity of Smagorinsky (1963), $`\nu = \ell^2|S|`$: $`\ell = 3000`$ m, and $`|S|`$ is the rate at which the layer's wind is deformed, zero in solid rotation. It acts where the wind changes over a few cells,
+   as in the wall of an eye. Heat and vapor mix less across a step $`\Delta z`$ of the ground, by $`e^{-(\Delta z/100\,\mathrm{m})^2}`$, because the two layers then lie at different heights. The
+   exchange is equal and opposite, so nothing is made or lost, and a cell gives at most half of itself in a step.
 
 Rain leaves columns top-heavy, so they are mixed as heated ones are, whether or not the flow has heating. Without that, and with the layers handed across every 8 steps, a storm reached
 1360 m/s in half a day.
@@ -6634,19 +6640,38 @@ $`2\times10^{-5}`$ in vapor and $`8\times10^{-4}`$ in rain (`air-water-reference
 
   | $`n`$ | Between cells | Wind | Pressure |
   |---|---|---|---|
-  | 32 | 112 km | 46 m/s | 970 hPa |
-  | 64 | 56 km | 60 m/s | 958 hPa |
+  | 32 | 112 km | 50 m/s | 965 hPa |
+  | 64 | 56 km | 66 m/s | 952 hPa |
 
-  At $`n = 128`$ (28 km) it reaches 73 m/s and 945 hPa in a day and a half. It is not converged, nor were theirs. The core is 10 K warmer than the air far away at 400 hPa. The same vortex in dry air stays near 20 m/s.
+  At $`n = 128`$ (28 km) it reaches 81 m/s and 943 hPa in a day and a half. It is not converged, nor were theirs. The core is 10 K warmer than the air far away at 400 hPa. The same vortex in dry air stays near 20 m/s.
 - *A wet Earth* (`air-moist-climate`, the preset `earth-rain`): the test of [Thatcher & Jablonowski (2016)](https://gmd.copernicus.org/articles/9/1263/2016/), at $`n = 32`$ with 20 layers, over
-  days 30 to 70. The jets are 66 m/s at 27° in both halves (theirs are about 65 near 30°). The mean rain is 2.4 mm a day (theirs 2.1), with 7.3 within 10° of the equator and 0.2 from 10 to 20°.
+  days 30 to 70. The jets are 69 and 68 m/s at 27° (theirs are about 65 near 30°). The mean rain is 2.6 mm a day (theirs 2.1), with 7.8 within 10° of the equator and 0.3 from 10 to 20°.
   Their peak at the equator is 19 mm a day in a narrower belt. We pull the virtual temperature toward $`T_{\rm eq}`$, not the temperature.
+
+- *The Atlantic* (`src/sphere/atlantic.ts`, the flow and preset `hurricane-atlantic`). The same vortex, 400 km wide, over the Earth's land and in winds that carry it: trade winds, westerlies, a high over
+  the ocean and weak random eddies. A potential $`\phi`$ of the winds multiplies the pressure by $`e^{\phi/RT_0}`$ at every height, and the wind that balances it is $`T/T_0`$ of that at the ground.
+  Patches of moister and drier air, moister in the tropics and at middle latitudes, let clouds and showers form away from the storm. At $`n = 64`$ with 30 layers and a zoom of 6 (19 km at the
+  place, 41 km where the storm starts) the wind at 850 hPa is 38 m/s on day 1, 69 on day 3 and 65 on day 4, when the center is deepest at 949 hPa. It comes ashore near 33° N at about day 6. A day takes 40 s on the RTX 3080.
+
+**A zoomed-in grid** (`zoomOn`, `zoomedMap` in `src/sphere/grid.ts`; `domain.globe.zoom`, `zoomLat`, `zoomLon`). The corners of the Goldberg grid can be drawn toward one place by the transformation of Schmidt (1977), as in
+[Harris, Lin & Tu (2016)](https://doi.org/10.1175/JCLI-D-15-0389.1). With $`\mu`$ the cosine of the angle from the place and $`F = 1/z^2`$ for a zoom $`z`$,
+
+```math
+\mu' = \frac{(1 - F) + (1 + F)\,\mu}{(1 + F) + (1 - F)\,\mu},
+```
+
+and the direction around the place is kept. The map is conformal, so hexagons stay nearly regular. Cells are $`z`$ times smaller at the place and as many times larger on the far side, and no neighbor differs much from the next. The step
+is set by the smallest cell. The number of cells does not change. The page finds the cell under a point by undoing the map and halving the even grid as before. Its map texture is also laid out on the even
+grid, so that the small cells get as many texels as the large ones; a state file's map is of true longitude and latitude. `air-zoom` compares a run on such a grid with the reference, and each view's lookup with the grid's own.
 
 Moist air takes about twice as long as dry air: at $`n = 64`$ with 20 layers a day of the wet Earth took 7 s on the RTX 3080, and one of the hurricane 9 s.
 
 **On the page** the globe, the map, the color range and the query tool see the air cut at a pressure or a height (`view.level`,
 `view.atHeight`), interpolated between the two layers around it. Under the lowest layer's middle the lowest layer stands in. A
 pass gathers means over longitude in 90 bands of latitude for the section.
+
+**Speed.** Three things save time and change nothing in the result. On a GPU that lets a pass read 11 buffers or more, the vapor shares the wind's passes, whose slopes and side values it needs too; elsewhere it has its own, and
+`air-water-reference` compares the two bit by bit. The longest step is found by a parallel reduction. A run to a set time keeps two batches in flight and draws the map only at its end.
 
 **In depth.** The page's Atmosphere mode (`view.airVolume`) shows the whole height of the air over the globe. The field is taken at 40
 even heights (32 at $`n = 256`$) from the ground to the height of the 10 hPa level or so, linearly between the middles of the layers, and

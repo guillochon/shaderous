@@ -4,9 +4,11 @@
 import type { ShallowState } from '../reference/shallow';
 import type { UnitSystem } from '../units/units';
 import { airLevels, EARTH_AIR, HOT_AIR, HOT_DAYS, hotAir, JUPITER_AIR, spotAir, ullrich, type AirPlanet, type AirSpec } from './air';
+import { atlantic } from './atlantic';
 import { cyclone } from './cyclone';
 import { heldSuarez } from './drive';
-import { saturation, type AirMoist } from './moist';
+import { saturation, TURBULENCE, type AirMoist } from './moist';
+import { zoomOn, type GlobeZoom } from './grid';
 import { HIGHEST, terrainHeights, type Terrain } from './terrain';
 import { bankDepth, holdStorm, NO_FORCING, stormAt, type GlobeForcing, type GlobeHeat, type Storm } from './forcing';
 
@@ -243,16 +245,23 @@ export interface GlobeSetup {
   /** 'storms', 'climate': the air holds water vapor, which rains out and frees heat. The temperature of the sea (at the equator), K. */
   moist?: boolean;
   sea?: number;
-  /** 'cyclone': how far the pressure in the first weak storm lies below the rest, hPa. */
+  /** 'atlantic': where the weak storm starts, degrees north and east. */
+  stormLat?: number;
+  stormLon?: number;
+  /** The grid's cells crowd around a place: how many times smaller they are there than on an even grid, and where, degrees north and east. */
+  zoom?: number;
+  zoomLat?: number;
+  zoomLon?: number;
+  /** 'cyclone', 'atlantic': how far the pressure in the first weak storm lies below the rest, hPa. */
   depth?: number;
   /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
   deep?: number;
 }
-export const GLOBE_FLOWS = ['jet', 'zonal', 'mountain', 'rest', 'spot', 'storms', 'climate', 'cyclone', 'hotair', 'deepspot'] as const;
+export const GLOBE_FLOWS = ['jet', 'zonal', 'mountain', 'rest', 'spot', 'storms', 'climate', 'cyclone', 'atlantic', 'hotair', 'deepspot'] as const;
 /** The flows of air in many layers (src/sphere/air.ts); the others are one layer of fluid. */
-export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'cyclone', 'hotair', 'deepspot'];
+export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'cyclone', 'atlantic', 'hotair', 'deepspot'];
 /** Whether that air holds water: always over a hurricane's sea, and where the setup asks for it over a storm track or a heated Earth. */
-export const moistAir = (s: GlobeSetup | undefined): boolean => !!s && (s.flow === 'cyclone' || ((s.flow === 'storms' || s.flow === 'climate') && !!s.moist));
+export const moistAir = (s: GlobeSetup | undefined): boolean => !!s && (s.flow === 'cyclone' || s.flow === 'atlantic' || ((s.flow === 'storms' || s.flow === 'climate') && !!s.moist));
 /** Those that heating drives (src/sphere/drive.ts). */
 export const DRIVEN_FLOWS: readonly GlobeSetup['flow'][] = ['climate', 'hotair'];
 /** Whether a planet has air in many layers, and how many: 0 for one layer of fluid. */
@@ -264,9 +273,17 @@ const FLOW_START: { [F in (typeof GLOBE_FLOWS)[number]]?: GlobeSetup } = {
   storms: { ...EARTHLY, layers: 30, push: 1, warm: 310, cold: 240 },
   climate: { ...EARTHLY, layers: 20, push: 1, warm: 315, cold: 255, tRad: 40, tDrag: 1 },
   cyclone: { radius: 3185.61, day: 23.934, layers: 30, sea: 302.15, depth: 11.15 },
+  atlantic: { ...EARTHLY, layers: 30, sea: 303.15, depth: 14, stormLat: 20.5, stormLon: -56.5, terrain: 'earth', relief: 1, zoom: 6, zoomLat: 28, zoomLon: -75.5 },
   hotair: { radius: 1e5, day: 83.11, layers: 20, dayside: 300, tRad: +HOT_DAYS.toFixed(3), tDrag: 0 },
   deepspot: { radius: 71492, day: 9.925, layers: 20, peak: 80, spot: 120, deep: 200 },
 };
+/** The place that a setup's cells crowd around; null for an even grid. */
+export function globeZoomOf(given: GlobeSetup): GlobeZoom | null {
+  const s = { ...flowStart(given), ...given };
+  return zoomOn(s.zoomLon ?? 0, s.zoomLat ?? 0, Math.min(MAX_ZOOM, s.zoom ?? 1));
+}
+/** The most that a grid's cells crowd: those on the far side are then as many times larger. */
+export const MAX_ZOOM = 10;
 export const flowStart = (s: GlobeSetup): GlobeSetup => FLOW_START[s.flow ?? 'jet'] ?? {};
 /** The most the equator may be warmer than the poles, K: the balanced air was checked up to it, with no temperature under 100 K. */
 export const AIR_CONTRAST = 120;
@@ -286,6 +303,7 @@ export function airFlow(given: GlobeSetup): AirSpec {
       storms: SPOT_STORMS.map(([lon, size, share]) => ({ at: place(lon, SPOT_LAT), size, wind: share * s.spot! })),
     }, planet);
   }
+  if (s.flow === 'atlantic') return atlantic(airLayers(s), { lon: s.stormLon!, lat: Math.max(s.stormLat!, 3), depth: s.depth!, sea: s.sea! }, terrainHeights(s.terrain, reliefOf(s)), planet);
   if (s.flow === 'cyclone') return cyclone(airLayers(s), { sea: s.sea, depth: s.depth }, planet);
   const climate = s.flow === 'climate';
   const warm = s.warm!;
@@ -302,7 +320,9 @@ export function airFlow(given: GlobeSetup): AirSpec {
 function moistBelt(p: AirPlanet, layers: number, sea: number, climate: boolean): AirMoist {
   const sigma = airLevels(layers);
   return {
-    sea, poles: Math.min(271, sea), width: (26 * Math.PI) / 180, exchange: climate ? 4.4e-3 : 1.1e-3, friction: !climate, R: p.R, cp: p.cp, g: p.g,
+    sea, poles: Math.min(271, sea), width: (26 * Math.PI) / 180, exchange: climate ? 4.4e-3 : 1.1e-3, friction: !climate, ...TURBULENCE,
+    // (A mixing as strong as the storms' own: with four times their exchange and all their depth it rained twice as much as in the published test.)
+    ...(climate ? { deep: TURBULENCE.deep / 4 } : {}), R: p.R, cp: p.cp, g: p.g,
     vapor: (_x, _y, z, out) => {
       const lat = Math.asin(Math.min(1, Math.max(-1, z)));
       const most = Math.min(0.018, 0.75 * saturation(1e5, sea, p.R));
@@ -345,7 +365,7 @@ export function globeForcing(s: GlobeSetup): GlobeForcing {
 }
 
 /** The flows whose ground may have mountains: the others need it as it is. */
-export const HILLY_FLOWS: readonly GlobeSetup['flow'][] = ['jet', 'zonal', 'mountain', 'rest', 'storms', 'climate'];
+export const HILLY_FLOWS: readonly GlobeSetup['flow'][] = ['jet', 'zonal', 'mountain', 'rest', 'storms', 'climate', 'atlantic'];
 /** The most of the layer's mean depth that a mountain may fill. */
 const HIGHEST_SHARE = 0.6;
 /** How many times its own height the ground of a setup has: less than it asks for where one layer of fluid would not cover it. */

@@ -10,6 +10,7 @@
 struct Find {
   n: vec4<u32>,
   tri: array<vec4<f32>, 60>,
+  zoom: vec4<f32>,
 }
 @group(0) @binding(5) var<uniform> FIND: Find;
 // Cells along a block's side (amr/grid.wgsl BS).
@@ -72,7 +73,9 @@ fn contour(st: vec2<f32>, flip: bool) -> Line {
   for (var j = 0; j < 4; j++) {
     for (var i = 0; i < 4; i++) {
       // The texel at the center of cell (i0 + (i - 1, j - 1)).
-      let at = vec2<i32>(floor((i0 + vec2<f32>(f32(i - 1), f32(j - 1)) + 0.5) * cell));
+      var at = vec2<i32>(floor((i0 + vec2<f32>(f32(i - 1), f32(j - 1)) + 0.5) * cell));
+      // (Around a globe.)
+      if (C.cy.x == 3.0) { at.x = (at.x + side.x) % side.x; }
       let m = textureLoad(MAP, clamp(at, vec2<i32>(0), top), 0);
       lg += wx[i] * wy[j] * m.b;
       t += wx[i] * wy[j] * m.r;
@@ -179,6 +182,8 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   let px = dpdx(p);
   let py = dpdy(p);
   let tall = abs(dpdy(ground.y));
+  // (Where its cells crowd around a place, the map is of the even grid.)
+  if (C.cy.x == 3.0 && FIND.zoom.w > 1.0) { st = clamp(globe_map_place(p), vec2<f32>(0.0), vec2<f32>(0.9999999)); }
   // A 1D run's map over a window of its grid along x (renderer.ts mapWindow): st in that window.
   if (C.o.w > C.o.z) { st.x = (st.x - C.o.z) / (C.o.w - C.o.z); }
   let line = contour(st, flip);
@@ -197,8 +202,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
       let o1 = select(f.a, f.b, near_a);
       let o2 = select(f.c, f.b, !near_a && !near_b);
       edge = max(globe_line(p, px, py, own, o1), globe_line(p, px, py, own, o2));
-      let at = vec2<f32>(atan2(own.y, own.x) / (2.0 * PI) + 0.5, asin(clamp(own.z, -1.0, 1.0)) / PI + 0.5);
-      m = textureLoad(MAP, clamp(vec2<i32>(floor(at * dims)), vec2<i32>(0), vec2<i32>(dims) - 1), 0);
+      m = textureLoad(MAP, globe_texel(own, dims), 0);
     } else {
       // The sides of the cell under the pixel, a power of two of the finest on an adaptive mesh,
       // and of its block of BLOCK cells a side.
@@ -223,7 +227,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   if (C.cy.x == 3.0) {
     if (C.gh.z > 0.0) {
       let e = globe_east(p);
-      col *= relief(p, cross(p, e) - e);
+      col = relieved(col, p, cross(p, e) - e, tall);
     }
     col *= daylight(p);
   }

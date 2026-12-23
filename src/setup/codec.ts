@@ -66,7 +66,7 @@ const HYPER: Schema = obj({
   obstacles: { array: obj({ shape: { enum: ['ball', 'box', 'torus'] }, center: { array: 'number', max: 6 }, radius: 'number', axes: { array: 'int', max: 6 }, min: { array: { nullable: 'number' }, max: 6 }, max: { array: { nullable: 'number' }, max: 6 }, tube: 'number', radius2: 'number', axes2: { array: 'int', max: 2 } }), max: 8 },
 });
 /** A layer of fluid on a planet (src/sphere/flows.ts GlobeSetup). */
-const GLOBE: Schema = obj({ flow: { enum: [...GLOBE_FLOWS] }, peak: 'number', bump: 'number', spot: 'number', layers: 'int', push: 'number', warm: 'number', cold: 'number', deep: 'number', dayside: 'number', radius: 'number', day: 'number', wave: 'number', heat: { enum: ['none', 'even', 'locked', 'sun', 'equator'] }, contrast: 'number', tRad: 'number', tDrag: 'number', terrain: { enum: ['flat', 'mountain', 'earth'] }, relief: 'number', moist: 'boolean', sea: 'number', depth: 'number', stir: 'number', eddies: 'int' });
+const GLOBE: Schema = obj({ flow: { enum: [...GLOBE_FLOWS] }, peak: 'number', bump: 'number', spot: 'number', layers: 'int', push: 'number', warm: 'number', cold: 'number', deep: 'number', stormLat: 'number', stormLon: 'number', zoom: 'number', zoomLat: 'number', zoomLon: 'number', dayside: 'number', radius: 'number', day: 'number', wave: 'number', heat: { enum: ['none', 'even', 'locked', 'sun', 'equator'] }, contrast: 'number', tRad: 'number', tDrag: 'number', terrain: { enum: ['flat', 'mountain', 'earth'] }, relief: 'number', moist: 'boolean', sea: 'number', depth: 'number', stir: 'number', eddies: 'int' });
 const ID: Schema = 'string';
 /** A number or a formula of t. */
 const AMOUNT: Schema = { any: ['number', 'string'] };
@@ -124,7 +124,7 @@ const DOCUMENT: Record<string, Schema> = {
   mesh: obj({ zones: { array: obj({ shape: { enum: ['sphere', 'cone'] }, at: 'string', r: 'number', rIn: 'number', radii: 'boolean', from: obj({ at: 'string', r: 'number', radii: 'boolean' }), to: obj({ at: 'string', r: 'number', radii: 'boolean' }), tier: 'number', below: obj({ x: 'number', y: 'number', z: 'number' }), above: obj({ x: 'number', y: 'number', z: 'number' }), name: 'string' }), max: 16 }, refineHi: 'number', refineLo: 'number', refineMasses: 'boolean', refineDense: 'number', refineRho: 'number', refineRad: 'number', timeBins: choice('mesh.timeBins'), jeansRefine: 'number' }),
   background: obj({ rho: 'number', p: 'number', v: 'vec3', s: 'number', X: 'fractions', cut: 'number', relativeTo: 'string' }),
   run: obj({ tEnd: { nullable: 'number' }, checkpointDt: 'number', tDyn: 'number', startPaused: 'boolean' }),
-  view: obj({ field: 'int', log: 'boolean', mode: choice('view.mode'), axis: choice('view.axis'), pitch: 'number', colormap: choice('view.colormap'), invert: 'boolean', lo: 'number', hi: 'number', dist: 'number', minRho: 'number', opacity: 'number', contours: 'boolean', nContours: 'int', level: 'number', atHeight: 'boolean', airVolume: 'boolean', airHeight: 'number', surfaceOpacity: 'number', fog: 'boolean' }),
+  view: obj({ field: 'int', log: 'boolean', mode: choice('view.mode'), axis: choice('view.axis'), pitch: 'number', yaw: 'number', relief: 'boolean', colormap: choice('view.colormap'), invert: 'boolean', lo: 'number', hi: 'number', dist: 'number', minRho: 'number', opacity: 'number', contours: 'boolean', nContours: 'int', level: 'number', atHeight: 'boolean', airVolume: 'boolean', airHeight: 'number', surfaceOpacity: 'number', fog: 'boolean' }),
   featured: { array: FEATURED, max: 32 },
 };
 
