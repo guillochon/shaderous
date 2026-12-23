@@ -6,7 +6,8 @@
 // The scheme is the uniform grid's own for a barotropic gas (src/sim.ts, docs/numerics.md
 // sections 4 to 6): Hancock's predictor (hydro/predictor.wgsl) and one update gathering each
 // cell's 2D face fluxes (hydro/update.wgsl, hydro/flux.wgsl), the third-order edge
-// reconstruction (hydro/limiters/koren.wgsl) or a classic limiter, HLL, the same floors. At
+// reconstruction (hydro/limiters/koren.wgsl) or a classic limiter, HLL (which the uniform grid
+// takes for such a gas only when asked: its default is HLLC), the same floors. At
 // D = 3 each operation is the one the uniform grid does, in the same order, so the two runs
 // agree to rounding (src/validation/hyper.ts). The passes include hydro/common.wgsl and bind the
 // uniform grid's parameter block (packParams in src/sim.ts) for the floors, the equation of
