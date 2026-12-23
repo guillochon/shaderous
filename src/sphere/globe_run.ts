@@ -6,12 +6,12 @@
 // south pole), written after every batch of steps into textures laid out as the uniform grid's state,
 // with the winds east and north as the velocity. The globe view (render/globe.wgsl) wraps the same map
 // around a sphere.
+import { PlainSim } from '../sim_base';
 import type { Gpu } from '../gpu/device';
 import { bindGroupUsed, computePipeline, readBuffer } from '../gpu/device';
 import type { Slots } from '../gpu/preprocess';
 import { assemble } from '../gpu/shaders';
-import { beginPass } from '../gpu/timing';
-import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type BrushOp, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
+import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type BrushOp, type CellProbe, type SimConfig, type Simulation } from '../sim';
 import type { SnapshotGlobe } from '../io/snapshot';
 import { writeDrive } from '../hydro/drive';
 import { globeWeights, type GlobeWeights } from './fit';
@@ -75,18 +75,12 @@ export function globeSlots(grid: GlobeGrid): { slots: Uint32Array<ArrayBuffer>; 
 
 const STORAGE = () => GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
 
-export abstract class GlobeRun implements Simulation {
+export abstract class GlobeRun extends PlainSim implements Simulation {
   readonly device: GPUDevice;
   cfg: SimConfig;
   /** The map's width (cfg.n is the grid's own: cells along a diamond's side). */
   readonly n: number;
   readonly nz = 1;
-  cur = 0;
-  speciesCur = 0;
-  readonly speciesStride = 0;
-  readonly massCount = 0;
-  readonly preparing = false;
-  readonly fieldShader = 'render/field.wgsl';
   readonly displayDims: [number, number, number];
   readonly grid: GlobeGrid;
   /** The place that the cells crowd around, if any: the map is then of the even grid (grid.ts zoomedMap). */
@@ -110,11 +104,9 @@ export abstract class GlobeRun implements Simulation {
   protected none: GPUTexture;
   /** The height of the ground on the map: a single texel over level ground. */
   protected ground: GPUTexture | null = null;
-  private last: Diagnostics | null = null;
-  protected stagingBusy = false;
-  protected destroyed = false;
 
   constructor(gpu: Gpu, cfg: SimConfig, radius: number) {
+    super();
     const d = gpu.device;
     this.device = d;
     this.cfg = cfg;
@@ -157,29 +149,15 @@ export abstract class GlobeRun implements Simulation {
   abstract encodeSteps(enc: GPUCommandEncoder, count: number): number;
   protected unseen = false;
   protected abstract encodeMap(pass: GPUComputePassEncoder): void;
-  /** The fastest signal, into the clock's rate. */
-  protected abstract encodeRate(pass: GPUComputePassEncoder): void;
-  protected abstract encodeDiag(pass: GPUComputePassEncoder): void;
-  /** The diagnostics' records, after the clock in the buffer they are read from. */
-  protected abstract diagBuffer(): GPUBuffer;
   /** The heights of the ground under the cells, from `first` in a buffer, and the highest: null where it is level. */
   protected abstract heights(): { buffer: GPUBuffer; first: number; highest: number; shore: number } | null;
   /** Whether the star that heats the planet stands still over longitude 0 (else it goes around as the planet turns). */
   protected abstract starStill(): boolean;
   /** The planet's spin, radians a day. */
   protected abstract get omega(): number;
-  protected abstract diagnosticsFrom(a: Float32Array): Diagnostics;
-  protected abstract previewClock(pass: GPUComputePassEncoder): void;
   protected abstract own(): GPUBuffer[];
   abstract status(): string;
   abstract encodeBrush(enc: GPUCommandEncoder, op: BrushOp): void;
-
-  get paramBuffer(): GPUBuffer {
-    return this.params;
-  }
-  get clockBuffer(): GPUBuffer {
-    return this.clock;
-  }
 
   protected async begin(): Promise<this> {
     // (The device's driving buffer is a shared binding of the clock pass: no modes here.)
@@ -248,65 +226,6 @@ export abstract class GlobeRun implements Simulation {
     return new Float32Array(await readBuffer(this.device, from));
   }
 
-  submitted() {}
-  stepsResume(): Promise<void> | null {
-    return null;
-  }
-
-  private staging: GPUBuffer | null = null;
-  async readDiagnostics(): Promise<Diagnostics | null> {
-    if (this.stagingBusy || this.destroyed) return null;
-    this.stagingBusy = true;
-    const d = this.device;
-    const from = this.diagBuffer();
-    const staging = (this.staging ??= this.buf('staging', CLOCK_BYTES + from.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ));
-    const enc = d.createCommandEncoder();
-    const pass = beginPass(enc);
-    this.encodeDiag(pass);
-    pass.end();
-    enc.copyBufferToBuffer(this.clock, 0, staging, 0, CLOCK_BYTES);
-    enc.copyBufferToBuffer(from, 0, staging, CLOCK_BYTES, from.size);
-    d.queue.submit([enc.finish()]);
-    try {
-      await staging.mapAsync(GPUMapMode.READ);
-      const a = new Float32Array(staging.getMappedRange().slice(0));
-      staging.unmap();
-      const diag = this.diagnosticsFrom(a);
-      this.last = diag;
-      if (diag.steps === 0 && diag.dt === 0 && !this.destroyed) diag.dt = await this.previewDt();
-      return diag;
-    } finally {
-      this.stagingBusy = false;
-    }
-  }
-
-  /** The step the run would take now, before it has taken any (as the uniform grid's previewDt). */
-  private async previewDt(): Promise<number> {
-    const d = this.device;
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.clock, 0, this.clockPreview, 0, CLOCK_BYTES);
-    const pass = beginPass(enc);
-    this.encodeRate(pass);
-    this.previewClock(pass);
-    pass.end();
-    const buf = d.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.clockPreview, 0, buf, 0, 4);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const dt = new Float32Array(buf.getMappedRange())[0];
-    buf.unmap();
-    buf.destroy();
-    return dt;
-  }
-
-  async diagnostics(): Promise<Diagnostics> {
-    for (;;) {
-      const r = await this.readDiagnostics();
-      if (r) return r;
-      await new Promise((res) => setTimeout(res, 1));
-    }
-  }
-
   /** Step until the clock reaches cfg.tEnd (as the uniform grid's runToEnd). */
   async runToEnd(batch = 16, maxSteps = 1e6): Promise<number> {
     if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');
@@ -343,9 +262,8 @@ export abstract class GlobeRun implements Simulation {
         const c = new Float32Array(f.buf.getMappedRange().slice(0));
         f.buf.unmap();
         const [dt, t] = c;
-        const steps = c[3];
-        if (!(dt === dt) || !(t === t)) throw new Error(`clock is NaN after ${steps} steps`);
-        if (dt === 0 && t > 0) {
+        const steps = this.ended(c, maxSteps);
+        if (steps !== null) {
           await flying[0]?.mapped;
           const enc = d.createCommandEncoder();
           const pass = enc.beginComputePass();
@@ -354,7 +272,6 @@ export abstract class GlobeRun implements Simulation {
           d.queue.submit([enc.finish()]);
           return steps;
         }
-        if (steps > maxSteps) throw new Error(`no convergence to tEnd after ${steps} steps (t = ${t})`);
         if (ms < 150) size = Math.min(size * 2, 512);
         else if (ms > 400) size = Math.max(1, size >> 1);
         left = dt > 0 ? Math.ceil(((this.cfg.tEnd - t - dt) / dt) * 1.1) + 1 - flying.reduce((s, x) => s + x.steps, 0) : size;
@@ -431,31 +348,7 @@ export abstract class GlobeRun implements Simulation {
     for (const t of [...this.M, this.none, this.ground]) t?.destroy();
   }
 
-  // What a globe has no use for: point masses, stars, sources, debris.
-  refreshPotential() {}
-  async placeStar() {}
   async settleStar(): Promise<string> {
     return 'A star cannot be placed on a globe';
-  }
-  massChanged() {}
-  addMass(): boolean {
-    return false;
-  }
-  async readMasses() {
-    return null;
-  }
-  removeAddedMasses() {}
-  setTracerFixed() {}
-  removeMasses() {}
-  async readGasLumps() {
-    return null;
-  }
-  retuneMasses() {}
-  setSources() {}
-  async debris() {
-    return null;
-  }
-  async debrisLedger() {
-    return null;
   }
 }
