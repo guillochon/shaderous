@@ -350,6 +350,9 @@ export interface ViewSpec {
   /** ... or on the globe the air in depth, and how many times taller than it is it is drawn */
   airVolume?: boolean;
   airHeight?: number;
+  /** a planet's globe: as it looks from space, and how far (radians) the camera leans toward the horizon */
+  fromSpace?: boolean;
+  tilt?: number;
   surfaceOpacity?: number;
   /** the volume view's fog (off leaves the isosurfaces alone) */
   fog?: boolean;

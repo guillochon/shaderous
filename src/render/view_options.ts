@@ -15,6 +15,8 @@ export const MAX_ZOOM_1D = 65536;
 /** Volume view: the nearest and farthest the camera comes to the point it orbits, in box lengths. */
 export const MIN_DIST = 0.05625;
 export const MAX_DIST = 6;
+/** The most a globe's camera leans, radians. */
+export const MAX_TILT = 1.3;
 /** Most contour lines the slice and projection views draw. */
 export const MAX_CONTOURS = 40;
 /** The most a planet's air is stretched in height by the view in depth. */
@@ -70,6 +72,8 @@ export const VIEW_OPTIONS = [
   { key: 'arrows', link: 'arrows', type: 'boolean', doc: 'A planet’s globe and map: arrows of the wind, longer for a faster one (as the root of the speed). Zooming in shows more of them' },
   { key: 'relief', link: 'relief', type: 'boolean', doc: 'A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, with its coasts, else the surface of a layer of fluid. Air over level ground has none' },
   { key: 'night', link: 'night', type: 'boolean', doc: 'A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns' },
+  { key: 'fromSpace', link: 'space', type: 'boolean', doc: 'With `mode` `volume`, a planet with the Earth’s land or with water in its air: see it as it looks from space, its land and sea in their own colors, with clouds where the air is damp and the rain over them, and not the field’s colors' },
+  { key: 'tilt', link: 'tilt', type: 'number', min: 0, max: MAX_TILT, doc: 'A planet’s globe: lean the camera over the place in the middle of the view, toward the horizon, by this angle in radians (0, the default, looks straight down)' },
   { key: 'showParticles', link: 'parts', type: 'boolean', doc: 'Draw the light particles over the gas' },
   { key: 'contours', link: 'contours', type: 'boolean', doc: 'Contour lines (isosurfaces in the volume view)' },
   { key: 'nContours', link: 'ncont', type: 'int', min: 1, max: MAX_CONTOURS, doc: 'How many contours' },

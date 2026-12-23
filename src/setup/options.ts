@@ -15,8 +15,8 @@ import { EOS_LABELS, eosHasEnergy } from '../eos/eos';
 import { FUNCTIONS } from './expr';
 import { FLOWS } from './parts/flow';
 import { FIELDS, GRAVITY_MODES, LIMITER_KINDS, RIEMANN_KINDS } from '../problems/types';
-import { MAX_AIR_HEIGHT, MAX_CONTOURS, MAX_DIST, MIN_DIST, VIEW_MODES } from '../render/view_options';
-import { airLayers, DRIVEN_FLOWS, flowStart, globeZoomOf, HILLY_FLOWS, MAX_ZOOM, moistAir } from '../sphere/flows';
+import { MAX_AIR_HEIGHT, MAX_CONTOURS, MAX_DIST, MAX_TILT, MIN_DIST, VIEW_MODES } from '../render/view_options';
+import { airLayers, DRIVEN_FLOWS, flowStart, globeZoomOf, HILLY_FLOWS, MAX_ZOOM, moistAir, spaceOf } from '../sphere/flows';
 import { COLORMAPS } from '../render/transfer';
 import { COMPOSITIONS } from '../units/composition';
 import { ANEOS_CODE_CREDIT, ANEOS_CREDITS, ANEOS_LABELS, ANEOS_MATERIALS } from '../eos/aneos';
@@ -172,6 +172,8 @@ export const FACTS: Record<string, { label: string; of: (s: SetupSpec) => Value;
   'globe.air': { label: 'Air in many layers', of: (s) => airLayers(s.domain?.globe) > 0 },
   'globe.oneLayer': { label: 'One layer of fluid on a planet', of: (s) => !!s.domain?.globe && !airLayers(s.domain.globe) },
   'globe.smooth': { label: 'Weather whose ground cannot have mountains', of: (s) => !!s.domain?.globe && !HILLY_FLOWS.includes(s.domain.globe.flow ?? 'jet') },
+  'globe.space': { label: 'A planet with the Earth’s land or with water in its air', of: (s) => !!s.domain?.globe && !!spaceOf(s.domain.globe) },
+  'globe.bare': { label: 'A planet with neither the Earth’s land nor water in its air', of: (s) => !!s.domain?.globe && !spaceOf(s.domain.globe) },
   'globe.flat': { label: 'A planet without mountains', of: (s) => !!s.domain?.globe && (!HILLY_FLOWS.includes(s.domain.globe.flow ?? 'jet') || (s.domain.globe.terrain ?? flowStart(s.domain.globe).terrain ?? 'flat') === 'flat') },
   'globe.even': { label: 'A planet whose grid is even', of: (s) => !!s.domain?.globe && !globeZoomOf(s.domain.globe) },
   'globe.dry': { label: 'A planet without water in its air', of: (s) => !!s.domain?.globe && !moistAir(s.domain.globe) },
@@ -386,7 +388,7 @@ const unavailableIn = unavailable;
  * own grid, gas and gravity, and takes no objects: nothing else of the table does
  * anything there. The dialog, its search, the check and the random generator all go by this list.
  */
-const GLOBE_SETTINGS = /^(name|blurb|domain\.n|domain\.globe|domain\.globe\..+|physics\.cfl|run\.(tEnd|tDyn|startPaused)|view\.(mode|field|log|colormap|invert|lo|hi|pitch|yaw|relief|dist|contours|nContours|opacity|surfaceOpacity|fog|level|atHeight|airVolume|airHeight))$/;
+const GLOBE_SETTINGS = /^(name|blurb|domain\.n|domain\.globe|domain\.globe\..+|physics\.cfl|run\.(tEnd|tDyn|startPaused)|view\.(mode|field|log|colormap|invert|lo|hi|pitch|yaw|relief|fromSpace|tilt|dist|contours|nContours|opacity|surfaceOpacity|fog|level|atHeight|airVolume|airHeight))$/;
 /** Whether an option (by its whole path in the document) does anything on a planet. */
 export const worksOnGlobe = (path: string): boolean => GLOBE_SETTINGS.test(path);
 /** Whether the dialog leaves an option out of a setup with these facts: the setup has no use for it. */
@@ -476,6 +478,8 @@ export const OPTIONS: Option[] = [
   { path: 'view.level', hide: 'globe.oneLayer', label: 'Level shown', tip: 'Air in many layers on a planet: the pressure the view is cut at when the setup opens, in hPa (or its height in km, below)', page: 'run', control: num(0, 1100, { step: 10 }), apply: 'live', default: 850, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
   { path: 'view.atHeight', hide: 'globe.oneLayer', label: 'Level by height', tip: 'The level above is a height above sea level in km, and not a pressure', page: 'run', control: check, apply: 'live', default: false, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
   { path: 'view.relief', hide: 'globe.flat', label: 'Relief', tip: 'The planet opens with its mountains shaded and its coasts drawn over the colors', page: 'run', control: check, apply: 'live', default: false, requires: [{ fact: 'domain.globe', reason: 'For a planet' }] },
+  { path: 'view.fromSpace', hide: 'globe.bare', label: 'From space', tip: 'The globe opens as it looks from space: land and sea in their own colors, clouds where the air is damp, and the rain over them', page: 'run', control: check, apply: 'live', default: false, requires: [{ fact: 'globe.space', reason: 'For a planet with the Earth’s land, or with water in its air' }] },
+  { path: 'view.tilt', label: 'Camera tilt', tip: 'How far a globe’s camera leans toward the horizon when the setup opens, in radians, over the place in the middle of the view. 0 looks straight down', page: 'run', control: num(0, MAX_TILT, { step: 0.05 }), apply: 'live', default: 0, requires: [{ fact: 'domain.globe', reason: 'For a planet' }] },
   { path: 'view.airVolume', hide: 'globe.oneLayer', label: 'Air in depth', tip: 'The globe opens with the whole depth of the air over it, as fog or (with contours) as surfaces of equal value, and not cut at one level', page: 'run', control: check, apply: 'live', default: false, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
   { path: 'view.airHeight', hide: 'globe.oneLayer', label: 'Height exaggeration', tip: 'How many times taller than it is the air in depth is drawn', page: 'run', control: num(1, MAX_AIR_HEIGHT, { step: 1 }), apply: 'live', default: 40, requires: [{ fact: 'globe.air', reason: 'For a planet’s air in many layers' }] },
   { path: 'view.surfaceOpacity', label: 'Isosurface opacity', tip: 'How opaque the volume view’s isosurfaces are when the setup opens', page: 'run', control: num(0.01, 1, { step: 0.05 }), apply: 'live', default: 0.5 },

@@ -342,6 +342,12 @@ const planetOf = (s: GlobeSetup) => ({
   wave: s.wave ?? flowStart(s).wave ?? flowWave(s),
 });
 
+/** Whether a setup's planet can be shown as from space: it has the Earth's land, or clouds over a sea. */
+export const spaceOf = (s: GlobeSetup): { km: number; earth: boolean } | undefined => {
+  const earth = reliefOf(s) > 0 && { ...flowStart(s), ...s }.terrain === 'earth';
+  return earth || moistAir(s) ? { km: planetOf(s).radius / 1000, earth } : undefined;
+};
+
 /** The physical units of a setup's globe: its radius and a day, and depths of the mean one, for a fluid of 1 kg/m^3 under the Earth's gravity. */
 export function globeUnitSystem(s: GlobeSetup): UnitSystem {
   const p = planetOf(s);

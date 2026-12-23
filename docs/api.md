@@ -225,6 +225,8 @@ by `npm run gen`.
 | `arrows` | The view | A planet’s globe and map: arrows of the wind, longer for a faster one (as the root of the speed). Zooming in shows more of them |
 | `relief` | The view | A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, with its coasts, else the surface of a layer of fluid. Air over level ground has none |
 | `night` | The view | A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns |
+| `space` | The view | With `mode` `volume`, a planet with the Earth’s land or with water in its air: see it as it looks from space, its land and sea in their own colors, with clouds where the air is damp and the rain over them, and not the field’s colors |
+| `tilt` | The view | A planet’s globe: lean the camera over the place in the middle of the view, toward the horizon, by this angle in radians (0, the default, looks straight down) |
 | `parts` | The view | Draw the light particles over the gas |
 | `contours` | The view | Contour lines (isosurfaces in the volume view) |
 | `ncont` | The view | How many contours |
@@ -857,6 +859,8 @@ carries each under the key in the second column:
 | `arrows` | `arrows` | A planet’s globe and map: arrows of the wind, longer for a faster one (as the root of the speed). Zooming in shows more of them |
 | `relief` | `relief` | A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, with its coasts, else the surface of a layer of fluid. Air over level ground has none |
 | `night` | `night` | A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns |
+| `fromSpace` | `space` | With `mode` `volume`, a planet with the Earth’s land or with water in its air: see it as it looks from space, its land and sea in their own colors, with clouds where the air is damp and the rain over them, and not the field’s colors |
+| `tilt` | `tilt` | A planet’s globe: lean the camera over the place in the middle of the view, toward the horizon, by this angle in radians (0, the default, looks straight down) |
 | `showParticles` | `parts` | Draw the light particles over the gas |
 | `contours` | `contours` | Contour lines (isosurfaces in the volume view) |
 | `nContours` | `ncont` | How many contours |

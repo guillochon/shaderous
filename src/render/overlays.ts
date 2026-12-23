@@ -12,6 +12,8 @@ export interface OverlayOptions {
 }
 
 export interface OverlayInfo {
+  /** The picture holds no colors of the field (a planet from space): no color bar is drawn. */
+  noBar?: boolean;
   colormap: string;
   /** The ramp runs top to bottom. */
   invert?: boolean;
@@ -166,7 +168,8 @@ export function normalOutOfScreen(sliceAxis: number): boolean {
  * with this much beside the picture keeps them off it. `measure` gives the width of the color
  * bar's title at a font size; without it the width is estimated.
  */
-export function overlayGutters(s: number, info: Pick<OverlayInfo, 'mode' | 'twoD' | 'title'>, opts: OverlayOptions, measure?: (text: string, px: number) => number): { left: number; right: number } {
+export function overlayGutters(s: number, info: Pick<OverlayInfo, 'mode' | 'twoD' | 'title' | 'noBar'>, opts: OverlayOptions, measure?: (text: string, px: number) => number): { left: number; right: number } {
+  if (info.noBar) opts = { ...opts, colorbar: false };
   const px = Math.max(10, Math.round(0.024 * s));
   const edge = Math.round(0.04 * s);
   let left = 0;
@@ -195,6 +198,7 @@ const inks = (light: boolean) => ({ ink: light ? '#14161c' : '#eef1f7', edge: li
 
 /** Paint the overlays asked for onto a frame `w` x `h` pixels. */
 export function paintOverlays(g: CanvasRenderingContext2D, w: number, h: number, info: OverlayInfo, opts: OverlayOptions) {
+  if (info.noBar) opts = { ...opts, colorbar: false };
   // Sizes follow the frame's shorter side, so a 4K movie's labels look as large as a 720p one's.
   const s = Math.min(w, h);
   const { ink, edge } = inks(info.light);
@@ -383,6 +387,7 @@ export function bigCanvas(w: number, h: number): { canvas: HTMLCanvasElement; g:
  * for in margins around it (besideLayout()). `background` is a CSS color.
  */
 export function composeBeside(map: CanvasImageSource, mapW: number, mapH: number, info: OverlayInfo, opts: OverlayOptions, background: string): { canvas: HTMLCanvasElement; layout: BesideLayout } {
+  if (info.noBar) opts = { ...opts, colorbar: false };
   const s = Math.max(mapH, 600);
   const px = textSize(s);
   const ruler = document.createElement('canvas').getContext('2d')!;

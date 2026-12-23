@@ -11,9 +11,10 @@ import { remapEvery, standardColumn } from '../reference/atmosphere';
 import { CLOCK_BYTES, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { airLevels, airMeans, meanExner, vaporStart, type AirLevel, type AirSpec } from './air';
 import { driveOf, driveTable } from './drive';
-import { aroundTable, MOIST_BYTES, moistUniform, SHORE } from './moist';
+import { aroundTable, MOIST_BYTES, moistUniform, SHORE, VAPOR } from './moist';
 import { globeCellAt, zoomed } from './grid';
 import { AirVolume } from './air_volume';
+import { Sky } from './sky';
 import { airVolumeDims } from './shape';
 import { GlobeRun, globeSlots, groups, WG, type Pipe } from './globe_run';
 
@@ -132,6 +133,7 @@ export class AirRun extends GlobeRun {
   private g!: Record<'columns' | 'rates' | 'shift' | 'map' | 'diag' | 'section' | 'force' | 'remap' | 'copy' | 'drive', GPUBindGroup[]> & { half: GPUBindGroup; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; due: GPUBindGroup; index: GPUBindGroup; parts: { predict: GPUBindGroup[]; flux: GPUBindGroup[]; carry: GPUBindGroup[] }[] };
   /** The air in depth, for the view that marches rays through it. */
   airVolume?: AirVolume;
+  sky?: Sky;
   private std: { phi: Float64Array; pi: Float64Array; heat: Float64Array } = { phi: new Float64Array(0), pi: new Float64Array(0), heat: new Float64Array(0) };
 
   private constructor(gpu: Gpu, cfg: SimConfig) {
@@ -278,6 +280,7 @@ export class AirRun extends GlobeRun {
       };
     }
     this.airVolume = new AirVolume({ device: this.device, n: this.grid.n, cells: this.grid.cells, uniform: this.parts[0].uniform, find: this.globeFind, U, H, V: wet?.V, phi: b.phi, std: b.std, cell: b.cell, pipes: { lift: p['air/lift'], spread: p['air/spread'], volume: p['air/volume'] } }, this.topOfView() / this.radiusKm());
+    if (wet) this.sky = new Sky({ device: this.device, n: this.grid.n, cells: this.grid.cells, uniform: this.parts[0].uniform, find: this.globeFind, U, H, V: wet.V, ps: b.ps, cell: b.cell, map: [this.displayDims[0], this.displayDims[1]], speed: this.air.speed, ratio: this.air.moist!.R / VAPOR.R, spread: p['air/spread'] });
     this.ready = true;
   }
 
@@ -607,6 +610,7 @@ export class AirRun extends GlobeRun {
   destroy() {
     super.destroy();
     this.airVolume?.destroy();
+    this.sky?.destroy();
   }
 
   /** (The tools add fluid to one layer: none here yet.) */
