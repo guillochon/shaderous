@@ -18,6 +18,7 @@ import { bakeVariables, fileSpeciesGroups, planView, viewBakedBlockBytes, viewBl
 import type { Follower, FollowOptions } from '../stream/follow';
 import type { ViewFile } from '../io/view_open';
 import { DiagHistory, drawFull, drawSpark, fmt3 } from './diag_plot';
+import { BODY_FIELDS, DIAG_ROWS, diagColumns, diagRow, SINK_FIELDS, type DiagGroup } from './diag_rows';
 import { airMeasure, fieldMeasure, readout, type Measure, type Readout } from './units_view';
 import { drawAirColumn, drawAirSection, drawZonalWind } from './air_view';
 import { airLayers } from '../sphere/flows';
@@ -240,9 +241,9 @@ side.innerHTML = `
   <details open>
     <summary title="How the gas is drawn">View<span class="sum" id="sum-view"></span></summary>
     <div class="g2">
-      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + '<option value="projection" id="mode-projection">Projection</option><option value="hypervolume" id="mode-hyper">Hypervolume</option><option value="air" id="mode-air">Atmosphere</option>'), '', 'Volume renders the gas as a glowing fog seen through the box (an axisymmetric (R, z) run revolved about its axis); Slice shows one plane of cells (an (R, z) run’s across its axis too, with Show mirror images); Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass. Hypervolume, for a box of four or more dimensions: every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies; obstacles as a gray fog as thick as the share of that line they fill')}
+      ${field('Mode', select('mode', opt('volume', 'Volume') + opt('slice', 'Slice') + '<option value="projection" id="mode-projection">Projection</option><option value="hypervolume" id="mode-hyper">Hypervolume</option><option value="air" id="mode-air">Atmosphere</option>'), 'row-mode', 'Volume renders the gas as a glowing fog seen through the box (an axisymmetric (R, z) run revolved about its axis); Slice shows one plane of cells (an (R, z) run’s across its axis too, with Show mirror images); Projection looks through the whole box along an axis: density summed into a column density, any other field averaged along the line of sight, weighted by mass. Hypervolume, for a box of four or more dimensions: every axis past z at once, each point the cell where the gas peaks along w (and v and u), in gray, colored by where along w that lies; obstacles as a gray fog as thick as the share of that line they fill')}
       ${field('Field', select('field', FIELD_MENU.map((g) => `<optgroup label="${g.group}">${g.fields.map((i) => `<option value="${i}" title="${FIELD_TIPS[i]}">${FIELDS[i]}</option>`).join('')}</optgroup>`).join('')), '', 'The quantity the colors show. Fields of either sign (velocity components, heating, vorticity, divergence) are shown on a linear scale centered on zero')}
-      ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), '', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
+      ${field('Units', select('units', opt('cgs', 'cgs') + opt('si', 'SI') + opt('code', 'Code')), 'row-units', 'Units the readouts are shown in: the color bar, the query tool and the diagnostics. Only a setup that stands for something real (a star, say) has physical units; the others are in code units')}
       ${field('Slice normal', select('axis', opt(2, 'z') + opt(1, 'y') + opt(0, 'x')), 'row-axis', 'The axis the slice is perpendicular to')}
       ${field('Slice position', '<input id="slicepos" type="range" min="0" max="0.999" step="0.001" />', 'row-slicepos', 'Where the slice cuts the box along its normal')}
       ${field('Level', `<span class="level-pair">${number('level', 'min="0" max="1100"')}${select('levelby', opt('pressure', 'hPa') + opt('height', 'km'))}</span>`, 'row-level', 'A planet’s air in many layers: where the view is cut, at a pressure in hPa (1000 is near the ground, 850 some 1.5 km up, 500 half way through the air, 250 at the jet streams) or at a height in km')}
@@ -429,9 +430,8 @@ function showProblem(id: string, following?: string) {
     variant.innerHTML = fam.variants.map((v) => opt(v.problem.id, v.label)).join('');
   }
   variant.value = id;
-  variant.disabled = fam.variants.length < 2;
-  // A setup that is not a preset has no variants to show.
-  $('row-variant').hidden = id === CUSTOM_ID;
+  // A setup that is not a preset has no variants to show, nor has a preset with one version.
+  $('row-variant').hidden = id === CUSTOM_ID || fam.variants.length < 2;
 }
 // The menu's own popup, with a search box over the list (the browser's menu cannot hold one).
 installSetupSearch(
@@ -770,36 +770,30 @@ function syncTools() {
   if (noTemp && tool === 'temperature') tool = null;
   // A star needs self-gravity (3D only), and an equation of state that leaves K free.
   const past = (cfg?.problem.hyper?.dims ?? 3) > 3;
-  const noStar = past
-    ? 'A star needs self-gravity, which a box of more than three dimensions does not have'
-    : (cfg?.ndim ?? 3) < 3
-    ? `A star needs self-gravity in 3D, which a ${cfg?.ndim === 1 ? '1D' : '2D'} run does not have`
-    : noTemp ? 'This equation of state fixes the pressure of the gas, so a star’s cannot be chosen' : '';
+  // (Relativistic gas has no Newtonian gravity: sim.ts relativityUnsupported.)
+  const noStar = past || (cfg?.ndim ?? 3) < 3 || noTemp || (!!cfg && relativistic(cfg));
   if (noStar && tool === 'star') tool = null;
   const noField = !cfg?.problem.mhd;
   if (noField && tool !== null && FIELD_TOOLS.includes(tool)) tool = null;
   // The MHD fluxes know no solid cell (mhd/mhd.ts mhdUnsupported).
-  const noObstacle = cfg?.problem.mhd ? 'Obstacles are not available with a magnetic field yet' : '';
+  const noObstacle = !!cfg?.problem.mhd;
   if (noObstacle && tool === 'obstacle') tool = null;
   // A point mass in 1D would be a sheet or a line: not one the run's gravity knows.
-  const noSink = past ? 'Point masses are not available in a box of more than three dimensions' : cfg?.ndim === 1 ? 'Point masses are not available in 1D' : '';
-  const noSource = past ? 'Sources are not available in a box of more than three dimensions' : '';
-  if (noSource && tool === 'source') tool = null;
+  const noSink = past || cfg?.ndim === 1;
+  if (past && tool === 'source') tool = null;
   if (noSink && tool === 'sink') tool = null;
   // A run followed live, or a checkpoint open for viewing, cannot be edited: only the tools that read it stay.
-  // (Fuzzy dark matter too: the editing tools act on gas, and the run evolves a wavefunction.)
+  // (Fuzzy dark matter and an evolving metric in vacuum too: the editing tools act on gas, which they do not have.)
   const planet = !!cfg?.problem.globe;
   /** What a planet's layer takes: the tools that read it, depth, a storm and dye; the last two, nothing else does. */
   const unfit = (t: ToolKind) => (planet ? !(readsOnly(t) || (!cfg.problem.globe!.air && (t === 'mass' || GLOBE_TOOLS.includes(t)))) : GLOBE_TOOLS.includes(t));
   if (tool !== null && unfit(tool)) tool = null;
-  const lookOnly = !!follower || (!!cfg?.viewOnly && !pending) || !!cfg?.problem.quantum;
+  const lookOnly = !!follower || (!!cfg?.viewOnly && !pending) || !!cfg?.problem.quantum || !!cfg?.spacetime;
   if (lookOnly && tool !== null && !readsOnly(tool)) tool = null;
   for (const t of TOOLS) {
     const b = $<HTMLButtonElement>(`tool-${t.kind}`);
-    b.hidden = (lookOnly && !readsOnly(t.kind)) || unfit(t.kind) || (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && !!noStar) || (t.kind === 'sink' && !!noSink) || (t.kind === 'source' && !!noSource);
+    b.hidden = (lookOnly && !readsOnly(t.kind)) || unfit(t.kind) || (noField && FIELD_TOOLS.includes(t.kind)) || (t.kind === 'star' && noStar) || (t.kind === 'sink' && noSink) || (t.kind === 'source' && past) || (t.kind === 'temperature' && noTemp) || (t.kind === 'obstacle' && noObstacle);
     b.setAttribute('aria-pressed', String(tool === t.kind));
-    b.disabled = (t.kind === 'temperature' && noTemp) || (t.kind === 'star' && !!noStar) || (t.kind === 'obstacle' && !!noObstacle) || (t.kind === 'sink' && !!noSink);
-    b.title = !b.disabled ? toolTitle(t) : t.kind === 'star' ? noStar : t.kind === 'obstacle' ? noObstacle : t.kind === 'sink' ? noSink : 'This equation of state ties the temperature to the density';
   }
   canvas.classList.toggle('tool', tool !== null);
   // The tool's settings slide out under its own button, pushing the buttons below it down.
@@ -1717,7 +1711,12 @@ function bindRecord() {
   });
 }
 
-/** Reflect cfg and view into the controls. */
+/**
+ * Reflect cfg and view into the controls. A control that no choice of view could make work in this
+ * run is hidden; one that another choice of view would make work (a mode, a field, Contours) is
+ * grayed out. The settings of Contours, Field lines and the like that sit under their checkbox show
+ * while it is on.
+ */
 function syncControls() {
   const two = cfg.ndim < 3;
   // A 1D run says so over the view.
@@ -1752,18 +1751,23 @@ function syncControls() {
   $<HTMLInputElement>('ncont').disabled = !view.contours;
   $<HTMLInputElement>('fog').checked = view.fog;
   const fogged = marching || airInDepth(cfg, view);
+  // Whether some mode of this run's draws a volume of gas (or a planet's air in depth).
+  const volumetric = cfg.ndim === 3 || turns;
+  const foggable = volumetric || !!cfg.problem.globe?.air;
   $<HTMLInputElement>('fog').disabled = !fogged;
   $<HTMLInputElement>('exact').checked = view.exact;
   $<HTMLInputElement>('exact').disabled = !marching;
   // Fog and Exact are settings of the isosurfaces: shown under Contours while it is on.
-  $('fog-check').hidden = !view.contours || (globe && !fogged);
-  $('exact-check').hidden = !view.contours || globe;
+  $('fog-check').hidden = !view.contours || !foggable;
+  $('exact-check').hidden = !view.contours || !volumetric;
   $<HTMLInputElement>('box').checked = view.box;
-  $('box').closest('label')!.hidden = !marching && !globeView(cfg, view);
+  $('box').closest('label')!.hidden = !volumetric && !globe;
+  $<HTMLInputElement>('box').disabled = !marching && !globeView(cfg, view);
   // Mirror images: an (R, z) run's slice across its axis; an octant's (or 2D quadrant's) images.
   $<HTMLInputElement>('mirror').checked = view.mirrorImages;
   const octant = (cfg.symmetry ?? []).slice(0, cfg.ndim).every(Boolean) && (cfg.symmetry ?? []).some(Boolean);
-  $('mirror-check').hidden = !((turns && !marching) || octant);
+  $('mirror-check').hidden = !turns && !octant;
+  $<HTMLInputElement>('mirror').disabled = marching && !octant;
   // Turning with the frame: a 3D run in a rotating frame (not a shearing box), in the volume view.
   $('row-turnframe').hidden = !frameOmega();
   $<HTMLInputElement>('turnframe').checked = view.turnWithFrame;
@@ -1776,6 +1780,7 @@ function syncControls() {
   $<HTMLInputElement>('lensed').disabled = $<HTMLSelectElement>('sky').disabled = !marching;
   $<HTMLSelectElement>('sky').value = String(view.sky);
   $<HTMLInputElement>('isoa').value = String(logPos(view.surfaceOpacity, SURFACE_RANGE));
+  $('row-isoa').hidden = !foggable;
   $<HTMLInputElement>('isoa').disabled = !fogged || !view.contours;
   // Field lines: only with a magnetic field, and not through a projection.
   // (A view that holds one field loads the face field when they are asked for: settleView.)
@@ -1785,24 +1790,22 @@ function syncControls() {
   $<HTMLInputElement>('flines').disabled = view.mode === 'projection' && !two;
   $<HTMLInputElement>('nflines').value = String(view.fieldLineCount);
   $<HTMLInputElement>('nflines').disabled = !view.fieldLines;
-  $<HTMLInputElement>('blocks').disabled = cfg.amrLevels === 0;
-  $('blocks').closest('label')!.hidden = globe;
+  $('blocks').closest('label')!.hidden = globe || cfg.amrLevels === 0;
   $<HTMLInputElement>('cells').disabled = !cellsDrawable(cfg, view);
   // A 2D run is always shown as its plane, and has no self-gravity; but an (R, z) run, which
   // may also be revolved about its axis (volume) and has no projection.
-  $<HTMLSelectElement>('mode').disabled = two && !turns && !globe;
+  $('row-mode').hidden = two && !turns && !globe;
   // (A globe: seen as one, or as its map.)
   const modes = $<HTMLSelectElement>('mode').options;
   for (const o of modes) if (o.value === 'volume' || o.value === 'slice') o.textContent = o.value === 'volume' ? (globe ? 'Globe' : 'Volume') : globe ? 'Flat map' : 'Slice';
-  $<HTMLOptionElement>('mode-projection').disabled = two;
-  $<HTMLSelectElement>('axis').disabled = two;
+  $<HTMLOptionElement>('mode-projection').hidden = $<HTMLOptionElement>('mode-projection').disabled = two;
   // A projection looks through the whole box: there is no plane to place.
-  $<HTMLInputElement>('slicepos').disabled = two || view.mode === 'projection';
+  $<HTMLInputElement>('slicepos').disabled = view.mode === 'projection' && !two;
   const axisLabel = view.mode === 'projection' && !two ? 'Line of sight' : 'Slice normal';
   const axisRow = $('row-axis');
   // The volume view has no plane and no line of sight to pick.
-  axisRow.hidden = marching || globe;
-  $('row-slicepos').hidden = globe;
+  axisRow.hidden = marching || two;
+  $('row-slicepos').hidden = globe || !volumetric || (two && !marching);
   // Air in many layers: the level the view is cut at, and the panel that shows it from the side.
   const air = !!cfg.problem.globe?.air;
   $('airside').closest('label')!.hidden = !globe;
@@ -1880,7 +1883,7 @@ function syncControls() {
   $<HTMLInputElement>('log').disabled = LINEAR_FIELDS.has(view.field);
   const unitSel = $<HTMLSelectElement>('units');
   unitSel.value = cfg.problem.units ? unitSys : 'code';
-  unitSel.disabled = !cfg.problem.units;
+  $('row-units').hidden = !cfg.problem.units;
   const unitLabel = units().label(viewMeasure());
   const fieldName = viewFieldName();
   $('sum-view').textContent = unitLabel ? `${fieldName}, ${unitLabel}` : fieldName;
@@ -1910,6 +1913,7 @@ function syncControls() {
   $<HTMLInputElement>('opacity').value = String(logPos(view.opacity, OPACITY_RANGE));
   // Opacity belongs to the volume view: a slice is drawn solid.
   const solid = !fogged;
+  $('opacity').closest('label')!.hidden = !foggable;
   $<HTMLInputElement>('opacity').disabled = solid;
   syncOpacity();
   editor.setEditable(!solid);
@@ -3698,10 +3702,9 @@ function bind() {
     showLoad();
   });
   const timingBox = $<HTMLInputElement>('gputiming');
-  timingBox.disabled = !timingAvailable();
-  if (timingBox.disabled) {
-    timingBox.parentElement!.title = 'This GPU or browser does not offer timestamp queries';
-    $('timing').textContent = 'Timestamps are not available here.';
+  if (!timingAvailable()) {
+    timingBox.parentElement!.hidden = true;
+    $('timing').textContent = 'The passes cannot be timed: this GPU or browser does not offer timestamp queries.';
   }
   on('gputiming', (el) => {
     setTiming(el.checked);
@@ -7957,123 +7960,32 @@ function liveText(parent: HTMLElement): (v: string) => void {
   };
 }
 
-// [label, tooltip, CSV column, a count]; DIAG_SIDE puts each in the left (0) or right column.
-// BURN_COL is burning's, shown only for a run that burns; LIQUID_COL a liquid's, shown only for
-// one (eos/liquid.wgsl); LI_COL the Layzer-Irvine check of a comoving run, shown only for one; RAD_ROWS from RAD_COL are radiation transport's, shown only with it
-// (the first is the light curve); STAR_ROWS from STAR_COL the stars' (sink particles made from the
-// gas), shown with sinks; the last MAG_ROWS are a magnetic field's, shown only with one.
-const DIAG_ROWS: [string, string, string, boolean?][] = [
-  ['t', 'Time', 't'], ['dt', 'Timestep', 'dt'], ['steps', 'Steps taken', 'steps', true], ['mass', 'Total mass', 'mass'],
-  ['Mach', 'Maximum Mach number', 'max_mach'], ['floor', 'Cells at the density or pressure floor (emptied voids, usually)', 'floored_cells', true],
-  ['Jeans', 'Cells whose thermal Jeans length is under 4 cells. With the Jeans floor on these are the cells it is holding up', 'jeans_unresolved_cells', true],
-  ['p x', 'Total x momentum', 'p_x'], ['p y', 'Total y momentum', 'p_y'], ['p z', 'Total z momentum', 'p_z'],
-  ['E kin', 'Kinetic energy', 'e_kin'], ['E int', 'Internal energy', 'e_int'], ['E grav', 'Gravitational energy', 'e_grav'], ['E tot', 'Total energy (with a magnetic field, its energy included)', 'e_tot'],
-  ['L nuc', 'Nuclear heating: the energy burning released per unit time over the last step, summed over the gas', 'l_nuc'],
-  ['δρ max', 'A liquid: the largest departure of its density from the reference, |ρ / ρ₀ − 1|. It is about the Mach number squared, and is the error of treating the flow as incompressible: raise the sound speed to lower it', 'rho_deviation'],
-  ['LI resid', 'Comoving coordinates: the Layzer-Irvine check. The equations keep K + U + W plus the time integral of H (2K + W + 3P) at its starting value; this is how far it has moved, over K + U + |W| now. It measures the scheme’s energy error, falling with resolution (docs/numerics.md section 22)', 'layzer_irvine'],
-  ['L rad', 'Luminosity: the radiation energy leaving through the open faces of the box per unit time, averaged over the time since the readout before (summed step by step, so nothing between readouts is missed). Its history is the bolometric light curve, as seen at the box’s edge: light takes the box’s size over the reduced speed of light to get there', 'l_rad'],
-  ['E rad', 'Radiation energy in the box', 'e_rad'],
-  ['E esc', 'Radiation energy that has left through the open faces of the box since the run started', 'e_escaped'],
-  ['T rad', 'Largest radiation temperature, (E / a)^(1/4), of any cell', 't_rad_max'],
-  ['ĉ slow', 'Cells where the gas’s speed plus its sound speed is over a third of the reduced speed of light: raise the reduced speed of light if this is not zero', 'chat_slow_cells', true],
-  ['N★', 'Stars made from the gas: sink particles, which keep taking it, or (a galaxy\u2019s) stellar populations born at once by the Schmidt law', 'stars', true],
-  ['M★', 'Mass in stars', 'star_mass'],
-  ['SFE', 'Star formation efficiency: the stars’ share of the mass in the box, gas and stars', 'sfe'],
-  ['Ṁ★', 'Rate the stars gain mass, all together, averaged over the time since the readout before: with stellar populations, the star formation rate', 'star_mdot'],
-  ['L★', 'The stars’ accretion luminosity, all together: f_acc G Σ M Ṁ / R_*, averaged over the time since the readout before', 'star_lum'],
-  ['★ max', 'Mass of the most massive star', 'star_mass_max'],
-  ['H', 'An evolving metric: the Hamiltonian constraint left over, as a norm over the metric’s cells (read every 1 M). The true metric keeps it at zero; it is the error of the run, and one that grows without end is a run going wrong', 'metric_ham'],
-  ['M', 'An evolving metric: the momentum constraint left over, as a norm over the metric’s cells', 'metric_mom'],
-  ['α min', 'An evolving metric: the least lapse. At a puncture it falls from its start to about 0.02 to 0.1 and stays there; at the center of a star it is 0.67 for 1.4 solar masses, and falls toward 0 as one collapses', 'metric_lapse_min'],
-  ['blocks', 'An evolving metric: blocks of 16³ cells in its mesh now', 'metric_blocks', true],
-  ['M hole 1', 'An evolving metric: the mass of the first hole, from its horizon’s area and spin (found every 2 M); once the two are within one horizon, that one’s. With a star: the mass of the hole it collapsed to, once a horizon is found', 'metric_mass_1'],
-  ['M hole 2', 'An evolving metric: the mass of the second hole, from its horizon', 'metric_mass_2'],
-  ['a hole 1', 'An evolving metric: the first hole’s spin J / M² along z, from its horizon (the merged hole’s once there is one)', 'metric_spin_1'],
-  ['sep', 'An evolving metric: the coordinate distance between the two punctures', 'metric_separation'],
-  ['r |ψ4|', 'An evolving metric: the size of the l = 2, m = 2 part of the outgoing wave ψ4 on the sphere where it is read (5/6 of the wave zone’s radius), times that radius', 'metric_psi4_22'],
-  ['r Re ψ4', 'An evolving metric: the waveform, the real part of the l = 2, m = 2 part of ψ4 on the sphere where it is read, times that radius. Its graph is the wave as a detector on that sphere would record it (at the time it passes the sphere, not the retarded time)', 'metric_psi4_22_re'],
-  ['r Im ψ4', 'An evolving metric: the imaginary part of the same mode, the other polarization, a quarter of a cycle behind the real part for an orbit', 'metric_psi4_22_im'],
-  ['E gw', 'An evolving metric: the energy the wave’s l = 2 parts have carried through that sphere so far, as a fraction of the mass at the start', 'metric_radiated'],
-  ['p w', 'A box of more than three dimensions: total momentum along w, the fourth axis', 'p_w'],
-  ['p v', 'A box of five or six dimensions: total momentum along v, the fifth axis', 'p_v'],
-  ['p u', 'A box of six dimensions: total momentum along u, the sixth axis', 'p_u'],
-  ['M rms', 'A box of more than three dimensions: the root mean square of the Mach number over its cells, with the velocity along every axis', 'mach_rms'],
-  ['v max', 'A globe: the fastest wind', 'wind_max'],
-  ['ζ max', 'A globe: the largest vorticity of the wind, whichever way it turns', 'vorticity_max'],
-  ['L', 'A globe: the angular momentum of the layer about the planet’s axis, the planet’s own turning included. Without friction it is conserved: a change is the error of the solver', 'angular_momentum'],
-  ['Z', 'A globe: the enstrophy, half the square of the vorticity (the planet’s spin included) over the depth, summed over the ground. The flow winds it into finer and finer threads, and it is lost at the size of a cell', 'enstrophy'],
-  ['p low', 'A planet’s air in many layers: the lowest pressure at the ground, in hPa: the deepest storm’s', 'ground_pressure_min'],
-  ['E mag', 'Magnetic energy, the sum of B² / 2 over the cells (code units: B_Gauss = √(4π) B)', 'e_mag'],
-  ['|B| max', 'Largest field strength at a cell center (code units: B_Gauss = √(4π) B)', 'b_max'],
-  ['β min', 'Least plasma beta, 2p / B², of any cell: below 1 the field’s pressure dominates the gas’s', 'beta_min'],
-  ['∇·B', 'Largest |div B| dx of any cell, over the largest |B|: constrained transport keeps it at float32 round-off (about 1e-7)', 'div_b'],
-  ['Ṁ hole', 'Rest mass falling through the black hole’s horizon per unit time (summed over a shell two cells thick just outside it)', 'hole_mdot'],
-  ['Φ hole', 'Half the absolute magnetic flux through the horizon: the flux of one hemisphere of a field threading the hole', 'hole_flux'],
-  ['φ hole', 'Φ hole / √Ṁ hole, the dimensionless flux on the hole: a magnetically arrested disk saturates near 15 in these units (50 in Gaussian ones)', 'hole_phi'],
-  ['Ė hole', 'Energy (rest mass included) falling through the horizon per unit time: 1 − Ė / Ṁ is the efficiency of the accretion', 'hole_edot'],
-  ['L̇ hole', 'Angular momentum about the hole’s spin axis falling through the horizon per unit time', 'hole_ldot'],
-  ['α M', 'Maxwell α: a disk’s Maxwell stress −B_R B_φ summed over the disk between the sink and the damping zone, over its summed pressure: the Shakura-Sunyaev α the field carries. MRI turbulence gives some 0.01 to 0.1', 'alpha_maxwell'],
-  ['α R', 'Reynolds α: as the Maxwell α, for the Reynolds stress ρ v_R δv_φ, with δv_φ the orbital speed less the softened Keplerian one: typically a quarter to a half of the Maxwell stress in MRI turbulence', 'alpha_reynolds'],
-  ['Q z', 'Mass-weighted mean over the disk of the MRI quality factor 2π |B_z| / (√ρ Ω dx): cells across the fastest-growing wavelength. Above about 8 the MRI grows at its proper rate (Hawley, Guan & Krolik 2011)', 'q_z'],
-  ['Q φ', 'As Q z, for the field along the orbit. Above about 20 the turbulence is resolved', 'q_phi'],
-];
-/** A disk's rows (Problem.disk), the last of the field's. */
-const DISK_ROWS = 4;
-/** A black hole's rows (SimConfig.metric), before the disk's. */
-const HOLE_ROWS = 5;
-const MAG_ROWS = 4 + HOLE_ROWS + DISK_ROWS;
-/** Burning's row (nuclear heating). */
-const BURN_COL = 14;
-/** A liquid's row (its largest density departure). */
-const LIQUID_COL = 15;
-/** A comoving run's row (the Layzer-Irvine residual, relative). */
-const LI_COL = 16;
-/** Radiation transport's rows: luminosity, energy, energy escaped, largest temperature, cells too fast for chat. */
-const RAD_COL = 17;
-const RAD_ROWS = 5;
-const radCol = (c: number) => c >= RAD_COL && c < RAD_COL + RAD_ROWS;
-/** The stars' rows: count, mass, efficiency, accretion rate, luminosity, the most massive's mass. */
-const STAR_COL = RAD_COL + RAD_ROWS;
-const STAR_ROWS = 6;
-const starCol = (c: number) => c >= STAR_COL && c < STAR_COL + STAR_ROWS;
-/** The stars' luminosity's row, shown only when they shine. */
-const STAR_LUM_COL = STAR_COL + 4;
-// Seven a side; burning's row left; a field's four rows two a side (|B| max, beta min left;
-// E mag, div B right), and a disk's likewise (the alphas left, the Qs right).
-// Radiation's five: luminosity, temperature and the warning left; the two energies right. The
-// stars' six: count, efficiency and luminosity left; mass, accretion rate and the largest right.
-const DIAG_SIDE = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1];
-/** What each diagnostic measures, in DIAG_ROWS order (the field's in code units). */
-const DIAG_MEASURES: Measure[] = ['time', 'time', null, 'mass', null, null, null, 'momentum', 'momentum', 'momentum', 'energy', 'energy', 'energy', 'energy', 'power', null, null, 'power', 'energy', 'energy', 'temperature', null, null, 'mass', null, [1, 0, -1] as Measure, 'power', 'mass', 'energy', null, null, null, null, null, null, null, null, null, null, null, null];
-/** An evolving metric's rows (SimConfig.spacetime), after the stars'. */
-const ST_COL = STAR_COL + STAR_ROWS;
-const ST_ROWS = 12;
-const stCol = (c: number) => c >= ST_COL && c < ST_COL + ST_ROWS;
-DIAG_SIDE.splice(ST_COL, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1);
-DIAG_MEASURES.splice(ST_COL, 0, ...new Array<Measure>(ST_ROWS).fill(null));
-/** A box of more than three dimensions' rows (Problem.hyper), after the metric's: the momentum along w, v, u (right) and the rms Mach number (left). */
-const HYP_COL = ST_COL + ST_ROWS;
-const HYP_ROWS = 4;
-const hypCol = (c: number) => c >= HYP_COL && c < HYP_COL + HYP_ROWS;
-DIAG_SIDE.splice(HYP_COL, 0, 1, 1, 1, 0);
-DIAG_MEASURES.splice(HYP_COL, 0, 'momentum', 'momentum', 'momentum', null);
-/** A globe's rows (Problem.globe), after those: its fastest wind and vorticity (left), angular momentum and enstrophy (right). */
-const GLOBE_COL = HYP_COL + HYP_ROWS;
-const GLOBE_ROWS = 5;
-const globeCol = (c: number) => c >= GLOBE_COL && c < GLOBE_COL + GLOBE_ROWS;
-DIAG_SIDE.splice(GLOBE_COL, 0, 0, 0, 1, 1, 0);
-DIAG_MEASURES.splice(GLOBE_COL, 0, 'velocity', 'rate', [1, 2, -1], [0, 2, -2], airMeasure(0, false));
-/** Whether a globe has no use for a row: the momenta, the floors, the Jeans length and the energy of gravity. */
-const globeLacks = (c: number) => (c >= 5 && c <= 9) || c === 12;
-const globeValues = (d: Diagnostics): number[] => (d.globe ? [d.globe.maxWind, Math.max(-d.globe.vorticity[0], d.globe.vorticity[1]), d.globe.angularMomentum, d.globe.enstrophy, d.globe.air?.ground[0] ?? NaN] : new Array<number>(GLOBE_ROWS).fill(NaN));
 /** The axes past z a run's box has (0 but for a box of more than three dimensions). */
 const axesPast = () => Math.max(0, (cfg?.problem.hyper?.dims ?? 3) - 3);
+/** What the run on the page has, of what a diagnostics row may need (ui/diag_rows.ts). */
+function diagGroups(): Set<DiagGroup> {
+  if (!cfg) return new Set<DiagGroup>(['all', 'gas', 'mach', 'floors', 'box']);
+  const { problem: p, spacetime, metric } = cfg;
+  const [gas, general, past] = [!spacetime, cfg.relativity === 'general', axesPast()];
+  const has: Record<DiagGroup, boolean> = {
+    // (An evolving metric in vacuum has no gas; fuzzy dark matter no Mach number, floors or thermal
+    // Jeans length; a planet no use for the momenta, the floors, the Jeans length or gravity's energy.)
+    all: true, gas, mach: gas && !p.quantum, floors: gas && !p.quantum && !p.globe, box: gas && !p.globe,
+    burn: !!burnSpec(cfg), liquid: cfg.eos === 'liquid', comoving: cosmologyOf(cfg) !== null && !p.mhd, radiation: cfg.radiation === 'm1',
+    stars: hasStars(), starlight: hasStars() && starLight() > 0,
+    // (A star with its metric: the constraints, the least lapse and the mass of the hole it may leave.)
+    metric: !gas || !!metric?.together, vacuum: !gas, hole: general && !metric?.together,
+    w: past > 0, v: past > 1, u: past > 2, globe: !!p.globe, air: !!p.globe?.air, field: !!p.mhd, disk: !!p.mhd && !!p.disk,
+  };
+  return new Set((Object.keys(has) as DiagGroup[]).filter((k) => has[k]));
+}
+const globeValues = (d: Diagnostics): number[] => (d.globe ? [d.globe.maxWind, Math.max(-d.globe.vorticity[0], d.globe.vorticity[1]), d.globe.angularMomentum, d.globe.enstrophy, d.globe.air?.ground[0] ?? NaN] : new Array<number>(5).fill(NaN));
 /** Such a box's rows, NaN without one (and for the axes it lacks). */
 const hyperValues = (d: Diagnostics): number[] => [0, 1, 2].map((j) => d.momentumExtra?.[j] ?? NaN).concat(d.machRms ?? NaN);
-/** Such a run's rows, NaN without one. */
+/** An evolving metric's rows, NaN without one. */
 const spacetimeValues = (d: Diagnostics): number[] => {
   const m = d.spacetime;
-  if (!m) return new Array<number>(ST_ROWS).fill(NaN);
+  if (!m) return new Array<number>(12).fill(NaN);
   const h = m.horizons;
   const p = m.holes;
   return [m.ham, m.mom, m.lapseMin, m.blocks, h[0]?.mass ?? NaN, h[0]?.common ? NaN : (h[1]?.mass ?? NaN), h[0]?.spin ?? NaN,
@@ -8088,7 +8000,7 @@ const liquidDeviation = (d: Diagnostics): number => {
 /** The readout before, for the luminosity: the time of its escaped total, the total, and the luminosity shown. */
 let radPrev: { at: number; escaped: number; lum: number } | null = null;
 /**
- * Radiation's rows (RAD_ROWS of them; NaN without it). The luminosity is the energy that left
+ * Radiation's rows (NaN without it). The luminosity is the energy that left
  * since the readout before over the time between the two totals (their own times: a readout
  * made while the run goes on reads the clock some steps before the total, so over the clock's
  * interval the last readout before a pause gave a pause's the luminosity 0, and the first after
@@ -8097,7 +8009,7 @@ let radPrev: { at: number; escaped: number; lum: number } | null = null;
  */
 function radValues(d: Diagnostics): number[] {
   const r = d.radiation;
-  if (!r) return new Array<number>(RAD_ROWS).fill(NaN);
+  if (!r) return new Array<number>(5).fill(NaN);
   let lum = r.luminosity;
   if (radPrev && r.escapedAt > radPrev.at) lum = (r.escaped - radPrev.escaped) / (r.escapedAt - radPrev.at);
   else if (radPrev && r.escapedAt === radPrev.at) lum = radPrev.lum; // paused: the readout repeats
@@ -8107,14 +8019,14 @@ function radValues(d: Diagnostics): number[] {
 /** The stars' readout before, for their rates: its time, their mass, and the sum of their masses squared; and the rates shown. */
 let starPrev: { t: number; mass: number; m2: number; mdot: number; lum: number } | null = null;
 /**
- * The stars' rows (STAR_ROWS of them; NaN without sinks). The accretion rate is the change of
+ * The stars' rows (NaN without sinks). The accretion rate is the change of
  * their mass since the readout before over the time between; the luminosity f_acc G sum M Mdot /
  * R_* from the change of the sum of their masses squared, half of which is sum M dM. A readout that
  * repeats a time (paused) keeps the rates before.
  */
 function starValues(d: Diagnostics): number[] {
   const p = d.particles;
-  if (!p || !hasStars()) return new Array<number>(STAR_ROWS).fill(NaN);
+  if (!p || !hasStars()) return new Array<number>(6).fill(NaN);
   let mdot = NaN;
   let lum = NaN;
   if (starPrev && d.t > starPrev.t) {
@@ -8137,84 +8049,35 @@ const diagValues = (d: Diagnostics): number[] => {
     ...spacetimeValues(d),
     ...hyperValues(d),
     ...globeValues(d),
-    ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(MAG_ROWS - HOLE_ROWS - DISK_ROWS).fill(NaN)),
-    ...(d.hole ? [d.hole.mdot, d.hole.flux, d.hole.phi, d.hole.edot, d.hole.ldot] : new Array<number>(HOLE_ROWS).fill(NaN)),
-    ...(k ? [k.alphaMaxwell, k.alphaReynolds, k.qz, k.qphi] : new Array<number>(DISK_ROWS).fill(NaN)),
+    ...(m ? [m.eMag, m.bMax, m.betaMin, m.divB] : new Array<number>(4).fill(NaN)),
+    ...(d.hole ? [d.hole.mdot, d.hole.flux, d.hole.phi, d.hole.edot, d.hole.ldot] : new Array<number>(5).fill(NaN)),
+    ...(k ? [k.alphaMaxwell, k.alphaReynolds, k.qz, k.qphi] : new Array<number>(4).fill(NaN)),
   ];
 };
-/** Whether column c is one of a magnetic field's. */
-const magneticCol = (c: number) => c >= DIAG_ROWS.length - MAG_ROWS && c < DIAG_ROWS.length;
-/** Whether column c is one of a black hole's. */
-const holeCol = (c: number) => c >= DIAG_ROWS.length - DISK_ROWS - HOLE_ROWS && c < DIAG_ROWS.length - DISK_ROWS;
-/** Whether column c is one of a disk's (the last of a field's). */
-const diskCol = (c: number) => c >= DIAG_ROWS.length - DISK_ROWS && c < DIAG_ROWS.length;
-
 /** One column of the diagnostics history. */
 interface DiagCol {
   label: string;
+  tex: string;
   title: string;
   /** CSV column name, or null for a column only the panel shows */
   csv: string | null;
   measure: Measure;
   count?: boolean;
 }
-const MASS_RATE: Measure = [1, 0, -1];
-const ANGULAR_MOMENTUM: Measure = [1, 2, -1];
-const FORCE: Measure = [1, 1, -2];
-const TORQUE: Measure = [1, 2, -2];
-/** One sink field: [CSV suffix (null: panel only), panel label, tooltip, measure]. */
-type SinkField = [string | null, string, string, Measure];
-const xyz = (name: string, title: string, measure: Measure): SinkField[] =>
-  (['x', 'y', 'z'] as const).map((a) => [`${name}_${a}`, '', `${title}, ${a}`, measure]);
-/**
- * Each sink's columns, after the diagnostics above, one set per point mass that has been in the
- * run. The first SINK_SHOWN are shown in the panel. The rates are averaged over the time since
- * the readout before.
- */
-const SINK_FIELDS: SinkField[] = [
-  ['mass', 'M', 'Mass, with the gas it has taken in', 'mass'],
-  ['mdot', 'Ṁ', 'Accretion rate', MASS_RATE],
-  ['accreted', 'ΔM', 'Gas mass taken in so far', 'mass'],
-  [null, 'Δp', 'Momentum the accreted gas brought in (magnitude)', 'momentum'],
-  [null, 'ΔL', '', ANGULAR_MOMENTUM], // its title depends on the dimension: see colTitle
-  ...xyz('p_acc', 'Momentum the accreted gas brought in', 'momentum'),
-  ...xyz('l_acc', 'Angular momentum the accreted gas brought in, about the sink in its rest frame', ANGULAR_MOMENTUM),
-  ...xyz('f_acc', 'Rate the accreted gas brings momentum in', FORCE),
-  ...xyz('torque_acc', 'Rate the accreted gas brings angular momentum in', TORQUE),
-  ...xyz('pos', 'Position from the box center', 'length'),
-  ...xyz('vel', 'Velocity', 'velocity'),
-];
 /** Sink fields the panel shows. */
 const SINK_SHOWN = 5;
-/**
- * Each body's columns (Diagnostics.bodies: forces on the setup's obstacles, hydro/forces.ts), one
- * set per body, after the diagnostics above and before the sinks'. The coefficients need a
- * reference (a tunnel's): without one they are blank.
- */
-const DIMENSIONLESS: Measure = [0, 0, 0];
-const BODY_FIELDS: SinkField[] = [
-  ['cd', 'C_d', 'Drag coefficient: the force along the stream over rho U^2 A / 2', DIMENSIONLESS],
-  ['cl', 'C_l', 'Lift coefficient: the force along the lift axis over rho U^2 A / 2', DIMENSIONLESS],
-  ['cp', 'C_p', 'Power coefficient, in a rotor\u2019s frame: Omega times the torque about the axis over rho U^3 pi R^2 / 2 (positive for a turbine; the Betz limit is 0.593)', DIMENSIONLESS],
-  ['fx', 'F_x', 'Force the gas exerts on the body, x', FORCE],
-  ['fy', 'F_y', 'Force the gas exerts on the body, y', FORCE],
-  ['fz', 'F_z', 'Force the gas exerts on the body, z', FORCE],
-  ['torque', 'τ', 'Torque the gas exerts on the body about its point (z in 2D; magnitude in 3D)', TORQUE],
-  ...xyz('f_visc', 'Viscosity\u2019s part of the force', FORCE),
-  ...xyz('torque', 'Torque about the body\u2019s point', TORQUE),
-];
 /** Body fields the panel shows. */
 const BODY_SHOWN = 7;
 const BASE_COLS = DIAG_ROWS.length;
 const bodyCol = (i: number, field: number) => BASE_COLS + BODY_FIELDS.length * i + field;
 const SINK_BASE = BASE_COLS + BODY_FIELDS.length * MAX_BODIES;
 const DIAG_COLS: DiagCol[] = [
-  ...DIAG_ROWS.map(([label, title, csv, count], i) => ({ label, title, csv, measure: DIAG_MEASURES[i], count })),
+  ...DIAG_ROWS.map(([, , label, tex, csv, measure, title, count]) => ({ label, tex, title, csv, measure, count })),
   ...Array.from({ length: MAX_BODIES }, (_, i) =>
-    BODY_FIELDS.map(([csv, label, title, measure]) => ({ label: label || (csv ?? ''), title, csv: csv && `body${i + 1}_${csv}`, measure })),
+    BODY_FIELDS.map(([csv, label, tex, title, measure]) => ({ label: label || (csv ?? ''), tex, title, csv: csv && `body${i + 1}_${csv}`, measure })),
   ).flat(),
   ...Array.from({ length: MAX_MASSES }, (_, i) =>
-    SINK_FIELDS.map(([csv, label, title, measure]) => ({ label: label || (csv ?? ''), title, csv: csv && `sink${i + 1}_${csv}`, measure })),
+    SINK_FIELDS.map(([csv, label, tex, title, measure]) => ({ label: label || (csv ?? ''), tex, title, csv: csv && `sink${i + 1}_${csv}`, measure })),
   ).flat(),
 ];
 const sinkCol = (i: number, field: number) => SINK_BASE + SINK_FIELDS.length * i + field;
@@ -8282,109 +8145,55 @@ const sinkPanel = $('diag-sinks');
 const diagPop = $('diag-pop');
 const diagPopCanvas = diagPop.querySelector('canvas')!;
 const diagPopTitle = diagPop.querySelector('.title')!;
+const diagPopLabel = document.createElement('span');
+const diagPopNow = document.createTextNode('');
 /** Column whose whole-run plot is showing, if any. */
 let diagHover = -1;
 interface DiagCell { col: number; dt: HTMLElement; dd: HTMLElement; spark: HTMLCanvasElement; set: (v: string) => void; warn: boolean }
-function diagCell(col: number, label: string, into: Element): DiagCell {
+function diagCell(col: number, into?: Element): DiagCell {
   const dt = document.createElement('dt');
-  dt.textContent = label;
+  setDiagLabel(dt, DIAG_COLS[col]);
   const dd = document.createElement('dd');
   const spark = document.createElement('canvas');
   spark.className = 'spark';
-  into.append(dt, dd, spark);
+  into?.append(dt, dd, spark);
   for (const el of [dd, spark]) {
     el.addEventListener('pointerenter', () => showDiagPlot(col, dd));
     el.addEventListener('pointerleave', () => hideDiagPlot());
   }
   return { col, dt, dd, spark, set: liveText(dd), warn: false };
 }
-/**
- * The order the rows are shown in, by column index: DIAG_ROWS's, but for a box of more than three
- * dimensions' rows, its momenta along w, v, u under p z and its rms Mach number under the largest.
- */
-const DIAG_ORDER: number[] = (() => {
-  const o = DIAG_ROWS.map((_, i) => i).filter((i) => !hypCol(i));
-  o.splice(o.indexOf(4) + 1, 0, HYP_COL + 3);
-  o.splice(o.indexOf(9) + 1, 0, HYP_COL, HYP_COL + 1, HYP_COL + 2);
-  return o;
-})();
-/** The rows' labels as TeX, by their plain labels (DIAG_ROWS), drawn by KaTeX once it has loaded. */
-const DIAG_TEX: Record<string, string> = {
-  t: 't', dt: '\\Delta t', steps: '\\text{steps}', mass: 'M', Mach: '\\mathcal{M}_\\mathrm{max}', floor: '\\text{floor}', Jeans: '\\text{Jeans}',
-  'p x': 'p_x', 'p y': 'p_y', 'p z': 'p_z', 'p w': 'p_w', 'p v': 'p_v', 'p u': 'p_u', 'M rms': '\\mathcal{M}_\\mathrm{rms}',
-  'E kin': 'E_\\mathrm{kin}', 'E int': 'E_\\mathrm{int}', 'E grav': 'E_\\mathrm{grav}', 'E tot': 'E_\\mathrm{tot}',
-  'L nuc': 'L_\\mathrm{nuc}', 'δρ max': '\\delta\\rho_\\mathrm{max}', 'LI resid': '\\text{LI}',
-  'L rad': 'L_\\mathrm{rad}', 'E rad': 'E_\\mathrm{rad}', 'E esc': 'E_\\mathrm{esc}', 'T rad': 'T_\\mathrm{rad}', 'ĉ slow': '\\hat{c}\\,\\text{slow}',
-  'N★': 'N_\\star', 'M★': 'M_\\star', SFE: '\\text{SFE}', 'Ṁ★': '\\dot{M}_\\star', 'L★': 'L_\\star', '★ max': 'M_\\star^\\mathrm{max}',
-  Fr: '\\mathrm{Fr}_\\mathrm{max}', 'v max': 'v_\\mathrm{max}', 'ζ max': '\\zeta_\\mathrm{max}', L: 'L', Z: 'Z',
-  H: '\\mathcal{H}', M: '\\mathcal{M}^i', 'α min': '\\alpha_\\mathrm{min}', blocks: '\\text{blocks}',
-  'M hole 1': 'M_1', 'M hole 2': 'M_2', 'a hole 1': 'a_1', sep: '\\text{sep}',
-  'r |ψ4|': 'r|\\psi_4|', 'r Re ψ4': 'r\\mathrm{Re}\\psi_4', 'r Im ψ4': 'r\\mathrm{Im}\\psi_4', 'E gw': 'E_\\mathrm{gw}',
-  'E mag': 'E_\\mathrm{mag}', '|B| max': '|B|_\\mathrm{max}', 'β min': '\\beta_\\mathrm{min}', '∇·B': '\\nabla\\!\\cdot\\!B',
-  'Ṁ hole': '\\dot{M}_\\mathrm{H}', 'Φ hole': '\\Phi_\\mathrm{H}', 'φ hole': '\\phi_\\mathrm{H}', 'Ė hole': '\\dot{E}_\\mathrm{H}', 'L̇ hole': '\\dot{L}_\\mathrm{H}',
-  'E flow': 'E_\\mathrm{flow}', 'E grad': 'E_\\mathrm{grad}',
-  'α M': '\\alpha_\\mathrm{M}', 'α R': '\\alpha_\\mathrm{R}', 'Q z': 'Q_z', 'Q φ': 'Q_\\phi',
-};
-const diagCells = DIAG_ORDER.map((i) => diagCell(i, DIAG_ROWS[i][0], diagCols[DIAG_SIDE[i]]));
 /** KaTeX, once its chunk (the descriptions') has loaded: the labels are plain text until then. */
 let diagKatex: typeof import('katex').default | null = null;
-/** A row's label: its TeX (DIAG_TEX) drawn by KaTeX, or the plain label until KaTeX has loaded. */
-function setDiagLabel(dt: HTMLElement, label: string) {
-  if (dt.dataset.label === label && (dt.dataset.tex === '1') === !!diagKatex) return;
-  dt.dataset.label = label;
-  const tex = DIAG_TEX[label];
-  if (diagKatex && tex) {
-    diagKatex.render(tex, dt, { throwOnError: false, strict: 'ignore' });
-    dt.dataset.tex = '1';
-  } else {
-    dt.textContent = label;
-    dt.dataset.tex = diagKatex ? '1' : '';
-  }
+/** Put a label in an element: its TeX drawn by KaTeX, or the plain label until KaTeX has loaded. */
+function setDiagLabel(el: HTMLElement, { label, tex }: Pick<DiagCol, 'label' | 'tex'>) {
+  if (diagKatex && tex) diagKatex.render(tex, el, { throwOnError: false, strict: 'ignore' });
+  else el.textContent = label;
+}
+const diagCells = DIAG_ROWS.map((_, i) => diagCell(i));
+/** A row's label in this run: fuzzy dark matter's and a layer of fluid's differ from a gas's. */
+function rowLabel(col: number): Pick<DiagCol, 'label' | 'tex'> {
+  const csv = DIAG_COLS[col].csv;
+  // Fuzzy dark matter (fdm/derive.wgsl): in place of internal energy the gradient (quantum) energy,
+  // the part of the kinetic energy that is not the flow's.
+  if (cfg?.problem.quantum && csv === 'e_kin') return { label: 'E flow', tex: 'E_\\mathrm{flow}' };
+  if (cfg?.problem.quantum && csv === 'e_int') return { label: 'E grad', tex: 'E_\\mathrm{grad}' };
+  if (cfg?.problem.globe && !cfg.problem.globe.air && csv === 'max_mach') return { label: 'Fr', tex: '\\mathrm{Fr}_\\mathrm{max}' };
+  return DIAG_COLS[col];
 }
 void import('./katex').then(({ default: katex }) => {
   diagKatex = katex;
-  for (const c of diagCells) setDiagLabel(c.dt, c.dt.dataset.label ?? DIAG_ROWS[c.col][0]);
+  for (const c of allCells()) setDiagLabel(c.dt, rowLabel(c.col));
 });
-/** Show the magnetic field's rows with one, hide them without; a disk's only for a disk. */
-/** Show a magnetic field's rows (and a disk's), and burning's. */
-function showMagneticRows(on: boolean, disk = false, burn = false, rad = false) {
-  $('diag').classList.toggle('rad', rad);
-  $('diag').classList.toggle('mag', on);
-  $('diag').classList.toggle('disk', on && disk);
-  $('diag').classList.toggle('burn', burn);
-  // Fuzzy dark matter (fdm/derive.wgsl): no Mach number, floors or thermal Jeans length, and in
-  // place of internal energy the gradient (quantum) energy, the part of the kinetic energy that
-  // is not the flow's.
-  const fdm = !!cfg?.problem.quantum;
-  for (const c of diagCells) {
-    if (c.col === 10 || c.col === 11) setDiagLabel(c.dt, fdm ? (c.col === 10 ? 'E flow' : 'E grad') : DIAG_ROWS[c.col][0]);
-    if (c.col === 4) setDiagLabel(c.dt, cfg?.problem.globe && !cfg.problem.globe.air ? 'Fr' : 'Mach');
-    let show: boolean;
-    if (c.col === BURN_COL) show = burn;
-    else if (c.col === LIQUID_COL) show = cfg?.eos === 'liquid';
-    else if (c.col === LI_COL) show = !!cfg && cosmologyOf(cfg) !== null && !cfg.problem.mhd;
-    else if (radCol(c.col)) show = rad;
-    else if (starCol(c.col)) show = hasStars() && (c.col !== STAR_LUM_COL || starLight() > 0);
-    else if (holeCol(c.col)) show = cfg?.relativity === 'general' && !cfg.metric?.together;
-    // (A star with its metric: the constraints, the least lapse and the mass of the hole it may leave.)
-    else if (stCol(c.col)) show = !!cfg?.spacetime || (!!cfg?.metric?.together && [0, 1, 2, 4].includes(c.col - ST_COL));
-    // (The momentum along the axes the box has past z, and its rms Mach number.)
-    else if (hypCol(c.col)) show = axesPast() > 0 && (c.col === HYP_COL + 3 || c.col - HYP_COL < axesPast());
-    else if (globeCol(c.col)) show = !!cfg?.problem.globe && (c.col !== GLOBE_COL + 4 || !!cfg.problem.globe.air);
-    else if (cfg?.problem.globe && globeLacks(c.col)) show = false;
-    // (An evolving metric has no gas: its tallies are not shown.)
-    else if (fdm && c.col >= 4 && c.col <= 6) show = false;
-    else if (c.col >= 3 && c.col < BURN_COL) show = !cfg?.spacetime;
-    else if (magneticCol(c.col)) show = on && (disk || !diskCol(c.col));
-    else continue;
-    for (const el of [c.dt, c.dd, c.spark]) el.style.display = show ? '' : 'none';
-  }
+/** Put the rows that the run has in the panel's two columns. */
+function layOutDiagnostics() {
+  const cols = diagColumns(diagGroups());
+  cols.forEach((rows, side) => diagCols[side].replaceChildren(...rows.flatMap((i) => [diagCells[i].dt, diagCells[i].dd, diagCells[i].spark])));
+  for (const c of diagCells) setDiagLabel(c.dt, rowLabel(c.col));
   // The panel as tall as its longer column (its height is fixed: it contains its layout).
-  const rows = [0, 0];
-  for (const c of diagCells) if (c.dt.style.display !== 'none') rows[DIAG_SIDE[c.col]]++;
-  $('diag').style.height = `${17 * Math.max(rows[0], rows[1])}px`;
+  $('diag').style.height = `${17 * Math.max(cols[0].length, cols[1].length)}px`;
 }
-showMagneticRows(false);
+layOutDiagnostics();
 /** Each sink's block in the panel, shown while that mass is in the run. */
 const sinkBlocks = Array.from({ length: MAX_MASSES }, (_, i) => {
   const box = document.createElement('div');
@@ -8396,7 +8205,7 @@ const sinkBlocks = Array.from({ length: MAX_MASSES }, (_, i) => {
   const dl = document.createElement('dl');
   box.append(head, dl);
   sinkPanel.append(box);
-  return { box, cells: SINK_FIELDS.slice(0, SINK_SHOWN).map(([, label], k) => diagCell(sinkCol(i, k), label, dl)) };
+  return { box, cells: SINK_FIELDS.slice(0, SINK_SHOWN).map((_, k) => diagCell(sinkCol(i, k), dl)) };
 });
 let sinksShown = 0;
 /** Each body's block in the panel, shown while the run has that body. */
@@ -8410,7 +8219,7 @@ const bodyBlocks = Array.from({ length: MAX_BODIES }, (_, i) => {
   const dl = document.createElement('dl');
   box.append(head, dl);
   sinkPanel.prepend(box);
-  return { box, head, cells: BODY_FIELDS.slice(0, BODY_SHOWN).map(([, label], k) => diagCell(bodyCol(i, k), label, dl)) };
+  return { box, head, cells: BODY_FIELDS.slice(0, BODY_SHOWN).map((_, k) => diagCell(bodyCol(i, k), dl)) };
 });
 // (Prepended one by one: put them back in order, ahead of the sinks.)
 for (const b of [...bodyBlocks].reverse()) sinkPanel.prepend(b.box);
@@ -8438,6 +8247,8 @@ function showDiagPlot(col: number, anchor: HTMLElement) {
   // units to plot it in.
   if (!cfg) return;
   diagHover = col;
+  diagPopTitle.replaceChildren(`${colTitle(col)} (`, diagPopLabel, ')', diagPopNow);
+  setDiagLabel(diagPopLabel, rowLabel(col));
   diagPop.hidden = false;
   const r = anchor.getBoundingClientRect();
   const pw = diagPop.offsetWidth;
@@ -8468,7 +8279,7 @@ function drawDiagPlot() {
   const l = u.label(c.measure);
   const v = rows[rows.length - 1]?.[diagHover];
   const now = v !== undefined && Number.isFinite(v) ? fmt3(v * k, c.count) : '';
-  diagPopTitle.textContent = `${colTitle(diagHover)} (${c.label})${now ? ` · ${now}${l ? ` ${l}` : ''}` : ''}`;
+  diagPopNow.data = now ? ` · ${now}${l ? ` ${l}` : ''}` : '';
   const [xs, ys] = diagHistory.all(diagHover);
   drawFull(diagPopCanvas, xs, k === 1 ? ys : ys.map((y) => y * k), !!c.count);
 }
@@ -8485,7 +8296,7 @@ function showDiagnostics(d: Diagnostics, of: Simulation) {
     sinkPrev = [];
     radPrev = null;
     diagOf = of;
-    showMagneticRows(!!of.cfg.problem.mhd, !!of.cfg.problem.disk, !!burnSpec(of.cfg), of.cfg.radiation === 'm1');
+    layOutDiagnostics();
     showDiagUnits();
   } else if (last && d.steps < last[2]) {
     // The run went back: its history starts again.
@@ -8500,9 +8311,14 @@ function showDiagnostics(d: Diagnostics, of: Simulation) {
   if (n !== sinksShown || nb !== bodiesShown) {
     sinksShown = n;
     bodiesShown = nb;
-    sinkBlocks.forEach((b, i) => (b.box.hidden = i >= n));
+    // (The last of an odd number of blocks takes both columns, its rows side by side.)
+    sinkBlocks.forEach((b, i) => {
+      b.box.hidden = i >= n;
+      b.box.classList.toggle('wide', i === n - 1 && n % 2 === 1);
+    });
     bodyBlocks.forEach((b, i) => {
       b.box.hidden = i >= nb;
+      b.box.classList.toggle('wide', i === nb - 1 && nb % 2 === 1);
       if (i < nb) b.head.textContent = d.bodies![i].id;
     });
     sinkPanel.hidden = n === 0 && nb === 0;
@@ -8510,7 +8326,7 @@ function showDiagnostics(d: Diagnostics, of: Simulation) {
   }
   const warns = [false, false, false, false, false, d.floored > 0, d.jeansUnresolved > 0 && !cfg.jeansFloor];
   // Radiation: the reduced speed of light is too slow for the gas somewhere.
-  warns[RAD_COL + 4] = (d.radiation?.tooFast ?? 0) > 0;
+  warns[diagRow('chat_slow_cells')] = (d.radiation?.tooFast ?? 0) > 0;
   const cells = [...diagCells, ...bodyBlocks.slice(0, nb).flatMap((b) => b.cells), ...sinkBlocks.slice(0, n).flatMap((b) => b.cells)];
   for (const cell of cells) {
     cell.set(shownValue(values[cell.col], DIAG_COLS[cell.col], u));
@@ -8528,11 +8344,11 @@ function showDiagnostics(d: Diagnostics, of: Simulation) {
 /** Save the diagnostics of the run so far as CSV, with the columns of every sink that was in it. */
 function exportDiagnostics() {
   const width = diagHistory.rows.reduce((w, r) => Math.max(w, r.length), BASE_COLS);
-  // A magnetic field's columns only with one, a disk's only for a disk, burning's only for a run that burns.
-  const burns = !!burnSpec(cfg);
+  // The rows the panel shows, and every column of the run's bodies and sinks.
+  const groups = diagGroups();
   // (A body's columns only for the bodies the run has.)
   const bodies = Math.min(cfg.problem.bodies?.length ?? 0, MAX_BODIES);
-  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS || i >= bodyCol(bodies, 0)) && (!magneticCol(i) || holeCol(i) || cfg.problem.mhd) && (!diskCol(i) || cfg.problem.disk) && (!holeCol(i) || cfg.relativity === 'general') && (!stCol(i) || cfg.spacetime) && (!hypCol(i) || (axesPast() > 0 && (i === HYP_COL + 3 || i - HYP_COL < axesPast()))) && !(cfg.problem.quantum && i >= 4 && i <= 6) && (cfg.problem.globe ? !globeLacks(i) : !globeCol(i)) && (i !== BURN_COL || burns) && (i !== LIQUID_COL || cfg.eos === 'liquid') && (i !== LI_COL || (cosmologyOf(cfg) !== null && !cfg.problem.mhd)) && (!radCol(i) || cfg.radiation === 'm1') && (!starCol(i) || (hasStars() && (i !== STAR_LUM_COL || starLight() > 0))) ? [i] : []));
+  const cols = DIAG_COLS.slice(0, width).flatMap((c, i) => (c.csv && (i < BASE_COLS ? groups.has(DIAG_ROWS[i][0]) : i >= bodyCol(bodies, 0)) ? [i] : []));
   const csv = diagHistory.csv(cols, cols.map((i) => DIAG_COLS[i].csv!));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = document.createElement('a');

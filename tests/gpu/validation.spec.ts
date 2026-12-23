@@ -162,7 +162,7 @@ test('controls rebuild pipelines and switch physics without errors', async ({ pa
   await advance();
   const d2 = await page.evaluate(() => (window as any).shaderousApp.diag);
   expect(d2.mass).toBeCloseTo(1.5, 3);
-  expect(await page.locator('#mode').isDisabled()).toBe(true);
+  expect(await page.locator('#mode').isVisible()).toBe(false);
 
   // Viscosity and conduction: switching them on rebuilds the passes, and the run carries on
   // (onto the adaptive mesh below, too).
