@@ -39,4 +39,7 @@ struct Side {
 }
 @group(0) @binding(0) var<uniform> A: Air;
 const NONE = 0xffffffffu;
+// Moist air (src/sphere/moist.ts): HEAT is cp times the virtual potential temperature, and the temperature it gives is divided by this.
+override MOIST: bool = false;
+fn wet(vapor: f32) -> f32 { return select(1.0, 1.0 + 0.608 * vapor, MOIST); }
 fn item(gid: vec3<u32>) -> u32 { return gid.x + gid.y * A.row; }

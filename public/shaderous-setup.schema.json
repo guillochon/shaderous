@@ -374,11 +374,12 @@
         "spot",
         "storms",
         "climate",
+        "cyclone",
         "hotair",
         "deepspot"
        ],
        "title": "Weather",
-       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); that wind over a mountain (their test 5); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); the same air with heating and drag, which keep it going into a climate (Held and Suarez 1994); a hot Jupiter’s air in many layers, at rest until the star that stands over one side heats it (Menou and Rauscher 2009); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); that wind over a mountain (their test 5); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); the same air with heating and drag, which keep it going into a climate (Held and Suarez 1994); a weak round storm over a warm sea in air full of vapor, which grows into a hurricane (Reed and Jablonowski 2012); a hot Jupiter’s air in many layers, at rest until the star that stands over one side heats it (Menou and Rauscher 2009); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
       },
       "peak": {
        "type": "number",
@@ -511,6 +512,25 @@
        "description": "How many times its own height the ground has. One layer of fluid must cover its mountains: they are held to 0.6 of its mean depth",
        "minimum": 0,
        "maximum": 2
+      },
+      "moist": {
+       "type": "boolean",
+       "title": "Water in the air",
+       "description": "The air holds water vapor. It rains where there is too much for its temperature, and the heat that this frees makes storms stronger. The sea gives back vapor and heat, and land gives none. Without it the air is dry"
+      },
+      "sea": {
+       "type": "number",
+       "title": "Sea (K)",
+       "description": "The temperature of the sea, which does not change: 302 K is 29 °C. A hurricane’s sea is as warm everywhere; that under a storm track or a heated Earth is this warm at the equator and 271 K at the poles",
+       "minimum": 275,
+       "maximum": 308
+      },
+      "depth": {
+       "type": "number",
+       "title": "First storm (hPa)",
+       "description": "How far the pressure at the center of the weak storm at the start lies below the air around it. Its winds are in balance with it: 20 m/s for 11 hPa",
+       "minimum": 0,
+       "maximum": 40
       },
       "stir": {
        "type": "number",
@@ -2002,7 +2022,7 @@
      "title": "Opening field",
      "description": "The quantity shown when the setup opens (the View panel’s Field, by its number)",
      "minimum": 0,
-     "maximum": 55
+     "maximum": 57
     },
     "log": {
      "type": "boolean",

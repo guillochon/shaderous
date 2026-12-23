@@ -14,6 +14,8 @@ export interface AirVolumeParts {
   /** The state, by the run's parity, and what goes with it. */
   U: GPUBuffer[];
   H: GPUBuffer[];
+  /** Moist air's vapor. */
+  V?: GPUBuffer[];
   phi: GPUBuffer;
   std: GPUBuffer;
   cell: GPUBuffer;
@@ -41,12 +43,12 @@ export class AirVolume {
 
   /** Fill the texture from the state of parity `cur`, for the field and color scale in `view` (the renderer's), its range into `range`. */
   encode(pass: GPUComputePassEncoder, cur: number, view: GPUBuffer, range: GPUBuffer) {
-    const { device: d, n, cells, uniform, U, H, phi, std, cell, pipes } = this.p;
+    const { device: d, n, cells, uniform, U, H, V, phi, std, cell, pipes } = this.p;
     const m = (this.made ??= this.make());
     if (this.groups?.view !== view || this.groups.range !== range) {
       this.groups = {
         view, range,
-        lift: [0, 1].map((q) => bindGroupUsed(d, pipes.lift, { 0: uniform, 1: U[q], 2: H[q], 3: phi, 4: std, 5: cell, 6: m.lift, 7: view, 8: range })),
+        lift: [0, 1].map((q) => bindGroupUsed(d, pipes.lift, { 0: uniform, 1: U[q], 2: H[q], 3: phi, 4: std, 5: cell, 6: m.lift, 7: view, 8: range, 9: V?.[q] ?? U[q] })),
         volume: bindGroupUsed(d, pipes.volume, { 0: uniform, 1: m.lift, 2: m.near, 3: view, 4: m.texture.createView() }),
       };
     }

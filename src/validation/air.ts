@@ -3,11 +3,12 @@ import type { Gpu } from '../gpu/device';
 import type { Problem } from '../problems/types';
 import { RefAtmosphere } from '../reference/atmosphere';
 import { configFor, readTexels, type SimConfig } from '../sim';
+import { cyclone } from '../sphere/cyclone';
 import { airFlow } from '../sphere/flows';
 import { airLevels, jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
 import { terrainHeights } from '../sphere/terrain';
 import { airColumn, AirRun } from '../sphere/air_run';
-import type { GlobeGrid } from '../sphere/grid';
+import { globeCellAt, type GlobeGrid } from '../sphere/grid';
 import { airVolumeDims } from '../sphere/shape';
 import { layer } from './globe';
 import type { TestDef } from './tests';
@@ -111,6 +112,118 @@ export const AIR_TESTS: TestDef[] = [
       }
       const m = whole.m;
       return { pass: m.mass < 3e-5 && m.momentum < 3e-5 && m.heat < 1e-5 && m.clock < 1e-5 && m.totals < 1e-5 && m.steps === 50 && differ === 0, metrics: { ...m, differ_by_groups: differ } };
+    },
+  },
+  {
+    id: 'air-water-reference',
+    name: 'Air in layers: vapor, rain and the mixing over the sea on the GPU are the reference\'s',
+    criterion: 'A broad storm over a warm sea with half as much vapor again than Reed & Jablonowski\'s, and over a hill 100 m high, at n = 16 with 10 layers, 50 steps: mass within 3e-5 and momentum within 1e-4 (of the largest) of the float64 reference taking the same steps, the heat within 3e-5 of its own, the vapor within 1e-4 of the most there is and the rain within 1% of the most; it rains; and the same to the bit with the layers taken 3 at a time',
+    async run(gpu) {
+      const wet = cyclone(10, { size: 1500, depth: 20 });
+      const hill = terrainHeights('mountain', 0.05)!;
+      const air: AirSpec = { ...wet, init: { ...wet.init, ground: (x, y, z) => wet.gravity * hill(x, y, z) }, moist: { ...wet.moist!, vapor: (x, y, z, out) => { wet.moist!.vapor(x, y, z, out); for (let k = 0; k < 10; k++) out[k] *= 1.5; } } };
+      const run = (f: (sim: AirRun) => Promise<Record<string, number>>) => withAir(gpu, air, 16, {}, async (sim) => { steps(gpu, sim, 50); return f(sim); });
+      let first: { u: Float32Array; h: Float32Array; q: Float32Array; rain: Float32Array };
+      const m = await run(async (sim) => {
+        const s = await sim.readState();
+        const w = (await sim.readWater())!;
+        first = { u: s.u, h: s.h, ...w };
+        const ref = new RefAtmosphere(sim.grid, air);
+        for (let i = 0; i < 50; i++) ref.step();
+        const worst = (a: ArrayLike<number>, b: ArrayLike<number>, use = (_i: number) => true) => {
+          let [e, top] = [0, 0];
+          for (let i = 0; i < a.length; i++) if (use(i)) { e = Math.max(e, Math.abs(a[i] - b[i])); top = Math.max(top, Math.abs(b[i])); }
+          return e / top;
+        };
+        let heat = 0;
+        for (let i = 0; i < s.h.length; i++) heat = Math.max(heat, Math.abs(s.h[i] / ref.h[i] - 1));
+        return { mass: worst(s.u, ref.u, (i) => i % 4 === 0), momentum: worst(s.u, ref.u, (i) => i % 4 > 0), heat, vapor: worst(w.q, ref.q), rain: worst(w.rain, ref.rain), most_rain_mm_day: ref.rain.reduce((a, b) => Math.max(a, b)), t_days: ref.t };
+      });
+      const before = AirRun.scratch;
+      AirRun.scratch = 264 * 2562 * 3;
+      try {
+        Object.assign(m, await run(async (sim) => {
+          const [s, w] = [await sim.readState(), (await sim.readWater())!];
+          let differ = 0;
+          for (const [a, b] of [[s.u, first.u], [s.h, first.h], [w.q, first.q], [w.rain, first.rain]]) for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
+          return { differ_by_groups: differ };
+        }));
+      } finally {
+        AirRun.scratch = before;
+      }
+      return { pass: m.mass < 3e-5 && m.momentum < 1e-4 && m.heat < 3e-5 && m.vapor < 1e-4 && m.rain < 0.01 && m.most_rain_mm_day > 1 && m.differ_by_groups === 0, metrics: m };
+    },
+  },
+  {
+    id: 'air-cyclone',
+    name: 'Air in layers: a weak storm over a warm sea grows into a hurricane, and not without the water',
+    criterion: 'Reed & Jablonowski\'s vortex (20 m/s) on a planet of half the Earth\'s radius, n = 64, 20 layers: with water, after 3 days the wind passes 40 m/s, the lowest pressure is under 980 hPa, the air over the storm at a height of about 400 hPa is at least 5 K warmer than far away, and the storm has moved north and west; the same air dry stays under 25 m/s and above 1000 hPa for a day; the mass is kept to 1e-5',
+    async run(gpu) {
+      const air = airFlow({ flow: 'cyclone', layers: 20 });
+      const m: Record<string, number> = {};
+      for (const [name, a, days] of [['wet', air, 3], ['dry', { ...air, moist: undefined }, 1]] as const) {
+        await withAir(gpu, a, 64, { tEnd: days }, async (sim) => {
+          const first = await sim.diagnostics();
+          await sim.runToEnd();
+          const d = await sim.diagnostics();
+          m[`${name}_wind_m_s`] = d.globe!.maxWind / air.speed;
+          m[`${name}_lowest_hpa`] = 1000 * d.globe!.air!.ground[0];
+          m[`${name}_mass`] = d.mass / first.mass - 1;
+          if (name === 'dry') return;
+          const [s, w, N, K] = [await sim.readState(), (await sim.readWater())!, sim.grid.cells, air.layers];
+          const { ps } = look(sim.grid, air, s.u);
+          const eye = ps.indexOf(ps.reduce((x, y) => Math.min(x, y)));
+          const [x, y, z] = sim.grid.center.subarray(3 * eye, 3 * eye + 3);
+          m.eye_lat = (Math.asin(z) * 180) / Math.PI;
+          m.eye_lon = (Math.atan2(y, x) * 180) / Math.PI;
+          // The layer whose middle is nearest 400 hPa, there and on the far side.
+          const sigma = airLevels(K);
+          const k = Array.from({ length: K }, (_, i) => Math.abs(0.5 * (sigma[i] + sigma[i + 1]) - 0.4)).reduce((b, v, i, l) => (v < l[b] ? i : b), 0);
+          const T = (c: number) => {
+            const of = (b: ArrayLike<number>, n: number) => Float64Array.from({ length: n * K }, (_, i) => b[n * (N * Math.floor(i / n) + c) + (i % n)]);
+            return airColumn(air, sim.grid.center.subarray(3 * c, 3 * c + 3), of(s.u, 4), of(s.h, 1), of(w.q, 1)).temperature[k];
+          };
+          m.warm_core_k = T(eye) - T(globeCellAt(sim.grid.n, [-x, -y, z]));
+          m.most_rain_mm_day = w.rain.reduce((a, b) => Math.max(a, b));
+        });
+      }
+      return { pass: m.wet_wind_m_s > 40 && m.wet_wind_m_s < 90 && m.wet_lowest_hpa < 980 && m.wet_lowest_hpa > 900 && m.warm_core_k > 5 && m.eye_lat > 12 && m.eye_lon < 49 && m.dry_wind_m_s < 25 && m.dry_lowest_hpa > 1000 && Math.abs(m.wet_mass) < 1e-5 && Math.abs(m.dry_mass) < 1e-5, metrics: m };
+    },
+  },
+  {
+    id: 'air-moist-climate',
+    name: 'Air in layers: the jets and rain of the moist Held-Suarez test',
+    criterion: 'Thatcher & Jablonowski (2016), n = 32, 20 layers, days 30 to 70: a jet of 50 to 75 m/s between 22 and 38 degrees in each half (published: about 65 at 30 degrees), 1.8 to 2.8 mm of rain a day over the globe (published: 2.1), at least 4 a day within 10 degrees of the equator and at most half the mean from 10 to 20 degrees',
+    async run(gpu) {
+      const air = airFlow({ flow: 'climate', moist: true, layers: 20, warm: 294, cold: 229 });
+      return withAir(gpu, air, 32, {}, async (sim) => {
+        const g = sim.grid;
+        const [rain, area] = [new Float64Array(18), new Float64Array(18)];
+        const c = await climate(sim, 30, 70, 2, async () => {
+          const w = (await sim.readWater())!;
+          for (let i = 0; i < g.cells; i++) {
+            const b = Math.min(17, Math.floor((Math.asin(g.center[3 * i + 2]) * 18) / Math.PI + 9));
+            rain[b] += w.rain[i] * g.area[i];
+            area[b] += g.area[i];
+          }
+        });
+        const m: Record<string, number> = {};
+        for (const [name, south] of [['north', 0], ['south', 1]] as const) {
+          let best = 0;
+          c.wind.forEach((v, i) => {
+            const b = i % c.bands;
+            if (b < c.bands / 2 === !!south && v > c.wind[best]) best = i;
+          });
+          m[`jet_${name}_m_s`] = c.wind[best];
+          m[`jet_${name}_lat`] = Math.abs((((best % c.bands) + 0.5) * 180) / c.bands - 90);
+        }
+        const over = (...b: number[]) => b.reduce((s, i) => s + rain[i], 0) / b.reduce((s, i) => s + area[i], 0);
+        m.rain_mm_day = over(...Array.from({ length: 18 }, (_, i) => i));
+        m.rain_equator = over(8, 9);
+        m.rain_dry_belts = over(7, 10);
+        const jet = (n: string) => m[`jet_${n}_m_s`] > 50 && m[`jet_${n}_m_s`] < 75 && m[`jet_${n}_lat`] > 22 && m[`jet_${n}_lat`] < 38;
+        return { pass: jet('north') && jet('south') && m.rain_mm_day > 1.8 && m.rain_mm_day < 2.8 && m.rain_equator > 4 && m.rain_dry_belts < 0.5 * m.rain_mm_day, metrics: m };
+      });
     },
   },
   {

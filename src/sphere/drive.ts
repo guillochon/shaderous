@@ -1,7 +1,7 @@
 // What drives a planet's air in many layers (AirSpec.drive; plans/planet-weather.md stage 8, docs/numerics.md
 // section 33): heating toward a temperature that a star would set, drag near the ground, and the mixing of
 // columns that are warm below and cold above. src/sphere/air/drive.wgsl is the same on the GPU.
-import { meanExner } from './air';
+import { meanExner, type AirSpec } from './air';
 
 /** How the temperature that heating asks for changes over the globe: not at all, with the square of the sine of the latitude, or with the height of a star that stands still over longitude 0 or goes around once a turn. */
 export type AirPattern = 'even' | 'poles' | 'locked' | 'sun';
@@ -21,6 +21,9 @@ export interface AirDrive {
   drag: number;
   depth: number;
 }
+
+/** What drives the air. Rain makes columns top-heavy, so moist air is mixed even where nothing heats it. */
+export const driveOf = (air: AirSpec): AirDrive | undefined => air.drive ?? (air.moist && { base: () => 0, swing: () => 0, pattern: 'even', floor: 0, rate: 0, ground: 0, drag: 0, depth: 0.5 });
 
 /** Points of the tables of base and swing over Pi, from 0 to PI_TOP. */
 export const DRIVE_POINTS = 512;

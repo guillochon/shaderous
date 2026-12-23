@@ -726,7 +726,7 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
         const driven = DRIVEN_FLOWS.includes(spec_.domain.globe.flow);
         views[0].canvas.hidden = !(globe.fastest > 0);
         views[1].canvas.hidden = captions[1].hidden = !globe.heat;
-        captions[0].textContent = globe.kelvin && globe.fastest > 0 ? 'The wind it starts with, where the pressure is 250 hPa' : globe.fastest > 0 ? 'The wind it starts with' : 'It starts at rest';
+        captions[0].textContent = globe.kelvin && globe.fastest > 0 ? `The wind it starts with, ${spec_.domain.globe.flow === 'cyclone' ? 'near the sea' : 'where the pressure is 250 hPa'}` : globe.fastest > 0 ? 'The wind it starts with' : 'It starts at rest';
         captions[1].textContent = globe.kelvin ? (driven ? 'The temperature that heating pulls the air near the ground toward' : 'The temperature near the ground') : globe.ground ? 'The height of the ground' : 'The depth that heating pulls it toward';
         views.forEach((v, i) => v.canvas.setAttribute('aria-label', captions[i].textContent!));
         const most = globe.contrast;

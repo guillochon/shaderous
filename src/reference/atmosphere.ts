@@ -10,8 +10,9 @@
 // the column's pressure (after the low-Mach flux of Chen et al. 2013); the sums again, half a step on; and the
 // pressure and Coriolis forces.
 import type { GlobeGrid } from '../sphere/grid';
-import { airLevels, airMeans, meanExner, type AirSpec } from '../sphere/air';
-import { driveColumn, driveTable, mixColumn, type Column } from '../sphere/drive';
+import { airLevels, airMeans, meanExner, vaporStart, type AirSpec } from '../sphere/air';
+import { moistColumn, RAIN_DAYS, SHORE, type MoistColumn } from '../sphere/moist';
+import { driveColumn, driveOf, driveTable, mixColumn, type Column } from '../sphere/drive';
 import { globeWeights, type GlobeWeights } from '../sphere/fit';
 
 export interface AtmosphereOptions {
@@ -26,6 +27,9 @@ export interface AtmosphereOptions {
   damp?: number;
 }
 export const REMAP_EVERY = 8;
+/** ... and in moist air, where rain lifts single columns a layer's depth in a few steps. */
+export const REMAP_MOIST = 2;
+export const remapEvery = (air: AirSpec): number => (air.moist ? REMAP_MOIST : REMAP_EVERY);
 /** Below, the state's overshoots that the limiter lets be, as shares of a layer's mass, the wave speed and the heat. */
 const SLACK = [0.01, 0.01, 0.01, 0.01, 0.001];
 
@@ -33,6 +37,9 @@ export class RefAtmosphere {
   /** Layer by layer from the top, cell by cell: mass and momentum, and the heat each unit of mass holds. */
   u: Float64Array | Float32Array;
   h: Float64Array | Float32Array;
+  /** The share of vapor in each layer's mass (moist air), and the rain on each cell, mm a day over the last hours. */
+  q: Float64Array;
+  readonly rain: Float64Array;
   readonly ground: Float64Array;
   readonly sigma: Float64Array;
   /** Each layer's potential and Pi, less those of the standard column. */
@@ -57,6 +64,8 @@ export class RefAtmosphere {
     this.u = o.f32 ? new Float32Array(m.u) : m.u;
     this.h = o.f32 ? new Float32Array(m.h) : m.h;
     this.ground = m.ground;
+    this.q = vaporStart(grid, air);
+    this.rain = new Float64Array(grid.cells);
     this.w = globeWeights(grid, 'quadratic');
     this.sigma = airLevels(air.layers);
     this.std = standardColumn(grid, air, m.h);
@@ -92,6 +101,7 @@ export class RefAtmosphere {
     for (let k = 0; k < this.air.layers; k++) {
       this.predict(k, dt);
       this.fluxes(k);
+      if (this.air.moist) this.carryVapor(k, dt);
       this.carry(k, dt, next);
     }
     this.columns(this.half, 1, this.halfH);
@@ -100,15 +110,17 @@ export class RefAtmosphere {
     this.t += dt;
     this.dt = dt;
     this.steps++;
-    if (this.steps % (this.o.remapEvery ?? REMAP_EVERY) === 0) this.remap();
+    if (this.steps % (this.o.remapEvery ?? remapEvery(this.air)) === 0) this.remap();
     this.drive(dt);
+    this.water(dt);
   }
 
   /** Heating, drag and the mixing of top-heavy columns (src/sphere/drive.ts), at the end of a step. */
   private drive(dt: number) {
     const { air: A, grid: G, u, h } = this;
-    if (!A.drive) return;
-    this.table ??= driveTable(A.drive).table;
+    const D = driveOf(A);
+    if (!D) return;
+    this.table ??= driveTable(D).table;
     const K = A.layers;
     const col: Column = { u: new Float64Array(4 * K), h: new Float64Array(K) };
     for (let c = 0; c < G.cells; c++) {
@@ -118,12 +130,88 @@ export class RefAtmosphere {
         col.h[k] = h[q];
       }
       // (The clock that the GPU's pass reads is still the step's start.)
-      driveColumn(col, A, A.drive, this.table, [G.center[3 * c], G.center[3 * c + 1], G.center[3 * c + 2]], this.t - dt, dt);
+      driveColumn(col, A, D, this.table, [G.center[3 * c], G.center[3 * c + 1], G.center[3 * c + 2]], this.t - dt, dt);
       mixColumn(col, A.kappa);
       for (let k = 0; k < K; k++) {
         const q = G.cells * k + c;
         for (let a = 0; a < 4; a++) u[4 * q + a] = col.u[4 * k + a];
         h[q] = col.h[k];
+      }
+    }
+  }
+
+  /** The vapor that the wind carries through one layer's sides: fitted and held between its neighbors as the state is, and upwind with the air's own mass. */
+  private carryVapor(k: number, dt: number) {
+    const { u, q, grid: G, air: A, flux } = this;
+    const { grad, face } = this.w;
+    const off = G.cells * k;
+    const side = new Float64Array(6 * G.cells);
+    for (let c = 0; c < G.cells; c++) {
+      const i = off + c;
+      let [lo, hi, top, low, along] = [0, 0, 0, 0, 0];
+      const w = new Float64Array(6);
+      for (let j = 0; j < 6; j++) {
+        if (G.nbr[6 * c + j] < 0) continue;
+        const d = q[off + G.nbr[6 * c + j]] - q[i];
+        lo = Math.min(lo, d);
+        hi = Math.max(hi, d);
+        for (let e = 0; e < 6; e++) w[e] += face[36 * c + 6 * e + j] * d;
+        for (let a = 0; a < 3; a++) along += (grad[18 * c + 3 * j + a] * d * u[4 * i + 1 + a]) / u[4 * i];
+      }
+      for (let e = 0; e < 6; e++) {
+        top = Math.max(top, w[e]);
+        low = Math.min(low, w[e]);
+      }
+      let l = 1;
+      if (top > hi) l = hi / top;
+      if (low < lo) l = Math.min(l, lo / low);
+      for (let e = 0; e < 6; e++) side[6 * c + e] = Math.min(q[i] + hi, Math.max(q[i] + lo, q[i] + l * (w[e] - (0.5 * dt * along) / A.radius)));
+    }
+    const next = new Float64Array(G.cells);
+    for (let c = 0; c < G.cells; c++) {
+      let [m, s] = [0, 0];
+      for (let j = 0; j < 6; j++) {
+        const e = G.cellEdge[6 * c + j];
+        if (e < 0) continue;
+        const out = G.edgeCell[2 * e] === c;
+        const F = (out ? 1 : -1) * flux[5 * e];
+        let v = side[6 * c + j];
+        if (F < 0) {
+          const b = G.edgeCell[2 * e + (out ? 1 : 0)];
+          let kb = 0;
+          while (G.cellEdge[6 * b + kb] !== e) kb++;
+          v = side[6 * b + kb];
+        }
+        m += F;
+        s += F * (v - q[off + c]);
+      }
+      const w = -dt / (G.area[c] * A.radius);
+      const d = u[4 * (off + c)];
+      next[c] = q[off + c] + (w * s) / Math.max(d + w * m, 0.05 * d);
+    }
+    q.set(next, off);
+  }
+
+  /** Rain, evaporation, and the mixing of the lowest air (src/sphere/moist.ts), last in a step. */
+  private water(dt: number) {
+    const { air: A, grid: G, u, h, q, rain } = this;
+    if (!A.moist) return;
+    const K = A.layers;
+    const col: MoistColumn = { u: new Float64Array(4 * K), h: new Float64Array(K), q: new Float64Array(K) };
+    for (let c = 0; c < G.cells; c++) {
+      for (let k = 0; k < K; k++) {
+        const i = G.cells * k + c;
+        for (let a = 0; a < 4; a++) col.u[4 * k + a] = u[4 * i + a];
+        col.h[k] = h[i];
+        col.q[k] = q[i];
+      }
+      const fell = moistColumn(col, A, A.moist, G.center[3 * c + 2], this.ground[c] > SHORE * A.gravity, dt);
+      rain[c] += (fell / dt - rain[c]) * Math.min(1, dt / RAIN_DAYS);
+      for (let k = 0; k < K; k++) {
+        const i = G.cells * k + c;
+        for (let a = 0; a < 4; a++) u[4 * i + a] = col.u[4 * k + a];
+        h[i] = col.h[k];
+        q[i] = col.q[k];
       }
     }
   }
@@ -372,33 +460,35 @@ export class RefAtmosphere {
     const N = G.cells;
     const K = A.layers;
     const d = new Float64Array(K);
-    const v = new Float64Array(4 * K);
+    const v = new Float64Array(5 * K);
     const shift = new Float64Array(K + 1);
-    const F = new Float64Array(4 * (K + 1));
+    const F = new Float64Array(5 * (K + 1));
     for (let c = 0; c < N; c++) {
       let p = 0;
       for (let k = 0; k < K; k++) {
         const q = N * k + c;
         d[k] = u[4 * q];
-        for (let a = 0; a < 3; a++) v[4 * k + a] = u[4 * q + 1 + a] / d[k];
-        v[4 * k + 3] = h[q];
+        for (let a = 0; a < 3; a++) v[5 * k + a] = u[4 * q + 1 + a] / d[k];
+        v[5 * k + 3] = h[q];
+        v[5 * k + 4] = this.q[q];
         p += d[k];
       }
       let below = 0;
       for (let k = 1; k < K; k++) {
         below += d[k - 1];
         shift[k] = sigma[k] * p - below;
-        for (let a = 0; a < 4; a++) F[4 * k + a] = handed(d, v, a, 4, K, k, shift[k], this.o.parabolas !== false);
+        for (let a = 0; a < 5; a++) F[5 * k + a] = handed(d, v, a, 5, K, k, shift[k], this.o.parabolas !== false);
       }
       for (let k = 0; k < K; k++) {
         const q = N * k + c;
         const m = d[k] + shift[k + 1] - shift[k];
         u[4 * q] = m;
-        const x = (a: number) => d[k] * v[4 * k + a] + F[4 * (k + 1) + a] - F[4 * k + a];
+        const x = (a: number) => d[k] * v[5 * k + a] + F[5 * (k + 1) + a] - F[5 * k + a];
         u[4 * q + 1] = x(0);
         u[4 * q + 2] = x(1);
         u[4 * q + 3] = x(2);
         h[q] = x(3) / m;
+        this.q[q] = x(4) / m;
       }
     }
   }

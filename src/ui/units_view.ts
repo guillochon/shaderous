@@ -20,6 +20,8 @@ export function airMeasure(field: number, atHeight: boolean): Measure {
     case 0: return { unit: 'hPa', scale: 1000 };
     case 1: return { unit: 'K', scale: 1 };
     case 54: return { unit: 'PVU', scale: 1 };
+    case 56: return { unit: 'g/kg', scale: 1 };
+    case 57: return { unit: 'mm/day', scale: 1 };
     case 55: return atHeight ? { unit: 'hPa', scale: 1000 } : { unit: 'km', scale: 1 };
     default: return fieldMeasure(field, 2);
   }

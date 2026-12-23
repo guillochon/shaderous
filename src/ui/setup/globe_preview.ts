@@ -74,20 +74,23 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
   return { wind, fastest, heat, contrast: forcing.contrast, ...(land ? { ground: highest } : {}), ...(air ? { kelvin } : {}) };
 }
 
-/** Air in many layers over a point: the wind east at 250 hPa (m/s) and the temperature in the lowest layer. */
+/** Air in many layers over a point: the wind east at 250 hPa, or near the ground around the seed of a hurricane (m/s), and the temperature in the lowest layer. */
 function airPictures(spec: SetupSpec) {
   const air = airFlow(spec.domain!.globe!);
   const K = air.layers;
   const sigma = airLevels(K);
   const out = new Float64Array(5 * K);
-  const jet = Array.from({ length: K }, (_, k) => Math.abs(0.5 * (sigma[k] + sigma[k + 1]) - 0.25)).reduce((b, d, k, a) => (d < a[b] ? k : b), 0);
+  const at = spec.domain!.globe!.flow === 'cyclone' ? 0.95 : 0.25;
+  const jet = Array.from({ length: K }, (_, k) => Math.abs(0.5 * (sigma[k] + sigma[k + 1]) - at)).reduce((b, d, k, a) => (d < a[b] ? k : b), 0);
   const table = air.drive && driveTable(air.drive).table;
+  const vapor = new Float64Array(K);
   const ground = meanExner(sigma[K - 1], 1, air.kappa) / air.cp / (1 - sigma[K - 1]);
   return (x: number, y: number, z: number) => {
     air.init.sample(x, y, z, out);
+    air.moist?.vapor(x, y, z, vapor);
     // (Where heating drives the air: the temperature it pulls that near the ground toward.)
     if (air.drive) return { wind: (x * out[5 * jet + 2] - y * out[5 * jet + 1]) / Math.max(Math.hypot(x, y), 1e-9) / out[5 * jet] / air.speed, kelvin: driveGoal(table!, 1, drivePattern(air.drive.pattern, 0, 0, x, y, z), air.drive.floor) };
-    return { wind: (x * out[5 * jet + 2] - y * out[5 * jet + 1]) / Math.max(Math.hypot(x, y), 1e-9) / out[5 * jet] / air.speed, kelvin: out[5 * (K - 1) + 4] * ground };
+    return { wind: (x * out[5 * jet + 2] - y * out[5 * jet + 1]) / Math.max(Math.hypot(x, y), 1e-9) / out[5 * jet] / air.speed, kelvin: (out[5 * (K - 1) + 4] * ground) / (1 + 0.608 * vapor[K - 1]) };
   };
 }
 

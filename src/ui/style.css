@@ -577,6 +577,7 @@ details[open] > summary .sum { display: none; }
 /* The profile tool: its line over the view, and the panel with the field along it. */
 #profile-line { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
 #profile-line line.trace { stroke: var(--c, #ffe066); stroke-width: 2; stroke-linecap: round; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.85)); }
+#profile-line path.arc { fill: none; stroke: var(--c, #ffe066); stroke-width: 2; stroke-linecap: round; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.85)); }
 #profile-line path.ticks { fill: none; stroke: var(--c, #ffe066); stroke-width: 1.5; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.85)); }
 #profile-line circle.end { fill: var(--panel); stroke: var(--c, #ffe066); stroke-width: 2; }
 #profile-line circle.end.start { fill: var(--c, #ffe066); }

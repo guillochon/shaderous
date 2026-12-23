@@ -28,7 +28,7 @@ import { initialFaces } from '../mhd/mhd';
 import { blockFaces } from '../mhd/amr_mhd';
 import type { Block } from '../amr/tree';
 import { boxFrac, fracPos, gridDims } from '../domain';
-import { clipSegment, lockLine, profileAxisFold, profileAxisSigned, profileMirrorFold, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
+import { clipSegment, globeAlong, globeAngle, globeLine, globePlace, globePlaceName, globeUnit, lockLine, profileAxisFold, profileAxisSigned, profileMirrorFold, distanceAt, distances, drawProfilePlot, MAX_PROFILES, plotLength, PROFILE_COLORS, profileCsv, profileDash, resolveField, sampleCount, sampleNear, samplePoints, seriesRange } from './profile';
 import { radiationOn, syncRadiationEos } from '../radiation/radiation';
 import { cellEquations, type TermCylinder, type TermSphere } from './terms';
 import { relEquations, relNote, type RelInput } from './terms_rel';
@@ -52,7 +52,7 @@ import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
 import { prepareEosTable } from '../eos/tables';
 import { horizonRadius } from '../gr/metric_run';
-import { ANEOS_FIELDS, HYPER_VELOCITY_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, LEVEL_HEIGHT_FIELD, planetFields, POTENTIAL_VORTICITY_FIELD, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
+import { ANEOS_FIELDS, HYPER_VELOCITY_FIELDS, familyById, FIELD_MENU, GAS_ONLY_FIELDS, LEVEL_HEIGHT_FIELD, planetFields, POTENTIAL_VORTICITY_FIELD, RAIN_FIELD, VAPOR_FIELD, HOLE_FIELDS, PHASE_FIELD, SPACETIME_DERIVED, SPACETIME_FIELDS, SPACETIME_STAR_FIELDS, SPACETIME_GROUP, LORENTZ_FIELD, SIGMA_FIELD, MAGNETIC_FIELDS, NUCLEAR_HEATING_FIELD, RADIATION_FIELDS, FIELD_TIPS, FIELDS, isSelfGravity, LINEAR_FIELDS, MASS_FRACTION_FIELD, PERIODIC, SIGNED_FIELDS, MENU, type Problem, type ProblemParam, problemUnits } from '../problems';
 import { curvedView, sphFromView, sphFromViewClamped, sphGrid, sphLinePoint, sphPlane, sphToView, spherical } from '../spherical';
 import { horizon, isco } from '../reference/gr_metric';
 import { AXIS_ODD_FIELDS, airInDepth, axisFold, axisMirrored, backgroundCss, cameraFrame, cellPixels, cellsDrawable, defaultView, lensKind, globePoint, globeView, marchedView, mirrorComputed, mirrorShown, Renderer, revolvable, revolvedPoint, setFrameTurn, type ProfileValues, type ViewState } from '../render/renderer';
@@ -582,7 +582,7 @@ TOOLS.push({
 });
 TOOLS.push({
   kind: 'profile', label: 'Profile',
-  title: 'Profile: press where a line starts and drag to where it ends (or click at each end) to plot a field along it. Shift keeps the line at 15° steps. In the volume view the line lies on the plane facing you through the point orbited; Alt puts an end on the gas seen under the pointer instead. Drag an end to move it; Esc lets a line being placed go',
+  title: 'Profile: press where a line starts and drag to where it ends (or click at each end) to plot a field along it. Shift keeps the line at 15° steps. In the volume view the line lies on the plane facing you through the point orbited; Alt puts an end on the gas seen under the pointer instead. On a planet the line is the shortest way over the ground, an arc of a great circle. Drag an end to move it; Esc lets a line being placed go',
   icon: icon('<path d="M1.5 14.5h13M1.5 14.5V1.5" /><path d="M3.5 11l3-4 2.5 2.5 4-6" />'),
 });
 /** Each tool's key on the keyboard: it picks the tool up, or puts it away, as a click does. */
@@ -783,11 +783,10 @@ function syncTools() {
   if (noSource && tool === 'source') tool = null;
   if (noSink && tool === 'sink') tool = null;
   // A run followed live, or a checkpoint open for viewing, cannot be edited: only the tools that read it stay.
-  // (Fuzzy dark matter too: the editing tools act on gas, and the run evolves a wavefunction. And a
-  // globe, whose lines of a profile would have to follow the ground.)
+  // (Fuzzy dark matter too: the editing tools act on gas, and the run evolves a wavefunction.)
   const planet = !!cfg?.problem.globe;
   /** What a planet's layer takes: the tools that read it, depth, a storm and dye; the last two, nothing else does. */
-  const unfit = (t: ToolKind) => (planet ? !(t === 'query' || (!cfg.problem.globe!.air && (t === 'mass' || GLOBE_TOOLS.includes(t)))) : GLOBE_TOOLS.includes(t));
+  const unfit = (t: ToolKind) => (planet ? !(readsOnly(t) || (!cfg.problem.globe!.air && (t === 'mass' || GLOBE_TOOLS.includes(t)))) : GLOBE_TOOLS.includes(t));
   if (tool !== null && unfit(tool)) tool = null;
   const lookOnly = !!follower || (!!cfg?.viewOnly && !pending) || !!cfg?.problem.quantum;
   if (lookOnly && tool !== null && !readsOnly(tool)) tool = null;
@@ -1260,14 +1259,14 @@ const units = (): Readout =>
   readout(problemUnits(cfg.problem, cfg.params), cfg.problem.composition, unitSys, cfg.problem.cosmology ? (lastDiag?.scale ?? cfg.problem.cosmology.aStart) : undefined);
 /** The name of the field on view. */
 const viewFieldName = () =>
-  view.field === MASS_FRACTION_FIELD ? `X(${speciesLabel(cfg.problem.species![view.species])})` : projecting() && view.field === 0 ? 'Column density' : airFieldName() || planetFields(cfg?.problem)?.get(view.field) || FIELDS[view.field];
+  view.field === MASS_FRACTION_FIELD ? `X(${speciesLabel(cfg.problem.species![view.species])})` : projecting() && view.field === 0 ? 'Column density' : airFieldName(view.field) || planetFields(cfg?.problem)?.get(view.field) || FIELDS[view.field];
 /** Air in many layers: the field with the level it is cut at. */
-function airFieldName(): string {
-  const name = cfg?.problem.globe?.air && planetFields(cfg.problem)!.get(view.field);
-  if (!name || view.field === 0) return name || '';
-  if (airInDepth(cfg, view)) return view.field === LEVEL_HEIGHT_FIELD ? 'Pressure' : name;
+function airFieldName(field: number, depth = airInDepth(cfg, view)): string {
+  const name = cfg?.problem.globe?.air && planetFields(cfg.problem)!.get(field);
+  if (!name || field === 0 || field === RAIN_FIELD) return name || '';
+  if (depth) return field === LEVEL_HEIGHT_FIELD ? 'Pressure' : name;
   const at = view.atHeight ? `${view.level} km` : `${view.level} hPa`;
-  return view.field === LEVEL_HEIGHT_FIELD ? (view.atHeight ? `Pressure at ${at}` : `Height of ${at}`) : `${name} at ${at}`;
+  return field === LEVEL_HEIGHT_FIELD ? (view.atHeight ? `Pressure at ${at}` : `Height of ${at}`) : `${name} at ${at}`;
 }
 /** The projection view (a 2D run is always shown as its plane). */
 const projecting = () => view.mode === 'projection' && cfg?.ndim === 3;
@@ -1815,7 +1814,7 @@ function syncControls() {
   const self = isSelfGravity(cfg.gravity);
   $('sum-time').textContent = `${Number.isFinite(cfg.tEnd) ? `to t = ${+cfg.tEnd.toPrecision(6)}` : 'no end'}${ckpt.on ? `, checkpoints every ${+ckpt.every.toPrecision(6)}` : ''}`;
   // What the Setup dialog holds, at a glance: the grid and the gas.
-  $('setup-sum').textContent = `${cfg.viewOnly && !pending ? `View only${cfg.restart && viewNote ? ` (${viewNote})` : ''} · ` : ''}${gridLabel(g.n, g.ndim, gProblem.hyper, gProblem.globe)}${g.levels ? `, ${g.levels} level${g.levels > 1 ? 's' : ''}` : ''} · ${gProblem.globe ? (gProblem.globe.air ? 'Dry air' : 'One layer of fluid') : `${gProblem.mhd ? 'MHD' : 'Gas'} · ${EOS_LABELS[pending?.pick ? gProblem.eos : cfg.eos]}`}`;
+  $('setup-sum').textContent = `${cfg.viewOnly && !pending ? `View only${cfg.restart && viewNote ? ` (${viewNote})` : ''} · ` : ''}${gridLabel(g.n, g.ndim, gProblem.hyper, gProblem.globe)}${g.levels ? `, ${g.levels} level${g.levels > 1 ? 's' : ''}` : ''} · ${gProblem.globe ? (gProblem.globe.air ? (gProblem.globe.moist ? 'Moist air' : 'Dry air') : 'One layer of fluid') : `${gProblem.mhd ? 'MHD' : 'Gas'} · ${EOS_LABELS[pending?.pick ? gProblem.eos : cfg.eos]}`}`;
   showCheckpoints();
   // Fields this run cannot show: a z velocity in 2D, heating without a cooling function, and
   // refinement levels on a uniform grid.
@@ -1853,7 +1852,8 @@ function syncControls() {
   $<HTMLInputElement>('cuttilt').value = String(hyperCut.tilt);
   const noField = (i: number) => (HYPER_VELOCITY_FIELDS.includes(i) && HYPER_VELOCITY_FIELDS.indexOf(i) >= extraAxes) || (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
     || (i === 15 && !pulled) || (i === 17 && !self) || noHeat(i)
-    || (globe ? !planetFields(cfg.problem)!.has(i) : i === POTENTIAL_VORTICITY_FIELD || i === LEVEL_HEIGHT_FIELD)
+    || (globe ? !planetFields(cfg.problem)!.has(i) : i === POTENTIAL_VORTICITY_FIELD || i === LEVEL_HEIGHT_FIELD || i === VAPOR_FIELD || i === RAIN_FIELD)
+    || (i === RAIN_FIELD && !!depth)
     || (!!cfg.problem.quantum ? GAS_ONLY_FIELDS.includes(i) : i === PHASE_FIELD)
     || (!!cfg.viewOnly && VIEW_LOST.has(i)) || (!!cfg.viewBaked && UNBAKEABLE.has(i));
   // What the run cannot show is left out of the menu altogether, and so is a group with nothing
@@ -4424,6 +4424,28 @@ async function gasDepth(px: number, py: number): Promise<number | null> {
 
 /** The point of the box under a canvas point at a depth (ignored in a plane), z 0 in 2D. */
 function profilePoint(px: number, py: number, depth: number): Vec3 {
+  // A planet: the place under the pointer, or beside the globe the nearest on its edge; on the map, the nearest on the map.
+  if (onGlobe()) {
+    if (flatView()) {
+      const v = locateInView(px, py, depth).pos;
+      return [v[0], 2 * v[1] - 0.5].map((x) => Math.min(0.9999999, Math.max(0, x))).concat(0) as Vec3;
+    }
+    const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+    const on = globePoint(view, w / h, (2 * px) / w - 1, 1 - (2 * py) / h);
+    if (on) return [on[0], on[1], 0];
+    const f = cameraFrame(view, w / h);
+    const d = f.fwd.map((c, i) => c + ((2 * px) / w - 1) * (w / h) * f.tan * f.right[i] + (1 - (2 * py) / h) * f.tan * f.up[i]);
+    const t = -f.eye.reduce((s, c, i) => s + c * d[i], 0) / d.reduce((s, c) => s + c * c, 0);
+    // (The ray's nearest point to the center, brought to the part of the ball that the eye can see.)
+    const near = f.eye.map((c, i) => c + t * d[i]);
+    const [l, e] = [Math.hypot(...near) || 1, Math.hypot(...f.eye)];
+    const up = near.map((c) => c / l);
+    const side = f.eye.reduce((s, c, i) => s + c * up[i], 0);
+    const back = f.eye.map((c, i) => c - side * up[i]);
+    const bl = Math.hypot(...back) || 1;
+    const k = Math.min(0.999, 0.5 / e) + 0.001;
+    return globePlace(up.map((c, i) => Math.sqrt(1 - k * k) * c + (k * back[i]) / bl));
+  }
   // (A 2D spherical run's slice: a point off the grid is moved onto it, to its nearest radius.)
   if (flatSphere() && flatView()) {
     const v = locateInView(px, py, depth).pos;
@@ -4459,6 +4481,35 @@ function lockedLine(a: Vec3, b: Vec3, moving: 0 | 1 = 1, c: SimConfig = cfg): [V
   return lockLine(a, b, moving, c.ndim, radialProfiles(c));
 }
 /** A 1D spherical or axisymmetric run, whose profile lines are radial (lockedLine). */
+/** A planet, whose profile lines are arcs of great circles between places of its map. */
+const onGlobe = (c: SimConfig | undefined = cfg) => !!c?.problem.globe;
+/** The part of a line that a run can sample (clipSegment); null for none. */
+function profileSegment(a: Vec3, b: Vec3, shown = false, c: SimConfig = cfg): [Vec3, Vec3] | null {
+  if (!onGlobe(c)) return clipSegment(a, b, c.ndim, profileXLo(shown, c));
+  const [p, q] = [a, b].map((v) => [v[0], v[1], 0] as Vec3);
+  return [...p, ...q].every((x) => x >= 0 && x <= 1) && globeAngle(p, q) > 1e-6 ? [p, q] : null;
+}
+/** Whether the globe hides a place of its map: it lies past the edge that the eye sees. */
+function behindGlobe(q: readonly number[]): boolean {
+  if (!onGlobe() || flatView()) return false;
+  const f = cameraFrame(view, canvas.clientWidth / Math.max(1, canvas.clientHeight));
+  const u = globeUnit(q);
+  return f.eye.reduce((s, c, i) => s + c * u[i], 0) < 0.4999;
+}
+/**
+ * A line as the view draws it, in canvas pixels: its points at even steps, and its pieces as an SVG path, broken where the
+ * globe hides it or its map ends.
+ */
+function profileTrace(a: Vec3, b: Vec3, at = projector()): { t: number; x: number; y: number; on: boolean }[] {
+  const n = onGlobe() ? Math.max(8, Math.ceil(globeAngle(a, b) * 60)) : 1;
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const q = i === 0 ? a : i === n ? b : profileAlong(a, b, i / n);
+    const c = at([...q]);
+    return { t: i / n, x: c.x, y: c.y, on: c.w > 0 && !behindGlobe(q) };
+  });
+}
+/** Whether two neighbors of a trace are joined: both in view, and not on two sides of a map's edge. */
+const traceJoined = (p: { x: number; on: boolean }, q: { x: number; on: boolean }) => p.on && q.on && !(onGlobe() && flatView() && Math.abs(p.x - q.x) > 0.5 * sliceSpan() * view.zoom);
 const radialProfiles = (c: SimConfig | undefined) => !!c && c.ndim === 1 && (c.problem.geometry === 'spherical' || c.problem.geometry === 'cylindrical');
 
 /** Shift: the pointer moved around the press to the nearest 15° step. */
@@ -4477,6 +4528,7 @@ function profileEndNear(px: number, py: number): { line: number; end: 0 | 1 } | 
   let dist = 9;
   for (let i = profiles.length - 1; i >= 0; i--) {
     for (const end of [0, 1] as const) {
+      if (behindGlobe(end ? profiles[i].b : profiles[i].a)) continue;
       const c = at(end ? profiles[i].b : profiles[i].a);
       const d = Math.hypot(c.x - px, c.y - py);
       if (c.w > 0 && d < dist) [best, dist] = [{ line: i, end }, d];
@@ -4507,7 +4559,7 @@ function profilePress(e: PointerEvent): boolean {
   if (tool !== 'profile') return false;
   // In the volume view the line lies on the plane facing the camera through the point orbited;
   // with Alt the start is on the gas seen under the press (with none there, on that plane).
-  const onGas = !flatView() && e.altKey;
+  const onGas = !flatView() && e.altKey && !onGlobe();
   const draftNow = { id: e.pointerId, t0: performance.now(), x0: px, y0: py, a: onGas ? null : profilePoint(px, py, view.dist), depth: view.dist, x: px, y: py, alt: null };
   profileDraft = draftNow;
   if (onGas) {
@@ -4532,7 +4584,7 @@ function profileMove(e: PointerEvent, pressed: number): boolean {
     [d.x, d.y] = e.shiftKey && cfg.ndim > 1 ? snapAngle(d.x0, d.y0, px, py) : [px, py];
     // Alt in the volume view: the end on the gas under the pointer, read one at a time.
     d.alt = null;
-    if (e.altKey && !flatView() && !profilePicking) {
+    if (e.altKey && !flatView() && !onGlobe() && !profilePicking) {
       profilePicking = true;
       const [x, y] = [d.x, d.y];
       void gasDepth(x, y)
@@ -4550,7 +4602,7 @@ function profileMove(e: PointerEvent, pressed: number): boolean {
   if (g && l && g.id === e.pointerId) {
     const [x, y] = e.shiftKey && cfg.ndim > 1 ? snapFrom(l, g.end, px, py) : [px, py];
     const p = profilePoint(x, y, g.depth);
-    const c = clipSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), cfg.ndim, profileXLo(true));
+    const c = profileSegment(...lockedLine(g.end ? l.a : p, g.end ? p : l.b, g.end), true);
     if (c) {
       l.a = c[0];
       l.b = c[1];
@@ -4596,7 +4648,7 @@ function finishDraft() {
   }
   profileDraft = null;
   const b = d.alt ?? profilePoint(d.x, d.y, d.depth);
-  const c = clipSegment(...lockedLine(d.a, b), cfg.ndim, profileXLo(true));
+  const c = profileSegment(...lockedLine(d.a, b), true);
   if (!c) {
     notice('That line does not cross the box');
     drawProfileLine();
@@ -4660,7 +4712,7 @@ function setLinkProfiles(lp: LinkProfiles, c: SimConfig) {
   // (A 1D run's lines made horizontal or radial, as it draws them: lockedLine.)
   // (And clipped to the run's own box: a link's line may reach into mirror images it has not.)
   profiles = lp.lines.slice(0, MAX_PROFILES).flatMap(([a, b]) => {
-    const cl = clipSegment(...lockedLine([...a] as Vec3, [...b] as Vec3, 1, c), c.ndim, profileXLo(false, c));
+    const cl = profileSegment(...lockedLine([...a] as Vec3, [...b] as Vec3, 1, c), false, c);
     return cl ? [cl] : [];
   }).map(([la, lb], i) => ({ a: la, b: lb, dims: c.ndim, color: i, data: [] }));
   profileFields = lp.fields?.length ? lp.fields.map((f) => ({ field: f.field, species: f.species ?? 0, log: f.log ?? null })) : [{ field: view.field, species: view.species, log: null }];
@@ -4701,15 +4753,18 @@ function profileLineHover(e: PointerEvent | null) {
     profiles.forEach((p, i) => {
       const d = samplesOf(p, 0);
       if (!d) return;
-      const [A, B] = [at(p.a), at(p.b)];
-      const [dx, dy] = [B.x - A.x, B.y - A.y];
-      const len2 = dx * dx + dy * dy;
-      if (!(A.w > 0 && B.w > 0 && len2 > 1)) return;
-      const t = Math.min(1, Math.max(0, ((px - A.x) * dx + (py - A.y) * dy) / len2));
-      const off = Math.hypot(A.x + t * dx - px, A.y + t * dy - py);
-      if (off < best) {
-        best = off;
-        hover = { s: d.s[Math.round(t * (d.s.length - 1))], line: i };
+      const trace = profileTrace(p.a, p.b, at);
+      for (let j = 1; j < trace.length; j++) {
+        const [A, B] = [trace[j - 1], trace[j]];
+        const [dx, dy] = [B.x - A.x, B.y - A.y];
+        const len2 = dx * dx + dy * dy;
+        if (!traceJoined(A, B) || !(len2 > (trace.length > 2 ? 0 : 1))) continue;
+        const t = Math.min(1, Math.max(0, ((px - A.x) * dx + (py - A.y) * dy) / len2));
+        const off = Math.hypot(A.x + t * dx - px, A.y + t * dy - py);
+        if (off < best) {
+          best = off;
+          hover = { s: d.s[Math.round((A.t + t * (B.t - A.t)) * (d.s.length - 1))], line: i };
+        }
       }
     });
   }
@@ -4732,30 +4787,43 @@ function drawProfileLine() {
   if (cfg && (profileDraft || profiles.length)) {
     const at = projector();
     const seg = (A: { x: number; y: number }, B: { x: number; y: number }) => `<line class="trace" x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}" />`;
+    const arc = (trace: ReturnType<typeof profileTrace>) => `<path class="trace arc" d="${trace.map((q, i) => (q.on ? `${i && traceJoined(trace[i - 1], q) ? 'L' : 'M'}${q.x.toFixed(1)} ${q.y.toFixed(1)}` : '')).join('')}" />`;
     const several = profiles.length > 1;
     for (const [i, p] of profiles.entries()) {
       const [A, B] = [at(p.a), at(p.b)];
-      if (!(A.w > 0 && B.w > 0)) continue;
-      const [dx, dy] = [B.x - A.x, B.y - A.y];
-      const len = Math.hypot(dx, dy) || 1;
-      const [nx, ny] = [-dy / len, dx / len];
+      const trace = profileTrace(p.a, p.b, at);
+      if (onGlobe() ? !trace.some((q) => q.on) : !(A.w > 0 && B.w > 0)) continue;
+      // The way the line goes on screen, between two places on it: all of it at once, or on a planet near the place asked for.
+      const way = (t0: number, t1: number): [number, number, number] => {
+        const [P, Q] = onGlobe() ? [at(profileAlong(p.a, p.b, t0)), at(profileAlong(p.a, p.b, t1))] : [A, B];
+        const [x, y] = [Q.x - P.x, Q.y - P.y];
+        const l = Math.hypot(x, y) || 1;
+        return [x / l, y / l, l];
+      };
       let ticks = '';
       for (let k = 1; k < 10; k++) {
         // Each tenth of the line, as the box holds it: foreshortened as the view sees it.
-        const c = at(profileAlong(p.a, p.b, k / 10));
+        const q = profileAlong(p.a, p.b, k / 10);
+        if (behindGlobe(q)) continue;
+        const c = at(q);
+        const [ux, uy] = way(k / 10 - 0.005, k / 10 + 0.005);
+        const [nx, ny] = [-uy, ux];
         const h = k === 5 ? 5 : 3;
         ticks += `M${c.x - h * nx} ${c.y - h * ny}L${c.x + h * nx} ${c.y + h * ny}`;
       }
-      let g = seg(A, B) + `<path class="ticks" d="${ticks}" />`;
+      let g = (onGlobe() ? arc(trace) : seg(A, B)) + `<path class="ticks" d="${ticks}" />`;
       const d = samplesOf(p, 0);
       if (profileHover && d && d.length > 0 && profileHover.s <= d.length) {
         const t = profileHover.s / d.length;
-        const c = at(profileAlong(p.a, p.b, t));
-        g += `<circle class="mark" cx="${c.x}" cy="${c.y}" r="4" />`;
+        const q = profileAlong(p.a, p.b, t);
+        const c = at(q);
+        if (!behindGlobe(q)) g += `<circle class="mark" cx="${c.x}" cy="${c.y}" r="4" />`;
       }
-      g += `<circle class="end start" cx="${A.x}" cy="${A.y}" r="5" /><circle class="end" cx="${B.x}" cy="${B.y}" r="5" />`;
+      if (!behindGlobe(p.a)) g += `<circle class="end start" cx="${A.x}" cy="${A.y}" r="5" />`;
+      if (!behindGlobe(p.b)) g += `<circle class="end" cx="${B.x}" cy="${B.y}" r="5" />`;
+      const [dx, dy] = way(0, 0.01);
       // Several lines: each numbered at its start, as the panel numbers them.
-      if (several) g += `<text class="tag" x="${A.x - 9 * dx / len}" y="${A.y - 9 * dy / len}">${i + 1}</text>`;
+      if (several && !behindGlobe(p.a)) g += `<text class="tag" x="${A.x - 9 * dx}" y="${A.y - 9 * dy}">${i + 1}</text>`;
       html += `<g style="--c:${PROFILE_COLORS[p.color]}">${g}</g>`;
     }
     const d = profileDraft;
@@ -4769,7 +4837,10 @@ function drawProfileLine() {
       }
       const used = new Set(profiles.map((p) => p.color));
       const c = PROFILE_COLORS[Math.max(0, PROFILE_COLORS.findIndex((_, i) => !used.has(i)))];
-      if (A.w > 0) html += `<g style="--c:${c}">${seg(A, B)}<circle class="end start" cx="${A.x}" cy="${A.y}" r="4" /><circle class="end" cx="${B.x}" cy="${B.y}" r="4" /></g>`;
+      // (On a planet, the arc to the place that the end will take.)
+      const end = onGlobe() ? profilePoint(d.x, d.y, d.depth) : null;
+      if (end) B = at(end);
+      if (A.w > 0) html += `<g style="--c:${c}">${end && d.a ? arc(profileTrace(d.a, end, at)) : seg(A, B)}<circle class="end start" cx="${A.x}" cy="${A.y}" r="4" /><circle class="end" cx="${B.x}" cy="${B.y}" r="4" /></g>`;
     }
   }
   if (html !== profileLineDrawn) $('profile-line').innerHTML = profileLineDrawn = html;
@@ -4786,6 +4857,7 @@ function offGrid(solid: Uint8Array, off?: Uint8Array): Uint8Array {
 
 /** The point a fraction t of the way along a line (box fractions): along the half-plane's straight line in a 2D spherical run. */
 function profileAlong(a: Vec3, b: Vec3, t: number): number[] {
+  if (onGlobe()) return globePlace(globeAlong(a, b, t));
   if (flatSphere()) return [...sphLinePoint(cfg, a, b, t).f, 0];
   return a.map((v, j) => v + t * (b[j] - v));
 }
@@ -4828,6 +4900,8 @@ function profileLine(a: Vec3, b: Vec3, n?: number): { points: Float32Array<Array
     }
     return { points, s: distances(pa, pb, count), off };
   }
+  // A planet: along the great circle, two samples a cell (whose width is 1.107 / n of the radius).
+  if (onGlobe()) return globeLine(a, b, sampleCount((globeAngle(a, b) * cfg.n) / 1.107, n), cfg.problem.globe!.radius);
   const dims = gridDims(cfg);
   const cells = Math.hypot(...[0, 1, 2].map((k) => (b[k] - a[k]) * dims[k]));
   const count = sampleCount(cells, n);
@@ -4942,15 +5016,15 @@ async function profileOf(s: Simulation, a: Vec3, b: Vec3, o: { field: number; sp
 /** The name of a field (a mass fraction by its species), as projected when it is. */
 function profileFieldName(field: number, species: number, projected: boolean): string {
   if (field === MASS_FRACTION_FIELD) return `X(${speciesLabel(cfg.problem.species?.[species] ?? '?')})`;
-  return projected && field === 0 ? 'Column density' : FIELDS[field];
+  return projected && field === 0 ? 'Column density' : airFieldName(field, false) || (planetFields(cfg?.problem)?.get(field) ?? FIELDS[field]);
 }
 /** What a profiled field measures: density projected is a column density. */
-const profileMeasure = (field: number, projected: boolean): Measure => (projected && field === 0 ? [1, -2, 0] : fieldMeasure(field, cfg.eosParams.gamma));
+const profileMeasure = (field: number, projected: boolean): Measure => (projected && field === 0 ? [1, -2, 0] : cfg.problem.globe?.air ? airMeasure(field, view.atHeight) : globeDepth(field) ? null : fieldMeasure(field, cfg.eosParams.gamma));
 /** A field's value axis is logarithmic: as chosen, or as the view shows the field (fields of either sign never). */
 function profileLog(p: { field: number; log: boolean | null } = profileFields[0]): boolean {
   if (LINEAR_FIELDS.has(p.field)) return false;
   if (p.log !== null) return p.log;
-  return p.field === view.field ? view.log : true;
+  return p.field === view.field ? view.log : !onGlobe();
 }
 /** A line's samples of the k-th field plotted, as last read, if there are any. */
 function samplesOf(p: PlacedProfile, k: number): ProfileSamples | null {
@@ -5206,6 +5280,8 @@ function drawProfilePop() {
   const title = profilePop.querySelector('.title')!;
   const text = `${named(f, u.label(m))}${extra === 1 ? ` and ${named(profileFields[1], u.label(ms[1]))}` : extra > 1 ? ` and ${extra} more` : ''}${projected ? ` (projected along ${'xyz'[first?.projection ?? view.sliceAxis]})` : ''}`;
   if (title.textContent !== text) title.textContent = text;
+  // (On a planet, hovering the title says where the lines go.)
+  title.setAttribute('title', onGlobe() ? profiles.map((p) => `${globePlaceName(p.a)} to ${globePlaceName(p.b)}`).join('\n') : '');
   const w = profileCanvas.clientWidth;
   const h = profileCanvas.clientHeight;
   if (!w || !h) return;
@@ -5314,8 +5390,8 @@ async function apiProfile(o: { from?: number[]; to?: number[]; field?: string | 
       return v;
     };
     // A 1D run's line made horizontal, or radial from the center (lockedLine).
-    const c = clipSegment(...lockedLine(point(o.from, 'from') as Vec3, point(o.to, 'to') as Vec3), cfg.ndim, profileXLo());
-    if (!c) throw new Error('profile: that line does not cross the box');
+    const c = profileSegment(...lockedLine(point(o.from, 'from') as Vec3, point(o.to, 'to') as Vec3));
+    if (!c) throw new Error(onGlobe() ? 'profile: the ends must be two places of the planet\'s map, each [longitude / 360 + 0.5, latitude / 180 + 0.5]' : 'profile: that line does not cross the box');
     [a, b] = c;
   }
   if (o.show !== undefined && o.show !== true && o.show !== false && o.show !== 'add') throw new Error('profile: "show" is true (the line alone), "add" (with those on show) or false');
@@ -5873,6 +5949,8 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
     if (g.air) {
       num('T', `Temperature at ${view.level} ${view.atHeight ? 'km' : 'hPa'}`, g.air.temperature, airMeasure(1, false), `${g.air.temperature.toFixed(1)} K`);
       num('level', g.air.by === 'height' ? 'Pressure there' : 'Height there', g.air.level, airMeasure(LEVEL_HEIGHT_FIELD, g.air.by === 'height'));
+      if (g.air.vapor !== undefined) num('vapor', 'Water vapor there', g.air.vapor, airMeasure(VAPOR_FIELD, false), `${g.air.vapor.toFixed(2)} g/kg`);
+      if (g.air.rain !== undefined) num('rain', 'Rain', g.air.rain, airMeasure(RAIN_FIELD, false), `${g.air.rain.toFixed(1)} mm a day`);
     }
     const wind = [c.u1[1] / c.u1[0], c.u1[2] / c.u1[0]];
     num('vel', 'Wind (east, north)', wind, 'velocity');
@@ -7793,8 +7871,11 @@ function updateRange(d: Diagnostics) {
   if (drawn) {
     // A few extreme cells (inside a sink, at the corner of an obstacle) would set the whole
     // range: the top is the 99.5th percentile of |value| when that is lower.
-    const top = renderer.quantile(key, 0.995);
+    // (Rain falls on a small part of a planet: its top is drawn from fewer cells, and is no less than 10 mm a day.)
+    const rain = view.field === RAIN_FIELD;
+    const top = renderer.quantile(key, rain ? 0.9995 : 0.995);
     if (top !== null) [lo, hi] = [Math.max(lo, -top), Math.min(hi, top)];
+    if (rain) [lo, hi] = [0, Math.max(hi, 10)];
     // A box past three dimensions' cut, of a positive field: its bottom is the 0.5th percentile
     // when that is higher. Its least cell wandered by a factor of two over a few dozen steps,
     // taking the lower contour levels with it.

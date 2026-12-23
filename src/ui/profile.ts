@@ -473,3 +473,53 @@ export function decodeProfileLines(raw: string, dims: 1 | 2 | 3, xLo: number | r
   }
   return out;
 }
+
+// A planet's lines (src/sphere/) follow the ground: the shorter way along the great circle between their ends, which are
+// fractions of its map: longitude from -180 degrees, latitude from the south pole.
+/** The unit vector to a place on the map. */
+export function globeUnit(f: readonly number[]): Vec3 {
+  const [lon, lat] = [2 * Math.PI * (f[0] - 0.5), Math.PI * (f[1] - 0.5)];
+  return [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)];
+}
+/** The place on the map under a vector from the planet's center, inside [0, 1). */
+export function globePlace(r: readonly number[]): Vec3 {
+  const l = Math.hypot(r[0], r[1], r[2]) || 1;
+  const in1 = (x: number) => Math.min(0.9999999, Math.max(0, x));
+  return [in1(Math.atan2(r[1], r[0]) / (2 * Math.PI) + 0.5), in1(Math.asin(Math.max(-1, Math.min(1, r[2] / l))) / Math.PI + 0.5), 0];
+}
+/** The angle between two places, radians. */
+export function globeAngle(a: readonly number[], b: readonly number[]): number {
+  const [p, q] = [globeUnit(a), globeUnit(b)];
+  const c = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  return Math.atan2(Math.hypot(...c), p[0] * q[0] + p[1] * q[1] + p[2] * q[2]);
+}
+/** The unit vector a fraction t of the way from a to b. Between opposite places, every way is as short: over the north pole (from a pole, along longitude 0). */
+export function globeAlong(a: readonly number[], b: readonly number[], t: number): Vec3 {
+  const p = globeUnit(a);
+  const angle = globeAngle(a, b);
+  let to = globeUnit(b);
+  if (Math.PI - angle < 1e-6) to = Math.abs(p[2]) < 0.999999 ? [0, 0, 1] : [1, 0, 0];
+  // The direction at a, in the plane of the circle.
+  const d = to[0] * p[0] + to[1] * p[1] + to[2] * p[2];
+  const e = to.map((v, i) => v - d * p[i]);
+  const l = Math.hypot(...e) || 1;
+  const [c, s] = [Math.cos(t * angle), Math.sin(t * angle)];
+  return p.map((v, i) => c * v + (s * e[i]) / l) as Vec3;
+}
+/** A great-circle line: its samples' places on the map, and how far each lies from the start on a planet of this radius. */
+export function globeLine(a: readonly number[], b: readonly number[], count: number, radius: number): { points: Float32Array<ArrayBuffer>; s: Float64Array } {
+  const points = new Float32Array(4 * count);
+  const length = globeAngle(a, b) * radius;
+  const s = new Float64Array(count);
+  for (let i = 0; i < count; i++) {
+    const t = count > 1 ? i / (count - 1) : 0;
+    points.set(globePlace(globeAlong(a, b, t)), 4 * i);
+    s[i] = t * length;
+  }
+  return { points, s };
+}
+/** A place in words: 12.3° N, 45.6° W. */
+export function globePlaceName(f: readonly number[]): string {
+  const [lon, lat] = [360 * (f[0] - 0.5), 180 * (f[1] - 0.5)];
+  return `${Math.abs(lat).toFixed(1)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lon).toFixed(1)}° ${lon < 0 ? 'W' : 'E'}`;
+}

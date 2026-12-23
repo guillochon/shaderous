@@ -3,8 +3,10 @@
 // unless a flow says otherwise.
 import type { ShallowState } from '../reference/shallow';
 import type { UnitSystem } from '../units/units';
-import { EARTH_AIR, HOT_AIR, HOT_DAYS, hotAir, JUPITER_AIR, spotAir, ullrich, type AirPlanet, type AirSpec } from './air';
+import { airLevels, EARTH_AIR, HOT_AIR, HOT_DAYS, hotAir, JUPITER_AIR, spotAir, ullrich, type AirPlanet, type AirSpec } from './air';
+import { cyclone } from './cyclone';
 import { heldSuarez } from './drive';
+import { saturation, type AirMoist } from './moist';
 import { HIGHEST, terrainHeights, type Terrain } from './terrain';
 import { bankDepth, holdStorm, NO_FORCING, stormAt, type GlobeForcing, type GlobeHeat, type Storm } from './forcing';
 
@@ -238,12 +240,19 @@ export interface GlobeSetup {
   cold?: number;
   /** 'hotair': how much warmer than the mean the star would make the air right under it, near the bottom, K. */
   dayside?: number;
+  /** 'storms', 'climate': the air holds water vapor, which rains out and frees heat. The temperature of the sea (at the equator), K. */
+  moist?: boolean;
+  sea?: number;
+  /** 'cyclone': how far the pressure in the first weak storm lies below the rest, hPa. */
+  depth?: number;
   /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
   deep?: number;
 }
-export const GLOBE_FLOWS = ['jet', 'zonal', 'mountain', 'rest', 'spot', 'storms', 'climate', 'hotair', 'deepspot'] as const;
+export const GLOBE_FLOWS = ['jet', 'zonal', 'mountain', 'rest', 'spot', 'storms', 'climate', 'cyclone', 'hotair', 'deepspot'] as const;
 /** The flows of air in many layers (src/sphere/air.ts); the others are one layer of fluid. */
-export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'hotair', 'deepspot'];
+export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'cyclone', 'hotair', 'deepspot'];
+/** Whether that air holds water: always over a hurricane's sea, and where the setup asks for it over a storm track or a heated Earth. */
+export const moistAir = (s: GlobeSetup | undefined): boolean => !!s && (s.flow === 'cyclone' || ((s.flow === 'storms' || s.flow === 'climate') && !!s.moist));
 /** Those that heating drives (src/sphere/drive.ts). */
 export const DRIVEN_FLOWS: readonly GlobeSetup['flow'][] = ['climate', 'hotair'];
 /** Whether a planet has air in many layers, and how many: 0 for one layer of fluid. */
@@ -254,6 +263,7 @@ const FLOW_START: { [F in (typeof GLOBE_FLOWS)[number]]?: GlobeSetup } = {
   mountain: { ...EARTHLY, peak: 20, wave: 241.75, terrain: 'mountain', relief: 1 },
   storms: { ...EARTHLY, layers: 30, push: 1, warm: 310, cold: 240 },
   climate: { ...EARTHLY, layers: 20, push: 1, warm: 315, cold: 255, tRad: 40, tDrag: 1 },
+  cyclone: { radius: 3185.61, day: 23.934, layers: 30, sea: 302.15, depth: 11.15 },
   hotair: { radius: 1e5, day: 83.11, layers: 20, dayside: 300, tRad: +HOT_DAYS.toFixed(3), tDrag: 0 },
   deepspot: { radius: 71492, day: 9.925, layers: 20, peak: 80, spot: 120, deep: 200 },
 };
@@ -276,11 +286,32 @@ export function airFlow(given: GlobeSetup): AirSpec {
       storms: SPOT_STORMS.map(([lon, size, share]) => ({ at: place(lon, SPOT_LAT), size, wind: share * s.spot! })),
     }, planet);
   }
+  if (s.flow === 'cyclone') return cyclone(airLayers(s), { sea: s.sea, depth: s.depth }, planet);
   const climate = s.flow === 'climate';
   const warm = s.warm!;
   const cold = Math.min(warm, Math.max(s.cold!, warm - AIR_CONTRAST));
   const air = ullrich(airLayers(s), s.push, warm, cold, planet, { south: climate, ground: terrainHeights(s.terrain, reliefOf(s)) ?? undefined });
-  return climate ? { ...air, drive: heldSuarez(air.kappa, { warm, contrast: warm - cold, days: Math.max(s.tRad!, 0.01), dragDays: s.tDrag }) } : air;
+  const water = s.moist ? { moist: moistBelt(planet, air.layers, s.sea ?? 300, climate) } : {};
+  return climate ? { ...air, ...water, drive: heldSuarez(air.kappa, { warm, contrast: warm - cold, days: Math.max(s.tRad!, 0.01), dragDays: s.tDrag }) } : { ...air, ...water };
+}
+/**
+ * Water for the balanced jets: the sea of Thatcher & Jablonowski (2016), warmest at the equator and 271 K at the poles, and vapor
+ * at the start as in Ullrich et al. (2014)'s moist test, a bell in latitude and pressure. A heated Earth has its own drag and
+ * a stronger exchange with the sea, as Thatcher & Jablonowski's; a storm track the friction of Reed & Jablonowski (2012).
+ */
+function moistBelt(p: AirPlanet, layers: number, sea: number, climate: boolean): AirMoist {
+  const sigma = airLevels(layers);
+  return {
+    sea, poles: Math.min(271, sea), width: (26 * Math.PI) / 180, exchange: climate ? 4.4e-3 : 1.1e-3, friction: !climate, R: p.R, cp: p.cp, g: p.g,
+    vapor: (_x, _y, z, out) => {
+      const lat = Math.asin(Math.min(1, Math.max(-1, z)));
+      const most = Math.min(0.018, 0.75 * saturation(1e5, sea, p.R));
+      for (let k = 0; k < layers; k++) {
+        const s = 0.5 * (sigma[k] + sigma[k + 1]);
+        out[k] = s < 0.1 ? 1e-12 : most * Math.exp(-((lat / ((2 * Math.PI) / 9)) ** 4) - (((s - 1) * 1e5) / 34000) ** 2);
+      }
+    },
+  };
 }
 
 /** Each flow's own wave speed where the setup gives none: the depths of the papers' tests on Earth, else 10 km of it. */

@@ -1,6 +1,6 @@
 // The air at one pressure or height, on the map of longitude and latitude (sphere/map.wgsl's layout): (the
-// ground's pressure, times the wind east and north, 0); (temperature in K, height in km or pressure, 0, 0);
-// and the vorticity, potential vorticity and divergence, and a 2, which tells the display pass what it is.
+// ground's pressure, times the wind east and north, 0); (temperature in K, height in km or pressure, vapor in g/kg, 0);
+// and the vorticity, potential vorticity and divergence, and a 2, which tells the display pass what it is, plus the rain in mm a day.
 #include "sphere/air/common.wgsl"
 @group(0) @binding(1) var<storage, read> U: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> HEAT: array<f32>;
@@ -12,6 +12,7 @@
 @group(0) @binding(8) var M1: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(9) var M2: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(10) var M3: texture_storage_3d<rgba32float, write>;
+@group(0) @binding(11) var<storage, read> VAPOR: array<f32>;
 #include "sphere/air/curl.wgsl"
 
 @compute @workgroup_size(8, 8)
@@ -47,7 +48,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let q0 = k0 * A.cells + c;
   let q1 = k1 * A.cells + c;
   let v = mix(U[q0].yzw / U[q0].x, U[q1].yzw / U[q1].x, w);
-  let temp = mix(HEAT[q0] * (STD[k0].pi + PHI[q0].y), HEAT[q1] * (STD[k1].pi + PHI[q1].y), w) / A.cp;
+  var vapor = 0.0;
+  var rain = 0.0;
+  if (MOIST) {
+    vapor = mix(VAPOR[q0], VAPOR[q1], w);
+    rain = PS[A.cells + c];
+  }
+  let temp = mix(HEAT[q0] * (STD[k0].pi + PHI[q0].y), HEAT[q1] * (STD[k1].pi + PHI[q1].y), w) / A.cp / wet(vapor);
   let cd = mix(curl_div(c, q0), curl_div(c, q1), w);
   let r = CELL[c].geom.xyz;
   // Ertel's: the absolute vorticity times how fast the potential temperature rises as the pressure falls.
@@ -65,6 +72,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ps = 1.0 + PS[c];
   let at = vec3<i32>(vec2<i32>(gid.xy), 0);
   textureStore(M1, at, vec4<f32>(ps, ps * dot(v, e), ps * dot(v, cross(r, e)), 0.0));
-  textureStore(M2, at, vec4<f32>(temp, select(here.y / A.gravity, exp(here.x), high), 0.0, 0.0));
-  textureStore(M3, at, vec4<f32>(cd.x, pv, cd.y, 2.0));
+  textureStore(M2, at, vec4<f32>(temp, select(here.y / A.gravity, exp(here.x), high), 1000.0 * vapor, 0.0));
+  textureStore(M3, at, vec4<f32>(cd.x, pv, cd.y, 2.0 + rain));
 }

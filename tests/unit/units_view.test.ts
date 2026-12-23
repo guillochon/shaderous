@@ -7,11 +7,14 @@ import { displayLabel, kelvinPerCodeT, unitOf } from '../../src/units/units';
 
 describe('unit readouts', () => {
   it('assigns a measure to every view field', () => {
-    expect(FIELDS.length).toBe(56);
+    expect(FIELDS.length).toBe(58);
     // The height of the level that a planet's air is cut at, in km (of its pressure, hPa): the air's own measures.
     expect(airMeasure(55, false)).toEqual({ unit: 'km', scale: 1 });
     expect(airMeasure(55, true)).toEqual({ unit: 'hPa', scale: 1000 });
     expect(airMeasure(4, false)).toBe('velocity');
+    // Moist air's vapor and rain.
+    expect(airMeasure(56, false)).toEqual({ unit: 'g/kg', scale: 1 });
+    expect(airMeasure(57, false)).toEqual({ unit: 'mm/day', scale: 1 });
     // A globe's potential vorticity, a rate over a depth in units of the mean.
     expect(fieldMeasure(54, 2)).toBe('rate');
     // A box past three dimensions: the velocity along w, v, u.

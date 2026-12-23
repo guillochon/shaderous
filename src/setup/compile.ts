@@ -6,7 +6,7 @@
 // then stars (also left to settling), then regions, obstacles and inflows in the order of the
 // parts, and last the flows that only change what is there.
 import { hyperOfSetup } from '../hyper/init';
-import { airFlow, airLayers, globeFlow, globeUnitSystem } from '../sphere/flows';
+import { airFlow, airLayers, globeFlow, globeUnitSystem, moistAir } from '../sphere/flows';
 import { galaxyStatic } from './parts/galaxy';
 import { buildLiveGalaxy, joinParticles, liveCount } from './parts/live_galaxy';
 import type { ParticleData } from '../particles/particles';
@@ -837,7 +837,7 @@ export function compileSetup(input: SetupSpec): Compiled {
     const flow = (params: Record<string, number>) => globeFlow(at(params).domain!.globe!);
     problem.globe = { radius: units.radius, omega: units.omega, g: units.g, init: (params) => flow(params).init, ground: ground && ((params) => flow(params).ground!), forcing: (params) => flow(params).forcing, dye: dye && ((params) => flow(params).dye!) };
     // Air in many layers has its own state and solver (src/sphere/air_run.ts).
-    if (airLayers(d.globe)) problem.globe = { ...problem.globe, forcing: undefined, dye: undefined, ground: undefined, layers: airLayers(d.globe), air: (params) => airFlow(at(params).domain!.globe!) };
+    if (airLayers(d.globe)) problem.globe = { ...problem.globe, forcing: undefined, dye: undefined, ground: undefined, layers: airLayers(d.globe), moist: moistAir(d.globe), air: (params) => airFlow(at(params).domain!.globe!) };
     problem.eos = 'barotropic';
     problem.eosParams = { gamma: 2, K: units.g / 2 };
     problem.bcLo = problem.bcHi = all(PERIODIC);

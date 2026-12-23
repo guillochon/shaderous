@@ -10,6 +10,7 @@ struct View { field: u32, logscale: u32, lo: f32, hi: f32 }
 @group(0) @binding(6) var<storage, read_write> LIFT: array<f32>;
 @group(0) @binding(7) var<uniform> V: View;
 @group(0) @binding(8) var<storage, read_write> RANGE: array<atomic<u32>, 132>;
+@group(0) @binding(9) var<storage, read> VAPOR: array<f32>;
 #include "sphere/air/curl.wgsl"
 #include "render/range.wgsl"
 
@@ -20,7 +21,11 @@ fn layer_value(c: u32, k: u32, p: f32, ps: f32) -> f32 {
   let v = U[q].yzw / U[q].x;
   switch (V.field) {
     case 0u { return ps; }
-    case 1u { return HEAT[q] * (STD[k].pi + PHI[q].y) / A.cp; }
+    case 1u {
+      let T = HEAT[q] * (STD[k].pi + PHI[q].y) / A.cp;
+      if (MOIST) { return T / wet(VAPOR[q]); }
+      return T;
+    }
     case 4u { return length(v); }
     case 5u { return (r.x * v.y - r.y * v.x) / max(length(r.xy), 1.0e-6); }
     case 6u { return v.z / max(length(r.xy), 1.0e-6); }
@@ -35,6 +40,10 @@ fn layer_value(c: u32, k: u32, p: f32, ps: f32) -> f32 {
       return (curl_div(c, q).x + 2.0 * A.omega * r.z) * (HEAT[a * A.cells + c] - HEAT[b * A.cells + c]) / dp * A.pvu;
     }
     case 55u { return p; }
+    case 56u {
+      if (MOIST) { return 1000.0 * VAPOR[q]; }
+      return 0.0;
+    }
     default { return 0.0; }
   }
 }

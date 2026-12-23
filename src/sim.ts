@@ -386,7 +386,7 @@ export interface CellProbe {
   /** A box of more than three dimensions (src/hyper/sim_n.ts): the cell's position and momentum (rho v) along w, v, u, as many as it has. */
   past?: { pos: number[]; mom: number[] };
   /** A globe (src/sphere/sphere_run.ts): where the point is, in degrees, and the derivatives of the wind there. */
-  globe?: { lon: number; lat: number; vorticity: number; potentialVorticity: number; divergence: number; /** Air in many layers: the temperature (K) at the level shown, and its height (km), or its pressure (1000 hPa) where the level is a height. */ air?: { temperature: number; level: number; by: 'pressure' | 'height'; /** The air over the place, layer by layer from the top. */ column?: AirColumn } };
+  globe?: { lon: number; lat: number; vorticity: number; potentialVorticity: number; divergence: number; /** Air in many layers: the temperature (K) at the level shown, and its height (km), or its pressure (1000 hPa) where the level is a height. */ air?: { temperature: number; level: number; by: 'pressure' | 'height'; /** Moist air: vapor there (g/kg), and rain (mm a day). */ vapor?: number; rain?: number; /** The air over the place, layer by layer from the top. */ column?: AirColumn } };
 }
 
 /** A stored metric's numbers at a texel, as its three textures hold them (gr/stored.ts storedCells). */

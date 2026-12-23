@@ -6498,7 +6498,7 @@ at the size of a cell.
 ## 33. A planet's air in many layers
 
 `src/sphere/air.ts`, `src/sphere/air_run.ts`, `src/reference/atmosphere.ts`. Where [§32](#32-weather-on-a-globe) has one
-layer, this has 5 to 60 (30 by default) of dry air in hydrostatic balance. The surfaces between them move with
+layer, this has 5 to 60 (30 by default) of air in hydrostatic balance. The surfaces between them move with
 the air, as in [Lin (2004)](https://doi.org/10.1175/1520-0493(2004)132%3C2293:AVLFDC%3E2.0.CO;2). A layer carries
 its mass $`\delta p`$, its momentum and its heat $`H = c_p\theta`$ over the same grid, with the same fits:
 
@@ -6527,7 +6527,7 @@ little of its own:
 4. *The force.* The columns are summed again half a step on, and the push from a cell to its neighbor is
    $`\Delta\Phi + \tfrac12(H_a + H_b)\,\Delta\Pi`$. With one cell's own heat in place of the mean, air at rest over a hill moved.
    The Coriolis force acts at the mean of the old and new momenta.
-5. After every 8 steps, what has drifted past the standard surfaces is *handed across* to the next layer: its mass, momentum and heat,
+5. After every 8 steps (2 in moist air), what has drifted past the standard surfaces is *handed across* to the next layer: its mass, momentum and heat,
    as the means of limited parabolas through the column. The standard surfaces lie closest at the ground and at the top.
 
 How often the last is done hardly matters. On the CPU at $`n = 16`$, 20 layers and 4 days, doing it every 2, 8 or 32 steps
@@ -6599,6 +6599,39 @@ rms between 40 and 55° N and 1.6 in the south.
 **Cost.** About 10 ns for each cell of each layer and step on an RTX 3080 that other programs were also using: ten days
 at $`n = 64`$ with 20 layers took 58 s, and at 128 six minutes.
 
+**Water** (`src/sphere/moist.ts`, `air/moist.wgsl`, `air/vapor_*.wgsl`; `domain.globe.moist`, on in the flow `cyclone`, an option of `storms` and `climate`).
+Each layer carries a share $`q`$ of vapor, by the same fits as its heat and limited in the same way, with a pass of its own because the others already bind the most
+buffers that WebGPU promises. The heat a layer holds is then $`H = c_p\theta_v`$, with $`\theta_v = \theta\,(1 + 0.608\,q)`$, so the dry equations need no change. After each step a pass does
+what the "simple physics" of [Reed & Jablonowski (2012)](https://doi.org/10.1029/2011MS000099) does, a column at a time:
+
+1. *Rain.* Vapor over saturation, $`q_s = 0.622\,(611\,\mathrm{Pa}/p)\,e^{-(L/R_v)(1/T - 1/273.16)}`$, falls out at once, and its latent heat warms the layer:
+   $`C = (q - q_s)/(1 + L^2 q_s/(c_p R_v T^2))`$. The rain does not evaporate on its way, and its mass is not taken from the pressure. The field Rain is its running mean over 3 hours.
+2. *The sea* gives heat and vapor to the lowest layer at the rate $`C_E|\mathbf v|/z_a`$, toward its own temperature and the saturation there, and slows it with
+   $`C_D = 7\times10^{-4} + 6.5\times10^{-5}|\mathbf v|`$, 0.002 above 20 m/s. $`C_E`$ is 0.0011 in `cyclone`, and 0.0044 in the other flows, where the drag of §33's heating
+   stands in for $`C_D`$. Ground more than 20 m high is land, which gives neither.
+3. *Mixing.* Wind, heat and vapor mix between neighbors with a diffusivity of $`C|\mathbf v|z_a`$ below 850 hPa, which fades out above it. The columns are solved implicitly, so a thin layer does not limit the step.
+
+Rain leaves columns top-heavy, so they are mixed as heated ones are, whether or not the flow has heating. Without that, and with the layers handed across every 8 steps, a storm reached
+1360 m/s in half a day.
+
+*Checked.* After 50 steps with rain, sea and mixing the GPU agrees with the float64 reference to $`7\times10^{-7}`$ in mass, $`4\times10^{-5}`$ in momentum, $`6\times10^{-6}`$ in heat,
+$`2\times10^{-5}`$ in vapor and $`8\times10^{-4}`$ in rain (`air-water-reference`).
+
+- *A hurricane* (`air-cyclone`, the preset `hurricane`): the weak vortex of [Reed & Jablonowski (2011)](https://doi.org/10.1175/2010MWR3488.1) over a sea at 302.15 K, on a planet of half the
+  Earth's radius. With 20 layers, after 3 days (the wind is the strongest at the ground's lowest layer or above, the pressure the lowest at the ground):
+
+  | $`n`$ | Between cells | Wind | Pressure |
+  |---|---|---|---|
+  | 32 | 112 km | 46 m/s | 970 hPa |
+  | 64 | 56 km | 60 m/s | 958 hPa |
+
+  At $`n = 128`$ (28 km) it reaches 73 m/s and 945 hPa in a day and a half. It is not converged, nor were theirs. The core is 10 K warmer than the air far away at 400 hPa. The same vortex in dry air stays near 20 m/s.
+- *A wet Earth* (`air-moist-climate`, the preset `earth-rain`): the test of [Thatcher & Jablonowski (2016)](https://gmd.copernicus.org/articles/9/1263/2016/), at $`n = 32`$ with 20 layers, over
+  days 30 to 70. The jets are 66 m/s at 27° in both halves (theirs are about 65 near 30°). The mean rain is 2.4 mm a day (theirs 2.1), with 7.3 within 10° of the equator and 0.2 from 10 to 20°.
+  Their peak at the equator is 19 mm a day in a narrower belt. We pull the virtual temperature toward $`T_{\rm eq}`$, not the temperature.
+
+Moist air takes about twice as long as dry air: at $`n = 64`$ with 20 layers a day of the wet Earth took 7 s on the RTX 3080, and one of the hurricane 9 s.
+
 **On the page** the globe, the map, the color range and the query tool see the air cut at a pressure or a height (`view.level`,
 `view.atHeight`), interpolated between the two layers around it. Under the lowest layer's middle the lowest layer stands in. A
 pass gathers means over longitude in 90 bands of latitude for the section.
@@ -6617,8 +6650,8 @@ A field of either sign is as opaque as it is far from zero. With contours on, th
 scale, on both sides of zero for such a field; the other views space their contours in $`\log`$ of the magnitude. The test `air-depth` compares the
 texture with the state, to its own precision of 0.0005 of the color range.
 
-**Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Dry, and unheated but in the driven flows,
-so the jets of `storms` run down and nothing renews them. No brushes, no saves or restarts.
+**Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Only the driven flows are heated,
+so the jets of `storms` run down and nothing renews them. No clouds, ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes, no saves or restarts.
 
 ## References
 

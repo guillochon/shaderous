@@ -29,6 +29,8 @@ export interface GlobeSpec {
   air?: (params: Record<string, number>) => AirSpec;
   /** Its number of layers, for the memory they take. */
   layers?: number;
+  /** ... and whether that air holds water. */
+  moist?: boolean;
 }
 
 /** A box on the D-dimensional solver (Problem.hyper). */
@@ -171,6 +173,8 @@ export const FIELDS = [
   'Phase',
   'Potential vorticity',
   'Height of the level',
+  'Water vapor',
+  'Rain',
 ] as const;
 /** The mass fraction field: one menu entry per species the run carries (ViewState.species). */
 export const MASS_FRACTION_FIELD = 19;
@@ -222,10 +226,14 @@ export const GLOBE_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Depth'], 
 export const LEVEL_HEIGHT_FIELD = 55;
 /** The fields of a planet's air in many layers, at the level the view is cut at, under their names there. */
 export const AIR_FIELDS: ReadonlyMap<number, string> = new Map([[0, 'Ground pressure'], [1, 'Temperature'], [LEVEL_HEIGHT_FIELD, 'Height of the level'], [4, 'Wind speed'], [5, 'Wind, eastward'], [6, 'Wind, northward'], [11, 'Vorticity'], [12, 'Divergence'], [POTENTIAL_VORTICITY_FIELD, 'Potential vorticity']]);
-/** The fields a planet shows, by its kind; null for a run that is not on one. */
+/** Water in that air: vapor, and rain. */
+export const VAPOR_FIELD = 56;
+export const RAIN_FIELD = 57;
+const MOIST_FIELDS: ReadonlyMap<number, string> = new Map([...AIR_FIELDS, [VAPOR_FIELD, 'Water vapor'], [RAIN_FIELD, 'Rain']]);
 /** One layer over uneven ground has a surface whose height is not its depth. */
 const HILLY_FIELDS: ReadonlyMap<number, string> = new Map([...GLOBE_FIELDS, [LEVEL_HEIGHT_FIELD, 'Height of the surface']]);
-export const planetFields = (p: { globe?: { air?: unknown; ground?: unknown } } | undefined): ReadonlyMap<number, string> | null => (p?.globe ? (p.globe.air ? AIR_FIELDS : p.globe.ground ? HILLY_FIELDS : GLOBE_FIELDS) : null);
+/** The fields a planet shows, by its kind; null for a run that is not on one. */
+export const planetFields = (p: { globe?: { air?: unknown; ground?: unknown; moist?: boolean } } | undefined): ReadonlyMap<number, string> | null => (p?.globe ? (p.globe.air ? (p.globe.moist ? MOIST_FIELDS : AIR_FIELDS) : p.globe.ground ? HILLY_FIELDS : GLOBE_FIELDS) : null);
 export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
 export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];
@@ -236,7 +244,7 @@ export const ANEOS_FIELDS: readonly number[] = [38, 39];
  * A run with species also gets a Composition group, one mass fraction per species.
  */
 export const FIELD_MENU: { group: string; fields: number[] }[] = [
-  { group: 'Gas', fields: [0, 3, 1, LEVEL_HEIGHT_FIELD, 9, 38, 39, 10, 30, 2] },
+  { group: 'Gas', fields: [0, 3, 1, LEVEL_HEIGHT_FIELD, 56, 57, 9, 38, 39, 10, 30, 2] },
   { group: 'Flow', fields: [4, 5, 6, 7, 50, 51, 52, 8, 37, 41, 42, 16] },
   { group: 'Derivatives', fields: [11, POTENTIAL_VORTICITY_FIELD, 12, 13, 20] },
   { group: 'Gravity', fields: [15, 17] },
@@ -304,11 +312,13 @@ export const FIELD_TIPS = [
   'Fuzzy dark matter: the phase of the wavefunction, arg \u03c8, between \u2212\u03c0 and \u03c0. Its gradient is the velocity (times \u0127 / m)',
   'A globe: the vorticity of the wind and of the planet\u2019s spin together, over the depth of the layer. Each parcel of fluid keeps its own as it moves, so the field shows how the wind stirs the layer',
   'A planet\u2019s air in many layers: how high above sea level the pressure level shown lies, in km (low over cold air and in a storm). With the view at a height instead, the pressure there',
+  'A planet\u2019s moist air: the grams of water vapor in each kilogram of air at the level shown',
+  'A planet\u2019s moist air: the depth of rain that falls in a day, at the mean rate of the last three hours or so',
 ] as const;
 /** Fields that take both signs: shown on a linear scale, centered on zero. */
 export const SIGNED_FIELDS: ReadonlySet<number> = new Set([5, 6, 7, 10, 11, 12, 22, 23, 24, 42, 45, 47, 48, 49, 50, 51, 52, PHASE_FIELD, POTENTIAL_VORTICITY_FIELD]);
 /** Fields always shown on a linear scale: the signed ones, refinement levels, the potential and the shock flag. */
-export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41, 43, 44, 46]);
+export const LINEAR_FIELDS: ReadonlySet<number> = new Set([...SIGNED_FIELDS, 14, 15, 20, 21, 34, 36, 39, 41, 43, 44, 46, 56, 57]);
 
 export interface ProblemParam {
   id: string;

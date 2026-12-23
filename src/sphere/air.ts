@@ -7,6 +7,7 @@
 // potential Phi rises by H (Pi below - Pi above) across a layer.
 import type { AirDrive } from './drive';
 import type { GlobeGrid } from './grid';
+import type { AirMoist } from './moist';
 
 export interface AirSpec {
   layers: number;
@@ -24,6 +25,8 @@ export interface AirSpec {
   init: AirInit;
   /** What drives it: heating, drag, and the mixing of top-heavy columns. Absent: nothing does. */
   drive?: AirDrive;
+  /** Water: vapor that turns to rain, and a sea and ground that the air rubs against. The heat is then cp times the virtual potential temperature. Absent: dry air. */
+  moist?: AirMoist;
 }
 
 /**
@@ -164,6 +167,18 @@ export function airMeans(g: GlobeGrid, layers: number, init: AirInit): { u: Floa
     }
   }
   return { u, h, ground };
+}
+
+/** The vapor of moist air at the start, a share of each layer's mass in each cell. */
+export function vaporStart(g: GlobeGrid, air: AirSpec): Float64Array {
+  const K = air.layers;
+  const out = new Float64Array(g.cells * K);
+  const s = new Float64Array(K);
+  for (let c = 0; c < g.cells && air.moist; c++) {
+    air.moist.vapor(g.center[3 * c], g.center[3 * c + 1], g.center[3 * c + 2], s);
+    for (let k = 0; k < K; k++) out[g.cells * k + c] = s[k];
+  }
+  return out;
 }
 
 /** A height of the ground averaged over each cell, and then `smooth` times with its neighbors. */

@@ -1,8 +1,8 @@
 # Plan: weather on a whole planet
 
-Status (2026-12-22): stages 0 to 8 and 10 are built (`src/sphere/`, `src/reference/{shallow,atmosphere}.ts`,
+Status (2026-12-22): stages 0 to 10 are built (`src/sphere/`, `src/reference/{shallow,atmosphere}.ts`,
 `src/render/globe.wgsl`, the presets under "Weather on a planet", the tests `globe-*` and `air-*`; docs/numerics.md sections
-32 and 33). Stage 9, moisture, is next. The order was
+32 and 33). The order was
 changed the same day: many layers come before mountains (now stage 10), and an earlier stage of two layers was dropped. The box "As built" below says what differs from the text of the
 sections, which is left as planned.
 
@@ -32,7 +32,9 @@ sections, which is left as planned.
 >   the grid leaned. Angular momentum, energy and enstrophy are
 >   measured inside `globe-jet` and `globe-rossby-haurwitz`.
 > - *Page (section 7).* Not built: arrows of the wind, relief, day and night, the graph of the mean
->   eastward wind, profiles, saves and restarts. The map is $`8n \times 4n`$ texels.
+>   eastward wind, saves and restarts. Profiles came with stage 9. The map is $`8n \times 4n`$ texels.
+> - *Stage 9.* As planned, with the simple physics of Reed & Jablonowski (2012). Moist air hands its layers across every 2 steps and mixes top-heavy columns: a
+>   storm blew up without. The mass of the rain is not taken from the pressure. The presets are `hurricane` and `earth-rain`.
 
 Written from the code (`src/create.ts`, `src/hyper/`,
 `src/eos/barotropic.wgsl`, `src/render/`) and `docs/numerics.md` sections 6, 11 and 22. When it was written,
@@ -488,7 +490,7 @@ layer, the balanced state without a push is the strict test, since only the grid
 
 ### Limits, to be said on the page
 
-- Dry until stage 9, and even then with no clouds that shade, no seasons and no real radiation: heating is a pull toward
+- Water since stage 9, but with no clouds that shade, no seasons and no real radiation: heating is a pull toward
   a set temperature, as in Held & Suarez.
 - Not a forecast. Starting from today's weather needs observations and a balance step that are not planned.
 - The deep interior of Jupiter is out: the layer is thin beside the planet's radius. A thin 3D Jupiter

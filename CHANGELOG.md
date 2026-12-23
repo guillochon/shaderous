@@ -24,6 +24,13 @@ What changed in each release of Shaderous. A release's section here is the body 
   the wind that the layer starts with and the depth that heating pulls it toward. Planets at the ends of
   the settings (very large, fast-spinning, strongly heated, winds faster than the waves) run on. `npm run random-test --
   --planets` draws random planets.
+- **Rain and hurricanes.** Air in many layers can hold water: vapor that the wind carries, rain with the heat that it frees, a sea that evaporates, and
+  mixing near the ground, after the simple physics of Reed & Jablonowski (2012). Two presets: `hurricane`, a weak storm over a sea at 29 °C that
+  grows to 50 m/s in days, and `earth-rain`, the heated Earth with a belt of rain on the equator, dry belts beside it and faster jets, as in the test of
+  Thatcher & Jablonowski (2016). New fields show the vapor and the rain. Settings `domain.globe.moist`, `sea` and `depth`; the `air-water-reference`, `air-cyclone` and
+  `air-moist-climate` validation tests.
+- **Profiles on a planet.** The Profile tool and `profile()` work on the globe and its map: a line is an arc of a great circle, and its part behind the globe is
+  hidden.
 - **Mountains on a planet.** The ground of a planet can be level, a lone mountain, or the Earth's land (from NOAA's ETOPO1), under one layer of fluid or under
   air in many layers. Two presets: `mountain-waves`, the wind over a mountain of Williamson et al. (1992), and `earth-mountains`, the heated
   Earth with Tibet, the Rocky Mountains and the Andes in the way of its winds. A new field shows the height of a layer's surface.

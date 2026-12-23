@@ -8,6 +8,7 @@
 @group(0) @binding(5) var<storage, read> CELL: array<Cell>;
 @group(0) @binding(6) var<storage, read> ORDER: array<u32>;
 @group(0) @binding(7) var<storage, read_write> MEAN: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read> VAPOR: array<f32>;
 
 @compute @workgroup_size(8, 4)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -21,8 +22,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let u = U[q];
     let g = CELL[c].geom;
     let a = 1.0 / g.w;
+    var dry = 1.0;
+    if (MOIST) { dry = 1.0 / wet(VAPOR[q]); }
     let east = (g.x * u.z - g.y * u.y) / (u.x * max(length(g.xy), 1.0e-6));
-    s += a * vec4<f32>(east, HEAT[q] * (STD[gid.y].pi + PHI[q].y) / A.cp, (PHI[q].x + STD[gid.y].phi) / A.gravity, HEAT[q] / A.cp);
+    s += a * vec4<f32>(east, dry * HEAT[q] * (STD[gid.y].pi + PHI[q].y) / A.cp, (PHI[q].x + STD[gid.y].phi) / A.gravity, dry * HEAT[q] / A.cp);
     w += a;
   }
   MEAN[gid.x + gid.y * A.bands] = s / max(w, 1.0e-30);

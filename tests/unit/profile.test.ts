@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipSegment, decodeProfileLines, distanceAt, distances, encodeProfileLines, MAX_PROFILES, plotLength, profileCsv, resolveField, sampleCount, sampleNear, samplePoints, seriesRange, ticks, valueRange, PLOT_MARGIN } from '../../src/ui/profile';
+import { clipSegment, globeAlong, globeAngle, globeLine, globePlace, globePlaceName, globeUnit, decodeProfileLines, distanceAt, distances, encodeProfileLines, MAX_PROFILES, plotLength, profileCsv, resolveField, sampleCount, sampleNear, samplePoints, seriesRange, ticks, valueRange, PLOT_MARGIN } from '../../src/ui/profile';
 import { sphFromView, sphLinePoint, sphPlane } from '../../src/spherical';
 import { decodeLink, encodeLink, viewDefaults, type LinkReport } from '../../src/ui/link';
 import { configFor } from '../../src/sim';
@@ -221,5 +221,35 @@ describe('profile lines on a 2D spherical grid', () => {
     const mid = sphLinePoint(c, a, b, 0.5);
     expect(mid.on).toBe(false);
     expect(mid.f.every((v) => v >= 0 && v < 1)).toBe(true);
+  });
+});
+
+describe('a line on a planet', () => {
+  const at = (lat: number, lon: number) => [lon / 360 + 0.5, lat / 180 + 0.5];
+  const deg = (r: number) => (r * 180) / Math.PI;
+  it('goes the shorter way along the great circle, at even steps', () => {
+    expect(deg(globeAngle(at(0, 0), at(0, 90)))).toBeCloseTo(90, 9);
+    expect(deg(globeAngle(at(40, 10), at(60, 190)))).toBeCloseTo(80, 9); // over the pole
+    const { points, s } = globeLine(at(10, 0), at(50, 80), 101, 6371);
+    expect(s[100]).toBeCloseTo(6371 * Math.acos(Math.sin(Math.PI / 18) * Math.sin((5 * Math.PI) / 18) + Math.cos(Math.PI / 18) * Math.cos((5 * Math.PI) / 18) * Math.cos((4 * Math.PI) / 9)), 6);
+    const n = Array.from({ length: 101 }, (_, i) => globeUnit([points[4 * i], points[4 * i + 1]]));
+    const [a, b] = [n[0], n[100]];
+    const pole = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    for (let i = 0; i <= 100; i++) {
+      expect(Math.abs(n[i].reduce((t, v, k) => t + v * pole[k], 0))).toBeLessThan(1e-6);
+      if (i) expect(globeAngle([...points.subarray(4 * i - 4)], [...points.subarray(4 * i)]) * 6371).toBeCloseTo(s[100] / 100, 2);
+    }
+    // (As far north as the circle goes, which is north of a straight line on the map.)
+    expect(globePlace(globeAlong(at(50, -60), at(50, 60), 0.5))[1]).toBeCloseTo(at(67.24, 0)[1], 3);
+  });
+  it('crosses the edge of the map, and finds a way between opposite places', () => {
+    const { points } = globeLine(at(0, 170), at(0, -170), 21, 1);
+    for (let i = 0; i < 21; i++) {
+      expect(Math.abs(points[4 * i] - 0.5)).toBeGreaterThan(0.47);
+      expect(points[4 * i]).toBeLessThan(1);
+    }
+    expect(globePlace(globeAlong(at(0, 30), at(0, -150), 0.5))[1]).toBeCloseTo(1, 5);
+    expect(globeAlong(at(90, 0), at(-90, 0), 0.5)[0]).toBeCloseTo(1, 9);
+    expect(globePlaceName(at(-12.34, 45.6))).toBe('12.3° S, 45.6° E');
   });
 });
