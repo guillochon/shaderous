@@ -828,7 +828,14 @@ export class Renderer {
     if (cfg.ndim === 3 || revolvable(cfg)) this.volumePipeline(atlas).catch(() => {});
   }
 
-  async init() {
+  /** Start compiling what draws any run; `attach` waits for it, so a run's own pipelines need not. */
+  init() {
+    this.inited = this.compileCommon();
+    this.inited.catch(() => {}); // reported by attach
+  }
+  private inited?: Promise<void>;
+
+  private async compileCommon() {
     const atlas = { volume: 'render/volume_atlas.wgsl' };
     const depth = tubeDepth;
     const lines = this.device.createShaderModule({ code: assemble('render/lines.wgsl'), label: 'lines' });
@@ -972,6 +979,7 @@ export class Renderer {
 
   /** Attach to a simulation (new grid, or a rebuilt equation of state). */
   async attach(sim: Simulation) {
+    await this.inited;
     const d = this.device;
     const dims = sim.displayDims;
     const info = sim.displayAtlas?.() ?? null;

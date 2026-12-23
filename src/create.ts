@@ -1,6 +1,10 @@
 // Picks the grid for a configuration: uniform, or block-adaptive when refinement levels are set.
 import type { Gpu } from './gpu/device';
-import { onBlocks, Sim, type SimConfig, type Simulation } from './sim';
+import { burnSpec, onBlocks, Sim, type SimConfig, type Simulation } from './sim';
+import { isNetworkBurn } from './burn/burn';
+import { hybridTables } from './burn/hybrid';
+import { loadNetWeights, watchesOnly } from './burn/network';
+import { loadEosTable } from './eos/tables';
 import { AmrSim } from './amr/amr_sim';
 import { BS, MAX_AMR_LEVELS } from './amr/tree';
 import { FdmRun } from './fdm/fdm_run';
@@ -59,10 +63,22 @@ export function minAmrLevels(n: number, ndim: 1 | 2 | 3): number {
 export const fieldShaderFor = (cfg: SimConfig) => (hyperOn(cfg) || globeOn(cfg) ? 'render/field.wgsl' : onBlocks(cfg) ? AmrSim.fieldShader : Sim.fieldShader);
 
 /**
+ * Start fetching the tables a configuration's run reads (its equation of state's, its burning
+ * network's), all at once: the run, which asks for them one after another as it is built, finds
+ * them there or on their way. It also reports one that fails.
+ */
+export function prefetchTables(cfg: SimConfig) {
+  const burn = burnSpec(cfg);
+  const network = !!burn && isNetworkBurn(burn) && !watchesOnly(cfg.problem.species);
+  for (const p of [loadEosTable(cfg.eos, cfg.eosParams), network && loadNetWeights(), network && burn.tables !== false && hybridTables()]) if (p) p.catch(() => {});
+}
+
+/**
  * @param opts.deferUpdate on the adaptive mesh, return before the slowest pass has compiled: the
  *   run can be drawn meanwhile, and is `preparing` (takes no steps) until it has (AmrSim.create).
  */
 export async function createSim(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: boolean } = {}): Promise<Simulation> {
+  prefetchTables(cfg);
   // (A uniform 1D or 2D grid past a 3D texture's side runs on blocks with no levels: onBlocks.)
   // A box of any number of dimensions on its own solver (src/hyper/sim_n.ts).
   if (hyperOn(cfg)) return SimN.create(gpu, cfg);
