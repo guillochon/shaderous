@@ -6,6 +6,7 @@
 import { radiationOn } from '../radiation/radiation';
 import { makeEos } from '../eos/eos';
 import { loadEosTable } from '../eos/tables';
+import { adoptAneosPair } from '../eos/aneos';
 import { compileSetup } from '../setup/compile';
 import { adoptStars } from '../gr/star_pair_solve';
 import { putMeshFile } from '../geometry/store';
@@ -27,6 +28,7 @@ self.onmessage = async (e: MessageEvent<InitRequest>) => {
     if (m.kind === 'setup') {
       for (const [name, bytes] of Object.entries(m.meshes ?? {})) putMeshFile(name, bytes);
       for (const s of m.stars ?? []) adoptStars(s.key, s.solution);
+      if (m.aneos) adoptAneosPair(m.aneos);
       const compiled = compileSetup(m.setup);
       const problem = { ...compiled.problem, box: m.box };
       const cfg = { ...m.cfg, problem, ...(m.metricFromSetup ? { metric: compiled.overrides.metric } : {}) } as SimConfig;
