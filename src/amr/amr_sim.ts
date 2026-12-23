@@ -29,7 +29,7 @@ import { beginPass } from '../gpu/timing';
 import { encodeStreamPack, packPipeline, streamVars, type StreamPackPlanner, type StreamPacked } from '../stream/gpu_encode';
 import { PackQueue, type StreamTap } from '../stream/tap';
 import { memoryBudget, noteAllocation } from '../gpu/memory';
-import { AmrGravity, FIELD_SLOTS, FIELD_SLOTS_BINS } from './gravity';
+import { FIX_BYTES, AmrGravity, FIELD_SLOTS, FIELD_SLOTS_BINS } from './gravity';
 import { AmrPressure } from './pressure';
 import { PF_CLOSED, PF_OPEN, PF_PERIODIC } from '../pressure/multigrid';
 import { Multipoles } from '../gravity/multipole';
@@ -347,8 +347,8 @@ export class AmrSim implements Simulation {
   private dummyPhi: GPUTexture;
   private redMp?: Multipoles;
   /**
-   * Self-gravity's net force on the gas (amr/self_force.wgsl), which an isolated body's gravity
-   * does not have but the adaptive mesh's does, and the pass that keeps it off the field
+   * Self-gravity's net force and torque on the gas (amr/self_force.wgsl), which an isolated body's
+   * gravity does not have but the adaptive mesh's does, and the pass that keeps them off the field
    * (amr/gravity/self_force.wgsl, into AmrGravity.fix). See encodeSelfForce.
    */
   private redSelf?: Reducer;
@@ -1992,11 +1992,11 @@ export class AmrSim implements Simulation {
     });
     if (cfg.ndim === 3 && !flatGravity) {
       // Self-gravity's net force on the gas (encodeSelfForce), free along every axis but a
-      // plane of mirror symmetry's.
+      // plane of mirror symmetry's, and its net torque, free about an axis every mirror is normal to.
       const mirrored = (cfg.symmetry ?? []).reduce((m, s, a) => m | (s ? 1 << a : 0), 0);
       [sim.redSelf, sim.pSelfFix] = await Promise.all([
-        Reducer.create(d, [sim.cap * BS, BS, depth], [SUM, SUM, SUM, SUM], 'amr/self_force.wgsl', {}, u1.map((t) => ({ 0: sim.params, 1: t, 4: v(sim.gfield), 30: sim.bt })), 'amr self-gravity net force'),
-        computePipeline(d, assemble('amr/gravity/self_force.wgsl', sim.particles ? { pself: 'particles/self_force_on.wgsl' } : {}), 'amr self-gravity net force off the field', { MASK: 7 & ~mirrored }),
+        Reducer.create(d, [sim.cap * BS, BS, depth], new Array<number>(16).fill(SUM), 'amr/self_force.wgsl', {}, u1.map((t) => ({ 0: sim.params, 1: t, 4: v(sim.gfield), 30: sim.bt })), 'amr self-gravity net force'),
+        computePipeline(d, assemble('amr/gravity/self_force.wgsl', sim.particles ? { pself: 'particles/self_force_on.wgsl' } : {}), 'amr self-gravity net force off the field', { MASK: 7 & ~mirrored, TMASK: [0, 1, 2].reduce((t, a) => t | (mirrored & ~(1 << a) ? 0 : 1 << a), 0) }),
       ]);
       sim.gSelfFix = bindGroup(d, sim.pSelfFix, { 0: sim.redSelf.result, 1: sim.grav.fix, ...((sim.particles ? { 2: sim.particles.sums } : {}) as Record<number, GPUBuffer>) });
     }
@@ -2176,7 +2176,7 @@ export class AmrSim implements Simulation {
   }
 
   /**
-   * Self-gravity's net force on the gas, kept off its field (isolated boundaries, 3D Cartesian).
+   * Self-gravity's net force and torque on the gas, kept off its field (isolated boundaries, 3D Cartesian).
    * An isolated body's gravity exerts no net force on it, but the adaptive mesh's does: the
    * levels of a warm-started solve each relax against the boundary values their coarser level
    * had a step before, so a body moving across the mesh feels its own pull from where it was,
@@ -2186,7 +2186,14 @@ export class AmrSim implements Simulation {
    * the binary's center of mass off the axis on an outward spiral, e-folding every two orbits.
    * The sums of m g over the leaves of the field each step has just written give what is left
    * of the net force, and the next step's field takes the whole of it off: a step behind, as
-   * the net force changes little from one step to the next.
+   * the net force changes little from one step to the next. (What is taken off lags what there
+   * is by a step, so over many steps the two sums differ by one step's at most.)
+   *
+   * The net torque about the center of mass goes the same way, as the acceleration of a rigid turn
+   * (amr/gravity/self_force.wgsl), so that every part of a binary keeps its share. Left in, it
+   * changed the orbit of a double white dwarf held for 90 orbits: 1e-4 of the stars' pull times
+   * their separation, two thirds of it from the refinement boundaries, it put in three times the
+   * angular momentum the gas leaving the box took away, and the orbit widened.
    */
   private encodeSelfForce(pass: GPUComputePassEncoder, parity: number) {
     if (!this.redSelf || !this.selfGravity || this.cfg.gravity !== 'isolated') return;
@@ -2200,8 +2207,8 @@ export class AmrSim implements Simulation {
 
   /** Call after changing the gravity mode or G at run time. */
   refreshPotential() {
-    // Only isolated boundaries keep self-gravity's net force off the field.
-    if (this.grav && this.cfg.gravity !== 'isolated') this.device.queue.writeBuffer(this.grav.fix, 0, new Float32Array(4));
+    // Only isolated boundaries keep self-gravity's net force and torque off the field.
+    if (this.grav && this.cfg.gravity !== 'isolated') this.device.queue.writeBuffer(this.grav.fix, 0, new Float32Array(FIX_BYTES / 4));
     if (!this.fieldOn) {
       if (this.particles) {
         const enc = this.device.createCommandEncoder();
@@ -5418,6 +5425,39 @@ export class AmrSim implements Simulation {
     const u = new Uint32Array(buf.getMappedRange().slice(0));
     buf.destroy();
     return { extra: u[0], measured: u[2], residual: new Float32Array(u.buffer)[1] };
+  }
+
+  /**
+   * Self-gravity's net force and torque on the gas (encodeSelfForce) in the last step's field, about
+   * the center of mass: `force` and `torque` as they are left there, and what that step's field took
+   * off, `forceOff` and `torqueOff` (its own then: what the next takes off is that plus what is left).
+   * Null where they are not kept off.
+   */
+  async selfForce(): Promise<{ force: number[]; torque: number[]; forceOff: number[]; torqueOff: number[] } | null> {
+    this.closeCycle();
+    if (!this.grav || !this.redSelf) return null;
+    const d = this.device;
+    this.flush();
+    const buf = d.createBuffer({ size: 64 + FIX_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = d.createCommandEncoder();
+    enc.copyBufferToBuffer(this.redSelf.result, 0, buf, 0, 64);
+    enc.copyBufferToBuffer(this.grav.fix, 0, buf, 64, FIX_BYTES);
+    d.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const s = Array.from(new Float32Array(buf.getMappedRange()));
+    buf.destroy();
+    const m = s[0];
+    const f = s.slice(1, 4);
+    const c = s.slice(4, 7).map((x) => x / m);
+    const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const cf = cross(c, f);
+    const torque = s.slice(7, 10).map((t, i) => t - cf[i]);
+    // The inertia tensor about the center of mass, on the angular acceleration taken off next.
+    const [xx, yy, zz] = [0, 1, 2].map((i) => s[10 + i] - m * c[i] * c[i]);
+    const [xy, xz, yz] = [s[13] - m * c[0] * c[1], s[14] - m * c[0] * c[2], s[15] - m * c[1] * c[2]];
+    const [ax, ay, az] = s.slice(20, 23);
+    const next = [(yy + zz) * ax - xy * ay - xz * az, (xx + zz) * ay - xy * ax - yz * az, (xx + yy) * az - xz * ax - yz * ay];
+    return { force: f, torque, forceOff: f.map((v, i) => m * s[16 + i] - v), torqueOff: next.map((v, i) => v - torque[i]) };
   }
 
   /** Each slot's time bin (0 when they are off). */

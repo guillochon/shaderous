@@ -1711,7 +1711,7 @@ export const MAX_MASSES = 32;
 /** Floats per mass in the Masses block (gravity/bh.wgsl). */
 export const MASS_STRIDE = 40;
 /** Floats before the first mass in the Masses block: the frame's acceleration, and a followed frame's state (frameTrack). */
-export const MASS_HEADER = 12;
+export const MASS_HEADER = 16;
 /** Floats in the Masses block: its header, then MASS_STRIDE per mass. */
 export const MASS_FLOATS = MASS_HEADER + MASS_STRIDE * MAX_MASSES;
 

@@ -462,6 +462,10 @@ fn follow_binary() {
     if (mass_fixed(b) || mass_with_gas(b)) { continue; }
     BH.list[i].vel = vec4<f32>(b.vel.xyz + dw * vec3<f32>(b.pos.y, -b.pos.x, 0.0), b.vel.w);
   }
-  BH.track = vec4<f32>(t.x + dw, wdot, t.z, phase);
+  // Compensated: a step's dw is about float32's resolution of Omega. Added plainly, the frame did
+  // not turn as much faster as the gas was told it had (the Euler force), or not at all.
+  let om = kahan1(t.x, BH.track3.x, dw);
+  BH.track = vec4<f32>(select(om.x, 0.0, phase == 5.0), wdot, t.z, phase);
+  BH.track3 = vec4<f32>(select(om.y, 0.0, phase == 5.0), 0.0, 0.0, 0.0);
   if (release) { BH.track2 = vec4<f32>(s.xyz, ebar); }
 }

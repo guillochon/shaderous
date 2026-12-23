@@ -79,6 +79,12 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Fixed
 
+- **Self-gravity's net torque on the adaptive mesh.** An isolated body's gravity gives it no net
+  torque, but the mesh's refinement boundaries and the solver's lag gave it a small one, which
+  slowly changed a binary's orbit: a double white dwarf's separation grew by 0.8% over ten
+  orbits. It is now kept off the field, as the net force was (3D, isolated boundaries).
+- **A rotating frame that follows a binary** now turns exactly as much faster or slower as the
+  gas is told it does. At small timesteps the change a step makes was lost to float32 rounding.
 - **`view()` while a movie records** applies at once, as its documentation says, so a script can move the
   camera. It waited until the recording ended.
 - **A barotropic gas keeps its vortices.** It took the HLL flux whatever solver was chosen, which

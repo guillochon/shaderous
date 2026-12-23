@@ -258,7 +258,7 @@ describe('a frame that follows a binary', () => {
     // The axis is taken on the GPU before the first step; the threshold rides along.
     expect(t.slice(4)).toEqual([0, 0, problem.rotation!({}, 3).track!.rhoMin, 0]);
     const packed = packMasses(masses, t);
-    expect(Array.from(packed.subarray(4, MASS_HEADER))).toEqual(Array.from(new Float32Array(t)));
+    expect(Array.from(packed.subarray(4, 12))).toEqual(Array.from(new Float32Array(t)));
     expect(unpackMasses(packed, 1)[0].gm).toBeCloseTo(masses[0].gm, 6);
     // A snapshot's frame comes back as it was.
     const saved = [0.4, 1e-4, w, 1, 0.6, 0.8, -1, 0];
