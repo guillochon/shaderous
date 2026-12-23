@@ -1587,6 +1587,34 @@ export const TESTS: TestDef[] = [
     },
   },
   {
+    id: 'amr-gravity-in-order',
+    name: 'Adaptive mesh: self-gravity solved level by level holds the potential energy through re-meshing (common envelope, 256 finest, 3 levels)',
+    criterion:
+      'A giant with a point-mass companion just outside it, over 160 steps. With all levels relaxed together the potential energy jumps in the steps after the mesh changes (docs/numerics.md section 13). With physics.levelsInOrder its largest departure from a straight line through three samples, four steps apart, is under half as large',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      const jump: number[] = [];
+      for (const levelsInOrder of [false, true]) {
+        await withAmr(gpu, problemById('common-envelope-ideal')!, 256, { amrLevels: 3, levelsInOrder, tEnd: Infinity }, async (sim) => {
+          const e: number[] = [];
+          const regrids = sim.regrids;
+          for (let i = 0; i < 40; i++) {
+            await stepN(sim, 4);
+            e.push((await sim.diagnostics()).eGrav);
+          }
+          let worst = 0;
+          for (let i = 1; i < e.length - 1; i++) worst = Math.max(worst, Math.abs(e[i + 1] - 2 * e[i] + e[i - 1]) / Math.abs(e[0]));
+          jump.push(worst);
+          const k = levelsInOrder ? 'in_order' : 'together';
+          metrics[`${k}_largest_jump`] = worst;
+          metrics[`${k}_regrids`] = sim.regrids - regrids;
+          metrics[`${k}_deepest_level`] = sim.tree.stats().deepest;
+        });
+      }
+      return { pass: jump[1] < 0.5 * jump[0] && metrics.in_order_regrids > 0, metrics };
+    },
+  },
+  {
     id: 'amr-gravity-torque',
     name: 'Adaptive mesh: self-gravity gives an isolated binary no net force or torque (128 finest, 3 levels)',
     criterion:

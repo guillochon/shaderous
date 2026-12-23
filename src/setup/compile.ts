@@ -900,6 +900,7 @@ export function compileSetup(input: SetupSpec): Compiled {
   over('acousticCfl', ph.acousticCfl);
   over('vcycles', ph.vcycles);
   over('gravEnergyFlux', ph.gravEnergyFlux);
+  over('levelsInOrder', ph.levelsInOrder);
   over('refineHi', mesh.refineHi);
   over('refineLo', mesh.refineLo);
   over('refineRad', mesh.refineRad);

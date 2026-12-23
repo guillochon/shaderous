@@ -82,6 +82,11 @@ What changed in each release of Shaderous. A release's section here is the body 
   A preset opens with what its document sets and the page's defaults for the rest. The soliton
   merger opens on three isosurfaces over the fog, with the camera close in.
 
+- **Self-gravity level by level on the adaptive mesh.** The setting `physics.levelsInOrder` (off by
+  default; `ginorder` in links) solves each level against its coarser level's finished potential every
+  step. The potential energy of a run with many levels then jumps less after the mesh
+  changes: in a common envelope on six levels, by under 0.1% where it was over 1% (docs/numerics.md section 13).
+
 ### Fixed
 
 - **Self-gravity's net torque on the adaptive mesh.** An isolated body's gravity gives it no net

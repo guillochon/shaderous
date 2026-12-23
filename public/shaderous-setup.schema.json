@@ -1651,6 +1651,11 @@
      "minimum": 1,
      "maximum": 8
     },
+    "levelsInOrder": {
+     "type": "boolean",
+     "title": "Solve levels in order",
+     "description": "Adaptive mesh: each step solves self-gravity level by level, each level against its coarser level’s finished potential, instead of all levels together. The potential energy then jumps less in the steps after the mesh changes. The number of GPU passes a step grows with the number of levels"
+    },
     "gravEnergyFlux": {
      "type": "boolean",
      "title": "Conserve energy",

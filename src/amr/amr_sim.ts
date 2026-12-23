@@ -1801,7 +1801,7 @@ export class AmrSim implements Simulation {
           // the potential at the edge of the box, which changes slowly. (Every substep was
           // tried: it costs a pass over every cell and changes the energy error by nothing.)
           if (this.cfg.gravity === 'isolated') this.redMp!.encode(pass, p);
-          g.encodeSolve(pass, this.nLevel, this.nAll, this.cfg.vcycles, false, true);
+          g.encodeSolve(pass, this.nLevel, this.nAll, this.cfg.vcycles, false, !this.cfg.levelsInOrder);
           g.encodeSync(pass, this.nAll);
         } else if (g) {
           g.encodeExtrap(pass, this.nAll);
@@ -2091,9 +2091,11 @@ export class AmrSim implements Simulation {
    * star; but two particles 16 cells apart on a circular orbit each felt their own, and spiralled
    * in from 0.5 to 0.42 within a period, whatever the number of V-cycles. Level by level, each
    * against its coarser level's finished solution, they keep the orbit (validation particles-blocks).
+   * The setting physics.levelsInOrder asks for the same: on a deep mesh the lag shows as jumps of
+   * the potential energy in the steps after the mesh changes.
    */
   private get solveTogether(): boolean {
-    return !this.massiveParticles;
+    return !this.massiveParticles && !this.cfg.levelsInOrder;
   }
 
   /** Light particles: their accelerations from the field just written, and the closing half kick (`live`), in a pass of their own. */
