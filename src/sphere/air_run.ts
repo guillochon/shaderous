@@ -8,7 +8,7 @@ import type { Slots } from '../gpu/preprocess';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
 import { remapEvery, standardColumn } from '../reference/atmosphere';
-import { CLOCK_BYTES, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
+import { type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { airLevels, airMeans, meanExner, vaporStart, type AirLevel, type AirSpec } from './air';
 import { driveOf, driveTable } from './drive';
 import { aroundTable, MOIST_BYTES, moistUniform, SHORE } from './moist';
@@ -551,36 +551,14 @@ export class AirRun extends GlobeRun {
   }
 
   protected diagnosticsFrom(a: Float32Array): Diagnostics {
-    const s = new Float64Array(6);
-    const m = new Array<number>(DIAG_REC - 6).fill(-Infinity);
-    for (let w = 0; w < this.diagGroups; w++) {
-      const r = CLOCK_BYTES / 4 + w * DIAG_REC;
-      for (let i = 0; i < 6; i++) s[i] += a[r + i];
-      for (let i = 0; i < m.length; i++) m[i] = Math.max(m[i], a[r + 6 + i]);
-    }
+    const { s, m, all } = this.tally(a, DIAG_REC);
     const none: [number, number] = [0, 0];
     const ground: [number, number] = [1 - m[0], 1 + m[1]];
     const temperature: [number, number] = [-m[4], m[5]];
     return {
-      t: a[1] + a[0],
-      dt: a[0],
-      steps: a[3] + (a[0] > 0 ? 1 : 0),
-      held: a[10] !== 0,
-      mass: s[0],
-      momentum: [0, 0, 0],
+      ...all,
       globe: { angularMomentum: s[3], enstrophy: s[4], maxWind: m[2], vorticity: [-m[6], m[7]], potentialVorticity: none, air: { ground, temperature } },
       machRms: Math.sqrt(s[5] / Math.max(s[0], 1e-30)),
-      eKin: s[1],
-      eInt: s[2],
-      eGrav: 0,
-      eTot: s[1] + s[2],
-      maxMach: m[3],
-      floored: 0,
-      jeansUnresolved: 0,
-      nuclearHeating: 0,
-      com: [0, 0, 0],
-      perturber: null,
-      masses: [],
       // In FIELDS' order: the ground's pressure, temperature, dye (none), pressure (none), wind speed.
       ranges: [ground, temperature, none, none, [0, m[2]]],
     };

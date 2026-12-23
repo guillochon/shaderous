@@ -6,11 +6,10 @@
 // are faces with beta = 0, carried to every level by coarsening), its 2D form, and its coarsest
 // level: a few cells, solved in one invocation, with the mean fixed where no face of the box is
 // open.
+import { VCycle, type CycleLevel } from '../gpu/vcycle';
 import { assemble } from '../gpu/shaders';
 import { bindGroup, computePipeline, readTexture, tex3d, readBuffer } from '../gpu/device';
 
-const PRE = 2; // smoothing sweeps before restriction
-const POST = 2; // and after prolongation
 /** The coarsest level has at most this many cells: one invocation solves it (pressure/coarse_solve.wgsl). */
 const COARSEST_CELLS = 16;
 
@@ -19,31 +18,20 @@ export const PF_PERIODIC = 0;
 export const PF_CLOSED = 1;
 export const PF_OPEN = 2;
 
-interface Level {
-  dims: [number, number, number];
+interface Level extends CycleLevel {
   h: number;
   p: GPUTexture;
   rhs: GPUTexture;
   res: GPUTexture;
   coef: GPUTexture;
-  smooth: GPUBindGroup[]; // [red, black]
-  residual: GPUBindGroup;
-  restrict?: GPUBindGroup; // from the next finer level into this one
   coarsen?: GPUBindGroup; // this level's coefficients from the next finer level's
-  prolong?: GPUBindGroup; // from the next coarser level into this one
 }
 
-export class PressureSolver {
-  levels: Level[] = [];
+export class PressureSolver extends VCycle<Level> {
   /** the density at the start of the step, kept for the correction (pressure/source.wgsl) */
   rho0!: GPUTexture;
   private device!: GPUDevice;
-  private wz = 4;
-  private pSmooth!: GPUComputePipeline;
-  private pResidual!: GPUComputePipeline;
-  private pRestrict!: GPUComputePipeline;
   private pCoarsen!: GPUComputePipeline;
-  private pProlong!: GPUComputePipeline;
   private pCoarsest!: GPUComputePipeline;
   private gCoarsest!: GPUBindGroup;
   private uniforms: GPUBuffer[] = [];
@@ -124,19 +112,6 @@ export class PressureSolver {
     return s;
   }
 
-  private dispatch(pass: GPUComputePassEncoder, d: readonly number[], halfX = false) {
-    pass.dispatchWorkgroups(Math.ceil(d[0] / (halfX ? 16 : 8)), Math.ceil(d[1] / 8), Math.ceil(d[2] / this.wz));
-  }
-
-  private smooth(pass: GPUComputePassEncoder, lev: Level, sweeps: number) {
-    pass.setPipeline(this.pSmooth);
-    for (let i = 0; i < sweeps; i++)
-      for (const g of lev.smooth) {
-        pass.setBindGroup(0, g);
-        this.dispatch(pass, lev.dims, true);
-      }
-  }
-
   /** The relative residual above which a solve counts as unconverged (stats). */
   setTolerance(tol: number) {
     this.device.queue.writeBuffer(this.tallies, 0, new Float32Array([tol]));
@@ -151,27 +126,10 @@ export class PressureSolver {
     }
   }
 
-  encodeVCycle(pass: GPUComputePassEncoder) {
-    const L = this.levels;
-    const last = L.length - 1;
-    for (let l = 0; l < last; l++) {
-      this.smooth(pass, L[l], PRE);
-      pass.setPipeline(this.pResidual);
-      pass.setBindGroup(0, L[l].residual);
-      this.dispatch(pass, L[l].dims);
-      pass.setPipeline(this.pRestrict);
-      pass.setBindGroup(0, L[l + 1].restrict!);
-      this.dispatch(pass, L[l + 1].dims);
-    }
+  protected solveCoarsest(pass: GPUComputePassEncoder) {
     pass.setPipeline(this.pCoarsest);
     pass.setBindGroup(0, this.gCoarsest);
     pass.dispatchWorkgroups(1);
-    for (let l = last - 1; l >= 0; l--) {
-      pass.setPipeline(this.pProlong);
-      pass.setBindGroup(0, L[l].prolong!);
-      this.dispatch(pass, L[l].dims);
-      this.smooth(pass, L[l], POST);
-    }
   }
 
   /** A solve: `cycles` V-cycles, then a measurement of where it ended (pressure/tally.wgsl). */
@@ -189,13 +147,6 @@ export class PressureSolver {
   async stats(): Promise<{ solves: number; residual: number; unconverged: number }> {
     const u = new Uint32Array(await readBuffer(this.device, this.tallies, 0, 16));
     return { solves: u[2], residual: new Float32Array(u.buffer)[1], unconverged: u[3] };
-  }
-
-  /** Residual of the current pressure on the finest level, left in levels[0].res. */
-  encodeResidual(pass: GPUComputePassEncoder) {
-    pass.setPipeline(this.pResidual);
-    pass.setBindGroup(0, this.levels[0].residual);
-    this.dispatch(pass, this.levels[0].dims);
   }
 
   /** One of the finest level's textures, read back (tests and inspection: slow). */

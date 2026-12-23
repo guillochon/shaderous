@@ -67,13 +67,13 @@ export function driveModes(ndim: 1 | 2 | 3, kMin: number, kMax: number): [number
  * keeps zeta^2 (d - 1) + (1 - zeta)^2 of it, and the box mean of |a|^2 is half the sum over
  * modes of |ar|^2 + |ai|^2.
  */
-export function driveSigma(p: DriveParams, ndim: 1 | 2 | 3, count: number): number {
+export function driveSigma(p: DriveParams, ndim: number, count: number): number {
   const kept = p.zeta * p.zeta * (ndim - 1) + (1 - p.zeta) * (1 - p.zeta);
   return count > 0 && kept > 0 ? p.accel / Math.sqrt(count * kept) : 0;
 }
 
 /** A small seeded generator (mulberry32) and unit normal deviates from it. */
-function normals(seed: number): () => number {
+export function normals(seed: number): () => number {
   let s = (seed * 2654435761) >>> 0;
   const uniform = () => {
     s = (s + 0x6d2b79f5) >>> 0;

@@ -14,6 +14,7 @@
 //   par   (correlation time tau, noise amplitude sigma, solenoidal weight zeta, 0)
 //   mode  six vec4 per mode: k (components 0-3, 4-5), ar (the same), ai (the same), zeros
 //         past D.
+import { driveSigma, normals } from '../hydro/drive';
 import type { DriveParams } from '../hydro/drive';
 
 /** Most modes the shaders hold (hyper/gen.ts HYPER_DRIVE_MODES). */
@@ -51,25 +52,6 @@ export function hyperDriveModes(D: number, kMin: number, kMax: number): number[]
   return out.slice(0, HYPER_DRIVE_MODES);
 }
 
-/** The noise amplitude sigma for an rms acceleration `accel` from `count` modes in D dimensions (hydro/drive.ts driveSigma). */
-export function hyperDriveSigma(p: DriveParams, D: number, count: number): number {
-  const kept = p.zeta * p.zeta * (D - 1) + (1 - p.zeta) * (1 - p.zeta);
-  return count > 0 && kept > 0 ? p.accel / Math.sqrt(count * kept) : 0;
-}
-
-/** A small seeded generator (mulberry32) and unit normal deviates from it. */
-function normals(seed: number): () => number {
-  let s = (seed * 2654435761) >>> 0;
-  const uniform = () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return (((t ^ (t >>> 14)) >>> 0) + 1) / 4294967297;
-  };
-  return () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
-}
-
 /** zeta times the part of g across k plus (1 - zeta) times the part along it. */
 export function hyperProject(g: readonly number[], k: readonly number[], zeta: number): number[] {
   const kk = k.reduce((s, c) => s + c * c, 0);
@@ -88,7 +70,7 @@ export function packHyperDrive(p: DriveParams, lengths: readonly number[]): Arra
   const u = new Uint32Array(buf);
   const f = new Float32Array(buf);
   const modes = hyperDriveOn(p) ? hyperDriveModes(D, p.kMin, p.kMax) : [];
-  const sigma = hyperDriveSigma(p, D, modes.length);
+  const sigma = driveSigma(p, D, modes.length);
   const seed = Math.max(0, Math.round(p.seed)) >>> 0;
   u.set([modes.length, 0, seed, D], 0);
   f.set([p.tau, sigma, p.zeta, 0], 4);

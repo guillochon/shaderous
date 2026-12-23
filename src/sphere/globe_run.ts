@@ -226,6 +226,36 @@ export abstract class GlobeRun extends PlainSim implements Simulation {
     return new Float32Array(await readBuffer(this.device, from));
   }
 
+  /** The diagnostics' records of `rec` numbers (six sums, then maxima) after the clock in `a`, reduced, and what both solvers make of them alike. */
+  protected tally(a: Float32Array, rec: number) {
+    const s = new Float64Array(6);
+    const m = new Array<number>(rec - 6).fill(-Infinity);
+    for (let r = CLOCK_BYTES / 4; r < a.length; r += rec) {
+      for (let i = 0; i < 6; i++) s[i] += a[r + i];
+      for (let i = 0; i < m.length; i++) m[i] = Math.max(m[i], a[r + 6 + i]);
+    }
+    const all = {
+      t: a[1] + a[0],
+      dt: a[0],
+      steps: a[3] + (a[0] > 0 ? 1 : 0),
+      held: a[10] !== 0,
+      mass: s[0],
+      momentum: [0, 0, 0] as [number, number, number],
+      eKin: s[1],
+      eInt: s[2],
+      eGrav: 0,
+      eTot: s[1] + s[2],
+      maxMach: m[3],
+      floored: 0,
+      jeansUnresolved: 0,
+      nuclearHeating: 0,
+      com: [0, 0, 0] as [number, number, number],
+      perturber: null,
+      masses: [],
+    };
+    return { s, m, all };
+  }
+
   /** Step until the clock reaches cfg.tEnd (as the uniform grid's runToEnd). */
   async runToEnd(batch = 16, maxSteps = 1e6): Promise<number> {
     if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');

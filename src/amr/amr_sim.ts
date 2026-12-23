@@ -3096,34 +3096,12 @@ export class AmrSim extends GridSim implements Simulation {
         if (this.fieldOn) {
           // Self-gravity or point masses: as for the gas alone below, the second half kick
           // brings the cells back into this parity, and the faces follow them.
-          if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
-          const gp = beginPass(enc);
-          this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
-          this.encodeField(gp);
-          this.encodeSelfForce(gp, 1 - p);
-          // Light particles: their closing half kick before the sinks take their gas (as on the
-          // uniform grid: particles/sinks_on.wgsl has why).
-          this.particles?.encodeKick(gp, true, 1 - p);
-          this.particles?.encodeClaim(gp);
-          gp.setPipeline(this.pCorrect);
-          gp.setBindGroup(0, this.gCorrect[p]);
-          this.interior(gp, this.nLeaf);
-          this.particles?.encodeFinalize(gp);
-          this.mhd.encodeCommitFaces(gp, p);
-          gp.end();
+          this.encodeSecondKick(enc, p);
         } else {
           this.cur = 1 - p;
           this.encodeParticleKick(enc, true);
         }
-        if (this.rad) {
-          // The radiation's sweeps and their commit into the other parity, as for the gas alone
-          // below; the leaves' faces follow the state there.
-          const rp = beginPass(enc);
-          this.rad.encodeSweeps(rp, this.cur, this.nLeaf);
-          this.mhd.encodeCommitFaces(rp, 1 - this.cur);
-          rp.end();
-          this.cur = 1 - this.cur;
-        }
+        this.encodeRadSweeps(enc);
         this.encodeBurn(enc);
         this.packs.stepped(enc, 1, !behind && !mayHold);
         this.stepsSinceFlag++;
@@ -3200,37 +3178,13 @@ export class AmrSim extends GridSim implements Simulation {
           gp.end();
         }
       } else if (this.fieldOn) {
-        // Keep the old potential, solve for that of the updated state (warm-started), move
-        // the point masses, rebuild the field, and apply the second half kick (and the
-        // masses' sinks) back into this parity.
-        if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
-        const gp = beginPass(enc);
-        this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
-        this.encodeField(gp);
-        this.encodeSelfForce(gp, 1 - p);
-        // Light particles: their accelerations in the new field and the closing half kick, before
-        // the sinks take their gas (as on the uniform grid: particles/sinks_on.wgsl has why). Then
-        // sinks claim the cells they take gas from, take it in the second kick, and are given it after.
-        this.particles?.encodeKick(gp, true, 1 - p);
-        this.particles?.encodeClaim(gp);
-        gp.setPipeline(this.pCorrect);
-        gp.setBindGroup(0, this.gCorrect[p]);
-        this.interior(gp, this.nLeaf);
-        this.particles?.encodeFinalize(gp);
-        gp.end();
+        this.encodeSecondKick(enc, p);
       } else {
         this.cur = 1 - p;
       }
       // Light particles otherwise: their accelerations in the new field, and the closing half kick.
       if (this.prs || !this.fieldOn) this.encodeParticleKick(enc, true);
-      if (this.rad) {
-        // The radiation's sweeps on the gas as the step left it, and their commit into the other
-        // parity (amr/radiation.ts), as on the uniform grid.
-        const rp = beginPass(enc);
-        this.rad.encodeSweeps(rp, this.cur, this.nLeaf);
-        rp.end();
-        this.cur = 1 - this.cur;
-      }
+      this.encodeRadSweeps(enc);
       syncScale(enc, this.cfg, this.clock, this.params, this.bh);
       if (this.li) this.encodeLayzerIrvine(enc);
       this.encodeBurn(enc);
@@ -3242,6 +3196,40 @@ export class AmrSim extends GridSim implements Simulation {
       }
     }
     return done;
+  }
+
+  /**
+   * The end of a step from parity p with self-gravity or point masses: keep the old potential,
+   * solve for that of the updated state (warm-started), move the point masses, rebuild the field,
+   * and apply the second half kick (and the masses' sinks) back into this parity.
+   */
+  private encodeSecondKick(enc: GPUCommandEncoder, p: number) {
+    if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
+    const pass = beginPass(enc);
+    this.encodeSolve(pass, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
+    this.encodeField(pass);
+    this.encodeSelfForce(pass, 1 - p);
+    // Light particles: their accelerations in the new field and the closing half kick, before
+    // the sinks take their gas (as on the uniform grid: particles/sinks_on.wgsl has why). Then
+    // sinks claim the cells they take gas from, take it in the second kick, and are given it after.
+    this.particles?.encodeKick(pass, true, 1 - p);
+    this.particles?.encodeClaim(pass);
+    pass.setPipeline(this.pCorrect);
+    pass.setBindGroup(0, this.gCorrect[p]);
+    this.interior(pass, this.nLeaf);
+    this.particles?.encodeFinalize(pass);
+    this.mhd?.encodeCommitFaces(pass, p);
+    pass.end();
+  }
+
+  /** The radiation's sweeps on the gas as the step left it, and their commit into the other parity (amr/radiation.ts), where the leaves' faces follow it. */
+  private encodeRadSweeps(enc: GPUCommandEncoder) {
+    if (!this.rad) return;
+    const pass = beginPass(enc);
+    this.rad.encodeSweeps(pass, this.cur, this.nLeaf);
+    this.mhd?.encodeCommitFaces(pass, 1 - this.cur);
+    pass.end();
+    this.cur = 1 - this.cur;
   }
 
   /**
