@@ -1,7 +1,7 @@
 // The rate burning changes each species' rho X at a cell, for the query readout's species
 // equations (ui/terms.ts): float64 mirrors of what the burn passes do over a step.
 import { burnIndices, isNetworkBurn, type AnyBurnSpec } from '../burn/burn';
-import { NET_MAX_DT, NET_T_MAX, netStep, netUnits, watchesOnly } from '../burn/network';
+import { loadNetWeights, NET_MAX_DT, NET_T_MAX, netLoaded, netStep, netUnits, watchesOnly } from '../burn/network';
 import type { Composition } from '../units/composition';
 import type { UnitSystem } from '../units/units';
 
@@ -30,9 +30,11 @@ export function burnRates(spec: AnyBurnSpec | null, p: { species?: readonly stri
   const u = netUnits(p.units, p.composition);
   const tMin = spec.tMin ?? 1e8;
   const rhoMin = spec.rhoMin ?? 1e4;
+  loadNetWeights().catch(() => {}); // a state only looked at has not loaded them
   return (rho, T, X) => {
     const rhoCgs = rho * u.rho;
     const tK = Math.min(T * u.T, NET_T_MAX);
+    if (!netLoaded()) return null;
     if (!(tK >= tMin) || !(rhoCgs >= rhoMin)) return new Array(n).fill(0);
     // The network's change over one step of the run (in seconds, within what it was trained on).
     const seconds = Math.min(Math.max(dt() * u.time, 1e-12), NET_MAX_DT);

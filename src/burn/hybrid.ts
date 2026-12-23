@@ -4,6 +4,7 @@
 // hybrid_tables.bin and hybrid_meta.ts are written by tools/burn/export_hybrid.py (run by
 // export_net.py); this file loads the tables into a storage buffer and writes the shader's
 // constants.
+import { loadAsset } from '../io/asset';
 import { HYBRID_META as M } from './hybrid_meta';
 
 let cached: Promise<Uint32Array> | null = null;
@@ -47,19 +48,10 @@ export function decodeTables(bytes: Uint8Array): Uint32Array {
 
 /** The tables' words, loaded once. */
 export function hybridTables(): Promise<Uint32Array> {
-  cached ??= (async () => {
-    const url = new URL('./hybrid_tables.bin', import.meta.url);
-    let bytes: Uint8Array;
-    if (url.protocol === 'file:') {
-      // Under Node (the unit tests): read the file (named in a variable, as eos/table.ts does).
-      const fsName = 'node:fs/promises';
-      const { readFile } = (await import(/* @vite-ignore */ fsName)) as { readFile: (u: URL) => Promise<Uint8Array> };
-      bytes = new Uint8Array(await readFile(url));
-    } else {
-      bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-    }
-    return decodeTables(await gunzip(bytes));
-  })();
+  if (!cached) {
+    cached = loadAsset(new URL('./hybrid_tables.bin', import.meta.url), 'The burning tables').then(gunzip).then(decodeTables);
+    cached.catch(() => (cached = null)); // a failed fetch is tried again
+  }
   return cached;
 }
 

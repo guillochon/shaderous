@@ -1,7 +1,7 @@
 // Validation suite (plan section 7). Runs in the page against the real GPU; driven by
 // validate.html interactively and by Playwright in tests/gpu.
 import { assemble } from '../gpu/shaders';
-import { netBatchCells, netBatchSlot, type NetPrecision, netEnergyRate, netFeatures, netSlot, netStep, netWatchSlot, netWeights, netWeightsTransposed, netWeightsTransposedF16, netUnits, NET_SHAPE, NET_SPECIES, type NetShape } from '../burn/network';
+import { netBatchCells, netBatchSlot, type NetPrecision, netEnergyRate, netFeatures, netSlot, netStep, netWatchSlot, loadNetWeights, netWeightsTransposed, netWeightsTransposedF16, netUnits, NET_SHAPE, NET_SPECIES, type NetShape } from '../burn/network';
 import NET_CASES from '../burn/aprox13_net_cases.json';
 import HYBRID_CASES from '../burn/hybrid_cases.json';
 import { hybridBuffer, hybridSlot } from '../burn/hybrid';
@@ -2613,7 +2613,7 @@ export const TESTS: TestDef[] = [
       const bytes = cases.length * STRIDE * 4;
       const outBuf = buf(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       const readBuf = buf(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
-      const w = netWeights();
+      const w = await loadNetWeights();
       const wBuf = buf(w.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       d.queue.writeBuffer(wBuf, 0, w as Float32Array<ArrayBuffer>);
       const pipe = await computePipeline(d, assemble('burn/net_test.wgsl', { burn_net: netSlot() }), 'burn network test');
@@ -2655,7 +2655,7 @@ export const TESTS: TestDef[] = [
       const metrics: Record<string, number> = {};
       let pass = true;
       for (const kind of netPrecisions(gpu.device)) {
-        const r = await runNetKernel(gpu.device, states, NET_SHAPE, netWeights(), kind);
+        const r = await runNetKernel(gpu.device, states, NET_SHAPE, await loadNetWeights(), kind);
         let worst = 0;
         cases.forEach((c, k) => {
           const D = netStep(c.logRho, c.logT, c.logDt, c.X);
@@ -2683,7 +2683,7 @@ export const TESTS: TestDef[] = [
       const deep: NetShape = { layers: [[61, 128], ...Array.from({ length: 9 }, () => [128, 128] as [number, number]), [128, 54]], residual: true };
       const metrics: Record<string, number> = {};
       let pass = true;
-      for (const [name, shape, w] of [['shipped', NET_SHAPE, netWeights()], ['res128x10', deep, randomNetWeights(deep)]] as const) {
+      for (const [name, shape, w] of [['shipped', NET_SHAPE, await loadNetWeights()], ['res128x10', deep, randomNetWeights(deep)]] as const) {
         const cell = await runNetKernel(d, states, shape, w, 'cell');
         metrics[`${name}_cell_ms`] = cell.ms;
         for (const kind of netPrecisions(d)) {
@@ -2750,7 +2750,7 @@ export const TESTS: TestDef[] = [
       const bytes = rows.length * 16 * 4;
       const outBuf = buf(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       const readBuf = buf(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
-      const w = netWeights();
+      const w = await loadNetWeights();
       const wBuf = buf(w.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       d.queue.writeBuffer(wBuf, 0, w as Float32Array<ArrayBuffer>);
       const tBuf = await hybridBuffer(d);

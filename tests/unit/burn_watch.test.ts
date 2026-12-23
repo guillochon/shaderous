@@ -1,8 +1,8 @@
 // Watching for burning (burn/watch.ts, burn/network.ts): the energy rate of a cell of he4, c12
 // and o16 against the trained network, the setups that watch, and the switch to all thirteen
 // species at a restart.
-import { describe, expect, it } from 'vitest';
-import { netEnergy, netEnergyRate, netStep, netWatchSlot, NET_SPECIES, watchTerms, watchesOnly, WATCH_SPECIES } from '../../src/burn/network';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { loadNetWeights, netEnergy, netEnergyRate, netStep, netWatchSlot, NET_SPECIES, watchTerms, watchesOnly, WATCH_SPECIES } from '../../src/burn/network';
 import { NET_REACTIONS } from '../../src/burn/aprox13_reactions';
 import { expandSpecies, switchedSetup, SWITCH_AT } from '../../src/burn/watch';
 import { checkSetup } from '../../src/setup/check';
@@ -10,6 +10,8 @@ import { compileSetup } from '../../src/setup/compile';
 import type { SetupSpec } from '../../src/setup/spec';
 
 const X = (he: number, c: number, o: number) => NET_SPECIES.map((s) => (s === 'he4' ? he : s === 'c12' ? c : s === 'o16' ? o : 0));
+
+beforeAll(loadNetWeights);
 
 describe('the energy rate of a cell of helium, carbon and oxygen', () => {
   it('is what the trained network releases over a short step, within 30%', () => {

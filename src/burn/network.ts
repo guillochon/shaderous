@@ -30,7 +30,8 @@
 // The energy released is the change in nuclear binding, Q . D, never predicted: energy and
 // composition always agree. It goes into the gas's internal energy at fixed density, and the
 // equation of state sets the new temperature, as the reference's self-heating does.
-import { NET_DATA, NET_WEIGHTS_F16 } from './aprox13_net';
+import { NET_DATA } from './aprox13_net';
+import { loadAsset } from '../io/asset';
 import { NET_REACTIONS } from './aprox13_reactions';
 import { bindGroupUsed, computePipeline, type Bindable } from '../gpu/device';
 import { assemble } from '../gpu/shaders';
@@ -134,14 +135,19 @@ const LN10 = Math.LN10;
 
 let weights: Float32Array | null = null;
 
+/** Load the weights, which netWeights and netStep need. A run that burns with the network loads them as it is built. */
+export async function loadNetWeights(): Promise<Float32Array> {
+  if (weights) return weights;
+  const b = await loadAsset(new URL('./aprox13_weights.bin', import.meta.url), 'The burning network');
+  return (weights = Float32Array.from({ length: b.length / 2 }, (_, i) => halfToFloat(b[2 * i] | (b[2 * i + 1] << 8))));
+}
+
+export const netLoaded = () => weights !== null;
+
 /** Every layer's weights (rows of outputs) and then its biases, one after another. */
 export function netWeights(): Float32Array {
-  if (weights) return weights;
-  const bin = atob(NET_WEIGHTS_F16);
-  const out = new Float32Array(bin.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = halfToFloat(bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8));
-  weights = out;
-  return out;
+  if (!weights) throw new Error('the burning network is not loaded: await loadNetWeights() first');
+  return weights;
 }
 
 const LAYERS = NET_DATA.layers as readonly (readonly [number, number])[];
@@ -796,7 +802,9 @@ export class NetBurnPass {
       eos: t.slots.eos, comp: t.slots.comp, species_n: speciesConst(t.groups), burn_net: netSlot(), burn_heat: heat.slot,
       burn_grid: t.leaves ? BURN_GRID_ATLAS : BURN_GRID_UNIFORM, burn_hybrid: hybridSlot(tables),
     };
-    const hbuf = tables ? await hybridBuffer(d) : null;
+    // The files (11 MB with the tables) come while the pass compiles.
+    const files = Promise.all([loadNetWeights(), tables ? hybridBuffer(d) : null]);
+    files.catch(() => {}); // awaited below, after the pass
     // Batched: tiles of 8 x (cells / 8) texels, the most cells (32, 16 or 8) whose activations fit.
     const fit = netBatchCells(NET_SHAPE, 'f32', d.limits.maxComputeWorkgroupStorageSize - 16);
     const cells = spec.batched === false ? 0 : fit >= 32 ? 32 : fit >= 16 ? 16 : 8;
@@ -804,6 +812,7 @@ export class NetBurnPass {
       ? assemble('hydro/burn_net_batch.wgsl', { ...slots, burn_net_batch: netBatchSlot(NET_SHAPE, 'f32', cells), net_enable: '\n' })
       : assemble('hydro/burn_net.wgsl', slots);
     const pipe = await computePipeline(d, code, cells ? 'burn network batched' : 'burn network');
+    const [w, hbuf] = await files;
     const uniform = d.createBuffer({ label: 'burn network', size: NET_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const buf = new ArrayBuffer(NET_UNIFORM_BYTES);
     new Float32Array(buf, 0, 8).set([
@@ -813,7 +822,6 @@ export class NetBurnPass {
     new Uint32Array(buf, 32, 4).set([t.stride, spec.inShocks ? 1 : 0, NET_MAX_SUBSTEPS, 0]);
     new Float32Array(buf, 48, 4).set([spec.limiter ?? 0, 0, 0, 0]);
     d.queue.writeBuffer(uniform, 0, buf);
-    const w = netWeights();
     const wbuf = d.createBuffer({ label: 'burn network weights', size: w.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(wbuf, 0, w as Float32Array<ArrayBuffer>);
     const wt = netWeightsTransposed(w);
