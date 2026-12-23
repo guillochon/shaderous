@@ -50,7 +50,7 @@ tool drops a polytropic star into a 3D box; the sink tool places point masses, a
 dragged out it draws the orbit the mass would take in the gas as it is. The query tool
 shows the full state of the cell under the pointer, and of a source, sink or point mass there; a
 click pins the readout to that one, or to a massless tracer let go at the spot. The view can switch between a 3D volume
-rendering and a slice, and between about twenty fields (density, temperature, Mach number,
+rendering and a slice, and between dozens of fields (density, temperature, Mach number,
 vorticity, entropy, potential, Jeans length, refinement level and more).
 
 **Getting data out.** **Export state** writes an HDF5 file in the Athena++ layout, which
@@ -473,8 +473,8 @@ readable code.
 
 **Format.** Assigned reading from [numerics.md](numerics.md) and
 [architecture.md](architecture.md) alongside a textbook (see below), problem sets that
-include changing the source, and term projects. The code is about 21,000 lines of WGSL and
-51,000 of TypeScript (9,000 of them the validation suite), and each physics module is a small
+include changing the source, and term projects. The code is about 50,000 lines of WGSL and
+118,000 of TypeScript (23,000 of them the validation suite), and each physics module is a small
 file. Students can clone the repository, run
 `npm install && npm run dev`, and change a shader in minutes.
 
@@ -555,8 +555,9 @@ file. Students can clone the repository, run
 
 1. **Add a Riemann solver** (e.g. the exact solver or a Roe solver with an entropy fix) as a
    new module in `hydro/riemann/`, and compare it with HLLC on the validation suite.
-2. **Add a test problem** with an analytic solution (a Noh implosion, an isentropic vortex, a
-   Bondi accretion flow) in `src/problems/`, plus a validation test with a pass criterion.
+2. **Add a test problem** with an analytic solution (an isentropic vortex, for example) as a
+   preset in `src/presets/`, with a flow in `src/setup/parts/flows/` where its initial state needs
+   one, plus a validation test with a pass criterion.
 3. **Implement an implicit or super-time-stepping diffusion solver** and measure when it beats
    the explicit one.
 4. **Single versus double precision.** Use the float64 CPU reference (`src/reference/hydro.ts`)

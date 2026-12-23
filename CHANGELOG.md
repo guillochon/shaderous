@@ -9,6 +9,25 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Added
 
+- **General relativity around a black hole.** Gas, with or without a magnetic field, on the fixed metric of a
+  spinning hole (Kerr-Schild), in 3D and in axisymmetric (R, z), on the uniform grid and the adaptive mesh with
+  per-block timesteps. Relativistic MHD takes HLLE, HLLC and HLLD fluxes, on a metric and in flat space. The
+  diagnostics give what falls through the horizon. The presets `gr-bondi` and `gr-torus`, with variants for spin,
+  tilt, a magnetic field and an adaptive mesh, and the `gr-*` and `srmhd-*` validation tests; docs/numerics.md section 31.
+- **Black holes and stars whose metric evolves.** Einstein's equations (Z4c, moving punctures) on the uniform grid and on
+  refined blocks that follow the holes, alone or together with a star's gas. Presets: one black hole, two that collide
+  head on, two that orbit and merge, and the waves that they send out (`black-holes-*`); a relativistic star that
+  rings, collapses, moves, collides with another or orbits it (`relativistic-star*`). The diagnostics have the holes'
+  masses and spins, the gravitational wave and the constraints. Checked by the `nr-*` validation tests.
+- **Lensed view.** The volume view of a run in general relativity can follow light along its bent paths, so a hole shows
+  its shadow and the far side of its disk (Lensed and Sky under View).
+- **Boxes of four, five and six dimensions.** A solver for uniform boxes past three dimensions: barotropic or ideal gas,
+  driven turbulence, walls, obstacles and a uniform gravity, in full or half precision. The page shows a cut that can be moved and
+  tilted along the extra axes, or all of them at once (Hypervolume). Eleven presets, among them `driven-turbulence-4d`,
+  `rayleigh-taylor-4d` and `torus-wind-4d`, and the `hyper-*` validation tests; docs/numerics.md section 34.
+- **A long description for every preset**, behind "Click for more": what it shows, in plain language, then its setup and
+  assumptions, then further reading. Setups of your own can have one (`about`).
+- **Validation page:** the tests are in groups that collapse, with a summary of every run and a Stop button.
 - **Weather on a planet.** The shallow-water equations over a whole turning sphere, on a Goldberg
   grid of up to 655,362 hexagons (and 12 pentagons) with no singular poles. A new Globe view with its
   cells, contours and a graticule, and a Flat map; fields for the wind east and north, vorticity,
@@ -64,7 +83,7 @@ What changed in each release of Shaderous. A release's section here is the body 
   spherical grid, and the hexagons of a planet, on the globe and on its flat map. The lines show where
   cells are more than about 6 pixels wide, and the status line says when to zoom in. In a slice, Blocks
   now draws crisp lines about three times as thick, so the two can be shown together or each alone.
-- **Fuzzy dark matter.** A wavefunction of ultralight bosons evolved under the
+- **Fuzzy dark matter**, contributed by Philip Mocz. A wavefunction of ultralight bosons evolved under the
   Schrödinger-Poisson equations on a periodic uniform 3D grid, with the spectral kick-drift-kick
   scheme and units (kpc, km/s, solar masses) of [jaxion](https://github.com/JaxionProject/jaxion).
   The FFTs run one axis at a time on whole lines in workgroup memory, ten passes a step, and the
@@ -82,8 +101,19 @@ What changed in each release of Shaderous. A release's section here is the body 
   A preset opens with what its document sets and the page's defaults for the rest. The soliton
   merger opens on three isosurfaces over the fog, with the camera close in.
 
+### Changed
+
+- **Controls that a run cannot use are hidden.** A view control is grayed out only where another choice of view would make
+  it work. The rest are left out: Blocks without an adaptive mesh, the units of a setup that has none, the volume view's
+  settings in a plain 2D run, and the tools that the gas cannot take.
+- **Diagnostics panel.** Its two columns differ by one row at most, and every label is drawn as a formula, those of sinks and
+  bodies too. The exported CSV has the rows that the panel shows.
+- The controls are grayed out while a preset loads, and hold the loading preset's settings.
+
 ### Fixed
 
+- **Radiation with hydrogen and helium.** The Setup dialog refused radiation transport with the hydrogen and helium
+  equation of state, which the solver can run.
 - **Self-gravity's net torque on the adaptive mesh.** An isolated body's gravity gives it no net
   torque, but the mesh's refinement boundaries and the solver's lag gave it a small one, which
   slowly changed a binary's orbit: a double white dwarf's separation grew by 0.8% over ten

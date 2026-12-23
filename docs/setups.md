@@ -62,15 +62,16 @@ units of the setup's own box, which is the cube `[-box/2, box/2]³` centered on 
 
 | Key | Meaning |
 |---|---|
-| `ndim`, `n`, `amr` | The grid the setup opens on: 2 or 3 dimensions, cells per side (the finest level's on an adaptive mesh), levels of refinement. Absent: the grid already chosen is kept |
+| `ndim`, `n`, `amr` | The grid the setup opens on: 1 to 3 dimensions, cells per side (the finest level's on an adaptive mesh), levels of refinement. Absent: the grid already chosen is kept |
 | `box` | Side of the box (default 1) |
-| `supports2d` | The setup also makes sense on a 2D (x, y) grid |
-| `geometry`, `rMin`, `logR` | `cartesian` (default), or a 2D run in `cylindrical` (R, z) or `spherical` (r, theta) coordinates; a spherical run's inner radius, and whether its cells are spaced evenly in ln r |
+| `supports2d`, `supports1d` | The setup also makes sense on a 2D (x, y) grid, and as a row of cells along x |
+| `hyper` | A box of four to six dimensions ([numerics, section 34](numerics.md#34-boxes-of-four-to-six-dimensions)): `dims`, `nw` (cells along each axis past z; `n` if absent), `precision` (`f32` or `f16`), `init` (the state it starts from), and `bc` and `obstacles` for the axes past z. `ndim` is then 3 |
+| `geometry`, `rMin`, `logR`, `thetaCut` | `cartesian` (default); `cylindrical`, a 2D run in (R, z) or a 1D one in R; or `spherical`, a run in r, (r, theta) or (r, theta, phi). A spherical run's inner radius, whether its cells are spaced evenly in ln r, and in 3D the half-angle in degrees of the cones left out about the poles |
 | `symmetric`, `symmetricField`, `mirror` | The mirrors the setup is symmetric under (`"x"`, `"xy"`, …), whether its magnetic field is too, and the mirrors a run uses to compute only the part above them |
 | `bc` | `{ "lo": [x, y, z], "hi": [x, y, z] }`: 0 periodic, 1 outflow, 2 reflecting, 3 outflow only, 4 line-tied wall (no slip, and it holds the magnetic field lines that cross it), 5 moving wall (a line-tied wall sliding along itself at the velocity `wallVelocity` gives its face). Periodic faces come in pairs |
 | `wallVelocity` | `{ "xlo": [vx, vy, vz], "xhi": ..., "ylo": ..., "yhi": ..., "zlo": ..., "zhi": ... }`: the velocity of each face that is a moving wall, along it |
 | `bc2d` | The same for a 2D run, where it differs |
-| `globe` | A layer of fluid over a whole planet in place of a box ([numerics, section 32](numerics.md#32-weather-on-a-globe)): `flow` is the state it starts from (`jet`, `zonal`, `rest` or `spot`, or `storms`: dry air in many `layers`, `warm` K at the equator and `cold` K at the poles, with a gust of `push` m/s, `climate`: the same air kept going by heating that takes `tRad` days and drag that takes `tDrag`, `hotair`: a hot Jupiter's air at rest, pulled `dayside` K above the mean under its star, or `deepspot`: Jupiter's air in `layers`, with a great spot of `spot` m/s over a wind of `deep` m/s, or `cyclone` and `atlantic`: a weak storm `depth` hPa deep over a sea at `sea` K, alone on its planet or in the winds of the Atlantic at `stormLat`, `stormLon` ([section 33](numerics.md#33-a-planets-air-in-many-layers))), `zoom`, `zoomLat` and `zoomLon` to make the cells that many times smaller around a place, with the planet's own `radius`, `day` and `wave` speed and what drives it (`heat`, `tDrag`, `stir`), `peak` the jet's top speed in m/s and `bump` the height in m of the hill that disturbs it. Needs `ndim` 2 and a barotropic gas with `gamma` 2; `n` is 16, 32, 64, 128 or 256, for $10n^2 + 2$ cells |
+| `globe` | A layer of fluid over a whole planet in place of a box ([numerics, section 32](numerics.md#32-weather-on-a-globe)): `flow` is the state it starts from (`jet`, `zonal`, `mountain`, `rest` or `spot`, or `storms`: dry air in many `layers`, `warm` K at the equator and `cold` K at the poles, with a gust of `push` m/s, `climate`: the same air kept going by heating that takes `tRad` days and drag that takes `tDrag`, `hotair`: a hot Jupiter's air at rest, pulled `dayside` K above the mean under its star, or `deepspot`: Jupiter's air in `layers`, with a great spot of `spot` m/s over a wind of `deep` m/s, or `cyclone` and `atlantic`: a weak storm `depth` hPa deep over a sea at `sea` K, alone on its planet or in the winds of the Atlantic at `stormLat`, `stormLon` ([section 33](numerics.md#33-a-planets-air-in-many-layers))), `zoom`, `zoomLat` and `zoomLon` to make the cells that many times smaller around a place, with the planet's own `radius`, `day` and `wave` speed and what drives it (`heat`, `tDrag`, `stir`), `peak` the jet's top speed in m/s and `bump` the height in m of the hill that disturbs it, `terrain` (`mountain` or `earth`) with its heights multiplied by `relief`, and `moist` for air that rains. Needs `ndim` 2 and a barotropic gas with `gamma` 2; `n` is 16, 32, 64, 128 or 256, for 10 n² + 2 cells |
 | `units` | What one code unit is (below). Without it the setup is scale free |
 
 Units are a length and a mass (the time unit then makes G = 1), or a length, a density and a
@@ -93,7 +94,10 @@ what the units make it); `gext`, a uniform acceleration as a vector or `{ "down"
 in 2D, -z in 3D); `cooling` and `coolParams`; `radiation`, `opacity` and `opacityParams`, `radC`
 (the speed of light), `radChat` (its reduced value), `radLocalC`, `radSolver`, `radSweeps`;
 `viscosity`, `conductivity`, `resistivity`; `driving` (turbulence driving); `riemann`,
-`limiter`, `cfl`; `pressure` (`explicit` or `implicit`) with `pressureCycles`, `pressureTol`
+`limiter`, `cfl`, `isentropicRecon`, `storedPrims`; `relativity` (`off`, `special` or `general`) and `metric` (a
+black hole's `mass`, `spin` and `pos`, or `evolve` for a metric that evolves); `reference` (gas stored
+as its deviation from a state at rest); `cutCells` (below); `sinks` and `stars` (particles made
+from the gas); `pressure` (`explicit` or `implicit`) with `pressureCycles`, `pressureTol`
 and `acousticCfl`; `floors` (`rho`, `p`); `fluff` (`rho`, `u`, `v`, `va`: the limits on tenuous
 gas); `startDamping` (`rate`, `time`: every cell's velocity damped at `rate` per unit time at the
 start, falling smoothly to zero at `time`, so that settled stars do not ring); `frame`, `rotation`, `shear` (a shearing box), `cosmology` (comoving coordinates);
@@ -121,8 +125,8 @@ zones' tiers, so that what gives way is the lowest tier's.
 The equations of state (`eos`) are `ideal`, `barotropic`, `liquid` (weakly compressible,
 p = c₀² (ρ - ρ₀)), `gas_radiation`, `degenerate`, `ionizing`, `helmholtz` (white dwarf
 matter), `hhe` (hydrogen and helium with H₂, its dissociation and the ionization of both, from
-tables for the solar compositions and pure hydrogen; its hydrogen fraction comes from
-`composition`) and `aneos` (rock, iron alloy and water, which needs physical units). With
+six tables between which any hydrogen fraction is interpolated; the fraction comes from
+`composition` or `eosParams.hheX`) and `aneos` (rock, iron alloy and water, which needs physical units). With
 `aneos`, a run whose two species are materials holds both, the second's mass fraction in each
 cell setting the mix; a planet with a core makes them so.
 
@@ -130,7 +134,8 @@ cell setting the mix; a planet with a core makes them so.
 
 `mesh`: `refineHi`, `refineLo`, `refineRho`, `refineRad`, `refineDense`, `refineMasses`, `timeBins`,
 `jeansRefine`, `zones` (below). `run`: `tEnd` (`null` runs forever), `checkpointDt`, `tDyn`, `startPaused`.
-`view`: the view the setup opens with (`field`, `log`, `mode`, `axis`, `pitch`, `yaw`).
+`view`: the view the setup opens with (`field`, `log`, `mode`, `axis`, `colormap`, `pitch`, `yaw` and
+more: [Every key](#every-key)).
 
 `mesh.zones` (adaptive mesh) are parts of the box kept at the finest level, each with a tier
 that says who gives up blocks first when the block budget runs out: tier 1 is kept longest, and
@@ -195,6 +200,9 @@ then disks, then stars, then regions, obstacles and inflows in the order of the 
 | `disk` | `about: [ids]` (point masses, stars or both; the disk is centered on their center of mass and moves with it), `profile` (`thin`: a surface density with a cavity and a Gaussian vertical profile; `balanced`: a midplane density in vertical balance with the softened potential), `rIn`, `rOut`, `sigma0`, `slope`, `cs`, `floor`, `radialFn`, `verticalFn`, `verticalIn` (a density profile of your own: below), `damp` (`from`, `rate`: the damping zone), `loops` (`beta`, `span`, `count`: field loops), `stresses` |
 | `region` | A `shape` with a state that replaces what is under it: `rho`, `p` (or `energy`, a total spread over a sphere's cells), `v`, `s`, `X`; with radiation transport `erad` and `frad`, the radiation's energy and flux; `supersample` for a smooth edge |
 | `obstacle`, `inflow` | A `shape` whose cells are solid, or held at their initial state |
+| `cluster` | Light particles in a Plummer sphere or a uniform ball: `count`, `mass` (0: tracers), `profile`, `radius`, `pos`, `vel`, `velocities` |
+| `galaxy` | A galaxy's static potential: `halo`, `disk`, `bulge` and `spiral` arms, any of which may be left out; `live` draws the disk and bulge as particles. At most one |
+| `puncture`, `tov` | With `physics.metric.evolve`: a black hole (`mass`, `pos`, `momentum`, `spin`), or a relativistic star (`rhoC`, `K`, `pressure`, `pos`, `vx`, `vy`, `vz`) |
 | `field` | A uniform magnetic field: `b` (a vector) or `up` (a strength along the axis drawn upward) |
 | `tunnel` | A wind tunnel: `speed`, `axis`, `mach`, `rho`, `sides`, `floor`, `sponge`, `inlet`, and the coefficients' reference `area` and `length` (below). At most one |
 | `flow` | A built-in initial condition by `name`, with its parameters: what shapes cannot say (a shear layer with its seeded modes, a ZND detonation, an Alfvén wave). Every flow has parameters (densities, speeds, amplitudes, wavelengths, seeds), listed with their ranges in the dialog and by `describe().setup.flows`; left out, each takes the value its preset has always had. The flows are in `src/setup/parts/flows/` |
@@ -656,7 +664,7 @@ default, and what it does. A number out of its range is held to it when the file
 | `physics.startDamping.time` | Start-up damping time | a number, at least 0. Default `0` | Time from the start over which the start-up damping falls smoothly to zero (as a half cosine). 0 is off |
 | `physics.pressure` | Pressure | `explicit`, `implicit`. Default `explicit` | How the pressure acts. Explicit: in the fluxes between cells, with a timestep that follows the sound speed. Implicit: advection is explicit and the pressure is solved for each step, so the timestep follows the flow speed, however fast the sound: for the liquid and the ideal gas, in Cartesian coordinates, on the uniform grid or the adaptive mesh |
 | `physics.reference` | Reference state | `off`, `uniform`, `column`. Default `off` | Store the gas as its difference from a state at rest in hydrostatic balance, built from the initial state. Single precision then holds small differences to their own size: the pressure differences of slow flow under a large background pressure (below about Mach 0.003 the plain state rounds them away), and a steep atmosphere at rest over many decades of density. Uniform: the initial mean, for a run without gravity. Column: the initial mean in each layer across a uniform field. For the ideal gas with explicit pressure, on the uniform grid |
-| `physics.relativity` | Relativity | `off`, `special`, `general`. Default `off` | Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, with the HLLE flux, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical (r, theta) coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity or burning. With a magnetic field (relativistic MHD): Cartesian or axisymmetric (R, z), on the uniform grid or the adaptive mesh, without resistivity. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time |
+| `physics.relativity` | Relativity | `off`, `special`, `general`. Default `off` | Special relativity: the gas may move at any speed below light, which is 1 in code units (choose the units so). Shocks, rarefactions and the mixing of fast flows follow the relativistic equations, up to a Lorentz factor of 50 (the limit of single precision), on the uniform grid or the adaptive mesh, in Cartesian, axisymmetric (R, z) or spherical coordinates. The run’s diagnostics give the proper (rest-frame) density and pressure and the largest Lorentz factor; the view, `stats`, `slice` and `probe` give the proper density, v = u / W and the proper pressure. For the ideal gas with gamma at most 2, without gravity or burning. With a magnetic field (relativistic MHD): Cartesian or axisymmetric (R, z), on the uniform grid or the adaptive mesh, without resistivity. Species ride on the conserved density D; cooling acts in the gas’s own frame, over its proper time |
 | `physics.metric.mass` | Black hole mass | a number, 0.000001 to 1000000. Default `1` | General relativity: the hole’s mass M, with G = c = 1. Its horizon is at r = M + (M² - a²)^½, 2 M without spin; times are in units of M too |
 | `physics.metric.spin` | Black hole spin | a number, -0.998 to 0.998. Default `0` | The hole’s spin a / M, along +z: 0 for a hole that does not turn, toward 1 for the fastest (negative: turning the other way) |
 | `physics.metric.pos` | Black hole position | `[x, y, z]`. Default `[0,0,0]` | Where the hole is, in the run’s coordinates (the box is centered on the origin) |
@@ -1056,17 +1064,19 @@ file that breaks a rule still opens; the dialog's issues list says which. The ru
 | Option | Requires, excludes |
 |---|---|
 | A 2D run | a setup that makes sense in 2D; no self-gravity and no star, unless the run is axisymmetric (R, z) (or, for self-gravity, spherical) |
-| Axisymmetric or spherical geometry | 2D |
+| Axisymmetric geometry | 1D or 2D |
 | Mirror symmetry | a setup symmetric under those mirrors, with its field (if any) symmetric too; a z mirror needs 3D |
-| Self-gravity, periodic | 3D; every face periodic; no star |
-| Self-gravity, isolated | 3D, or an axisymmetric or spherical run; no periodic face |
+| Self-gravity, periodic | 1D or 3D, Cartesian; every face periodic; no star |
+| Self-gravity, isolated | 1D or 3D, or an axisymmetric or spherical run; no periodic face |
 | Uniform gravity or acceleration | not a spherical run |
 | Star | 3D or an axisymmetric run, isolated self-gravity, no periodic face |
 | White dwarf | the degenerate or Helmholtz equation of state; no polytropic star |
 | Polytropic star | an equation of state with an energy; no white dwarf |
 | Planet | the ANEOS equation of state |
 | ANEOS equation of state | physical units |
-| Radiation transport | an equation of state with an energy, not Helmholtz or ANEOS; no magnetic field; Cartesian geometry |
+| Radiation transport | an equation of state with an energy, not Helmholtz or ANEOS; Cartesian geometry |
+| Relativity | the ideal gas, explicit pressure; no gravity, radiation or burning; with a magnetic field, Cartesian or axisymmetric |
+| Sink particles, stars made from gas | 3D, self-gravity |
 | A region's radiation energy or flux | radiation transport |
 | Resistivity, Alfvén speed cap | a magnetic field |
 | Burning, fuel to ash | species that are not all nuclides |
@@ -1088,12 +1098,10 @@ over less than two cells, the grid against the GPU memory budget.
 The same list shows, as an error, what the simulators refuse to run (`refusal` in `src/sim.ts`),
 which is not in the option table. Among it: the liquid equation of state takes no magnetic field,
 self-gravity or comoving coordinates; implicit pressure is for the liquid and the ideal gas, in
-Cartesian geometry, without radiation, cooling, damping zones, burning, species that set the
-equation of state, rotating or accelerating frames, shearing boxes, mirrors, per-block
-timesteps, or (for the liquid) point masses, and its point masses take in no gas; radiation transport takes the ideal gas, gas + radiation, degenerate or
-ionizing equation of state, not implicit pressure, comoving coordinates or a shearing box; the
-hydrogen and helium equation of state needs a composition it has a table for (solar or
-hydrogen); obstacles and inflows take no magnetic field.
+Cartesian geometry, without cooling, burning, accelerating frames, shearing boxes, mirrors or per-block
+timesteps; with it, damping zones and rotating frames are for the liquid only and point masses for
+the gas only, and those masses take in no gas; radiation transport takes the ideal gas, gas + radiation, degenerate,
+ionizing or hydrogen and helium equation of state, not comoving coordinates or a shearing box; obstacles and inflows take no magnetic field.
 
 ## Featured options
 

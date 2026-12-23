@@ -1,6 +1,6 @@
 # Shaderous
 
-> A GPU gas dynamics code that runs in the browser on WebGPU: compressible hydrodynamics and ideal MHD in 2D and 3D, with self-gravity, cooling, nuclear burning, tabulated equations of state and adaptive mesh refinement. Its presets include shock tubes, blasts, instabilities, wind tunnels, detonations, disks, stars, tidal disruptions and white dwarf collisions. Everything runs on the visitor's GPU: there is no server.
+> A GPU gas dynamics code that runs in the browser on WebGPU: compressible hydrodynamics and MHD in one to three dimensions, with self-gravity, radiation transport, special and general relativity, cooling, nuclear burning, tabulated equations of state and adaptive mesh refinement. Its presets include shock tubes, blasts, instabilities, wind tunnels, detonations, disks, stars, tidal disruptions, white dwarf collisions, merging black holes and the weather of whole planets. Everything runs on the visitor's GPU: there is no server.
 
 An agent can use Shaderous in three ways:
 

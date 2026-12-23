@@ -43,7 +43,10 @@ precision, are pointed out where they occur.
 30. [One-dimensional runs](#30-one-dimensional-runs)
 31. [General relativity](#31-general-relativity)
 32. [Weather on a globe](#32-weather-on-a-globe)
-33. [References](#references)
+33. [A planet's air in many layers](#33-a-planets-air-in-many-layers)
+34. [Boxes of four to six dimensions](#34-boxes-of-four-to-six-dimensions)
+35. [Fuzzy dark matter](#35-fuzzy-dark-matter)
+36. [References](#references)
 
 ---
 
@@ -3228,8 +3231,10 @@ densities, pressures and energy densities ($`a^{-3}`$ times the state's) and pro
 ($`a`$ times), at the scale factor last read; velocities and temperatures are physical as they
 stand. Code units show the state's comoving values.
 
-The first version takes a periodic box of gas, with periodic self-gravity or none, on a uniform
-grid or on blocks with one timestep for all; anything else is refused with a message.
+A comoving run is a periodic box of gas, with periodic self-gravity or none, on a uniform
+grid or on blocks with one timestep for all, and may have a magnetic field and viscosity.
+Conduction, resistivity, point masses, driving and the tabulated equations of state are refused
+with a message.
 The `zeldovich-pancake` preset (Gravitational collapse group) runs the pancake of
 [Zel'dovich (1970)](https://ui.adsabs.harvard.edu/abs/1970A%26A.....5...84Z) through its
 caustic at $`z = 1`$.
@@ -3660,8 +3665,8 @@ divergence, feels no viscous force: with $`\nu = 0.01`$ against the same flow wi
 $`R = 0.4`$ and 0.7 over $`t = 0.05`$, its velocity differs by 1.1% of what the force
 $`4\rho\nu a/R^3`$ makes, the force it feels with $`-\tau_{RR}`$ in place of the hoop stress.
 
-The first version is hydrodynamics and ideal MHD (conduction works through the face weights);
-point masses off the axis and species are refused. The `blast-axisymmetric` preset is a point
+Conduction, resistivity and species work through the same face weights. Point masses off the
+axis, driving and periodic self-gravity are refused. The `blast-axisymmetric` preset is a point
 explosion on the axis.
 Tests: uniform gas at rest stays below Mach $`10^{-6}`$; a swirling ring carried along $`z`$
 keeps mass, energy, $`z`$ momentum and angular momentum to $`10^{-7}`$; a point blast is
@@ -3899,7 +3904,7 @@ more.
 
 ## 23. Validation
 
-The validation suite (`src/validation/tests.ts`) has 295 tests. It runs on your own GPU at
+The validation suite (`src/validation/tests.ts`) has 427 tests. It runs on your own GPU at
 [validate.html](https://guillochon.github.io/shaderous/validate.html) or with
 `npm run test:gpu`. Reference solutions come from a float64 CPU implementation of the same
 scheme (`src/reference/hydro.ts`) and an exact Riemann solver ([Toro 2009][Toro2009],
@@ -3914,8 +3919,11 @@ disruption, cooling, viscosity, conduction, sinks, binary orbits, the equations 
 coordinates), HDF5 round trips, GPU against CPU reference, the weakly compressible liquid and
 implicit pressure for the liquid and the gas (§9), the MHD tests of §21 (linear waves among
 them), the frames and coordinates of §22, radiation transport (§24, with a linear wave and a
-radiative shock's structure against float64 solutions in `src/reference/linear.ts`), and the ANEOS materials, a planet at rest and
-the moon-forming impact (§25). Each test's pass criterion is printed next to its result.
+radiative shock's structure against float64 solutions in `src/reference/linear.ts`), the ANEOS materials, a planet at rest and
+the moon-forming impact (§25), bodies in a stream (§26), particles, sinks and collapsing clouds
+(§27), galaxies (§28), special and general relativity with metrics that evolve (§29 and §31),
+weather on a globe (§32 and §33), boxes of four to six dimensions (§34) and fuzzy dark matter
+(§35). Each test's pass criterion is printed next to its result.
 
 Six tests (`src/validation/exact.ts`) check presets against closed-form solutions from
 ExactPack, Los Alamos's suite of exact solutions. Their formulas are in
@@ -4263,12 +4271,12 @@ without radiation, 6.6 ms with 8 sweeps); at $`\hat c`$ about 15 times the gas's
 unit of simulated time costs 4.2 times what the gas alone does.
 
 **Not yet.** Per-block timesteps with radiation (switched off); settling a star with radiation
-on the GPU; curvilinear coordinates, comoving coordinates and the shearing box; magnetic fields;
-implicit pressure; more than one frequency group; sources that shine. A run that asks for one of the coordinates, the field or implicit
-pressure is refused with the reason (`radiationUnsupported`, `src/radiation/radiation.ts`).
+on the GPU; curvilinear coordinates, comoving coordinates and the shearing box; more than one
+frequency group. A run that asks for one of the coordinates is refused with the reason
+(`radiationUnsupported`, `src/radiation/radiation.ts`).
 The equation of state must have an energy and no radiation table
-of its own: the ideal gas, gas and radiation, degenerate electrons or ionizing hydrogen, not white
-dwarf matter, hydrogen and helium, ANEOS, the liquid or a barotropic gas. The sweep is
+of its own: the ideal gas, gas and radiation, degenerate electrons, ionizing hydrogen, or hydrogen
+and helium, not white dwarf matter, ANEOS, the liquid or a barotropic gas. The sweep is
 first order in time, and neither it nor the order of the sweeps and the hydro step is what
 limits the tests (below), so [He, Wibking & Krumholz 2024][He2024]'s two-stage scheme, which
 would take a second set of sweeps or halve their step, is not taken. Radiation pressure enters as
@@ -4543,7 +4551,7 @@ and its planet still rings by a few percent at the start.
 **Entropy and vapor fraction** (view fields, probe, slice and `stats` for ANEOS runs). Neither
 is in the files, so both are derived from the table when it is loaded (`eos/aneos_diag.ts`).
 The specific entropy integrates $`de/T`$ along each isochore, from the coldest row
-($`pprox 50`$ K, taken as the energy's share of $`T`$) upward, using each node's energy change
+($`\approx 50`$ K, taken as the energy's share of $`T`$) upward, using each node's energy change
 times the exact mean of $`1/T`$ over the step (the tabulated slopes are limited, and
 integrating them directly breaks the Maxwell relation $`(\partial S/\partial V)_T =
 (\partial p/\partial T)_V`$ by up to a factor of five). The entropy is a derived quantity
@@ -4655,7 +4663,7 @@ of the mass has left through the faces by t = 28.
 
 - **The table's cell at a body's surface is soft.** The pressure rises from the vapor
   pressure to GPa across the one cell of the table that holds the edge of the condensed phase
-  (6% in density), where in ANEOS it rises from the edge itself. The outermost cells of a body
+  (0.6% in density or less), where in ANEOS it rises from the edge itself. The outermost cells of a body
   are the ones in it.
 - **Water's solid is not ice Ih**: the 2024 model has one solid, of 1.25 g/cm³. A cold icy
   body is about a third too dense near its surface.
@@ -4670,8 +4678,7 @@ of the mass has left through the faces by t = 28.
 ## 26. Bodies in a stream
 
 What the code does with solid bodies in a flow: the force the gas exerts on each. The plan
-this follows, with what is still to come (bodies from mesh files, a wind tunnel, moving
-bodies), is [plans/wind-tunnel.md](../plans/wind-tunnel.md).
+this follows is [plans/wind-tunnel.md](../plans/wind-tunnel.md).
 
 ### Forces on bodies
 
@@ -5054,9 +5061,7 @@ The tables have not been measured again at 3 pc.
 **The magnetized, radiating cloud** (`molecular-cloud-magnetized-radiating`). The radiating cloud
 with the magnetized cloud's field, at 128 finest with two levels.
 
-**A spiral galaxy.** To come: plans/hybrid-particles.md part 2, its stages 1 to 4 (a gas disk in
-an imposed spiral potential, a self-gravitating gas disk, the interstellar medium with star
-formation and feedback, and a live stellar disk of particles).
+**Galaxies.** Disks whose gas makes star particles, and disks of live stars, are in §28.
 
 ## 28. A galaxy's potential
 
@@ -5322,8 +5327,8 @@ Gas at any speed below light on a flat metric, in units with $`c = 1`$ (`src/hyd
 float64 mirror `src/reference/sr.ts`, the whole step in `src/reference/sr_hydro.ts`). The setup's `physics.relativity: "special"` turns it on: the ideal
 gas with $`\Gamma \le 2`$ (so that the sound speed stays below light), on the uniform grid or the
 adaptive mesh (with per-block timesteps), without gravity (Newtonian gravity with
-relativistic gas is not consistent) or burning. A magnetic field runs on the uniform Cartesian
-grid (section 31, *Magnetic fields*). Species ride on $`D`$, as the
+relativistic gas is not consistent) or burning. A magnetic field runs in Cartesian or
+axisymmetric (R, z) coordinates (section 31, *Magnetic fields*). Species ride on $`D`$, as the
 passive scalar does, and cooling acts in the gas's own frame.
 
 **Equations and stored state.** With $`W = (1 - v^2)^{-1/2}`$, $`h = 1 + \varepsilon + p/\rho`$,
@@ -5554,7 +5559,7 @@ reaches $`t = 0.6`$ at 15.96 behind the shock (16 exact).
   (`hydro/diffusion_core.wgsl`): $`\tfrac43\mu\,\partial_x v_x`$ for $`v_x`$, $`\mu\,\partial_x
   v`$ for $`v_y`$ and $`v_z`$. Driving's modes lie along x, so a 1D run is driven compressively,
   the only way there is.
-- **Magnetic fields**: on the uniform grid, up to 2048 cells. Constrained transport needs no
+- **Magnetic fields**: on the uniform grid, up to 1024 cells. Constrained transport needs no
   change; $`B_x`$ stays exactly constant. The Alfven wave sets its field on the faces
   (`flows/mhd.ts`). Refused on blocks (`oneD.blocksOnly`).
 - **Radiation**: on both grids; a 1D cell is per unit area across x, its faces of unit area.
@@ -5590,9 +5595,10 @@ Zel'dovich pancake's center at $`z = 2`$, 3.02 against 3. Unit tests: `tests/uni
 
 Gas on the fixed spacetime of a black hole (`physics.relativity: "general"`,
 `physics.metric`; `gr/metric.wgsl`, the `GR` branches of `hydro/sr.wgsl`; float64 mirrors
-`src/reference/gr_metric.ts`, `grmhd.ts`, `gr_solutions.ts`; a metric that evolves is planned
-in `plans/evolving-metric.md`). So far: gas with or without a magnetic field
-(GRMHD), on the uniform 3D Cartesian grid, with the HLLE flux.
+`src/reference/gr_metric.ts`, `grmhd.ts`, `gr_solutions.ts`). The gas may have a magnetic field
+(GRMHD), and runs on the uniform grid or the adaptive mesh, in 3D Cartesian coordinates or
+axisymmetric (R, z), with HLLE, HLLC or, with a field, HLLD fluxes. A metric that evolves is at the
+end of the section.
 
 **Metric.** Kerr, in Cartesian Kerr-Schild coordinates with $`G = c = 1`$, the spin $`a`$ along
 $`+z`$:
@@ -5670,7 +5676,7 @@ magnetic pressure is $`b^2/2`$.
   $`z + \tfrac12 B^2(1 + v^2) - (S\!\cdot\!B)^2/2z^2 = \tau + D + p`$ with
   $`v^2 = \bigl(S^2 + (2z + B^2)(S\!\cdot\!B)^2/z^2\bigr)/(z + B^2)^2`$, between
   $`\tau + D + p - B^2`$ and $`\tau + D + p`$: eight Newton steps kept in the bracket (none
-  without a field, where it is section 30's closed form). Then
+  without a field, where it is section 29's closed form). Then
   $`v^i = \bigl(S^i + (S\!\cdot\!B)B^i/z\bigr)/(z + B^2)`$. All in the normal observer's frame on a
   metric.
 - *Recovery* (once a cell and stage, in the update, with the cell's new field): the scheme of
@@ -5687,7 +5693,7 @@ magnetic pressure is $`b^2/2`$.
   after.
 - *Flux*: HLLE, with the fast speed bounded as [Gammie, McKinney & Tóth (2003)](https://doi.org/10.1086/374594):
   $`c^2 = c_s^2 + v_A^2 - c_s^2 v_A^2`$, $`v_A^2 = b^2/(\rho h + b^2)`$, in the formula for the
-  sound cone of section 30 (with the metric's lapse and shift on a metric). The face velocity
+  sound cone of section 29 (with the metric's lapse and shift on a metric). The face velocity
   the edge fields' upwinding uses is the flux of $`D`$ over the HLL state's $`D`$. The setup's
   HLLC (either) chooses HLLD instead, below.
 - *HLLD* (`mhd/riemann/rel_hlld.wgsl`; float64 `reference/rel_hlld.ts`): the five-wave solver
@@ -5713,7 +5719,7 @@ magnetic pressure is $`b^2/2`$.
   velocity $`v^i = u^i/u^t`$, which is what carries $`B^i`$ in these variables on any metric.
 - *Timestep*: the sum over the axes of each axis's fastest wave.
 - *On a metric*: each face's flux is computed with the metric at its centre; the momentum gains
-  the source of section 31 with the field's part,
+  the source above with the field's part,
 
 ```math
 s_i = \partial_i H\,\bigl[w\,(u\!\cdot\!l)^2 - (b\!\cdot\!l)^2\bigr]
@@ -5755,7 +5761,6 @@ full, the solutions' steadiness at second order in float64, and single precision
 |---|---|
 | `gr-bondi`: the inflow through the horizon, $`r_c = 8M`$, to $`t = 30M`$ | mean density error over $`3M < r < 7M`$ 0.18% at $`32^3`$, 0.039% at $`64^3`$ (cells of $`M/4`$) |
 | `gr-torus`: a torus about a hole of $`a = 0.9375M`$ for one orbit of its pressure maximum | density change 15% of the mass at $`64^3`$, 4.5% at $`128^3`$ (cells of $`0.375M`$); the peak within 2.5% |
-
 | `grmhd-bondi`: the same inflow along a radial (monopole) field with $`\beta = 1`$ at $`3M`$, which exerts no force on it | mean density error 0.31% at $`32^3`$, 0.072% at $`64^3`$; the radial field within 0.061% of its start in the mean; $`\nabla\cdot B`$ outside the excised cells $`3\times10^{-7}\,|B|/\Delta x`$ |
 | `grmhd-torus`: the torus of `gr-torus` with a loop of weak field ($`\beta = 100`$), $`64^3`$, one orbit | magnetic energy grown 7.9 times as the orbits wind the loop up; mass conserved to $`7\times10^{-6}`$; $`\nabla\cdot B`$ $`1.1\times10^{-7}`$; every cell finite |
 | `srmhd-balsara-1`: the first shock tube of [Balsara (2001)](https://doi.org/10.1086/318941) (the relativistic Brio-Wu tube), 256 cells in 2D, along $`x`$ and along $`y`$ | density within $`6.8\times10^{-4}`$ (L1) of the float64 step on a line at the same resolution and $`7.3\times10^{-3}`$ of it at eight times the resolution; the two axes agree to $`5\times10^{-8}`$ |
@@ -5812,7 +5817,7 @@ radius $`r`$ is the spheroid $`x^2 + y^2 = (r^2 + a^2)\sin^2\theta`$, $`z = r\co
 (R, z) run shows its section, a slice of a 3D run the section through the hole's centre along
 the slice's plane, and a perspective view the equator and two meridians. A saved state
 (`io/snapshot.ts` `primitivesFrom`) holds the proper density and pressure and the velocity
-$`	ilde u/W`$ of the slicing's observers, recovered in float64 with each cell's metric and
+$`\tilde u/W`$ of the slicing's observers, recovered in float64 with each cell's metric and
 field; `grmhd-rz-bondi` finds them within 0.012% and 0.018% of the flow's.
 
 **The lensed view** (the view option `lensed`; `render/rays_kerr.wgsl`, float64 mirror
@@ -5938,7 +5943,7 @@ plane $`y = 0`$ of the Cartesian Kerr-Schild coordinates: there the components o
 along $`(x, y, z)`$ are its components along the unit vectors of $`(R, \phi, z)`$, and a
 derivative along $`x`$ or $`z`$ is one along $`R`$ or $`z`$ of those components, so the metric,
 the fluxes and the source are the 3D run's, evaluated on the plane. What axisymmetry adds is the
-grid's, as for special relativity in section 30: the radial faces' areas, the lever arm of the
+grid's, as for special relativity in section 29: the radial faces' areas, the lever arm of the
 momentum about the axis (which then has no source and is conserved to rounding), and the radial
 momentum's source $`T^\phi{}_\phi/R = (p + S_\phi u^\phi/u^t)/R`$. The half step's geometric
 terms take the metric's energy flux. The hole is on the axis. The preset `gr-torus-rz` is the
@@ -6003,7 +6008,7 @@ sphere). The tallies through the horizon are summed over a shell two of the loca
 | preset `gr-torus-amr`: the torus without spin, 256 finest cells, 2 levels | 25% of the uniform grid's cells; mass constant to 7 digits over $`100M`$ |
 | `gr-torus-rz` at 512 finest cells, 2 levels, one orbit | 17% of the uniform grid's cells, re-meshed as the torus moves; mass to $`10^{-6}`$ |
 
-With a magnetic field (flat or on a metric) the block passes of section 12 take the relativistic
+With a magnetic field (flat or on a metric) the block passes of section 21 take the relativistic
 branches of the uniform grid's: the assembly recovers every cell and ghost with the field at its
 own center and the metric at its own place, and sets the boundary velocity and the outer
 sphere's outflow on the recovered primitives (`mhd/amr_assemble.wgsl`); the fluxes take the
@@ -6056,8 +6061,16 @@ both sides. A contact within rounding of $`\xi`$ is at rest on the grid and carr
 is the coordinate frame's HLLE, to rounding. The setup's HLLC (either) chooses it; the presets
 keep HLLE.
 
+| check | result |
+|---|---|
+| float64: equal states on either side, 26 points about holes of spin 0 and 0.9375, $`W`$ to 9.6 | the physical flux to $`10^{-11}`$ |
+| float64: blended wholly to HLLE | the coordinate HLLE to $`10^{-10}`$ |
+| float64: a density jump of 100 at rest in the coordinates, outside the horizon | mass flux below $`10^{-12}`$ (HLLE: above $`10^{-3}`$) |
+| `gr-hllc`: Bondi inflow at 64 cells | mean density error 0.039% (HLLE the same), falling 4.5 times from 32 cells |
+| `gr-hllc`: the (R, z) torus at 128 cells, one turn | density change 1.24% of the mass against HLLE's 1.38%; the peak density 1.0% up against 1.9% |
+
 **HLLD on a metric** (`mhd/riemann/rel_hlld.wgsl`; float64 `reference/rel_hlld.ts` `hlldFlux`).
-With a field the setup's HLLC (either) chooses section 30's HLLD, solved in the same frame.
+With a field the setup's HLLC (either) chooses the HLLD above, solved in the same frame.
 The field goes into it as the velocities do, and by the lapse: $`B^{\hat a} =
 \alpha\,e^{\hat a}_iB^i`$. Its fluxes come back as
 
@@ -6077,14 +6090,6 @@ rest as HLLC's. The presets keep HLLE.
 | the same in (R, z) at 128 cells; on refined blocks | 0.012%; 0.045% in the mean and 0.73% at worst across the level edge |
 | the same: the magnetized (R, z) torus, one turn | magnetic energy up 36.8 times against HLLE's 27.2; mass to $`10^{-6}`$; largest Lorentz factor 1.9 against 3.5 |
 
-| check | result |
-|---|---|
-| float64: equal states on either side, 26 points about holes of spin 0 and 0.9375, $`W`$ to 9.6 | the physical flux to $`10^{-11}`$ |
-| float64: blended wholly to HLLE | the coordinate HLLE to $`10^{-10}`$ |
-| float64: a density jump of 100 at rest in the coordinates, outside the horizon | mass flux below $`10^{-12}`$ (HLLE: above $`10^{-3}`$) |
-| `gr-hllc`: Bondi inflow at 64 cells | mean density error 0.039% (HLLE the same), falling 4.5 times from 32 cells |
-| `gr-hllc`: the (R, z) torus at 128 cells, one turn | density change 1.24% of the mass against HLLE's 1.38%; the peak density 1.0% up against 1.9% |
-
 **Cooling on a metric** (`hydro/cooling.wgsl` `sr_cooling`; with a field `mhd/update.wgsl` and
 `mhd/amr_update.wgsl`). The gas cools in its own frame over its proper time $`dt/u^t`$, losing
 $`dq`$ of internal energy per unit proper volume, radiated evenly there. A unit of coordinate
@@ -6098,7 +6103,6 @@ velocity and field, so the state is rebuilt from those at the cooled pressure, o
 | `gr-cooling`: the (R, z) torus with $`\Lambda = 0.05\rho^2T^{1/2}`$ for $`2M`$ against the same without, cells denser than 0.1 | $`e`$ against the decay at rest over $`t/u^t`$: 0.08% in the mean, 0.5% at worst (the densest cool by half); with the lapse left out of the time, 3.1% |
 | the same with the loop of field; on refined blocks without and with it | 0.08%; 0.05% and 0.05% |
 | `srmhd-cooling`: uniform magnetized gas at 0.9, to $`t = 1.2`$ | $`e`$ against $`T^{1/2} = 1 - t/3W`$ to $`1.5\times10^{-4}`$, $`u`$ to $`1.9\times10^{-4}`$; on blocks $`3\times10^{-5}`$ and $`5\times10^{-5}`$ |
-
 | `srmhd-amr-bins`: per-block timesteps (up to 4 times apart). Hot gas ($`p = 100`$) bursting into cold ($`p = 0.01`$) through a weak field, 2D, 1024 finest on one level, $`t = 0.2`$ | cold blocks in bin 2, 0.70 of the block updates; $`D`$ 0.052 from the float64 step at 2048 cells (one timestep 0.043; HLLD 0.064 against 0.053); mass to $`6\times10^{-8}`$, no cell floored, no divergence |
 | the same: the Alfvén wave through re-meshes | 0.0078 against 0.0073 with one timestep |
 | `grmhd-amr-bins`: the inflow along a monopole on blocks, to $`12M`$ | density error 0.026% (one timestep 0.026%), worst 0.71% (0.71%); $`\dot M`$ and horizon flux unchanged to 7 digits; divergence as it started. Few blocks slower: 0.99 of the block updates |
@@ -6146,7 +6150,7 @@ comparisons ([Porth et al. 2019](https://doi.org/10.3847/1538-4365/ab29fd)) has 
 4 levels with 1024 cells finest an A40 takes about 115 s per $`M`$ (above), so it needs a paid
 pod for about two weeks or a coarser mesh.
 
-**A metric that evolves** is being built in stages (`plans/evolving-metric.md`). So far the
+**A metric that evolves** (`plans/evolving-metric.md`). The
 vacuum Einstein equations (Z4c with moving-puncture gauge, fourth order, float32 with the
 fields stored as departures from flat space) run on the GPU on a uniform grid
 (`src/gr/z4c.ts`) and on refined blocks that follow black holes (`src/gr/z4c_blocks.ts`),
@@ -6329,10 +6333,11 @@ Kerr-Schild, the Bondi inflow and the torus come out as on the closed form (erro
 against 0.0387%, and 4.44% against 4.42%: `gr-stored-bondi`, `gr-stored-torus`). A star of
 1.4 solar masses in its own metric (`gr-tov`) keeps its central density within 1.1% at $`128^3`$
 and rings at 2.69 kHz at $`64^3`$ and 2.64 kHz at $`128^3`$ (over 8 and 4 periods), where [Font et al. 2002](https://doi.org/10.1103/PhysRevD.65.084024)
-find 2.696 kHz for the same star in a fixed spacetime. Without a magnetic field, and from
-`SimConfig` only, so far.
+find 2.696 kHz for the same star in a fixed spacetime. A stored metric takes gas without a
+magnetic field only. A metric that stays fixed is stored this way from `SimConfig` only.
 
-**Gas and metric together** (`src/gr/coupled.ts`; from `SimConfig` only, so far).
+**Gas and metric together** (`src/gr/coupled.ts`; in a setup, the part `tov` with
+`physics.metric.evolve`).
 The two are stepped in turn, each with the other held: the metric half a step, the gas a whole
 step on the metric of mid-step, the metric half a step, which is second order. The metric's
 equations take the gas's energy density, momentum and stress, found from the conserved state
@@ -6691,6 +6696,87 @@ texture with the state, to its own precision of 0.0005 of the color range.
 so the jets of `storms` run down and nothing renews them. No clouds, ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes: a storm put into many layers would need a temperature in balance with its wind at every height, or it rings.
 A state file holds each layer's mass, momentum and heat, and the vapor and rain of moist air, as section 32 says of one layer; its map is at the level the view is cut at.
 
+## 34. Boxes of four to six dimensions
+
+A problem with `hyper` (a setup's `domain.hyper`) runs on a solver of its own, `SimN` (`src/hyper/`; the
+plan is `plans/four-dimensional.md`). Its box has $`D`$ axes, 1 to 6, named $`x, y, z, w, v, u`$. The
+presets have four; $`D \le 3`$ serves to compare the solver with the uniform grid. The WGSL is written
+for the run's $`D`$ with every loop over the axes unrolled (`hyper/gen.ts`), and the state is kept in
+storage buffers, since the fourth axis of a $`128^4`$ grid folded into a 3D texture would be 16,384
+texels deep.
+
+**Scheme.** The unsplit MUSCL-Hancock step of the uniform grid (§4), with its limiters: a
+predictor to the half step, then one update of each cell from the fluxes through its $`2D`$
+faces. The gas is barotropic, with HLL fluxes, or ideal, with HLLC fluxes blended toward HLL next
+to shocks. Two parts of the 3D scheme are left out: the internal energy that is advected on its
+own (§7), and the reconstruction of density along the adiabat.
+
+**Memory.** The state is kept twice and the half step's primitives once: $`3D + 4`$ numbers a cell for
+a barotropic gas and $`3D + 7`$ for an ideal one. In single precision $`64^4`$ cells of ideal gas take
+1.3 GB, and $`128^4`$ of barotropic gas 17 GB. With `domain.hyper.precision: "f16"` the state is stored
+at half precision, in half the memory, and computed on in single precision. Each stored value
+is then rounded up or down at random, with the odds set by its distance to either neighbor
+([Croci & Giles 2020](https://arxiv.org/abs/2010.16225)): rounding to the nearest value loses
+every change smaller than half the spacing of the stored values. A step takes about 20 ms at $`64^4`$
+and 0.3 s at $`128^4`$ and half precision on an RTX 3080.
+
+**What it takes.** Each face is periodic, open, open to outflow only, reflecting or no-slip.
+Up to eight obstacles (balls, boxes and tori), a uniform field along $`x`$, $`y`$ and
+$`z`$, and random driving by modes in all $`D`$ dimensions may be added. It has no adaptive mesh,
+self-gravity, magnetic field, species, cooling, viscosity, conduction, radiation, particles, mirror
+symmetry or restart from a file (`hyperUnsupported`, `hyper/shape.ts`).
+
+**The picture.** The page draws the 3D cut through the box at one place along each axis past $`z`$,
+which the view's sliders move and can tilt; probes, slices and profiles read that cut. The
+*hypervolume* view shows the whole box instead: each point of the drawn cube has the peak of the
+field along the axes past $`z`$, tinted by where along $`w`$ that peak lies.
+
+| test | measured |
+|---|---|
+| `hyper-vs-sim`, `hyper-energy`: against the uniform grid at $`D = 1, 2, 3`$, 20 steps from one state | $`3\times10^{-7}`$ in density and momentum; $`1.5\times10^{-6}`$ with an energy equation |
+| `hyper-convergence`: a sound wave along the diagonal, between the two finest grids | order 1.98 at $`D = 4`$ and 5, 1.91 at $`D = 6`$ |
+| `hyper-shock-tube`: Sod's tube along the diagonal, $`L_1`$ error of density and pressure | 0.035 and 0.032 at $`64^4`$; 0.066 and 0.069 at $`32^5`$ |
+| `hyper-pdf-mach`: the width of the density's distribution in $`64^4`$ turbulence, as $`b`$ in $`\sigma_s^2 = \ln(1 + b^2\mathcal M^2)`$ | 0.340 at Mach 2.18 and 0.344 at Mach 3.73, near the 1/3 of solenoidal driving in 3D ([Federrath et al. 2010][Federrath2010b]) |
+| `hyper-half`: half against single precision, the same turbulence | rms Mach number 2.177 against 2.180, width 0.6525 against 0.6527 |
+| `hyper-walls`: reflecting faces against a periodic box twice as long | $`1.2\times10^{-7}`$ |
+
+## 35. Fuzzy dark matter
+
+Dark matter made of very light bosons moves as one wavefunction $`\psi`$ of density
+$`\rho = |\psi|^2`$, which obeys the Schrödinger-Poisson equations
+
+```math
+i\hbar\,\partial_t\psi = -\frac{\hbar^2}{2m}\nabla^2\psi + m\Phi\,\psi,\qquad
+\nabla^2\Phi = 4\pi G\,\bigl(|\psi|^2 - \overline{|\psi|^2}\bigr).
+```
+
+A setup whose flow is a wavefunction (preset `soliton-merger`) evolves $`\psi`$ in place of gas
+(`src/fdm/`; float64 mirror `src/reference/fdm.ts`). The scheme is the spectral kick-drift-kick of
+[jaxion](https://github.com/JaxionProject/jaxion), which [Mocz et al. (2017)](https://arxiv.org/abs/1705.05845)
+describe: the potential turns the phase of $`\psi`$ by half a step in real space, the kinetic term
+turns the phase of each Fourier mode by a whole one, and the new potential gives the other half. Each part
+is a pure change of phase, so the norm is kept to rounding, and the last kick of a batch of
+steps scales $`\psi`$ back to it. The step is
+
+```math
+\Delta t = C\,\frac{m}{\hbar}\,\frac{\Delta x^2}{6} .
+```
+
+The Fourier transforms run one axis at a time on whole lines held in workgroup memory, ten
+passes a step in all. The grid is a uniform periodic cube with a power of two of cells a side, 16 to 512, and
+gravity is periodic or off. There is no gas, so everything that acts on gas is refused, as are
+point masses, particles and obstacles (`quantumUnsupported`, `src/sim.ts`). After each batch the density, the momentum of
+the velocity $`(\hbar/m)\nabla\arg\psi`$ and the potential are written where the uniform grid keeps its gas, so the
+view, the query tool and the diagnostics read them as they read gas; the phase and the two parts of the
+kinetic energy, of the flow and of the density's gradient, are fields of their own. A
+saved state holds $`\psi`$ as well, and a run may start again from it at the same resolution.
+
+| test | asks |
+|---|---|
+| `fdm-free-waves`: three plane waves without gravity, 200 steps | the exact solution to $`10^{-4}`$ (relative $`L_2`$) |
+| `fdm-vs-cpu`: against the float64 mirror, $`32^3`$, 200 steps | $`\psi`$ to $`10^{-4}`$, the first potential to $`10^{-5}`$ |
+| `fdm-soliton`: a soliton at rest, $`64^3`$, about three dynamical times | mass to $`10^{-4}`$, energy to 1% of the potential energy, center within a cell, central density within 25% |
+
 ## References
 
 [Hernquist1993]: https://doi.org/10.1086/191784
@@ -6740,6 +6826,7 @@ A state file holds each layer's mass, momentum and heat, and the vapor and rain 
 [Gresho1990]: https://doi.org/10.1002/fld.1650110510
 [Guillochon2009]: https://doi.org/10.1088/0004-637X/705/1/844
 [Guillochon2013]: https://doi.org/10.1088/0004-637X/767/1/25
+[GM17]: https://doi.org/10.3847/2041-8213/834/2/L19
 [Hachisu1986]: https://doi.org/10.1086/191148
 [Harten1983]: https://doi.org/10.1137/1025002
 [Jeans1902]: https://doi.org/10.1098/rsta.1902.0012
@@ -6840,6 +6927,7 @@ A state file holds each layer's mass, momentum and heat, and the vapor and rain 
 - Gresho, P. M., & Chan, S. T. (1990). On the theory of semi-implicit projection methods for viscous incompressible flow and its implementation via a finite element method that also introduces a nearly consistent mass matrix. II - Implementation. International Journal for Numerical Methods in Fluids 11, 621. [doi:10.1002/fld.1650110510](https://doi.org/10.1002/fld.1650110510)
 - Guillochon, J., et al. (2009). Three-dimensional Simulations of Tidally Disrupted Solar-type Stars and the Observational Signatures of Shock Breakout. ApJ 705, 844. [doi:10.1088/0004-637X/705/1/844](https://doi.org/10.1088/0004-637X/705/1/844)
 - Guillochon, J., & Ramirez-Ruiz, E. (2013). Hydrodynamical Simulations to Determine the Feeding Rate of Black Holes by the Tidal Disruption of Stars: The Importance of the Impact Parameter and Stellar Structure. ApJ 767, 25. [doi:10.1088/0004-637X/767/1/25](https://doi.org/10.1088/0004-637X/767/1/25)
+- Guillochon, J., & McCourt, M. (2017). Simulations of Magnetic Fields in Tidally Disrupted Stars. ApJL 834, L19. [doi:10.3847/2041-8213/834/2/L19](https://doi.org/10.3847/2041-8213/834/2/L19)
 - Hamada, T., & Salpeter, E. E. (1961). Models for Zero-Temperature Stars. ApJ 134, 683. [doi:10.1086/147195](https://doi.org/10.1086/147195)
 - Hachisu, I. (1986). A Versatile Method for Obtaining Structures of Rapidly Rotating Stars. II. Three-dimensional Self-consistent Field Method. ApJS 62, 461. [doi:10.1086/191148](https://doi.org/10.1086/191148)
 - Harten, A., Lax, P. D., & van Leer, B. (1983). On Upstream Differencing and Godunov-Type Schemes for Hyperbolic Conservation Laws. SIAM Review 25, 35. [doi:10.1137/1025002](https://doi.org/10.1137/1025002)
