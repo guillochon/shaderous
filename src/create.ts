@@ -5,6 +5,7 @@ import { isNetworkBurn } from './burn/burn';
 import { hybridTables } from './burn/hybrid';
 import { loadNetWeights, watchesOnly } from './burn/network';
 import { loadEosTable } from './eos/tables';
+import { MetricGpu } from './gr/z4c';
 import { AmrSim } from './amr/amr_sim';
 import { BS, MAX_AMR_LEVELS } from './amr/tree';
 import { FdmRun } from './fdm/fdm_run';
@@ -79,6 +80,8 @@ export function prefetchTables(cfg: SimConfig) {
  */
 export async function createSim(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: boolean } = {}): Promise<Simulation> {
   prefetchTables(cfg);
+  // The metric beside a star's gas is made after the gas: its shaders compile alongside the gas's.
+  if (cfg.metric?.together && !onBlocks(cfg)) MetricGpu.prefetch(gpu.device, true);
   // (A uniform 1D or 2D grid past a 3D texture's side runs on blocks with no levels: onBlocks.)
   // A box of any number of dimensions on its own solver (src/hyper/sim_n.ts).
   if (hyperOn(cfg)) return SimN.create(gpu, cfg);
