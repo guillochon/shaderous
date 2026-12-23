@@ -6,6 +6,15 @@
 #include "render/camera.wgsl"
 @group(0) @binding(4) var AIR: texture_3d<f32>;
 @group(0) @binding(5) var WRAP: sampler;   // repeats in longitude
+struct Find {
+  n: vec4<u32>,
+  tri: array<vec4<f32>, 60>,
+}
+@group(0) @binding(6) var<uniform> FIND: Find;
+@group(0) @binding(7) var WIND: texture_3d<f32>;
+@group(0) @binding(8) var GROUND: texture_2d<f32>;
+#include "sphere/find.wgsl"
+#include "render/globe_look.wgsl"
 
 const PI = 3.14159265358979;
 const R = 0.5;
@@ -63,8 +72,9 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     let lat = asin(clamp(g.z, -1.0, 1.0));
     let line = max(ruled(lat, length(vec2<f32>(dot(n, gx), dot(n, gy)))), ruled(atan2(g.y, g.x), length(vec2<f32>(dot(e, gx), dot(e, gy))) / rc) * step(abs(lat), 1.4));
     ground = select(vec3<f32>(0.13, 0.155, 0.2), vec3<f32>(0.78, 0.8, 0.83), pale);
+    if (C.gh.z > 0.0) { ground *= relief(g, C.up.xyz - C.right.xyz); }
     ground = mix(ground, select(vec3<f32>(0.75), vec3<f32>(0.3), pale), 0.35 * line * C.bg.w * smoothstep(0.05, 0.3, facing));
-    ground *= 0.45 + 0.55 * sqrt(facing);
+    ground *= (0.45 + 0.55 * sqrt(facing)) * daylight(g);
   }
   let behind = mix(C.bg.rgb, ground, cover);
   let top = R + C.gh.x;
@@ -113,8 +123,9 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
           + up * (air_at(up * min(length(h) + wz, top)) - air_at(up * max(length(h) - wz, R))) / wz;
         let nn = grad / max(length(grad), 1.0e-9);
         let lit = 0.35 + 0.65 * abs(dot(nn, light)) + 0.2 * pow(abs(dot(nn, normalize(light - rd))), 24.0);
+        let lit_ = lit * daylight(up);
         let a = C.fwd.w * (1.0 - alpha) * select(1.0, 0.5, C.k.w > 0.0 && C.k.w != abs(s));
-        col += a * lit * textureSampleLevel(TF, S, vec2<f32>(at, 0.5), 0.0).rgb;
+        col += a * lit_ * textureSampleLevel(TF, S, vec2<f32>(at, 0.5), 0.0).rgb;
         alpha += a;
       }
     }
@@ -123,7 +134,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
       let z = C.gh.y;
       let op = select(c.a, textureSampleLevel(TF, S, vec2<f32>(abs(x - z) / max(max(z, 1.0 - z), 1.0e-6), 0.5), 0.0).a, z >= 0.0);
       let a = (1.0 - alpha) * (1.0 - exp(-op * dense * ds));
-      col += a * c.rgb;
+      col += a * daylight(normalize(ro + rd * t)) * c.rgb;
       alpha += a;
     }
     if (alpha > 0.995) { break; }

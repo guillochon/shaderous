@@ -711,12 +711,20 @@ export interface Simulation {
   readonly hyperHue?: boolean;
   /** A globe (Problem.globe): what its view finds the cell under a pixel by (render/globe.wgsl). */
   readonly globeFind?: GPUBuffer;
+  /**
+   * ... and what its views draw over the colors (render/globe_look.wgsl): the map that holds the wind, the ground's height on the same map,
+   * and at a time: how steep to draw the relief and of what (1 the ground, 0 the layer's surface; steepness 0: there is none), the
+   * direction of the star over the equator, and the fastest wind.
+   */
+  readonly globeLook?: { wind: GPUTexture; ground: GPUTexture; at(t: number): { relief: [number, number]; star: [number, number]; fastest: number } };
   /** Air in many layers (sphere/air_run.ts): cut the map the page is shown at this pressure or height. */
   setLevel?(level: AirLevel): void;
   /** ... and its field in depth, for render/air_volume.wgsl. */
   readonly airVolume?: AirVolume;
   /** Air in many layers: the mean over longitude of each layer, against latitude. */
   readSection?(): Promise<AirSection | null>;
+  /** One layer of fluid on a planet: the mean over longitude of the wind east (code units), in even bands of latitude from the south. */
+  readZonal?(): Promise<Float32Array>;
   /** Remove the point masses added with addMass(), keeping the preset's. */
   removeAddedMasses(): void;
   /** Hold the tracer at this place among the run's masses where it is, or let it move, as gravity or (`withGas`) the gas takes it (writeTracerFixed). */

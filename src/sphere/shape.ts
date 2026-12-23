@@ -51,7 +51,11 @@ export function globeUnsupported(c: SimConfig): string | null {
   if (c.cooling !== 'off') return 'no cooling';
   if (c.driving.accel > 0) return 'no stirring yet';
   if (c.symmetry?.some(Boolean)) return 'no mirror symmetry';
-  if (c.restart) return 'no restarts from a snapshot yet';
+  if (c.restart) {
+    const saved = c.restart.globe;
+    if (!saved) return 'a saved state of a planet, which this is not (it has no ShaderousGlobe)';
+    if (saved.info.n !== c.n || saved.info.layers !== (p.globe.layers ?? 0)) return `the grid that the state was saved on: ${saved.info.n} cells a side and ${saved.info.layers || 1} layers, not ${c.n} and ${p.globe.layers || 1}`;
+  }
   if (p.hyper || p.mhd || p.species?.length || p.shear || p.cosmology || p.quantum || p.burn || p.damping || p.rotation) return 'the layer alone: no magnetic field, species, burning or other frames';
   if (p.geometry && p.geometry !== 'cartesian') return 'no other coordinates';
   if (p.radiation && p.radiation !== 'off') return 'no radiation';

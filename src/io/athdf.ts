@@ -273,6 +273,19 @@ function writeInto(lib: Library, name: string, s0: Snapshot, gzip: number): void
     }
   }
 
+  if (s.globe) {
+    // A planet's cells (Snapshot.globe): a row a variable and layer.
+    const { info, cells, centers } = s.globe;
+    const rows = info.rows.length;
+    const per = cells.length / rows;
+    const chunked = (n: number) => ({ chunks: [1, n], ...(gzip > 0 ? { compression: 'gzip', compression_opts: gzip } : {}) });
+    const set = f.create_dataset({ name: 'ShaderousGlobe', data: cells.subarray(0, per), shape: [1, per], maxshape: [rows, per], dtype: '<f4', ...chunked(per) });
+    if (rows > 1) set.resize([rows, per]);
+    for (let r = 1; r < rows; r++) set.write_slice([[r, r + 1], []], cells.subarray(r * per, (r + 1) * per));
+    if (centers) f.create_dataset({ name: 'ShaderousGlobeCenters', data: centers, shape: [per, 3], dtype: '<f4' });
+    f.create_attribute('ShaderousGlobeInfo', JSON.stringify(info));
+  }
+
   if (s.particles && s.particles.mass.length > 0) {
     // Light particles (Snapshot.particles): position, velocity and mass a row, and their flags.
     const p = s.particles;
@@ -323,6 +336,8 @@ function readFrom(lib: Library, name: string): Snapshot {
     if (spacetime) snap.spacetime = spacetime;
     const quantum = r.readQuantum();
     if (quantum) snap.quantum = quantum;
+    const globe = r.readGlobe();
+    if (globe) snap.globe = globe;
     return r.finish(snap);
   } finally {
     r.close();
@@ -358,6 +373,8 @@ export interface AthdfReader {
   readSpacetime(): Snapshot['spacetime'] | null;
   /** a fuzzy dark matter run's wavefunction, if the file has one (ShaderousWavefunction) */
   readQuantum(): Snapshot['quantum'] | null;
+  /** a planet's cells, if the file has them (ShaderousGlobe) */
+  readGlobe(): Snapshot['globe'] | null;
   /** turn a snapshot read from this file into the program's axis order (a cylindrical file's) */
   finish(s: Snapshot): Snapshot;
   close(): void;
@@ -553,6 +570,14 @@ export function openAthdf(lib: Library, name: string): AthdfReader {
           out.set(set.slice([[k, e], []]) as ArrayLike<number>, k * per);
         }
         return out;
+      },
+      readGlobe() {
+        const set = f.get('ShaderousGlobe') as H5Dataset | null;
+        if (!set?.shape || set.shape.length !== 2) return null;
+        const [rows, per] = set.shape;
+        const out = new Float32Array(rows * per);
+        for (let r = 0; r < rows; r++) out.set(set.slice([[r, r + 1], []]) as ArrayLike<number>, r * per);
+        return { info: JSON.parse(String(attr('ShaderousGlobeInfo'))), cells: out };
       },
       finish: (s) => (cyl ? { ...swapAxes23(s, false), ndim: 2, geometry: 'cylindrical' } : s),
       close: () => void f.close(),

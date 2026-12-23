@@ -67,6 +67,10 @@ export interface ViewState {
   /** A planet's air in many layers: the pressure (hPa) the view is cut at, or with atHeight the height (km). */
   level: number;
   atHeight: boolean;
+  /** A planet: arrows of the wind, its heights shaded, and its night side dark (render/globe_look.wgsl). */
+  arrows: boolean;
+  relief: boolean;
+  night: boolean;
   /** ... or, on the globe, the air in depth (render/air_volume.wgsl), drawn airHeight times taller than it is. */
   airVolume: boolean;
   airHeight: number;
@@ -239,6 +243,9 @@ export const defaultView = (): ViewState => ({
   atHeight: false,
   airVolume: false,
   airHeight: 40,
+  arrows: false,
+  relief: false,
+  night: false,
   showParticles: true,
   contours: false,
   nContours: 8,
@@ -261,8 +268,11 @@ export const defaultView = (): ViewState => ({
  * velocity (in the box's axes) and the run's time, as whoever draws last set them. Null, or a
  * zero velocity: no turn.
  */
+/** The run's time, as last set with it. */
+let drawTime = 0;
 let frameTurn: { omega: [number, number, number]; t: number } | null = null;
 export function setFrameTurn(omega: readonly number[] | null, t: number): void {
+  drawTime = t;
   frameTurn = omega && omega.some((w) => w !== 0) ? { omega: [omega[0], omega[1], omega[2]], t } : null;
 }
 /** The view turns with a frame: it asks to, and the run is in one. */
@@ -579,6 +589,8 @@ export class Renderer {
   /** The globe's own pipeline (globeView), compiled with the first such run, and its bindings to the run's map. */
   private pGlobe?: GPURenderPipeline;
   private gGlobe?: GPUBindGroup;
+  private noMap?: GPUTexture;
+  private noWind?: GPUTexture;
   /** The same, of its air in depth (airInDepth): the bindings are made when it is first drawn, as its texture is. */
   private pAir?: GPURenderPipeline;
   private gAir?: GPUBindGroup;
@@ -1017,13 +1029,16 @@ export class Renderer {
       });
     }
     this.noFind ??= d.createBuffer({ label: 'no globe', size: 16 * 61, usage: GPUBufferUsage.UNIFORM });
-    this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind ?? this.noFind });
+    this.noMap ??= d.createTexture({ label: 'no ground', size: [1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING });
+    this.noWind ??= d.createTexture({ label: 'no wind', size: [1, 1, 1], dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING });
+    const look = { 6: (sim.globeLook?.wind ?? this.noWind).createView(), 7: (sim.globeLook?.ground ?? this.noMap).createView() };
+    this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind ?? this.noFind, ...look });
     const [fieldPipes, pipe, globe, airPipe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe, sim.globeFind ? (this.pGlobe ?? this.fullScreen('render/globe.wgsl')) : undefined, sim.airVolume ? (this.pAir ?? this.fullScreen('render/air_volume.wgsl')) : undefined]);
     if (airPipe) this.pAir = airPipe;
     this.gAir = undefined;
     this.airy = !!sim.airVolume;
     if (globe) this.pGlobe = globe;
-    this.gGlobe = globe && sim.globeFind ? bindGroup(d, globe, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind }) : undefined;
+    this.gGlobe = globe && sim.globeFind ? bindGroup(d, globe, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind, ...look }) : undefined;
     [this.pField, this.pPlane, this.pProject, this.pAtlas] = fieldPipes;
     if (pipe) this.setVolume(pipe, volumeRes);
     else {
@@ -1483,6 +1498,11 @@ export class Renderer {
     // (A planet's air in depth: how thick its shell is drawn, and zero's place on the scale of a field of either sign: gh.)
     const air = airInDepth(sim.cfg, v) && this.pAir ? sim.airVolume : undefined;
     if (air) cam.set([0.5 * v.airHeight * air.thickness, SIGNED_FIELDS.has(v.field) && lo < 0 && hi > 0 ? -lo / (hi - lo) : -1], cam.length - 8);
+    // (What a planet's views draw over their colors: render/globe_look.wgsl. It shares the lensed view's numbers.)
+    if (sim.globeLook) {
+      const { relief, star, fastest } = sim.globeLook.at(drawTime);
+      cam.set([v.relief ? relief[0] : 0, relief[1], ...star, v.night ? 1 : 0, v.arrows ? fastest : 0], cam.length - 6);
+    }
     const parity = 4 * (sim.radCur ?? 0) + 2 * sim.cur + sim.speciesCur;
 
     // Everything the picture is drawn from but the state itself. Field lines move with the gas,
@@ -1588,7 +1608,7 @@ export class Renderer {
     const globe = globeView(sim.cfg, v) && this.pGlobe && this.gGlobe;
     if (air && !this.gAir) {
       this.airSampler ??= d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat' });
-      this.gAir = bindGroup(d, this.pAir!, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: air.texture.createView(), 5: this.airSampler });
+      this.gAir = bindGroup(d, this.pAir!, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: air.texture.createView(), 5: this.airSampler, 6: sim.globeFind!, 7: sim.globeLook!.wind.createView(), 8: sim.globeLook!.ground.createView() });
     }
     rp.setPipeline(air ? this.pAir! : volume ? (lens?.pipe ?? this.volumePipe!) : globe ? this.pGlobe! : this.pSlice);
     rp.setBindGroup(0, air ? this.gAir! : volume ? (lens ? lens.group : tubes ? this.volumeWithTubes() : this.gVolume!) : globe ? this.gGlobe! : this.gSlice!);

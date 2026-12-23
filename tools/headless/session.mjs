@@ -551,7 +551,8 @@ const DOWNLOAD_WAIT_MS = 60_000;
 
 /** Put a snapshot's array in its place: "levels", "locations", "faces", "eint" or "data.<variable>". */
 function placeArray(snap, key, a) {
-  if (key === 'levels' || key === 'locations' || key === 'faces' || key === 'eint') snap[key] = a;
+  if (key === 'levels' || key === 'locations' || key === 'faces' || key === 'eint' || key === 'quantum') snap[key] = a;
+  else if (key.startsWith('globe.')) snap.globe[key.slice(6)] = a;
   else if (key.startsWith('data.')) snap.data[key.slice(5)] = a;
   else throw new Error(`a snapshot has no array "${key}"`);
 }
@@ -561,6 +562,8 @@ function arraysOf(snap) {
   const out = [['levels', snap.levels], ['locations', snap.locations]];
   for (const [k, a] of Object.entries(snap.data)) if (a) out.push([`data.${k}`, a]);
   if (snap.faces) out.push(['faces', snap.faces]);
+  if (snap.quantum) out.push(['quantum', snap.quantum]);
+  if (snap.globe) out.push(['globe.cells', snap.globe.cells]);
   return out;
 }
 
@@ -629,7 +632,8 @@ export async function viewAthdf(call, file, opts = {}) {
 /** Hand the page a snapshot's arrays in pieces (snapshotIn, snapshotPut), for loadSnapshot. */
 async function sendSnapshot(call, snap) {
   const arrays = arraysOf(snap);
-  const { levels: _l, locations: _p, data: _d, faces: _f, ...header } = snap;
+  const { levels: _l, locations: _p, data: _d, faces: _f, quantum: _q, globe, ...rest } = snap;
+  const header = { ...rest, ...(globe ? { globe: { info: globe.info } } : {}) };
   await call('snapshotIn', header, arrays.map(([key, a]) => ({ key, type: a instanceof Int32Array ? 'int32' : 'float32', length: a.length })));
   for (const [key, a] of arrays) {
     const bytes = Buffer.from(a.buffer, a.byteOffset, a.byteLength);

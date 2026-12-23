@@ -60,6 +60,8 @@ export interface Snapshot {
   spacetime?: SnapshotSpacetime;
   /** fuzzy dark matter (Problem.quantum): the wavefunction (re, im) pairs, x fastest (ShaderousWavefunction in an .athdf file) */
   quantum?: Float32Array;
+  /** a planet (Problem.globe): its own cells, to go on from (ShaderousGlobe in an .athdf file); the block holds the map of longitude and latitude */
+  globe?: SnapshotGlobe;
   /** written by this program: enough to set the run up again exactly */
   meta?: SnapshotMeta;
   /**
@@ -390,9 +392,23 @@ export interface SnapshotSpacetime {
   info: Record<string, unknown>;
 }
 
+/**
+ * A planet's cells (src/sphere/): the grid's size, the layers of air (0 for one layer of fluid), and the rows of `cells`, each a
+ * number for every cell in the grid's order: for each layer from the top `mass.K`, `momentumX.K`... (along the planet's own axes), `heat.K` and `vapor.K`, then the `rain`;
+ * for one layer `depth`, the momenta and the `dye`.
+ */
+export interface SnapshotGlobe {
+  info: { n: number; layers: number; rows: string[] };
+  cells: Float32Array;
+  /** Each cell's center on the unit sphere, three numbers a cell: for other readers, and not read back. */
+  centers?: Float32Array;
+}
+
 export interface Restart {
   /** black holes with the metric evolved: the metric's run as saved, in place of new data */
   spacetime?: SnapshotSpacetime;
+  /** a planet's cells, in place of the setup's */
+  globe?: SnapshotGlobe;
   /** fuzzy dark matter: the wavefunction (re, im) pairs, in place of the preset's */
   quantum?: Float32Array;
   time: number;

@@ -31,8 +31,8 @@ sections, which is left as planned.
 > - *Tests of section 8.* The jet with its hill is `globe-jet-hill`. The steady flow at 45 degrees is a unit test on the reference (`tests/unit/shallow.test.ts`), with
 >   the grid leaned. Angular momentum, energy and enstrophy are
 >   measured inside `globe-jet` and `globe-rossby-haurwitz`.
-> - *Page (section 7).* Not built: arrows of the wind, relief, day and night, the graph of the mean
->   eastward wind, saves and restarts. Profiles came with stage 9. The map is $`8n \times 4n`$ texels.
+> - *Page (section 7).* Arrows of the wind, relief, day and night, the graph of the mean eastward wind, and saves and restarts came last, after
+>   stage 9; profiles with stage 9. Not built: the storm and dye brushes on air in many layers, where a storm out of balance would ring. The map is $`8n \times 4n`$ texels.
 > - *Stage 9.* As planned, with the simple physics of Reed & Jablonowski (2012). Moist air hands its layers across every 2 steps and mixes top-heavy columns: a
 >   storm blew up without. The mass of the rain is not taken from the pressure. The presets are `hurricane` and `earth-rain`.
 

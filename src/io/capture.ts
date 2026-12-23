@@ -1,6 +1,7 @@
 // Snapshots of a running simulation, and runs started from snapshots.
 import { domainHi, domainLo } from '../domain';
 import { AmrSim } from '../amr/amr_sim';
+import { GlobeRun } from '../sphere/globe_run';
 import { BS } from '../amr/tree';
 import type { Problem } from '../problems';
 import { metricOf, Sim, type SimConfig, type Simulation } from '../sim';
@@ -38,6 +39,7 @@ function pressureSourceOf(cfg: SimConfig): PressureSource {
 
 export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses' | 'perturber'>, opts: CaptureOptions = {}): Promise<Snapshot> {
   refuseBaked(sim);
+  if (sim instanceof GlobeRun && !opts.lazyPressure) return captureGlobe(sim, meta);
   const cfg = sim.cfg;
   const flat = cfg.ndim < 3;
   let u1: Float32Array;
@@ -225,6 +227,37 @@ export async function capture(sim: Simulation, meta?: Omit<SnapshotMeta, 'masses
 }
 
 /**
+ * A planet: its cells (Snapshot.globe), which a run goes on from, and as the one block of the file the map of longitude and
+ * latitude in degrees, which any reader of these files can draw: the depth (or the pressure at the ground, in units of 1000 hPa) as the density, the wind
+ * east and north as the velocity, and what else the page shows there. Of air in many layers it is the level the view is cut at.
+ */
+async function captureGlobe(sim: GlobeRun, meta?: Omit<SnapshotMeta, 'masses' | 'perturber'>): Promise<Snapshot> {
+  const { time, steps, globe } = await sim.saveCells();
+  const [w, h] = sim.displayDims;
+  const maps = await sim.readMaps();
+  const air = sim.cfg.problem.globe!.air;
+  const moist = sim.cfg.problem.globe!.moist;
+  const pick = (m: number, i: number, f: (v: number, o: number) => number = (v) => v) => {
+    const out = new Float32Array(w * h);
+    for (let o = 0; o < out.length; o++) out[o] = f(maps[m][4 * o + i], o);
+    return out;
+  };
+  const rho = pick(0, 0);
+  const g = sim.cfg.problem.globe!.g;
+  return {
+    ndim: 2, rootSize: [w, h, 1], blockSize: [w, h, 1], lo: [-180, -90, 0], hi: [180, 90, 1], time, steps,
+    levels: new Int32Array(1), locations: new Int32Array(3),
+    data: {
+      rho, press: air ? rho.slice() : rho.map((v) => 0.5 * g * v * v),
+      vel1: pick(0, 1, (v, o) => v / rho[o]), vel2: pick(0, 2, (v, o) => v / rho[o]), vel3: new Float32Array(w * h),
+      vorticity: pick(2, 0), ...(air ? { temperature: pick(1, 0) } : {}), ...(moist ? { vapor: pick(1, 2), rain: pick(2, 3, (v) => v - 2) } : {}),
+    },
+    globe,
+    meta: meta ? { format: SNAPSHOT_FORMAT, ...meta, masses: [] } : undefined,
+  };
+}
+
+/**
  * A snapshot without its cells (`data` empty, no faces or particles): the grid, the blocks (an
  * adaptive mesh's leaves), the time and the run's metadata, as capture() gives them. What the
  * live stream's header needs (stream/job.ts streamHeader): milliseconds, where capture() reads
@@ -355,6 +388,7 @@ function sphericalMatch(snap: Snapshot, problem: Problem): { code: Frac; coords:
 
 /** What to change in a configuration so the run starts from a snapshot. */
 export function restartFrom(snap: Snapshot, problem: Problem, adaptive: boolean, rootCells: number): Pick<SimConfig, 'problem' | 'restart'> {
+  if (snap.globe) return { problem, restart: { globe: snap.globe, time: snap.time, steps: snap.steps, masses: [] } };
   const sampler = new SnapshotSampler(snap);
   const box = problem.box;
   // Fractions of the file's own box, from its lower corner (an octant's starts at the origin).

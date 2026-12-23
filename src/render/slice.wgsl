@@ -14,8 +14,11 @@ struct Find {
 @group(0) @binding(5) var<uniform> FIND: Find;
 // Cells along a block's side (amr/grid.wgsl BS).
 const BLOCK = 16.0;
+@group(0) @binding(6) var WIND: texture_3d<f32>;
+@group(0) @binding(7) var GROUND: texture_2d<f32>;
 #include "sphere/find.wgsl"
 #include "render/cell_lines.wgsl"
+#include "render/globe_look.wgsl"
 
 // A contour line at a pixel: how strongly the pixel lies on it, and the ink it is drawn in.
 struct Line {
@@ -175,6 +178,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   let p = vec3<f32>(cos(ground.y) * cos(ground.x), cos(ground.y) * sin(ground.x), sin(ground.y));
   let px = dpdx(p);
   let py = dpdy(p);
+  let tall = abs(dpdy(ground.y));
   // A 1D run's map over a window of its grid along x (renderer.ts mapWindow): st in that window.
   if (C.o.w > C.o.z) { st.x = (st.x - C.o.z) / (C.o.w - C.o.z); }
   let line = contour(st, flip);
@@ -216,8 +220,16 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   if (flip && t >= 0.0) { t = flipped_t(t, m.b); }
   var col = textureSampleLevel(TF, S, vec2<f32>(t, 0.5), 0.0).rgb;
   if (m.r < -0.5) { col = SOLID; }
+  if (C.cy.x == 3.0) {
+    if (C.gh.z > 0.0) {
+      let e = globe_east(p);
+      col *= relief(p, cross(p, e) - e);
+    }
+    col *= daylight(p);
+  }
   // The cells' sides, then the outlines of an adaptive mesh's blocks: thicker and stronger.
   col = inked(col, max(0.45 * edge * (1.0 - block), 0.8 * block));
   col = mix(col, line.ink, 0.85 * line.a);
+  if (C.cy.x == 3.0 && C.gl.w > 0.0) { col = arrowed(col, map_arrow(ground, tall)); }
   return vec4<f32>(col, 1.0);
 }

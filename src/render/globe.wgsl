@@ -10,8 +10,11 @@ struct Find {
   tri: array<vec4<f32>, 60>,
 }
 @group(0) @binding(5) var<uniform> FIND: Find;
+@group(0) @binding(6) var WIND: texture_3d<f32>;    // (the depth, or the pressure at the ground, times (1, the wind east, north))
+@group(0) @binding(7) var GROUND: texture_2d<f32>;
 #include "sphere/find.wgsl"
 #include "render/cell_lines.wgsl"
+#include "render/globe_look.wgsl"
 
 const PI = 3.14159265358979;
 
@@ -64,6 +67,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   let m = select(select(mc, mb, near_b), ma, near_a);
   var col = textureSampleLevel(TF, S, vec2<f32>(m.r, 0.5), 0.0).rgb;
   let facing = clamp(-dot(p, rd), 0.0, 1.0);
+  if (C.gh.z > 0.0) { col *= relief(p, C.up.xyz - C.right.xyz); }
   // The cells' sides, with the other two of the three.
   if (C.r.x >= 2.0) {
     let o1 = select(f.a, f.b, near_a);
@@ -105,6 +109,8 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
   let n = cross(p, e);
   let grid = max(ruled(lat, length(vec2<f32>(dot(n, px_), dot(n, py_)))), ruled(atan2(p.y, p.x), length(vec2<f32>(dot(e, px_), dot(e, py_))) / rc) * step(abs(lat), 1.4));
   col = mix(col, vec3<f32>(0.85), 0.22 * grid * C.bg.w * smoothstep(0.05, 0.3, facing));
+  col *= daylight(p);
+  if (C.gl.w > 0.0) { col = arrowed(col, globe_arrow(p, pixel / R) * smoothstep(0.1, 0.3, facing)); }
   // Darker toward the edge, so that the disk reads as a ball.
   col *= 0.55 + 0.45 * sqrt(facing);
   return vec4<f32>(mix(C.bg.rgb, col, cover), 1.0);

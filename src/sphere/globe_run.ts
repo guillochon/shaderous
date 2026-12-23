@@ -11,6 +11,7 @@ import { bindGroupUsed, computePipeline } from '../gpu/device';
 import { assemble } from '../gpu/shaders';
 import { beginPass } from '../gpu/timing';
 import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexels, type BrushOp, type CellProbe, type Diagnostics, type SimConfig, type Simulation } from '../sim';
+import type { SnapshotGlobe } from '../io/snapshot';
 import { writeDrive } from '../hydro/drive';
 import { globeWeights, type GlobeWeights } from './fit';
 import { buildGlobe, diamondCorners, type GlobeGrid } from './grid';
@@ -102,6 +103,9 @@ export abstract class GlobeRun implements Simulation {
   protected index: GPUBuffer;
   protected M: GPUTexture[];
   protected none: GPUTexture;
+  /** The height of the ground on the map: a single texel over level ground. */
+  protected ground: GPUTexture | null = null;
+  private last: Diagnostics | null = null;
   protected stagingBusy = false;
   protected destroyed = false;
 
@@ -150,6 +154,12 @@ export abstract class GlobeRun implements Simulation {
   protected abstract encodeDiag(pass: GPUComputePassEncoder): void;
   /** The diagnostics' records, after the clock in the buffer they are read from. */
   protected abstract diagBuffer(): GPUBuffer;
+  /** The heights of the ground under the cells, from `first` in a buffer, and the highest: null where it is level. */
+  protected abstract heights(): { buffer: GPUBuffer; first: number; highest: number } | null;
+  /** Whether the star that heats the planet stands still over longitude 0 (else it goes around as the planet turns). */
+  protected abstract starStill(): boolean;
+  /** The planet's spin, radians a day. */
+  protected abstract get omega(): number;
   protected abstract diagnosticsFrom(a: Float32Array): Diagnostics;
   protected abstract previewClock(pass: GPUComputePassEncoder): void;
   protected abstract own(): GPUBuffer[];
@@ -169,7 +179,37 @@ export abstract class GlobeRun implements Simulation {
     this.writeParams();
     await this.buildHydro();
     this.reset();
+    await this.mapGround();
     return this;
+  }
+
+  private async mapGround() {
+    const h = this.heights();
+    const [w, tall] = this.displayDims;
+    this.ground = this.device.createTexture({ label: 'globe ground', size: h ? [w, tall] : [1, 1], format: 'r32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    if (!h) return;
+    const pipe = await this.pass('ground_map', { FIRST: h.first });
+    if (this.destroyed) return;
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0, bindGroupUsed(this.device, pipe, { 0: this.index, 1: h.buffer, 2: this.ground.createView() }));
+    pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(tall / 8));
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  get globeLook() {
+    return { wind: this.M[0], ground: this.ground!, at: (t: number) => this.lookAt(t) };
+  }
+  private lookAt(t: number): { relief: [number, number]; star: [number, number]; fastest: number } {
+    const h = this.heights();
+    const depth = this.last?.ranges?.[0];
+    const layer = !this.cfg.problem.globe!.air;
+    // (Mountains stand on a few cells and slope steeply; a layer's surface rises and falls over much of the planet.)
+    const relief: [number, number] = h ? [0.12 / h.highest, 1] : [layer && depth && depth[1] > depth[0] ? 0.4 / Math.max(depth[1] - depth[0], 1e-4) : 0, 0];
+    const a = this.starStill() ? 0 : -this.omega * t;
+    return { relief, star: [Math.cos(a), Math.sin(a)], fastest: Math.max(this.last?.globe?.maxWind ?? 0, 1e-6) };
   }
 
   writeParams() {
@@ -193,7 +233,7 @@ export abstract class GlobeRun implements Simulation {
   }
 
   protected resetClock() {
-    this.device.queue.writeBuffer(this.clock, 0, clockState(this.cfg));
+    this.device.queue.writeBuffer(this.clock, 0, clockState(this.cfg, this.cfg.restart?.time ?? 0, this.cfg.restart?.steps ?? 0));
   }
 
   async readBuffer(from: GPUBuffer): Promise<Float32Array> {
@@ -233,6 +273,7 @@ export abstract class GlobeRun implements Simulation {
       const a = new Float32Array(staging.getMappedRange().slice(0));
       staging.unmap();
       const diag = this.diagnosticsFrom(a);
+      this.last = diag;
       if (diag.steps === 0 && diag.dt === 0 && !this.destroyed) diag.dt = await this.previewDt();
       return diag;
     } finally {
@@ -298,6 +339,42 @@ export abstract class GlobeRun implements Simulation {
     }
   }
 
+  /** The cells row by row, and their rows' names (Snapshot.globe). */
+  protected abstract cellRows(): Promise<{ layers: number; rows: string[]; cells: Float32Array }>;
+  /** The run as it stands, to be saved: a run that starts from it goes on as this one does. */
+  async saveCells(): Promise<{ time: number; steps: number; globe: SnapshotGlobe }> {
+    const { t: time, steps } = await this.diagnostics();
+    const { layers, rows, cells } = await this.cellRows();
+    return { time, steps, globe: { info: { n: this.cfg.n, layers, rows }, cells, centers: Float32Array.from(this.grid.center) } };
+  }
+  /** The saved cells this run starts from, as a reader of their rows; null for a new run. */
+  protected savedRows(): ((name: string) => Float32Array) | null {
+    const saved = this.cfg.restart?.globe;
+    if (!saved) return null;
+    const N = this.grid.cells;
+    return (name) => {
+      const r = saved.info.rows.indexOf(name);
+      if (r < 0) throw new Error(`the saved planet has no ${name}`);
+      return saved.cells.subarray(r * N, (r + 1) * N);
+    };
+  }
+  /** The three textures of the map, four numbers a texel. */
+  async readMaps(): Promise<Float32Array[]> {
+    const [w, h] = this.displayDims;
+    const d = this.device;
+    const bufs = this.M.map(() => d.createBuffer({ size: 16 * w * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
+    const enc = d.createCommandEncoder();
+    // (A row is 16 bytes a texel, and the map 8n texels wide: a multiple of 256.)
+    this.M.forEach((t, i) => enc.copyTextureToBuffer({ texture: t }, { buffer: bufs[i], bytesPerRow: 16 * w, rowsPerImage: h }, [w, h, 1]));
+    d.queue.submit([enc.finish()]);
+    return Promise.all(bufs.map(async (b) => {
+      await b.mapAsync(GPUMapMode.READ);
+      const out = new Float32Array(b.getMappedRange().slice(0));
+      b.destroy();
+      return out;
+    }));
+  }
+
   /** The map's textures, for a test to read. */
   fieldTextures(): GPUTexture[] {
     return this.M;
@@ -320,7 +397,7 @@ export abstract class GlobeRun implements Simulation {
   destroy() {
     this.destroyed = true;
     for (const b of [...this.own(), this.params, this.globeFind, this.clock, this.clockPreview, this.bh, this.red, this.mag, this.index, this.staging]) b?.destroy();
-    for (const t of [...this.M, this.none]) t.destroy();
+    for (const t of [...this.M, this.none, this.ground]) t?.destroy();
   }
 
   // What a globe has no use for: point masses, stars, sources, debris.

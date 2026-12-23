@@ -19,7 +19,7 @@ import type { Follower, FollowOptions } from '../stream/follow';
 import type { ViewFile } from '../io/view_open';
 import { DiagHistory, drawFull, drawSpark, fmt3 } from './diag_plot';
 import { airMeasure, fieldMeasure, readout, type Measure, type Readout } from './units_view';
-import { drawAirColumn, drawAirSection } from './air_view';
+import { drawAirColumn, drawAirSection, drawZonalWind } from './air_view';
 import { airLayers } from '../sphere/flows';
 import { unitOf, type DisplaySystem } from '../units/units';
 import { ASTRO } from '../units/constants';
@@ -251,7 +251,7 @@ side.innerHTML = `
       ${['x', 'y', 'z'].map((a) => field(`Turn ${a}w`, `<input id="hvrot${a}" type="range" min="-90" max="90" step="1" />`, `row-hvrot${a}`, `Hypervolume: turn the box in the ${a}–w plane, by -90 to 90 degrees, so the peaks are taken along a turned direction of the four-dimensional box (at 90 the drawn ${a} axis is w). The cells nearest each point are read, without interpolation`, true)).join('\n      ')}
       ${field('Tilt', '<input id="cuttilt" type="range" min="0" max="90" step="1" />', 'row-cuttilt', 'A box of four or more dimensions: turn the cut’s x axis toward w, about the middle of the box, by 0 to 90 degrees (at 90 the cut shows w, y and z at the middle of x). A tilted cut samples the cells between linearly, so it is a little smoother than the grid, and its velocities along x and w are along its own turned axes', true)}
       ${field('Contours', number('ncont', `min="1" max="${MAX_CONTOURS}" step="1"`), 'row-ncont', 'How many contour lines the slice and projection views draw, or isosurfaces the volume view draws, when Contours is on (beside the color bar): evenly spaced in log |value| between the ends of the displayed range, the ends themselves left out. A range reaching zero or below is contoured in |value| over the four decades under its largest magnitude')}
-      ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still)', true)}
+      ${field('Turn with frame', '<input id="turnframe" type="checkbox" />', 'row-turnframe', 'Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning and its wake left behind, rather than the rotor standing still). A planet’s globe turns with its day', true)}
       ${field('Lensed', '<input id="lensed" type="checkbox" />', 'row-lensed', 'Volume view of a run in general relativity (gas around a black hole, or a metric that evolves: stars, black holes in orbit): follow the paths light takes, bent by gravity, in place of straight lines. A hole shows its shadow, and the far side of a disk is seen over and under it. The picture is approximate, and a chip over the view says so. The gas is drawn as fog, and with Contours on its isosurfaces, where the bent rays meet them; field lines, particles, the levels on a tool’s ball and the outline of the horizon are left out (Blocks outlines an adaptive mesh’s blocks as the bent rays meet them). Each frame is one moment of the run, as if it stood still while the light crossed it', true)}
       ${field('Sky', select('sky', opt(1, 'Grid') + opt(2, 'Stars') + opt(0, 'None')), 'row-sky', 'Lensed view: what is seen where a ray leaves the box. Grid: lines of latitude and longitude 15° apart, each quadrant of each hemisphere in its own tint, which shows how the hole turns and mirrors what lies behind it. Stars: points of light. None: the background', true)}
       ${field('Surface opacity', '<input id="isoa" type="range" min="0" max="1" step="0.005" />', 'row-isoa', 'Volume view, with Contours on: how opaque each isosurface is. Below 1 the surfaces behind show through')}
@@ -334,7 +334,10 @@ $('colorbar').innerHTML = `
     <label class="check" title="Logarithmic color scale"><input id="log" type="checkbox" />Log</label>
     <label class="check" title="Outline the blocks of an adaptive mesh, in the slice and the volume view. In the volume view, a metric evolved with the gas has its own blocks outlined in teal, and the gas’s are gray-blue where they are others"><input id="blocks" type="checkbox" checked />Blocks</label>
     <label class="check" title="Draw the boundaries of the grid’s cells, in the slice view and on a planet: each at its own size on an adaptive mesh. They show once cells are more than about 6 pixels wide: zoom in to see them"><input id="cells" type="checkbox" />Cells</label>
-    <label class="check" title="A planet’s air from the side: the mean over longitude of the wind eastward (colors) and the temperature (lines), against latitude and height"><input id="airside" type="checkbox" />Section</label>
+    <label class="check" title="Arrows of the wind on a planet, longer where it is faster (as the root of the speed). Zoom in for more of them"><input id="arrows" type="checkbox" />Wind</label>
+    <label class="check" title="Shade a planet’s heights as on a relief map, much steeper than they are: the ground where it is uneven, else the surface of the layer of fluid"><input id="relief" type="checkbox" />Relief</label>
+    <label class="check" title="Darken the planet’s night side. The star is the one that heats it, or without one a sun that stands over the equator and goes around as the planet turns"><input id="night" type="checkbox" />Night</label>
+    <label class="check" title="A planet’s air from the side: the mean over longitude of the wind eastward (colors) and the temperature (lines), against latitude and height. Of one layer of fluid, a graph of its mean wind"><input id="airside" type="checkbox" />Section</label>
     <label class="check" title="Contour lines in the slice and projection views, isosurfaces in the volume view, evenly spaced in log |value| across the displayed range (how many: View, Contours)"><input id="contours" type="checkbox" />Contours</label>
     <label class="check sub" id="fog-check" hidden title="Volume view: draw the gas as a glowing fog as well as the isosurfaces. Off (the default), the isosurfaces show alone"><input id="fog" type="checkbox" />Fog</label>
     <label class="check sub" id="exact-check" hidden title="Volume view: isosurfaces of the field’s log interpolated between cell centers. Off, of the value smoothed by a cubic B-spline, which places a surface within the cells it crosses and takes away their terraces"><input id="exact" type="checkbox" />Exact</label>
@@ -1733,6 +1736,11 @@ function syncControls() {
   syncProblemParams();
   $<HTMLInputElement>('blocks').checked = view.showBlocks;
   $<HTMLInputElement>('cells').checked = view.showCells;
+  for (const id of ['arrows', 'relief', 'night'] as const) {
+    $<HTMLInputElement>(id).checked = view[id];
+    $(id).closest('label')!.hidden = !cfg.problem.globe || (id === 'relief' && !!cfg.problem.globe.air && !sim?.globeLook?.at(0).relief[1]);
+  }
+  $<HTMLInputElement>('arrows').disabled = airInDepth(cfg, view);
   // Contours: lines in the slice and projection views, isosurfaces in the volume view (a 3D
   // run's, or an (R, z) run's revolved about its axis).
   const marching = marchedView(cfg, view);
@@ -1758,7 +1766,7 @@ function syncControls() {
   // Turning with the frame: a 3D run in a rotating frame (not a shearing box), in the volume view.
   $('row-turnframe').hidden = !frameOmega();
   $<HTMLInputElement>('turnframe').checked = view.turnWithFrame;
-  $<HTMLInputElement>('turnframe').disabled = !marching;
+  $<HTMLInputElement>('turnframe').disabled = !marching && !globeView(cfg, view);
   // Lensed: a run on the fixed Kerr metric, in the volume view.
   const lensable = lensKind(cfg, { mode: 'volume', mirrorImages: view.mirrorImages }) !== null;
   $('row-lensed').hidden = !lensable;
@@ -1796,7 +1804,7 @@ function syncControls() {
   $('row-slicepos').hidden = globe;
   // Air in many layers: the level the view is cut at, and the panel that shows it from the side.
   const air = !!cfg.problem.globe?.air;
-  $('airside').closest('label')!.hidden = !air;
+  $('airside').closest('label')!.hidden = !globe;
   // (The air in depth: a mode of its own there, the globe with all its layers over it.)
   const depth = airInDepth(cfg, view);
   $('row-level').hidden = !air || depth;
@@ -2708,6 +2716,7 @@ type ViewOpened = { level: number; fileLevel: number; blocks: number; fileBlocks
  */
 async function showView(vf: ViewFile, name: string, opts: { oneField?: boolean; faces?: boolean; settle?: boolean; maxNodes?: number }): Promise<ViewOpened> {
   const h = vf.header;
+  if (vf.variables.includes('vorticity') && h.lo[0] === -180) throw new Error('a file of a planet is not opened for viewing: Import state loads it to run');
   const groups = fileSpeciesGroups(vf.variables);
   const budget = memoryBudget();
   // Planned against the atlas the run will make (AmrSim's atlasShape): its cube of slots, not
@@ -2918,10 +2927,11 @@ async function viewProbe(points: number[][]) {
 /** Start the run from a snapshot (one read from an .athdf file), as importAthdf does. */
 async function importSnapshot(snap: Snapshot, opts: ImportOptions = {}): Promise<string[]> {
   {
-    const cubic = snap.rootSize[0] === snap.rootSize[1] && (snap.ndim < 3 || snap.rootSize[2] === snap.rootSize[0]);
+    if (snap.globe && !snap.meta?.setup) throw new Error('this file of a planet carries no setup to go on with');
+    const cubic = !!snap.globe || snap.rootSize[0] === snap.rootSize[1] && (snap.ndim < 3 || snap.rootSize[2] === snap.rootSize[0]);
     // (A spherical file's axes are r and angles: its cells, not its widths, make the run's square.)
     const width = snap.geometry === 'spherical' ? [1, 1, 1] : snap.hi.map((h, a) => h - snap.lo[a]);
-    if (!cubic ||Math.abs(width[0] - width[1]) > 1e-4 * width[0] || (snap.ndim === 3 && Math.abs(width[0] - width[2]) > 1e-4 * width[0])) {
+    if (!cubic || (!snap.globe && Math.abs(width[0] - width[1]) > 1e-4 * width[0] || (snap.ndim === 3 && Math.abs(width[0] - width[2]) > 1e-4 * width[0]))) {
       throw new Error('only square or cubic domains can be loaded');
     }
     // Our own file carries its settings. Anyone else's keeps the current ones and takes the
@@ -3637,6 +3647,9 @@ function bind() {
   });
   on('blocks', (el) => (view.showBlocks = el.checked));
   on('cells', (el) => (view.showCells = el.checked));
+  on('arrows', (el) => (view.arrows = el.checked));
+  on('relief', (el) => (view.relief = el.checked));
+  on('night', (el) => (view.night = el.checked));
   on('contours', (el) => {
     view.contours = el.checked;
     syncControls();
@@ -5730,7 +5743,8 @@ const pageColors = () => {
   return { text: color('--text', '#d6dbe6'), dim: color('--dim', '#8792a8'), line: color('--line', '#262c3a') };
 };
 function showAirSide() {
-  const on = airSide.on && !!cfg?.problem.globe?.air;
+  const on = airSide.on && !!cfg?.problem.globe;
+  airPop.querySelector('.title')!.textContent = cfg?.problem.globe?.air ? 'Mean wind eastward, and temperature, by latitude and height' : 'Mean wind eastward, by latitude';
   $<HTMLInputElement>('airside').checked = on;
   if (airPop.hidden === !on) return;
   airPop.hidden = !on;
@@ -5741,21 +5755,19 @@ function showAirSide() {
 /** Read the section again as the run goes on, at most five times a second. Called once per frame. */
 function updateAirSide(now: number) {
   const s = sim;
-  if (airPop.hidden || airSide.busy || !s?.readSection || now - airSide.asked < 200) return;
+  if (airPop.hidden || airSide.busy || !(s?.readSection || s?.readZonal) || now - airSide.asked < 200) return;
   if (airSide.of === s && airSide.t === lastDiag?.t) return;
   airSide.busy = true;
   airSide.asked = now;
   const t = lastDiag?.t ?? NaN;
-  s.readSection().then(
-    (section) => {
-      airSide.busy = false;
-      if (!section || s !== sim || airPop.hidden) return;
-      airSide.of = s;
-      airSide.t = t;
-      drawAirSection(airPop.querySelector('canvas')!, section, airSpeed(), pageColors());
-    },
-    () => (airSide.busy = false),
-  );
+  const shown = async () => {
+    const draw = s.readZonal ? await s.readZonal().then((wind) => (c: HTMLCanvasElement) => drawZonalWind(c, wind, airSpeed(), pageColors())) : await s.readSection!().then((section) => section && ((c: HTMLCanvasElement) => drawAirSection(c, section, airSpeed(), pageColors())));
+    if (!draw || s !== sim || airPop.hidden) return;
+    airSide.of = s;
+    airSide.t = t;
+    draw(airPop.querySelector('canvas')!);
+  };
+  shown().catch(() => {}).finally(() => (airSide.busy = false));
 }
 
 /** Keep a pinned readout with what it follows: beside it on the screen, and read again as the run goes on. Called once per frame. */
@@ -8580,8 +8592,9 @@ let stepsSubmitted = 0;
  * come five times a second; the view turns every frame.
  */
 let timeMark: { t: number; dt: number; submitted: number } | null = null;
-/** The rotating frame's angular velocity, for the view's turn: a 3D run in one (not a shearing box), else null. */
+/** The rotating frame's angular velocity, for the view's turn: a 3D run in one (not a shearing box) or a planet, else null. */
 function frameOmega(): number[] | null {
+  if (cfg?.problem.globe) return cfg.problem.globe.omega ? [0, 0, cfg.problem.globe.omega] : null;
   if (!cfg || cfg.ndim !== 3 || cfg.problem.shear) return null;
   const w = rotationOf(cfg).slice(0, 3);
   return w.some((x) => x !== 0) ? w : null;

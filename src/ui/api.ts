@@ -352,6 +352,8 @@ function snapshotArrays(s: Snapshot): [string, Int32Array | Float32Array][] {
   if (s.faces) out.push(['faces', s.faces]);
   if (s.quantum) out.push(['quantum', s.quantum]);
   if (s.eint) out.push(['eint', s.eint]);
+  if (s.globe) out.push(['globe.cells', s.globe.cells]);
+  if (s.globe?.centers) out.push(['globe.centers', s.globe.centers]);
   return out;
 }
 
@@ -1544,7 +1546,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
         current();
         const { snap, stem } = await app.snapshot({ deferPressure: !!opts.deferPressure });
         heldSnapshot = snap;
-        const { levels: _l, locations: _p, data: _d, faces: _f, quantum: _q, pressureAt: _a, eint: _e, ...header } = snap;
+        const { levels: _l, locations: _p, data: _d, faces: _f, quantum: _q, pressureAt: _a, eint: _e, globe, ...rest } = snap;
+        const header = { ...rest, ...(globe ? { globe: { info: globe.info } } : {}) };
         const arrays = snapshotArrays(snap).map(([key, a]) => ({ key, type: a instanceof Int32Array ? 'int32' : 'float32', length: a.length }));
         return { name: `${stem}-t${+snap.time.toPrecision(4)}.athdf`, header, arrays };
       }),
@@ -1604,6 +1607,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
           else if (key === 'locations') snap.locations = a as Int32Array;
           else if (key === 'faces') snap.faces = a as Float32Array;
           else if (key === 'quantum') snap.quantum = a as Float32Array;
+          else if (key === 'globe.cells') snap.globe = { info: snap.globe!.info, cells: a as Float32Array };
+          else if (key === 'globe.centers') continue;
           else if (key.startsWith('data.')) snap.data[key.slice(5)] = a as Float32Array;
           else throw new Error(`a snapshot has no array "${key}"`);
         }

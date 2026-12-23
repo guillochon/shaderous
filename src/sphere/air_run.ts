@@ -22,6 +22,8 @@ const DIAG_SPAN = 1024;
 const SIDE_BYTES = 144 + 60 + 60; // a cell and layer: six sides, its slopes, three fluxes
 const CELL_BYTES = 288;
 const UNIFORM = 96;
+/** The rows of each saved layer (Snapshot.globe), before the vapor. */
+const AIR_ROWS = ['mass', 'momentumX', 'momentumY', 'momentumZ', 'heat'];
 /** Bands of latitude of the mean over longitude (readSection). */
 export const AIR_BANDS = 90;
 
@@ -231,6 +233,18 @@ export class AirRun extends GlobeRun {
     return (86.4 * this.air.radius) / this.air.speed;
   }
 
+  /** The highest ground (its potential), 0 where all of it is level. */
+  private highest = 0;
+  protected heights() {
+    return this.highest > 0 ? { buffer: this.b.ground, first: 0, highest: this.highest } : null;
+  }
+  protected starStill(): boolean {
+    return this.air.drive?.pattern === 'locked';
+  }
+  get omega(): number {
+    return this.air.omega;
+  }
+
   /** The initial state: the setup's, as means over the cells. */
   reset() {
     const { grid, air } = this;
@@ -244,6 +258,8 @@ export class AirRun extends GlobeRun {
     for (let k = 0; k < K; k++) std.set([sigma[k + 1] - sigma[k], sigma[k + 1], sigma[k + 1] ** air.kappa, this.std.pi[k], this.std.heat[k], this.std.phi[k]], 8 * k);
     d.queue.writeBuffer(this.b.std, 0, std);
     d.queue.writeBuffer(this.b.ground, 0, Float32Array.from(m.ground));
+    this.highest = 0;
+    for (const b of m.ground) if (b > this.highest) this.highest = b;
     this.cur = 0;
     d.queue.writeBuffer(this.U[0], 0, Float32Array.from(m.u));
     d.queue.writeBuffer(this.H[0], 0, Float32Array.from(m.h));
@@ -252,11 +268,50 @@ export class AirRun extends GlobeRun {
       d.queue.writeBuffer(this.wet.uniform, 0, moistUniform(air.moist, air));
       d.queue.writeBuffer(this.b.ps, 0, new Float32Array(2 * grid.cells));
     }
+    this.loadSaved();
     const drive = driveOf(air);
     if (drive) d.queue.writeBuffer(this.b.drive, 0, driveTable(drive).uniform);
     this.writeUniforms();
     this.resetClock();
     this.drawMap();
+  }
+
+  /** The saved cells over the setup's, whose standard levels the run keeps. */
+  private loadSaved() {
+    const saved = this.savedRows();
+    if (!saved) return;
+    const N = this.grid.cells;
+    const d = this.device;
+    const u = new Float32Array(4 * N);
+    for (let k = 0; k < this.air.layers; k++) {
+      const rows = AIR_ROWS.map((r) => saved(`${r}.${k}`));
+      for (let c = 0; c < N; c++) for (let i = 0; i < 4; i++) u[4 * c + i] = rows[i][c];
+      d.queue.writeBuffer(this.U[0], 16 * N * k, u);
+      d.queue.writeBuffer(this.H[0], 4 * N * k, rows[4] as Float32Array<ArrayBuffer>);
+      if (this.wet) d.queue.writeBuffer(this.wet.V[0], 4 * N * k, saved(`vapor.${k}`) as Float32Array<ArrayBuffer>);
+    }
+    if (this.wet) d.queue.writeBuffer(this.b.ps, 4 * N, saved('rain') as Float32Array<ArrayBuffer>);
+  }
+  protected async cellRows() {
+    const N = this.grid.cells;
+    const K = this.air.layers;
+    const { u, h } = await this.readState();
+    const wet = await this.readWater();
+    const each = wet ? 6 : 5;
+    const cells = new Float32Array((each * K + (wet ? 1 : 0)) * N);
+    const rows: string[] = [];
+    for (let k = 0; k < K; k++) {
+      const at = each * k * N;
+      for (let c = 0; c < N; c++) for (let i = 0; i < 4; i++) cells[at + i * N + c] = u[4 * (k * N + c) + i];
+      cells.set(h.subarray(k * N, (k + 1) * N), at + 4 * N);
+      if (wet) cells.set(wet.q.subarray(k * N, (k + 1) * N), at + 5 * N);
+      rows.push(...AIR_ROWS.map((r) => `${r}.${k}`), ...(wet ? [`vapor.${k}`] : []));
+    }
+    if (wet) {
+      cells.set(wet.rain, each * K * N);
+      rows.push('rain');
+    }
+    return { layers: K, rows, cells };
   }
 
   private writeUniforms() {

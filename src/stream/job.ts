@@ -38,7 +38,7 @@ export function snapshotReader(s: Snapshot): AthdfReader {
     variables,
     hasFaces: false,
     facesPerBlock: 0,
-    header: () => ({ ...s, data: {}, faces: undefined, particles: undefined, quantum: undefined }),
+    header: () => ({ ...s, data: {}, faces: undefined, particles: undefined, quantum: undefined, globe: undefined }),
     read: (name, b0, b1) => s.data[name]!.subarray(b0 * cells, b1 * cells),
     readSlab: (name, block, z, y, x) => {
       const [bx, by] = s.blockSize;
@@ -52,6 +52,7 @@ export function snapshotReader(s: Snapshot): AthdfReader {
     readParticles: () => null,
     readSpacetime: () => null,
     readQuantum: () => null,
+    readGlobe: () => null,
     finish: (t) => t,
     close: () => {},
   };

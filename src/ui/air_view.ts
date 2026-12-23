@@ -134,6 +134,61 @@ export function drawAirSection(canvas: HTMLCanvasElement, s: AirSection, speed: 
   g.fillText('m/s', cx + 12, y0 + 16);
 }
 
+/** The mean wind east of one layer of fluid against latitude, north up. `speed`: m/s to a code unit. */
+export function drawZonalWind(canvas: HTMLCanvasElement, wind: Float32Array, speed: number, colors: AirColors) {
+  const r = readyCanvas(canvas);
+  if (!r) return;
+  const { g, w, h } = r;
+  const [x0, y0, x1, y1] = [34, 6, w - 12, h - 18];
+  let [lo, hi] = [0, 0];
+  for (const v of wind) if (!Number.isNaN(v)) [lo, hi] = [Math.min(lo, v * speed), Math.max(hi, v * speed)];
+  // (Ends of the scale that hold the wind both ways, and always zero.)
+  const end = roundUp(Math.max(hi, -lo, 1));
+  lo = lo < -0.02 * end ? -roundUp(-lo) : 0;
+  hi = hi > 0.02 * end ? roundUp(hi) : 0;
+  const x = (v: number) => x0 + ((x1 - x0) * (v - lo)) / (hi - lo);
+  const y = (lat: number) => y1 - (y1 - y0) * (lat / 180 + 0.5);
+  const rule = (a: [number, number], b: [number, number]) => {
+    g.beginPath();
+    g.moveTo(...a);
+    g.lineTo(...b);
+    g.stroke();
+  };
+  g.strokeStyle = colors.line;
+  g.lineWidth = 1;
+  g.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
+  g.fillStyle = colors.dim;
+  g.textAlign = 'right';
+  g.textBaseline = 'middle';
+  for (const [lat, name] of [[60, '60°N'], [30, '30°N'], [0, '0°'], [-30, '30°S'], [-60, '60°S']] as const) {
+    rule([x0, y(lat)], [x1, y(lat)]);
+    g.fillText(name, x0 - 3, y(lat));
+  }
+  g.textBaseline = 'top';
+  if (lo <= 0) {
+    g.textAlign = 'left';
+    g.fillText(`${lo}`, x0, y1 + 4);
+  }
+  g.textAlign = 'right';
+  g.fillText(`${hi} m/s`, x1, y1 + 4);
+  g.textAlign = 'center';
+  if (x(0) > x0 + 30 && x(0) < x1 - 50) g.fillText('0', x(0), y1 + 4);
+  g.strokeStyle = colors.dim;
+  rule([x(0), y0], [x(0), y1]);
+  g.strokeStyle = COLUMN_COLORS.wind;
+  g.lineWidth = 1.5;
+  g.beginPath();
+  let on = false;
+  wind.forEach((v, b) => {
+    if (Number.isNaN(v)) return;
+    const at: [number, number] = [x(v * speed), y(((b + 0.5) / wind.length - 0.5) * 180)];
+    if (on) g.lineTo(...at);
+    else g.moveTo(...at);
+    on = true;
+  });
+  g.stroke();
+}
+
 function heightAxis(g: CanvasRenderingContext2D, x0: number, y0: number, y1: number) {
   g.textAlign = 'right';
   g.textBaseline = 'middle';

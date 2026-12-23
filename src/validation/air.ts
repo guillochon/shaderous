@@ -4,13 +4,18 @@ import type { Problem } from '../problems/types';
 import { RefAtmosphere } from '../reference/atmosphere';
 import { configFor, readTexels, type SimConfig } from '../sim';
 import { cyclone } from '../sphere/cyclone';
-import { airFlow } from '../sphere/flows';
+import { airFlow, globeFlow } from '../sphere/flows';
+import { NO_FORCING } from '../sphere/forcing';
+import type { GlobeRun } from '../sphere/globe_run';
+import { SphereRun } from '../sphere/sphere_run';
+import { readAthdf, writeAthdf } from '../io/athdf';
+import { capture, restartFrom } from '../io/capture';
 import { airLevels, jablonowski, restingAir, ullrich, type AirSpec } from '../sphere/air';
 import { terrainHeights } from '../sphere/terrain';
 import { airColumn, AirRun } from '../sphere/air_run';
 import { globeCellAt, type GlobeGrid } from '../sphere/grid';
 import { airVolumeDims } from '../sphere/shape';
-import { layer } from './globe';
+import { globeProblem, layer } from './globe';
 import type { TestDef } from './tests';
 
 export function airProblem(air: AirSpec, tEnd = Infinity): Problem {
@@ -152,6 +157,60 @@ export const AIR_TESTS: TestDef[] = [
         AirRun.scratch = before;
       }
       return { pass: m.mass < 3e-5 && m.momentum < 1e-4 && m.heat < 3e-5 && m.vapor < 1e-4 && m.rain < 0.01 && m.most_rain_mm_day > 1 && m.differ_by_groups === 0, metrics: m };
+    },
+  },
+  {
+    id: 'air-restart',
+    name: 'Planet: saved, read back from its file and gone on with',
+    criterion: 'Moist air driven over the Earth\'s land (n = 16, 10 layers), a layer of fluid with dye and a mountain (n = 16), and one stirred by random eddies (n = 16), each saved after 21 steps to an .athdf file, read back and stepped 21 more: every number of the state is within 2e-6 of the largest of its kind in the run that went on, at the same time and step',
+    async run(gpu) {
+      const m: Record<string, number> = {};
+      let pass = true;
+      const water = globeFlow({ flow: 'mountain' });
+      const air = airFlow({ flow: 'climate', moist: true, terrain: 'earth', layers: 10 });
+      const problems = {
+        air: airProblem(air, 5),
+        stirred: globeProblem({ ...water, forcing: { ...NO_FORCING, stir: 1e-3, eddies: 12 } }, 5),
+        layer: globeProblem({ ...water, dye: (_x, _y, z) => (z > 0 ? 1 : 0) }, 5),
+      };
+      for (const [name, problem] of Object.entries(problems)) {
+        const cfg = configFor(problem, 16, {});
+        const make = (c: SimConfig): Promise<GlobeRun> => (problem.globe!.air ? AirRun.create(gpu, c) : SphereRun.create(gpu, c));
+        const go = (s: GlobeRun, count: number) => {
+          const enc = gpu.device.createCommandEncoder();
+          s.encodeSteps(enc, count);
+          gpu.device.queue.submit([enc.finish()]);
+        };
+        const whole = await make(cfg);
+        go(whole, 21);
+        const file = await readAthdf(await writeAthdf(await capture(whole), undefined, 1));
+        go(whole, 21);
+        const a = await whole.saveCells();
+        whole.destroy();
+        const again = await make({ ...cfg, ...restartFrom(file, problem, false, 16) });
+        go(again, 21);
+        const b = await again.saveCells();
+        again.destroy();
+        const { info, cells } = a.globe;
+        const N = cells.length / info.rows.length;
+        const most: Record<string, number> = {};
+        const off: Record<string, number> = {};
+        info.rows.forEach((row, r) => {
+          const kind = row.split('.')[0].replace(/[XYZ]$/, '');
+          for (let i = r * N; i < (r + 1) * N; i++) {
+            most[kind] = Math.max(most[kind] ?? 0, Math.abs(cells[i]));
+            off[kind] = Math.max(off[kind] ?? 0, Math.abs(cells[i] - b.globe.cells[i]));
+          }
+        });
+        for (const k of Object.keys(most)) {
+          m[`${name}_${k}`] = off[k] / Math.max(most[k], 1e-30);
+          pass &&= m[`${name}_${k}`] < 2e-6;
+        }
+        m[`${name}_time`] = b.time / a.time - 1;
+        m[`${name}_steps`] = b.steps - a.steps;
+        pass &&= Math.abs(m[`${name}_time`]) < 1e-6 && b.steps === a.steps && a.steps === 42;
+      }
+      return { pass, metrics: m };
     },
   },
   {

@@ -222,6 +222,9 @@ by `npm run gen`.
 | `levelkm` | The view | A planet’s air in many layers: `level` is a height above sea level in km |
 | `airvol` | The view | With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero |
 | `airx` | The view | With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius) |
+| `arrows` | The view | A planet’s globe and map: arrows of the wind, longer for a faster one (as the root of the speed). Zooming in shows more of them |
+| `relief` | The view | A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, else the surface of a layer of fluid. Air over level ground has none |
+| `night` | The view | A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns |
 | `parts` | The view | Draw the light particles over the gas |
 | `contours` | The view | Contour lines (isosurfaces in the volume view) |
 | `ncont` | The view | How many contours |
@@ -234,7 +237,7 @@ by `npm run gen`.
 | `nflines` | The view | How many field lines |
 | `flfloor` | The view | Field lines end where \|B\| falls below this fraction of the largest \|B\|, and start only where it is above twice that (default 0.01): lower it to follow a weak field farther out, such as to the surface of a star |
 | `mirror` | The view | Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane) |
-| `turn` | The view | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind) |
+| `turn` | The view | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind). A planet’s globe turns with its day |
 | `lens` | The view | Volume view of a run in general relativity (gas on a black hole’s Kerr metric; a stored metric or one that evolves, as stars’ and black holes’ in orbit, on a cubic box): the picture’s rays are the paths light takes, so a hole shows its shadow and the far side of a disk is seen over it. The picture is approximate, and a chip over it and on screenshots and movies says so: an evolving metric is read from a copy of at most 128 cells across the box, and continued outside it as one mass’s. The gas is drawn as fog, with its isosurfaces where `contours` is on; field lines, particles and the outline of the horizon are not drawn (the blocks of an adaptive mesh are outlined along the bent rays). Each frame is one moment of the run, as if it stood still while the light crossed it |
 | `sky` | The view | With `lensed`: what a ray that leaves the box shows. 0 the background, 1 (the default) a grid of latitude and longitude lines 15° apart with each quadrant of each hemisphere in its own tint, 2 stars |
 | `cmap` | The view | Colormap |
@@ -832,6 +835,9 @@ carries each under the key in the second column:
 | `atHeight` | `levelkm` | A planet’s air in many layers: `level` is a height above sea level in km |
 | `airVolume` | `airvol` | With `mode` `volume`, a planet’s air in many layers: see the air in depth over the globe, as fog (`opacity`) or as surfaces of equal value (`contours`), and not cut at `level`. A field of either sign is as opaque as it is far from zero |
 | `airHeight` | `airx` | With `airVolume`: how many times taller than it is the air is drawn (40 by default; at 1 the Earth’s air is a skin of 1/200 of its radius) |
+| `arrows` | `arrows` | A planet’s globe and map: arrows of the wind, longer for a faster one (as the root of the speed). Zooming in shows more of them |
+| `relief` | `relief` | A planet’s globe and map: shade the heights as on a relief map, much steeper than they are: the ground where it is uneven, else the surface of a layer of fluid. Air over level ground has none |
+| `night` | `night` | A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns |
 | `showParticles` | `parts` | Draw the light particles over the gas |
 | `contours` | `contours` | Contour lines (isosurfaces in the volume view) |
 | `nContours` | `ncont` | How many contours |
@@ -844,7 +850,7 @@ carries each under the key in the second column:
 | `fieldLineCount` | `nflines` | How many field lines |
 | `fieldLineFloor` | `flfloor` | Field lines end where \|B\| falls below this fraction of the largest \|B\|, and start only where it is above twice that (default 0.01): lower it to follow a weak field farther out, such as to the surface of a star |
 | `mirrorImages` | `mirror` | Show the whole configuration (on by default): an octant (or 2D quadrant) of a mirror-symmetric run with its mirror images; an axisymmetric (R, z) run’s slice across its axis, R from -R_max to R_max (v_R, v_φ, B_R, B_φ and the vorticity change sign on the far side, as the components in the plane) |
-| `turnWithFrame` | `turn` | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind) |
+| `turnWithFrame` | `turn` | Volume view of a run in a rotating frame: turn the box at the frame’s rate, so the picture is the one a camera at rest sees (a rotor turning, its wake left behind). A planet’s globe turns with its day |
 | `lensed` | `lens` | Volume view of a run in general relativity (gas on a black hole’s Kerr metric; a stored metric or one that evolves, as stars’ and black holes’ in orbit, on a cubic box): the picture’s rays are the paths light takes, so a hole shows its shadow and the far side of a disk is seen over it. The picture is approximate, and a chip over it and on screenshots and movies says so: an evolving metric is read from a copy of at most 128 cells across the box, and continued outside it as one mass’s. The gas is drawn as fog, with its isosurfaces where `contours` is on; field lines, particles and the outline of the horizon are not drawn (the blocks of an adaptive mesh are outlined along the bent rays). Each frame is one moment of the run, as if it stood still while the light crossed it |
 | `sky` | `sky` | With `lensed`: what a ray that leaves the box shows. 0 the background, 1 (the default) a grid of latitude and longitude lines 15° apart with each quadrant of each hemisphere in its own tint, 2 stars |
 | `colormap` | `cmap` | A name from `describe().colormaps` |

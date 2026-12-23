@@ -31,6 +31,9 @@ What changed in each release of Shaderous. A release's section here is the body 
   `air-moist-climate` validation tests.
 - **Profiles on a planet.** The Profile tool and `profile()` work on the globe and its map: a line is an arc of a great circle, and its part behind the globe is
   hidden.
+- **Planets: wind, relief, night, and saved states.** The globe and the map can show arrows of the wind, the relief of the land or of a layer's surface, and the night side,
+  and the globe can turn as seen from space. One layer of fluid gets a graph of its mean wind against latitude. Export and Import state, checkpoints and `--from` now work on a planet: a run
+  goes on from its file exactly (the `air-restart` validation test). Other programs read the file as a map of longitude and latitude.
 - **Mountains on a planet.** The ground of a planet can be level, a lone mountain, or the Earth's land (from NOAA's ETOPO1), under one layer of fluid or under
   air in many layers. Two presets: `mountain-waves`, the wind over a mountain of Williamson et al. (1992), and `earth-mountains`, the heated
   Earth with Tibet, the Rocky Mountains and the Andes in the way of its winds. A new field shows the height of a layer's surface.

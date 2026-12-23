@@ -13,6 +13,10 @@ import { holdStorm, longestStep, NO_FORCING, packForcing, type GlobeForcing } fr
 import { globeSlots, GlobeRun, groups, WG, type Pipe } from './globe_run';
 
 const DIAG_REC = 20;
+/** Bands of latitude of the mean wind (readZonal). */
+const ZONAL_BANDS = 90;
+/** The rows of a saved layer (Snapshot.globe), before the dye. */
+const LAYER_ROWS = ['depth', 'momentumX', 'momentumY', 'momentumZ'];
 
 export class SphereRun extends GlobeRun {
   readonly spec: GlobeSpec;
@@ -30,6 +34,7 @@ export class SphereRun extends GlobeRun {
   private indexed = false;
   /** Whether the ground under the layer is uneven. */
   private uneven = false;
+  private highest = 1e-9;
   private p!: Record<'rates' | 'reduce' | 'clock' | 'clockPreview' | 'predict' | 'flux' | 'update' | 'diag' | 'index' | 'map' | 'dyeSide' | 'dyeFlux' | 'dyeUpdate' | 'brush', Pipe>;
   private g!: { rates: GPUBindGroup[]; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; predict: GPUBindGroup[]; flux: GPUBindGroup; update: GPUBindGroup[]; diag: GPUBindGroup[]; index: GPUBindGroup; map: GPUBindGroup[]; dyeSide: GPUBindGroup[]; dyeFlux: GPUBindGroup | null; dyeUpdate: GPUBindGroup[]; brush: GPUBindGroup[] };
 
@@ -66,7 +71,11 @@ export class SphereRun extends GlobeRun {
     const under = this.spec.ground?.(cfg.params);
     const nbr = new Uint32Array((under ? 7 : 6) * cells);
     nbr.set(Uint32Array.from(grid.nbr));
-    if (under) new Float32Array(nbr.buffer).set(bedMeans(grid, under), 6 * cells);
+    if (under) {
+      const bed = bedMeans(grid, under);
+      for (const b of bed) if (b > this.highest) this.highest = b;
+      new Float32Array(nbr.buffer).set(bed, 6 * cells);
+    }
     this.uneven = !!under;
     this.b = {
       side: buf('side values', 96 * cells),
@@ -87,6 +96,16 @@ export class SphereRun extends GlobeRun {
 
   static async create(gpu: Gpu, cfg: SimConfig): Promise<SphereRun> {
     return new SphereRun(gpu, cfg).begin();
+  }
+
+  protected heights() {
+    return this.uneven ? { buffer: this.b.nbr, first: 6 * this.grid.cells, highest: this.highest } : null;
+  }
+  protected starStill(): boolean {
+    return this.forcing.heat === 'locked';
+  }
+  get omega(): number {
+    return this.spec.omega;
   }
 
   protected longest(): number {
@@ -138,6 +157,16 @@ export class SphereRun extends GlobeRun {
     const m = globeMeans(this.grid, this.spec.init(this.cfg.params));
     let s = 0;
     for (let c = 0; c < this.grid.cells; c++) s += m[4 * c] * this.grid.area[c];
+    const saved = this.savedRows();
+    if (saved) {
+      const names = LAYER_ROWS.map(saved);
+      for (let c = 0; c < this.grid.cells; c++) for (let i = 0; i < 4; i++) m[4 * c + i] = names[i][c];
+      if (this.cfg.restart!.globe!.info.rows.includes('dye')) {
+        this.makeDye();
+        this.device.queue.writeBuffer(this.dye!.D[0], 0, saved('dye') as Float32Array<ArrayBuffer>);
+      }
+      return this.load(Float32Array.from(m), s / (4 * Math.PI));
+    }
     const dye = this.spec.dye?.(this.cfg.params);
     if (dye) this.makeDye();
     if (this.dye) {
@@ -192,6 +221,29 @@ export class SphereRun extends GlobeRun {
   /** The dye's share of each cell's fluid, or null where the layer carries none. */
   async readDye(): Promise<Float32Array | null> {
     return this.dye ? this.readBuffer(this.dye.D[this.cur]) : null;
+  }
+  /** The mean over longitude of the wind east (code units), in bands of latitude from the south: NaN where a band holds no cell. */
+  async readZonal(): Promise<Float32Array> {
+    const u = await this.readState();
+    const { center, area, cells } = this.grid;
+    const sum = new Float64Array(ZONAL_BANDS);
+    const weight = new Float64Array(ZONAL_BANDS);
+    for (let c = 0; c < cells; c++) {
+      const [x, y, z] = [center[3 * c], center[3 * c + 1], center[3 * c + 2]];
+      const r = Math.hypot(x, y);
+      const b = Math.min(ZONAL_BANDS - 1, Math.floor((Math.asin(Math.max(-1, Math.min(1, z))) / Math.PI + 0.5) * ZONAL_BANDS));
+      if (r > 1e-6) sum[b] += (area[c] * (x * u[4 * c + 2] - y * u[4 * c + 1])) / (r * u[4 * c]);
+      weight[b] += area[c];
+    }
+    return Float32Array.from(sum, (s, b) => (weight[b] > 0 ? s / weight[b] : NaN));
+  }
+  protected async cellRows() {
+    const N = this.grid.cells;
+    const [u, dye] = [await this.readState(), await this.readDye()];
+    const cells = new Float32Array((dye ? 5 : 4) * N);
+    for (let c = 0; c < N; c++) for (let i = 0; i < 4; i++) cells[i * N + c] = u[4 * c + i];
+    if (dye) cells.set(dye, 4 * N);
+    return { layers: 0, rows: [...LAYER_ROWS, ...(dye ? ['dye'] : [])], cells };
   }
   protected encodeMap(pass: GPUComputePassEncoder) {
     pass.setPipeline(this.p.map);

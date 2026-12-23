@@ -6491,7 +6491,19 @@ One layer can make Jupiter's jet at the equator blow eastward, as
 At $`n = 64`$ with the same eddies, cooling in 30 days gives 139 m/s eastward at day 600, and a drag of
 100 days in its place gives 32.
 
-**Limits.** One layer has no temperature, moisture or height. There are no saves or restarts, and
+**Reading the picture.** Three options draw over the colors, on the globe and on the map, of one layer or of many. *Wind* (`view.arrows`) draws arrows on a lattice
+some 36 to 72 pixels wide, their length as the square root of the speed over the fastest. *Relief* (`view.relief`) shades the slope of the ground where a planet has
+mountains, and otherwise that of the layer's surface; heights are interpolated between the three cells around a point, and steepened until they show, so the shading has no scale. *Night*
+(`view.night`) darkens the side away from the star: the star that heats the planet, or for others one that goes around once a turn above the equator (no seasons). *Turn with frame* turns the globe as a watcher
+in space sees it. *Section* graphs the mean wind to the east in 90 bands of latitude, weighed by the cells' areas.
+
+**Saves.** A state file (`.athdf`) of a planet holds every cell's depth and momentum, and the dye, in the grid's own order (`ShaderousGlobe`, a row a variable, with the rows' names and the grid's size in `ShaderousGlobeInfo`,
+and the cells' places in `ShaderousGlobeCenters`). A run goes on from these. The file's ordinary block is the map of longitude and latitude, in degrees, for other readers:
+depth, wind east and north, and vorticity. A restart must be on the grid that the file was saved on. The file keeps the count of
+steps, which the random eddies are drawn from. In the test `air-restart` the run that was saved and the one restarted from its file agree in every number of the state 21 steps later: moist air over the Earth's land, a layer with
+dye over a mountain, and a layer stirred by random eddies.
+
+**Limits.** One layer has no temperature, moisture or height. There is
 no adaptive mesh. With no drag or cooling, nothing dissipates but the scheme: threads of vorticity are lost
 at the size of a cell.
 
@@ -6651,7 +6663,8 @@ scale, on both sides of zero for such a field; the other views space their conto
 texture with the state, to its own precision of 0.0005 of the color range.
 
 **Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Only the driven flows are heated,
-so the jets of `storms` run down and nothing renews them. No clouds, ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes, no saves or restarts.
+so the jets of `storms` run down and nothing renews them. No clouds, ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes: a storm put into many layers would need a temperature in balance with its wind at every height, or it rings.
+A state file holds each layer's mass, momentum and heat, and the vapor and rain of moist air, as section 32 says of one layer; its map is at the level the view is cut at.
 
 ## References
 
