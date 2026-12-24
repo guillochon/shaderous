@@ -5,7 +5,7 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
-## Unreleased
+## 0.6.0 (2026-12-23)
 
 ### Added
 
@@ -107,6 +107,15 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Changed
 
+- **The page loads faster.** On a repeat visit the default setup takes its first step after about 0.9 s, where it took 2.9 s, and on
+  a first visit over a slow connection after 8.5 s, where it took 22 s. The default page downloads 1.5 MB in place of 2.8 MB.
+  Setups that burn, refine their mesh or evolve a metric gain 7 to 12 s on a first visit. Magnetic setups gain only on
+  later visits. Presets compile when they are asked for, and tables and shaders load side by side.
+- **A download that fails says so.** A table or a piece of code that does not arrive gives a clear message, and a table can be
+  tried again.
+- **The solvers share more code.** The uniform grid, the adaptive mesh, the boxes of four to six dimensions and the planets
+  share what they do alike, in 890 fewer lines. The results are the same to the bit in every case compared, and the
+  steps take as long as before.
 - **Controls that a run cannot use are hidden.** A view control is grayed out only where another choice of view would make
   it work. The rest are left out: Blocks without an adaptive mesh, the units of a setup that has none, the volume view's
   settings in a plain 2D run, and the tools that the gas cannot take.

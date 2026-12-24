@@ -84,14 +84,16 @@ src/
                of white dwarf matter, hydrogen and helium and the ANEOS materials (aneos/),
                loaded only when a run uses them (tables.ts). table.ts loads and binds all three
                and has the Hermite basis (table_tex.wgsl on the GPU); the free-energy lookup and
-               its solve for T (table.wgsl) are the first two's, ANEOS's its own (aneos.wgsl)
+               its solve for T (table.wgsl) are the first two's, ANEOS's its own (aneos.wgsl);
+               pair_worker.ts builds the table of two ANEOS materials
   gravity/     multigrid passes, multipole boundary, half-kick corrector, point masses, sinks
   pressure/    the implicit pressure step: its multigrid for alpha p - div(beta grad p) = b,
                the face velocities it corrects, and their passes for the liquid and the gas
   radiation/   gray M1 radiation transport: advection, the implicit exchange with the gas,
                escape and diagnostics
   mhd/         constrained transport, HLLD, the field's passes on blocks
-  burn/        the nuclear network surrogate and its reference network
+  burn/        the nuclear network surrogate, its weights (aprox13_weights.bin) and its
+               reference network
   debris/      bound and unbound mass, and the giant-impact census (impact.ts)
   cooling/     WGSL cooling functions and their float64 mirrors
   opacity/     opacity modules, for cooling and radiation transport
@@ -120,12 +122,14 @@ src/
                layers, fuzzy dark matter), exact and linear solutions, the exact Riemann solver
   units/       physical constants, unit systems, composition
   validation/  the in-page validation suite (validate.html)
-  io/          snapshots, Athena++ HDF5 reader and writer, checkpoints, capture
+  io/          snapshots, Athena++ HDF5 reader and writer, checkpoints, capture, and the
+               loading of data files (asset.ts)
   stream/      a run streamed live to people who watch
   ui/          the simulator front end, shareable links
   schema/      the generated schema and doc tables (`npm run gen`, below)
   create.ts    picks the solver of a run (below)
   domain.ts    the grid and its box; spherical.ts and cosmo.ts, coordinates and expansion
+  sim_base.ts  what the solvers do alike on the CPU (below)
   sim.ts       SimConfig and the Simulation interface; owns the textures and encodes a
                uniform-grid step
 tests/         unit/ (Vitest, Node) and gpu/ (Playwright, real GPU)
@@ -148,7 +152,35 @@ interface that the page and the tools use:
 | `SimN` (`hyper/sim_n.ts`) | a box of four to six dimensions ([numerics.md](numerics.md#34-boxes-of-four-to-six-dimensions)) |
 | `SphereRun`, `AirRun` (`sphere/`) | weather on a globe, in one layer or many ([numerics.md](numerics.md#32-weather-on-a-globe)) |
 
+The solvers keep their own steps and shaders, and share the code around them through base classes:
+
+- `SimBase` (`sim_base.ts`), under all of them, holds the clock, waits for diagnostics and steps a run to its end time.
+- `GridSim` (`sim.ts`), under `Sim` and `AmrSim`, has the point masses, sources, brushes, settling of stars, the
+  readback of the diagnostics and the packs of a live stream.
+- `PlainSim` (`sim_base.ts`), under `SimN` and the globes, has their simpler diagnostics and empty versions of the
+  tools that they do not take.
+
+A field that a base class holds must not be declared again in a subclass: the second declaration would clear the value
+that the base's constructor set. Smaller shared parts are `readBack` and `readBuffer` (`gpu/device.ts`), which read a buffer
+back to the CPU; the V-cycle of both uniform-grid multigrids (`gpu/vcycle.ts`); `RadRun` (`radiation/passes.ts`), under the
+radiation of both grids; and WGSL that several passes include (`hydro/riemann/hllc_core.wgsl`, `amr/dphi.wgsl`, `mhd/scale_pair.wgsl`).
+
 The rest of this page describes the first two, unless it says otherwise.
+### What loads when
+
+The page downloads and compiles only what the open setup needs:
+
+- Presets are compiled when they are asked for, not at page load.
+- A run's tables are fetched (`prefetchTables` in `create.ts`), and its slowest shaders requested, before the run
+  is built, so that they load and compile side by side.
+- The table for a pair of ANEOS materials is made in workers, once per page.
+- The weights of the burning network are a file, `burn/aprox13_weights.bin`, which `tools/burn/export_net.py` writes
+  and only runs that burn fetch.
+- The code that reads and writes `.athdf` files is fetched ten seconds after the first run is ready, or on first use where
+  the browser saves data.
+- A build strips the comments and the indentation from the shaders (`shaderText` in `vite.config.ts`).
+
+Data files load through `io/asset.ts`, which says why a download failed and lets it be tried again.
 
 ## Shader assembly
 
@@ -346,7 +378,7 @@ place, one color per dispatch. Restriction and trilinear prolongation are separa
 For isolated boundaries a reduction gathers the mass moments, and `multipole_eval.wgsl` gives
 the boundary potential through the same index-mapping trick the hydro uses. The potential of
 the previous step is kept, both as a warm start and to extrapolate $`\Phi^{n+1/2}`$ for the
-energy source.
+energy source. The V-cycle itself is `gpu/vcycle.ts`, shared with the implicit pressure solve.
 
 ## Adaptive mesh
 

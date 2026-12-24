@@ -58,12 +58,6 @@ export class Reducer {
     this.result = result;
   }
 
-  /**
-   * @param source   registry path of the first-stage red_cell() module
-   * @param variants input bindings of the first stage, one map per state parity
-   * @param external the first stage is done by someone else, who writes its records to `first`
-   *                 on a grid of these dimensions; `dims`, `source` and `variants` are then unused
-   */
   /** Ask for the pipeline of a reduction's first stage before what it reads exists: `create` finds it compiled or compiling. */
   static prefetch(device: GPUDevice, ops: number[], source: string, slots: Slots, label: string) {
     Reducer.firstStage(device, ops, source, slots, label).catch(() => {});
@@ -73,6 +67,12 @@ export class Reducer {
     return computePipeline(device, assemble('gpu/reduce.wgsl', { ...slots, red_def: reduceDefs(ops), red_source: source }), `${label} reduce first`, { RED_F });
   }
 
+  /**
+   * @param source   registry path of the first-stage red_cell() module
+   * @param variants input bindings of the first stage, one map per state parity
+   * @param external the first stage is done by someone else, who writes its records to `first`
+   *                 on a grid of these dimensions; `dims`, `source` and `variants` are then unused
+   */
   static async create(
     device: GPUDevice,
     dims: number[],

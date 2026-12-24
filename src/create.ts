@@ -21,9 +21,7 @@ import { globeOn } from './sphere/shape';
 
 /**
  * Whether a preset can run on the adaptive grid: all but a shearing box and fuzzy dark matter,
- * whose spectral solver needs a periodic uniform grid. (With a magnetic field the mesh stays as
- * the initial conditions refined it, until regridding carries the field: docs/numerics.md
- * section 21.)
+ * whose spectral solver needs a periodic uniform grid.
  */
 export const supportsAmr = (p: Problem) => !p.shear && !p.quantum;
 
