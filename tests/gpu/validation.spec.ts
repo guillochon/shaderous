@@ -24,9 +24,9 @@ const TESTS = [
   'tracer-orbit', 'tracer-faces', 'tracer-in-star', 'particles-two-body', 'particles-plummer', 'particles-heavy-light', 'particles-momentum', 'particles-blocks', 'particles-self-force', 'particles-restart', 'sink-collapse', 'sink-luminosity', 'cloud-sfe', 'galaxy-field', 'galaxy-hold', 'galaxy-shocks', 'galaxy-sg-hold', 'galaxy-toomre', 'sf-uniform', 'galaxy-live', 'sf-delay', 'sn-return',
   'fdm-free-waves', 'fdm-vs-cpu', 'fdm-soliton',
   'with-gas-star', 'with-gas-vortex', 'with-gas-contact', 'with-gas-magnetic',
-  'hyper-vs-sim', 'hyper-higher', 'hyper-driving', 'hyper-energy', 'hyper-half', 'hyper-convergence', 'hyper-shock-tube', 'hyper-pdf-mach', 'hyper-walls', 'hyper-tools', 'hyper-hypervolume',
+  'hyper-vs-sim', 'hyper-higher', 'hyper-driving', 'hyper-energy', 'hyper-half', 'hyper-convergence', 'hyper-shock-tube', 'hyper-walls', 'hyper-tools', 'hyper-hypervolume', 'hyper-pdf-mach',
   'globe-flat-vortex', 'globe-gpu-reference', 'globe-rest', 'globe-zonal', 'globe-ground-reference', 'globe-mountain', 'globe-jet-hill', 'globe-jet', 'globe-rossby-haurwitz', 'globe-forced-reference', 'globe-hot-jupiter', 'globe-advect', 'globe-dye', 'globe-extremes', 'globe-storm',
-  'air-gpu-reference', 'air-water-reference', 'air-sky', 'air-zoom', 'air-restart', 'air-cyclone', 'air-moist-climate', 'air-rest', 'air-mountains', 'air-balance', 'air-storm', 'air-spot', 'air-drive-reference', 'air-climate', 'air-earth', 'air-hot-jupiter', 'air-storm-published', 'air-views', 'air-depth',
+  'air-gpu-reference', 'air-water-reference', 'air-zoom', 'air-restart', 'air-cyclone', 'air-moist-climate', 'air-drive-reference', 'air-rest', 'air-mountains', 'air-balance', 'air-spot', 'air-climate', 'air-earth', 'air-hot-jupiter', 'air-storm', 'air-storm-published', 'air-views', 'air-depth', 'air-sky',
 ];
 
 // One worker (playwright.config.ts), in order; a failure does not skip the tests after it.
@@ -154,7 +154,7 @@ test('controls rebuild pipelines and switch physics without errors', async ({ pa
   // 2D and 1D: only where the setup supports them (the page's first problem supports both), and
   // 2D switches the grid to one layer.
   const dims = await page.evaluate(() => (window as any).shaderous.controls().then((c: any[]) => c.find((x) => x.id === 'dim')));
-  expect(dims.options.map((o: any) => o.value)).toEqual([3, 2, 1]);
+  expect(dims.options.map((o: any) => o.value)).toEqual([6, 5, 4, 3, 2, 1]);
   await page.selectOption('#problem', 'rayleigh-taylor');
   await page.waitForFunction(() => (window as any).shaderousApp.cfg.problem.id === 'rayleigh-taylor');
   await set('dim', 2);

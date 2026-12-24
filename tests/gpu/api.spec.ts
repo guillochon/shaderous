@@ -143,6 +143,34 @@ test('a setting the simulator is built with, changed mid-run, starts the run aga
   expect(await call(page, 'errors')).toEqual([]);
 });
 
+test('a script sets a box past three dimensions as the Setup dialog does', async ({ page }) => {
+  await page.goto('/?headless=1&problem=sedov&dim=3&n=16');
+  await page.evaluate(() => (window as any).shaderous.ready);
+  const set = (dim: number) => page.evaluate(async (d) => {
+    const s = (window as any).shaderous;
+    await s.control('dim', d);
+    const { cfg, sim } = (window as any).shaderousApp;
+    return { ndim: cfg.ndim, dims: cfg.problem.hyper?.dims, cells: sim.grid?.cells, n: cfg.n, listed: (await s.controls()).find((c: any) => c.id === 'dim').value };
+  }, dim);
+  // The control wrote domain.ndim = 4 itself: a 3D grid that said it had four dimensions.
+  const four = await set(4);
+  expect(four).toMatchObject({ ndim: 3, dims: 4, listed: 4 });
+  expect(four.cells).toBe(four.n ** 4);
+  const three = await set(3);
+  expect(three).toMatchObject({ ndim: 3, listed: 3 });
+  expect(three.dims).toBeUndefined();
+  // Self-gravity it does not have: refused, not left out.
+  await page.goto('/?headless=1&problem=isothermal-collapse&dim=3&n=32');
+  await page.evaluate(() => (window as any).shaderous.ready);
+  const said = await page.evaluate(async () => {
+    const s = (window as any).shaderous;
+    let e = '';
+    try { await s.control('dim', 4); } catch (x) { e = (x as Error).message; }
+    return e + JSON.stringify(s.errors ? await s.errors() : '');
+  });
+  expect(said).toContain('no self-gravity');
+});
+
 test('the field tools strengthen, weaken and pull the magnetic field, keeping div B', async ({ page }) => {
   // A page someone is watching (the tools paint in its frame loop), paused.
   await page.goto('/?problem=mhd-rotor&dim=2&n=256');

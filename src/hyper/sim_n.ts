@@ -21,7 +21,7 @@ import { CLOCK_BYTES, clockState, MASS_FLOATS, packParams, PARAM_BYTES, readTexe
 import { BIND, DIAG_CHUNK, DIAG_MAXES, diagSums, groups2, HYPER_BRUSH_BYTES, PEAK_KEYS, PROJECT_BYTES, hyperCode, hyperGrid, packing, predFields, stateFields, valueBytes, WG, type HyperBounds, type HyperGrid, type Packing, type StoreOpts } from './gen';
 import { hyperBrushes, HyperTracers, packHyperBrush, type CutGeometry } from './tools';
 import { fromHalfBits, toHalfBits } from './half';
-import { hyperBytes, hyperDims, hyperSides, hyperStore } from './shape';
+import { hyperBytes, hyperDims, hyperSides, hyperStore, hyperUnsupported } from './shape';
 
 type Pipe = GPUComputePipeline;
 
@@ -202,6 +202,9 @@ export class SimN implements Simulation {
   }
 
   static async create(gpu: Gpu, cfg: SimConfig): Promise<SimN> {
+    // (As Sim.create and AmrSim.create: self-gravity, say, was dropped without a word.)
+    const why = hyperUnsupported(cfg);
+    if (why) throw new Error(`${cfg.problem.hyper?.dims}-dimensional box: ${why}`);
     const sim = new SimN(gpu, cfg);
     // (The device's driving buffer is a shared binding the clock pipeline's bind group needs: it
     // holds no modes here, as the run drives with its own.)
