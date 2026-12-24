@@ -92,6 +92,7 @@ export interface AneosTable extends EosTable {
 const materials = new Map<AneosMaterial, Float32Array>();
 const loadingMaterial = new Map<AneosMaterial, Promise<Float32Array>>();
 const tables = new Map<string, AneosTable>();
+const loadingTable = new Map<string, Promise<AneosTable>>();
 
 /** The key of a run's table: its material, or 'first+second'. */
 export const aneosKey = (a: AneosMaterial, b?: AneosMaterial | null): string => (b && b !== a ? `${a}+${b}` : a);
@@ -114,26 +115,37 @@ async function loadMaterial(name: AneosMaterial): Promise<Float32Array> {
       return t;
     });
     loadingMaterial.set(name, p);
+    p.catch(() => loadingMaterial.delete(name)); // a failed fetch is tried again
   }
   return p;
 }
 
 /** Load (once) the table of a material or of a pair ('a+b'), building the pair's if need be. */
-export async function loadAneos(key: string): Promise<AneosTable> {
+export function loadAneos(key: string): Promise<AneosTable> {
   const have = tables.get(key);
-  if (have) return have;
+  if (have) return Promise.resolve(have);
+  let p = loadingTable.get(key);
+  if (!p) loadingTable.set(key, (p = makeTable(key).finally(() => loadingTable.delete(key))));
+  return p;
+}
+
+async function makeTable(key: string): Promise<AneosTable> {
   const names = aneosMaterialsOf(key);
   if (names.length > 2) throw new Error('an ANEOS run holds one material or two');
   const data = await Promise.all(names.map(loadMaterial));
   const levels = names.length === 1 ? 1 : ANEOS_INTERVALS + 1;
   const t: AneosTable = {
-    key, levels, data: levels === 1 ? data[0] : buildPair(data[0], data[1]),
+    key, levels, data: levels === 1 ? data[0] : await buildPairInWorkers(data[0], data[1]).catch(() => buildPair(data[0], data[1])),
     width: W, rows: levels * NR, x0: X0, dx: D, nx: NR, y0: Y0, dy: D, ny: NT,
   };
   if (levels > 1) markReferenceDensities(t.data, levels);
   tables.set(key, t);
   return t;
 }
+
+/** The table of a pair as the page has it, for a worker to take (adoptAneosPair) instead of building its own; undefined for one material. */
+export const aneosPairKept = (key: string): AneosTable | undefined => (key.includes('+') ? tables.get(key) : undefined);
+export const adoptAneosPair = (t: AneosTable) => void tables.set(t.key, t);
 
 /**
  * Each level of a pair's reference density (g/cm^3): where its lowest isotherm's pressure is
@@ -152,7 +164,7 @@ function markReferenceDensities(d: Float32Array, levels: number) {
       const mid = 0.5 * (lo + hi);
       const x = Math.min(Math.max(mid, 0), NR - 1.0001);
       const i = Math.floor(x);
-      if (PS * Math.sinh(column(v, 0, { i, u: x - i, thin: 1, sx: 0 })[0]) > P_REF) hi = mid;
+      if (PS * Math.sinh(column(v, 0, { i, u: x - i, thin: 1, sx: 0, A: hb(x - i) })[0]) > P_REF) hi = mid;
       else lo = mid;
     }
     d[((l * NR) * W + 2 * NT) * 4 + REF_LANE] = 10 ** aneosXOfU(0.5 * (lo + hi)).x;
@@ -198,6 +210,8 @@ interface AtX {
   u: number;
   thin: number;
   sx: number;
+  /** the Hermite basis at u */
+  A: readonly number[];
 }
 
 function atX(rho: number): AtX {
@@ -206,12 +220,12 @@ function atX(rho: number): AtX {
   const thin = lx < X0 ? rho / ANEOS_RHO_MIN : 1;
   const xc = Math.min(Math.max(g.u, 0), NR - 1.0001);
   const i = Math.floor(xc);
-  return { i, u: xc - i, thin, sx: 1 / (aneosXOfU(xc).s * LN10) };
+  return { i, u: xc - i, thin, A: hb(xc - i), sx: 1 / (aneosXOfU(xc).s * LN10) };
 }
 
 /** A column of the table at a place along x: the value there and its slope along y, per grid step. */
 function column(v: View, col: number, a: AtX): [number, number] {
-  const A = hb(a.u);
+  const A = a.A;
   return [
     A[0] * tex(v, col, a.i, 0) + A[1] * tex(v, col, a.i, 1) + A[2] * tex(v, col, a.i + 1, 0) + A[3] * tex(v, col, a.i + 1, 1),
     A[0] * tex(v, col, a.i, 2) + A[1] * tex(v, col, a.i, 3) + A[2] * tex(v, col, a.i + 1, 2) + A[3] * tex(v, col, a.i + 1, 3),
@@ -284,7 +298,7 @@ interface At {
 }
 
 function cold(v: View, a: AtX): [number, number] {
-  const A = hb(a.u);
+  const A = a.A;
   const A1 = hb1(a.u);
   const c = 2 * NT;
   const e0 = tex(v, c, a.i, 0);
@@ -299,7 +313,7 @@ function cold(v: View, a: AtX): [number, number] {
 function at(v: View, a: AtX, y: number): At {
   const j = Math.min(Math.floor(y), NT - 2);
   const t = y - j;
-  const A = hb(a.u);
+  const A = a.A;
   const A1 = hb1(a.u);
   const B = hb(t);
   const B1 = hb1(t);
@@ -729,74 +743,33 @@ function limitLine(f: Float64Array, m: Float64Array, n: number, o: number, step:
  * pressure is the lesser of the two where the bisection ends (at the edge of a condensed phase
  * one of them is a cliff), and its energy the two's by mass. Its node slopes are differences
  * of its own nodes, limited as a material's are, and it has no cross derivative.
+ *
+ * The search takes 57 million pressures, seconds of work, so it goes column by column
+ * (pairColumn), which workers can share (buildPairInWorkers).
  */
-export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
-  const L = ANEOS_INTERVALS + 1;
-  const out = new Float32Array(L * NR * W * 4);
+export function buildPair(ta: Float32Array, tb: Float32Array, columns = Array.from({ length: PAIR_COLUMNS }, (_, k) => pairColumn(ta, tb, k))): Float32Array {
+  const out = new Float32Array((ANEOS_INTERVALS + 1) * NR * W * 4);
   out.set(ta, 0);
   out.set(tb, ANEOS_INTERVALS * NR * W * 4);
-  // A material along x at node column `col`: the value by the cubic through the rows.
-  const along = (d: Float32Array, col: number, x: number, c: number): number => {
-    const xc = Math.min(Math.max(x, 0), NR - 1.0001);
-    const i = Math.floor(xc);
-    const A = hb(xc - i);
-    const o0 = (i * W + col) * 4;
-    const o1 = ((i + 1) * W + col) * 4;
-    return A[0] * d[o0 + c] + A[1] * d[o0 + c + 1] + A[2] * d[o1 + c] + A[3] * d[o1 + c + 1];
-  };
-  // Pressure at x (a row place, any value) and node column j; as a gas below the table (whose
-  // rows are 0.025 dex apart at its foot: eos/aneos_grid.ts).
-  const pOf = (d: Float32Array, j: number, x: number): number => PS * Math.sinh(along(d, j, x, 0)) * (x < 0 ? 10 ** (x * D) : 1);
-  const lxRow = new Float64Array(NR);
-  for (let i = 0; i < NR; i++) lxRow[i] = aneosXOfU(i).x;
-  const eOf = (d: Float32Array, j: number, x: number): number => along(d, 2 * NT, Math.max(x, 0), 0) + Math.exp(along(d, NT + j, x, 0));
-  const ecOf = (d: Float32Array, x: number): number => along(d, 2 * NT, Math.max(x, 0), 0);
   const psi = new Float64Array(NR * NT);
   const lam = new Float64Array(NR * NT);
-  const ec = new Float64Array(NR);
   const sx = new Float64Array(NR * NT);
   const sy = new Float64Array(NR * NT);
-  // The diagnostic block (entropy, vapor fraction) of the mixture: the two's by mass, each read
-  // between its rows at its own density.
-  const dS = new Float64Array(NR * NT);
-  const dV = new Float64Array(NR * NT);
-  const lin = (d: Float32Array, j: number, x: number, c: number): number => {
-    const xc = Math.min(Math.max(x, 0), NR - 1.0001);
-    const i = Math.floor(xc);
-    const u = xc - i;
-    return (1 - u) * d[(i * W + ANEOS_DIAG + j) * 4 + c] + u * d[((i + 1) * W + ANEOS_DIAG + j) * 4 + c];
-  };
   const top = NR - 1;
   for (let l = 1; l < ANEOS_INTERVALS; l++) {
-    const X = l / ANEOS_INTERVALS;
-    const la = Math.log10(1 - X);
-    const lb = Math.log10(X);
+    const base = l * NR * W * 4;
+    // The cold curve is the lowest isotherm's.
+    const { ec } = columns[(l - 1) * NT];
     for (let j = 0; j < NT; j++) {
+      const c = columns[(l - 1) * NT + j];
       for (let i = 0; i < NR; i++) {
-        // As row places: rho_a = (1 - X) rho / phi and rho_b = X rho / (1 - phi), with
-        // phi = 1 / (1 + exp(-u)). A density past the table's densest reads as its densest.
-        const xaOf = (u: number): number => Math.min(aneosUOfX(lxRow[i] + la + Math.log10(1 + Math.exp(-u))).u, top);
-        const xbOf = (u: number): number => Math.min(aneosUOfX(lxRow[i] + lb + Math.log10(1 + Math.exp(u))).u, top);
-        let lo = -60;
-        let hi = 60;
-        for (let k = 0; k < 52; k++) {
-          const u = 0.5 * (lo + hi);
-          if (pOf(ta, j, xaOf(u)) > pOf(tb, j, xbOf(u))) lo = u;
-          else hi = u;
-        }
-        const u = 0.5 * (lo + hi);
-        const xa = xaOf(u);
-        const xb = xbOf(u);
-        const p = Math.min(pOf(ta, j, xa), pOf(tb, j, xb));
-        if (j === 0) ec[i] = (1 - X) * ecOf(ta, xa) + X * ecOf(tb, xb);
-        const e = (1 - X) * eOf(ta, j, xa) + X * eOf(tb, j, xb);
-        dS[i * NT + j] = (1 - X) * lin(ta, j, xa, 0) + X * lin(tb, j, xb, 0);
-        dV[i * NT + j] = (1 - X) * lin(ta, j, xa, 1) + X * lin(tb, j, xb, 1);
-        psi[i * NT + j] = Math.asinh(p / PS);
-        lam[i * NT + j] = Math.log(Math.max(e - ec[i], 1e-30));
+        psi[i * NT + j] = Math.asinh(c.p[i] / PS);
+        lam[i * NT + j] = Math.log(Math.max(c.e[i] - ec[i], 1e-30));
+        const q = base + (i * W + ANEOS_DIAG + j) * 4;
+        out[q] = c.s[i];
+        out[q + 1] = c.vapor[i];
       }
     }
-    const base = l * NR * W * 4;
     for (const [off, f] of [[0, psi], [NT, lam]] as const) {
       // Slopes by central differences of the nodes, then limited, along x and along y.
       for (let i = 0; i < NR; i++)
@@ -817,12 +790,6 @@ export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
           out[q + 3] = 0;
         }
     }
-    for (let i = 0; i < NR; i++)
-      for (let j = 0; j < NT; j++) {
-        const q = base + (i * W + ANEOS_DIAG + j) * 4;
-        out[q] = dS[i * NT + j];
-        out[q + 1] = dV[i * NT + j];
-      }
     for (let i = 0; i < NR; i++) {
       const q = base + (i * W + 2 * NT) * 4;
       out[q] = ec[i];
@@ -830,6 +797,118 @@ export function buildPair(ta: Float32Array, tb: Float32Array): Float32Array {
     }
   }
   return out;
+}
+
+/** Columns pairColumn has: NT node temperatures at each mass fraction between the two materials. */
+const PAIR_COLUMNS = (ANEOS_INTERVALS - 1) * NT;
+
+/** The mixture along the rows of one column: pressure, energy, entropy and vapor fraction, and its cold curve. */
+interface PairColumn {
+  p: Float64Array;
+  e: Float64Array;
+  s: Float64Array;
+  vapor: Float64Array;
+  ec: Float64Array;
+}
+
+/** Column k of a pair's tables (buildPair): temperature k mod NT, mass fraction by k / NT. */
+export function pairColumn(ta: Float32Array, tb: Float32Array, k: number): PairColumn {
+  const j = k % NT;
+  const X = (Math.floor(k / NT) + 1) / ANEOS_INTERVALS;
+  const la = Math.log10(1 - X);
+  const lb = Math.log10(X);
+  const top = NR - 1;
+  // A material along x at a node column: the value by the cubic through the rows. A column's
+  // values and slopes are first gathered together.
+  const gather = (d: Float32Array, col: number): Float64Array => {
+    const c = new Float64Array(2 * NR);
+    for (let i = 0; i < NR; i++) {
+      c[2 * i] = d[(i * W + col) * 4];
+      c[2 * i + 1] = d[(i * W + col) * 4 + 1];
+    }
+    return c;
+  };
+  const along = (c: Float64Array, x: number): number => {
+    const xc = Math.min(Math.max(x, 0), NR - 1.0001);
+    const i = Math.floor(xc);
+    // (eos/table.ts hermite, without its array: this is most of the work.)
+    const t = xc - i;
+    const t2 = t ** 2;
+    const t3 = t ** 3;
+    return (2 * t3 - 3 * t2 + 1) * c[2 * i] + (t3 - 2 * t2 + t) * c[2 * i + 1] + (-2 * t3 + 3 * t2) * c[2 * i + 2] + (t3 - t2) * c[2 * i + 3];
+  };
+  // Pressure at x (a row place, any value); as a gas below the table (whose rows are 0.025 dex
+  // apart at its foot: eos/aneos_grid.ts).
+  const pOf = (c: Float64Array, x: number): number => PS * Math.sinh(along(c, x)) * (x < 0 ? 10 ** (x * D) : 1);
+  const [pa, pb] = [gather(ta, j), gather(tb, j)];
+  const [ea, eb] = [gather(ta, NT + j), gather(tb, NT + j)];
+  const [ca, cb] = [gather(ta, 2 * NT), gather(tb, 2 * NT)];
+  // The diagnostic block (entropy, vapor fraction) of the mixture: the two's by mass, each read
+  // between its rows at its own density.
+  const lin = (d: Float32Array, x: number, c: number): number => {
+    const xc = Math.min(Math.max(x, 0), NR - 1.0001);
+    const i = Math.floor(xc);
+    const u = xc - i;
+    return (1 - u) * d[(i * W + ANEOS_DIAG + j) * 4 + c] + u * d[((i + 1) * W + ANEOS_DIAG + j) * 4 + c];
+  };
+  const out: PairColumn = { p: new Float64Array(NR), e: new Float64Array(NR), s: new Float64Array(NR), vapor: new Float64Array(NR), ec: new Float64Array(NR) };
+  for (let i = 0; i < NR; i++) {
+    // As row places: rho_a = (1 - X) rho / phi and rho_b = X rho / (1 - phi), with
+    // phi = 1 / (1 + exp(-u)). A density past the table's densest reads as its densest.
+    const lx = aneosXOfU(i).x;
+    const xaOf = (u: number): number => Math.min(aneosUOfX(lx + la + Math.log10(1 + Math.exp(-u))).u, top);
+    const xbOf = (u: number): number => Math.min(aneosUOfX(lx + lb + Math.log10(1 + Math.exp(u))).u, top);
+    let lo = -60;
+    let hi = 60;
+    for (let n = 0; n < 52; n++) {
+      const u = 0.5 * (lo + hi);
+      if (pOf(pa, xaOf(u)) > pOf(pb, xbOf(u))) lo = u;
+      else hi = u;
+    }
+    const u = 0.5 * (lo + hi);
+    const xa = xaOf(u);
+    const xb = xbOf(u);
+    const eca = along(ca, Math.max(xa, 0));
+    const ecb = along(cb, Math.max(xb, 0));
+    out.p[i] = Math.min(pOf(pa, xa), pOf(pb, xb));
+    out.ec[i] = (1 - X) * eca + X * ecb;
+    out.e[i] = (1 - X) * (eca + Math.exp(along(ea, xa))) + X * (ecb + Math.exp(along(eb, xb)));
+    out.s[i] = (1 - X) * lin(ta, xa, 0) + X * lin(tb, xb, 0);
+    out.vapor[i] = (1 - X) * lin(ta, xa, 1) + X * lin(tb, xb, 1);
+  }
+  return out;
+}
+
+/** buildPair with its columns made by as many workers as there are cores to spare, each given more as it hands some in. Rejects where there are none. */
+async function buildPairInWorkers(ta: Float32Array, tb: Float32Array): Promise<Float32Array> {
+  const columns: PairColumn[] = [];
+  const workers: Worker[] = [];
+  const CHUNK = 6;
+  let next = 0;
+  try {
+    const count = Math.min(12, navigator.hardwareConcurrency - 1);
+    await Promise.all(Array.from({ length: count }, () => new Promise<void>((resolve, reject) => {
+      const w = new Worker(new URL('./pair_worker.ts', import.meta.url), { type: 'module' });
+      workers.push(w);
+      let mine: number[] = [];
+      const feed = (tables?: [Float32Array, Float32Array]) => {
+        mine = Array.from({ length: Math.min(CHUNK, PAIR_COLUMNS - next) }, (_, i) => next + i);
+        next += mine.length;
+        if (mine.length) w.postMessage({ tables, columns: mine });
+        else resolve();
+      };
+      w.onmessage = (e: MessageEvent<PairColumn[]>) => {
+        e.data.forEach((c, i) => (columns[mine[i]] = c));
+        feed();
+      };
+      w.onerror = reject;
+      feed([ta, tb]);
+    })));
+  } finally {
+    for (const w of workers) w.terminate();
+  }
+  if (columns.length < PAIR_COLUMNS) throw new Error('no workers');
+  return buildPair(ta, tb, columns);
 }
 
 /** How a pair shares a cell at density rho, temperature T and mass fraction X of the second: the two densities and pressures (for the tests). */

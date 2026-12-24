@@ -17,6 +17,8 @@ import type { SetupSpec } from '../setup/spec';
 import type { SimConfig } from '../sim';
 import type { BlockAt, LeafState } from './init_cpu';
 import { starsKept } from '../gr/star_pair_solve';
+import { aneosPairKept, type AneosTable } from '../eos/aneos';
+import { aneosKeyOf } from '../eos/eos';
 import type { StarsSolution } from '../reference/star_pair';
 
 export type InitRequest =
@@ -26,6 +28,8 @@ export type InitRequest =
       metricFromSetup?: boolean;
       /** Several stars' solved data (gr/star_pair_solve.ts), so that no worker solves them again. */
       stars?: { key: string; solution: StarsSolution }[];
+      /** The table of a pair of ANEOS materials, seconds of work (eos/aneos.ts), likewise. */
+      aneos?: AneosTable;
     }
   | { kind: 'indicators'; key: string; job: number; blocks: (BlockAt & { sub: number })[] }
   | { kind: 'leaves'; key: string; job: number; blocks: (BlockAt & { index: number })[] };
@@ -144,6 +148,7 @@ export class InitRun {
           w.postMessage({
             kind: 'setup', key, job, setup: share.setup, box: cfg.problem.box, cfg: share.plain, n, dx0, levels, meshes: meshFilesFor(share.setup),
             metricFromSetup: share.metricFromSetup, stars: cfg.metric?.together?.prepare ? starsKept() : undefined,
+            aneos: cfg.eos === 'aneos' ? aneosPairKept(aneosKeyOf(cfg.eosParams)) : undefined,
           } satisfies InitRequest);
           return (m) => m.kind === 'ready';
         }, READY_MS);

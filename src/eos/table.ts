@@ -4,6 +4,7 @@
 // lookup of a free energy h(x, y) and its derivatives from (h, h_x, h_y, h_xy) per node. Each
 // module keeps what is its own: its terms outside the table, and its solve for the temperature.
 import { setSharedBinding } from '../gpu/device';
+import { loadAsset } from '../io/asset';
 
 /** The binding of the table in eos/table_tex.wgsl (EOS_TAB): whichever the run's equation of state uses. */
 export const EOS_TABLE_BINDING = 22;
@@ -27,20 +28,9 @@ export interface EosTable {
   diff?: boolean;
 }
 
-/** Read a table's file: from the page's assets in a browser, from disk under Node. */
+/** Read a table's file. */
 export async function loadTableData(url: URL, floats: number, name: string): Promise<Float32Array> {
-  let bytes: ArrayBuffer;
-  if (url.protocol === 'file:') {
-    // Under Node (the unit tests): read the file. The module's name in a variable keeps the
-    // bundler and the type checker from looking for it in a browser build.
-    const fsName = 'node:fs/promises';
-    const { readFile } = (await import(/* @vite-ignore */ fsName)) as { readFile: (u: URL) => Promise<Uint8Array> };
-    const b = await readFile(url);
-    bytes = new Uint8Array(b).buffer as ArrayBuffer;
-  } else {
-    bytes = await (await fetch(url)).arrayBuffer();
-  }
-  const data = new Float32Array(bytes);
+  const data = new Float32Array((await loadAsset(url, `The ${name}`)).buffer);
   if (data.length !== floats) throw new Error(`${name}: ${data.length} floats, expected ${floats}`);
   return data;
 }
@@ -48,9 +38,16 @@ export async function loadTableData(url: URL, floats: number, name: string): Pro
 export const tableTexel = (t: EosTable, row: number, col: number, c: number): number => t.data[(row * t.width + col) * 4 + c];
 
 /** The cubic Hermite basis at t in [0, 1]: weights of (value at 0, slope at 0, value at 1, slope at 1) (tab_hb in eos/table_tex.wgsl). */
-export const hermite = (t: number): [number, number, number, number] => [2 * t ** 3 - 3 * t ** 2 + 1, t ** 3 - 2 * t ** 2 + t, -2 * t ** 3 + 3 * t ** 2, t ** 3 - t ** 2];
+export const hermite = (t: number): [number, number, number, number] => {
+  const t2 = t ** 2;
+  const t3 = t ** 3;
+  return [2 * t3 - 3 * t2 + 1, t3 - 2 * t2 + t, -2 * t3 + 3 * t2, t3 - t2];
+};
 /** Its derivative in t (tab_hb1). */
-export const hermite1 = (t: number): [number, number, number, number] => [6 * t ** 2 - 6 * t, 3 * t ** 2 - 4 * t + 1, -6 * t ** 2 + 6 * t, 3 * t ** 2 - 2 * t];
+export const hermite1 = (t: number): [number, number, number, number] => {
+  const t2 = t ** 2;
+  return [6 * t2 - 6 * t, 3 * t2 - 4 * t + 1, -6 * t2 + 6 * t, 3 * t2 - 2 * t];
+};
 const hb = hermite;
 const hb1 = hermite1;
 const hb2 = (t: number) => [12 * t - 6, 6 * t - 4, -12 * t + 6, 6 * t - 2];

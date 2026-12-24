@@ -64,6 +64,15 @@ export class Reducer {
    * @param external the first stage is done by someone else, who writes its records to `first`
    *                 on a grid of these dimensions; `dims`, `source` and `variants` are then unused
    */
+  /** Ask for the pipeline of a reduction's first stage before what it reads exists: `create` finds it compiled or compiling. */
+  static prefetch(device: GPUDevice, ops: number[], source: string, slots: Slots, label: string) {
+    Reducer.firstStage(device, ops, source, slots, label).catch(() => {});
+  }
+
+  private static firstStage(device: GPUDevice, ops: number[], source: string, slots: Slots, label: string) {
+    return computePipeline(device, assemble('gpu/reduce.wgsl', { ...slots, red_def: reduceDefs(ops), red_source: source }), `${label} reduce first`, { RED_F });
+  }
+
   static async create(
     device: GPUDevice,
     dims: number[],
@@ -76,7 +85,6 @@ export class Reducer {
   ): Promise<Reducer> {
     const k = ops.length;
     if (k > 64) throw new Error('a reduction has at most 64 channels');
-    const def = reduceDefs(ops);
     const defLater = reduceDefs(ops, true);
     // Each stage shrinks every axis by RED_F until one record is left. The axes may differ in
     // length (a 2D run has a single layer in z; a block grid is a long row of blocks).
@@ -99,7 +107,6 @@ export class Reducer {
     const red = new Reducer(k, buffers[buffers.length - 1]);
     red.first = buffers[0];
 
-    const first = external ? '' : assemble('gpu/reduce.wgsl', { ...slots, red_def: def, red_source: source });
     const later = assemble('gpu/reduce.wgsl', { red_def: defLater, red_source: 'gpu/reduce_buffer.wgsl' });
     // Every stage's pipeline is asked for before any is awaited, so they compile together.
     const stages = [];
@@ -114,7 +121,7 @@ export class Reducer {
       const dims = device.createBuffer({ label: `${label} stage ${s} grid`, size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(dims, 0, new Uint32Array([ix, iy, iz, xg, ox, oy, oz, gz]));
       red.grids.push(dims);
-      const pipeline = computePipeline(device, s === 1 ? first : later, `${label} reduce ${s === 1 ? 'first' : 'later'}`, { RED_F });
+      const pipeline = s === 1 ? Reducer.firstStage(device, ops, source, slots, label) : computePipeline(device, later, `${label} reduce later`, { RED_F });
       stages.push({ s, pipeline, dims, dispatch: [xg, Math.ceil(oy / 4), gz * slabs] as [number, number, number] });
     }
     for (const { s, pipeline: pending, dims, dispatch } of stages) {

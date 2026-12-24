@@ -1,6 +1,13 @@
 // Picks the grid for a configuration: uniform, or block-adaptive when refinement levels are set.
 import type { Gpu } from './gpu/device';
-import { onBlocks, Sim, type SimConfig, type Simulation } from './sim';
+import { burnSpec, hydroSlots, onBlocks, Sim, type SimConfig, type Simulation } from './sim';
+import { isNetworkBurn } from './burn/burn';
+import { hybridTables } from './burn/hybrid';
+import { loadNetWeights, NetBurnPass, watchesOnly, type NetworkBurnSpec } from './burn/network';
+import { loadEosTable } from './eos/tables';
+import { MetricGpu } from './gr/z4c';
+import { problemCoefficients } from './species/mixture';
+import { speciesGroups } from './species/species';
 import { AmrSim } from './amr/amr_sim';
 import { BS, MAX_AMR_LEVELS } from './amr/tree';
 import { FdmRun } from './fdm/fdm_run';
@@ -58,11 +65,33 @@ export function minAmrLevels(n: number, ndim: 1 | 2 | 3): number {
 /** The shader that displays a configuration's run (Simulation.fieldShader), before it exists. */
 export const fieldShaderFor = (cfg: SimConfig) => (hyperOn(cfg) || globeOn(cfg) ? 'render/field.wgsl' : onBlocks(cfg) ? AmrSim.fieldShader : Sim.fieldShader);
 
+/** The burning network a configuration's run burns with, if it does. */
+function networkOf(cfg: SimConfig): NetworkBurnSpec | null {
+  const burn = burnSpec(cfg);
+  return burn && isNetworkBurn(burn) && !watchesOnly(cfg.problem.species) ? burn : null;
+}
+
+/**
+ * Start fetching the tables a configuration's run reads (its equation of state's, its burning
+ * network's), all at once: the run, which asks for them one after another as it is built, finds
+ * them there or on their way. It also reports one that fails.
+ */
+export function prefetchTables(cfg: SimConfig) {
+  const network = networkOf(cfg);
+  for (const p of [loadEosTable(cfg.eos, cfg.eosParams), network && loadNetWeights(), network && network.tables !== false && hybridTables()]) if (p) p.catch(() => {});
+}
+
 /**
  * @param opts.deferUpdate on the adaptive mesh, return before the slowest pass has compiled: the
  *   run can be drawn meanwhile, and is `preparing` (takes no steps) until it has (AmrSim.create).
  */
 export async function createSim(gpu: Gpu, cfg: SimConfig, opts: { deferUpdate?: boolean } = {}): Promise<Simulation> {
+  prefetchTables(cfg);
+  // What a run makes last and is slow to compile, asked for first: the metric beside a star's
+  // gas, and the burning network.
+  if (cfg.metric?.together && !onBlocks(cfg)) MetricGpu.prefetch(gpu.device, true);
+  const network = networkOf(cfg);
+  if (network && !cfg.viewOnly) NetBurnPass.pipeline(gpu.device, network, { comp: !!problemCoefficients(cfg.problem, cfg.eosParams.gamma), leaves: onBlocks(cfg), groups: speciesGroups(cfg.problem), slots: hydroSlots(cfg) }).pipe.catch(() => {});
   // (A uniform 1D or 2D grid past a 3D texture's side runs on blocks with no levels: onBlocks.)
   // A box of any number of dimensions on its own solver (src/hyper/sim_n.ts).
   if (hyperOn(cfg)) return SimN.create(gpu, cfg);

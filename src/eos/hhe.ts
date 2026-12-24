@@ -85,6 +85,7 @@ const loading = new Map<HheTableName, Promise<EosTable>>();
 const loadNode = (n: { name: string }): Promise<Float32Array> => {
   let p = nodes.get(n.name);
   if (!p) nodes.set(n.name, (p = loadTableData(URLS[n.name](), M.width * M.rows * 4, `hydrogen and helium table (${n.name})`)));
+  p.catch(() => nodes.delete(n.name));
   return p;
 };
 
@@ -129,6 +130,7 @@ export function loadHhe(alias: HheTableName): Promise<EosTable> {
       return t;
     })();
     loading.set(name, p);
+    p.catch(() => loading.delete(name)); // a failed fetch is tried again
   }
   return p;
 }

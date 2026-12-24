@@ -1000,6 +1000,8 @@ export class AmrSim implements Simulation {
     const solver = sim.wantsSolver;
     // (Light particles hold the step to their own speeds: particles/clock_on.wgsl.)
     const pclock: Record<string, string> = particleSetOn(cfg) && (particlesOn(cfg) || sim.timeBins === 0) ? { pclock: 'particles/clock_on.wgsl' } : {};
+    const clockPreview = computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock preview', { PER_DX: 1, ADVANCE_DRIVE: 0, ...clockPressure(cfg) });
+    clockPreview.catch(() => {}); // reported where it is awaited
     // Light particles: their buffers now (their pipelines once the field and potential atlases exist),
     // and their pull on the point masses (particles/heavy.wgsl).
     // (A tools-only set only without local timesteps: their cycles do not step particles, and the
@@ -1042,7 +1044,7 @@ export class AmrSim implements Simulation {
     sim.particles?.setSelfGravity(sim.selfGravity);
     const prate = (sim.particles ? { 4: sim.particles.head } : {}) as Record<number, GPUBuffer>;
     sim.gClock = bindGroup(d, sim.pClock, { 0: sim.params, 1: sim.redDt.result, 2: sim.clock, 3: sim.bh, ...prate });
-    sim.pClockPreview = await computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock preview', { PER_DX: 1, ADVANCE_DRIVE: 0, ...clockPressure(cfg) });
+    sim.pClockPreview = await clockPreview;
     sim.gClockPreview = bindGroup(d, sim.pClockPreview, { 0: sim.params, 1: sim.redDt.result, 2: sim.clockPreview, 3: sim.bh, ...prate });
     if (cfg.problem.mhd) {
       const side = sim.slotsPerSide * PAD;

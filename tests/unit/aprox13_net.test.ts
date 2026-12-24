@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import CASES from '../../src/burn/aprox13_net_cases.json';
-import { floatToHalf, NET_SHAPE, NET_SPECIES, netBatchCells, netBatchSlot, netEnergy, netFeatures, netSlot, netStep, netWeights, netWeightsTransposed } from '../../src/burn/network';
+import { floatToHalf, NET_SHAPE, NET_SPECIES, netBatchCells, netBatchSlot, netEnergy, netFeatures, netSlot, netStep, netWeights, netWeightsTransposed, loadNetWeights } from '../../src/burn/network';
 import { halfToFloat } from '../../src/io/arrays';
 
 // Steps of the trained network computed by PyTorch (tools/burn/export_net.py), with the same
@@ -16,6 +16,7 @@ interface Case {
 const cases = CASES as Case[];
 
 describe('aprox13 network', () => {
+  beforeAll(loadNetWeights);
   it('has the weights of 61 -> 10 x 128 -> 54, residual', () => {
     const H = 128;
     expect(netWeights().length).toBe(61 * H + H + 9 * (H * H + H) + H * 54 + 54);

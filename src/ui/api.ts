@@ -1511,7 +1511,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
           q.set('problem', app.adopt(spec));
           q.delete('setup');
         }
-        if (q.get('problem') && q.get('problem') !== app.cfg()?.problem.id && !api.describe().problems.some((p) => p.id === q.get('problem')) && document === undefined) throw new Error(`unknown problem "${q.get('problem')}": describe() lists them`);
+        if (q.get('problem') && q.get('problem') !== app.cfg()?.problem.id && !FAMILIES.some((f) => f.variants.some((v) => v.id === q.get('problem'))) && document === undefined) throw new Error(`unknown problem "${q.get('problem')}": describe() lists them`);
         await built(() => app.build(decodeLink(q)));
         return state();
       }),

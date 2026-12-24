@@ -10,6 +10,7 @@ import { initGpu, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileProgress, endLoadStage, forgetCompileSetup, loadStage, resetCompileCount, setLoadStage, watchLoading } from '../gpu/progress';
 import { allocationSurvived, autoBudget, GB, lastCrash, memoryBudget, setAdapter, setUserBudget, userBudget, forgetCrashes } from '../gpu/memory';
 import { batchClock, drawClock, frameClock, frameTiming, initTiming, setTiming, timingAvailable, type TimingReport } from '../gpu/timing';
+import { notLoaded } from '../io/asset';
 import { capture, captureHead, restartFrom, type CaptureOptions } from '../io/capture';
 import { canPickFolder, checkpointIndex, download, downloadBlob, downloadSink, nextCheckpoint, pickFolder, type CheckpointSink } from '../io/checkpoints';
 import { maxLevel, type Snapshot } from '../io/snapshot';
@@ -48,7 +49,7 @@ import { ReadoutView, type Row } from './readout_view';
 import { BurnGraphView, cellReactions } from './burn_graph';
 import { hubble } from '../cosmo';
 import { SimN } from '../hyper/sim_n';
-import { amrFits, createSim, fieldShaderFor, gridBytes, maxAmrLevels, minAmrLevels, supportsAmr } from '../create';
+import { amrFits, createSim, fieldShaderFor, gridBytes, maxAmrLevels, minAmrLevels, prefetchTables, supportsAmr } from '../create';
 import { laneEmdenCached, polytropeMass } from '../problems/lane_emden';
 import { defaultFrameDt, MAX_BODIES, sizedProblem } from '../problems/types';
 import { EOS_LABELS, eosHasEnergy, makeEos, type Eos, type EosKind } from '../eos/eos';
@@ -428,7 +429,7 @@ function showProblem(id: string, following?: string) {
   const variant = $<HTMLSelectElement>('variant');
   if (variant.dataset.family !== fam.id) {
     variant.dataset.family = fam.id;
-    variant.innerHTML = fam.variants.map((v) => opt(v.problem.id, v.label)).join('');
+    variant.innerHTML = fam.variants.map((v) => opt(v.id, v.label)).join('');
   }
   variant.value = id;
   // A setup that is not a preset has no variants to show, nor has a preset with one version.
@@ -450,8 +451,8 @@ installSetupSearch(
           label: o.textContent ?? o.value,
           group: g.label,
           // A setup is described by its first variant's description; the library's are not read.
-          blurb: preset ? variants[0]?.problem.blurb : o.value === CUSTOM_ID ? problemOf(CUSTOM_ID).blurb : undefined,
-          variants: variants.map((v) => ({ id: v.problem.id, label: v.label, blurb: v.problem.blurb })),
+          blurb: preset ? variants[0]?.spec.blurb : o.value === CUSTOM_ID ? problemOf(CUSTOM_ID).blurb : undefined,
+          variants: variants.map((v) => ({ id: v.id, label: v.label, blurb: v.spec.blurb })),
         };
       }));
   },
@@ -459,7 +460,7 @@ installSetupSearch(
     const problem = $<HTMLSelectElement>('problem');
     problem.value = value;
     // A variant other than the first: shown in the menus, then loaded as its own menu would.
-    if (variant && variant !== familyById(value).variants[0].problem.id) {
+    if (variant && variant !== familyById(value).variants[0].id) {
       showProblem(variant);
       $('sheet-title').textContent = problem.selectedOptions[0]?.textContent ?? 'Controls';
       $('variant').dispatchEvent(new Event('change'));
@@ -2409,11 +2410,13 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
   });
 }
 
-/**
- * The .athdf reader and writer, loaded on first use. A failed load is not kept, so the next
- * try starts over; one that fails because this build's files are gone from the server (a new
- * release since the page was opened) says so.
- */
+// Any code loaded on use that fails to load says why (Vite then throws the error as it stands here).
+addEventListener('vite:preloadError', (e) => {
+  const err = (e as Event & { payload: Error }).payload;
+  err.message = notLoaded('Part of the page', err).message;
+});
+
+/** The .athdf reader and writer, loaded on first use. A failed load is not kept, so the next try starts over. */
 let athdfLoading: Promise<typeof import('../io/athdf')> | null = null;
 function athdfModule() {
   athdfLoading ??= import('../io/athdf').then(async (m) => {
@@ -2421,14 +2424,8 @@ function athdfModule() {
     return m;
   });
   athdfLoading.catch(() => (athdfLoading = null));
-  return athdfLoading.catch((e) => {
-    throw new Error(
-      `The file code could not be loaded (${(e as Error)?.message ?? e}). If Shaderous was updated since this page was opened, this build's files are gone: only a reload fetches the new ones, and a reload starts the run again.`,
-    );
-  });
+  return athdfLoading;
 }
-// Fetched a little after the page starts, while this build's files are sure to be there.
-if (!headless) setTimeout(() => void athdfModule().catch(() => {}), 10_000);
 
 /** The state of the gas as an .athdf file (see io/athdf.ts), and its time. */
 async function athdfOf(s: Simulation) {
@@ -3555,7 +3552,7 @@ const setupHost: SetupHost = {
   presets: () =>
     MENU.map((g) => ({
       group: g.group,
-      entries: g.families.flatMap((f) => f.variants.map((v) => (f.variants.length > 1 ? { id: v.problem.id, label: `${f.label}: ${v.label}`, family: f.label, variant: v.label, blurb: v.problem.blurb } : { id: v.problem.id, label: f.label, blurb: v.problem.blurb }))),
+      entries: g.families.flatMap((f) => f.variants.map((v) => (f.variants.length > 1 ? { id: v.id, label: `${f.label}: ${v.label}`, family: f.label, variant: v.label, blurb: v.spec.blurb } : { id: v.id, label: f.label, blurb: v.spec.blurb }))),
     })),
   presetSpec: (id) => presetSpec(id)!,
   // A downloaded preset is whole: a variant's file with its parent's content in it.
@@ -3644,7 +3641,7 @@ function bind() {
       return;
     }
     // A new problem opens on its first variant.
-    showProblem(el.value === CUSTOM_ID ? CUSTOM_ID : familyById(el.value).variants[0].problem.id);
+    showProblem(el.value === CUSTOM_ID ? CUSTOM_ID : familyById(el.value).variants[0].id);
     const { id, n, ndim, levels } = pickedPreset();
     load(id, n, ndim, levels);
   });
@@ -8983,6 +8980,16 @@ setGrayed(true);
 const ready = (async () => {
   try {
     setLoadStage('Starting WebGPU');
+    const query = new URLSearchParams(location.search);
+    // A link that follows a live run: the run is built from its first frame, as a view that
+    // compiles a handful of shaders, so the preset's own run (some fifty) is not built first.
+    const following = query.has('follow');
+    if (autoload && !following && !query.has('setup')) {
+      const c = configFor(problemOf(firstLink.problem), firstLink.n, { ndim: firstLink.ndim, amrLevels: firstLink.amr });
+      Object.assign(c, firstLink.cfg);
+      Object.assign(c.eosParams, firstLink.eosParams);
+      prefetchTables(c);
+    }
     gpu = await initGpu();
     setAdapter(gpu.info);
     initTiming(gpu.device);
@@ -8990,18 +8997,17 @@ const ready = (async () => {
     const name = `${gpu.info.vendor} ${gpu.info.architecture}`.trim() || 'WebGPU adapter';
     setAdapterInfo(`${name}${gpu.info.description ? ' (' + gpu.info.description + ')' : ''}`);
     $('adapter').textContent = gpu.info.fallback ? `${name} (software fallback: expect it to be slow)` : name;
-    setLoadStage('Preparing the display');
     renderer = new Renderer(gpu, canvas);
     renderer.onSpaceError = reportError;
-    await renderer.init();
     await measurePollLatency();
+    renderer.init();
     editor.set(defaultOpacity(), 'inferno');
     pushTransfer();
     bind();
     // With Autoload off the page opens on the problem's settings, and loads it on Run or Load.
     // A link with a setup of its own: unpacked and made the custom setup before it is read.
     let first = firstLink;
-    const packed = new URLSearchParams(location.search).get('setup');
+    const packed = query.get('setup');
     if (packed) {
       try {
         const { spec, report } = readSetup(await decodeSetupParam(packed), (id) => PRESET_FILES[id]);
@@ -9009,14 +9015,11 @@ const ready = (async () => {
         for (const n of report.notes) console.warn(`setup: ${n}`);
         setCustomSetup(spec);
         packCustom();
-        first = decodeLink(new URLSearchParams(location.search));
+        first = decodeLink(query);
       } catch (e) {
         console.warn(`the setup in the link could not be read: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    // A link that follows a live run: the run is built from its first frame, as a view that
-    // compiles a handful of shaders, so the preset's own run (some fifty) is not built first.
-    const following = new URLSearchParams(location.search).has('follow');
     await build(first.problem, first.n, first.ndim, first.amr, false, first, undefined, !autoload || following);
     requestAnimationFrame(tick);
   } catch (e) {
@@ -9025,6 +9028,10 @@ const ready = (async () => {
     throw e;
   }
 })();
+
+// The file code (1 MB): fetched a little after the first run has started, while this build's files
+// are sure to be there, unless the visitor asks browsers to save data.
+if (!headless && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) ready.then(() => setTimeout(() => void athdfModule().catch(() => {}), 10_000), () => {});
 
 // window.shaderous: the page as a script or an agent drives it (ui/api.ts, docs/api.md).
 const api = installApi(

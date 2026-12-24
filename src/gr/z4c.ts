@@ -46,6 +46,9 @@ export interface MetricNorms {
 
 type TexSet = GPUTexture[];
 
+/** What the norms' channels are: nine sums, a least and a greatest. */
+const NORMS = [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX];
+
 export class MetricGpu {
   readonly params: Params;
   t = 0;
@@ -74,6 +77,16 @@ export class MetricGpu {
     this.dispatch = [Math.ceil(cfg.n[0] / 4), Math.ceil(cfg.n[1] / 4), Math.ceil(cfg.n[2] / 4)];
   }
 
+  /** Ask for the rate and the norms, the slowest to compile (12 s and more on a cold shader cache), before the metric is made. */
+  static prefetch(device: GPUDevice, matter: boolean) {
+    MetricGpu.rate(device, matter).catch(() => {});
+    Reducer.prefetch(device, NORMS, 'gr/z4c_norms.wgsl', { metric_matter: matterSlot(matter) }, `metric norms${matter ? ' with gas' : ''}`);
+  }
+
+  private static rate(device: GPUDevice, matter: boolean) {
+    return computePipeline(device, assemble('gr/z4c_rhs.wgsl', { metric_matter: matterSlot(matter) }), `metric rate${matter ? ' with gas' : ''}`);
+  }
+
   static async create(device: GPUDevice, cfg: MetricConfig): Promise<MetricGpu> {
     if (device.limits.maxStorageTexturesPerShaderStage < TEX) throw new Error(`An evolving metric writes ${TEX} textures in a pass; this GPU allows ${device.limits.maxStorageTexturesPerShaderStage}.`);
     for (const p of ['order', 'upwind', 'koOrder'] as const) {
@@ -88,11 +101,11 @@ export class MetricGpu {
     m.writeParams(0);
     const slots = { metric_matter: matterSlot(!!cfg.matter) };
     if (cfg.matter) m.matter = [0, 1, 2].map((q) => tex3d(device, nx, 'rgba32float', `metric matter ${q}`, nz, ny));
-    const rhs = computePipeline(device, assemble('gr/z4c_rhs.wgsl', slots), `metric rate${cfg.matter ? ' with gas' : ''}`);
+    const rhs = MetricGpu.rate(device, !!cfg.matter);
     const combine = computePipeline(device, assemble('gr/z4c_combine.wgsl'), 'metric sum');
     const views = (s: TexSet) => Object.fromEntries(s.map((t, q) => [1 + q, t.createView()]));
     const reducer = Reducer.create(
-      device, [nx, ny, nz], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_norms.wgsl', slots,
+      device, [nx, ny, nz], NORMS, 'gr/z4c_norms.wgsl', slots,
       m.sets.map((s) => ({ 0: m.uniform, ...views(s), ...m.matterViews() })), `metric norms${cfg.matter ? ' with gas' : ''}`,
     );
     [m.rhs, m.combine, m.reducer] = await Promise.all([rhs, combine, reducer]);

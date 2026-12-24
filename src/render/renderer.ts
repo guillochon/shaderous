@@ -854,9 +854,26 @@ export class Renderer {
     const atlas = cfg.amrLevels > 0 && cfg.ndim === 3;
     this.fieldPipelines(fieldShader, cfg, atlas).catch(() => {});
     if (cfg.ndim === 3 || revolvable(cfg)) this.volumePipeline(atlas).catch(() => {});
+    if (cfg.problem.globe) this.planetPipelines(!!cfg.problem.globe.air).catch(() => {});
   }
 
-  async init() {
+  /** What draws a planet: its globe, and its air in depth where it has any. */
+  private planetPipelines(air: boolean) {
+    this.globeReady ??= this.fullScreen('render/globe.wgsl');
+    if (air) this.airReady ??= this.fullScreen('render/air_volume.wgsl');
+    return Promise.all([this.globeReady, air ? this.airReady : undefined]);
+  }
+  private globeReady?: Promise<GPURenderPipeline>;
+  private airReady?: Promise<GPURenderPipeline>;
+
+  /** Start compiling what draws any run; `attach` waits for it, so a run's own pipelines need not. */
+  init() {
+    this.inited = this.compileCommon();
+    this.inited.catch(() => {}); // reported by attach
+  }
+  private inited?: Promise<void>;
+
+  private async compileCommon() {
     const atlas = { volume: 'render/volume_atlas.wgsl' };
     const depth = tubeDepth;
     const lines = this.device.createShaderModule({ code: assemble('render/lines.wgsl'), label: 'lines' });
@@ -1000,6 +1017,7 @@ export class Renderer {
 
   /** Attach to a simulation (new grid, or a rebuilt equation of state). */
   async attach(sim: Simulation) {
+    await this.inited;
     const d = this.device;
     const dims = sim.displayDims;
     const info = sim.displayAtlas?.() ?? null;
@@ -1069,7 +1087,7 @@ export class Renderer {
     this.noWind ??= d.createTexture({ label: 'no wind', size: [1, 1, 1], dimension: '3d', format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING });
     const look = { 6: (sim.globeLook?.wind ?? this.noWind).createView(), 7: (sim.globeLook?.ground ?? this.noMap).createView() };
     this.gSlice = bindGroup(d, this.pSlice, { 0: this.cam, 2: this.tf.createView(), 3: this.sampler, 4: this.map.createView(), 5: sim.globeFind ?? this.noFind, ...look });
-    const [fieldPipes, pipe, globe, airPipe] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe, sim.globeFind ? (this.pGlobe ?? this.fullScreen('render/globe.wgsl')) : undefined, sim.airVolume ? (this.pAir ?? this.fullScreen('render/air_volume.wgsl')) : undefined]);
+    const [fieldPipes, pipe, [globe, airPipe]] = await Promise.all([this.fieldPipelines(sim.fieldShader, sim.cfg, !!info), volumePipe, sim.globeFind ? this.planetPipelines(!!sim.airVolume) : []]);
     if (airPipe) this.pAir = airPipe;
     this.gAir = undefined;
     this.airy = !!sim.airVolume;
