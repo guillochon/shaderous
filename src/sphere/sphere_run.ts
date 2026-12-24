@@ -8,7 +8,7 @@ import { bindGroupUsed } from '../gpu/device';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
 import { bedMeans, globeMeans } from '../reference/shallow';
-import { CLOCK_BYTES, type BrushOp, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
+import { type BrushOp, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { holdStorm, longestStep, NO_FORCING, packForcing, type GlobeForcing } from './forcing';
 import { globeSlots, GlobeRun, groups, WG, type Pipe } from './globe_run';
 
@@ -310,13 +310,7 @@ export class SphereRun extends GlobeRun {
   }
 
   protected diagnosticsFrom(a: Float32Array): Diagnostics {
-    const s = new Float64Array(6);
-    const m = new Array<number>(DIAG_REC - 6).fill(-Infinity);
-    for (let w = 0; w < this.diagGroups; w++) {
-      const r = CLOCK_BYTES / 4 + w * DIAG_REC;
-      for (let i = 0; i < 6; i++) s[i] += a[r + i];
-      for (let i = 0; i < m.length; i++) m[i] = Math.max(m[i], a[r + 6 + i]);
-    }
+    const { s, m, all } = this.tally(a, DIAG_REC);
     const area = 4 * Math.PI * this.spec.radius ** 2;
     const g = this.spec.g;
     const [lo, hi] = [-m[0], m[1]];
@@ -324,25 +318,9 @@ export class SphereRun extends GlobeRun {
     // In FIELDS' order: depth, temperature (none), dye (the whole of its scale), pressure, wind speed, and the wind east and north.
     const ranges: [number, number][] = [[lo, hi], none, this.dye ? [0, 1] : none, [0.5 * g * lo * lo, 0.5 * g * hi * hi], [0, m[2]]];
     return {
-      t: a[1] + a[0],
-      dt: a[0],
-      steps: a[3] + (a[0] > 0 ? 1 : 0),
-      held: a[10] !== 0,
-      mass: s[0],
-      momentum: [0, 0, 0],
+      ...all,
       globe: { angularMomentum: s[3], enstrophy: s[4], maxWind: m[2], vorticity: [-m[8], m[9]], potentialVorticity: [-m[12], m[13]] },
       machRms: Math.sqrt(s[5] / area),
-      eKin: s[1],
-      eInt: s[2],
-      eGrav: 0,
-      eTot: s[1] + s[2],
-      maxMach: m[3],
-      floored: 0,
-      jeansUnresolved: 0,
-      nuclearHeating: 0,
-      com: [0, 0, 0],
-      perturber: null,
-      masses: [],
       ranges,
     };
   }

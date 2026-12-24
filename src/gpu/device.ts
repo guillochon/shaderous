@@ -300,6 +300,22 @@ export function bindGroupUsed(
   return bindGroup(device, pipeline, Object.fromEntries(Object.entries(resources).filter(([b]) => used.has(Number(b)))), label);
 }
 
+/** Read back `size` bytes that `encode` puts into a buffer, in a submission of its own. */
+export async function readBack(device: GPUDevice, size: number, encode: (enc: GPUCommandEncoder, buf: GPUBuffer) => void): Promise<ArrayBuffer> {
+  const buf = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const enc = device.createCommandEncoder();
+  encode(enc, buf);
+  device.queue.submit([enc.finish()]);
+  try {
+    await buf.mapAsync(GPUMapMode.READ);
+    return buf.getMappedRange().slice(0);
+  } finally {
+    buf.destroy();
+  }
+}
+/** Read a buffer (or its bytes from `at`) back. */
+export const readBuffer = (device: GPUDevice, from: GPUBuffer, at = 0, size = from.size - at) => readBack(device, size, (enc, buf) => enc.copyBufferToBuffer(from, at, buf, 0, size));
+
 /** Read a whole 3D texture back as floats (validation only; this is slow). */
 export async function readTexture(
   device: GPUDevice,
@@ -312,18 +328,11 @@ export async function readTexture(
   const bytesPerRow = n * 4 * channels;
   const padded = Math.ceil(bytesPerRow / 256) * 256;
   const size = padded * ny * nz;
-  const buf = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const enc = device.createCommandEncoder();
-  enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: padded, rowsPerImage: ny }, [n, ny, nz]);
-  device.queue.submit([enc.finish()]);
-  await buf.mapAsync(GPUMapMode.READ);
-  const src = new Float32Array(buf.getMappedRange());
+  const src = new Float32Array(await readBack(device, size, (enc, buf) => enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: padded, rowsPerImage: ny }, [n, ny, nz])));
   const out = new Float32Array(n * ny * nz * channels);
   const rowF = n * channels;
   const padF = padded / 4;
   for (let r = 0; r < ny * nz; r++) out.set(src.subarray(r * padF, r * padF + rowF), r * rowF);
-  buf.unmap();
-  buf.destroy();
   return out;
 }
 

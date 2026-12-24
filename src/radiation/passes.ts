@@ -72,38 +72,24 @@ export interface RadPassesInit {
   comp: Record<number, GPUTextureView>;
 }
 
-export class RadPasses {
-  /** GPU bytes per cell: R and G, two parities each. */
-  static readonly cellBytes = 4 * 16;
+/** What the radiation of either grid holds alike: E and F and the gas's part at two parities, the energy that has left the box, and the diagnostics' readback. */
+export abstract class RadRun {
   readonly R: GPUTexture[];
   readonly G: GPUTexture[];
   /** the parity of R (and G) holding the current radiation */
   cur = 0;
-  private info: GPUBuffer[];
-  private pAdvect!: GPUComputePipeline;
-  private pSweep!: GPUComputePipeline;
-  private pCommit!: GPUComputePipeline;
-  private pEscape!: GPUComputePipeline;
-  /** gEscape[state parity][R parity] */
-  private gEscape: GPUBindGroup[][] = [];
-  /** the energy that has left the box (radiation/escape.wgsl) */
-  private escaped: GPUBuffer;
-  /** gAdvect[state parity][R parity] */
-  private gAdvect: GPUBindGroup[][] = [];
-  /** gSweep[state parity][R parity][first] */
-  private gSweep: GPUBindGroup[][][] = [];
-  /** gCommit[state parity][G parity] */
-  private gCommit: GPUBindGroup[][] = [];
-  private red!: Reducer;
+  protected info: GPUBuffer[];
+  /** the energy that has left the box (radiation/escape.wgsl, amr/rad_escape.wgsl) */
+  protected escaped: GPUBuffer;
+  protected red!: Reducer;
   private staging: GPUBuffer;
   private stagingBusy = false;
+  private destroyed = false;
 
-  private constructor(private o: RadPassesInit) {
-    const [nx, ny, nz] = o.dims;
-    const d = o.device;
-    const t = (label: string) => tex3d(d, nx, 'rgba32float', label, nz, ny);
-    this.R = [t('radiation 0'), t('radiation 1')];
-    this.G = [t('radiation gas 0'), t('radiation gas 1')];
+  protected constructor(private device: GPUDevice, texture: (label: string) => GPUTexture) {
+    const d = device;
+    this.R = [texture('radiation 0'), texture('radiation 1')];
+    this.G = [texture('radiation gas 0'), texture('radiation gas 1')];
     this.info = [0, 1].map((first) => {
       const b = d.createBuffer({ label: 'radiation sweep info', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       d.queue.writeBuffer(b, 0, new Uint32Array([first, 0, 0, 0]));
@@ -111,6 +97,65 @@ export class RadPasses {
     });
     this.staging = d.createBuffer({ size: (RAD_DIAG_OPS.length + ESCAPE_FLOATS) * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.escaped = d.createBuffer({ label: 'radiation escaped', size: ESCAPE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+  }
+
+  /** Start the count of the energy that has left the box again (a new run). */
+  resetEscaped() {
+    this.device.queue.writeBuffer(this.escaped, 0, new Float32Array(ESCAPE_FLOATS));
+  }
+
+  /** Reduce and read the radiation diagnostics of the state at `parity`; null while one is in flight. */
+  async diagnostics(parity: number): Promise<RadDiagnostics | null> {
+    if (this.stagingBusy) return null;
+    this.stagingBusy = true;
+    const d = this.device;
+    const enc = d.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.red.encode(pass, 2 * parity + this.cur);
+    pass.end();
+    enc.copyBufferToBuffer(this.red.result, 0, this.staging, 0, RAD_DIAG_OPS.length * 4);
+    enc.copyBufferToBuffer(this.escaped, 0, this.staging, RAD_DIAG_OPS.length * 4, ESCAPE_FLOATS * 4);
+    d.queue.submit([enc.finish()]);
+    try {
+      await this.staging.mapAsync(GPUMapMode.READ);
+      const r = new Float32Array(this.staging.getMappedRange().slice(0));
+      this.staging.unmap();
+      return radDiagnosticsFrom(r);
+    } catch (e) {
+      // Destroyed while the read was in flight (a new setup loaded): nothing to report. Uncaught,
+      // the rejected map reached the page as an error (random test seed 10437, after 10436).
+      if (this.destroyed) return null;
+      throw e;
+    } finally {
+      this.stagingBusy = false;
+    }
+  }
+
+  destroy() {
+    this.destroyed = true;
+    for (const x of [...this.R, ...this.G, ...this.info, this.staging, this.escaped]) x.destroy();
+  }
+}
+
+export class RadPasses extends RadRun {
+  /** GPU bytes per cell: R and G, two parities each. */
+  static readonly cellBytes = 4 * 16;
+  private pAdvect!: GPUComputePipeline;
+  private pSweep!: GPUComputePipeline;
+  private pCommit!: GPUComputePipeline;
+  private pEscape!: GPUComputePipeline;
+  /** gEscape[state parity][R parity] */
+  private gEscape: GPUBindGroup[][] = [];
+  /** gAdvect[state parity][R parity] */
+  private gAdvect: GPUBindGroup[][] = [];
+  /** gSweep[state parity][R parity][first] */
+  private gSweep: GPUBindGroup[][][] = [];
+  /** gCommit[state parity][G parity] */
+  private gCommit: GPUBindGroup[][] = [];
+
+  private constructor(private o: RadPassesInit) {
+    const [nx, ny, nz] = o.dims;
+    super(o.device, (label) => tex3d(o.device, nx, 'rgba32float', label, nz, ny));
   }
 
   static async create(o: RadPassesInit): Promise<RadPasses> {
@@ -225,51 +270,9 @@ export class RadPasses {
     writeTexture(this.o.device, this.R[0], nx, 4, data, nz, ny);
   }
 
-  /** Start the count of the energy that has left the box again (a new run). */
-  resetEscaped() {
-    this.o.device.queue.writeBuffer(this.escaped, 0, new Float32Array(ESCAPE_FLOATS));
-  }
-
   /** (E, Fx, Fy, Fz) per cell, as it is now. */
   async read(): Promise<Float32Array> {
     const [nx, ny, nz] = this.o.dims;
     return readTexture(this.o.device, this.R[this.cur], nx, 4, nz, ny);
-  }
-
-  /** Reduce and read the radiation diagnostics of the state at `parity`; null while one is in flight. */
-  async diagnostics(parity: number): Promise<RadDiagnostics | null> {
-    if (this.stagingBusy) return null;
-    this.stagingBusy = true;
-    const d = this.o.device;
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    this.red.encode(pass, 2 * parity + this.cur);
-    pass.end();
-    enc.copyBufferToBuffer(this.red.result, 0, this.staging, 0, RAD_DIAG_OPS.length * 4);
-    enc.copyBufferToBuffer(this.escaped, 0, this.staging, RAD_DIAG_OPS.length * 4, ESCAPE_FLOATS * 4);
-    d.queue.submit([enc.finish()]);
-    try {
-      await this.staging.mapAsync(GPUMapMode.READ);
-      const r = new Float32Array(this.staging.getMappedRange().slice(0));
-      this.staging.unmap();
-      return radDiagnosticsFrom(r);
-    } catch (e) {
-      // Destroyed while the read was in flight (a new setup loaded): nothing to report. Uncaught,
-      // the rejected map reached the page as an error (random test seed 10437, after 10436).
-      if (this.destroyed) return null;
-      throw e;
-    } finally {
-      this.stagingBusy = false;
-    }
-  }
-
-  private destroyed = false;
-
-  destroy() {
-    this.destroyed = true;
-    for (const t of [...this.R, ...this.G]) t.destroy();
-    for (const b of this.info) b.destroy();
-    this.staging.destroy();
-    this.escaped.destroy();
   }
 }

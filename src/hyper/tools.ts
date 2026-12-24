@@ -5,6 +5,7 @@
 // cut is the point of the grid the cut samples there: x and w turned about the middle cell by the
 // cut's tilt, the cut's own place along every other axis past z. A drawn obstacle runs through
 // every axis past z (src/hyper/gen.ts, the brush pass).
+import { readBuffer } from '../gpu/device';
 import { MAX_OUTLINE_VERTICES, type BrushOp } from '../sim';
 import { PF_DEAD, PF_FIXED, PF_GONE, PF_TOOL, PF_WITH_GAS } from '../particles/particles';
 import { HYPER_BRUSH_BYTES, HYPER_TRACERS, TRACER_BYTES } from './gen';
@@ -148,14 +149,8 @@ export class HyperTracers {
   /** A tracer as it is now, on the drawn axes: position (code units), velocity, flags; and its place along the axes past z. */
   async readSlot(slot: number): Promise<{ pos: number[]; vel: number[]; mass: number; flags: number; past: number[] } | null> {
     if (slot < 0 || slot >= this.count) return null;
-    const d = this.device;
-    const buf = d.createBuffer({ size: TRACER_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     try {
-      const enc = d.createCommandEncoder();
-      enc.copyBufferToBuffer(this.buffer, slot * TRACER_BYTES, buf, 0, TRACER_BYTES);
-      d.queue.submit([enc.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      const f = new Float32Array(buf.getMappedRange().slice(0));
+      const f = new Float32Array(await readBuffer(this.device, this.buffer, slot * TRACER_BYTES, TRACER_BYTES));
       const flags = new Uint32Array(f.buffer)[16];
       const g = this.geometry();
       const x = [...f.subarray(0, g.D)];
@@ -169,8 +164,6 @@ export class HyperTracers {
       };
     } catch {
       return null;
-    } finally {
-      buf.destroy();
     }
   }
 
