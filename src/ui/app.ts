@@ -9030,8 +9030,9 @@ const ready = (async () => {
 })();
 
 // The file code (1 MB): fetched a little after the first run has started, while this build's files
-// are sure to be there, unless the visitor asks browsers to save data.
-if (!headless && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) ready.then(() => setTimeout(() => void athdfModule().catch(() => {}), 10_000), () => {});
+// are sure to be there, unless the visitor asks browsers to save data. (No handler for a load that
+// failed: it would keep the failure from the browser's console and from error reports.)
+if (!headless && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) void ready.then(() => setTimeout(() => void athdfModule().catch(() => {}), 10_000));
 
 // window.shaderous: the page as a script or an agent drives it (ui/api.ts, docs/api.md).
 const api = installApi(
