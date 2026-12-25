@@ -1647,9 +1647,14 @@
     "vcycles": {
      "type": "integer",
      "title": "V-cycles",
-     "description": "Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh this is the most per step",
+     "description": "Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh with its levels solved together, this is the most per step",
      "minimum": 1,
      "maximum": 8
+    },
+    "levelsInOrder": {
+     "type": "boolean",
+     "title": "Solve levels in order",
+     "description": "Adaptive mesh: each step solves self-gravity level by level, each level against its coarser level’s finished potential. Off, all levels relax together: fewer GPU passes, but the potential energy jumps in the steps after the mesh changes"
     },
     "gravEnergyFlux": {
      "type": "boolean",

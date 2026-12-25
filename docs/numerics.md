@@ -1527,9 +1527,21 @@ at 256) at the edges of the refined regions, against 0.02% elsewhere, and so got
 levels were added. It is now 0.03% and 0.05%, below the 0.15% of 64^3 blocks with no
 refinement; re-solving from scratch with 12 V-cycles a level changes none of these, so the
 iteration has converged. A new mesh is
-solved level by level from the coarsest down. During a run all levels relax in the same
-dispatches, each against the boundary values its coarser level had at the start of the cycle,
-so the cost does not grow with the depth of the tree.
+solved level by level from the coarsest down, and so is every step of a run, each level against
+its coarser level's finished potential, with `physics.vcycles` V-cycles a level.
+
+With `physics.levelsInOrder` off, all levels relax in the same dispatches instead, each against the
+boundary values its coarser level had at the start of the cycle, so the number of dispatches does
+not grow with the depth of the tree. (Runs with particles of mass solve level by level all the
+same.) This was the only way before, and after the mesh changes that lag shows. The giant and
+companion of a common envelope, on six levels below a root of 32 cells, had their potential energy
+depart by up to 1.8% from its starting value and come back within 0.15 in time; at most 8 V-cycles
+a step in place of 3 cut that to 0.13%. Level by level, with 3 V-cycles, it stayed within 0.06%
+(validation `amr-gravity-in-order`). On an NVIDIA A40, with
+three V-cycles, a step took 31 ms level by level and 95 ms with the levels together on three levels
+(428 blocks), and 173 and 243 ms on five (4,908 blocks). The dispatches grow with depth, so other
+GPUs may differ. With time bins the setting applies
+to the solve that ends each cycle; those in between relax the levels together.
 
 ## 14. Coupling gravity to the gas
 

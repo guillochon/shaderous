@@ -497,8 +497,9 @@ applied during the first construction too.
 `amr/gravity.ts`, `amr/gravity/*.wgsl`. Every block, parents included, holds $`\Phi`$. A cycle
 restricts the density upward, fills each level's ghosts from its neighbors or by interpolation
 from the level above, and runs a multigrid V-cycle *inside* each block (16, 8, 4, 2, 1 cells).
-All levels relax in the same dispatches, so the cost does not grow with tree depth. A gate pass
-(`gate.wgsl`) skips later cycles once the residual stops falling. Prolongation reads the patch
+Each step solves the levels in turn, each against its coarser level's finished potential. With
+`physics.levelsInOrder` off all levels relax in the same dispatches (numerics.md section 13), and
+a gate pass (`gate.wgsl`) skips later cycles once the residual stops falling. Prolongation reads the patch
 of coarse cells a workgroup needs into workgroup memory once, and ghost fills launch threads
 only for face ghosts. These two changes cut a 3D Evrard step from 3.88 to 3.55 ms of GPU time,
 with identical results.

@@ -101,6 +101,7 @@ export interface SimConfig {
   /** Cells per Jeans length that the pressure floor enforces (Truelove's minimum is 4). */
   jeansCells: number;
   vcycles: number; // V-cycles per step (warm-started)
+  levelsInOrder: boolean; // block mesh: self-gravity level by level each step (off: all levels together)
   /** Flux-form gravitational work (conserves total energy) instead of kick-consistent energy. */
   gravEnergyFlux: boolean;
   /**
@@ -871,6 +872,7 @@ export function configFor(problem: Problem, n: number, over: Partial<SimConfig> 
     // after the first run only while they still cut the residual (amr/gravity/gate.wgsl), and
     // three help where the potential changes fast, as at the bounce of a stellar collision.
     vcycles: (over.amrLevels ?? 0) > 0 ? 3 : 1,
+    levelsInOrder: true,
     // (A spherical run's energy takes gravity's work in kick form: with the flux form and the
     // well-balanced reconstruction a settled polytrope's fundamental mode grew, 8% in 16 time
     // units; docs/numerics.md section 22.)

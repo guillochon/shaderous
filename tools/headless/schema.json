@@ -331,6 +331,11 @@
    "about": "V-cycles"
   },
   {
+   "key": "ginorder",
+   "group": "settings",
+   "about": "Solve levels in order (0 or 1)"
+  },
+  {
    "key": "jfloor",
    "group": "settings",
    "about": "Jeans floor (0 or 1)"

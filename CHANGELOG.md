@@ -5,6 +5,16 @@ What changed in each release of Shaderous. A release's section here is the body 
 [npm package](https://www.npmjs.com/package/shaderous). To cut a release, see
 [docs/headless.md](docs/headless.md#releases).
 
+## Unreleased
+
+### Changed
+
+- **Self-gravity on the adaptive mesh is solved level by level.** Every step, each level now takes its boundary
+  values from its coarser level's finished potential. All levels used to relax together, and the potential energy
+  jumped after the mesh changed: in a common envelope on six levels, by over 1% where it now stays within 0.1%.
+  Runs with self-gravity on an adaptive mesh will differ slightly from earlier releases. The setting `physics.levelsInOrder`
+  (`ginorder` in links), turned off, brings the old way back (docs/numerics.md section 13).
+
 ## 0.6.0 (2026-12-23)
 
 ### Added
