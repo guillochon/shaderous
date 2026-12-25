@@ -207,6 +207,59 @@ export const FRAME_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'rot-mass-flux',
+    name: 'Rotating frame: the Coriolis force goes with the mass that moves',
+    criterion:
+      'A dense disk moving at Mach 5 through thin gas (2D, 128^2 and 256^2 finest, box 4, Omega = 0.01, Coriolis and centrifugal forces): the y momentum the Coriolis force gives is -2 Omega times the change of the first moment of the mass along x, to within 2e-5 on the uniform grid and on blocks, and 6e-5 on two levels of refinement, with one timestep and with per-block ones. (With the force on each cell from its own momentum the two differed by 4e-4 to 9e-4, for the mass moves by the fluxes: gravity/frame_flux.wgsl.) The same agreement keeps the angular momentum of the gas in the inertial frame',
+    async run(gpu) {
+      const omega = 0.01;
+      const p = gas({
+        id: 'rot-mass-flux', box: 4, tEnd: 0.5, bcLo: all(OUTFLOW), bcHi: all(OUTFLOW),
+        rotation: () => ({ omega: [0, 0, omega] }),
+        init: () => (x, y) => {
+          const inside = Math.hypot(x + 0.4, y) < 0.3;
+          return { rho: inside ? 1 : 0.1, vx: inside ? 1 : 0, vy: 0, vz: 0, p: 0.02, s: 0 };
+        },
+      });
+      // Sums over the gas: its y momentum and its first moment along x.
+      const sums = async (sim: Sim | AmrSim) => {
+        let py = 0;
+        let mx = 0;
+        if ('readLeaves' in sim) {
+          const c = await sim.readLeaves();
+          for (let q = 0; q < c.count; q++) {
+            py += c.dx[q] ** 2 * c.u1[4 * q + 2];
+            mx += c.dx[q] ** 2 * c.u1[4 * q] * c.x[q];
+          }
+        } else {
+          const { u1 } = await sim.readState();
+          const n = sim.cfg.n;
+          const dx = sim.cfg.problem.box / n;
+          const lo = domainLo(sim.cfg)[0];
+          for (let q = 0; q < n * n; q++) {
+            py += dx * dx * u1[4 * q + 2];
+            mx += dx * dx * u1[4 * q] * (((q % n) + 0.5) * dx + lo);
+          }
+        }
+        return { py, mx };
+      };
+      const m: Record<string, number> = {};
+      const go = (tag: string) => async (sim: Sim | AmrSim) => {
+        const a = await sums(sim);
+        await sim.runToEnd();
+        const b = await sums(sim);
+        const want = -2 * omega * (b.mx - a.mx);
+        m[`${tag}_error`] = (b.py - a.py) / want - 1;
+      };
+      await withSim(gpu, p, 128, { ndim: 2 }, go('uniform'));
+      await withAmr(gpu, p, 128, { ndim: 2, amrLevels: 0 }, go('blocks'));
+      await withAmr(gpu, p, 256, { ndim: 2, amrLevels: 2, timeBins: 0 }, go('refined'));
+      await withAmr(gpu, p, 256, { ndim: 2, amrLevels: 2, timeBins: 3, timeBinsAlways: true }, go('refined_bins'));
+      const under = (t: string, x: number) => Math.abs(m[`${t}_error`]) < x;
+      return { pass: under('uniform', 2e-5) && under('blocks', 2e-5) && under('refined', 6e-5) && under('refined_bins', 6e-5), metrics: m };
+    },
+  },
+  {
     id: 'rot-binary',
     name: 'Rotating frame: a binary at rest in its corotating frame',
     criterion:

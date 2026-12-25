@@ -1652,7 +1652,7 @@ export function hydroSlots(c: SimConfig): Record<string, string> {
     debris: debrisSlot(c),
     // Forces of a non-inertial frame that depend on the velocity (gravity/frame_off.wgsl): a
     // rotating frame's Coriolis force, or the expansion drag of comoving coordinates.
-    frame: cosmologyOf(c) ? 'gravity/frame_cosmo.wgsl' : rotating(c) ? 'gravity/frame_rot.wgsl' : 'gravity/frame_off.wgsl',
+    frame: cosmologyOf(c) ? 'gravity/frame_cosmo.wgsl' : coriolisByFlux(c) ? 'gravity/frame_flux.wgsl' : rotating(c) ? 'gravity/frame_rot.wgsl' : 'gravity/frame_off.wgsl',
     // A galaxy's static potential (gravity/galaxy.wgsl), compiled in only for a run that has one.
     galaxy: c.problem.galaxy ? 'gravity/galaxy.wgsl' : 'gravity/galaxy_off.wgsl',
     // A spherical run (hydro/common.wgsl spherical()), and a shearing box (shear_on()).
@@ -1690,6 +1690,16 @@ export function rotationOf(c: SimConfig): [number, number, number, number] {
 
 /** The run is in a rotating frame. */
 export const rotating = (c: SimConfig): boolean => rotationOf(c).some((x) => x !== 0);
+
+/**
+ * The Coriolis force comes from the step's mass fluxes (gravity/frame_flux.wgsl), which keeps the
+ * angular momentum, in place of a turn of each cell's momentum (gravity/frame_rot.wgsl): in a
+ * frame with the centrifugal force, on Cartesian cells. Without that force (an f-plane, a
+ * shearing box) there is no angular momentum to keep, and the turn is exact. MHD, implicit
+ * pressure, cut cells and a gas stored as its deviation from a reference keep the turn too.
+ */
+export const coriolisByFlux = (c: SimConfig): boolean =>
+  rotationOf(c)[3] === 1 && !mhdOn(c) && !implicitPressure(c) && !relativistic(c) && !cylindrical(c) && !spherical(c) && !refOn(c) && !cutOn(c);
 
 const NO_DAMPING = 'const DAMPING = false;\nfn damping_target(x: vec3<f32>, t: f32) -> DampTarget { return DampTarget(0.0, 1.0, vec3<f32>(0.0), 1.0); }\n';
 

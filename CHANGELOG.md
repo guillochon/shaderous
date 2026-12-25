@@ -9,6 +9,10 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Changed
 
+- **The Coriolis force of a rotating frame follows the mass fluxes.** In a frame with the centrifugal force, on Cartesian
+  cells, the force on a cell now comes from the mass that crosses its faces, not from its own momentum, so moving mass no
+  longer adds angular momentum. MHD, implicit pressure and cut cells keep the old form. Runs in a
+  rotating frame will differ slightly from earlier releases (docs/numerics.md section 22).
 - **Self-gravity on the adaptive mesh is solved level by level.** Every step, each level now takes its boundary
   values from its coarser level's finished potential. All levels used to relax together, and the potential energy
   jumped after the mesh changed: in a common envelope on six levels, by over 1% where it now stays within 0.1%.

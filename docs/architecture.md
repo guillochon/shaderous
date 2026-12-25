@@ -526,11 +526,14 @@ every mirror is normal to is taken off, and with particles of mass none is. In a
 (4096³ finest, 7 levels) the torque was 1e-4 of the stars' pull times their separation after 90 orbits,
 two thirds of it from the refinement boundaries and the rest the lag's. It put in three times the
 angular momentum that the gas leaving the box took away, and the orbit widened. With it taken off (it was 2.7e-5 a unit of time), the angular momentum of
-that run still falls more slowly than gas carries it away, by some 1e-6 a unit of time of 4e-6 to 8e-6. Two
-sources of that were measured: the frame's forces add 1.2e-6 to 1.9e-6 (the Coriolis force acts on a cell's
-own momentum, while mass moves by the faces' fluxes), and the difference between the fluxes of y momentum
-along x and of x momentum along y takes off 0.3e-6 to 0.6e-6. What refinement boundaries add was not
-measured on its own. Test
+that run still fell more slowly than gas carried it away, by some 1e-6 a unit of time of 4e-6 to 8e-6. Most of
+that came from the Coriolis force, which acted on a cell's own momentum while mass moves by the faces' fluxes:
+it added 1.2e-6 to 1.9e-6. The force now comes from the fluxes ([numerics.md](numerics.md), section 22), and its
+error there is 0.02e-6 or less. Runs of two units of time from three checkpoints gained 1.5e-6 to 1.9e-6
+a unit of time with the old force and -0.05e-6 to 0.3e-6 with the new one, outflow and gravity's torque
+taken out. That torque, as applied, still wanders by 1e-6 to 3e-6 over a unit of time or two, and its mean over many orbits
+with the new force was not measured. The difference between the fluxes of y momentum
+along x and of x momentum along y took off 0.3e-6 to 0.6e-6 with the old force. Test
 `amr-gravity-torque`.
 
 ## Per-block timesteps on the GPU
