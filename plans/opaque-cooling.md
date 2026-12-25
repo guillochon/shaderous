@@ -114,8 +114,8 @@ What these numbers do not show:
   shows.
 - The diffusion solve is itself approximate. Its light through the box's faces agrees with the
   net emission to 5%, and on day 460 seven times as many solver iterations changed the total by
-  3%. We did not converge it at $`128^3`$. Only its first iteration finished, 6% above the first
-  iteration at $`64^3`$.
+  3%. We did not converge it at $`128^3`$. Its first two iterations
+  were 6 and 4% above the same iterations at $`64^3`$.
 - The gas in these snapshots never cooled, so their luminosities are far above those of a run with
   cooling, where the surface cools first. Only stage 4 tests that.
 
