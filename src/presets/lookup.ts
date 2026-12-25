@@ -15,8 +15,8 @@ export function problemOf(id: string): Problem {
 /** The menu entry a problem belongs to: a preset's family, or the custom setup alone. */
 export function familyFor(id: string): ProblemFamily {
   const c = id === CUSTOM_ID ? customSetup() : null;
-  if (c) return { id: CUSTOM_ID, label: c.problem.label, variants: [{ label: 'Standard', problem: c.problem }] };
-  const f = FAMILIES.find((q) => q.variants.some((v) => v.problem.id === id));
+  if (c) return { id: CUSTOM_ID, label: c.problem.label, variants: [{ id: CUSTOM_ID, label: 'Standard', spec: c.spec, problem: c.problem }] };
+  const f = FAMILIES.find((q) => q.variants.some((v) => v.id === id));
   if (!f) throw new Error(`unknown problem: ${id}`);
   return f;
 }

@@ -102,30 +102,30 @@ export function preset(id: string): Compiled {
 export interface ProblemFamily {
   id: string;
   label: string;
-  variants: { label: string; problem: Problem }[];
+  /** `spec` is its document; `problem` compiles it (preset), so listing presets should not read it: some take a second. */
+  variants: { id: string; label: string; spec: SetupSpec; readonly problem: Problem }[];
 }
 
 /** The problem menu, in loose groups. The first variant of a problem is the one it opens with. */
 export const MENU: { group: string; families: ProblemFamily[] }[] = [];
 for (const id of PRESET_IDS) {
-  const { spec, problem } = preset(id);
+  const spec = presetSpec(id)!;
   const groupName = spec.group ?? 'Other';
   let group = MENU.find((g) => g.group === groupName);
   if (!group) MENU.push((group = { group: groupName, families: [] }));
   const famId = spec.family ?? id;
   let fam = group.families.find((f) => f.id === famId);
   if (!fam) group.families.push((fam = { id: famId, label: spec.familyName ?? spec.name ?? id, variants: [] }));
-  fam.variants.push({ label: spec.variant ?? 'Standard', problem });
+  fam.variants.push({ id, label: spec.variant ?? 'Standard', spec, get problem() { return preset(id).problem; } });
 }
 
 export const FAMILIES: ProblemFamily[] = MENU.flatMap((g) => g.families);
-export const PROBLEMS: Problem[] = FAMILIES.flatMap((f) => f.variants.map((v) => v.problem));
 
 export const problemById = (id: string): Problem => preset(id).problem;
 
 /** The menu entry a preset belongs to. */
 export const familyOf = (id: string): ProblemFamily => {
-  const f = FAMILIES.find((q) => q.variants.some((v) => v.problem.id === id));
+  const f = FAMILIES.find((q) => q.variants.some((v) => v.id === id));
   if (!f) throw new Error(`unknown problem: ${id}`);
   return f;
 };

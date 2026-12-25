@@ -100,7 +100,7 @@ export function viewDefaults(problem: Problem, ndim: 1 | 2 | 3): ViewState {
   // The volume view's camera, cut, fog and isosurfaces, where the setup sets them.
   const pv = problem.view;
   if (pv) {
-    for (const k of ['dist', 'minRho', 'opacity', 'contours', 'nContours', 'surfaceOpacity', 'fog', 'level', 'atHeight', 'airVolume', 'airHeight', 'relief'] as const) {
+    for (const k of ['dist', 'minRho', 'opacity', 'contours', 'nContours', 'surfaceOpacity', 'fog', 'level', 'atHeight', 'airVolume', 'airHeight', 'relief', 'fromSpace', 'tilt'] as const) {
       if (pv[k] !== undefined) (v as unknown as Record<string, unknown>)[k] = pv[k];
     }
   }

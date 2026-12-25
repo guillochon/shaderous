@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { burnRates } from '../../src/ui/burn_rates';
-import { NET_SPECIES, netUnits } from '../../src/burn/network';
+import { loadNetWeights, NET_SPECIES, netUnits } from '../../src/burn/network';
+
+beforeAll(loadNetWeights);
 
 describe('burn rates of the readout species equations', () => {
   it('one reaction: fuel burns to ash at rho X k exp(-Ea / T)', () => {

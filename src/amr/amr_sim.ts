@@ -20,14 +20,11 @@ import { domainSide, domainLo } from '../domain';
 import { ParticleSet, particleMassMax, particleMassSum, type ParticleHost } from '../particles/particles';
 import { prepareEosTable } from '../eos/tables';
 import { assemble } from '../gpu/shaders';
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, rendersTo3d, tex3d, type Bindable, type Gpu } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, rendersTo3d, tex3d, readBack, readBuffer, type Bindable, type Gpu } from '../gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from '../gpu/progress';
 import { MAX, Reducer, SUM } from '../gpu/reduce';
-import { LayzerIrvine, LI_FLOATS, withLayzerIrvine } from '../gravity/layzer_irvine';
-import { mhdOn } from '../mhd/mhd';
 import { beginPass } from '../gpu/timing';
-import { encodeStreamPack, packPipeline, streamVars, type StreamPackPlanner, type StreamPacked } from '../stream/gpu_encode';
-import { PackQueue, type StreamTap } from '../stream/tap';
+import { streamVars, type StreamPackPlanner, type StreamPacked } from '../stream/gpu_encode';
 import { memoryBudget, noteAllocation } from '../gpu/memory';
 import { FIX_BYTES, AmrGravity, FIELD_SLOTS, FIELD_SLOTS_BINS } from './gravity';
 import { AmrPressure } from './pressure';
@@ -36,17 +33,17 @@ import { Multipoles } from '../gravity/multipole';
 import { LumpReader } from '../gravity/lumps';
 import { MassSums } from '../gravity/mass_sums';
 import { makeEos, type Eos } from '../eos/eos';
-import { createBurnPass, flagBurnSlot, isNetworkBurn, type Burner } from '../burn/burn';
+import { createBurnPass, flagBurnSlot, isNetworkBurn } from '../burn/burn';
 import { isSelfGravity, PERIODIC, problemUnits } from '../problems/types';
-import { heatCells, holdPull, inFrame, OrbitFinder, placedSettling, Settler, settlingOf, SETTLE_ROUNDS, SETTLE_TOL, type PlacedStar, type SettleCells, type Settling } from '../problems/settle';
+import { heatCells, holdPull, inFrame, OrbitFinder, placedSettling, Settler, SETTLE_ROUNDS, SETTLE_TOL, type PlacedStar, type SettleCells, type Settling } from '../problems/settle';
 
 /** Most cells of a mesh the star tool's settling reads back (about 100 bytes each). */
 const SETTLE_CPU_CELLS = 4e7;
 import { writeDrive } from '../hydro/drive';
 import { gridDims } from '../domain';
 import { sphSetup, spherical } from '../spherical';
-import { FORCE_CHANNELS, forcesOn, WallForces } from '../hydro/forces';
-import { type MetricBoxes, fixedStep, CLOCK_FLOATS, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, settledOrbit, MASS_TRACK_BYTE, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, withScale, cylindrical, mirrors, unfoldDiagnostics, type CellProbe, type DisplayAtlas, readTexels, readStencil, storedAt, writeTracerFixed, dropMasses, completeMass, MassReader, MAX_MASSES, BRUSH_BYTES, DIAG_FLOATS, DIAG_OPS, diagnosticsFrom, withForces, FORCE_FLOAT, LI_FLOAT, hydroSlots, initialMasses, MASS_FLOATS, MASS_HEADER, MASS_STRIDE, MAX_SOURCES, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packBrush, packMasses, packParams, packSources, PARAM_BYTES, readRestart, SOURCE_BYTES, type RestartState, type BrushOp, metricOf, type Diagnostics, type Outline, type SimConfig, type Simulation, type SourceSpec, writeMassRadii, burnSpec, noHeat, isFieldBrush, fieldBrushSteps } from '../sim';
+import { forcesOn, WallForces } from '../hydro/forces';
+import { fixedStep, lineGravity, implicitPressure, TIME_BINS_AUTO, rotationOf, orbitConfig, clockPressure, implicitBlocksUnsupported, refusal, particlesOn, particleSetOn, initialParticles, sinkHost, sinkThreshold, CLOCK_BYTES, CLOCK_HOLD_BYTE, clockState, syncScale, cosmologyOf, cylindrical, mirrors, readTexels, readStencil, storedAt, MAX_MASSES, DIAG_OPS, hydroSlots, initialMasses, frameTrack, followsBinary, frameZeros, FRAME_SUMS, outlineContains, packMasses, packParams, packSources, readRestart, metricOf, burnSpec, noHeat, GridSim, type MetricBoxes, type CellProbe, type DisplayAtlas, type RestartState, type BrushOp, type Diagnostics, type Outline, type SimConfig, type Simulation } from '../sim';
 import { blockTier, type Zone } from './zones';
 import { BlockTree, BS, BT_STRIDE, NG, PAD, RG_STRIDE, type Block, gridBox, type GridBox, type RegridOp, type AdaptStep } from './tree';
 import { indicator, leafState, samplesPerCell, surfaceOf, type LeafState } from './init_cpu';
@@ -56,7 +53,7 @@ import { burnInterior, FLAT_ROWS, interior3d, padded3d, rows, SLAB_QUADS } from 
 import { DampProbe } from '../hydro/damp_probe';
 import { flagSpeciesSlot, speciesAtlasSize, speciesGroupOffset, speciesGroups, SPECIES_PER_GROUP } from '../species/species';
 import { DebrisBuffers, debrisSpec, type DebrisLedger, type DebrisReport } from '../debris/debris';
-import { compSrcSlot, problemCoefficients, type Moments } from '../species/mixture';
+import { compSrcSlot, problemCoefficients } from '../species/mixture';
 import { AmrMhd, maxBinding, MHD_BLOCK_BYTES, registerBytes } from '../mhd/amr_mhd';
 import { viewBakedBlockBytes, viewBlockBytes, viewFacesBlockBytes, type ViewBatch } from '../io/view';
 import { COOLING_MODULES } from '../cooling/cooling';
@@ -199,18 +196,11 @@ import { MetricBlocks } from '../gr/z4c_blocks';
 import { ball, buildMesh, type MetricMesh } from '../gr/z4c_mesh';
 import type { SnapshotSpacetime } from '../io/snapshot';
 import { horizon as findHorizon } from '../gr/z4c_holes';
-export class AmrSim implements Simulation {
-  /** The damping zone's probe for the query readout, made on first use. */
-  private dampProbe?: Promise<DampProbe>;
-  readonly device: GPUDevice;
-  cfg: SimConfig;
-  /** finest cells per side */
-  readonly n: number;
+export class AmrSim extends GridSim implements Simulation {
   readonly nz: number;
   readonly levels: number;
-  /** cells per side at level 0, and its cell size */
+  /** cells per side at level 0 */
   readonly n0: number;
-  readonly dx0: number;
   /**
    * Atlas slots per side of a layer, layers of slots along z (in 3D as many as slotsPerSide, a
    * cube; in 2D one cell deep each, as many as the budget needs), and slots in total.
@@ -219,33 +209,7 @@ export class AmrSim implements Simulation {
   readonly layers: number;
   readonly cap: number;
   tree!: BlockTree;
-  cur = 0;
 
-  state: GPUTexture[][] = [];
-  private prim: GPUTexture[] = [];
-  private pred: GPUTexture[] = [];
-  /** Burning: each texel's heating rate over the last step (r32float; one texel without burning). */
-  private heat!: GPUTexture;
-  /**
-   * Species (species/species.ts), in atlases laid out like the state's with the groups of four
-   * stacked along z, `speciesDepth` texels apart: rho X ping-pong with its own parity
-   * `speciesCur`, the fractions with ghosts (SX) and half a step ahead (SH), and the face mass
-   * fluxes the update records for them. Empty without species, which also turn per-block
-   * timesteps off.
-   */
-  species: GPUTexture[] = [];
-  speciesCur = 0;
-  readonly speciesGroups: number;
-  /**
-   * Where the species set the equation of state (species/mixture.ts): each species' share of
-   * the composition moments, and the moments of every cell in an atlas like the primitives',
-   * ghosts included (amr/assemble.wgsl writes them all; the species passes write the leaves'
-   * cells with rho X). Null and absent for a uniform composition.
-   */
-  get compCoeffs(): Moments[] | null {
-    return problemCoefficients(this.cfg.problem, this.cfg.eosParams.gamma);
-  }
-  private comp?: GPUTexture;
   private speciesDepth = 0;
   /** Radiation transport (amr/radiation.ts), when it is on. */
   rad?: AmrRad;
@@ -256,8 +220,6 @@ export class AmrSim implements Simulation {
     return !this.cfg.viewOnly && (this.speciesGroups > 0 || radiationOn(this.cfg));
   }
   private speciesX?: GPUTexture;
-  private speciesHalf?: GPUTexture;
-  private massFlux?: GPUBuffer;
   /**
    * The face mass flux records as the shaders bind them (amr/species_index.wgsl): MF (binding 7
    * in the species pass, 12 in the updates) the first window, MF_HI (32) the rest, and the
@@ -282,22 +244,11 @@ export class AmrSim implements Simulation {
   private pSpecies: GPUComputePipeline[] = [];
   /** per pipeline (assemble, predict, move, regrid): [state parity][species parity] */
   private gSpecies: GPUBindGroup[][][] = [];
-  /** Burning of fuel to ash (burn/burn.ts), over the whole atlas after the species pass; none without. */
-  private burn?: Burner;
-  /** A stored metric's textures, of the atlas's shape (gr/stored.ts). */
-  storedMetric?: StoredMetricTextures;
   /** For a metric that evolves beside this gas (gr/coupled.ts): the tables its passes read. */
   get meshTables(): { blockTable: GPUBuffer; leafIndex: GPUTexture; slotsPerSide: number; roots: number; levels: number; dx0: number } {
     return { blockTable: this.bt, leafIndex: this.idx, slotsPerSide: this.slotsPerSide, roots: this.n0 / BS, levels: this.levels, dx0: this.dx0 };
   }
   private idx: GPUTexture;
-  private params: GPUBuffer;
-  private clock: GPUBuffer;
-  /** A copy of the clock, for the timestep of a step not yet taken (previewDt). */
-  private clockPreview: GPUBuffer;
-  private gClockPreview!: GPUBindGroup;
-  /** The clock for previewDt: leaves the driving alone (hydro/clock.wgsl ADVANCE_DRIVE). */
-  private pClockPreview!: GPUComputePipeline;
   private bt: GPUBuffer;
   private listAll: GPUBuffer;
   private listLeaf: GPUBuffer;
@@ -312,12 +263,6 @@ export class AmrSim implements Simulation {
   /** one list per tree level, for the per-level gravity solve */
   private listLevel: GPUBuffer[] = [];
   private nLevel: number[] = [];
-  /** gravity field atlas: acceleration and half-step potential */
-  private gfield: GPUTexture;
-  /** the point masses (gravity/bh.wgsl) */
-  private bh: GPUBuffer;
-  /** Light particles (particles/particles.ts), if the run has any. */
-  particles?: ParticleSet;
   /**
    * The tools' tracers are light particles here: with a particle set, and without local timesteps,
    * whose cycles do not step the particles yet (plans/hybrid-particles.md 3.3).
@@ -325,11 +270,6 @@ export class AmrSim implements Simulation {
   get toolTracers(): boolean {
     return !!this.particles && this.builtBins === 0;
   }
-  /** debris energies (debris/debris.ts), if the problem asks for them, and their census pass */
-  private debrisBuf?: DebrisBuffers;
-  private pCensus?: GPUComputePipeline;
-  private nMasses = 0;
-  private nOwnMasses = 0;
   private grav?: AmrGravity;
   /**
    * A spherical run's gravity (amr/sph_monopole.wgsl): the monopole of its gas and its point
@@ -342,8 +282,6 @@ export class AmrSim implements Simulation {
     gRows: GPUBindGroup[]; gShells: GPUBindGroup; gEnclose: GPUBindGroup; gField: GPUBindGroup; gFieldNow: GPUBindGroup[];
     buf: GPUBuffer; phi: GPUTexture;
   };
-  /** a spherical run: the G M of its point masses, all at the origin */
-  private centralGM = 0;
   private dummyPhi: GPUTexture;
   private redMp?: Multipoles;
   /**
@@ -355,9 +293,6 @@ export class AmrSim implements Simulation {
   private pSelfFix?: GPUComputePipeline;
   private gSelfFix?: GPUBindGroup;
   private redBh?: MassSums;
-  /** A rotating frame that follows a binary: the gas's sums it keeps its axis by (gravity/frame_cell.wgsl) */
-  private redFrame?: Reducer;
-  private frameZeros?: GPUBuffer;
   private pBhDrift?: GPUComputePipeline;
   private pBhKick?: GPUComputePipeline;
   private pBhEval?: GPUComputePipeline;
@@ -367,12 +302,10 @@ export class AmrSim implements Simulation {
   /** 2D: the field pass for point masses alone (a 3D run uses its gravity solver's) */
   private pMassField?: GPUComputePipeline;
   private gMassField?: GPUBindGroup;
-  private pCorrect!: GPUComputePipeline;
   /** The largest speed of the initial conditions: the scale of the liquid's velocity refinement indicator (amr/flag.wgsl). */
   private vRef = 0;
   /** The initial conditions' gas pressures: sum, count, least, greatest (the implicit solve's reference pressure). */
   private pStat: [number, number, number, number] = [0, 0, Infinity, 0];
-  private gSpeciesFinal: GPUBindGroup[][] = [];
   /** Implicit pressure for a gas with an energy: the face velocities the update keeps (lower, upper). */
   private faceVel?: GPUTexture[];
   /** And its solved pressure, carried from step to step with ghosts (amr/pressure/lag_fill.wgsl). */
@@ -381,19 +314,8 @@ export class AmrSim implements Simulation {
   private lagFresh = true;
   /** Implicit pressure (SimConfig.pressure): the solve and its passes on the leaves (amr/pressure.ts). */
   prs?: AmrPressure;
-  private gCorrect: GPUBindGroup[] = [];
-  private brush: GPUBuffer;
-  private pBrush!: GPUComputePipeline;
-  private gBrush: GPUBindGroup[] = [];
-  /** the grid holds solid or fixed cells, so the passes must look for them */
-  private solids = false;
-  private sources: GPUBuffer;
-  private nSources = 0;
   /** counts re-meshes made outside the usual cycle; a refinement check from before one is dropped */
   private meshEpoch = 0;
-  private rhoMean = 0;
-  private staging: GPUBuffer;
-  private stagingBusy = false;
 
   // Per-block timesteps (amr/bins_on.wgsl): bins and their scratch copy, the per-substep
   // block lists with their counters and dispatch sizes, and the passes that maintain them.
@@ -522,7 +444,6 @@ export class AmrSim implements Simulation {
   private listMatch: GPUBuffer;
   private nPlain = 0;
   private nMatch = 0;
-  private pClock!: GPUComputePipeline;
   private pFlag!: GPUComputePipeline;
   private pRegrid!: GPUComputePipeline;
   private gAssemble: GPUBindGroup[] = [];
@@ -531,16 +452,9 @@ export class AmrSim implements Simulation {
   private gPredict!: GPUBindGroup;
   private gUpdate: GPUBindGroup[] = [];
   private gRegrid: GPUBindGroup[] = [];
-  private gClock!: GPUBindGroup;
   private gFlag!: GPUBindGroup;
-  private redDt!: Reducer;
   /** the block list changed since the timestep records were last cleared */
   private dtStale = true;
-  private redDiag!: Reducer;
-  /** Comoving coordinates: the Layzer-Irvine integral, taken after every step (gravity/layzer_irvine.ts). */
-  private li?: LayzerIrvine;
-  /** Forces on bodies (hydro/forces.ts), where the run has any. */
-  walls?: WallForces;
 
   private nAll = 0;
   private nLeaf = 0;
@@ -593,8 +507,6 @@ export class AmrSim implements Simulation {
    * (ui/session.ts), since the step it lands on depends on when the check was read back.
    */
   onRegrid?: (steps: AdaptStep[]) => void;
-  /** Called after the uniform block is written (Simulation.onParams). */
-  onParams?: () => void;
   /**
    * Off, the run makes no refinement checks of its own: a replay re-meshes where the log says
    * (replayRegrid()).
@@ -660,22 +572,13 @@ export class AmrSim implements Simulation {
     return [...by.values()].sort((a, b) => a.tier - b.tier);
   }
 
-  get paramBuffer(): GPUBuffer {
-    return this.params;
-  }
-
   private constructor(gpu: Gpu, cfg: SimConfig, slots = 0) {
-    const d = (this.device = gpu.device);
-    this.cfg = cfg;
-    // Before any pass is bound: the driving buffer is shared, bound where a pass declares it.
-    writeDrive(d, cfg.driving, cfg.ndim, cfg.problem.box);
-    this.speciesGroups = speciesGroups(cfg.problem);
-    this.n = cfg.n;
+    super(gpu, cfg, cfg.problem.box / (cfg.n >> cfg.amrLevels));
+    const d = this.device;
     this.nz = cfg.ndim < 3 ? 1 : cfg.n;
     this.levels = cfg.amrLevels;
     this.n0 = cfg.n >> this.levels;
     if (this.n0 % BS !== 0 || this.n0 < BS) throw new Error(`the coarsest level needs a multiple of ${BS} cells per side (got ${this.n0})`);
-    this.dx0 = cfg.problem.box / this.n0;
     const nr = this.n0 / BS;
     const roots = nr ** cfg.ndim;
     // Default size: what refining everywhere would need (leaves plus their parents), within the
@@ -764,11 +667,6 @@ export class AmrSim implements Simulation {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
     });
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-    this.params = d.createBuffer({ size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.clock = d.createBuffer({ size: CLOCK_BYTES, usage: storage });
-    this.clockPreview = d.createBuffer({ size: CLOCK_BYTES, usage: storage });
-    this.brush = d.createBuffer({ size: BRUSH_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.sources = d.createBuffer({ size: SOURCE_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.bt = d.createBuffer({ size: this.cap * BT_STRIDE * 4, usage: storage });
     this.listAll = d.createBuffer({ size: (this.cap + 1) * 4, usage: storage });
     this.listLeaf = d.createBuffer({ size: (this.cap + 1) * 4, usage: storage });
@@ -776,7 +674,6 @@ export class AmrSim implements Simulation {
     this.listMatch = d.createBuffer({ size: (this.cap + 1) * 4, usage: storage });
     for (let l = 0; l <= this.levels; l++) this.listLevel.push(d.createBuffer({ size: (this.cap + 1) * 4, usage: storage }));
     this.gfield = st('gravity field');
-    this.bh = d.createBuffer({ size: MASS_FLOATS * 4, usage: storage });
     this.dummyPhi = d.createTexture({ size: [1, 1, 1], dimension: '3d', format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING });
     this.flags = d.createBuffer({ size: this.cap * 4, usage: storage });
     this.rg = d.createBuffer({ size: this.cap * RG_STRIDE * 4, usage: storage });
@@ -792,7 +689,6 @@ export class AmrSim implements Simulation {
     this.binCnt = d.createBuffer({ size: 16, usage: storage });
     this.binArgs = d.createBuffer({ size: BIN_ARGS_BYTES, usage: storage | GPUBufferUsage.INDIRECT });
     this.binStaging = d.createBuffer({ size: BIN_ARGS_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    this.staging = d.createBuffer({ size: DIAG_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   }
 
   /**
@@ -1000,6 +896,8 @@ export class AmrSim implements Simulation {
     const solver = sim.wantsSolver;
     // (Light particles hold the step to their own speeds: particles/clock_on.wgsl.)
     const pclock: Record<string, string> = particleSetOn(cfg) && (particlesOn(cfg) || sim.timeBins === 0) ? { pclock: 'particles/clock_on.wgsl' } : {};
+    const clockPreview = computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock preview', { PER_DX: 1, ADVANCE_DRIVE: 0, ...clockPressure(cfg) });
+    clockPreview.catch(() => {}); // reported where it is awaited
     // Light particles: their buffers now (their pipelines once the field and potential atlases exist),
     // and their pull on the point masses (particles/heavy.wgsl).
     // (A tools-only set only without local timesteps: their cycles do not step particles, and the
@@ -1042,7 +940,7 @@ export class AmrSim implements Simulation {
     sim.particles?.setSelfGravity(sim.selfGravity);
     const prate = (sim.particles ? { 4: sim.particles.head } : {}) as Record<number, GPUBuffer>;
     sim.gClock = bindGroup(d, sim.pClock, { 0: sim.params, 1: sim.redDt.result, 2: sim.clock, 3: sim.bh, ...prate });
-    sim.pClockPreview = await computePipeline(d, assemble('hydro/clock.wgsl', pclock), 'clock preview', { PER_DX: 1, ADVANCE_DRIVE: 0, ...clockPressure(cfg) });
+    sim.pClockPreview = await clockPreview;
     sim.gClockPreview = bindGroup(d, sim.pClockPreview, { 0: sim.params, 1: sim.redDt.result, 2: sim.clockPreview, 3: sim.bh, ...prate });
     if (cfg.problem.mhd) {
       const side = sim.slotsPerSide * PAD;
@@ -1164,11 +1062,6 @@ export class AmrSim implements Simulation {
       comp_src: compSrcSlot(this.compCoeffs, this.speciesDepth),
       ...this.mfSlots,
     };
-  }
-
-  /** The composition moments for a pass that reads them (binding 27), if they vary. */
-  private get compIn(): Record<number, GPUTextureView> {
-    return this.comp ? { 27: this.comp.createView() } : {};
   }
 
   /**
@@ -1413,15 +1306,7 @@ export class AmrSim implements Simulation {
     if (pUpdate) bindUpdate(pUpdate, pPlain ?? null);
     if (this.speciesGroups > 0) await this.buildSpecies();
     this.redDiag = await diag;
-    // Comoving coordinates: the Layzer-Irvine integral, from the diagnostics' reduction after every
-    // step, as on the uniform grid (not with a magnetic field).
-    if (cosmologyOf(this.cfg) && !mhdOn(this.cfg)) {
-      this.li ??= await LayzerIrvine.create(d);
-      this.li.bind(this.params, this.clock, this.redDiag.result);
-    } else {
-      this.li?.destroy();
-      this.li = undefined;
-    }
+    await this.buildLayzerIrvine();
     if (!deferUpdate || !updateP) {
       this.compiled = Promise.resolve();
       this.compiling = false;
@@ -1913,18 +1798,9 @@ export class AmrSim implements Simulation {
    */
   async binWork(): Promise<{ cycles: number; updates: number; single: number }> {
     this.closeCycle();
-    const buf = this.device.createBuffer({ size: BIN_ARGS_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.binArgs, 0, buf, 0, BIN_ARGS_BYTES);
-    this.device.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const later = new Uint32Array(buf.getMappedRange().slice(0))[BIN_TOTALS];
-    buf.destroy();
+    const later = new Uint32Array(await readBuffer(this.device, this.binArgs, 0, BIN_ARGS_BYTES))[BIN_TOTALS];
     return { cycles: this.binCycles, updates: this.binFirstWork + later, single: this.binFullWork };
   }
-
-  /** Comoving coordinates: the scale factor the diagnostics last read from the clock. */
-  private lastScale: number | undefined;
 
   writeParams() {
     const c = orbitConfig(this.cfg, this.orbitOmega);
@@ -2002,7 +1878,7 @@ export class AmrSim implements Simulation {
     }
   }
 
-  private get selfGravity(): boolean {
+  protected get selfGravity(): boolean {
     return isSelfGravity(this.cfg.gravity) && !!this.grav;
   }
 
@@ -2049,14 +1925,6 @@ export class AmrSim implements Simulation {
     pass.setPipeline(m.enclose);
     pass.setBindGroup(0, m.gEnclose);
     pass.dispatchWorkgroups(1);
-  }
-  private get hasMasses(): boolean {
-    return this.nMasses > 0;
-  }
-
-  /** The masses' passes run: for point masses, or for a frame that follows a binary (which the kick turns). */
-  private get massPasses(): boolean {
-    return this.hasMasses || !!this.redFrame;
   }
 
   /** What the light particles need of this mesh: they read the field atlas and the potential through the leaf index. */
@@ -2239,35 +2107,19 @@ export class AmrSim implements Simulation {
   /** Time, step count and point masses, for a snapshot (see io/snapshot.ts). */
   async readRestart(): Promise<RestartState> {
     this.closeCycle();
-    // (A run from a snapshot keeps the snapshot's.)
-    const orbitOmega = this.orbitOmega ?? this.cfg.restart?.orbitOmega;
-    return { ...(await readRestart(this.device, this.clock, this.bh, this.hasMasses ? this.nMasses : 0)), ...(orbitOmega !== undefined ? { orbitOmega } : {}) };
+    return super.readRestart();
   }
 
   async debrisLedger(): Promise<DebrisLedger | null> {
     this.closeCycle();
-    return this.debrisBuf ? this.debrisBuf.readLedger() : null;
+    return super.debrisLedger();
   }
-
   async debris(): Promise<DebrisReport | null> {
     this.closeCycle();
-    const b = this.debrisBuf;
-    if (!b) return null;
-    const d = await this.diagnostics();
-    const v0 = d.momentum.map((p) => p / d.mass);
-    const v = (t: GPUTexture) => t.createView();
-    const group = bindGroup(this.device, this.pCensus!, {
-      0: this.params, 1: v(this.state[this.cur][0]), 2: v(this.state[this.cur][1]), 3: v(this.grav?.phi ?? this.dummyPhi), 20: this.bh, 21: b.census, 30: this.bt, 31: this.listLeaf,
-    });
-    const census = await b.takeCensus((enc) => {
-      const pass = beginPass(enc);
-      pass.setPipeline(this.pCensus!);
-      pass.setBindGroup(0, group);
-      this.interior(pass, this.nLeaf);
-      pass.end();
-    }, this.selfGravity, v0, d.ranges[0][1]);
-    const r = await this.readRestart();
-    return b.report(r.time, r.masses?.[b.spec.mass]?.gm ?? 0, await b.readLedger(), census);
+    return super.debris();
+  }
+  protected censusBindings(): Record<number, Bindable> {
+    return { 3: (this.grav?.phi ?? this.dummyPhi).createView(), 30: this.bt, 31: this.listLeaf };
   }
 
   /**
@@ -2290,7 +2142,7 @@ export class AmrSim implements Simulation {
           this.loadTogether(this.together.metric, saved);
           this.together.resume(saved.steps, saved.t);
         } else this.together.restart(this.cfg.metric!.together!.data);
-        this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
+        this.togetherTallies = this.noTallies();
         this.holeAt = null;
       }
     } finally {
@@ -2488,21 +2340,6 @@ export class AmrSim implements Simulation {
     this.startSettling();
   }
 
-  /** Resolves once a star in the initial conditions has been settled (see problems/settle.ts). */
-  settled: Promise<void> = Promise.resolve();
-  private settleEpoch = 0;
-  /** the angular velocity the last settling found for a binary's orbit (SimConfig.orbitOmega) */
-  private orbitOmega: number | undefined;
-
-  /** After a settling: the frame turns at the Omega its binary's orbit was found at (settledOrbit). */
-  private adoptOrbit(set: Settling, omega0: number | undefined) {
-    const w = settledOrbit(this.cfg, set, omega0);
-    if (w === undefined) return;
-    this.orbitOmega = w;
-    this.device.queue.writeBuffer(this.bh, MASS_TRACK_BYTE, new Float32Array(frameTrack(orbitConfig(this.cfg, w))));
-    this.writeParams();
-  }
-  private settling = false;
   get preparing(): boolean {
     return this.settling || this.compiling || this.resetting;
   }
@@ -2513,55 +2350,35 @@ export class AmrSim implements Simulation {
   /** Resolves once the update pass is compiled and bound. */
   compiled: Promise<void> = Promise.resolve();
   private hydroEpoch = 0;
-  /** largest relative change of density in each round of the last settling, and how long it took (inspection) */
-  settleLog: number[] = [];
-  settleMs = 0;
 
   /**
    * Settle a star into the mesh's own hydrostatic balance: no steps are taken until it has.
    * A reset meanwhile abandons it. The mesh stays as the analytic star refined it.
    */
   private startSettling() {
-    const epoch = ++this.settleEpoch;
+    const s = this.newSettling();
+    if (!s) return;
+    const { set, eos, epoch } = s;
     const c = this.cfg;
-    this.settling = false;
-    this.settled = Promise.resolve();
-    this.orbitOmega = undefined;
-    if (c.restart || !c.wellBalanced || !this.selfGravity) return;
-    const eos = makeEos(c.eos, c.eosParams);
-    const base = c.problem.settle ? c.problem.settle(c.params, eos) : c.problem.star ? settlingOf(c.problem.star, c.G) : null;
-    if (!base) return;
-    // In a rotating frame the stars spin with it (problems/settle.ts, inFrame).
-    const set = inFrame(base, rotationOf(c));
     const omega0 = set.binary?.omega;
-    this.settling = true;
     const tree = this.tree;
-    const t0 = performance.now();
     // On the GPU where every star's gas is one the GPU knows; the CPU's settling reads the whole
     // mesh back, some 100 bytes a cell, which a mesh of tens of GB does not fit in a page.
     // (The GPU's sums are of cubes: an axisymmetric run's rings settle on the CPU.)
     // (With radiation the settled pressure is split between gas and radiation, on the CPU.)
     const onGpu = !this.rad && c.problem.geometry !== 'cylindrical' && !set.keep && set.stars.length <= SETTLE_MAX_STARS && set.stars.every((st) => st.barotrope.gpu) && (set.binary?.masses.length ?? 0) <= SETTLE_MAX_MASSES && !(globalThis as { shaderousCpuSettling?: boolean }).shaderousCpuSettling;
-    this.settled = (async () => {
-      try {
-        setLoadStage(settleStage(0));
-        const stale = () => epoch !== this.settleEpoch || tree !== this.tree;
-        if (onGpu) await this.settleOnGpu(set, stale);
-        else {
-          const leaf = await this.readLeaves();
-          if (epoch !== this.settleEpoch) return;
-          await this.settleOnCpu(set, eos, leaf, stale);
-        }
-        if (!stale()) this.adoptOrbit(set, omega0);
-        if (!stale() && c.problem.heat) await this.heatSettled(c.problem.heat(c.params, eos), stale);
-      } finally {
-        if (epoch === this.settleEpoch) {
-          this.settling = false;
-          setLoadStage('');
-          this.settleMs = performance.now() - t0;
-        }
+    this.settle(epoch, async () => {
+      setLoadStage(settleStage(0));
+      const stale = () => epoch !== this.settleEpoch || tree !== this.tree;
+      if (onGpu) await this.settleOnGpu(set, stale);
+      else {
+        const leaf = await this.readLeaves();
+        if (epoch !== this.settleEpoch) return;
+        await this.settleOnCpu(set, eos, leaf, stale);
       }
-    })();
+      if (!stale()) this.adoptOrbit(set, omega0);
+      if (!stale() && c.problem.heat) await this.heatSettled(c.problem.heat(c.params, eos), stale);
+    });
   }
 
   /** Put the problem's heat (Problem.heat) into the settled mesh: every leaf is read, and those it changes written back. */
@@ -2677,27 +2494,10 @@ export class AmrSim implements Simulation {
     const placed = placedSettling(star, c.G, AmrSim.cellsOf(leaf, this.cfg.problem.geometry === 'cylindrical', this.cfg.symmetry), eos.pressure, c.problem.box);
     if (typeof placed === 'string') return placed;
     const set = inFrame(placed, rotationOf(c));
-    // With a magnetic field, E holds its energy too: what is left of E in a cell goes back in.
-    const rest = this.mhd ? new Float32Array(leaf.count) : null;
-    if (rest) {
-      for (let q = 0, o = 0; q < rest.length; q++, o += 4) {
-        const ke = (0.5 * (u1[o + 1] ** 2 + u1[o + 2] ** 2 + u1[o + 3] ** 2)) / Math.max(u1[o], 1e-30);
-        rest[q] = Math.max(u2[o] - ke - u2[o + 1], 0);
-      }
-    }
-    this.settling = true;
-    const t0 = performance.now();
-    this.settled = (async () => {
-      try {
-        await this.settleOnCpu(set, eos, leaf, stale, rest ? (st, q) => (st.rewrote[q] ? rest[q] : 0) : undefined);
-      } finally {
-        if (epoch === this.settleEpoch) {
-          this.settling = false;
-          setLoadStage('');
-          this.settleMs = performance.now() - t0;
-        }
-      }
-    })();
+    const rest = this.fieldEnergy(u1, u2);
+    this.settle(epoch, async () => {
+      await this.settleOnCpu(set, eos, leaf, stale, rest ? (st, q) => (st.rewrote[q] ? rest[q] : 0) : undefined);
+    });
     await this.settled;
     return '';
   }
@@ -3070,6 +2870,9 @@ export class AmrSim implements Simulation {
   private flat(pass: GPUComputePassEncoder, count: number, reach: number) {
     if (count > 0) pass.dispatchWorkgroups(flatGroups(this.cfg.ndim, reach), Math.min(count, FLAT_ROWS), Math.ceil(count / FLAT_ROWS));
   }
+  protected overCells(pass: GPUComputePassEncoder) {
+    this.interior(pass, this.nLeaf);
+  }
   private interior(pass: GPUComputePassEncoder, count: number) {
     if (this.cfg.ndim < 3) {
       const q = Math.ceil(count / (this.cfg.ndim === 1 ? QUAD1_INTERIOR : 4));
@@ -3296,34 +3099,12 @@ export class AmrSim implements Simulation {
         if (this.fieldOn) {
           // Self-gravity or point masses: as for the gas alone below, the second half kick
           // brings the cells back into this parity, and the faces follow them.
-          if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
-          const gp = beginPass(enc);
-          this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
-          this.encodeField(gp);
-          this.encodeSelfForce(gp, 1 - p);
-          // Light particles: their closing half kick before the sinks take their gas (as on the
-          // uniform grid: particles/sinks_on.wgsl has why).
-          this.particles?.encodeKick(gp, true, 1 - p);
-          this.particles?.encodeClaim(gp);
-          gp.setPipeline(this.pCorrect);
-          gp.setBindGroup(0, this.gCorrect[p]);
-          this.interior(gp, this.nLeaf);
-          this.particles?.encodeFinalize(gp);
-          this.mhd.encodeCommitFaces(gp, p);
-          gp.end();
+          this.encodeSecondKick(enc, p);
         } else {
           this.cur = 1 - p;
           this.encodeParticleKick(enc, true);
         }
-        if (this.rad) {
-          // The radiation's sweeps and their commit into the other parity, as for the gas alone
-          // below; the leaves' faces follow the state there.
-          const rp = beginPass(enc);
-          this.rad.encodeSweeps(rp, this.cur, this.nLeaf);
-          this.mhd.encodeCommitFaces(rp, 1 - this.cur);
-          rp.end();
-          this.cur = 1 - this.cur;
-        }
+        this.encodeRadSweeps(enc);
         this.encodeBurn(enc);
         this.packs.stepped(enc, 1, !behind && !mayHold);
         this.stepsSinceFlag++;
@@ -3400,37 +3181,13 @@ export class AmrSim implements Simulation {
           gp.end();
         }
       } else if (this.fieldOn) {
-        // Keep the old potential, solve for that of the updated state (warm-started), move
-        // the point masses, rebuild the field, and apply the second half kick (and the
-        // masses' sinks) back into this parity.
-        if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
-        const gp = beginPass(enc);
-        this.encodeSolve(gp, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
-        this.encodeField(gp);
-        this.encodeSelfForce(gp, 1 - p);
-        // Light particles: their accelerations in the new field and the closing half kick, before
-        // the sinks take their gas (as on the uniform grid: particles/sinks_on.wgsl has why). Then
-        // sinks claim the cells they take gas from, take it in the second kick, and are given it after.
-        this.particles?.encodeKick(gp, true, 1 - p);
-        this.particles?.encodeClaim(gp);
-        gp.setPipeline(this.pCorrect);
-        gp.setBindGroup(0, this.gCorrect[p]);
-        this.interior(gp, this.nLeaf);
-        this.particles?.encodeFinalize(gp);
-        gp.end();
+        this.encodeSecondKick(enc, p);
       } else {
         this.cur = 1 - p;
       }
       // Light particles otherwise: their accelerations in the new field, and the closing half kick.
       if (this.prs || !this.fieldOn) this.encodeParticleKick(enc, true);
-      if (this.rad) {
-        // The radiation's sweeps on the gas as the step left it, and their commit into the other
-        // parity (amr/radiation.ts), as on the uniform grid.
-        const rp = beginPass(enc);
-        this.rad.encodeSweeps(rp, this.cur, this.nLeaf);
-        rp.end();
-        this.cur = 1 - this.cur;
-      }
+      this.encodeRadSweeps(enc);
       syncScale(enc, this.cfg, this.clock, this.params, this.bh);
       if (this.li) this.encodeLayzerIrvine(enc);
       this.encodeBurn(enc);
@@ -3442,6 +3199,40 @@ export class AmrSim implements Simulation {
       }
     }
     return done;
+  }
+
+  /**
+   * The end of a step from parity p with self-gravity or point masses: keep the old potential,
+   * solve for that of the updated state (warm-started), move the point masses, rebuild the field,
+   * and apply the second half kick (and the masses' sinks) back into this parity.
+   */
+  private encodeSecondKick(enc: GPUCommandEncoder, p: number) {
+    if (this.selfGravity) this.grav!.copyPhiToOld(enc, this.tree.highSlot);
+    const pass = beginPass(enc);
+    this.encodeSolve(pass, 1 - p, this.cfg.vcycles, 'step', false, this.solveTogether);
+    this.encodeField(pass);
+    this.encodeSelfForce(pass, 1 - p);
+    // Light particles: their accelerations in the new field and the closing half kick, before
+    // the sinks take their gas (as on the uniform grid: particles/sinks_on.wgsl has why). Then
+    // sinks claim the cells they take gas from, take it in the second kick, and are given it after.
+    this.particles?.encodeKick(pass, true, 1 - p);
+    this.particles?.encodeClaim(pass);
+    pass.setPipeline(this.pCorrect);
+    pass.setBindGroup(0, this.gCorrect[p]);
+    this.interior(pass, this.nLeaf);
+    this.particles?.encodeFinalize(pass);
+    this.mhd?.encodeCommitFaces(pass, p);
+    pass.end();
+  }
+
+  /** The radiation's sweeps on the gas as the step left it, and their commit into the other parity (amr/radiation.ts), where the leaves' faces follow it. */
+  private encodeRadSweeps(enc: GPUCommandEncoder) {
+    if (!this.rad) return;
+    const pass = beginPass(enc);
+    this.rad.encodeSweeps(pass, this.cur, this.nLeaf);
+    this.mhd?.encodeCommitFaces(pass, 1 - this.cur);
+    pass.end();
+    this.cur = 1 - this.cur;
   }
 
   /**
@@ -3943,46 +3734,14 @@ export class AmrSim implements Simulation {
     if (op.kind === 'obstacle' && op.outline && this.levels > 0) this.refineOutline(op.outline);
     // A waiting re-mesh goes first: it replaces the tables this pass reads.
     if (this.pending) this.applyRegrid(enc);
-    if (op.kind === 'obstacle' && !this.solids) {
-      this.solids = true;
-      this.writeParams();
-    }
-    if (isFieldBrush(op)) {
-      if (!this.mhd) return;
-      const { op: one, steps } = fieldBrushSteps(op, this.n);
-      this.device.queue.writeBuffer(this.brush, 0, packBrush(one));
-      const pass = beginPass(enc);
-      for (let i = 0; i < steps; i++) {
-        this.mhd.encodeFieldBrush(pass, this.cur, (p) => this.interior(p, this.nLeaf));
-        this.cur = 1 - this.cur;
-      }
-      pass.end();
-      return;
-    }
-    this.device.queue.writeBuffer(this.brush, 0, packBrush(op));
-    const pass = beginPass(enc);
-    pass.setPipeline(this.pBrush);
-    pass.setBindGroup(0, this.gBrush[this.cur]);
-    this.interior(pass, this.nLeaf);
+    const pass = this.beginBrush(enc, op, (fp) => this.mhd!.encodeFieldBrush(fp, this.cur, (p) => this.overCells(p)));
+    if (!pass) return;
     // A brush leaves the field as it is: the leaves' faces go along to the brushed state's parity.
     this.mhd?.encodeCommitFaces(pass, 1 - this.cur);
     pass.end();
     this.cur = 1 - this.cur;
   }
 
-  setSources(list: SourceSpec[]) {
-    this.nSources = Math.min(list.length, MAX_SOURCES);
-    this.device.queue.writeBuffer(this.sources, 0, packSources(list, this.cfg.ndim));
-    this.writeParams();
-  }
-
-  private massReader?: MassReader;
-  readMasses() {
-    this.massReader ??= new MassReader(this.device, this.bh);
-    return this.massReader.read(this.nMasses);
-  }
-
-  private lumpReader?: LumpReader;
   readGasLumps() {
     this.lumpReader ??= new LumpReader(this.device, 'amr/lumps.wgsl');
     const [u1, u2] = this.state[this.cur];
@@ -3990,38 +3749,6 @@ export class AmrSim implements Simulation {
     return this.lumpReader.read(n, { 0: this.params, 1: u1.createView(), 2: u2.createView(), 30: this.bt, 31: this.listLeaf }, (pass) =>
       pass.dispatchWorkgroups(Math.ceil(n / 64)),
     );
-  }
-
-  addMass(m: Parameters<Simulation['addMass']>[0]): boolean {
-    if (this.nMasses >= MAX_MASSES) return false;
-    this.device.queue.writeBuffer(this.bh, 4 * MASS_HEADER + 4 * MASS_STRIDE * this.nMasses, packMasses([completeMass(m, this.dx0)]), MASS_HEADER, MASS_STRIDE);
-    this.nMasses++;
-    this.writeParams();
-    this.refreshPotential();
-    return true;
-  }
-
-  get massCount(): number {
-    return this.nMasses;
-  }
-
-  private pRemove?: GPUComputePipeline;
-  removeMasses(indices: number[]) {
-    const gone = new Set(indices.filter((i) => i >= this.nOwnMasses && i < this.nMasses));
-    if (!gone.size) return;
-    let mask = 0;
-    for (let i = 0; i < this.nMasses; i++) if (!gone.has(i)) mask |= 1 << i;
-    this.pRemove = dropMasses(this.device, this.bh, mask, this.pRemove);
-    this.nMasses -= gone.size;
-    this.writeParams();
-    this.refreshPotential();
-  }
-
-  removeAddedMasses() {
-    if (this.nMasses === this.nOwnMasses) return;
-    this.nMasses = this.nOwnMasses;
-    this.writeParams();
-    this.refreshPotential();
   }
 
   /**
@@ -4094,23 +3821,7 @@ export class AmrSim implements Simulation {
 
   setTracerFixed(index: number, fixed: boolean, withGas = false) {
     this.flush();
-    if (index >= 0 && index < this.nMasses) writeTracerFixed(this.device, this.bh, index, fixed, withGas);
-  }
-
-  retuneMasses() {
-    writeMassRadii(this.device, this.bh, this.cfg, this.massDx, this.nOwnMasses);
-    this.refreshPotential();
-  }
-
-  massChanged(mass: number) {
-    this.rhoMean = mass / this.cfg.problem.box ** this.cfg.ndim;
-    this.writeParams();
-    this.refreshPotential();
-  }
-
-  /** Call after submitting an encoder that encodeSteps() wrote to. */
-  burnSwitch(): number | null {
-    return this.burn?.triggered?.() ?? null;
+    super.setTracerFixed(index, fixed, withGas);
   }
 
   submitted() {
@@ -4295,13 +4006,10 @@ export class AmrSim implements Simulation {
       },
     };
   }
-  private togetherInside = false;
-  private togetherTallies: { ham: number; mom: number; lapseMin: number; finite: boolean; ham0: number; horizon: { mass: number; shape: Float64Array; center: [number, number, number] } | null; horizonAt: number; guess: Float64Array | null } =
-    { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
   /** The horizon of a collapsed star, to draw (as MetricRun's). */
   get starHorizon(): { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null {
     const h = this.togetherTallies.horizon;
-    return h ? { center: h.center, shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
+    return h ? { center: h.center!, shape: h.shape, mass: h.mass, spin: 0, common: false } : null;
   }
   /**
    * Several stars (together.track): where the lapse is least, once it has collapsed (read with
@@ -4454,43 +4162,37 @@ export class AmrSim implements Simulation {
     }
   }
   /** The metric's tallies, read now. */
-  private async readTogether(): Promise<void> {
+  protected togetherMesh() {
+    const m = this.together!.metric;
+    return { blocks: m.mesh.leaves.length, capacity: m.capacity, finestCell: m.dxFinest };
+  }
+  protected async readTogether(): Promise<void> {
     const g = this.together!;
     const m = this.togetherTallies;
-    const n = await g.metric.norms();
-    if (this.destroyed || g !== this.together) return;
-    m.ham = n.ham;
-    m.mom = n.mom;
-    m.lapseMin = n.alphaMin;
-    m.finite = n.finite;
-    if (g.steps === 0 || !(m.ham0 > 0)) m.ham0 = n.ham;
-    // A horizon, looked for once the lapse has collapsed, every 0.5 of time, about where the star is.
-    if (n.finite && n.alphaMin < 0.15 && Math.abs(g.t - m.horizonAt) >= 0.5) {
-      m.horizonAt = g.t;
-      const h = g.metric.dxFinest;
-      if (this.cfg.metric?.together?.track) {
-        // The center is kept while the least lapse is within two cells of it, or half the
-        // horizon's radius once there is one: the least lapse is read off the gas's cells, which
-        // coarsen over a hole, and a surface is about its center. Moved, the last surface is no start.
-        const at = await this.leastLapseAt();
-        if (this.destroyed || g !== this.together) return;
-        const near = Math.max(2 * h, m.horizon ? (0.5 * m.horizon.shape[0]) / Math.sqrt(4 * Math.PI) : 0);
-        if (!this.holeAt || Math.hypot(at[0] - this.holeAt[0], at[1] - this.holeAt[1], at[2] - this.holeAt[2]) > near) {
-          this.holeAt = at;
-          m.guess = null;
-        }
-      }
-      const center = this.starAt();
-      const reach = 0.2 * this.cfg.problem.box;
-      let hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12, m.guess ? { guess: m.guess } : {});
-      if (!hz.converged && m.guess) hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12);
+    if (!(await this.readNorms())) return;
+    const h = g.metric.dxFinest;
+    if (this.cfg.metric?.together?.track) {
+      // The center is kept while the least lapse is within two cells of it, or half the
+      // horizon's radius once there is one: the least lapse is read off the gas's cells, which
+      // coarsen over a hole, and a surface is about its center. Moved, the last surface is no start.
+      const at = await this.leastLapseAt();
       if (this.destroyed || g !== this.together) return;
-      const pos = this.cfg.metric?.pos ?? [0, 0, 0];
-      // (Several stars: only a surface converged on. Two stars just met are far from round, and the look along radii alone misjudges the area.)
-      const ok = hz.found > 0.5 && hz.mass > 0 && (hz.converged || !this.cfg.metric?.together?.track);
-      m.guess = hz.converged && hz.shape ? hz.shape : null;
-      m.horizon = ok ? { mass: hz.mass, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]), center: [pos[0] + center[0], pos[1] + center[1], pos[2] + center[2]] } : null;
+      const near = Math.max(2 * h, m.horizon ? (0.5 * m.horizon.shape[0]) / Math.sqrt(4 * Math.PI) : 0);
+      if (!this.holeAt || Math.hypot(at[0] - this.holeAt[0], at[1] - this.holeAt[1], at[2] - this.holeAt[2]) > near) {
+        this.holeAt = at;
+        m.guess = null;
+      }
     }
+    const center = this.starAt();
+    const reach = 0.2 * this.cfg.problem.box;
+    let hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12, m.guess ? { guess: m.guess } : {});
+    if (!hz.converged && m.guess) hz = await findHorizon(g.metric, center, 1.5 * h, reach, h, 40, 6, 12);
+    if (this.destroyed || g !== this.together) return;
+    const pos = this.cfg.metric?.pos ?? [0, 0, 0];
+    // (Several stars: only a surface converged on. Two stars just met are far from round, and the look along radii alone misjudges the area.)
+    const ok = hz.found > 0.5 && hz.mass > 0 && (hz.converged || !this.cfg.metric?.together?.track);
+    m.guess = hz.converged && hz.shape ? hz.shape : null;
+    m.horizon = ok ? { mass: hz.mass, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]), center: [pos[0] + center[0], pos[1] + center[1], pos[2] + center[2]] } : null;
   }
 
   stepsResume(): Promise<void> | null {
@@ -4551,76 +4253,6 @@ export class AmrSim implements Simulation {
     return this.finishDiagRead();
   }
 
-  /** The diagnostics' reduction of the state as it stands, and the Layzer-Irvine integral's step or start from it. */
-  private encodeLayzerIrvine(enc: GPUCommandEncoder) {
-    const pass = beginPass(enc);
-    this.redDiag.encode(pass, this.cur);
-    this.li!.encode(pass);
-    pass.end();
-  }
-
-  /** Whether the last diagnostics read copied the Layzer-Irvine integral (encodeDiagRead). */
-  private liRead = false;
-
-  /** The diagnostics' reductions and the clock, copied into the staging buffer. */
-  private encodeDiagRead(enc: GPUCommandEncoder) {
-    const pass = beginPass(enc);
-    this.redDiag.encode(pass, this.cur);
-    pass.end();
-    enc.copyBufferToBuffer(this.clock, 0, this.staging, 0, CLOCK_BYTES);
-    enc.copyBufferToBuffer(this.redDiag.result, 0, this.staging, CLOCK_BYTES, DIAG_OPS.length * 4);
-    enc.copyBufferToBuffer(this.bh, 0, this.staging, CLOCK_BYTES + DIAG_OPS.length * 4, MASS_FLOATS * 4);
-    this.liRead = !!this.li && !this.li.fresh;
-    if (this.liRead) enc.copyBufferToBuffer(this.li!.buf, 0, this.staging, LI_FLOAT * 4, LI_FLOATS * 4);
-    if (this.walls) {
-      const fp = beginPass(enc);
-      this.walls.encode(fp);
-      fp.end();
-      enc.copyBufferToBuffer(this.walls.result, 0, this.staging, FORCE_FLOAT * 4, FORCE_CHANNELS * 4);
-    }
-  }
-
-  /** The diagnostics from the staging buffer, once encodeDiagRead()'s copies are submitted. */
-  private async finishDiagRead(): Promise<Diagnostics | null> {
-    try {
-      await this.staging.mapAsync(GPUMapMode.READ);
-      const a = new Float32Array(this.staging.getMappedRange().slice(0));
-      this.staging.unmap();
-      const diag = withForces(diagnosticsFrom(a, this.hasMasses ? this.nMasses : 0), a, this.cfg);
-      if (this.cfg.relativity === 'general') diag.hole = { mdot: a[CLOCK_FLOATS + 25], flux: 0, phi: 0, edot: a[CLOCK_FLOATS + 26], ldot: a[CLOCK_FLOATS + 27] };
-      if (cosmologyOf(this.cfg)) this.lastScale = withScale(diag, a).scale;
-      if (this.liRead) withLayzerIrvine(diag, a.subarray(LI_FLOAT));
-      if (diag.steps === 0 && diag.dt === 0) diag.dt = await this.previewDt();
-      // A magnetic field: its diagnostics, and its energy taken out of the reduction's internal
-      // energy (E - KE there includes B^2 / 2).
-      if (this.mhd && !this.destroyed) {
-        diag.magnetic = await this.mhd.diagnostics(this.cur);
-        // (With relativity: as the uniform grid's, sim.ts.)
-        if (diag.magnetic.hole) diag.hole = diag.magnetic.hole;
-        const rel = diag.magnetic.rel;
-        if (rel) {
-          diag.maxMach = rel.wMax;
-          diag.floored = rel.floored;
-        } else diag.eInt -= diag.magnetic.eMag;
-      }
-      if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
-      if (this.particles && !this.destroyed && !this.particles.empty) diag.particles = (await this.particles.readTotals()) ?? undefined;
-      const out = unfoldDiagnostics(diag, this.cfg.symmetry);
-      if (this.together && !this.destroyed) {
-        await this.readTogether();
-        const m = this.togetherTallies;
-        const h = this.starHorizon;
-        out.spacetime = {
-          t: this.together.t, steps: this.together.steps, blocks: this.together.metric.mesh.leaves.length, capacity: this.together.metric.capacity, finestCell: this.together.metric.dxFinest, ham: m.ham, mom: m.mom, lapseMin: m.lapseMin, finite: m.finite, holes: [],
-          horizons: h ? [{ center: h.center, mass: h.mass, spin: NaN, common: false }] : [], mergedAt: null, waveRadius: NaN, psi4: NaN, psi4Re: NaN, psi4Im: NaN, radiated: NaN, mass: NaN, full: false, secondsPerM: 0,
-        };
-      }
-      return out;
-    } finally {
-      this.stagingBusy = false;
-    }
-  }
-
   /**
    * The timestep the next step will take, before any has been: the clock holds a step's dt only
    * once the step starts, so a run loaded paused would show 0. The step's own timestep passes
@@ -4628,14 +4260,8 @@ export class AmrSim implements Simulation {
    * rebuilt by every step anyway. With per-block timesteps this is the smallest step, the one
    * the fastest blocks take. Called with the staging buffer held.
    */
-  /**
-   * Set by destroy(). A readback that was waiting when the run was replaced must not then
-   * encode work on its destroyed textures (previewDt and the magnetic diagnostics, after
-   * readDiagnostics' map).
-   */
-  private destroyed = false;
 
-  private async previewDt(): Promise<number> {
+  protected async previewDt(): Promise<number> {
     if (this.destroyed) return 0;
     // A re-mesh waiting to be applied, or a star being settled: the next step will tell.
     if (this.settling || this.pending) return 0;
@@ -4656,25 +4282,7 @@ export class AmrSim implements Simulation {
       pass.setBindGroup(0, this.assembleGroup(this.cur));
       this.flat(pass, this.nAll, NG);
     }
-    this.redDt.encode(pass);
-    pass.setPipeline(this.pClockPreview);
-    pass.setBindGroup(0, this.gClockPreview);
-    pass.dispatchWorkgroups(1);
-    pass.end();
-    enc.copyBufferToBuffer(this.clockPreview, 0, this.staging, 0, 4);
-    this.device.queue.submit([enc.finish()]);
-    await this.staging.mapAsync(GPUMapMode.READ, 0, 4);
-    const dt = new Float32Array(this.staging.getMappedRange(0, 4))[0];
-    this.staging.unmap();
-    return dt;
-  }
-
-  async diagnostics(): Promise<Diagnostics> {
-    for (;;) {
-      const d = await this.readDiagnostics();
-      if (d) return d;
-      await new Promise((r) => setTimeout(r, 1));
-    }
+    return this.readPreview(enc, pass);
   }
 
   /** Step until the clock reaches cfg.tEnd, re-meshing as it goes. Returns the steps taken. */
@@ -4696,14 +4304,11 @@ export class AmrSim implements Simulation {
         const c = new Float32Array(buf.getMappedRange().slice(0));
         buf.unmap();
         await this.stepsResume();
-        const [dt, t] = c;
-        const steps = c[3];
-        if (!(dt === dt) || !(t === t)) throw new Error(`clock is NaN after ${steps} steps`);
-        if (dt === 0 && t > 0) {
+        const steps = this.ended(c, maxSteps);
+        if (steps !== null) {
           await this.settleLagged();
           return steps;
         }
-        if (steps > maxSteps) throw new Error(`no convergence to tEnd after ${steps} steps (t = ${t})`);
       }
     } finally {
       buf.destroy();
@@ -4726,15 +4331,9 @@ export class AmrSim implements Simulation {
   }
   static readonly fieldShader = 'amr/field.wgsl';
   readonly fieldShader = AmrSim.fieldShader;
-  get clockBuffer(): GPUBuffer {
-    return this.clock;
-  }
   displayAtlas(): DisplayAtlas | null {
     if (this.cfg.ndim !== 3) return null;
     return { side: this.slotsPerSide * PAD, slotsPerSide: this.slotsPerSide, roots: this.n0 / BS, halved: this.halvedAxes().reduce((m, h, a) => m | (h ? 1 << a : 0), 0), levels: this.levels, idx: this.idx, list: this.listLeaf, leaves: this.nLeaf };
-  }
-  get radCur(): number {
-    return this.rad?.cur ?? 0;
   }
   /** View only, one field held (viewBaked): the field shown, its cells (bakedTex). */
   private bakedTex?: GPUTexture;
@@ -4811,11 +4410,7 @@ export class AmrSim implements Simulation {
     await d.queue.onSubmittedWorkDone();
   }
 
-  /** The live stream's pack (stream/pack.wgsl), and a request waiting for a cycle's end. */
-  private pPack?: GPUComputePipeline;
   private packWant: { plan: StreamPackPlanner; done: (r: StreamPacked) => void; fail: (e: Error) => void } | null = null;
-  /** Packs encoded with the steps, read back once submitted, and the frames tapped from them (setStreamTap). */
-  private packs = new PackQueue((enc, plan) => this.encodePackOf(enc, plan));
   /** The leaves the GPU's tree has (as of the last uploadTree): the CPU's tree runs ahead of it while a re-mesh waits (pending). */
   private gpuLeaves: { levels: Int32Array; locations: Int32Array } | null = null;
 
@@ -4852,7 +4447,6 @@ export class AmrSim implements Simulation {
    * `depth` levels down), which variables (codes as stream/pack.wgsl) and what encodes them.
    */
   async streamPack(plan: StreamPackPlanner): Promise<StreamPacked> {
-    if (!this.canStreamPack) throw new Error('this view holds one field, not the state: it has no frames to stream');
     if (this.packWant) throw new Error('a frame is being packed already');
     await this.packReady();
     const d = this.device;
@@ -4867,26 +4461,13 @@ export class AmrSim implements Simulation {
     });
   }
 
-  /**
-   * Frames taken from the steps as they are encoded (stream/tap.ts): every `tap.every()` steps,
-   * at a step or a cycle's end where every block stands at the same time, without ending a
-   * batch. Null stops them.
-   */
-  async setStreamTap(tap: StreamTap | null) {
-    if (tap) {
-      if (!this.canStreamPack) throw new Error('this view holds one field, not the state: it has no frames to stream');
-      await this.packReady();
-    }
-    this.packs.tap = tap;
-  }
-
   /** The pack's pipeline, and the mesh the GPU holds. */
-  private async packReady() {
-    if (!this.pPack) {
-      const h = hydroSlots(this.cfg);
-      const code = assemble('amr/field.wgsl', { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
-      this.pPack = await packPipeline(this.device, code);
-    }
+  protected packMesh() {
+    return this.gpuLeaves!;
+  }
+  protected async packReady() {
+    if (!this.canStreamPack) throw new Error('this view holds one field, not the state: it has no frames to stream');
+    await super.packReady();
     if (!this.gpuLeaves) {
       // The first frame: the GPU's tree is the CPU's but while a re-mesh waits to be applied.
       if (this.pending) throw new Error('the mesh is being changed: the next frame will be packed');
@@ -4900,17 +4481,6 @@ export class AmrSim implements Simulation {
     if (!w) return;
     this.packWant = null;
     this.packs.encode(enc, w);
-  }
-
-  /** A pack of the state as it stands in `enc`, and the clock there. */
-  private encodePackOf(enc: GPUCommandEncoder, plan: StreamPackPlanner) {
-    const d = this.device;
-    const p = plan(this.gpuLeaves!);
-    const res = { 9: this.noFaces().createView(), ...this.fieldResources(this.cur, this.speciesCur), 0: this.params };
-    const packed = encodeStreamPack(d, enc, this.pPack!, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
-    const clock = d.createBuffer({ label: 'stream pack: clock', size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.clock, 0, clock, 0, CLOCK_BYTES);
-    return { clock, scratch: packed.scratch, read: packed.read, plan: p };
   }
 
   /**
@@ -5000,32 +4570,10 @@ export class AmrSim implements Simulation {
   get speciesStride(): number {
     return this.speciesGroups ? this.speciesDepth : 0;
   }
-  /** The display pass's face field without a magnetic field: one texel of nothing. */
-  private placeholderFaces?: GPUTexture;
-  private placeholderMag?: GPUBuffer;
-  /** Without a field, the display's magnetic reduction binding: four words nothing reads. */
-  private noMag(): GPUBuffer {
-    this.placeholderMag ??= this.device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
-    return this.placeholderMag;
-  }
-  encodeMagnetic(pass: GPUComputePassEncoder, parity: number) {
-    this.mhd?.encodeMagnetic(pass, parity);
-  }
-  private noFaces(): GPUTexture {
-    this.placeholderFaces ??= tex3d(this.device, 1, 'rgba32float', 'no face field', 1);
-    return this.placeholderFaces;
-  }
 
   status(): string {
     const s = this.tree.stats();
-    if (this.together) {
-      const m = this.togetherTallies;
-      const parts = [`${s.leaves} blocks of gas, ${this.together.metric.mesh.leaves.length} of the metric`];
-      if (m.horizon) parts.push(`a black hole of mass ${m.horizon.mass.toFixed(3)}`);
-      if (!m.finite) parts.push('stopped: a field is no longer finite');
-      else if (m.ham > m.ham0 * 30 && m.ham > 1e-2) parts.push('the constraints have grown: the run is going wrong (more cells across the star)');
-      return parts.join(', ');
-    }
+    if (this.together) return this.togetherStatus([`${s.leaves} blocks of gas, ${this.together.metric.mesh.leaves.length} of the metric`]);
     const full = this.tree.levelLimit < this.levels
       ? `, block budget limits refinement to ${this.tree.levelLimit} of ${this.levels} levels`
       : this.tree.freeSlots < this.tree.nchild ? `, block budget full (${this.cap} with their parents)` : '';
@@ -5416,15 +4964,8 @@ export class AmrSim implements Simulation {
   async gravityCycles(): Promise<{ extra: number; measured: number; residual: number } | null> {
     this.closeCycle();
     if (!this.grav) return null;
-    const d = this.device;
     this.flush();
-    const buf = d.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.grav.stats, 0, buf, 0, 16);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const u = new Uint32Array(buf.getMappedRange().slice(0));
-    buf.destroy();
+    const u = new Uint32Array(await readBuffer(this.device, this.grav.stats, 0, 16));
     return { extra: u[0], measured: u[2], residual: new Float32Array(u.buffer)[1] };
   }
 
@@ -5437,16 +4978,11 @@ export class AmrSim implements Simulation {
   async selfForce(): Promise<{ force: number[]; torque: number[]; forceOff: number[]; torqueOff: number[] } | null> {
     this.closeCycle();
     if (!this.grav || !this.redSelf) return null;
-    const d = this.device;
     this.flush();
-    const buf = d.createBuffer({ size: 64 + FIX_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.redSelf.result, 0, buf, 0, 64);
-    enc.copyBufferToBuffer(this.grav.fix, 0, buf, 64, FIX_BYTES);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const s = Array.from(new Float32Array(buf.getMappedRange()));
-    buf.destroy();
+    const s = Array.from(new Float32Array(await readBack(this.device, 64 + FIX_BYTES, (enc, buf) => {
+      enc.copyBufferToBuffer(this.redSelf!.result, 0, buf, 0, 64);
+      enc.copyBufferToBuffer(this.grav!.fix, 0, buf, 64, FIX_BYTES);
+    })));
     const m = s[0];
     const f = s.slice(1, 4);
     const c = s.slice(4, 7).map((x) => x / m);
@@ -5464,15 +5000,7 @@ export class AmrSim implements Simulation {
   /** Each slot's time bin (0 when they are off). */
   async readBins(): Promise<Uint32Array> {
     this.closeCycle();
-    const d = this.device;
-    const buf = d.createBuffer({ size: this.bins.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.bins, 0, buf, 0, this.bins.size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const r = new Uint32Array(buf.getMappedRange().slice(0)).subarray(1);
-    buf.destroy();
-    return r;
+    return new Uint32Array(await readBuffer(this.device, this.bins)).subarray(1);
   }
 
   /** Magnetic energy and divergence of the current state; null without a magnetic field. */
@@ -5482,27 +5010,10 @@ export class AmrSim implements Simulation {
   }
 
   destroy() {
-    this.together?.metric.destroy();
-    this.storedMetric?.destroy();
-    this.walls?.destroy();
-    this.li?.destroy();
-    this.particles?.destroy();
-    this.mhd?.destroy();
-    this.rad?.destroy();
-    this.prs?.destroy();
-    this.placeholderFaces?.destroy();
-    this.destroyed = true;
-    this.lumpReader?.destroy();
-    this.settleEpoch++; // abandon a settling in progress: its textures are going
-    for (const s of this.state) for (const t of s) t.destroy();
-    for (const t of [...this.prim, ...this.pred, this.idx, this.gfield, this.dummyPhi, ...this.species]) t.destroy();
-    this.heat?.destroy();
-    this.comp?.destroy();
+    super.destroy();
+    this.idx.destroy();
+    this.dummyPhi.destroy();
     this.speciesX?.destroy();
-    this.speciesHalf?.destroy();
-    this.burn?.destroy();
-    this.massFlux?.destroy();
-    this.debrisBuf?.destroy();
     for (const b of [this.bins, this.binsB, this.listAct, this.listUpd, this.listEnd, this.listDep, this.binCnt, this.binArgs, this.binStaging]) b.destroy();
     this.grav?.destroy();
   }

@@ -739,6 +739,8 @@ default, and what it does. A number out of its range is held to it when the file
 | `view.level` | Level shown | a number, 0 to 1100. Default `850` | Air in many layers on a planet: the pressure the view is cut at when the setup opens, in hPa (or its height in km, below) |
 | `view.atHeight` | Level by height | `true` or `false`. Default `false` | The level above is a height above sea level in km, and not a pressure |
 | `view.relief` | Relief | `true` or `false`. Default `false` | The planet opens with its mountains shaded and its coasts drawn over the colors |
+| `view.fromSpace` | From space | `true` or `false`. Default `false` | The globe opens as it looks from space: land and sea in their own colors, clouds where the air is damp, and the rain over them |
+| `view.tilt` | Camera tilt | a number, 0 to 1.3. Default `0` | How far a globe’s camera leans toward the horizon when the setup opens, in radians, over the place in the middle of the view. 0 looks straight down |
 | `view.airVolume` | Air in depth | `true` or `false`. Default `false` | The globe opens with the whole depth of the air over it, as fog or (with contours) as surfaces of equal value, and not cut at one level |
 | `view.airHeight` | Height exaggeration | a number, 1 to 200. Default `40` | How many times taller than it is the air in depth is drawn |
 | `view.surfaceOpacity` | Isosurface opacity | a number, 0.01 to 1. Default `0.5` | How opaque the volume view’s isosurfaces are when the setup opens |

@@ -7,7 +7,7 @@
 // `count` of them in use. The passes are dispatched indirectly from the HEAD buffer's first three
 // words, so the GPU can add particles (particles made from the gas) without the CPU knowing how
 // many there are.
-import { bindGroupUsed as bindGroup, computePipeline, type Bindable } from '../gpu/device';
+import { bindGroupUsed as bindGroup, computePipeline, readBack, readBuffer, type Bindable } from '../gpu/device';
 import { assemble } from '../gpu/shaders';
 import type { Slots } from '../gpu/preprocess';
 
@@ -616,25 +616,20 @@ export class ParticleSet {
     f.set([pos[0], pos[1], this.host.ndim === 2 ? 0 : (pos[2] ?? 0), 0], 0);
     u[8] = PF_FIXED | PF_TOOL;
     d.queue.writeBuffer(this.appendIn!, 0, f);
-    const read = d.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     try {
-      const enc = d.createCommandEncoder();
-      const pass = enc.beginComputePass();
-      pass.setPipeline(this.pAppend!);
-      pass.setBindGroup(0, this.gAppend);
-      pass.dispatchWorkgroups(1);
-      pass.end();
-      enc.copyBufferToBuffer(this.appendOut!, 0, read, 0, 16);
-      d.queue.submit([enc.finish()]);
-      await read.mapAsync(GPUMapMode.READ);
-      const slot = new Uint32Array(read.getMappedRange().slice(0))[0];
+      const slot = new Uint32Array(await readBack(d, 16, (enc, read) => {
+        const pass = enc.beginComputePass();
+        pass.setPipeline(this.pAppend!);
+        pass.setBindGroup(0, this.gAppend!);
+        pass.dispatchWorkgroups(1);
+        pass.end();
+        enc.copyBufferToBuffer(this.appendOut!, 0, read, 0, 16);
+      }))[0];
       if (slot === 0xffffffff) return -1;
       this.written = Math.max(this.written, slot + 1);
       return slot;
     } catch {
       return -1;
-    } finally {
-      read.destroy();
     }
   }
 
@@ -650,22 +645,13 @@ export class ParticleSet {
 
   /** One particle as it is now: position, velocity, mass and flags (a tool's tracer, for its readout). */
   async readSlot(slot: number): Promise<{ pos: number[]; vel: number[]; mass: number; flags: number } | null> {
-    const d = this.host.device;
-    const buf = d.createBuffer({ size: 48, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     try {
-      const enc = d.createCommandEncoder();
-      enc.copyBufferToBuffer(this.pos, 16 * slot, buf, 0, 16);
-      enc.copyBufferToBuffer(this.vel, 16 * slot, buf, 16, 16);
-      enc.copyBufferToBuffer(this.acc, 16 * slot, buf, 32, 16);
-      d.queue.submit([enc.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      const f = new Float32Array(buf.getMappedRange().slice(0));
+      const f = new Float32Array(await readBack(this.host.device, 48, (enc, buf) =>
+        [this.pos, this.vel, this.acc].forEach((b, i) => enc.copyBufferToBuffer(b, 16 * slot, buf, 16 * i, 16))));
       const u = new Uint32Array(f.buffer);
       return { pos: [f[0], f[1], f[2]], vel: [f[4], f[5], f[6]], mass: f[3], flags: u[11] };
     } catch {
       return null;
-    } finally {
-      buf.destroy();
     }
   }
 
@@ -716,16 +702,10 @@ export class ParticleSet {
   /** Every slot in use, read back (tests, files, the tools): positions, velocities, masses, flags, ids. */
   async read(): Promise<{ pos: Float32Array; vel: Float32Array; mass: Float32Array; flags: Uint32Array; ids: Uint32Array; acc: Float32Array }> {
     const d = this.host.device;
-    const headBuf = d.createBuffer({ size: 4 * PH_WORDS, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    let enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.head, 0, headBuf, 0, 4 * PH_WORDS);
-    d.queue.submit([enc.finish()]);
-    await headBuf.mapAsync(GPUMapMode.READ);
-    const n = new Uint32Array(headBuf.getMappedRange().slice(0))[PH_COUNT];
-    headBuf.destroy();
+    const n = new Uint32Array(await readBuffer(d, this.head, 0, 4 * PH_WORDS))[PH_COUNT];
     const bytes = Math.max(16, 16 * n);
     const bufs = [this.pos, this.vel, this.acc].map(() => d.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
-    enc = d.createCommandEncoder();
+    const enc = d.createCommandEncoder();
     if (n > 0) [this.pos, this.vel, this.acc].forEach((b, i) => enc.copyBufferToBuffer(b, 0, bufs[i], 0, 16 * n));
     d.queue.submit([enc.finish()]);
     const raw = await Promise.all(

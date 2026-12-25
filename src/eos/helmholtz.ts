@@ -57,6 +57,7 @@ export function loadHelmholtz(): Promise<Float32Array> {
     table = { data, width: M.width, rows: M.rows, x0: T.r0, dx: T.d, nx: T.nr, y0: T.t0, dy: T.d, ny: T.nt };
     return data;
   })();
+  loading.catch(() => (loading = null)); // a failed fetch is tried again
   return loading;
 }
 

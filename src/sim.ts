@@ -1,4 +1,5 @@
 // The simulation: owns the state textures and encodes hydro + gravity steps.
+import { SimBase } from './sim_base';
 import { lensCells, type LensSource } from './render/lens_box';
 import { packGalaxy } from './gravity/galaxy';
 import { primToCons } from './reference/sr';
@@ -10,7 +11,7 @@ import { defaultDrive, type DriveParams, writeDrive } from './hydro/drive';
 import { prepareEosTable } from './eos/tables';
 import { assemble, relativitySlot, shaderFiles } from './gpu/shaders';
 import { RegionPass, type RegionGroups } from './hydro/region_pass';
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, type Bindable, type Gpu } from './gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, readBack, type Bindable, type Gpu } from './gpu/device';
 import { COMPILE_STAGE, INIT_STAGE, compileSetup, endLoadStage, setLoadStage, settleStage, showLoadStage } from './gpu/progress';
 import { memoryBudget, noteAllocation } from './gpu/memory';
 import { MetricRun, halfTurnSymmetric, type MetricTallies } from './gr/metric_run';
@@ -51,6 +52,7 @@ import { hyperUnsupported } from './hyper/shape';
 import { globeUnsupported } from './sphere/shape';
 import type { AirLevel } from './sphere/air';
 import type { AirVolume } from './sphere/air_volume';
+import type { Sky } from './sphere/sky';
 import type { AirColumn, AirSection } from './sphere/air_run';
 import { domainHi, domainLo, gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
 export { gridDims, onBlocks, rectangular, UNIFORM_TEXTURE } from './domain';
@@ -483,20 +485,15 @@ export async function readStencil(d: GPUDevice, state: GPUTexture[], at: [number
   if (metric && metric.length >= 6) for (let q = 0; q < 3; q++) centers.push([`mr${q}`, metric[3 + q]]);
   const cOff = fOff + fRegion;
   const bhOff = cOff + 256 * centers.length;
-  const buf = d.createBuffer({ size: bhOff + 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const enc = d.createCommandEncoder();
-  wins.forEach((v, i) => {
-    const origin = w.from.map((f, a) => f + v.off[a]) as [number, number, number];
-    enc.copyTextureToBuffer({ texture: v.tex, origin }, { buffer: buf, offset: region * i, bytesPerRow: 256, rowsPerImage: w.size[1] }, w.size);
-  });
-  if (faces) enc.copyTextureToBuffer({ texture: faces, origin: fw.from }, { buffer: buf, offset: fOff, bytesPerRow: 256, rowsPerImage: fw.size[1] }, fw.size);
-  centers.forEach(([, t], i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: cOff + 256 * i }, [1, 1, 1]));
-  if (src.bh) enc.copyBufferToBuffer(src.bh, 0, buf, bhOff, 16);
-  d.queue.submit([enc.finish()]);
-  await buf.mapAsync(GPUMapMode.READ);
-  const all = new Float32Array(buf.getMappedRange().slice(0));
-  buf.unmap();
-  buf.destroy();
+  const all = new Float32Array(await readBack(d, bhOff + 256, (enc, buf) => {
+    wins.forEach((v, i) => {
+      const origin = w.from.map((f, a) => f + v.off[a]) as [number, number, number];
+      enc.copyTextureToBuffer({ texture: v.tex, origin }, { buffer: buf, offset: region * i, bytesPerRow: 256, rowsPerImage: w.size[1] }, w.size);
+    });
+    if (faces) enc.copyTextureToBuffer({ texture: faces, origin: fw.from }, { buffer: buf, offset: fOff, bytesPerRow: 256, rowsPerImage: fw.size[1] }, fw.size);
+    centers.forEach(([, t], i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: cOff + 256 * i }, [1, 1, 1]));
+    if (src.bh) enc.copyBufferToBuffer(src.bh, 0, buf, bhOff, 16);
+  }));
   const read: Record<string, (number[] | null)[]> = {};
   for (const v of wins) read[v.key] = new Array(27).fill(null);
   const b: (number[] | null)[] = new Array(27).fill(null);
@@ -562,14 +559,8 @@ export async function readStencil(d: GPUDevice, state: GPUTexture[], at: [number
  * own 256-byte offset of the buffer.
  */
 export async function readTexels(d: GPUDevice, textures: GPUTexture[], at: [number, number, number]): Promise<Float32Array[]> {
-  const buf = d.createBuffer({ size: 256 * textures.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const enc = d.createCommandEncoder();
-  textures.forEach((t, i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: 256 * i }, [1, 1, 1]));
-  d.queue.submit([enc.finish()]);
-  await buf.mapAsync(GPUMapMode.READ);
-  const all = new Float32Array(buf.getMappedRange().slice(0));
-  buf.unmap();
-  buf.destroy();
+  const all = new Float32Array(await readBack(d, 256 * textures.length, (enc, buf) =>
+    textures.forEach((t, i) => enc.copyTextureToBuffer({ texture: t, origin: at }, { buffer: buf, offset: 256 * i }, [1, 1, 1]))));
   return textures.map((_, i) => all.slice(64 * i, 64 * i + 4));
 }
 
@@ -722,6 +713,8 @@ export interface Simulation {
   setLevel?(level: AirLevel): void;
   /** ... and its field in depth, for render/air_volume.wgsl. */
   readonly airVolume?: AirVolume;
+  /** ... and moist air's clouds and rain, for the view from space. */
+  readonly sky?: Sky;
   /** Air in many layers: the mean over longitude of each layer, against latitude. */
   readSection?(): Promise<AirSection | null>;
   /** One layer of fluid on a planet: the mean over longitude of the wind east (code units), in even bands of latitude from the south. */
@@ -2423,7 +2416,6 @@ export interface Diagnostics {
   particles?: ParticleTotals;
 }
 
-
 export interface RestartState {
   time: number;
   steps: number;
@@ -2455,15 +2447,10 @@ export function settledOrbit(c: SimConfig, set: Settling, omega0: number | undef
 
 /** Read the clock and the point masses back, for a snapshot. */
 export async function readRestart(d: GPUDevice, clock: GPUBuffer, bh: GPUBuffer, nMasses: number): Promise<RestartState> {
-  const buf = d.createBuffer({ size: CLOCK_BYTES + MASS_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const enc = d.createCommandEncoder();
-  enc.copyBufferToBuffer(clock, 0, buf, 0, CLOCK_BYTES);
-  enc.copyBufferToBuffer(bh, 0, buf, CLOCK_BYTES, MASS_FLOATS * 4);
-  d.queue.submit([enc.finish()]);
-  await buf.mapAsync(GPUMapMode.READ);
-  const f = new Float32Array(buf.getMappedRange().slice(0));
-  buf.unmap();
-  buf.destroy();
+  const f = new Float32Array(await readBack(d, CLOCK_BYTES + MASS_FLOATS * 4, (enc, buf) => {
+    enc.copyBufferToBuffer(clock, 0, buf, 0, CLOCK_BYTES);
+    enc.copyBufferToBuffer(bh, 0, buf, CLOCK_BYTES, MASS_FLOATS * 4);
+  }));
   // The clock holds the start of the step last taken and its dt, banked as the next step
   // begins: the state is at their sum, as diagnosticsFrom has it.
   const block = f.subarray(CLOCK_FLOATS);
@@ -2497,29 +2484,27 @@ export class MassReader {
   }
 }
 
-export class Sim implements Simulation {
+type TogetherTallies = { ham: number; mom: number; lapseMin: number; finite: boolean; ham0: number; horizon: { mass: number; shape: Float64Array; center?: [number, number, number] } | null; horizonAt: number; guess: Float64Array | null };
+
+/** What the uniform grid (Sim) and the adaptive mesh (amr/amr_sim.ts) do alike on the host: their shared buffers, point masses, sources, settling, diagnostics' readback and stream packs. */
+export abstract class GridSim extends SimBase {
   /** Called after the uniform block is written (Simulation.onParams). */
   onParams?: () => void;
   /** The damping zone's probe for the query readout, made on first use. */
-  private dampProbe?: Promise<DampProbe>;
+  protected dampProbe?: Promise<DampProbe>;
   readonly device: GPUDevice;
   cfg: SimConfig;
-  /** cells along the longest axis: dx = box / n */
+  /** (finest) cells along the longest axis */
   readonly n: number;
-  /** cells along x and y: n, or n / 2 along a halved mirrored axis (gridDims) */
-  readonly nx: number;
-  readonly ny: number;
-  /** cells along z: n (or n / 2), or 1 in 2D */
-  readonly nz: number;
-  readonly dx: number;
 
   /** state[parity] = [U1, U2]; `cur` is the parity holding the current state */
   state: GPUTexture[][] = [];
   /** half-step predicted primitives and per-cell flags (hydro/predict.wgsl) */
   pred: GPUTexture[] = [];
   /**
-   * Stored primitives (primStored, hydro/prim_load_on.wgsl): what load_q returns for each cell of
-   * the current state, written by the rates pass for the predictor and the update. Empty when off.
+   * Stored primitives. On the uniform grid (primStored, hydro/prim_load_on.wgsl): what load_q
+   * returns for each cell of the current state, written by the rates pass for the predictor and
+   * the update; empty when off.
    */
   prim: GPUTexture[] = [];
   /** Burning: each cell's heating rate over the last step (r32float; one texel without burning). */
@@ -2528,9 +2513,9 @@ export class Sim implements Simulation {
   gfield!: GPUTexture;
   cur = 0;
   /**
-   * Species (species/species.ts): rho X in groups of four stacked along z, ping-pong with their
-   * own parity `speciesCur` (the state's can return to where it was within a step), and the
-   * face mass fluxes the update records for them. Empty without species.
+   * Species (species/species.ts): rho X in groups of four stacked along z (on the mesh in atlases
+   * laid out like the state's), ping-pong with their own parity `speciesCur` (the state's can
+   * return to where it was within a step). Empty without species.
    */
   species: GPUTexture[] = [];
   speciesCur = 0;
@@ -2543,39 +2528,525 @@ export class Sim implements Simulation {
   get compCoeffs(): Moments[] | null {
     return problemCoefficients(this.cfg.problem, this.cfg.eosParams.gamma);
   }
-  private comp?: GPUTexture;
+  protected comp?: GPUTexture;
+  /** The composition moments for a pass that reads them (binding 27), if they vary. */
+  protected get compIn(): Record<number, GPUTextureView> {
+    return this.comp ? { 27: this.comp.createView() } : {};
+  }
   /** mass fractions half a step ahead (hydro/species_predict.wgsl) */
-  private speciesHalf?: GPUTexture;
-  private massFlux?: GPUBuffer;
+  protected speciesHalf?: GPUTexture;
+  /** the face mass fluxes the update records */
+  protected massFlux?: GPUBuffer;
+  /** With implicit pressure: the species pass scaling to the corrected state's density (parity p). */
+  protected gSpeciesFinal: GPUBindGroup[][] = [];
+  /** Nuclear burning (burn/burn.ts, burn/network.ts), after the species pass; none without. */
+  protected burn?: Burner;
+  /** A stored metric's textures (gr/stored.ts). */
+  storedMetric?: StoredMetricTextures;
+  rhoMean = 0;
+
+  protected params: GPUBuffer;
+  protected clock: GPUBuffer;
+  protected clockPreview: GPUBuffer;
+  protected gClockPreview!: GPUBindGroup;
+  protected pClock!: GPUComputePipeline;
+  /** The clock for previewDt: leaves the driving alone (hydro/clock.wgsl ADVANCE_DRIVE). */
+  protected pClockPreview!: GPUComputePipeline;
+  protected pCorrect!: GPUComputePipeline;
+  protected gCorrect: GPUBindGroup[] = [];
+  protected gClock!: GPUBindGroup;
+  protected redDt!: Reducer;
+  protected redDiag!: Reducer;
+  /** Comoving coordinates: the Layzer-Irvine integral, taken after every step (gravity/layzer_irvine.ts). */
+  protected li?: LayzerIrvine;
+  /** Forces on bodies (hydro/forces.ts), where the run has any. */
+  walls?: WallForces;
+  protected nMasses = 0;
+  /** how many of them the preset (or a snapshot) brought, rather than addMass() */
+  protected nOwnMasses = 0;
+  /** a spherical run: the G M of its point masses, all at the origin (gravity/sph_monopole.wgsl) */
+  protected centralGM = 0;
+  /** A rotating frame that follows a binary: the gas's sums it keeps its axis by (gravity/frame_cell.wgsl) */
+  protected redFrame?: Reducer;
+  protected frameZeros?: GPUBuffer;
+  /** the point masses (gravity/bh.wgsl) */
+  protected bh: GPUBuffer;
+  /** Light particles (particles/particles.ts), if the run has any. */
+  particles?: ParticleSet;
+  protected staging: GPUBuffer;
+  protected brush: GPUBuffer;
+  protected pBrush!: GPUComputePipeline;
+  protected gBrush: GPUBindGroup[] = [];
+  /** the grid holds solid or fixed cells, so the passes must look for them */
+  protected solids = false;
+  protected sources: GPUBuffer;
+  protected nSources = 0;
+  /** debris energies (debris/debris.ts), if the problem asks for them, and their census pass */
+  protected debrisBuf?: DebrisBuffers;
+  protected pCensus?: GPUComputePipeline;
+
+  abstract mhd?: { diagnostics(parity: number): Promise<MagDiagnostics>; encodeMagnetic(pass: GPUComputePassEncoder, parity: number): void; destroy(): void };
+  abstract rad?: { readonly cur: number; diagnostics(parity: number): Promise<Diagnostics['radiation'] | null>; destroy(): void };
+  abstract prs?: { destroy(): void };
+  abstract together?: { readonly t: number; readonly steps: number; readonly metric: { norms(): Promise<{ ham: number; mom: number; alphaMin: number; finite: boolean }>; destroy(): void } };
+
+  /** `dx0`: the (coarsest) cell size. */
+  protected constructor(gpu: Gpu, cfg: SimConfig, readonly dx0: number) {
+    super();
+    const d = (this.device = gpu.device);
+    this.cfg = cfg;
+    this.n = cfg.n;
+    this.speciesGroups = speciesGroups(cfg.problem);
+    // Before any pass is bound: the driving buffer is shared, bound where a pass declares it.
+    writeDrive(d, cfg.driving, cfg.ndim, cfg.problem.box);
+    const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+    const uniform = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
+    this.params = d.createBuffer({ size: PARAM_BYTES, usage: uniform });
+    this.clock = d.createBuffer({ size: CLOCK_BYTES, usage: storage });
+    this.clockPreview = d.createBuffer({ size: CLOCK_BYTES, usage: storage });
+    this.bh = d.createBuffer({ size: MASS_FLOATS * 4, usage: storage });
+    this.brush = d.createBuffer({ size: BRUSH_BYTES, usage: uniform });
+    this.sources = d.createBuffer({ size: SOURCE_BYTES, usage: uniform });
+    this.staging = d.createBuffer({ size: DIAG_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  }
+
+  /** Push the current configuration to the GPU parameter block. */
+  abstract writeParams(): void;
+  abstract refreshPotential(): void;
+  abstract get speciesStride(): number;
+  abstract readonly fieldShader: string;
+  abstract fieldResources(parity: number, species: number): Record<number, GPUBuffer | GPUTextureView>;
+  protected abstract get selfGravity(): boolean;
+  /** One invocation of a pass for every cell of the current state. */
+  protected abstract overCells(pass: GPUComputePassEncoder): void;
+
+  // ---------------------------------------------------------------- point masses, sources, brushes
+
+  protected get hasMasses(): boolean {
+    return this.nMasses > 0;
+  }
+  /** The masses' passes run: for point masses, or for a frame that follows a binary (which the kick turns). */
+  protected get massPasses(): boolean {
+    return this.hasMasses || !!this.redFrame;
+  }
+  get massCount(): number {
+    return this.nMasses;
+  }
+  /** The cell size the masses' softening and sinks are worked out for. */
+  get massDx(): number {
+    return this.dx0;
+  }
+
+  setSources(list: SourceSpec[]) {
+    this.nSources = Math.min(list.length, MAX_SOURCES);
+    this.device.queue.writeBuffer(this.sources, 0, packSources(list, this.cfg.ndim));
+    this.writeParams();
+  }
+
+  private massReader?: MassReader;
+  readMasses() {
+    this.massReader ??= new MassReader(this.device, this.bh);
+    return this.massReader.read(this.nMasses);
+  }
+  protected lumpReader?: LumpReader;
+
+  setTracerFixed(index: number, fixed: boolean, withGas = false) {
+    if (index >= 0 && index < this.nMasses) writeTracerFixed(this.device, this.bh, index, fixed, withGas);
+  }
+
+  addMass(m: PointMass): boolean {
+    if (this.nMasses >= MAX_MASSES) return false;
+    // Only its own slot is written: the others are mid-orbit on the GPU.
+    this.device.queue.writeBuffer(this.bh, 4 * MASS_HEADER + 4 * MASS_STRIDE * this.nMasses, packMasses([completeMass(m, this.dx0)]), MASS_HEADER, MASS_STRIDE);
+    this.nMasses++;
+    this.writeParams();
+    this.refreshPotential();
+    return true;
+  }
+
+  private pRemove?: GPUComputePipeline;
+  removeMasses(indices: number[]) {
+    const gone = new Set(indices.filter((i) => i >= this.nOwnMasses && i < this.nMasses));
+    if (!gone.size) return;
+    let mask = 0;
+    for (let i = 0; i < this.nMasses; i++) if (!gone.has(i)) mask |= 1 << i;
+    this.pRemove = dropMasses(this.device, this.bh, mask, this.pRemove);
+    this.nMasses -= gone.size;
+    this.writeParams();
+    this.refreshPotential();
+  }
+
+  removeAddedMasses() {
+    if (this.nMasses === this.nOwnMasses) return;
+    this.nMasses = this.nOwnMasses;
+    this.writeParams();
+    // With no masses left the field texture goes out of use; otherwise rebuild it without them.
+    this.refreshPotential();
+  }
+
+  retuneMasses() {
+    writeMassRadii(this.device, this.bh, this.cfg, this.massDx, this.nOwnMasses);
+    this.refreshPotential();
+  }
+
+  massChanged(mass: number) {
+    // The periodic solver subtracts the mean density, so it has to follow the edit.
+    this.rhoMean = mass / this.cfg.problem.box ** this.cfg.ndim;
+    this.writeParams();
+    this.refreshPotential();
+  }
+
+  /** A brush on the gas, into the other parity: its pass, for the faces and the end; null for one on the field, done with `fieldStep`. */
+  protected beginBrush(enc: GPUCommandEncoder, op: BrushOp, fieldStep: (pass: GPUComputePassEncoder) => void): GPUComputePassEncoder | null {
+    if (op.kind === 'obstacle' && !this.solids) {
+      this.solids = true;
+      this.writeParams();
+    }
+    const field = isFieldBrush(op);
+    if (field && !this.mhd) return null;
+    const { op: one, steps } = field ? fieldBrushSteps(op, this.n) : { op, steps: 0 };
+    this.device.queue.writeBuffer(this.brush, 0, packBrush(one));
+    const pass = beginPass(enc);
+    if (field) {
+      for (let i = 0; i < steps; i++) {
+        fieldStep(pass);
+        this.cur = 1 - this.cur;
+      }
+      pass.end();
+      return null;
+    }
+    pass.setPipeline(this.pBrush);
+    pass.setBindGroup(0, this.gBrush[this.cur]);
+    this.overCells(pass);
+    return pass;
+  }
+
+  /** Why burning called for the run's steps to change, if it did (Simulation.burnSwitch). */
+  burnSwitch(): number | null {
+    return this.burn?.triggered?.() ?? null;
+  }
+
+  // ---------------------------------------------------------------- settling
+
+  /** Resolves once a star in the initial conditions has been settled (see problems/settle.ts). */
+  settled: Promise<void> = Promise.resolve();
+  protected settleEpoch = 0;
+  /** the angular velocity the last settling found for a binary's orbit (SimConfig.orbitOmega) */
+  protected orbitOmega: number | undefined;
+  protected settling = false;
+  /** largest relative change of density in each round of the last settling, and how long it took (inspection) */
+  settleLog: number[] = [];
+  settleMs = 0;
+
+  /** After a settling: the frame turns at the Omega its binary's orbit was found at (settledOrbit). */
+  protected adoptOrbit(set: Settling, omega0: number | undefined) {
+    const w = settledOrbit(this.cfg, set, omega0);
+    if (w === undefined) return;
+    this.orbitOmega = w;
+    this.device.queue.writeBuffer(this.bh, MASS_TRACK_BYTE, new Float32Array(frameTrack(orbitConfig(this.cfg, w))));
+    this.writeParams();
+  }
+
+  /** A reset's settling, if its problem has one to settle; any still running is abandoned. */
+  protected newSettling(): { set: Settling; eos: Eos; epoch: number } | null {
+    const epoch = ++this.settleEpoch;
+    const c = this.cfg;
+    this.settling = false;
+    this.settled = Promise.resolve();
+    this.orbitOmega = undefined;
+    if (c.restart || !c.wellBalanced || !this.selfGravity) return null;
+    const eos = makeEos(c.eos, c.eosParams);
+    const base = c.problem.settle ? c.problem.settle(c.params, eos) : c.problem.star ? settlingOf(c.problem.star, c.G) : null;
+    // In a rotating frame the stars spin with it (problems/settle.ts, inFrame).
+    return base && { set: inFrame(base, rotationOf(c)), eos, epoch };
+  }
+
+  /** Run a settling, `work`: no steps are taken until it is done. */
+  protected settle(epoch: number, work: () => Promise<void>) {
+    this.settling = true;
+    const t0 = performance.now();
+    this.settled = (async () => {
+      try {
+        await work();
+      } finally {
+        if (epoch === this.settleEpoch) {
+          this.settling = false;
+          setLoadStage('');
+          this.settleMs = performance.now() - t0;
+        }
+      }
+    })();
+  }
+
+  /** With a magnetic field, E holds its energy too: what is left of E in a cell once its gas's is taken out, to go back in after a settling. */
+  protected fieldEnergy(u1: Float32Array, u2: Float32Array): Float32Array | null {
+    if (!this.mhd) return null;
+    const rest = new Float32Array(u1.length / 4);
+    for (let q = 0, o = 0; q < rest.length; q++, o += 4) {
+      const ke = (0.5 * (u1[o + 1] ** 2 + u1[o + 2] ** 2 + u1[o + 3] ** 2)) / Math.max(u1[o], 1e-30);
+      rest[q] = Math.max(u2[o] - ke - u2[o + 1], 0);
+    }
+    return rest;
+  }
+
+  // ---------------------------------------------------------------- snapshots and debris
+
+  /** Time, step count and point masses, for a snapshot (see io/snapshot.ts). */
+  async readRestart(): Promise<RestartState> {
+    // (A run from a snapshot keeps the snapshot's.)
+    const orbitOmega = this.orbitOmega ?? this.cfg.restart?.orbitOmega;
+    return { ...(await readRestart(this.device, this.clock, this.bh, this.nMasses)), ...(orbitOmega !== undefined ? { orbitOmega } : {}) };
+  }
+
+  async debrisLedger(): Promise<DebrisLedger | null> {
+    return this.debrisBuf ? this.debrisBuf.readLedger() : null;
+  }
+
+  /** The census's bindings past the state: the potential, and a mesh's tables. */
+  protected abstract censusBindings(): Record<number, Bindable>;
+  async debris(): Promise<DebrisReport | null> {
+    const b = this.debrisBuf;
+    if (!b) return null;
+    const d = await this.diagnostics();
+    const v0 = d.momentum.map((p) => p / d.mass);
+    const [u1, u2] = this.state[this.cur];
+    const group = bindGroup(this.device, this.pCensus!, { 0: this.params, 1: u1.createView(), 2: u2.createView(), 20: this.bh, 21: b.census, ...this.censusBindings() });
+    const census = await b.takeCensus((enc) => {
+      const pass = beginPass(enc);
+      pass.setPipeline(this.pCensus!);
+      pass.setBindGroup(0, group);
+      this.overCells(pass);
+      pass.end();
+    }, this.selfGravity, v0, d.ranges[0][1]);
+    const r = await this.readRestart();
+    return b.report(r.time, r.masses?.[b.spec.mass]?.gm ?? 0, await b.readLedger(), census);
+  }
+
+  // ---------------------------------------------------------------- diagnostics
+
+  /** Comoving coordinates: the scale factor the diagnostics last read from the clock. */
+  protected lastScale: number | undefined;
+
+  /** The Layzer-Irvine integral for the diagnostics' reduction as built now, in comoving coordinates. (Not with a magnetic field, whose energy the reduction's E - KE holds and the integral does not take.) */
+  protected async buildLayzerIrvine() {
+    if (cosmologyOf(this.cfg) && !mhdOn(this.cfg)) {
+      this.li ??= await LayzerIrvine.create(this.device);
+      this.li.bind(this.params, this.clock, this.redDiag.result);
+    } else {
+      this.li?.destroy();
+      this.li = undefined;
+    }
+  }
+
+  /** The diagnostics' reduction of the state as it stands, and the Layzer-Irvine integral's step or start from it. */
+  protected encodeLayzerIrvine(enc: GPUCommandEncoder) {
+    const pass = beginPass(enc);
+    this.redDiag.encode(pass, this.cur);
+    this.li!.encode(pass);
+    pass.end();
+  }
+
+  /** Whether the last diagnostics read copied the Layzer-Irvine integral (encodeDiagRead). */
+  private liRead = false;
+
+  /** The diagnostics' reductions and the clock, copied into the staging buffer. */
+  protected encodeDiagRead(enc: GPUCommandEncoder) {
+    const pass = beginPass(enc);
+    this.redDiag.encode(pass, this.cur);
+    pass.end();
+    enc.copyBufferToBuffer(this.clock, 0, this.staging, 0, CLOCK_BYTES);
+    enc.copyBufferToBuffer(this.redDiag.result, 0, this.staging, CLOCK_BYTES, DIAG_OPS.length * 4);
+    enc.copyBufferToBuffer(this.bh, 0, this.staging, CLOCK_BYTES + DIAG_OPS.length * 4, MASS_FLOATS * 4);
+    this.liRead = !!this.li && !this.li.fresh;
+    if (this.liRead) enc.copyBufferToBuffer(this.li!.buf, 0, this.staging, LI_FLOAT * 4, LI_FLOATS * 4);
+    if (this.walls) {
+      const fp = beginPass(enc);
+      this.walls.encode(fp);
+      fp.end();
+      enc.copyBufferToBuffer(this.walls.result, 0, this.staging, FORCE_FLOAT * 4, FORCE_CHANNELS * 4);
+    }
+  }
+
+  /** The clock read holds no timestep yet, and one can be worked out (previewDt). */
+  protected dtUnset(d: Diagnostics): boolean {
+    return d.steps === 0 && d.dt === 0;
+  }
+  /** The diagnostics of the whole box, from the computed part's. */
+  protected wholeBox(d: Diagnostics): Diagnostics {
+    return unfoldDiagnostics(d, this.cfg.symmetry);
+  }
+
+  /** The diagnostics from the staging buffer, once encodeDiagRead()'s copies are submitted. */
+  protected async finishDiagRead(): Promise<Diagnostics | null> {
+    try {
+      await this.staging.mapAsync(GPUMapMode.READ);
+      const a = new Float32Array(this.staging.getMappedRange().slice(0));
+      this.staging.unmap();
+      const diag = withForces(diagnosticsFrom(a, this.nMasses), a, this.cfg);
+      if (this.cfg.relativity === 'general') diag.hole = { mdot: a[CLOCK_FLOATS + 25], flux: 0, phi: 0, edot: a[CLOCK_FLOATS + 26], ldot: a[CLOCK_FLOATS + 27] };
+      if (cosmologyOf(this.cfg)) this.lastScale = withScale(diag, a).scale;
+      if (this.liRead) withLayzerIrvine(diag, a.subarray(LI_FLOAT));
+      if (this.dtUnset(diag)) diag.dt = await this.previewDt();
+      // A magnetic field: its diagnostics, and its energy taken out of the reduction's internal
+      // energy (E - KE there includes B^2 / 2).
+      if (this.mhd && !this.destroyed) {
+        diag.magnetic = await this.mhd.diagnostics(this.cur);
+        // (With relativity the internal energy is the gas's own already, and the field's is in
+        // the other part of tau; the Lorentz factor and the floored cells are the field's pass's.)
+        if (diag.magnetic.hole) diag.hole = diag.magnetic.hole;
+        const rel = diag.magnetic.rel;
+        if (rel) {
+          diag.maxMach = rel.wMax;
+          diag.floored = rel.floored;
+        } else diag.eInt -= diag.magnetic.eMag;
+      }
+      if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
+      if (this.particles && !this.destroyed && !this.particles.empty) diag.particles = (await this.particles.readTotals()) ?? undefined;
+      const out = this.wholeBox(diag);
+      if (this.together && !this.destroyed) {
+        await this.readTogether();
+        const m = this.togetherTallies;
+        const h = this.starHorizon;
+        out.spacetime = {
+          t: this.together.t, steps: this.together.steps, ...this.togetherMesh(), ham: m.ham, mom: m.mom, lapseMin: m.lapseMin, finite: m.finite, holes: [],
+          horizons: h ? [{ center: h.center, mass: h.mass, spin: NaN, common: false }] : [], mergedAt: null, waveRadius: NaN, psi4: NaN, psi4Re: NaN, psi4Im: NaN, radiated: NaN, mass: NaN, full: false, secondsPerM: 0,
+        };
+      }
+      return out;
+    } finally {
+      this.stagingBusy = false;
+    }
+  }
+
+  /** The timestep the next step will take, before any has been (or 0): Sim and AmrSim encode their rates, and readPreview() the rest. */
+  protected abstract previewDt(): Promise<number>;
+  /** The reduction of the rates that `pass` holds and the clock's pass on its copy; the timestep it gives. Called with the staging buffer held. */
+  protected async readPreview(enc: GPUCommandEncoder, pass: GPUComputePassEncoder): Promise<number> {
+    this.redDt.encode(pass);
+    pass.setPipeline(this.pClockPreview);
+    pass.setBindGroup(0, this.gClockPreview);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    enc.copyBufferToBuffer(this.clockPreview, 0, this.staging, 0, 4);
+    this.device.queue.submit([enc.finish()]);
+    await this.staging.mapAsync(GPUMapMode.READ, 0, 4);
+    const dt = new Float32Array(this.staging.getMappedRange(0, 4))[0];
+    this.staging.unmap();
+    return dt;
+  }
+
+  // ---------------------------------------------------------------- a star with its metric (gr/coupled.ts)
+
+  protected togetherInside = false;
+  /** Its tallies as last read (readDiagnostics): the constraints, the least lapse, a horizon once there is one. */
+  protected togetherTallies = this.noTallies();
+  protected noTallies(): TogetherTallies {
+    return { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity, guess: null };
+  }
+  /** The horizon of a collapsed star, to draw (as MetricRun's). */
+  abstract get starHorizon(): Simulation['starHorizon'];
+  protected abstract togetherMesh(): { blocks: number; capacity: number; finestCell: number };
+  /** The metric's tallies, read now, with a look for a horizon. */
+  protected abstract readTogether(): Promise<void>;
+  /** The metric's constraints and least lapse, read now: whether to look for a horizon, which is once the lapse has collapsed, every 0.5 of time. */
+  protected async readNorms(): Promise<boolean> {
+    const g = this.together!;
+    const m = this.togetherTallies;
+    const n = await g.metric.norms();
+    if (this.destroyed || g !== this.together) return false;
+    m.ham = n.ham;
+    m.mom = n.mom;
+    m.lapseMin = n.alphaMin;
+    m.finite = n.finite;
+    if (g.steps === 0 || !(m.ham0 > 0)) m.ham0 = n.ham;
+    if (!(n.finite && n.alphaMin < 0.15 && Math.abs(g.t - m.horizonAt) >= 0.5)) return false;
+    m.horizonAt = g.t;
+    return true;
+  }
+  protected togetherStatus(parts: string[]): string {
+    const m = this.togetherTallies;
+    if (m.horizon) parts.push(`a black hole of mass ${m.horizon.mass.toFixed(3)}`);
+    if (!m.finite) parts.push('stopped: a field is no longer finite');
+    else if (m.ham > m.ham0 * 30 && m.ham > 1e-2) parts.push('the constraints have grown: the run is going wrong (more cells across the star)');
+    return parts.join(', ');
+  }
+
+  // ---------------------------------------------------------------- display and streaming
+
+  private pPack?: GPUComputePipeline;
+  protected async packReady() {
+    if (this.pPack) return;
+    const h = hydroSlots(this.cfg);
+    const code = assemble(this.fieldShader, { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
+    this.pPack = await packPipeline(this.device, code);
+  }
+  /** The blocks a pack is of. */
+  protected abstract packMesh(): { levels: Int32Array; locations: Int32Array };
+  /** Packs encoded with the steps, read back once submitted, and the frames tapped from them (setStreamTap). */
+  protected packs = new PackQueue((enc, plan) => {
+    const d = this.device;
+    const p = plan(this.packMesh());
+    const res = { 9: this.noFaces().createView(), ...this.fieldResources(this.cur, this.speciesCur), 0: this.params };
+    const packed = encodeStreamPack(d, enc, this.pPack!, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
+    const clock = d.createBuffer({ label: 'stream pack: clock', size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    enc.copyBufferToBuffer(this.clock, 0, clock, 0, CLOCK_BYTES);
+    return { clock, scratch: packed.scratch, read: packed.read, plan: p };
+  });
+  async setStreamTap(tap: StreamTap | null) {
+    if (tap) await this.packReady();
+    this.packs.tap = tap;
+  }
+
+  get radCur(): number {
+    return this.rad?.cur ?? 0;
+  }
+  /** The display pass's face field without a magnetic field: one texel of nothing. */
+  private placeholderFaces?: GPUTexture;
+  protected noFaces(): GPUTexture {
+    this.placeholderFaces ??= tex3d(this.device, 1, 'rgba32float', 'no face field', 1);
+    return this.placeholderFaces;
+  }
+  private placeholderMag?: GPUBuffer;
+  /** Without a field, the display's magnetic reduction binding: four words nothing reads. */
+  protected noMag(): GPUBuffer {
+    this.placeholderMag ??= this.device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
+    return this.placeholderMag;
+  }
+  encodeMagnetic(pass: GPUComputePassEncoder, parity: number) {
+    this.mhd?.encodeMagnetic(pass, parity);
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.settleEpoch++; // abandon a settling in progress: its textures are going
+    for (const t of [...this.state.flat(), ...this.pred, ...this.prim, this.gfield, ...this.species]) t.destroy();
+    for (const x of [
+      this.together?.metric, this.storedMetric, this.lumpReader, this.particles, this.burn, this.li, this.heat, this.walls, this.comp,
+      this.speciesHalf, this.massFlux, this.prs, this.debrisBuf, this.mhd, this.rad, this.placeholderFaces,
+    ]) x?.destroy();
+  }
+}
+
+export class Sim extends GridSim implements Simulation {
+  /** cells along x and y: n, or n / 2 along a halved mirrored axis (gridDims) */
+  readonly nx: number;
+  readonly ny: number;
+  /** cells along z: n (or n / 2), or 1 in 2D */
+  readonly nz: number;
+  readonly dx: number;
+
   private pSpeciesPredict?: GPUComputePipeline;
   private pSpecies?: GPUComputePipeline;
   /** gSpecies[state parity][species parity], and the same for the predictor */
   private gSpecies: GPUBindGroup[][] = [];
-  /** With implicit pressure: the species pass scaling to the corrected state's density (parity p). */
-  private gSpeciesFinal: GPUBindGroup[][] = [];
   private gSpeciesPredict: GPUBindGroup[][] = [];
-  /** Nuclear burning (burn/burn.ts, burn/network.ts), after the species pass; none without. */
-  private burn?: Burner;
   /** Radiation transport (radiation/passes.ts); none without. */
   rad?: RadPasses;
   mg!: Multigrid;
-  rhoMean = 0;
 
-  private params: GPUBuffer;
-  get paramBuffer(): GPUBuffer {
-    return this.params;
-  }
-  private clock: GPUBuffer;
-  /** A copy of the clock, for the timestep of a step not yet taken (previewDt). */
-  private clockPreview: GPUBuffer;
-  private gClockPreview!: GPUBindGroup;
   private pPrim!: GPUComputePipeline;
   /** The hydro step's passes; null with a magnetic field, whose step is its own (mhd/mhd.ts). */
   private pUpdate: RegionPass | null = null;
-  private pClock!: GPUComputePipeline;
-  /** The clock for previewDt: leaves the driving alone (hydro/clock.wgsl ADVANCE_DRIVE). */
-  private pClockPreview!: GPUComputePipeline;
-  private pCorrect!: GPUComputePipeline;
   /** Implicit pressure (SimConfig.pressure): its solver, and the source and correction passes. */
   prs?: PressureSolver;
   private pPsSource?: GPUComputePipeline;
@@ -2605,21 +3076,9 @@ export class Sim implements Simulation {
   private gBhDrift!: GPUBindGroup;
   private gBhKick!: GPUBindGroup;
   private gBhEval!: GPUBindGroup;
-  private nMasses = 0;
-  /** how many of them the preset (or a snapshot) brought, rather than addMass() */
-  private nOwnMasses = 0;
-  /** a spherical run: the G M of its point masses, all at the origin (gravity/sph_monopole.wgsl) */
-  private centralGM = 0;
   /** a spherical run's monopole gravity: its passes, their bind groups by parity, and its buffer */
   private sphMono: { shells: GPUComputePipeline; enclose: GPUComputePipeline; field: GPUComputePipeline; g: GPUBindGroup[][]; buf: GPUBuffer } | null = null;
   private redBh!: MassSums;
-  /** A rotating frame that follows a binary: the gas's sums it keeps its axis by (gravity/frame_cell.wgsl) */
-  private redFrame?: Reducer;
-  private frameZeros?: GPUBuffer;
-  /** the point masses (gravity/bh.wgsl) */
-  private bh: GPUBuffer;
-  /** Light particles (particles/particles.ts), if the run has any. */
-  particles?: ParticleSet;
   /** (Every run with a particle set: the uniform grid steps them every step.) */
   get toolTracers(): boolean {
     return !!this.particles;
@@ -2628,14 +3087,6 @@ export class Sim implements Simulation {
   private gField!: GPUBindGroup;
   private gPrim: GPUBindGroup[] = [];
   private gUpdate: RegionGroups[] = [];
-  private gCorrect: GPUBindGroup[] = [];
-  private gClock!: GPUBindGroup;
-  private redDt!: Reducer;
-  private redDiag!: Reducer;
-  /** Comoving coordinates: the Layzer-Irvine integral, taken after every step (gravity/layzer_irvine.ts). */
-  private li?: LayzerIrvine;
-  /** Forces on bodies (hydro/forces.ts), where the run has any. */
-  walls?: WallForces;
   /** Moving bodies (hydro/moving.ts): the poses' buffer, the new marks, the passes and their bind groups (by parity). */
   private moving?: {
     poses: GPUBuffer;
@@ -2652,9 +3103,6 @@ export class Sim implements Simulation {
 
   /** Partly filled cells (hydro/cut.ts): the geometry, made once for the run. */
   private cut?: CutTextures;
-  /** A stored metric's textures (gr/stored.ts). */
-  /** A stored metric's textures (gr/stored.ts). */
-  storedMetric?: StoredMetricTextures;
   private cutGeo?: CutGeometry;
   private cutPasses?: { pShear: GPUComputePipeline; pMeans: GPUComputePipeline; pFinal: GPUComputePipeline; textures: GPUTexture[]; gShear: GPUBindGroup[]; gMeans: GPUBindGroup[]; gMeansBare: GPUBindGroup[]; gFinal: GPUBindGroup[] };
 
@@ -2786,44 +3234,13 @@ export class Sim implements Simulation {
     pass.end();
     this.device.queue.submit([enc.finish()]);
   }
-  private staging: GPUBuffer;
-  private stagingBusy = false;
-  private brush: GPUBuffer;
-  private pBrush!: GPUComputePipeline;
-  private gBrush: GPUBindGroup[] = [];
-  /** the grid holds solid or fixed cells, so the passes must look for them */
-  private solids = false;
-  private sources: GPUBuffer;
-  private nSources = 0;
-  /** debris energies (debris/debris.ts), if the problem asks for them, and their census pass */
-  private debrisBuf?: DebrisBuffers;
-  private pCensus?: GPUComputePipeline;
   /** Ideal MHD (mhd/mhd.ts): the face field and the passes that take a step with it; none without. */
   mhd?: MhdPasses;
 
   private constructor(gpu: Gpu, cfg: SimConfig) {
-    this.device = gpu.device;
-    this.cfg = cfg;
-    this.n = cfg.n;
+    super(gpu, cfg, cfg.problem.box / cfg.n);
     [this.nx, this.ny, this.nz] = gridDims(cfg);
-    this.speciesGroups = speciesGroups(cfg.problem);
-    this.dx = cfg.problem.box / cfg.n;
-    const d = this.device;
-    this.params = d.createBuffer({ size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    // Before any pass is bound: the driving buffer is shared, bound where a pass declares it.
-    writeDrive(d, cfg.driving, cfg.ndim, cfg.problem.box);
-    this.clock = d.createBuffer({
-      size: CLOCK_BYTES,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
-    });
-    this.clockPreview = d.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-    this.bh = d.createBuffer({ size: MASS_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-    this.brush = d.createBuffer({ size: BRUSH_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.sources = d.createBuffer({ size: SOURCE_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.staging = d.createBuffer({
-      size: DIAG_FLOATS * 4,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    this.dx = this.dx0;
   }
 
   /**
@@ -3068,10 +3485,6 @@ export class Sim implements Simulation {
 
   /** A star (cfg.metric.together): the metric of this grid, evolved beside its gas. */
   together?: GasAndMetric;
-  private togetherInside = false;
-  /** Its tallies as last read (readDiagnostics): the constraints, the least lapse, a horizon once there is one. */
-  private togetherTallies: { ham: number; mom: number; lapseMin: number; finite: boolean; ham0: number; horizon: { mass: number; radius: number; shape: Float64Array } | null; horizonAt: number } =
-    { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity };
   /** The horizon of a collapsed star, to draw (as MetricRun's). */
   get starHorizon(): { center: [number, number, number]; shape: Float64Array; mass: number; spin: number; common: boolean } | null {
     const h = this.togetherTallies.horizon;
@@ -3133,27 +3546,19 @@ export class Sim implements Simulation {
     }
   }
 
-  /** The metric's tallies, read now. */
-  private async readTogether(): Promise<void> {
+  protected togetherMesh() {
+    return { blocks: NaN, capacity: 0, finestCell: this.dx };
+  }
+  protected async readTogether(): Promise<void> {
     const g = this.together!;
     const m = this.togetherTallies;
-    const n = await g.metric.norms();
+    if (!(await this.readNorms())) return;
+    const [nx, ny, nz] = g.metric.cfg.n;
+    const reach = 0.45 * Math.min(nx, ny, nz) * this.dx * (this.cfg.symmetry?.some((v) => v) ? 2 : 1);
+    const vel = this.cfg.metric?.together?.velocity ?? [0, 0, 0];
+    const hz = await apparentHorizon(await g.metric.snapshot(), [vel[0] * g.t, vel[1] * g.t, vel[2] * g.t], 1.5 * this.dx, reach, this.dx);
     if (this.destroyed || g !== this.together) return;
-    m.ham = n.ham;
-    m.mom = n.mom;
-    m.lapseMin = n.alphaMin;
-    m.finite = n.finite;
-    if (g.steps === 0 || !(m.ham0 > 0)) m.ham0 = n.ham;
-    // A horizon, looked for once the lapse has collapsed, every 0.5 of time.
-    if (n.finite && n.alphaMin < 0.15 && Math.abs(g.t - m.horizonAt) >= 0.5) {
-      m.horizonAt = g.t;
-      const [nx, ny, nz] = g.metric.cfg.n;
-      const reach = 0.45 * Math.min(nx, ny, nz) * this.dx * (this.cfg.symmetry?.some((v) => v) ? 2 : 1);
-      const vel = this.cfg.metric?.together?.velocity ?? [0, 0, 0];
-      const hz = await apparentHorizon(await g.metric.snapshot(), [vel[0] * g.t, vel[1] * g.t, vel[2] * g.t], 1.5 * this.dx, reach, this.dx);
-      if (this.destroyed || g !== this.together) return;
-      m.horizon = hz.found > 0.5 && hz.mass > 0 ? { mass: hz.mass, radius: hz.radius, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]) } : null;
-    }
+    m.horizon = hz.found > 0.5 && hz.mass > 0 ? { mass: hz.mass, shape: hz.shape ?? new Float64Array([hz.radius * Math.sqrt(4 * Math.PI)]) } : null;
   }
 
   /** Black holes in vacuum (cfg.spacetime): the metric's run. The gas of this grid is then not stepped; its two textures hold the metric's fields, to draw. */
@@ -3271,11 +3676,6 @@ export class Sim implements Simulation {
   /** The stored primitives (bindings 61 and 62 of the rates pass, the predictor and the update), if any. */
   private get primViews(): Record<number, GPUTextureView> {
     return this.prim.length ? { 61: this.prim[0].createView(), 62: this.prim[1].createView() } : {};
-  }
-
-  /** The composition moments for a pass that reads them (binding 27), if they vary. */
-  private get compIn(): Record<number, GPUTextureView> {
-    return this.comp ? { 27: this.comp.createView() } : {};
   }
 
   /** (Re)build every pipeline that depends on the EOS, Riemann solver or limiter. */
@@ -3515,16 +3915,7 @@ export class Sim implements Simulation {
       });
     }
     this.redDiag = await diag;
-    // Comoving coordinates: the Layzer-Irvine integral, from the diagnostics' reduction after every
-    // step. (Not with a magnetic field, whose energy the reduction's E - KE holds and the integral
-    // does not take.)
-    if (cosmologyOf(c) && !mhdOn(c)) {
-      this.li ??= await LayzerIrvine.create(d);
-      this.li.bind(this.params, this.clock, this.redDiag.result);
-    } else {
-      this.li?.destroy();
-      this.li = undefined;
-    }
+    await this.buildLayzerIrvine();
     if (mhdOn(c)) {
       if (this.mhd) {
         await this.mhd.rebuild(this.redDt.first, slots, k);
@@ -3551,10 +3942,6 @@ export class Sim implements Simulation {
       });
     });
   }
-
-  /** Push the current configuration to the GPU parameter block. */
-  /** Comoving coordinates: the scale factor the diagnostics last read from the clock. */
-  private lastScale: number | undefined;
 
   writeParams() {
     const c = orbitConfig(this.cfg, this.orbitOmega);
@@ -3829,50 +4216,22 @@ export class Sim implements Simulation {
         this.together.metric.set(c.metric!.together!.data);
         this.together.restart();
       }
-      this.togetherTallies = { ham: NaN, mom: NaN, lapseMin: NaN, finite: true, ham0: NaN, horizon: null, horizonAt: -Infinity };
+      this.togetherTallies = this.noTallies();
     }
   }
 
-  /** Resolves once a star in the initial conditions has been settled (see problems/settle.ts). */
-  settled: Promise<void> = Promise.resolve();
-  private settleEpoch = 0;
-  /** the angular velocity the last settling found for a binary's orbit (SimConfig.orbitOmega) */
-  private orbitOmega: number | undefined;
-
-  /** After a settling: the frame turns at the Omega its binary's orbit was found at (settledOrbit). */
-  private adoptOrbit(set: Settling, omega0: number | undefined) {
-    const w = settledOrbit(this.cfg, set, omega0);
-    if (w === undefined) return;
-    this.orbitOmega = w;
-    this.device.queue.writeBuffer(this.bh, MASS_TRACK_BYTE, new Float32Array(frameTrack(orbitConfig(this.cfg, w))));
-    this.writeParams();
-  }
-  private settling = false;
   get preparing(): boolean {
     return this.settling || this.spacetimeResetting;
   }
   private spacetimeResetting = false;
-  /** largest relative change of density in each round of the last settling, and how long it took (inspection) */
-  settleLog: number[] = [];
-  settleMs = 0;
 
   /**
    * Settle a star into the grid's own hydrostatic balance: no steps are taken until it has.
    * A reset meanwhile abandons it.
    */
   private startSettling(u1: Float32Array, u2: Float32Array, emag: Float32Array | null = null) {
-    const epoch = ++this.settleEpoch;
-    const c = this.cfg;
-    this.settling = false;
-    this.settled = Promise.resolve();
-    this.orbitOmega = undefined;
-    if (c.restart || !c.wellBalanced || !this.selfGravity) return;
-    const eos = makeEos(c.eos, c.eosParams);
-    const base = c.problem.settle ? c.problem.settle(c.params, eos) : c.problem.star ? settlingOf(c.problem.star, c.G) : null;
-    if (!base) return;
-    // In a rotating frame the stars spin with it (problems/settle.ts, inFrame).
-    const set = inFrame(base, rotationOf(c));
-    this.settleCells(set, u1, u2, eos, emag ? (_s, q) => emag[q] : undefined, epoch, true);
+    const s = this.newSettling();
+    if (s) this.settleCells(s.set, u1, u2, s.eos, emag ? (_s, q) => emag[q] : undefined, s.epoch, true);
   }
 
   /**
@@ -3889,14 +4248,7 @@ export class Sim implements Simulation {
     const placed = placedSettling(star, c.G, this.cellsOf(u1, u2), eos.pressure, c.problem.box);
     if (typeof placed === 'string') return placed;
     const set = inFrame(placed, rotationOf(c));
-    // With a magnetic field, E holds its energy too: what is left of E in a cell goes back in.
-    const rest = this.mhd ? new Float32Array(u1.length / 4) : null;
-    if (rest) {
-      for (let q = 0, o = 0; q < rest.length; q++, o += 4) {
-        const ke = (0.5 * (u1[o + 1] ** 2 + u1[o + 2] ** 2 + u1[o + 3] ** 2)) / Math.max(u1[o], 1e-30);
-        rest[q] = Math.max(u2[o] - ke - u2[o + 1], 0);
-      }
-    }
+    const rest = this.fieldEnergy(u1, u2);
     this.settleCells(set, u1, u2, eos, rest ? (st, q) => (st.rewrote[q] ? rest[q] : 0) : undefined, epoch);
     await this.settled;
     return '';
@@ -3929,45 +4281,35 @@ export class Sim implements Simulation {
 
   /** The rounds of a settling on the state (u1, u2), which is the grid's. `emag`: magnetic energy to add to a cell's E afterward. */
   private settleCells(set: Settling, u1: Float32Array, u2: Float32Array, eos: Eos, emag: ((s: Settler, q: number) => number) | undefined, epoch: number, fresh = false) {
-    this.settling = true;
     const cells = this.cellsOf(u1, u2);
-    const t0 = performance.now();
     const omega0 = set.binary?.omega;
-    this.settled = (async () => {
-      try {
-        let peak = 0;
-        for (let o = 0; o < u1.length; o += 4) peak = Math.max(peak, u1[o]);
-        const settler = new Settler(set, cells);
-        this.settleLog = [];
-        for (let round = 0; round < SETTLE_ROUNDS; round++) {
-          setLoadStage(settleStage(round));
-          const phi = await this.readPotential();
-          if (epoch !== this.settleEpoch) return;
-          const change = settler.round(phi);
-          this.settleLog.push(change / peak);
-          writeTexture(this.device, this.state[this.cur][0], this.nx, 4, u1, this.nz, this.ny);
-          this.refreshPotential();
-          if (change < (set.tol ?? SETTLE_TOL) * peak) break;
-        }
-        // (With radiation, the settled pressure is the gas's and the radiation's: split as the
-        // initial conditions split it, radiation/init.ts.)
-        settler.finish(this.rad ? (rho, p) => splitPressure(this.cfg, eos, rho, p).eint : eos.eintFromP);
-        // The settled E is the gas's own: a magnetic field's energy goes back in.
-        if (emag) for (let q = 0; q < cells.count; q++) u2[4 * q] += emag(settler, q);
-        if (fresh && this.cfg.problem.heat) heatCells(this.cfg.problem.heat(this.cfg.params, eos), cells);
+    this.settle(epoch, async () => {
+      let peak = 0;
+      for (let o = 0; o < u1.length; o += 4) peak = Math.max(peak, u1[o]);
+      const settler = new Settler(set, cells);
+      this.settleLog = [];
+      for (let round = 0; round < SETTLE_ROUNDS; round++) {
+        setLoadStage(settleStage(round));
+        const phi = await this.readPotential();
+        if (epoch !== this.settleEpoch) return;
+        const change = settler.round(phi);
+        this.settleLog.push(change / peak);
         writeTexture(this.device, this.state[this.cur][0], this.nx, 4, u1, this.nz, this.ny);
-        writeTexture(this.device, this.state[this.cur][1], this.nx, 4, u2, this.nz, this.ny);
-        if (this.rad) await this.settledRadiation(u1, u2, eos, fresh ? null : settler.rewrote);
         this.refreshPotential();
-        this.adoptOrbit(set, omega0);
-      } finally {
-        if (epoch === this.settleEpoch) {
-          this.settling = false;
-          setLoadStage('');
-          this.settleMs = performance.now() - t0;
-        }
+        if (change < (set.tol ?? SETTLE_TOL) * peak) break;
       }
-    })();
+      // (With radiation, the settled pressure is the gas's and the radiation's: split as the
+      // initial conditions split it, radiation/init.ts.)
+      settler.finish(this.rad ? (rho, p) => splitPressure(this.cfg, eos, rho, p).eint : eos.eintFromP);
+      // The settled E is the gas's own: a magnetic field's energy goes back in.
+      if (emag) for (let q = 0; q < cells.count; q++) u2[4 * q] += emag(settler, q);
+      if (fresh && this.cfg.problem.heat) heatCells(this.cfg.problem.heat(this.cfg.params, eos), cells);
+      writeTexture(this.device, this.state[this.cur][0], this.nx, 4, u1, this.nz, this.ny);
+      writeTexture(this.device, this.state[this.cur][1], this.nx, 4, u2, this.nz, this.ny);
+      if (this.rad) await this.settledRadiation(u1, u2, eos, fresh ? null : settler.rewrote);
+      this.refreshPotential();
+      this.adoptOrbit(set, omega0);
+    });
   }
 
   /**
@@ -3990,36 +4332,6 @@ export class Sim implements Simulation {
     }
     diffusionFlux(c, [this.nx, this.ny, this.nz], this.dx, R, rho, T, given);
     rad.set(R);
-  }
-
-  /** Time, step count and point masses, for a snapshot (see io/snapshot.ts). */
-  async readRestart(): Promise<RestartState> {
-    // (A run from a snapshot keeps the snapshot's.)
-    const orbitOmega = this.orbitOmega ?? this.cfg.restart?.orbitOmega;
-    return { ...(await readRestart(this.device, this.clock, this.bh, this.nMasses)), ...(orbitOmega !== undefined ? { orbitOmega } : {}) };
-  }
-
-  async debrisLedger(): Promise<DebrisLedger | null> {
-    return this.debrisBuf ? this.debrisBuf.readLedger() : null;
-  }
-
-  async debris(): Promise<DebrisReport | null> {
-    const b = this.debrisBuf;
-    if (!b) return null;
-    const d = await this.diagnostics();
-    const v0 = d.momentum.map((p) => p / d.mass);
-    const group = bindGroup(this.device, this.pCensus!, {
-      0: this.params, 1: this.state[this.cur][0].createView(), 2: this.state[this.cur][1].createView(), 3: this.mg.phi.createView(), 20: this.bh, 21: b.census,
-    });
-    const census = await b.takeCensus((enc) => {
-      const pass = beginPass(enc);
-      pass.setPipeline(this.pCensus!);
-      pass.setBindGroup(0, group);
-      pass.dispatchWorkgroups(Math.ceil(this.nx / 8), Math.ceil(this.ny / 8), Math.ceil(this.nz / 4));
-      pass.end();
-    }, this.selfGravity, v0, d.ranges[0][1]);
-    const r = await this.readRestart();
-    return b.report(r.time, r.masses?.[b.spec.mass]?.gm ?? 0, await b.readLedger(), census);
   }
 
   /** Replace the state with raw conserved arrays (rho, m), (E, e_int, rho s, 0). */
@@ -4111,7 +4423,7 @@ export class Sim implements Simulation {
     this.device.queue.submit([enc.finish()]);
   }
 
-  private get selfGravity(): boolean {
+  protected get selfGravity(): boolean {
     // (A spherical run's monopole holds its point masses' pull too.)
     if (spherical(this.cfg)) return isSelfGravity(this.cfg.gravity) || this.centralGM !== 0;
     // (A 1D run's is a prefix sum: lineGravity.)
@@ -4137,15 +4449,6 @@ export class Sim implements Simulation {
     pass.setPipeline(m.field);
     pass.setBindGroup(0, m.g[parity][2]);
     pass.dispatchWorkgroups(Math.ceil(n / 8), Math.ceil(n / 8), 1);
-  }
-
-  private get hasMasses(): boolean {
-    return this.nMasses > 0;
-  }
-
-  /** The masses' passes run: for point masses, or for a frame that follows a binary (which the kick turns). */
-  private get massPasses(): boolean {
-    return this.hasMasses || !!this.redFrame;
   }
 
   /** The gravity field texture is in use: by self-gravity, point masses or both. */
@@ -4175,7 +4478,7 @@ export class Sim implements Simulation {
     }
     pass.setPipeline(this.pPrim);
     pass.setBindGroup(0, this.primGroup(parity));
-    this.dispatch(pass);
+    this.overCells(pass);
   }
 
   /** The timestep rates' bind group for the state at `parity` (and the radiation as it is now). */
@@ -4183,7 +4486,11 @@ export class Sim implements Simulation {
     return this.gPrim[2 * parity + (this.rad?.cur ?? 0)];
   }
 
-  private dispatch(pass: GPUComputePassEncoder) {
+  protected censusBindings(): Record<number, Bindable> {
+    return { 3: this.mg.phi.createView() };
+  }
+
+  protected overCells(pass: GPUComputePassEncoder) {
     pass.dispatchWorkgroups(Math.ceil(this.nx / 8), Math.ceil(this.ny / 8), Math.ceil(this.nz / 4));
   }
 
@@ -4191,7 +4498,7 @@ export class Sim implements Simulation {
   private encodeField(pass: GPUComputePassEncoder) {
     pass.setPipeline(this.pField);
     pass.setBindGroup(0, this.gField);
-    this.dispatch(pass);
+    this.overCells(pass);
   }
 
   private copyPhiToOld(enc: GPUCommandEncoder) {
@@ -4229,7 +4536,7 @@ export class Sim implements Simulation {
       if (this.prs && this.prsFresh) {
         pass.setPipeline(this.pPsInit!);
         pass.setBindGroup(0, this.gPsInit[p]);
-        this.dispatch(pass);
+        this.overCells(pass);
         this.prsFresh = false;
       }
       this.encodeRates(pass, p);
@@ -4284,12 +4591,12 @@ export class Sim implements Simulation {
         this.encodeCutAdvected(pass, 1 - p);
         pass.setPipeline(this.pPsSource!);
         pass.setBindGroup(0, this.gPsSource[p]);
-        this.dispatch(pass);
+        this.overCells(pass);
         this.prs.encodeCoarsen(pass);
         this.prs.encodeSolve(pass, this.cfg.pressureCycles);
         pass.setPipeline(this.pPsCorrect!);
         pass.setBindGroup(0, this.gPsCorrect[p]);
-        this.dispatch(pass);
+        this.overCells(pass);
         this.encodeCut(pass, p);
         if (this.pSpecies) {
           speciesPass(this.pSpecies, this.gSpeciesFinal[p][this.speciesCur]);
@@ -4333,7 +4640,7 @@ export class Sim implements Simulation {
         this.particles?.encodeClaim(pass);
         pass.setPipeline(this.pCorrect);
         pass.setBindGroup(0, this.gCorrect[p]);
-        this.dispatch(pass);
+        this.overCells(pass);
         this.particles?.encodeFinalize(pass);
         if (this.mhd) {
           // The state is back in parity p; its faces follow it.
@@ -4378,21 +4685,9 @@ export class Sim implements Simulation {
     return count;
   }
 
-  /** The diagnostics' reduction of the state as it stands, and the Layzer-Irvine integral's step or start from it. */
-  private encodeLayzerIrvine(enc: GPUCommandEncoder) {
-    const pass = beginPass(enc);
-    this.redDiag.encode(pass, this.cur);
-    this.li!.encode(pass);
-    pass.end();
-  }
-
   submitted() {
     this.packs.submitted();
     this.burn?.poll?.();
-  }
-
-  burnSwitch(): number | null {
-    return this.burn?.triggered?.() ?? null;
   }
 
   stepsResume(): Promise<void> | null {
@@ -4400,27 +4695,8 @@ export class Sim implements Simulation {
   }
 
   encodeBrush(enc: GPUCommandEncoder, op: BrushOp) {
-    if (op.kind === 'obstacle' && !this.solids) {
-      this.solids = true;
-      this.writeParams();
-    }
-    if (isFieldBrush(op)) {
-      if (!this.mhd) return;
-      const { op: one, steps } = fieldBrushSteps(op, this.n);
-      this.device.queue.writeBuffer(this.brush, 0, packBrush(one));
-      const pass = beginPass(enc);
-      for (let i = 0; i < steps; i++) {
-        this.mhd.encodeFieldBrush(pass, this.cur);
-        this.cur = 1 - this.cur;
-      }
-      pass.end();
-      return;
-    }
-    this.device.queue.writeBuffer(this.brush, 0, packBrush(op));
-    const pass = beginPass(enc);
-    pass.setPipeline(this.pBrush);
-    pass.setBindGroup(0, this.gBrush[this.cur]);
-    this.dispatch(pass);
+    const pass = this.beginBrush(enc, op, (p) => this.mhd!.encodeFieldBrush(p, this.cur));
+    if (!pass) return;
     pass.end();
     // A brush leaves the field as it is: the faces go along to the brushed state's parity.
     this.mhd?.copyFaces(enc, this.cur, 1 - this.cur);
@@ -4433,19 +4709,6 @@ export class Sim implements Simulation {
     this.device.queue.submit([enc.finish()]);
   }
 
-  setSources(list: SourceSpec[]) {
-    this.nSources = Math.min(list.length, MAX_SOURCES);
-    this.device.queue.writeBuffer(this.sources, 0, packSources(list, this.cfg.ndim));
-    this.writeParams();
-  }
-
-  private massReader?: MassReader;
-  readMasses() {
-    this.massReader ??= new MassReader(this.device, this.bh);
-    return this.massReader.read(this.nMasses);
-  }
-
-  private lumpReader?: LumpReader;
   readGasLumps() {
     this.lumpReader ??= new LumpReader(this.device, 'gravity/lumps.wgsl');
     const k = lumpGrid(this.n, this.nz);
@@ -4456,43 +4719,8 @@ export class Sim implements Simulation {
     );
   }
   private lumpGrid?: GPUBuffer;
-
-  setTracerFixed(index: number, fixed: boolean, withGas = false) {
-    if (index >= 0 && index < this.nMasses) writeTracerFixed(this.device, this.bh, index, fixed, withGas);
-  }
-
-  addMass(m: PointMass): boolean {
-    if (this.nMasses >= MAX_MASSES) return false;
-    // Only its own slot is written: the others are mid-orbit on the GPU.
-    this.device.queue.writeBuffer(this.bh, 4 * MASS_HEADER + 4 * MASS_STRIDE * this.nMasses, packMasses([completeMass(m, this.dx)]), MASS_HEADER, MASS_STRIDE);
-    this.nMasses++;
-    this.writeParams();
-    this.refreshPotential();
-    return true;
-  }
-
-  get massCount(): number {
-    return this.nMasses;
-  }
-
-  private pRemove?: GPUComputePipeline;
-  removeMasses(indices: number[]) {
-    const gone = new Set(indices.filter((i) => i >= this.nOwnMasses && i < this.nMasses));
-    if (!gone.size) return;
-    let mask = 0;
-    for (let i = 0; i < this.nMasses; i++) if (!gone.has(i)) mask |= 1 << i;
-    this.pRemove = dropMasses(this.device, this.bh, mask, this.pRemove);
-    this.nMasses -= gone.size;
-    this.writeParams();
-    this.refreshPotential();
-  }
-
-  removeAddedMasses() {
-    if (this.nMasses === this.nOwnMasses) return;
-    this.nMasses = this.nOwnMasses;
-    this.writeParams();
-    // With no masses left the field texture goes out of use; otherwise rebuild it without them.
-    this.refreshPotential();
+  protected packMesh() {
+    return uniformMesh([this.nx, this.ny, this.nz]);
   }
 
   async probe(f: [number, number, number], opts?: { stencil?: boolean }): Promise<CellProbe | null> {
@@ -4525,26 +4753,11 @@ export class Sim implements Simulation {
     return { pos, index: this.nz === 1 ? index.slice(0, 2) : index, dx: this.dx, u1: [...u1], u2: [...u2], stencil, ...(mt.length === 3 ? { metric: storedAt(mt[0], mt[1], mt[2]) } : {}), ...(about ? { spacetime: about } : {}) };
   }
 
-  retuneMasses() {
-    writeMassRadii(this.device, this.bh, this.cfg, this.dx, this.nOwnMasses);
-    this.refreshPotential();
-  }
-
-  massChanged(mass: number) {
-    // The periodic solver subtracts the mean density, so it has to follow the edit.
-    this.rhoMean = mass / this.cfg.problem.box ** this.cfg.ndim;
-    this.writeParams();
-    this.refreshPotential();
-  }
-
   get displayDims(): [number, number, number] {
     return [this.nx, this.ny, this.nz];
   }
   static readonly fieldShader = 'render/field.wgsl';
   readonly fieldShader = Sim.fieldShader;
-  get clockBuffer(): GPUBuffer {
-    return this.clock;
-  }
   fieldResources(parity: number, speciesParity: number, radParity = 0): Record<number, GPUBuffer | GPUTextureView> {
     const r: Record<number, GPUBuffer | GPUTextureView> = {
       2: this.state[parity][0].createView(), 3: this.state[parity][1].createView(), 7: this.gfield.createView(), 10: this.pred[1].createView(), 20: this.bh,
@@ -4561,8 +4774,6 @@ export class Sim implements Simulation {
     return this.speciesGroups ? this.nz : 0;
   }
 
-  /** The live stream's pack (stream/pack.wgsl in render/field.wgsl). */
-  private pPack?: GPUComputePipeline;
   /** A uniform grid's live stream frames are made on the GPU (stream/gpu_pack.ts StreamSource) when cut into blocks of 16. */
   get canStreamPack(): boolean {
     return [this.nx, this.ny, this.nz].every((n) => n === 1 || n % 16 === 0);
@@ -4586,56 +4797,9 @@ export class Sim implements Simulation {
       this.packs.submitted();
     });
   }
-  /** Frames taken from the steps as they are encoded, every `tap.every()` steps (stream/tap.ts); null stops them. */
-  async setStreamTap(tap: StreamTap | null) {
-    if (tap) await this.packReady();
-    this.packs.tap = tap;
-  }
-  private async packReady() {
-    if (this.pPack) return;
-    const h = hydroSlots(this.cfg);
-    const code = assemble(Sim.fieldShader, { eos: h.eos, cooling: COOLING_MODULES[this.cfg.cooling], diffusion: h.diffusion, comp: h.comp, opacity: h.opacity, refdev: h.refdev, relativity: h.relativity });
-    this.pPack = await packPipeline(this.device, code);
-  }
-  /** Packs encoded with the steps (or alone), read back in order once submitted. */
-  private packs = new PackQueue((enc, plan) => {
-    const d = this.device;
-    const m = uniformMesh([this.nx, this.ny, this.nz]);
-    const p = plan({ levels: m.levels, locations: m.locations });
-    const res = { 9: this.noFaces().createView(), ...this.fieldResources(this.cur, this.speciesCur), 0: this.params };
-    const packed = encodeStreamPack(d, enc, this.pPack!, res, p, this.cfg.ndim, { stride: this.speciesStride, groups: this.speciesGroups });
-    const clock = d.createBuffer({ label: 'stream pack: clock', size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.clock, 0, clock, 0, CLOCK_BYTES);
-    return { clock, scratch: packed.scratch, read: packed.read, plan: p };
-  });
-  get radCur(): number {
-    return this.rad?.cur ?? 0;
-  }
-  /** The display pass's face field without a magnetic field: one texel of nothing. */
-  private placeholderFaces?: GPUTexture;
-  private noFaces(): GPUTexture {
-    this.placeholderFaces ??= tex3d(this.device, 1, 'rgba32float', 'no face field', 1);
-    return this.placeholderFaces;
-  }
-  private placeholderMag?: GPUBuffer;
-  /** Without a field, the display's magnetic reduction binding: four words nothing reads. */
-  private noMag(): GPUBuffer {
-    this.placeholderMag ??= this.device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
-    return this.placeholderMag;
-  }
-  encodeMagnetic(pass: GPUComputePassEncoder, parity: number) {
-    this.mhd?.encodeMagnetic(pass, parity);
-  }
   status(): string {
     if (this.quantum) return this.quantum.status();
-    if (this.together) {
-      const m = this.togetherTallies;
-      const parts: string[] = [];
-      if (m.horizon) parts.push(`a black hole of mass ${m.horizon.mass.toFixed(3)}`);
-      if (!m.finite) parts.push('stopped: a field is no longer finite');
-      else if (m.ham > m.ham0 * 30 && m.ham > 1e-2) parts.push('the constraints have grown: the run is going wrong (more cells across the star)');
-      return parts.join(', ');
-    }
+    if (this.together) return this.togetherStatus([]);
     const run = this.spacetime;
     if (!run) return '';
     const m = run.tallies;
@@ -4685,7 +4849,7 @@ export class Sim implements Simulation {
     out.rates = await time(reps, (pass) => {
       pass.setPipeline(this.pPrim);
       pass.setBindGroup(0, this.primGroup(p));
-      this.dispatch(pass);
+      this.overCells(pass);
     });
     out.timestep = await time(reps, (pass) => this.redDt.encode(pass));
     out.predict = await time(reps, (pass) => {
@@ -4702,7 +4866,7 @@ export class Sim implements Simulation {
       out.gravity_kick = await time(reps, (pass) => {
         pass.setPipeline(this.pCorrect);
         pass.setBindGroup(0, this.gCorrect[1 - p]);
-        this.dispatch(pass);
+        this.overCells(pass);
       });
     }
     buf.destroy();
@@ -4724,66 +4888,18 @@ export class Sim implements Simulation {
     if (this.stagingBusy) return null;
     this.stagingBusy = true;
     const enc = this.device.createCommandEncoder();
-    const pass = beginPass(enc);
-    this.redDiag.encode(pass, this.cur);
-    pass.end();
-    enc.copyBufferToBuffer(this.clock, 0, this.staging, 0, CLOCK_BYTES);
-    enc.copyBufferToBuffer(this.redDiag.result, 0, this.staging, CLOCK_BYTES, DIAG_OPS.length * 4);
-    enc.copyBufferToBuffer(this.bh, 0, this.staging, CLOCK_BYTES + DIAG_OPS.length * 4, MASS_FLOATS * 4);
-    const li = this.li && !this.li.fresh;
-    if (li) enc.copyBufferToBuffer(this.li!.buf, 0, this.staging, LI_FLOAT * 4, LI_FLOATS * 4);
-    if (this.walls) {
-      const fp = beginPass(enc);
-      this.walls.encode(fp);
-      fp.end();
-      enc.copyBufferToBuffer(this.walls.result, 0, this.staging, FORCE_FLOAT * 4, FORCE_CHANNELS * 4);
-    }
+    this.encodeDiagRead(enc);
     this.device.queue.submit([enc.finish()]);
-    try {
-      await this.staging.mapAsync(GPUMapMode.READ);
-      const a = new Float32Array(this.staging.getMappedRange().slice(0));
-      this.staging.unmap();
-      const diag = withForces(diagnosticsFrom(a, this.nMasses), a, this.cfg);
-      if (this.cfg.relativity === 'general') diag.hole = { mdot: a[CLOCK_FLOATS + 25], flux: 0, phi: 0, edot: a[CLOCK_FLOATS + 26], ldot: a[CLOCK_FLOATS + 27] };
-      if (cosmologyOf(this.cfg)) this.lastScale = withScale(diag, a).scale;
-      if (li) withLayzerIrvine(diag, a.subarray(LI_FLOAT));
-      if (this.quantum) {
-        if (diag.dt === 0 && !this.quantumHeld()) diag.dt = this.quantum.nextDt(this.quantumStop());
-      } else if (diag.steps === 0 && diag.dt === 0) diag.dt = await this.previewDt();
-      // A magnetic field: its diagnostics, and its energy taken out of the reduction's internal
-      // energy (E - KE there includes B^2 / 2).
-      if (this.mhd && !this.destroyed) {
-        diag.magnetic = await this.mhd.diagnostics(this.cur);
-        // (With relativity the internal energy is the gas's own already, and the field's is in
-        // the other part of tau; the Lorentz factor and the floored cells are the field's pass's.)
-        if (diag.magnetic.hole) diag.hole = diag.magnetic.hole;
-        const rel = diag.magnetic.rel;
-        if (rel) {
-          diag.maxMach = rel.wMax;
-          diag.floored = rel.floored;
-        } else diag.eInt -= diag.magnetic.eMag;
-      }
-      if (this.rad && !this.destroyed) diag.radiation = (await this.rad.diagnostics(this.cur)) ?? undefined;
-      if (this.particles && !this.destroyed && !this.particles.empty) {
-        diag.particles = (await this.particles.readTotals()) ?? undefined;
-        // Particles with mass: their energy is part of the total (the gas's eGrav is half its density
-        // times the whole potential, theirs half their mass times it: together the whole).
-        if (diag.particles && diag.particles.mass > 0) diag.eTot += diag.particles.eKin + diag.particles.eGrav;
-      }
-      const out = this.withSpacetime(unfoldDiagnostics(diag, this.cfg.symmetry, cylindrical(this.cfg) || spherical(this.cfg)));
-      if (this.together && !this.destroyed) {
-        await this.readTogether();
-        const m = this.togetherTallies;
-        const h = this.starHorizon;
-        out.spacetime = {
-          t: this.together.t, steps: this.together.steps, blocks: NaN, capacity: 0, finestCell: this.dx, ham: m.ham, mom: m.mom, lapseMin: m.lapseMin, finite: m.finite, holes: [],
-          horizons: h ? [{ center: h.center, mass: h.mass, spin: NaN, common: false }] : [], mergedAt: null, waveRadius: NaN, psi4: NaN, psi4Re: NaN, psi4Im: NaN, radiated: NaN, mass: NaN, full: false, secondsPerM: 0,
-        };
-      }
-      return out;
-    } finally {
-      this.stagingBusy = false;
-    }
+    return this.finishDiagRead();
+  }
+  protected dtUnset(d: Diagnostics): boolean {
+    return this.quantum ? d.dt === 0 && !this.quantumHeld() : super.dtUnset(d);
+  }
+  protected wholeBox(d: Diagnostics): Diagnostics {
+    // Particles with mass: their energy is part of the total (the gas's eGrav is half its density
+    // times the whole potential, theirs half their mass times it: together the whole).
+    if (d.particles && d.particles.mass > 0) d.eTot += d.particles.eKin + d.particles.eGrav;
+    return this.withSpacetime(unfoldDiagnostics(d, this.cfg.symmetry, cylindrical(this.cfg) || spherical(this.cfg)));
   }
 
   /**
@@ -4792,14 +4908,8 @@ export class Sim implements Simulation {
    * on a copy of the clock; the primitives they rewrite are rebuilt by every step anyway.
    * Called with the staging buffer held.
    */
-  /**
-   * Set by destroy(). A readback that was waiting when the run was replaced must not then
-   * encode work on its destroyed textures (previewDt and the magnetic diagnostics, after
-   * readDiagnostics' map).
-   */
-  private destroyed = false;
 
-  private async previewDt(): Promise<number> {
+  protected async previewDt(): Promise<number> {
     if (this.destroyed) return 0;
     if (this.settling) return 0;
     if (this.quantum) return this.quantumHeld() ? 0 : this.quantum.nextDt(this.quantumStop());
@@ -4807,26 +4917,7 @@ export class Sim implements Simulation {
     enc.copyBufferToBuffer(this.clock, 0, this.clockPreview, 0, CLOCK_BYTES);
     const pass = beginPass(enc);
     this.encodeRates(pass, this.cur);
-    this.redDt.encode(pass);
-    pass.setPipeline(this.pClockPreview);
-    pass.setBindGroup(0, this.gClockPreview);
-    pass.dispatchWorkgroups(1);
-    pass.end();
-    enc.copyBufferToBuffer(this.clockPreview, 0, this.staging, 0, 4);
-    this.device.queue.submit([enc.finish()]);
-    await this.staging.mapAsync(GPUMapMode.READ, 0, 4);
-    const dt = new Float32Array(this.staging.getMappedRange(0, 4))[0];
-    this.staging.unmap();
-    return dt;
-  }
-
-  /** Diagnostics, waiting for any in-flight readback first (tests). */
-  async diagnostics(): Promise<Diagnostics> {
-    for (;;) {
-      const d = await this.readDiagnostics();
-      if (d) return d;
-      await new Promise((r) => setTimeout(r, 1));
-    }
+    return this.readPreview(enc, pass);
   }
 
   /** Black holes in vacuum: the metric's tallies, and the gas's (there is no gas) as nothing. */
@@ -4846,14 +4937,7 @@ export class Sim implements Simulation {
     return d;
   }
 
-  /**
-   * Step until the clock reaches cfg.tEnd. Returns the number of steps taken.
-   *
-   * Steps are submitted in batches with one clock readback per batch. The batch grows while a
-   * round trip is short (Firefox reports completion only every ~100 ms, so small batches would
-   * be latency-bound) but never beyond the steps estimated to remain, since steps past tEnd
-   * are no-ops that still cost a full pass over the grid.
-   */
+  /** Step until the clock reaches cfg.tEnd. Returns the number of steps taken. */
   async runToEnd(batch = 16, maxSteps = 1e6): Promise<number> {
     if (!Number.isFinite(this.cfg.tEnd)) throw new Error('runToEnd needs a finite tEnd');
     await this.settled;
@@ -4867,32 +4951,7 @@ export class Sim implements Simulation {
       }
       return run.tallies.steps - from;
     }
-    const buf = this.device.createBuffer({ size: CLOCK_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    let steps = 0;
-    let size = batch;
-    try {
-      for (;;) {
-        const enc = this.device.createCommandEncoder();
-        this.encodeSteps(enc, size);
-        enc.copyBufferToBuffer(this.clock, 0, buf, 0, CLOCK_BYTES);
-        this.device.queue.submit([enc.finish()]);
-        const t0 = performance.now();
-        await buf.mapAsync(GPUMapMode.READ);
-        const ms = performance.now() - t0;
-        const c = new Float32Array(buf.getMappedRange().slice(0));
-        buf.unmap();
-        const [dt, t] = c;
-        steps = c[3];
-        if (!(dt === dt) || !(t === t)) throw new Error(`clock is NaN after ${steps} steps`);
-        if (dt === 0 && t > 0) return steps;
-        if (steps > maxSteps) throw new Error(`no convergence to tEnd after ${steps} steps (t = ${t})`);
-        if (ms < 150) size = Math.min(size * 2, 512);
-        else if (ms > 400) size = Math.max(batch, size >> 1);
-        if (dt > 0) size = Math.max(1, Math.min(size, Math.ceil(((this.cfg.tEnd - t - dt) / dt) * 1.1) + 1));
-      }
-    } finally {
-      buf.destroy();
-    }
+    return this.stepToEnd(batch, maxSteps, batch);
   }
 
   /**
@@ -4922,7 +4981,7 @@ export class Sim implements Simulation {
     const pass = beginPass(enc);
     pass.setPipeline(this.pPrim);
     pass.setBindGroup(0, this.primGroup(p));
-    this.dispatch(pass);
+    this.overCells(pass);
     if (!this.pPredict) throw new Error('fluxMismatch checks the hydro update, which a magnetized run does not have');
     this.pPredict.encode(pass, this.gPredict[p]);
     pipe.encode(pass, group);
@@ -5032,35 +5091,16 @@ export class Sim implements Simulation {
   }
 
   destroy() {
-    this.destroyed = true;
+    super.destroy();
     this.quantum?.destroy();
     this.spacetime?.destroy();
-    this.together?.metric.destroy();
     this.cut?.destroy();
-    this.storedMetric?.destroy();
     for (const t of this.cutPasses?.textures ?? []) t.destroy();
-    this.lumpReader?.destroy();
     this.lumpGrid?.destroy();
-    this.settleEpoch++; // abandon a settling in progress: its textures are going
-    for (const s of this.state) for (const t of s) t.destroy();
-    this.particles?.destroy();
-    this.burn?.destroy();
-    this.li?.destroy();
-    for (const t of [...this.pred, ...this.prim, this.gfield, ...this.species]) t.destroy();
-    this.heat?.destroy();
-    this.walls?.destroy();
-    this.comp?.destroy();
-    this.speciesHalf?.destroy();
-    this.massFlux?.destroy();
-    this.prs?.destroy();
     this.faceVel?.destroy();
     this.pOld?.destroy();
     this.pFull?.destroy();
-    this.debrisBuf?.destroy();
     this.mg?.destroy();
-    this.mhd?.destroy();
-    this.rad?.destroy();
-    this.placeholderFaces?.destroy();
   }
 
   /** Magnetic energy and divergence of the current state; null without a magnetic field. */

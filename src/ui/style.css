@@ -188,6 +188,8 @@ details[open] > summary .sum { display: none; }
 #colorbar { display: flex; flex-direction: column; gap: 3px; }
 #colorbar canvas { display: block; width: 100%; height: 200px; border: 1px solid var(--line); border-radius: 3px; touch-action: none; }
 /* The ends of the range: editable, in fixed-size boxes so a changing value moves nothing else. */
+/* (A planet from space: the color scale and its settings have nothing to color, the checks below them still count.) */
+#colorbar.unused > :not(.cb-checks) { opacity: 0.35; pointer-events: none; }
 #colorbar .cb-range {
   display: block; width: 100%; height: 17px; padding: 0 2px; font-size: 11px; text-align: center;
   font-variant-numeric: tabular-nums; background: rgba(13, 15, 20, 0.7); border-color: transparent; border-radius: 3px;

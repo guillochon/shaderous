@@ -34,6 +34,7 @@ import { bigCanvas, composeBeside, overlayGutters, paintOverlays, type OverlayIn
 import { download } from '../io/checkpoints';
 import { BUILD, errorLog } from './errors';
 import { PRESET_FILES, presetSpec } from '../presets/index';
+import { setSpecDims, specDims } from '../hyper/shape';
 import { checkSetup } from '../setup/check';
 import { readSetup } from '../setup/codec';
 import { factsOf, factsWithout, flatten, OPTIONS, optionAt, PART_OPTIONS, partFields, unavailable, valueAt, type Option } from '../setup/options';
@@ -1232,7 +1233,8 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
     for (const o of flatten(OPTIONS)) {
       if (!listed(o)) continue;
       const why = unavailable(o, facts);
-      out.push({ ...optionInfo(o, o.path), value: valueAt(spec, o.path) ?? null, ...(why.length ? { unavailable: why } : {}) });
+      // (A box past three dimensions has domain.ndim 3 and its own count in domain.hyper.)
+      out.push({ ...optionInfo(o, o.path), value: (o.path === 'domain.ndim' && spec.domain?.hyper ? specDims(spec) : valueAt(spec, o.path)) ?? null, ...(why.length ? { unavailable: why } : {}) });
     }
     (spec.parts ?? []).forEach((part, i) => {
       const own = factsWithout(spec, i);
@@ -1278,7 +1280,9 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
       if (!k) throw new Error(`"${id}" has no option "${value}": use one of ${c.choices.map((q) => q.value).join(', ')}`);
       v = k.value;
     } else if (c.type === 'check') v = value === true || value === 1 || value === '1' || value === 'true';
-    setPath(spec, path, v);
+    // (Past three dimensions, a box on the D-dimensional solver, as the Setup dialog writes it.)
+    if (path === 'domain.ndim' && (Number(v) > 3 || spec.domain?.hyper)) setSpecDims(spec, Number(v));
+    else setPath(spec, path, v);
     await app.applySpec(spec);
   }
 
@@ -1507,7 +1511,7 @@ export function installApi(app: AppHooks, ready: Promise<void>) {
           q.set('problem', app.adopt(spec));
           q.delete('setup');
         }
-        if (q.get('problem') && q.get('problem') !== app.cfg()?.problem.id && !api.describe().problems.some((p) => p.id === q.get('problem')) && document === undefined) throw new Error(`unknown problem "${q.get('problem')}": describe() lists them`);
+        if (q.get('problem') && q.get('problem') !== app.cfg()?.problem.id && !FAMILIES.some((f) => f.variants.some((v) => v.id === q.get('problem'))) && document === undefined) throw new Error(`unknown problem "${q.get('problem')}": describe() lists them`);
         await built(() => app.build(decodeLink(q)));
         return state();
       }),

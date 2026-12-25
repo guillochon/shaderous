@@ -9,7 +9,7 @@
 // layers of the atlas's slots at a time (`window`), not every block: a rate is formed window by
 // window, each one's ghost cells filled and then read.
 import type { PassProfile } from './profile';
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, readBack } from '../gpu/device';
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { assemble, matterSlot, METRIC_BINS_CONTROL, METRIC_MATTER_BINDING, metricSource, metricSpan } from '../gpu/shaders';
 import { AL, BX, CHI, DEFAULTS, KH, NF, TH, type Data, type Edge, type Params } from '../reference/z4c';
@@ -868,21 +868,15 @@ const PADW = ${PAD};
       this.rMin = rMin;
       this.writeUniforms();
     }
-    const d = this.device;
     const wins = this.windowsUsed();
-    const enc = d.createCommandEncoder();
-    const buf = d.createBuffer({ size: 64 * wins.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    wins.forEach((w, q) => {
+    const all = new Float32Array(await readBack(this.device, 64 * wins.length, (enc, buf) => wins.forEach((w, q) => {
       const pass = enc.beginComputePass();
       if (q === 0) this.onRate?.(pass, this.order[0]);
       this.ghosts(pass, this.order[0], w);
       this.reducer.encode(pass, this.now * this.tables[0].windows.length + w.k);
       pass.end();
       enc.copyBufferToBuffer(this.reducer.result, 0, buf, 64 * q, 44);
-    });
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const all = new Float32Array(buf.getMappedRange());
+    })));
     // (Sums, then the least lapse and the largest field: each window's put together.)
     const r = new Array<number>(11).fill(0);
     r[9] = Infinity;
@@ -893,8 +887,6 @@ const PADW = ${PAD};
       r[10] = Math.max(r[10], all[16 * q + 10]);
       if (!Number.isFinite(all[16 * q + 9]) || !Number.isFinite(all[16 * q + 10])) r[10] = NaN;
     });
-    buf.unmap();
-    buf.destroy();
     const n = r[8] > 0 ? r[8] : 1;
     return {
       ham: Math.sqrt(r[0] / n),
@@ -927,22 +919,18 @@ const PADW = ${PAD};
     points.forEach((p, i) => pts.set([p[0], p[1], p[2], deep], 4 * i));
     const inBuf = d.createBuffer({ size: 16 * n, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const outBuf = d.createBuffer({ size: 96 * n, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    const back = d.createBuffer({ size: 96 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     d.queue.writeBuffer(inBuf, 0, pts);
     const t = this.tables[this.now];
     const group = bindGroupUsed(d, this.prober, { 0: t.uniform, ...this.views(textures ?? this.sets[this.order[0]], 1), 7: t.leaf, 8: t.nodes, 9: inBuf, 10: outBuf }, 'metric blocks probe');
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    pass.setPipeline(this.prober);
-    pass.setBindGroup(0, group);
-    pass.dispatchWorkgroups(Math.ceil(n / 64));
-    pass.end();
-    enc.copyBufferToBuffer(outBuf, 0, back, 0, 96 * n);
-    d.queue.submit([enc.finish()]);
-    await back.mapAsync(GPUMapMode.READ);
-    const raw = new Float32Array(back.getMappedRange().slice(0));
-    back.unmap();
-    for (const b of [inBuf, outBuf, back]) b.destroy();
+    const raw = new Float32Array(await readBack(d, 96 * n, (enc, back) => {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(this.prober);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(n / 64));
+      pass.end();
+      enc.copyBufferToBuffer(outBuf, 0, back, 0, 96 * n);
+    }));
+    for (const b of [inBuf, outBuf]) b.destroy();
     if (textures) return raw;
     const out = new Float32Array(NF * n);
     for (let i = 0; i < n; i++) out.set(raw.subarray(24 * i, 24 * i + NF), NF * i);

@@ -32,6 +32,8 @@ export interface GlobeSpec {
   layers?: number;
   /** ... and whether that air holds water. */
   moist?: boolean;
+  /** The planet can be shown as it looks from space (render/earth.wgsl): its radius in km, and whether its land is the Earth's (else it is all sea). */
+  space?: { km: number; earth: boolean };
   /** The place that the grid's cells crowd around. Absent or null: an even grid. */
   zoom?: (params: Record<string, number>) => GlobeZoom | null;
 }
@@ -646,7 +648,7 @@ export interface Problem {
    */
   toolScale?: { rho: number; v: number };
   /** Default view; `axis` is the slice normal in 3D (0 x, 1 y, 2 z), `pitch` the camera elevation and `yaw` its direction around the vertical in radians (over a planet, its longitude). */
-  view?: { level?: number; atHeight?: boolean; airVolume?: boolean; airHeight?: number; field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; yaw?: number; relief?: boolean; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
+  view?: { level?: number; atHeight?: boolean; airVolume?: boolean; airHeight?: number; field?: number; log?: boolean; mode?: ViewMode; axis?: number; pitch?: number; yaw?: number; relief?: boolean; fromSpace?: boolean; tilt?: number; colormap?: string; invert?: boolean; lo?: number; hi?: number; dist?: number; minRho?: number; opacity?: number; contours?: boolean; nContours?: number; surfaceOpacity?: number; fog?: boolean };
   /**
    * A magnetic field, which makes the run ideal MHD (mhd/mhd.ts). Units: the magnetic pressure
    * is B^2 / 2, so plasma beta is 2 p / B^2.

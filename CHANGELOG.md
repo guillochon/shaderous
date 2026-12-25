@@ -7,6 +7,16 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ## Unreleased
 
+### Changed
+
+- **Self-gravity on the adaptive mesh is solved level by level.** Every step, each level now takes its boundary
+  values from its coarser level's finished potential. All levels used to relax together, and the potential energy
+  jumped after the mesh changed: in a common envelope on six levels, by over 1% where it now stays within 0.1%.
+  Runs with self-gravity on an adaptive mesh will differ slightly from earlier releases. The setting `physics.levelsInOrder`
+  (`ginorder` in links), turned off, brings the old way back (docs/numerics.md section 13).
+
+## 0.6.0 (2026-12-23)
+
 ### Added
 
 - **General relativity around a black hole.** Gas, with or without a magnetic field, on the fixed metric of a
@@ -48,6 +58,10 @@ What changed in each release of Shaderous. A release's section here is the body 
   grows to 66 m/s in days, and `earth-rain`, the heated Earth with a belt of rain on the equator, dry belts beside it and faster jets, as in the test of
   Thatcher & Jablonowski (2016). New fields show the vapor and the rain. Settings `domain.globe.moist`, `sea` and `depth`; the `air-water-reference`, `air-cyclone` and
   `air-moist-climate` validation tests.
+- **A planet as it looks from space** (Mode, From space). A planet with the Earth's land or with water in its air shows in its own colors: land and sea
+  floor from a map six times finer than the solver's (sixty times, on the coasts of the western Atlantic), white clouds where the air is damp,
+  the rain over them as a weather radar shows it, and the haze at the horizon. Tilt leans the camera of any globe toward the horizon. Setups and links hold
+  both (`view.fromSpace`, `view.tilt`). The map, 3.6 MB, is fetched when the view is first opened.
 - **A hurricane in the Atlantic, on a grid that crowds around a place.** The preset `hurricane-atlantic` starts a weak storm east of the Caribbean, in the trade winds and over the Earth's land. The sliders set
   where it starts, how deep it is and how warm the sea is. Any planet can now have its cells up to 10 times smaller around a place of your choice (`domain.globe.zoom`, `zoomLat`, `zoomLon`; the `air-zoom` validation test).
   Relief draws the coasts, and a setup can open with it (`view.relief`) and with the camera at a longitude (`view.yaw`).
@@ -103,17 +117,21 @@ What changed in each release of Shaderous. A release's section here is the body 
 
 ### Changed
 
+- **The page loads faster.** On a repeat visit the default setup takes its first step after about 0.9 s, where it took 2.9 s, and on
+  a first visit over a slow connection after 8.5 s, where it took 22 s. The default page downloads 1.5 MB in place of 2.8 MB.
+  Setups that burn, refine their mesh or evolve a metric gain 7 to 12 s on a first visit. Magnetic setups gain only on
+  later visits. Presets compile when they are asked for, and tables and shaders load side by side.
+- **A download that fails says so.** A table or a piece of code that does not arrive gives a clear message, and a table can be
+  tried again.
+- **The solvers share more code.** The uniform grid, the adaptive mesh, the boxes of four to six dimensions and the planets
+  share what they do alike, in 890 fewer lines. The results are the same to the bit in every case compared, and the
+  steps take as long as before.
 - **Controls that a run cannot use are hidden.** A view control is grayed out only where another choice of view would make
   it work. The rest are left out: Blocks without an adaptive mesh, the units of a setup that has none, the volume view's
   settings in a plain 2D run, and the tools that the gas cannot take.
 - **Diagnostics panel.** Its two columns differ by one row at most, and every label is drawn as a formula, those of sinks and
   bodies too. The exported CSV has the rows that the panel shows.
 - The controls are grayed out while a preset loads, and hold the loading preset's settings.
-- **Self-gravity on the adaptive mesh is solved level by level.** Every step, each level now takes its boundary
-  values from its coarser level's finished potential. All levels used to relax together, and the potential energy
-  jumped after the mesh changed: in a common envelope on six levels, by over 1% where it now stays within 0.1%.
-  Runs with self-gravity on an adaptive mesh will differ slightly from earlier releases. The setting `physics.levelsInOrder`
-  (`ginorder` in links), turned off, brings the old way back (docs/numerics.md section 13).
 
 ### Fixed
 

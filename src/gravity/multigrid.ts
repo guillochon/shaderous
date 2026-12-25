@@ -1,30 +1,22 @@
 // Geometric multigrid Poisson solver: V-cycles with red-black Gauss-Seidel smoothing,
 // 8-cell-average restriction and trilinear prolongation. One r32float texture per level for
 // each of phi, the right-hand side and the residual.
+import { VCycle, type CycleLevel } from '../gpu/vcycle';
 import { assemble } from '../gpu/shaders';
 import { bindGroup, computePipeline, tex3d, type Bindable } from '../gpu/device';
 import { Multipoles } from './multipole';
 
-const PRE = 2; // smoothing sweeps before restriction
-const POST = 2; // and after prolongation
 const COARSE = 8; // sweeps on the coarsest (2^3) level
 
-interface Level {
+interface Level extends CycleLevel {
   /** cells along the longest axis */
   n: number;
-  /** cells along each axis (B6: half along a mirrored axis of a rectangular grid) */
-  dims: [number, number, number];
   phi: GPUTexture;
   rhs: GPUTexture;
   res: GPUTexture;
-  smooth: GPUBindGroup[]; // [red, black]
-  residual: GPUBindGroup;
-  restrict?: GPUBindGroup; // from the next finer level into this one
-  prolong?: GPUBindGroup; // from the next coarser level into this one
 }
 
-export class Multigrid {
-  levels: Level[] = [];
+export class Multigrid extends VCycle<Level> {
   phiOld!: GPUTexture; // potential one step back, for extrapolating to the half step
   /**
    * For the flux-form energy's correction (gravity/correct.wgsl): each cell's change of density
@@ -35,10 +27,6 @@ export class Multigrid {
   /** The last step's dt (gravity/field.wgsl writes it, gravity/advance.wgsl reads it). */
   dtPrev!: GPUBuffer;
   multipole!: Multipoles;
-  private pSmooth!: GPUComputePipeline;
-  private pResidual!: GPUComputePipeline;
-  private pRestrict!: GPUComputePipeline;
-  private pProlong!: GPUComputePipeline;
   private pRhs!: GPUComputePipeline;
   private pAdvance!: GPUComputePipeline;
   private gAdvance!: GPUBindGroup;
@@ -184,21 +172,6 @@ export class Multigrid {
   /** The levels are one cell deep (an axisymmetric run). */
   flat = false;
 
-  private dispatch(pass: GPUComputePassEncoder, d: readonly number[]) {
-    pass.dispatchWorkgroups(Math.ceil(d[0] / 8), Math.ceil(d[1] / 8), Math.ceil(d[2] / 4));
-  }
-
-  private smooth(pass: GPUComputePassEncoder, lev: Level, sweeps: number) {
-    pass.setPipeline(this.pSmooth);
-    for (let i = 0; i < sweeps; i++) {
-      for (const g of lev.smooth) {
-        pass.setBindGroup(0, g);
-        // Each color is half the cells; the shader spreads the dispatch over every other x.
-        pass.dispatchWorkgroups(Math.ceil(lev.dims[0] / 16), Math.ceil(lev.dims[1] / 8), Math.ceil(lev.dims[2] / 4));
-      }
-    }
-  }
-
   /**
    * Start a step's solve: the potential becomes the old one, and the guess its extrapolation in
    * time (gravity/advance.wgsl). Replaces copying the potential to `phiOld`.
@@ -224,32 +197,8 @@ export class Multigrid {
     }
   }
 
-  encodeVCycle(pass: GPUComputePassEncoder) {
-    const L = this.levels;
-    const last = L.length - 1;
-    for (let l = 0; l < last; l++) {
-      this.smooth(pass, L[l], PRE);
-      pass.setPipeline(this.pResidual);
-      pass.setBindGroup(0, L[l].residual);
-      this.dispatch(pass, L[l].dims);
-      pass.setPipeline(this.pRestrict);
-      pass.setBindGroup(0, L[l + 1].restrict!);
-      this.dispatch(pass, L[l + 1].dims);
-    }
-    this.smooth(pass, L[last], COARSE);
-    for (let l = last - 1; l >= 0; l--) {
-      pass.setPipeline(this.pProlong);
-      pass.setBindGroup(0, L[l].prolong!);
-      this.dispatch(pass, L[l].dims);
-      this.smooth(pass, L[l], POST);
-    }
-  }
-
-  /** Residual of the current potential on the finest level, left in levels[0].res. */
-  encodeResidual(pass: GPUComputePassEncoder) {
-    pass.setPipeline(this.pResidual);
-    pass.setBindGroup(0, this.levels[0].residual);
-    this.dispatch(pass, this.levels[0].dims);
+  protected solveCoarsest(pass: GPUComputePassEncoder) {
+    this.smooth(pass, this.levels[this.levels.length - 1], COARSE);
   }
 
   destroy() {

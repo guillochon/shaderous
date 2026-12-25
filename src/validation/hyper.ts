@@ -37,12 +37,18 @@ function turbulentBox(D: number): Problem {
  * An ideal gas (gamma = 5/3) in a periodic unit box of D dimensions: the turbulent box's velocity
  * modes (rms 1, Mach 0.8) and density wave, and a pressure bump seven times the background's,
  * 0.08 wide, whose blast sets the predictor's shock flags (HLL beside them, HLLC elsewhere).
+ * The gas converges on the bump along x. The modes alone have no divergence: the shock flag's test
+ * for converging flow then took the sign of a rounding error, and on an Apple M4 Pro the two
+ * solvers' flags differed in 158 of 32^3 cells, their densities by 3e-3 after 20 steps.
  */
 function idealBox(D: number): Problem {
   const box = turbulentBox(D);
   const at0 = box.hyper!.init!({});
   const pres = (x: readonly number[]) => 1 + 6 * Math.exp(-x.reduce((s, xi) => s + (xi - 0.1) ** 2, 0) / (2 * 0.08 ** 2));
-  const at = (x: readonly number[]) => ({ ...at0(x), p: pres(x) });
+  const at = (x: readonly number[]) => {
+    const w = at0(x);
+    return { ...w, v: w.v.map((v, a) => (a === 0 ? v - 0.3 * Math.sin(2 * Math.PI * x[0]) : v)), p: pres(x) };
+  };
   return {
     ...box,
     id: `hyper-ideal-${D}`,
@@ -76,7 +82,8 @@ async function compareWithSim(gpu: Gpu, D: 1 | 2 | 3, n: number, steps: number, 
   const p = { ...(ideal ? idealBox(D) : turbulentBox(D)), ...(driving ? { driving } : {}) };
   // (The uniform grid's density along the adiabat is for stratified gas, which the solver has
   // no gravity to hold: it reconstructs the plain density, as the uniform grid does without it.)
-  const over = { ndim: D, tEnd: Infinity, ...(dtMax ? { dtMax } : {}), ...(ideal ? { isentropicRecon: false } : {}) };
+  // (And without an energy the solver takes HLL, where the uniform grid takes HLLC unless told.)
+  const over = { ndim: D, tEnd: Infinity, ...(dtMax ? { dtMax } : {}), ...(ideal ? { isentropicRecon: false } : { riemann: 'hll' as const }) };
   // (The solver first: it leaves the device's driving buffer without modes, which the uniform
   // grid then fills with its own.)
   const simN = await SimN.create(gpu, configFor({ ...p, hyper: { dims, nw, ...(half ? { precision: 'f16' as const } : {}) } }, n, over));
@@ -426,7 +433,7 @@ export const HYPER_TESTS: TestDef[] = [
   {
     id: 'hyper-vs-sim',
     name: 'D-dimensional solver against the uniform grid (D = 1, 2, 3)',
-    criterion: 'from one turbulent initial state, 20 steps of each agree to rounding: density and momentum within 1e-5, the clock within 1e-6',
+    criterion: 'from one turbulent initial state, 20 steps of each agree to rounding (both with HLL, the solver\'s flux for a gas without an energy): density and momentum within 1e-5, the clock within 1e-6',
     async run(gpu) {
       const m: Record<string, number> = {};
       let pass = true;
@@ -507,7 +514,7 @@ export const HYPER_TESTS: TestDef[] = [
     id: 'hyper-energy',
     name: 'D-dimensional solver: an ideal gas, and storage at half precision',
     criterion:
-      'an ideal gas with a pressure bump that sets the shock flags: from one state the solver and the uniform grid agree over 20 steps to rounding at D = 1, 2, 3 (density, momentum and energy within 1e-5, the clock within 1e-6), stirred at D = 3, and with the state copied along w, v at D = 4, 5; stored at half precision, a 3D isothermal and an ideal box stay within 2% of the uniform grid in density, momentum and energy over 20 steps from the same rounded state (cell by cell: the update rounds stochastically), with mass conserved to 3e-5',
+      'an ideal gas that converges on a pressure bump, which sets the shock flags: from one state the solver and the uniform grid agree over 20 steps to rounding at D = 1, 2, 3 (density, momentum and energy within 1e-5, the clock within 1e-6), stirred at D = 3, and with the state copied along w, v at D = 4, 5; stored at half precision, a 3D isothermal and an ideal box stay within 2% of the uniform grid in density, momentum and energy over 20 steps from the same rounded state (cell by cell: the update rounds stochastically), with mass conserved to 3e-5',
     async run(gpu) {
       const m: Record<string, number> = {};
       let pass = true;

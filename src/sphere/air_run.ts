@@ -3,17 +3,18 @@
 // Layers are taken a few at a time where memory is dear: the values and fluxes at their sides share buffers.
 // Pressures, heights and the hand-over are worked out as departures from a standard column, in single precision.
 import type { Gpu } from '../gpu/device';
-import { bindGroupUsed } from '../gpu/device';
+import { bindGroupUsed, readBack } from '../gpu/device';
 import type { Slots } from '../gpu/preprocess';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
 import { remapEvery, standardColumn } from '../reference/atmosphere';
-import { CLOCK_BYTES, type CellProbe, type Diagnostics, type SimConfig } from '../sim';
+import { type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { airLevels, airMeans, meanExner, vaporStart, type AirLevel, type AirSpec } from './air';
 import { driveOf, driveTable } from './drive';
-import { aroundTable, MOIST_BYTES, moistUniform, SHORE } from './moist';
+import { aroundTable, MOIST_BYTES, moistUniform, SHORE, VAPOR } from './moist';
 import { globeCellAt, zoomed } from './grid';
 import { AirVolume } from './air_volume';
+import { Sky } from './sky';
 import { airVolumeDims } from './shape';
 import { GlobeRun, globeSlots, groups, WG, type Pipe } from './globe_run';
 
@@ -132,6 +133,7 @@ export class AirRun extends GlobeRun {
   private g!: Record<'columns' | 'rates' | 'shift' | 'map' | 'diag' | 'section' | 'force' | 'remap' | 'copy' | 'drive', GPUBindGroup[]> & { half: GPUBindGroup; reduce: GPUBindGroup; clock: GPUBindGroup; clockPreview: GPUBindGroup; due: GPUBindGroup; index: GPUBindGroup; parts: { predict: GPUBindGroup[]; flux: GPUBindGroup[]; carry: GPUBindGroup[] }[] };
   /** The air in depth, for the view that marches rays through it. */
   airVolume?: AirVolume;
+  sky?: Sky;
   private std: { phi: Float64Array; pi: Float64Array; heat: Float64Array } = { phi: new Float64Array(0), pi: new Float64Array(0), heat: new Float64Array(0) };
 
   private constructor(gpu: Gpu, cfg: SimConfig) {
@@ -278,6 +280,7 @@ export class AirRun extends GlobeRun {
       };
     }
     this.airVolume = new AirVolume({ device: this.device, n: this.grid.n, cells: this.grid.cells, uniform: this.parts[0].uniform, find: this.globeFind, U, H, V: wet?.V, phi: b.phi, std: b.std, cell: b.cell, pipes: { lift: p['air/lift'], spread: p['air/spread'], volume: p['air/volume'] } }, this.topOfView() / this.radiusKm());
+    if (wet) this.sky = new Sky({ device: this.device, n: this.grid.n, cells: this.grid.cells, uniform: this.parts[0].uniform, find: this.globeFind, U, H, V: wet.V, ps: b.ps, cell: b.cell, map: [this.displayDims[0], this.displayDims[1]], speed: this.air.speed, ratio: this.air.moist!.R / VAPOR.R, spread: p['air/spread'] });
     this.ready = true;
   }
 
@@ -540,52 +543,25 @@ export class AirRun extends GlobeRun {
     const [lon, lat] = this.texelAt(f).map((x, i) => (2 - i) * Math.PI * ((x + 0.5) / this.displayDims[i] - 0.5));
     const c = globeCellAt(grid.n, zoomed(this.globeZoom, [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]), this.globeZoom);
     const K = air.layers;
-    const d = this.device;
-    const out = d.createBuffer({ size: 24 * K, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    for (let k = 0; k < K; k++) {
-      enc.copyBufferToBuffer(this.U[this.cur], 16 * (grid.cells * k + c), out, 16 * k, 16);
-      enc.copyBufferToBuffer(this.H[this.cur], 4 * (grid.cells * k + c), out, 16 * K + 4 * k, 4);
-      if (this.wet) enc.copyBufferToBuffer(this.wet.V[this.cur], 4 * (grid.cells * k + c), out, 20 * K + 4 * k, 4);
-    }
-    d.queue.submit([enc.finish()]);
-    await out.mapAsync(GPUMapMode.READ);
-    const a = new Float32Array(out.getMappedRange().slice(0));
-    out.destroy();
+    const a = new Float32Array(await readBack(this.device, 24 * K, (enc, out) => {
+      for (let k = 0; k < K; k++) {
+        enc.copyBufferToBuffer(this.U[this.cur], 16 * (grid.cells * k + c), out, 16 * k, 16);
+        enc.copyBufferToBuffer(this.H[this.cur], 4 * (grid.cells * k + c), out, 16 * K + 4 * k, 4);
+        if (this.wet) enc.copyBufferToBuffer(this.wet.V[this.cur], 4 * (grid.cells * k + c), out, 20 * K + 4 * k, 4);
+      }
+    }));
     return airColumn(air, grid.center.subarray(3 * c, 3 * c + 3), a.subarray(0, 4 * K), a.subarray(4 * K, 5 * K), this.wet ? a.subarray(5 * K) : undefined);
   }
 
   protected diagnosticsFrom(a: Float32Array): Diagnostics {
-    const s = new Float64Array(6);
-    const m = new Array<number>(DIAG_REC - 6).fill(-Infinity);
-    for (let w = 0; w < this.diagGroups; w++) {
-      const r = CLOCK_BYTES / 4 + w * DIAG_REC;
-      for (let i = 0; i < 6; i++) s[i] += a[r + i];
-      for (let i = 0; i < m.length; i++) m[i] = Math.max(m[i], a[r + 6 + i]);
-    }
+    const { s, m, all } = this.tally(a, DIAG_REC);
     const none: [number, number] = [0, 0];
     const ground: [number, number] = [1 - m[0], 1 + m[1]];
     const temperature: [number, number] = [-m[4], m[5]];
     return {
-      t: a[1] + a[0],
-      dt: a[0],
-      steps: a[3] + (a[0] > 0 ? 1 : 0),
-      held: a[10] !== 0,
-      mass: s[0],
-      momentum: [0, 0, 0],
+      ...all,
       globe: { angularMomentum: s[3], enstrophy: s[4], maxWind: m[2], vorticity: [-m[6], m[7]], potentialVorticity: none, air: { ground, temperature } },
       machRms: Math.sqrt(s[5] / Math.max(s[0], 1e-30)),
-      eKin: s[1],
-      eInt: s[2],
-      eGrav: 0,
-      eTot: s[1] + s[2],
-      maxMach: m[3],
-      floored: 0,
-      jeansUnresolved: 0,
-      nuclearHeating: 0,
-      com: [0, 0, 0],
-      perturber: null,
-      masses: [],
       // In FIELDS' order: the ground's pressure, temperature, dye (none), pressure (none), wind speed.
       ranges: [ground, temperature, none, none, [0, m[2]]],
     };
@@ -607,6 +583,7 @@ export class AirRun extends GlobeRun {
   destroy() {
     super.destroy();
     this.airVolume?.destroy();
+    this.sky?.destroy();
   }
 
   /** (The tools add fluid to one layer: none here yet.) */

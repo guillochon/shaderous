@@ -318,6 +318,7 @@ Shorter entries; none has a test of physics.
 | A long description for every preset: overview, setup, sources | 2026-12-17; `0230b6a`, `785b2e5` | `docs/setups.md` | undecided |
 | (R, z) runs shown whole: mirrored in the slice, revolved in the volume view | `d94a47c` | §22 | undecided |
 | Cell and block outlines | 2026-12-22; `5856abc`, `688df01` | `CHANGELOG.md` | undecided |
+| A planet as it looks from space: land, sea floor, clouds, rain and haze, with a camera that leans toward the horizon | 2026-12-23; `ed1d22c` | §33, `docs/setups.md` | undecided |
 | Millions of particles drawn as starlight | 2026-11-28 on | §28 | undecided |
 | Setup and preset search, more color maps, QR code for links | `9596531`, `49f69c2`, `65b8217`, `d2e6020` | `CHANGELOG.md` | undecided |
 

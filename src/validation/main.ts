@@ -3,7 +3,7 @@ import { autoBudget, GB, pinBudget, userBudget } from '../gpu/memory';
 import { runTest, TESTS, type TestResult } from './tests';
 import { configFor, Sim } from '../sim';
 import { AmrSim } from '../amr/amr_sim';
-import { PROBLEMS, problemById } from '../problems';
+import { FAMILIES, problemById } from '../problems';
 
 declare global {
   interface Window {
@@ -267,7 +267,7 @@ const ready = (async () => {
 window.shaderous = {
   ready,
   tests: TESTS.map((t) => t.id),
-  debug: { Sim, AmrSim, configFor, PROBLEMS, problemById, gpu: () => gpu },
+  debug: { Sim, AmrSim, configFor, get PROBLEMS() { return FAMILIES.flatMap((f) => f.variants.map((v) => v.problem)); }, problemById, gpu: () => gpu },
   run: async (id) => {
     await ready;
     return run(id);

@@ -394,14 +394,14 @@ test('the preset list opens folded, but for the group of the preset that runs', 
   await page.click('#setup');
   const groups = () => dialog(page).locator('.sd-group').evaluateAll((ds) => ds.map((d) => [d.querySelector('summary')!.textContent, (d as HTMLDetailsElement).open]));
   expect(await groups()).toEqual([
-    ['Instabilities', false], ['Slow flows', false], ['Shocks and blasts', false], ['Radiation', false], ['Stars and planets', false], ['Gravitational collapse', false],
+    ['Instabilities', false], ['Slow flows', false], ['Shocks and blasts', false], ['Radiation', false], ['Weather on a planet', false], ['Stars and planets', false], ['Gravitational collapse', false],
     ['Binaries and encounters', false], ['Accretion disks', true], ['Galaxies', false], ['Magnetic fields', false], ['Special relativity', false], ['General relativity', false], ['Fuzzy dark matter', false], ['Tests and sandbox', false],
   ]);
   await expect(dialog(page).locator('.sd-entry.sd-running')).toHaveText('Binary accretion');
-  await expect(dialog(page).locator('.sd-entry', { hasText: 'Rayleigh-Taylor' })).toBeHidden();
+  await expect(dialog(page).locator('.sd-entry', { hasText: 'Rayleigh-Taylor: Standard' })).toBeHidden();
   // A group unfolds on a click of its name, and its presets load as before.
   await dialog(page).locator('.sd-group summary', { hasText: 'Instabilities' }).click();
-  await dialog(page).locator('.sd-entry', { hasText: 'Rayleigh-Taylor' }).click();
+  await dialog(page).locator('.sd-entry', { hasText: 'Rayleigh-Taylor: Standard' }).click();
   await expect(applyButton(page)).toHaveText('Apply and restart');
   // Opened again on another run, it folds to that run's group.
   await applyButton(page).click();

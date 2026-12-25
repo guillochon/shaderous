@@ -20,7 +20,7 @@
 // gravity field and its potential, so the view, the diagnostics and the query tool read it as
 // they read gas.
 import { assemble } from '../gpu/shaders';
-import { bindGroup, computePipeline } from '../gpu/device';
+import { bindGroup, computePipeline, readBuffer } from '../gpu/device';
 import { Reducer, SUM } from '../gpu/reduce';
 import { beginPass } from '../gpu/timing';
 import type { Problem } from '../problems/types';
@@ -344,29 +344,12 @@ export class FdmRun {
 
   /** The wavefunction as (re, im) pairs, x fastest (validation). */
   async readPsi(): Promise<Float32Array> {
-    const d = this.device;
-    const buf = d.createBuffer({ size: this.psi.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.psi, 0, buf, 0, this.psi.size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(buf.getMappedRange().slice(0));
-    buf.unmap();
-    buf.destroy();
-    return out;
+    return new Float32Array(await readBuffer(this.device, this.psi));
   }
 
   /** The potential of the wavefunction as it stands, x fastest (validation). */
   async readPotential(): Promise<Float32Array> {
-    const d = this.device;
-    const buf = d.createBuffer({ size: this.aux.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    enc.copyBufferToBuffer(this.aux, 0, buf, 0, this.aux.size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const pairs = new Float32Array(buf.getMappedRange().slice(0));
-    buf.unmap();
-    buf.destroy();
+    const pairs = new Float32Array(await readBuffer(this.device, this.aux));
     // (Its real part: fdm/common.wgsl.)
     return pairs.filter((_, i) => i % 2 === 0);
   }

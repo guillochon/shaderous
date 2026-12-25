@@ -6704,8 +6704,25 @@ A field of either sign is as opaque as it is far from zero. With contours on, th
 scale, on both sides of zero for such a field; the other views space their contours in $`\log`$ of the magnitude. The test `air-depth` compares the
 texture with the state, to its own precision of 0.0005 of the color range.
 
+**From space.** The page's From space mode (`view.fromSpace`) paints a planet that has the Earth's land, or water in its air, as an eye in orbit would
+see it. It is a picture made from the run, not a calculation of light. The land and the sea floor are ETOPO1's heights at every 10 minutes of arc,
+and at every minute (1.9 km) from 100 to 40 degrees west and 5 to 50 north. The solver's own land stays that of one degree, so a storm can come ashore some
+tens of kilometers from the coast that is drawn. The colors go by height and depth, with sand and ice where the Earth has them.
+
+A cell is too wide to hold a cloud, so the picture draws clouds where the air is damp. The relative humidity is averaged by mass over the high (120 to 420 hPa),
+the middle (420 to 700 hPa) and the low air (700 to 930 hPa) of each column. The high air hides the ground from about 36% on, the middle air from 44%.
+Low cloud is broken into puffs of noise, some 35 km wide and less, which cover more of the sky as the low air gets damper and drift with the wind of the 500 km around.
+The puffs are decoration: only how many there are comes from the run. Rain shows through the clouds by its rate $`R`$, in mm an hour, on the scale of a weather radar,
+
+```math
+\mathrm{dBZ} = 10 \log_{10} \left( 200\, R^{1.6} \right) ,
+```
+
+from 20 dBZ on. The rate is the mean of the last three hours. *Tilt* (`view.tilt`) leans the camera of any globe over the place in the middle of the view. The test `air-sky` compares
+the humidity and the rain that the clouds are drawn from with the state.
+
 **Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Only the driven flows are heated,
-so the jets of `storms` run down and nothing renews them. No clouds, ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes: a storm put into many layers would need a temperature in balance with its wind at every height, or it rings.
+so the jets of `storms` run down and nothing renews them. No clouds (the view from space draws them from the humidity), ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes: a storm put into many layers would need a temperature in balance with its wind at every height, or it rings.
 A state file holds each layer's mass, momentum and heat, and the vapor and rain of moist air, as section 32 says of one layer; its map is at the level the view is cut at.
 
 ## 34. Boxes of four to six dimensions

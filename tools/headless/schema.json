@@ -606,6 +606,16 @@
    "about": "A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns"
   },
   {
+   "key": "space",
+   "group": "view",
+   "about": "With `mode` `volume`, a planet with the Earth’s land or with water in its air: see it as it looks from space, its land and sea in their own colors, with clouds where the air is damp and the rain over them, and not the field’s colors"
+  },
+  {
+   "key": "tilt",
+   "group": "view",
+   "about": "A planet’s globe: lean the camera over the place in the middle of the view, toward the horizon, by this angle in radians (0, the default, looks straight down)"
+  },
+  {
    "key": "parts",
    "group": "view",
    "about": "Draw the light particles over the gas"
@@ -914,6 +924,20 @@
    "link": "night",
    "type": "boolean",
    "about": "A planet: darken its night side. The star is the one that heats the air, or without one a sun that stands over the equator and goes around as the planet turns"
+  },
+  {
+   "key": "fromSpace",
+   "link": "space",
+   "type": "boolean",
+   "about": "With `mode` `volume`, a planet with the Earth’s land or with water in its air: see it as it looks from space, its land and sea in their own colors, with clouds where the air is damp and the rain over them, and not the field’s colors"
+  },
+  {
+   "key": "tilt",
+   "link": "tilt",
+   "type": "number",
+   "min": 0,
+   "max": 1.3,
+   "about": "A planet’s globe: lean the camera over the place in the middle of the view, toward the horizon, by this angle in radians (0, the default, looks straight down)"
   },
   {
    "key": "showParticles",
@@ -1507,7 +1531,7 @@
     {
      "name": "changes",
      "type": "object",
-     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, arrows, relief, night, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
+     "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, arrows, relief, night, fromSpace, tilt, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
     }
    ],
    "changesRun": false
@@ -2430,7 +2454,7 @@
    "name": "screenshot",
    "method": "screenshot",
    "brief": "Returns a PNG image of the view, optionally changing the `view` first and saving to `save_path`",
-   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, arrows, relief, night, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
+   "description": "A picture of the run as a PNG image. `view` changes what is drawn first: mode (volume|slice|projection), field (index, see describe), species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, arrows, relief, night, fromSpace, tilt, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange. Settings persist for later screenshots. `native` saves a plane at the grid's own resolution (one pixel per finest cell), with any overlays in margins beside it.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2496,7 +2520,7 @@
     "properties": {
      "changes": {
       "type": "object",
-      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, arrows, relief, night, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
+      "description": "Any of mode, field, species, log, lo, hi, sliceAxis, slicePos, minRho, opacity, yaw, pitch, dist, tx, ty, tz, zoom, cx, cy, showBlocks, showCells, level, atHeight, airVolume, airHeight, arrows, relief, night, fromSpace, tilt, showParticles, contours, nContours, fog, surfaceOpacity, exact, light, box, fieldLines, fieldLineCount, fieldLineFloor, mirrorImages, turnWithFrame, lensed, sky, colormap, invert, tf, autoRange"
      }
     },
     "required": [

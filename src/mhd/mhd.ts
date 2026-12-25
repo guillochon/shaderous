@@ -10,7 +10,7 @@
 // uses the hydro predictor's two textures and a face texture of its own.
 import { domainLo } from '../domain';
 import { assemble } from '../gpu/shaders';
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, readBack } from '../gpu/device';
 import { MAX, Reducer, SUM } from '../gpu/reduce';
 import type { SimConfig } from '../sim';
 import { PERIODIC } from '../problems/types';
@@ -552,19 +552,13 @@ export class MhdPasses {
 
   /** Magnetic energy and divergence of the state at `parity`. */
   async diagnostics(parity: number): Promise<MagDiagnostics> {
-    const d = this.dep.device;
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    this.redMag.encode(pass, parity);
-    pass.end();
     const size = 4 * MAG_OPS.length;
-    const buf = d.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.redMag.result, 0, buf, 0, size);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const r = new Float32Array(buf.getMappedRange().slice(0));
-    buf.unmap();
-    buf.destroy();
+    const r = new Float32Array(await readBack(this.dep.device, size, (enc, buf) => {
+      const pass = enc.beginComputePass();
+      this.redMag.encode(pass, parity);
+      pass.end();
+      enc.copyBufferToBuffer(this.redMag.result, 0, buf, 0, size);
+    }));
     // (A shearing box's in its local frame: mhd/mri.wgsl.)
     return magneticFrom(r, !!this.dep.cfg.problem.disk || !!this.dep.cfg.problem.shear, this.dep.cfg.relativity === 'general', this.dep.cfg.relativity !== 'off');
   }

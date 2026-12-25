@@ -9,7 +9,7 @@
 // can only be written, never read and written in one pass, which is what sets the count.
 // With `matter` (stage 5; gr/coupled.ts), three more textures hold what gas weighs in the
 // equations, which a caller fills before each rate through `onRate`.
-import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture } from '../gpu/device';
+import { bindGroup, bindGroupUsed, computePipeline, readTexture, tex3d, writeTexture, readBack } from '../gpu/device';
 import { MAX, MIN, Reducer, SUM } from '../gpu/reduce';
 import { METRIC_MATTER_BINDING, assemble, matterSlot } from '../gpu/shaders';
 import { DEFAULTS, NF, type Data, type Edge, type Params } from '../reference/z4c';
@@ -46,6 +46,9 @@ export interface MetricNorms {
 
 type TexSet = GPUTexture[];
 
+/** What the norms' channels are: nine sums, a least and a greatest. */
+const NORMS = [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX];
+
 export class MetricGpu {
   readonly params: Params;
   t = 0;
@@ -74,6 +77,16 @@ export class MetricGpu {
     this.dispatch = [Math.ceil(cfg.n[0] / 4), Math.ceil(cfg.n[1] / 4), Math.ceil(cfg.n[2] / 4)];
   }
 
+  /** Ask for the rate and the norms, the slowest to compile (12 s and more on a cold shader cache), before the metric is made. */
+  static prefetch(device: GPUDevice, matter: boolean) {
+    MetricGpu.rate(device, matter).catch(() => {});
+    Reducer.prefetch(device, NORMS, 'gr/z4c_norms.wgsl', { metric_matter: matterSlot(matter) }, `metric norms${matter ? ' with gas' : ''}`);
+  }
+
+  private static rate(device: GPUDevice, matter: boolean) {
+    return computePipeline(device, assemble('gr/z4c_rhs.wgsl', { metric_matter: matterSlot(matter) }), `metric rate${matter ? ' with gas' : ''}`);
+  }
+
   static async create(device: GPUDevice, cfg: MetricConfig): Promise<MetricGpu> {
     if (device.limits.maxStorageTexturesPerShaderStage < TEX) throw new Error(`An evolving metric writes ${TEX} textures in a pass; this GPU allows ${device.limits.maxStorageTexturesPerShaderStage}.`);
     for (const p of ['order', 'upwind', 'koOrder'] as const) {
@@ -88,11 +101,11 @@ export class MetricGpu {
     m.writeParams(0);
     const slots = { metric_matter: matterSlot(!!cfg.matter) };
     if (cfg.matter) m.matter = [0, 1, 2].map((q) => tex3d(device, nx, 'rgba32float', `metric matter ${q}`, nz, ny));
-    const rhs = computePipeline(device, assemble('gr/z4c_rhs.wgsl', slots), `metric rate${cfg.matter ? ' with gas' : ''}`);
+    const rhs = MetricGpu.rate(device, !!cfg.matter);
     const combine = computePipeline(device, assemble('gr/z4c_combine.wgsl'), 'metric sum');
     const views = (s: TexSet) => Object.fromEntries(s.map((t, q) => [1 + q, t.createView()]));
     const reducer = Reducer.create(
-      device, [nx, ny, nz], [SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, SUM, MIN, MAX], 'gr/z4c_norms.wgsl', slots,
+      device, [nx, ny, nz], NORMS, 'gr/z4c_norms.wgsl', slots,
       m.sets.map((s) => ({ 0: m.uniform, ...views(s), ...m.matterViews() })), `metric norms${cfg.matter ? ' with gas' : ''}`,
     );
     [m.rhs, m.combine, m.reducer] = await Promise.all([rhs, combine, reducer]);
@@ -320,15 +333,8 @@ export class MetricGpu {
     const w = lo.map((v, a) => hi[a] - v + 1);
     const perImage = 256 * w[1];
     const size = perImage * w[2];
-    const d = this.device;
-    const buf = d.createBuffer({ size: 6 * size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = d.createCommandEncoder();
-    this.sets[this.order[0]].forEach((t, q) => enc.copyTextureToBuffer({ texture: t, origin: lo as [number, number, number] }, { buffer: buf, offset: q * size, bytesPerRow: 256, rowsPerImage: w[1] }, w as [number, number, number]));
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const raw = new Float32Array(buf.getMappedRange().slice(0));
-    buf.unmap();
-    buf.destroy();
+    const raw = new Float32Array(await readBack(this.device, 6 * size, (enc, buf) =>
+      this.sets[this.order[0]].forEach((t, q) => enc.copyTextureToBuffer({ texture: t, origin: lo as [number, number, number] }, { buffer: buf, offset: q * size, bytesPerRow: 256, rowsPerImage: w[1] }, w as [number, number, number]))));
     const u = new Float32Array(NF * ABOUT_CELLS);
     const at = [0, 0, 0];
     const sign: [number, number, number] = [1, 1, 1];
@@ -380,19 +386,13 @@ export class MetricGpu {
   /** The constraints' norms beyond rMin from the origin, and the state's extremes. */
   async norms(rMin = 0): Promise<MetricNorms> {
     this.writeParams(rMin);
-    const d = this.device;
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    this.onRate?.(pass, this.order[0]);
-    this.reducer.encode(pass, this.order[0]);
-    pass.end();
-    const buf = d.createBuffer({ size: 64, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    enc.copyBufferToBuffer(this.reducer.result, 0, buf, 0, 44);
-    d.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const r = Array.from(new Float32Array(buf.getMappedRange(), 0, 11));
-    buf.unmap();
-    buf.destroy();
+    const r = Array.from(new Float32Array(await readBack(this.device, 64, (enc, buf) => {
+      const pass = enc.beginComputePass();
+      this.onRate?.(pass, this.order[0]);
+      this.reducer.encode(pass, this.order[0]);
+      pass.end();
+      enc.copyBufferToBuffer(this.reducer.result, 0, buf, 0, 44);
+    }), 0, 11));
     const n = Math.max(1, r[8]);
     return {
       ham: Math.sqrt(r[0] / n),
