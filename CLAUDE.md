@@ -70,6 +70,9 @@ checks the mechanical part: paragraph length, spelling, the banned words and pro
 - **Public.** Every source must be free to read online: open lecture notes and books, course
   pages, documentation, public code, arXiv. No paywalled-only articles, no print-only books.
   Link papers to their arXiv abstract page.
+- **Papers through bibctl.** To find or read a paper, search the shared library first, and add the
+  ones that are missing, as [paper/.cursor/rules/research-sources.mdc](paper/.cursor/rules/research-sources.mdc)
+  says. Keep no PDFs in the repository. The check below still applies.
 - **Verified, each one, every time.** A paper: look it up in SciX (the scix skill) or OpenAlex
   (the science tools) and check that the title, authors, year and arXiv id match what is cited.
   A web page: fetch it and check its title and that it covers what is cited. Status codes are
