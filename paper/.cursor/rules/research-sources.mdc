@@ -1,13 +1,25 @@
 ---
-description: Where downloaded papers and research notes go
+description: Look up and add papers with bibctl; where downloaded sources and research notes go
 alwaysApply: true
 ---
 
 # Research sources and notes
 
-## Downloaded papers
+## The paper library (bibctl)
 
-Whenever you download a paper for research (arXiv `.tex`, HTML, PDF, or extracted text), keep it in a dedicated subfolder of `research/`. Do not leave sources in the repo root, in `paper/`, in `util/`, or in a temp directory.
+Papers live in one library shared by all projects, managed with `bibctl`: its MCP tools (`search`, `read_pdf`, `get_entry`, `add_paper`, `attach_pdf`) or the same commands in a shell (`bibctl search`, `bibctl read KEY 1-3`, `bibctl add`, `bibctl attach`).
+
+- **Look there first.** Before searching or downloading, run `search`. It covers titles, abstracts and the text inside PDFs. Read a paper with `read_pdf`.
+- **Add what is missing.** Find the paper with the `scix` skill (or arXiv or Crossref), then add it by DOI, arXiv id or bibcode with `add_paper`. bibctl fetches the PDF when it can. If you already have the PDF, pass it as `pdf_path`; if the entry exists without a PDF, use `attach_pdf`. Add papers you use for the work without asking, and say which ones you added.
+- **No PDFs in the repository.** The library keeps its own copy, so delete the downloaded file once bibctl reports that it is filed.
+- Do not edit or delete existing library entries unless asked.
+- bibctl's keys (`Hogg:2010a`) are not this project's citation keys.
+- Never add a manuscript under review or anything else confidential.
+- If bibctl is not available, use the `scix` skill and say that the paper still has to be added.
+
+## Downloaded sources
+
+PDFs go to the library. When you also need a paper's source (arXiv `.tex`, HTML, or extracted text), for example to check a table or an equation, keep it in a dedicated subfolder of `research/`. Do not leave sources in the repo root, in `paper/`, in `util/`, or in a temp directory.
 
 - Name the folder after the citation key in the bib file, lowercase and compact (`research/hogg2010/`, `research/foremanmackey2013/`).
 - Keep the `.tex` (and any `.bbl` or macros needed to read it) or the extracted text. Skip large ancillary files unless they are needed to verify a claim.
@@ -25,4 +37,4 @@ The notes in `research/` support the manuscript; the manuscript never points to 
 
 ## Claims about other work
 
-When the manuscript says what another paper found, check it against that paper's text (download it into `research/<key>/` if needed), not against memory or a citing paper.
+When the manuscript says what another paper found, check it against that paper's text (`read_pdf` in bibctl; add the paper first if it is missing), not against memory or a citing paper.

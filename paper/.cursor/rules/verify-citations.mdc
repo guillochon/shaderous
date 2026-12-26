@@ -11,7 +11,7 @@ The bibliography files are listed in `paper.toml` (`bibs`) and live in `paper/`.
 
 ## Never cite from memory
 
-Find every new reference in a real index (ADS, arXiv, Crossref, MathSciNet, or the `scix` skill) before you write its entry. Copy the DOI and arXiv id from the index. If you cannot find a paper, say so; do not reconstruct it.
+Look for every new reference in the library first (`search` in bibctl), then in a real index (ADS, arXiv, Crossref, MathSciNet, or the `scix` skill), before you write its entry. Copy the DOI and arXiv id from the record. If the paper is not in the library, add it (see `research-sources.mdc`). A library record does not replace the check below. If you cannot find a paper, say so; do not reconstruct it.
 
 ## Commands
 

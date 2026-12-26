@@ -13,7 +13,7 @@ The manuscript conventions live in `.cursor/rules/*.mdc` and apply to every agen
 | `figure-design.mdc` | one script per figure, shared style, placement |
 | `math-notation.mdc` | how to lay out a derivation; equations, notation, theorems and proofs |
 | `numbers-and-units.mdc` | traceable numbers, precision, units |
-| `research-sources.mdc` | where downloaded papers and notes go |
+| `research-sources.mdc` | look up and add papers with bibctl; where downloaded sources and notes go |
 | `compile.mdc` | how to build and what a clean build is |
 | `proposed-edits.mdc` | large revisions as numbered, reviewable edits |
 
