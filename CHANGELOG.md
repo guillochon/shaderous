@@ -12,7 +12,7 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **A forecast of the weather where you are.** The preset `local-forecast` starts the whole Earth's air from NOAA's newest analysis, fetched when the run starts, with the smallest cells, about 7 km apart, around a place of your
   choice (San Diego at first). The page pins its readout there and shows the hour that the run has reached by your clock. It can start up to ten days back, to compare a run with what the weather did.
   Settings `domain.globe.flow` `forecast`, `back` and `cycle`; docs/numerics.md section 33. It is an experiment, and no replacement for an official forecast.
-- **Use my location.** A button beside the latitude and longitude of `local-forecast` and `hurricane-atlantic` fills in where you are. The browser asks for permission when the button is pressed, and not before.
+- **Use my location.** A crosshair button beside the latitude and longitude of `local-forecast` and `hurricane-atlantic` fills in where you are. The browser asks for permission when the button is pressed, and not before.
   Any setup that features a latitude and a longitude with `place` has it.
 
 ### Changed

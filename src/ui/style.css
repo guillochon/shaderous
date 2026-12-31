@@ -151,8 +151,12 @@ input[type='checkbox'] { margin: 0 6px 0 0; }
 .setup-row #run:hover { background: linear-gradient(180deg, #38a47b, #297b5c); border-color: #6fcaa4; }
 #setup-sum { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #pparams [hidden] { display: none; }
+/* The viewer's own place, beside the latitude and longitude. */
+.locate { align-self: end; justify-self: start; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
+.locate svg { width: 16px; height: 16px; }
+.locate[aria-busy] svg { animation: locating 1s ease-in-out infinite alternate; }
+@keyframes locating { to { opacity: 0.25; } }
 /* A slider takes a row of its own, with a field beside it for typing the value. */
-.locate { grid-column: 1 / -1; }
 .pslider { grid-column: 1 / -1; }
 .pslider > div { display: grid; grid-template-columns: 1fr 64px; gap: 8px; align-items: center; }
 /* A preset's field with a menu of units beside it. */

@@ -1989,13 +1989,15 @@ function locateButton(lat: ProblemParam, lon: ProblemParam): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'locate';
-  b.textContent = 'Use my location';
-  b.title = 'Ask the browser where you are, and put that latitude and longitude here. Nothing is asked before you press this';
+  // (The crosshair that maps use for it.)
+  b.innerHTML = icon('<circle cx="8" cy="8" r="4.6" /><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none" /><path d="M8 1v2.4M8 12.6V15M1 8h2.4M12.6 8H15" />');
+  b.setAttribute('aria-label', 'Use my location');
+  b.title = 'Use my location: the browser asks you first, and nothing is asked before you press this';
   b.addEventListener('click', () => {
     if (!navigator.geolocation) return notice('This browser does not give a location: type the latitude and longitude');
     b.disabled = true;
-    b.textContent = 'Locating…';
-    const over = () => { b.disabled = false; b.textContent = 'Use my location'; };
+    b.setAttribute('aria-busy', 'true');
+    const over = () => { b.disabled = false; b.removeAttribute('aria-busy'); };
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         over();
