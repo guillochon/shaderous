@@ -2,7 +2,7 @@
 // run's cells and layers, over the Earth's land (at every 2 km or so around the place, src/sphere/near_land.ts, and every 10 minutes of arc elsewhere) and a sea as warm as the analysis has it.
 import { airLevels, airUnits, EARTH_AIR, meanExner, type AirPlanet, type AirSpec } from './air';
 import { earthMap, heightOf, type EarthMap } from './earth_map';
-import { GFS_LEVELS, GFS_NX as NX, GFS_NY as NY, loadWeather, weatherKey, type Weather } from './gfs';
+import { GFS_LEVELS, loadWeather, weatherKey, type Packed, type Weather } from './gfs';
 import { loadNearLand, type NearLand } from './near_land';
 import { saturation, SHORE, TURBULENCE, VAPOR } from './moist';
 
@@ -11,6 +11,7 @@ export interface ForecastStart {
   zoomLon?: number;
   back?: number;
   cycle?: string;
+  coarse?: boolean;
 }
 interface Ready {
   key: string;
@@ -31,10 +32,11 @@ export async function prepareForecast(o: ForecastStart, progress?: (share: numbe
 export const forecastTime = (o: ForecastStart): Date | null => (ready?.key === weatherKey(o) ? ready.weather.time : null);
 
 /** The sea's temperature, spread into the land from the shores, so that a coast that lies elsewhere in the run finds a sea. */
-export function seaUnderLand(w: Pick<Weather, 'surface' | 'land'>): Float32Array {
+export function seaUnderLand(w: Pick<Weather, 'nx' | 'ny' | 'surface' | 'land'>): Float32Array {
+  const { nx: NX, ny: NY } = w;
   const out = w.surface.slice();
   let known = Uint8Array.from(w.land, (l) => (l < 0.5 ? 1 : 0));
-  for (let pass = 0; pass < 12; pass++) {
+  for (let pass = 0; pass < NX / 60; pass++) {
     const next = known.slice();
     for (let j = 0; j < NY; j++)
       for (let i = 0; i < NX; i++) {
@@ -73,6 +75,7 @@ export function weatherAir(layers: number, of: Omit<Ready, 'key'> | null, relief
   const units = airUnits(planet);
   const { speed, gravity, kappa } = units;
   const sigma = airLevels(K);
+  const [NX, NY] = of ? [of.weather.nx, of.weather.ny] : [4, 3];
 
   // The four points of a grid around a place, and their weights.
   const at = new Int32Array(4);
@@ -87,6 +90,8 @@ export function weatherAir(layers: number, of: Omit<Ready, 'key'> | null, relief
     by.set([(1 - s) * (1 - t), (1 - s) * t, s * (1 - t), s * t]);
   };
   const look = (a: Float32Array) => by[0] * a[at[0]] + by[1] * a[at[1]] + by[2] * a[at[2]] + by[3] * a[at[3]];
+
+  const unpack = (a: Packed) => a.low + a.step * (by[0] * a.code[at[0]] + by[1] * a.code[at[1]] + by[2] * a.code[at[2]] + by[3] * a.code[at[3]]);
 
   /** The land's own height, m: 0 at sea. */
   const height = (x: number, y: number, z: number): number => {
@@ -119,9 +124,9 @@ export function weatherAir(layers: number, of: Omit<Ready, 'key'> | null, relief
     const w = of.weather;
     around(x, y, z);
     for (let k = 0; k < L; k++) {
-      cT[k] = look(w.T[k]);
-      cq[k] = Math.max(1e-9, look(w.q[k]));
-      if (wind) { cu[k] = look(w.u[k]); cv[k] = look(w.v[k]); }
+      cT[k] = unpack(w.T[k]);
+      cq[k] = Math.max(1e-9, unpack(w.q[k]));
+      if (wind) { cu[k] = unpack(w.u[k]); cv[k] = unpack(w.v[k]); }
     }
     const ps = look(w.ps);
     const rise = low - look(w.ground);

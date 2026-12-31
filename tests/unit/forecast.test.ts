@@ -7,7 +7,7 @@ import { presetSpec } from '../../src/presets';
 import { cloneSetup } from '../../src/setup/spec';
 import { seaUnderLand, weatherAir } from '../../src/sphere/forecast';
 import { airFlow } from '../../src/sphere/flows';
-import { cycleAt, cycleOf, cycleText, GFS_LEVELS, GFS_NX, GFS_NY, gfsFile, readGrib, readIndex, weatherKey, type Weather } from '../../src/sphere/gfs';
+import { cycleAt, cycleOf, cycleText, GFS_LEVELS, GFS_NX, GFS_NY, gfsFile, packed, readGrib, readIndex, weatherKey, type Weather } from '../../src/sphere/gfs';
 import { buildGlobe, zoomOn } from '../../src/sphere/grid';
 import { mercator, nearLand } from '../../src/sphere/near_land';
 import { surfaceTable } from '../../src/sphere/moist';
@@ -53,10 +53,15 @@ describe('the weather files', () => {
   it('knows the times of the analyses', () => {
     expect(cycleAt(Date.UTC(2026, 11, 31, 17, 59)).toISOString()).toBe('2026-12-31T12:00:00.000Z');
     expect(cycleText(cycleOf('2027-01-01T00'))).toBe('2027-01-01T00');
-    expect(gfsFile(cycleOf('2027-01-01T06'))).toMatch(/gfs\.20270101\/06\/atmos\/gfs\.t06z\.pgrb2\.0p50\.f000$/);
+    expect(gfsFile(cycleOf('2027-01-01T06'))).toMatch(/gfs\.20270101\/06\/atmos\/gfs\.t06z\.pgrb2\.0p25\.f000$/);
     for (const bad of ['2026-12-31', '2026-12-31T13', 'yesterday', '2026-13-31T12']) expect(() => cycleOf(bad), bad).toThrow();
     expect(weatherKey({ back: 0 })).toBe(weatherKey({}));
     expect(weatherKey({ back: 24 })).not.toBe(weatherKey({}));
+    expect(weatherKey({ coarse: true })).not.toBe(weatherKey({}));
+    expect(gfsFile(cycleOf('2026-12-31T12'), true)).toContain('/gfs.20261231/12/atmos/gfs.t12z.pgrb2.0p50.f000');
+    const f = Float32Array.from({ length: 1000 }, (_, i) => 200 + 100 * Math.sin(i));
+    const p = packed(f);
+    f.forEach((x, i) => expect(Math.abs(p.low + p.step * p.code[i] - x)).toBeLessThan(0.0016));
     expect(weatherKey({ back: 24, cycle: '2026-12-31T12' })).toBe('2026-12-31T12');
     const doc = cloneSetup(presetSpec('local-forecast')!);
     doc.domain!.globe!.cycle = 'noon';
@@ -89,11 +94,12 @@ describe('the air of a forecast', () => {
   const field = (f: (lon: number, lat: number) => number) => Float32Array.from({ length: N }, (_, q) => f(((q % GFS_NX) / 2 + 180) % 360 - 180, 90 - Math.floor(q / GFS_NX) / 2));
   const warmth = (p: number) => Math.max(210, 288 * (p / 1000) ** 0.19);
   const weather: Weather = {
+    nx: GFS_NX, ny: GFS_NY,
     time: new Date(0),
-    T: GFS_LEVELS.map((p) => new Float32Array(N).fill(warmth(p))),
-    q: GFS_LEVELS.map((p) => new Float32Array(N).fill(0.006 * (p / 1000) ** 3)),
-    u: GFS_LEVELS.map(() => field((_, lat) => 10 * Math.cos((lat * Math.PI) / 180))),
-    v: GFS_LEVELS.map(() => new Float32Array(N)),
+    T: GFS_LEVELS.map((p) => packed(new Float32Array(N).fill(warmth(p)))),
+    q: GFS_LEVELS.map((p) => packed(new Float32Array(N).fill(0.006 * (p / 1000) ** 3))),
+    u: GFS_LEVELS.map(() => packed(field((_, lat) => 10 * Math.cos((lat * Math.PI) / 180)))),
+    v: GFS_LEVELS.map(() => packed(new Float32Array(N))),
     ps: new Float32Array(N).fill(100000),
     ground: new Float32Array(N),
     surface: field((lon) => (lon < 0 ? 310 : 290)),

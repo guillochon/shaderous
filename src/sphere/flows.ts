@@ -260,6 +260,8 @@ export interface GlobeSetup {
   /** 'forecast': how many hours before the newest analysis of the weather it starts, or the time ('2026-12-31T12', UTC) of the one it starts from, which goes before that. */
   back?: number;
   cycle?: string;
+  /** 'forecast': start from the analysis's points every half a degree, not every quarter. */
+  coarse?: boolean;
   /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
   deep?: number;
 }

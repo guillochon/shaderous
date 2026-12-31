@@ -464,6 +464,11 @@
        "type": "string",
        "maxLength": 4000
       },
+      "coarse": {
+       "type": "boolean",
+       "title": "Coarser starting weather",
+       "description": "Start from NOAA’s analysis at points every half a degree (55 km), not every quarter (28 km). The page then fetches some 20 MB, not 65: for a slow connection or a phone"
+      },
       "zoom": {
        "type": "number",
        "title": "Zoomed-in grid",

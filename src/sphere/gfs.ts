@@ -1,6 +1,6 @@
 // The Earth's weather now, for a forecast (src/sphere/forecast.ts): the analysis that NOAA's Global Forecast System starts from every six
-// hours, on a grid of half a degree. NOAA's public archive on Amazon S3 answers any web page and any range of bytes, so the page takes only
-// the fields it needs (some 20 of 150 MB), found by the index beside each file. The files are GRIB2: this reads the one packing they use
+// hours, on a grid of a quarter of a degree, or of half where asked. NOAA's public archive on Amazon S3 answers any web page and any range of bytes, so the page takes only
+// the fields it needs (some 65 of 500 MB, or 20 of 150), found by the index beside each file. The files are GRIB2: this reads the one packing they use
 // (data representation template 5.3, complex packing with spatial differencing) and refuses any other.
 
 const ARCHIVE = 'https://noaa-gfs-bdp-pds.s3.amazonaws.com';
@@ -13,15 +13,30 @@ const DAMP = 100;
 export const CYCLE_HOURS = 6;
 const TRIES = 5;
 
-/** Every field row by row from the north pole, east from Greenwich, half a degree apart. */
+/** A field in 16 bits a point, between its least and its largest value: 84 fields of a million points take 175 MB so. */
+export interface Packed {
+  low: number;
+  step: number;
+  code: Uint16Array;
+}
+export function packed(f: Float32Array): Packed {
+  let [low, high] = [Infinity, -Infinity];
+  for (const x of f) { if (x < low) low = x; if (x > high) high = x; }
+  const step = (high - low) / 65535;
+  return { low, step, code: Uint16Array.from(f, (x) => (step > 0 ? Math.round((x - low) / step) : 0)) };
+}
+
+/** Every field row by row from the north pole, east from Greenwich: `nx` points a row, `ny` rows, half a degree apart or a quarter. */
 export interface Weather {
+  nx: number;
+  ny: number;
   /** The time it is the weather of. */
   time: Date;
   /** On each of GFS_LEVELS: temperature (K), vapor (its share of the air's mass) and the wind to the east and north (m/s). */
-  T: Float32Array[];
-  q: Float32Array[];
-  u: Float32Array[];
-  v: Float32Array[];
+  T: Packed[];
+  q: Packed[];
+  u: Packed[];
+  v: Packed[];
   /** At the ground: pressure (Pa), height (m), temperature of the surface (K), and 1 over land. */
   ps: Float32Array;
   ground: Float32Array;
@@ -29,21 +44,21 @@ export interface Weather {
   land: Float32Array;
 }
 
-/** One field out of a GRIB2 message on the global grid of half a degree. */
-export function readGrib(b: Uint8Array): Float32Array {
+/** One field out of a GRIB2 message on a global grid of `NX` by `NY` points, half a degree apart unless said. */
+export function readGrib(b: Uint8Array, NX = GFS_NX, NY = GFS_NY): Float32Array {
   const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const bad = (why: string) => new Error(`the weather data: ${why}`);
   if (b.length < 20 || d.getUint32(0) !== 0x47524942 || b[7] !== 2) throw bad('not a GRIB2 message');
   // (Negative numbers in GRIB are a sign bit and a size.)
   const int16 = (at: number) => { const v = d.getUint16(at); return v & 0x8000 ? -(v & 0x7fff) : v; };
-  const N = GFS_NX * GFS_NY;
+  const N = NX * NY;
   let five = 0;
   let seven = 0;
   for (let p = 16; p + 5 <= b.length && d.getUint32(p) !== 0x37373737; ) {
     const size = d.getUint32(p);
     if (size < 5 || p + size > b.length) throw bad('a message that is cut short');
     const s = b[p + 4];
-    if (s === 3 && (d.getUint16(p + 12) !== 0 || d.getUint32(p + 30) !== GFS_NX || d.getUint32(p + 34) !== GFS_NY || d.getUint32(p + 46) !== 90e6 || d.getUint32(p + 50) !== 0 || b[p + 71] !== 0)) throw bad('a grid other than half a degree');
+    if (s === 3 && (d.getUint16(p + 12) !== 0 || d.getUint32(p + 30) !== NX || d.getUint32(p + 34) !== NY || d.getUint32(p + 46) !== 90e6 || d.getUint32(p + 50) !== 0 || b[p + 71] !== 0)) throw bad(`a grid other than ${360 / NX} degrees`);
     if (s === 5) five = p;
     if (s === 6 && b[p + 5] !== 255) throw bad('a field with gaps');
     if (s === 7) seven = p;
@@ -110,10 +125,10 @@ export function readIndex(text: string): Map<string, [number, number]> {
 }
 
 const two = (n: number) => String(n).padStart(2, '0');
-/** The file of the analysis at a time. */
-export const gfsFile = (t: Date): string => {
+/** The file of the analysis at a time, on the grid of a quarter of a degree or the `coarse` one of half. */
+export const gfsFile = (t: Date, coarse = false): string => {
   const h = two(t.getUTCHours());
-  return `${ARCHIVE}/gfs.${t.getUTCFullYear()}${two(t.getUTCMonth() + 1)}${two(t.getUTCDate())}/${h}/atmos/gfs.t${h}z.pgrb2.0p50.f000`;
+  return `${ARCHIVE}/gfs.${t.getUTCFullYear()}${two(t.getUTCMonth() + 1)}${two(t.getUTCDate())}/${h}/atmos/gfs.t${h}z.pgrb2.${coarse ? '0p50' : '0p25'}.f000`;
 };
 /** The last analysis time at or before a moment. */
 export const cycleAt = (ms: number): Date => new Date(Math.floor(ms / (CYCLE_HOURS * 3600e3)) * CYCLE_HOURS * 3600e3);
@@ -129,11 +144,11 @@ async function answer(url: string, init?: RequestInit): Promise<Response> {
 }
 
 /** The index of the newest analysis that is there, or of the one at a given time, and that time. */
-async function findCycle(at?: Date): Promise<{ time: Date; index: Map<string, [number, number]> }> {
+async function findCycle(coarse: boolean, at?: Date): Promise<{ time: Date; index: Map<string, [number, number]> }> {
   const last = at ?? cycleAt(Date.now());
   for (let i = 0; i < (at ? 1 : TRIES); i++) {
     const time = new Date(+last - i * CYCLE_HOURS * 3600e3);
-    const r = await answer(`${gfsFile(time)}.idx`);
+    const r = await answer(`${gfsFile(time, coarse)}.idx`);
     if (!r.ok) continue;
     const index = readIndex(await r.text());
     // (A file still on its way up has a short index, or none.)
@@ -143,16 +158,17 @@ async function findCycle(at?: Date): Promise<{ time: Date; index: Map<string, [n
 }
 
 /** Fetch the weather at an analysis time, or the newest there is. `progress` is told the share that has come. */
-async function fetchWeather(at: Date | undefined, progress: (share: number) => void): Promise<Weather> {
-  const { time, index } = await findCycle(at);
-  const file = gfsFile(time);
-  const N = GFS_NX * GFS_NY;
-  const w: Weather = { time, T: [], q: [], u: [], v: [], ps: new Float32Array(0), ground: new Float32Array(0), surface: new Float32Array(0), land: new Float32Array(0) };
+async function fetchWeather(coarse: boolean, at: Date | undefined, progress: (share: number) => void): Promise<Weather> {
+  const { time, index } = await findCycle(coarse, at);
+  const file = gfsFile(time, coarse);
+  const [nx, ny] = coarse ? [GFS_NX, GFS_NY] : [2 * GFS_NX, 2 * GFS_NY - 1];
+  const N = nx * ny;
+  const w: Weather = { nx, ny, time, T: [], q: [], u: [], v: [], ps: new Float32Array(0), ground: new Float32Array(0), surface: new Float32Array(0), land: new Float32Array(0) };
   const jobs: { name: string; put: (f: Float32Array) => void }[] = [];
   GFS_LEVELS.forEach((p, k) => {
     for (const [key, name] of [['T', 'TMP'], ['u', 'UGRD'], ['v', 'VGRD'], ['q', 'SPFH']] as const) {
-      if (key === 'q' && p < DAMP) w.q[k] = new Float32Array(N).fill(3e-6);
-      else jobs.push({ name: `${name}:${p} mb`, put: (f) => (w[key][k] = f) });
+      if (key === 'q' && p < DAMP) w.q[k] = packed(new Float32Array(N).fill(3e-6));
+      else jobs.push({ name: `${name}:${p} mb`, put: (f) => (w[key][k] = packed(f)) });
     }
   });
   for (const [key, name] of Object.entries(SURFACE) as [keyof typeof SURFACE, string][]) jobs.push({ name, put: (f) => (w[key] = f) });
@@ -164,7 +180,7 @@ async function fetchWeather(at: Date | undefined, progress: (share: number) => v
       if (!range) throw new Error(`the weather data: no ${j.name}`);
       const r = await answer(file, { headers: { range: `bytes=${range[0]}-${range[1] - 1}` } });
       if (r.status !== 206) throw new Error(`the weather data: ${r.status} from NOAA’s archive`);
-      j.put(readGrib(new Uint8Array(await r.arrayBuffer())));
+      j.put(readGrib(new Uint8Array(await r.arrayBuffer()), nx, ny));
       progress(++done / all);
     }
   };
@@ -176,22 +192,23 @@ async function fetchWeather(at: Date | undefined, progress: (share: number) => v
 const FRESH = 30 * 60e3;
 let kept: { key: string; asked: number; weather: Promise<Weather> } | null = null;
 /**
- * The weather `back` hours before the newest analysis (0: the newest), or at a time given ('2026-12-31T12'). The last one asked for is kept.
+ * The weather `back` hours before the newest analysis (0: the newest), or at a time given ('2026-12-31T12'); `coarse`: every half a degree, not every quarter. The last one asked for is kept.
  */
-export async function loadWeather(o: { back?: number; cycle?: string }, progress: (share: number) => void = () => {}): Promise<Weather> {
+export async function loadWeather(o: { back?: number; cycle?: string; coarse?: boolean }, progress: (share: number) => void = () => {}): Promise<Weather> {
   const key = weatherKey(o);
+  const coarse = !!o.coarse;
   if (kept?.key === key && (o.cycle || Date.now() - kept.asked < FRESH)) return kept.weather;
   const weather = (async () => {
-    if (o.cycle) return fetchWeather(cycleOf(o.cycle), progress);
-    if (!o.back) return fetchWeather(undefined, progress);
-    const { time } = await findCycle();
-    return fetchWeather(cycleAt(+time - o.back * 3600e3), progress);
+    if (o.cycle) return fetchWeather(coarse, cycleOf(o.cycle), progress);
+    if (!o.back) return fetchWeather(coarse, undefined, progress);
+    const { time } = await findCycle(coarse);
+    return fetchWeather(coarse, cycleAt(+time - o.back * 3600e3), progress);
   })();
   const mine = (kept = { key, asked: Date.now(), weather });
   weather.catch(() => { if (kept === mine) kept = null; });
   return weather;
 }
-export const weatherKey = (o: { back?: number; cycle?: string }): string => o.cycle || `-${Math.round((o.back ?? 0) / CYCLE_HOURS)}`;
+export const weatherKey = (o: { back?: number; cycle?: string; coarse?: boolean }): string => (o.cycle || `-${Math.round((o.back ?? 0) / CYCLE_HOURS)}`) + (o.coarse ? ' coarse' : '');
 /** An analysis time as a setup writes it, '2026-12-31T12' (UTC), and back. */
 export function cycleOf(text: string): Date {
   const m = /^(\d{4}-\d\d-\d\d)T(\d\d)$/.exec(text);
