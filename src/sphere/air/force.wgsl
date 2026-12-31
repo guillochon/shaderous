@@ -7,6 +7,7 @@
 @group(0) @binding(4) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(5) var<storage, read> CELL: array<Cell>;
 @group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f32>>;
+#include "sphere/air/lean.wgsl"
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -20,11 +21,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let x = HALF[q];
   let f0 = PHI[q];
   var g = vec3<f32>(0.0);
+  var lean0 = 0.0;
+  if (VERTICAL) { lean0 = lean(q); }
   for (var k = 0u; k < 6u; k++) {
     let n = CELL[c].nbr[k];
     if (n == NONE) { continue; }
     let f = PHI[off + n] - f0;
-    g += (f.x + 0.5 * (x.y + HALF[off + n].y) * f.y) * vec3<f32>(CELL[c].grad[3u * k], CELL[c].grad[3u * k + 1u], CELL[c].grad[3u * k + 2u]);
+    var push = f.x + 0.5 * (x.y + HALF[off + n].y) * f.y;
+    if (VERTICAL) { push += 0.5 * (lean0 + lean(off + n)) * f.x; }
+    g += push * vec3<f32>(CELL[c].grad[3u * k], CELL[c].grad[3u * k + 1u], CELL[c].grad[3u * k + 2u]);
   }
   let r = CELL[c].geom.xyz;
   let f = A.omega * r.z * dt;

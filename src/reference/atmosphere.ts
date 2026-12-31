@@ -14,6 +14,7 @@ import { airLevels, airMeans, meanExner, vaporStart, type AirSpec } from '../sph
 import { aroundTable, mixSideways, moistColumn, RAIN_DAYS, SHORE, surfaceTable, type MoistColumn } from '../sphere/moist';
 import { driveColumn, driveOf, driveTable, mixColumn, type Column } from '../sphere/drive';
 import { globeWeights, type GlobeWeights } from '../sphere/fit';
+import { Rise, RISE_NEW } from './rise';
 
 export interface AtmosphereOptions {
   cfl?: number;
@@ -45,6 +46,10 @@ export class RefAtmosphere {
   /** Each layer's potential and Pi, less those of the standard column. */
   readonly phi: Float64Array;
   readonly pi: Float64Array;
+  /** The vertical motion, where it is not in hydrostatic balance (AirSpec.vertical); each layer's top's potential in balance, less the standard column's. */
+  readonly rise?: Rise;
+  private tops: Float64Array;
+  private mass: Float64Array[] = [];
   t = 0;
   steps = 0;
   dt = 0;
@@ -56,7 +61,7 @@ export class RefAtmosphere {
   private flux: Float64Array;
   private table?: Float32Array;
   private around?: ArrayBuffer;
-  private std: { phi: Float64Array; pi: Float64Array; heat: Float64Array };
+  private std: ReturnType<typeof standardColumn>;
 
   constructor(readonly grid: GlobeGrid, readonly air: AirSpec, readonly o: AtmosphereOptions = {}) {
     const n = grid.cells * air.layers;
@@ -70,6 +75,8 @@ export class RefAtmosphere {
     this.w = globeWeights(grid, 'quadratic');
     this.sigma = airLevels(air.layers);
     this.std = standardColumn(grid, air, m.h);
+    this.tops = new Float64Array(n);
+    if (air.vertical) this.rise = new Rise(grid, air, this.w);
     this.phi = new Float64Array(n);
     this.pi = new Float64Array(n);
     this.half = new Float64Array(n);
@@ -97,15 +104,24 @@ export class RefAtmosphere {
   }
 
   step(dt = this.maxDt()) {
+    const { rise } = this;
     this.columns(this.u, 4, this.h);
+    rise?.stand(this.u, 4, this.h, rise.zeta, this.phi, this.pi, this.tops);
     const next = new (this.u.constructor as Float64ArrayConstructor)(this.u.length);
     for (let k = 0; k < this.air.layers; k++) {
       this.predict(k, dt);
       this.fluxes(k);
+      if (rise) this.mass[k] = Float64Array.from({ length: this.grid.edges }, (_, e) => this.flux[5 * e]);
       if (this.air.moist) this.carryVapor(k, dt);
       this.carry(k, dt, next);
     }
+    if (rise) {
+      rise.carry(this.u, this.mass, dt);
+      this.columns(next, 4, this.h);
+      rise.solve(next, this.h, this.tops, dt);
+    }
     this.columns(this.half, 1, this.halfH);
+    rise?.stand(this.half, 1, this.halfH, rise.between(RISE_NEW), this.phi, this.pi, this.tops);
     this.force(dt, next);
     this.u = next;
     this.t += dt;
@@ -259,6 +275,7 @@ export class RefAtmosphere {
         phi[q] = f + h[q] * (e[k + 1] - mid[k]) - std.phi[k];
         pi[q] = mid[k] - std.pi[k];
         f += h[q] * (e[k + 1] - e[k]);
+        this.tops[q] = f - std.top[k];
       }
     }
   }
@@ -266,6 +283,7 @@ export class RefAtmosphere {
   /** One layer's values at its cells' sides, half a step on; its slopes; and its cells' mass and heat half a step on. */
   private predict(k: number, dt: number) {
     const { u, h, phi, pi, grid: G, air: A, side, slope } = this;
+    const lean = this.rise?.lean;
     const { grad, face } = this.w;
     const N = G.cells;
     const off = N * k;
@@ -293,6 +311,7 @@ export class RefAtmosphere {
         D[o + 4] = h[b] - H;
         // (The heat between the two cells: with one cell's alone, air at rest over a slope would move.)
         D[o + 5] = phi[b] - phi[q] + 0.5 * (H + h[b]) * (pi[b] - pi[q]);
+        if (lean) D[o + 5] += 0.5 * (lean[b] + lean[q]) * (phi[b] - phi[q]);
         const gx = grad[18 * c + 3 * j] * a1, gy = grad[18 * c + 3 * j + 1] * a1, gz = grad[18 * c + 3 * j + 2] * a1;
         for (let i = 0; i < 6; i++) {
           const v = D[o + i];
@@ -356,6 +375,7 @@ export class RefAtmosphere {
     const { grid: G, air: A, side, slope, flux, phi, pi, h } = this;
     const off = G.cells * k;
     const damp = this.o.damp ?? 0;
+    const lean = this.rise?.lean;
     for (let e = 0; e < G.edges; e++) {
       const c = G.edgeCell[2 * e];
       const b = G.edgeCell[2 * e + 1];
@@ -371,7 +391,7 @@ export class RefAtmosphere {
       const ur = side[R + 1] * nx + side[R + 2] * ny + side[R + 3] * nz;
       // The jump in what pushes the layer: from cell to cell, and from each to the side.
       const [qc, qb] = [off + c, off + b];
-      const push = phi[qb] - phi[qc] + 0.5 * (h[qc] + h[qb]) * (pi[qb] - pi[qc]) + side[R + 5] - side[L + 5];
+      const push = (1 + (lean ? 0.5 * (lean[qc] + lean[qb]) : 0)) * (phi[qb] - phi[qc]) + 0.5 * (h[qc] + h[qb]) * (pi[qb] - pi[qc]) + side[R + 5] - side[L + 5];
       const un = 0.5 * (ul + ur) - (0.5 * push) / A.wave;
       const Q = un >= 0 ? L : R;
       const up = side[Q + 1] * mx + side[Q + 2] * my + side[Q + 3] * mz;
@@ -428,6 +448,7 @@ export class RefAtmosphere {
   /** The pressure force half a step on, and the Coriolis force at the mean of the old and new momenta. */
   private force(dt: number, next: Float64Array | Float32Array) {
     const { u, half, halfH, phi, pi, grid: G, air: A } = this;
+    const lean = this.rise?.lean;
     const { grad } = this.w;
     const N = G.cells;
     const a1 = 1 / A.radius;
@@ -440,7 +461,8 @@ export class RefAtmosphere {
           const o = G.nbr[6 * c + j];
           if (o < 0) continue;
           const b = N * k + o;
-          const v = phi[b] - phi[q] + 0.5 * (H + halfH[b]) * (pi[b] - pi[q]);
+          let v = phi[b] - phi[q] + 0.5 * (H + halfH[b]) * (pi[b] - pi[q]);
+          if (lean) v += 0.5 * (lean[b] + lean[q]) * (phi[b] - phi[q]);
           gx += grad[18 * c + 3 * j] * v;
           gy += grad[18 * c + 3 * j + 1] * v;
           gz += grad[18 * c + 3 * j + 2] * v;
@@ -492,6 +514,7 @@ export class RefAtmosphere {
         shift[k] = sigma[k] * p - below;
         for (let a = 0; a < 5; a++) F[5 * k + a] = handed(d, v, a, 5, K, k, shift[k], this.o.parabolas !== false);
       }
+      this.rise?.handOver(c, d, shift);
       for (let k = 0; k < K; k++) {
         const q = N * k + c;
         const m = d[k] + shift[k + 1] - shift[k];
@@ -538,12 +561,13 @@ export class RefAtmosphere {
 }
 
 /** The column that heights and pressures are taken from, so that they keep their digits: level ground, even pressure, and the mean heat of each layer. */
-export function standardColumn(g: GlobeGrid, air: AirSpec, h: ArrayLike<number>): { phi: Float64Array; pi: Float64Array; heat: Float64Array } {
+export function standardColumn(g: GlobeGrid, air: AirSpec, h: ArrayLike<number>): { phi: Float64Array; pi: Float64Array; heat: Float64Array; top: Float64Array } {
   const K = air.layers;
   const sigma = airLevels(K);
   const heat = new Float64Array(K);
   const pi = new Float64Array(K);
   const phi = new Float64Array(K);
+  const top = new Float64Array(K);
   for (let k = 0; k < K; k++) {
     for (let c = 0; c < g.cells; c++) heat[k] += (g.area[c] * h[g.cells * k + c]) / (4 * Math.PI);
     pi[k] = meanExner(sigma[k], sigma[k + 1], air.kappa);
@@ -553,8 +577,9 @@ export function standardColumn(g: GlobeGrid, air: AirSpec, h: ArrayLike<number>)
     const b = sigma[k + 1] ** air.kappa;
     phi[k] = f + heat[k] * (b - pi[k]);
     f += heat[k] * (b - sigma[k] ** air.kappa);
+    top[k] = f;
   }
-  return { phi, pi, heat };
+  return { phi, pi, heat, top };
 }
 
 /**

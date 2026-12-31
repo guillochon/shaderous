@@ -27,6 +27,8 @@ export interface AirSpec {
   drive?: AirDrive;
   /** Water: vapor that turns to rain, and a sea and ground that the air rubs against. The heat is then cp times the virtual potential temperature. Absent: dry air. */
   moist?: AirMoist;
+  /** The air may speed up and down (src/reference/rise.ts). Absent: hydrostatic balance in every column. */
+  vertical?: boolean;
 }
 
 /**

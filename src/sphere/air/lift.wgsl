@@ -12,6 +12,7 @@ struct View { field: u32, logscale: u32, lo: f32, hi: f32 }
 @group(0) @binding(8) var<storage, read_write> RANGE: array<atomic<u32>, 132>;
 @group(0) @binding(9) var<storage, read> VAPOR: array<f32>;
 #include "sphere/air/curl.wgsl"
+#include "sphere/air/lean.wgsl"
 #include "render/range.wgsl"
 
 // Field V.field (src/problems/types.ts AIR_FIELDS) in layer k over cell c, whose middle is at pressure p.
@@ -29,6 +30,10 @@ fn layer_value(c: u32, k: u32, p: f32, ps: f32) -> f32 {
     case 4u { return length(v); }
     case 5u { return (r.x * v.y - r.y * v.x) / max(length(r.xy), 1.0e-6); }
     case 6u { return v.z / max(length(r.xy), 1.0e-6); }
+    case 7u {
+      if (VERTICAL) { return climb(q); }
+      return 0.0;
+    }
     case 11u { return curl_div(c, q).x; }
     case 12u { return curl_div(c, q).y; }
     case 54u {

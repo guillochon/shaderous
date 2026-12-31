@@ -22,7 +22,7 @@ import { DiagHistory, drawFull, drawSpark, fmt3 } from './diag_plot';
 import { BODY_FIELDS, DIAG_ROWS, diagColumns, diagRow, SINK_FIELDS, type DiagGroup } from './diag_rows';
 import { airMeasure, fieldMeasure, readout, type Measure, type Readout } from './units_view';
 import { drawAirColumn, drawAirSection, drawZonalWind } from './air_view';
-import { airLayers } from '../sphere/flows';
+import { airLayers, risingAir } from '../sphere/flows';
 import { unzoomedMap, zoomAt } from '../sphere/grid';
 import { unitOf, type DisplaySystem } from '../units/units';
 import { ASTRO } from '../units/constants';
@@ -1873,7 +1873,7 @@ function syncControls() {
     if (hyperVol.on) $(`row-cut${a}`).hidden = true;
   });
   $<HTMLInputElement>('cuttilt').value = String(hyperCut.tilt);
-  const noField = (i: number) => (HYPER_VELOCITY_FIELDS.includes(i) && HYPER_VELOCITY_FIELDS.indexOf(i) >= extraAxes) || (i === 7 && two) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
+  const noField = (i: number) => (HYPER_VELOCITY_FIELDS.includes(i) && HYPER_VELOCITY_FIELDS.indexOf(i) >= extraAxes) || (i === 7 && two && !globe) || (i === 14 && cfg.amrLevels === 0) || (i === 21 && (cfg.amrLevels === 0 || cfg.timeBins === 0))
     || (i === 15 && !pulled) || (i === 17 && !self) || noHeat(i)
     || (globe ? !planetFields(cfg.problem)!.has(i) : i === POTENTIAL_VORTICITY_FIELD || i === LEVEL_HEIGHT_FIELD || i === VAPOR_FIELD || i === RAIN_FIELD)
     || (i === RAIN_FIELD && !!depth)
@@ -2219,7 +2219,7 @@ function resolveGrid(problem: Problem, n: number, ndim: 1 | 2 | 3, levels: numbe
   }
   // A globe: its own menu of grids, the largest that fits below the one asked for.
   if (problem.globe) {
-    const fit = GLOBE_RES.filter((m) => m <= n && globeBytes(m, problem.globe!.layers) <= memoryBudget());
+    const fit = GLOBE_RES.filter((m) => m <= n && globeBytes(m, problem.globe!.layers, problem.globe!.vertical) <= memoryBudget());
     return { n: fit.length ? fit[fit.length - 1] : GLOBE_RES[0], ndim: 2 as const, levels: 0 };
   }
   if (ndim === 1 && !problem.supports1d) ndim = 2;
@@ -3642,7 +3642,7 @@ const setupHost: SetupHost = {
   memory(spec) {
     const d = spec.domain ?? {};
     const [n, ndim, levels] = [d.n ?? cfg.n, d.ndim ?? cfg.ndim, d.amr ?? cfg.amrLevels];
-    if (d.globe) return { need: globeBytes(n, airLayers(d.globe)), budget: memoryBudget() };
+    if (d.globe) return { need: globeBytes(n, airLayers(d.globe), risingAir(d.globe)), budget: memoryBudget() };
     // A box of more dimensions: its own buffers (src/hyper/sim_n.ts).
     if (d.hyper) {
       const store = { energy: (spec.physics?.eos ?? 'ideal') !== 'barotropic', half: d.hyper.precision === 'f16' };

@@ -14,6 +14,9 @@ What changed in each release of Shaderous. A release's section here is the body 
   Settings `domain.globe.flow` `forecast`, `back` and `cycle`; docs/numerics.md section 33. It is an experiment, and no replacement for an official forecast.
 - **Use my location.** A crosshair button beside the latitude and longitude of `local-forecast` and `hurricane-atlantic` fills in where you are. The browser asks for permission when the button is pressed, and not before.
   Any setup that features a latitude and a longitude with `place` has it.
+- **Air that speeds up and down.** Any globe with layers of air can now drop hydrostatic balance: the setting `domain.globe.vertical` (*Vertical acceleration*) gives each surface between two layers a speed up of its own,
+  solved for in each column, so that cells of a few kilometers can carry updrafts. `local-forecast` uses it from the start; the other presets keep the balance. The new field *Wind, upward* shows it.
+  Checked against the linear equations of a gravity wave and with a rising warm bubble (`air-rise-reference`, `air-rise-wave`, `air-rise-bubble`; docs/numerics.md section 33).
 
 ### Changed
 

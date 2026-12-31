@@ -1,5 +1,5 @@
 // The air at one pressure or height, on the map of longitude and latitude (sphere/map.wgsl's layout): (the
-// ground's pressure, times the wind east and north, 0); (temperature in K, height in km or pressure, vapor in g/kg, 0);
+// ground's pressure, times the wind east, north and (where the air may speed up and down) up); (temperature in K, height in km or pressure, vapor in g/kg, 0);
 // and the vorticity, potential vorticity and divergence, and a 2, which tells the display pass what it is, plus the rain in mm a day.
 #include "sphere/air/common.wgsl"
 @group(0) @binding(1) var<storage, read> U: array<vec4<f32>>;
@@ -14,6 +14,7 @@
 @group(0) @binding(10) var M3: texture_storage_3d<rgba32float, write>;
 @group(0) @binding(11) var<storage, read> VAPOR: array<f32>;
 #include "sphere/air/curl.wgsl"
+#include "sphere/air/lean.wgsl"
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -71,7 +72,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   e = normalize(e);
   let ps = 1.0 + PS[c];
   let at = vec3<i32>(vec2<i32>(gid.xy), 0);
-  textureStore(M1, at, vec4<f32>(ps, ps * dot(v, e), ps * dot(v, cross(r, e)), 0.0));
+  var up = 0.0;
+  if (VERTICAL) { up = mix(climb(q0), climb(q1), w); }
+  textureStore(M1, at, vec4<f32>(ps, ps * dot(v, e), ps * dot(v, cross(r, e)), ps * up));
   textureStore(M2, at, vec4<f32>(temp, select(here.y / A.gravity, exp(here.x), high), 1000.0 * vapor, 0.0));
   textureStore(M3, at, vec4<f32>(cd.x, pv, cd.y, 2.0 + rain));
 }

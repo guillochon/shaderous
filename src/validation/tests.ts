@@ -51,6 +51,7 @@ import { FRAME_TESTS } from './frames';
 import { HYPER_TESTS } from './hyper';
 import { GLOBE_TESTS } from './globe';
 import { AIR_TESTS } from './air';
+import { AIR_RISE_TESTS } from './air_rise';
 import { cavityError, GHIA_RE100, LIQUID_TESTS } from './liquid';
 import { ANEOS_TESTS } from './aneos';
 import { PSPLIT_TESTS } from './psplit';
@@ -4880,6 +4881,7 @@ export const TESTS: TestDef[] = [
   ...HYPER_TESTS,
   ...GLOBE_TESTS,
   ...AIR_TESTS,
+  ...AIR_RISE_TESTS,
 ];
 
 export async function runTest(gpu: Gpu, id: string): Promise<TestResult> {

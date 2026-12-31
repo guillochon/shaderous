@@ -9,6 +9,7 @@ import { setLoadStage } from '../gpu/progress';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
 import { remapEvery, standardColumn } from '../reference/atmosphere';
+import { riseGravity } from '../reference/rise';
 import { type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { airLevels, airMeans, meanExner, vaporStart, type AirLevel, type AirSpec } from './air';
 import { driveOf, driveTable } from './drive';
@@ -53,6 +54,9 @@ export interface AirColumn {
 const PASSES = ['air/columns_now', 'air/columns_half', 'air/rates', 'reduce', 'air/predict', 'air/flux', 'air/carry', 'air/force', 'air/due', 'air/shift', 'air/remap', 'air/copy', 'air/drive', 'air/map', 'air/diag', 'air/section', 'air/index', 'air/lift', 'air/spread', 'air/volume'] as const;
 /** Those that only moist air has. */
 const WATER = ['air/vapor_side', 'air/vapor_carry', 'air/vapor_remap', 'air/vapor_copy', 'air/mix_rate', 'air/mix', 'air/moist'] as const;
+/** Those of air that may speed up and down (AirSpec.vertical). */
+const RISING = ['air/rise_stand_now', 'air/rise_stand_half', 'air/rise_side', 'air/rise_carry', 'air/rise_solve', 'air/rise_remap'] as const;
+type RisingName = (typeof RISING)[number];
 type WaterName = (typeof WATER)[number];
 type PassName = (typeof PASSES)[number];
 
@@ -121,13 +125,16 @@ export class AirRun extends GlobeRun {
   private readonly parts: { uniform: GPUBuffer; count: number }[] = [];
   private readonly U: GPUBuffer[];
   private readonly H: GPUBuffer[];
-  private readonly b: Record<'phi' | 'half' | 'ps' | 'ground' | 'std' | 'cell' | 'sides' | 'side' | 'slope' | 'flux' | 'rates' | 'args' | 'diag' | 'order' | 'mean' | 'drive' | 'driveTable', GPUBuffer>;
+  private readonly b: Record<'phi' | 'tops' | 'half' | 'ps' | 'ground' | 'std' | 'cell' | 'sides' | 'side' | 'slope' | 'flux' | 'rates' | 'args' | 'diag' | 'order' | 'mean' | 'drive' | 'driveTable', GPUBuffer>;
   private readonly diagGroups: number;
   /** Moist air: its vapor, now and next, and that at the cells' sides. */
   private readonly wet: { V: GPUBuffer[]; side: GPUBuffer; around: GPUBuffer; uniform: GPUBuffer } | null;
   /** Its wind and vapor are done in one pass. */
   private readonly joined: boolean;
   private wp!: { p: Record<WaterName, Pipe>; parts: { side: GPUBindGroup[]; carry: GPUBindGroup[] }[]; remap: GPUBindGroup[]; copy: GPUBindGroup[]; rate: GPUBindGroup[]; mix: GPUBindGroup[]; column: GPUBindGroup[] };
+  /** Air that may speed up and down: its speeds up and what goes with them (air/rise.wgsl), those at the cells' sides, and what the wind brings. */
+  private readonly rise: { R: GPUBuffer; side: GPUBuffer; moved: GPUBuffer } | null;
+  private rp!: { p: Record<RisingName, Pipe>; now: GPUBindGroup[]; half: GPUBindGroup; parts: { side: GPUBindGroup[]; carry: GPUBindGroup }[]; solve: GPUBindGroup[]; remap: GPUBindGroup[] };
   private indexed = false;
   private ready = false;
   private p!: Record<PassName, Pipe> & { clock: Pipe; clockPreview: Pipe };
@@ -193,7 +200,9 @@ export class AirRun extends GlobeRun {
     const driven = drive && driveTable(drive);
     const table_ = driven?.table ?? new Float32Array(4);
     this.b = {
-      phi: this.buf('potentials', 8 * N),
+      // (And after them, where the air may speed up and down, two numbers a layer more: air/lean.wgsl.)
+      phi: this.buf('potentials', 8 * (N + (this.air.vertical ? 2 * Math.ceil(N / 2) : 0))),
+      tops: this.buf('tops', this.air.vertical ? 4 * N : 4),
       half: this.buf('half step', 8 * N),
       ps: this.buf('ground pressure and rain', 8 * cells),
       // (And after the heights the sea's temperature, where the water has a map of it.)
@@ -213,6 +222,7 @@ export class AirRun extends GlobeRun {
       driveTable: this.table('drive table', table_),
     };
     this.wet = this.air.moist ? { V: [0, 1].map((i) => this.buf(`vapor ${i}`, 4 * N)), side: this.buf('vapor at the sides', 24 * cells * this.count), around: this.buf('around the cells', 72 * cells), uniform: this.buf('water', MOIST_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST) } : null;
+    this.rise = this.air.vertical ? { R: this.buf('rising air', 16 * N), side: this.buf('rising air at the sides', 48 * cells * (this.count + 1)), moved: this.buf('rising air: carried', 16 * N) } : null;
     this.joined = AirRun.join && !!this.wet && gpu.device.limits.maxStorageBuffersPerShaderStage >= JOINED_BUFFERS;
   }
 
@@ -236,16 +246,16 @@ export class AirRun extends GlobeRun {
   }
 
   async buildHydro(): Promise<void> {
-    const { wet } = this;
-    const make = (n: string) => this.pass(n, n.startsWith('air/') ? { MOIST: wet ? 1 : 0 } : undefined, n in VAPOR_TOO ? (this.joined ? VAPOR_TOO[n] : NOTHING) : undefined);
-    const [clocks, pipes, water] = await Promise.all([this.clocks(), Promise.all(PASSES.map(make)), Promise.all((wet ? WATER : []).map(make))]);
+    const { wet, rise } = this;
+    const make = (n: string) => this.pass(n, n.startsWith('air/') ? { MOIST: wet ? 1 : 0, VERTICAL: rise ? 1 : 0 } : undefined, n in VAPOR_TOO ? (this.joined ? VAPOR_TOO[n] : NOTHING) : undefined);
+    const [clocks, pipes, water, rising] = await Promise.all([this.clocks(), Promise.all(PASSES.map(make)), Promise.all((wet ? WATER : []).map(make)), Promise.all((rise ? RISING : []).map(make))]);
     if (this.destroyed) return;
     this.p = { ...(Object.fromEntries(PASSES.map((n, i) => [n, pipes[i]])) as Record<PassName, Pipe>), clock: clocks[0], clockPreview: clocks[1] };
     const { U, H, b, p } = this;
     const bind = (name: PassName, r: Record<number, GPUBuffer | GPUTextureView>, uniform = this.parts[0].uniform) => bindGroupUsed(this.device, p[name], { 0: uniform, ...r });
     const both = (make: (q: number) => GPUBindGroup) => [0, 1].map(make);
     const [m0, m1, m2] = this.maps();
-    const columns = { 3: b.ground, 4: b.std, 5: b.phi, 6: b.ps };
+    const columns = { 3: b.ground, 4: b.std, 5: b.phi, 6: b.ps, 7: b.tops };
     this.g = {
       columns: both((q) => bind('air/columns_now', { 1: U[q], 2: H[q], ...columns })),
       half: bind('air/columns_half', { 1: b.half, ...columns }),
@@ -286,6 +296,24 @@ export class AirRun extends GlobeRun {
         rate: both((q) => group('air/mix_rate', { 1: U[q], 2: this.clock, 3: wet.around, 4: b.cell, 5: b.half, 6: wet.uniform })),
         mix: both((q) => group('air/mix', { 1: U[q], 2: H[q], 3: V[q], 4: wet.around, 5: b.half, 6: U[1 - q], 7: H[1 - q], 8: V[1 - q] })),
         column: both((q) => group('air/moist', { 1: U[q], 2: H[q], 3: V[q], 4: this.clock, 5: b.cell, 6: b.ps, 7: b.half, 8: b.ground, 9: wet.uniform })),
+      };
+    }
+    if (rise) {
+      const { R, side, moved } = rise;
+      const r = Object.fromEntries(RISING.map((n, i) => [n, rising[i]])) as Record<RisingName, Pipe>;
+      const group = (name: RisingName, r_: Record<number, GPUBuffer>, uniform = this.parts[0].uniform) => bindGroupUsed(this.device, r[name], { 0: uniform, ...r_ });
+      const stand = { 3: b.tops, 4: b.std, 5: b.phi, 6: R };
+      this.rp = {
+        p: r,
+        now: both((q) => group('air/rise_stand_now', { 1: U[q], 2: H[q], ...stand })),
+        half: group('air/rise_stand_half', { 1: b.half, ...stand }),
+        parts: this.parts.map(({ uniform }) => ({
+          side: both((q) => group('air/rise_side', { 1: U[q], 2: R, 3: this.clock, 4: b.cell, 5: side }, uniform)),
+          carry: group('air/rise_carry', { 1: R, 2: this.clock, 3: b.cell, 4: b.sides, 5: b.flux, 6: side, 7: moved }, uniform),
+        })),
+        // (Of the new state.)
+        solve: both((q) => group('air/rise_solve', { 1: U[q], 2: H[q], 3: b.tops, 4: b.std, 5: b.phi, 6: R, 7: this.clock, 8: moved })),
+        remap: both((q) => group('air/rise_remap', { 1: U[q], 2: b.half, 3: R })),
       };
     }
     this.airVolume = new AirVolume({ device: this.device, n: this.grid.n, cells: this.grid.cells, uniform: this.parts[0].uniform, find: this.globeFind, U, H, V: wet?.V, phi: b.phi, std: b.std, cell: b.cell, pipes: { lift: p['air/lift'], spread: p['air/spread'], volume: p['air/volume'] } }, this.topOfView() / this.radiusKm());
@@ -343,6 +371,7 @@ export class AirRun extends GlobeRun {
       d.queue.writeBuffer(this.wet.around, 0, aroundTable(grid, m.ground, air));
       d.queue.writeBuffer(this.b.ps, 0, new Float32Array(2 * grid.cells));
     }
+    if (this.rise) d.queue.writeBuffer(this.rise.R, 0, new Float32Array(4 * grid.cells * K));
     this.loadSaved();
     const drive = driveOf(air);
     if (drive) d.queue.writeBuffer(this.b.drive, 0, driveTable(drive).uniform);
@@ -364,6 +393,11 @@ export class AirRun extends GlobeRun {
       d.queue.writeBuffer(this.U[0], 16 * N * k, u);
       d.queue.writeBuffer(this.H[0], 4 * N * k, rows[4] as Float32Array<ArrayBuffer>);
       if (this.wet) d.queue.writeBuffer(this.wet.V[0], 4 * N * k, saved(`vapor.${k}`) as Float32Array<ArrayBuffer>);
+      // (A file of air in balance has no speeds up: it goes on from rest.)
+      if (this.rise && this.cfg.restart!.globe!.info.rows.includes('rise.0')) {
+        const [w, zeta] = [saved(`rise.${k}`), saved(`zeta.${k}`)];
+        d.queue.writeBuffer(this.rise.R, 16 * N * k, Float32Array.from({ length: 4 * N }, (_, i) => (i % 4 === 0 ? w[i >> 2] : i % 4 === 1 ? zeta[i >> 2] : 0)));
+      }
     }
     if (this.wet) d.queue.writeBuffer(this.b.ps, 4 * N, saved('rain') as Float32Array<ArrayBuffer>);
   }
@@ -372,7 +406,8 @@ export class AirRun extends GlobeRun {
     const K = this.air.layers;
     const { u, h } = await this.readState();
     const wet = await this.readWater();
-    const each = wet ? 6 : 5;
+    const rise = await this.readRise();
+    const each = 5 + (wet ? 1 : 0) + (rise ? 2 : 0);
     const cells = new Float32Array((each * K + (wet ? 1 : 0)) * N);
     const rows: string[] = [];
     for (let k = 0; k < K; k++) {
@@ -380,7 +415,8 @@ export class AirRun extends GlobeRun {
       for (let c = 0; c < N; c++) for (let i = 0; i < 4; i++) cells[at + i * N + c] = u[4 * (k * N + c) + i];
       cells.set(h.subarray(k * N, (k + 1) * N), at + 4 * N);
       if (wet) cells.set(wet.q.subarray(k * N, (k + 1) * N), at + 5 * N);
-      rows.push(...AIR_ROWS.map((r) => `${r}.${k}`), ...(wet ? [`vapor.${k}`] : []));
+      if (rise) [rise.w, rise.zeta].forEach((x, i) => cells.set(x.subarray(k * N, (k + 1) * N), at + (each - 2 + i) * N));
+      rows.push(...AIR_ROWS.map((r) => `${r}.${k}`), ...(wet ? [`vapor.${k}`] : []), ...(rise ? [`rise.${k}`, `zeta.${k}`] : []));
     }
     if (wet) {
       cells.set(wet.rain, each * K * N);
@@ -397,7 +433,7 @@ export class AirRun extends GlobeRun {
       new Uint32Array(b, 0, 8).set([grid.cells, grid.edges, air.layers, WG * 65535, first, part.count, remapEvery(air), AIR_BANDS]);
       // (Ertel's potential vorticity, g (f + zeta) d theta / dp, from a rate per day, p in units of 1e5 Pa and
       // cp theta: in units of 1e-6 K m^2 / (kg s). Gravity in m/s^2 is its potential a meter over a speed squared.)
-      new Float32Array(b, 32, 8).set([air.radius, air.omega, air.kappa, air.wave, air.cp, air.gravity * 1000, ((air.gravity / air.speed ** 2) * 1e6) / (86400 * 1e5 * air.cp), 0]);
+      new Float32Array(b, 32, 8).set([air.radius, air.omega, air.kappa, air.wave, air.cp, air.gravity * 1000, ((air.gravity / air.speed ** 2) * 1e6) / (86400 * 1e5 * air.cp), riseGravity(air)]);
       new Uint32Array(b, 64, 2).set(this.displayDims.slice(0, 2));
       new Float32Array(b, 80, 2).set(level.by === 'height' ? [1, level.at * 1000 * air.gravity] : [0, level.at / 1000]);
       new Float32Array(b, 88, 2).set([this.topOfView() * 1000 * air.gravity, airVolumeDims(grid.n)[2]]);
@@ -438,8 +474,14 @@ export class AirRun extends GlobeRun {
     pass.setBindGroup(0, group);
     pass.dispatchWorkgroups(...groups(items));
   }
+  private rising(pass: GPUComputePassEncoder, name: RisingName, group: GPUBindGroup, items: number) {
+    pass.setPipeline(this.rp.p[name]);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(...groups(items));
+  }
   private encodeColumns(pass: GPUComputePassEncoder) {
     this.run(pass, 'air/columns_now', this.g.columns[this.cur], this.grid.cells);
+    if (this.rise) this.rising(pass, 'air/rise_stand_now', this.rp.now[this.cur], this.grid.cells);
   }
 
   protected encodeMap(pass: GPUComputePassEncoder) {
@@ -471,17 +513,27 @@ export class AirRun extends GlobeRun {
           this.water(pass, 'air/vapor_side', this.wp.parts[j].side[q], grid.cells * part.count);
           this.water(pass, 'air/vapor_carry', this.wp.parts[j].carry[q], grid.cells * part.count);
         }
+        if (this.rise) {
+          this.rising(pass, 'air/rise_side', this.rp.parts[j].side[q], grid.cells * (part.count + 1));
+          this.rising(pass, 'air/rise_carry', this.rp.parts[j].carry, grid.cells * part.count);
+        }
       });
+      if (this.rise) {
+        this.run(pass, 'air/columns_now', g.columns[1 - q], grid.cells);
+        this.rising(pass, 'air/rise_solve', this.rp.solve[1 - q], grid.cells);
+      }
       this.run(pass, 'air/columns_half', g.half, grid.cells);
+      if (this.rise) this.rising(pass, 'air/rise_stand_half', this.rp.half, grid.cells);
       this.run(pass, 'air/force', g.force[q], N);
       // The hand-over, where it is due: into the old state's buffers, and back.
       this.run(pass, 'air/due', g.due, 1);
-      const turn = (name: PassName | WaterName, group: GPUBindGroup, at: number) => {
-        pass.setPipeline(name in this.p ? this.p[name as PassName] : this.wp.p[name as WaterName]);
+      const turn = (name: PassName | WaterName | RisingName, group: GPUBindGroup, at: number) => {
+        pass.setPipeline(({ ...this.p, ...this.wp?.p, ...this.rp?.p } as Record<string, Pipe>)[name]);
         pass.setBindGroup(0, group);
         pass.dispatchWorkgroupsIndirect(this.b.args, at);
       };
       turn('air/shift', g.shift[1 - q], 0);
+      if (this.rise) turn('air/rise_remap', this.rp.remap[1 - q], 0);
       turn('air/remap', g.remap[1 - q], 12);
       if (this.wet) turn('air/vapor_remap', this.wp.remap[1 - q], 12);
       turn('air/copy', g.copy[q], 12);
@@ -521,6 +573,13 @@ export class AirRun extends GlobeRun {
     const q = this.cur;
     const [u, h] = await Promise.all([this.readBuffer(this.U[q]), this.readBuffer(this.H[q])]);
     return { u, h };
+  }
+
+  /** Air that may speed up and down: at the top of each layer from the top, its speed up and zeta (src/reference/rise.ts), two numbers a cell. */
+  async readRise(): Promise<{ w: Float32Array; zeta: Float32Array } | null> {
+    if (!this.rise) return null;
+    const r = await this.readBuffer(this.rise.R);
+    return { w: r.filter((_, i) => i % 4 === 0), zeta: r.filter((_, i) => i % 4 === 1) };
   }
 
   /** Moist air: the share of vapor, layer by layer from the top, and the rain on each cell, mm a day. */
@@ -587,7 +646,7 @@ export class AirRun extends GlobeRun {
   }
 
   protected own(): GPUBuffer[] {
-    return [...this.U, ...this.H, ...Object.values(this.b), ...(this.wet ? [...this.wet.V, this.wet.side, this.wet.around, this.wet.uniform] : []), ...this.parts.map((p) => p.uniform)];
+    return [...this.U, ...this.H, ...Object.values(this.b), ...(this.rise ? Object.values(this.rise) : []), ...(this.wet ? [...this.wet.V, this.wet.side, this.wet.around, this.wet.uniform] : []), ...this.parts.map((p) => p.uniform)];
   }
 
   destroy() {

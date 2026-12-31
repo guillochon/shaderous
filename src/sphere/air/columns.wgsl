@@ -4,6 +4,7 @@
 @group(0) @binding(3) var<storage, read> GROUND: array<f32>;
 @group(0) @binding(4) var<storage, read> STD: array<Std>;
 @group(0) @binding(5) var<storage, read_write> PHI: array<vec2<f32>>; // potential, Pi
+@group(0) @binding(7) var<storage, read_write> TOPS: array<f32>;      // where the air may speed up and down: the potential of each layer's top
 @group(0) @binding(6) var<storage, read_write> PS: array<f32>;        // the ground's pressure, less 1
 
 // (1 + x)^kappa - 1, by series, which keeps the digits of a small x.
@@ -53,5 +54,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dh = h - s.h;
     PHI[q] = vec2<f32>(f + dh * (s.e - s.pi) + h * (x.x - x.y), x.y);
     f += dh * (s.e - above.y) + h * (x.x - above.x);
+    if (VERTICAL) { TOPS[q] = f; }
   }
 }

@@ -32,6 +32,8 @@ export interface GlobeSpec {
   layers?: number;
   /** ... and whether that air holds water. */
   moist?: boolean;
+  /** ... and whether it may speed up and down (AirSpec.vertical). */
+  vertical?: boolean;
   /** The planet can be shown as it looks from space (render/earth.wgsl): its radius in km, and whether its land is the Earth's (else it is all sea). */
   space?: { km: number; earth: boolean };
   /** The air is the Earth's real weather (src/sphere/forecast.ts): fetches it, which `air` needs done first, and says when it starts (null before that) and for which place (degrees). */
@@ -240,7 +242,13 @@ const MOIST_FIELDS: ReadonlyMap<number, string> = new Map([...AIR_FIELDS, [VAPOR
 /** One layer over uneven ground has a surface whose height is not its depth. */
 const HILLY_FIELDS: ReadonlyMap<number, string> = new Map([...GLOBE_FIELDS, [LEVEL_HEIGHT_FIELD, 'Height of the surface']]);
 /** The fields a planet shows, by its kind; null for a run that is not on one. */
-export const planetFields = (p: { globe?: { air?: unknown; ground?: unknown; moist?: boolean } } | undefined): ReadonlyMap<number, string> | null => (p?.globe ? (p.globe.air ? (p.globe.moist ? MOIST_FIELDS : AIR_FIELDS) : p.globe.ground ? HILLY_FIELDS : GLOBE_FIELDS) : null);
+export function planetFields(p: { globe?: { air?: unknown; ground?: unknown; moist?: boolean; vertical?: boolean } } | undefined): ReadonlyMap<number, string> | null {
+  const g = p?.globe;
+  if (!g) return null;
+  if (!g.air) return g.ground ? HILLY_FIELDS : GLOBE_FIELDS;
+  const fields = g.moist ? MOIST_FIELDS : AIR_FIELDS;
+  return g.vertical ? new Map([...fields, [7, 'Wind, upward']]) : fields;
+}
 export const QUANTUM_GROUP = 'Wavefunction';
 /** Those shown for a star whose metric evolves beside its gas (SimConfig.metric.together): the lapse, chi, the size of the shift. */
 export const SPACETIME_STAR_FIELDS: readonly number[] = [43, 44, 46];

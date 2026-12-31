@@ -246,7 +246,7 @@ export const AIR_TESTS: TestDef[] = [
   {
     id: 'air-restart',
     name: 'Planet: saved, read back from its file and gone on with',
-    criterion: 'Moist air driven over the Earth\'s land (n = 16, 10 layers), a layer of fluid with dye and a mountain (n = 16), and one stirred by random eddies (n = 16), each saved after 21 steps to an .athdf file, read back and stepped 21 more: every number of the state is within 2e-6 of the largest of its kind in the run that went on, at the same time and step',
+    criterion: 'Moist air driven over the Earth\'s land (n = 16, 10 layers), the same where it may speed up and down, a layer of fluid with dye and a mountain (n = 16), and one stirred by random eddies (n = 16), each saved after 21 steps to an .athdf file, read back and stepped 21 more: every number of the state is within 2e-6 of the largest of its kind in the run that went on, at the same time and step',
     async run(gpu) {
       const m: Record<string, number> = {};
       let pass = true;
@@ -254,6 +254,7 @@ export const AIR_TESTS: TestDef[] = [
       const air = airFlow({ flow: 'climate', moist: true, terrain: 'earth', layers: 10 });
       const problems = {
         air: airProblem(air, 5),
+        rising: airProblem({ ...air, vertical: true }, 5),
         stirred: globeProblem({ ...water, forcing: { ...NO_FORCING, stir: 1e-3, eddies: 12 } }, 5),
         layer: globeProblem({ ...water, dye: (_x, _y, z) => (z > 0 ? 1 : 0) }, 5),
       };

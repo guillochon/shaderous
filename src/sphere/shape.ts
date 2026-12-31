@@ -29,10 +29,12 @@ export function airVolumeBytes(n: number): number {
  * Bytes a globe takes on the GPU: 624 a cell for its state, fluxes and tables, and the map's. Air in many layers
  * (src/sphere/air_run.ts): 56 a cell and layer, up to 256 MB for the sides of the layers in hand, and 450 a cell for its tables, and the view in depth's.
  */
-export function globeBytes(n: number, layers = 0): number {
+export function globeBytes(n: number, layers = 0, vertical = false): number {
   const [w, h] = globeMap(n);
   const cells = 10 * n * n + 2;
-  if (layers) return 56 * cells * layers + Math.max(264 * cells, Math.min(264 * cells * layers, 2 ** 28)) + 522 * cells + 52 * w * h + airVolumeBytes(n);
+  // (Air that may speed up and down keeps 44 bytes more, and 48 at the sides of each layer in hand and the one below.)
+  const rising = vertical ? 44 * cells * layers + 48 * cells * (Math.min(layers, 2 ** 28 / (264 * cells)) + 1) : 0;
+  if (layers) return rising + 56 * cells * layers + Math.max(264 * cells, Math.min(264 * cells * layers, 2 ** 28)) + 522 * cells + 52 * w * h + airVolumeBytes(n);
   return 624 * (10 * n * n + 2) + 52 * w * h;
 }
 

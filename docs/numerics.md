@@ -6549,7 +6549,7 @@ at the size of a cell.
 ## 33. A planet's air in many layers
 
 `src/sphere/air.ts`, `src/sphere/air_run.ts`, `src/reference/atmosphere.ts`. Where [§32](#32-weather-on-a-globe) has one
-layer, this has 5 to 60 (30 by default) of air in hydrostatic balance. The surfaces between them move with
+layer, this has 5 to 60 (30 by default) of air in hydrostatic balance, or free to speed up and down (below). The surfaces between them move with
 the air, as in [Lin (2004)](https://doi.org/10.1175/1520-0493(2004)132%3C2293:AVLFDC%3E2.0.CO;2). A layer carries
 its mass $`\delta p`$, its momentum and its heat $`H = c_p\theta`$ over the same grid, with the same fits:
 
@@ -6615,6 +6615,45 @@ changed the largest wind by less than 0.02 m/s, and straight lines in place of t
 | $`n = 128`$ (56 km) | 998.9 | 982.1 | 939.1 | 1.0 |
 
   The south half has no push, so what appears there is the error of the grid.
+
+**Vertical acceleration** (`AirSpec.vertical`, the setting `domain.globe.vertical`; `src/reference/rise.ts`, `air/rise*.wgsl`). Hydrostatic balance gives the
+air no vertical inertia, which is right for motions much wider than they are tall. With this setting on, the surface at the top of each layer also has a speed up, $`w`$, and a
+potential of its own. That potential is kept as $`\zeta`$, its departure from the one in balance. The layers still carry their mass, so $`\pi`$, the weight of the air above, stays the
+coordinate ([Laprise 1992](https://doi.org/10.1175/1520-0493(1992)120%3C0197:TEEOMW%3E2.0.CO;2)). The pressure is $`p = \pi + p'`$, and
+
+```math
+\frac{D\Phi}{Dt} = g\,w, \qquad \frac{Dw}{Dt} = g\,\frac{\partial p'}{\partial\pi}, \qquad
+\frac{p'}{\bar\pi} = (1 + x)^{-\gamma} - 1, \qquad x = \frac{\Delta\zeta}{H\,\Delta\Pi} .
+```
+
+Here $`x`$ is how much thicker a layer is than in balance, and $`\Delta`$ runs from its lower surface to its upper one. The push along a layer becomes
+$`(1 + \partial p'/\partial\pi)\,\nabla\Phi + H\,\nabla\Pi`$, with the full pressure in $`\Pi`$. With $`\zeta = 0`$ it is the push above to the bit.
+
+- *Along the layers* half of each layer's mass flux carries $`w`$ and $`\Phi`$ of the surface above it, and half those of the surface below, from the upwind side.
+- *Up and down*, sound crosses a layer in less than a step. The new $`w`$ of a column is therefore solved for together, a system with three diagonals. The new pressure counts for 0.6 and
+  the old one for 0.4, which damps sound a little.
+- *The hand-over* puts $`w`$ and $`\zeta`$ on the standard surfaces by cubics held between the two values around each.
+- The surface at the ground stays on the ground, so its $`\zeta`$ is 0. The top of the air is free.
+- *A layer's own potential* takes the share $`s`$ of $`\zeta`$ from its upper surface and $`1 - s`$ from its lower one, with
+
+```math
+s = \frac{\kappa}{1 - \kappa}\,\frac{\bar\Pi}{\Delta\Pi}\left[1 - \left(\frac{\bar\Pi}{\Pi_{\rm low}}\right)^{1/\kappa - 1}\right], \qquad \kappa = R/c_p,
+```
+
+  where $`\bar\Pi`$ is the mean in the layer and $`\Pi_{\rm low}`$ that at its lower surface. This is a half in thin layers. Only with this share does the push along a layer give back the energy that the push on its
+  surfaces takes, to first order. With the share that the hydrostatic potential has, which differs most in the thick top layer, still air gained energy without end: on cells of 7 km with 30 layers the speed of the top surface
+  grew fivefold an hour, whatever the step. A forecast looked right for four hours and was 7 hPa off after six.
+
+**Checked** (`src/validation/air_rise.ts`, `tests/unit/air_rise.test.ts`), on planets a few tens of kilometers across, where the air rises as fast as it blows:
+
+- The GPU agrees with the reference to $`2\times10^{-7}`$ in mass, $`1.4\times10^{-4}`$ in momentum and $`5\times10^{-5}`$ in $`w`$, and with moisture to 0.003 in a $`w`$ of 0.2 m/s
+  (`air-rise-reference`). How the layers are grouped changes no bit.
+- *A gravity wave* (`air-rise-wave`) about as long as the air is deep, 14 km from crest to crest on a planet 10 km in radius, against the linear equations solved in one fine column. The error over ten minutes is 3.8% of the
+  largest $`w`$ at $`n = 8`$ with 30 layers, 2.2% at $`n = 32`$ with 30, 1.1% with 60 and 1.2% with 120.
+- *A warm bubble* (`air-rise-bubble`), 2 km in radius and 2 K warmer than stirred air (its shape is that of [Bryan & Fritsch 2002](https://doi.org/10.1175/1520-0493(2002)130%3C2917:ABSFMN%3E2.0.CO;2), though round, not a cylinder).
+  At 227 m with 40 layers it rises at up to 8.2, 13.4, 15.8, 17.8 and 18.1 m/s after 200 to 1000 s, and energy is kept to $`3\times10^{-6}`$.
+- On cells much wider than the air is deep the winds are those of the hydrostatic solver to 0.05 m/s of 30, and air at rest over a hill moves no faster.
+- Small random speeds in still air fade.
 
 **Heating, drag and mixing** (`src/sphere/drive.ts`, `air/drive.wgsl`; the flows `climate` and `hotair`). After each step a pass
 takes every column by itself. The temperature is pulled toward $`T_{\rm eq} = \max(T_{\min}, T_0(\Pi) + T_1(\Pi)\,s)`$, with $`T_0`$ and $`T_1`$ from a
@@ -6708,6 +6747,19 @@ $`2\times10^{-5}`$ in vapor and $`8\times10^{-4}`$ in rain (`air-water-reference
   The sea keeps the analysis's temperature, carried on under the land for coasts that lie elsewhere in the run (`AirMoist.surface`: a temperature for each cell, 0 on land). Land gives neither heat nor vapor, and
   slows the wind with a drag coefficient of 0.0058, that of a roughness of 0.4 m at the height of the lowest layer's middle, 75 m. (With the sea's, 0.0007 to 0.002, the wind over San Diego was some twice that of the published forecasts.)
 
+  Checked against other forecasts begun at the same hour, 12 UTC on December 31, 2026, before a rainstorm (not against gauges). Rain over 48 hours, in mm, with vertical acceleration:
+
+  | | this run | GFS (0.25° files) | RRFS (3 km) |
+  |---|---|---|---|
+  | San Diego | 21 | 42 | 51 |
+  | Mount Laguna | 27 | 41 | 93 |
+  | Palomar Mountain | 84 | 59 | 85 |
+  | Los Angeles | 96 | 136 | 92 |
+  | mean over 32.55–33.4° N, 117.4–116.3° W (most of San Diego County) | 45 | 49 | 56 |
+
+  In hydrostatic balance the same run gave San Diego 24 mm: at 7 km the balance hardly matters there. San Diego's wettest six hours ended at hour 36, and at hour 42 in the two others. A step takes
+  some 1.7 times as long with vertical acceleration.
+
 **A zoomed-in grid** (`zoomOn`, `zoomedMap` in `src/sphere/grid.ts`; `domain.globe.zoom`, `zoomLat`, `zoomLon`). The corners of the Goldberg grid can be drawn toward one place by the transformation of Schmidt (1977), as in
 [Harris, Lin & Tu (2016)](https://doi.org/10.1175/JCLI-D-15-0389.1). With $`\mu`$ the cosine of the angle from the place and $`F = 1/z^2`$ for a zoom $`z`$,
 
@@ -6759,9 +6811,10 @@ The puffs are decoration: only how many there are comes from the run. Rain shows
 from 20 dBZ on. The rate is the mean of the last three hours. *Tilt* (`view.tilt`) leans the camera of any globe over the place in the middle of the view. The test `air-sky` compares
 the humidity and the rain that the clouds are drawn from with the state.
 
-**Limits.** Hydrostatic: no vertical acceleration, which is right at spacings above some 10 km. Only the driven flows are heated,
+**Limits.** Without the setting for it there is no vertical acceleration, which is right at spacings above some 10 km. With it, $`w`$ is not mixed sideways or near the ground, heating changes the layers' heat but not their $`\zeta`$, and
+nothing soaks up the waves that reach the top of the air. Only the driven flows are heated,
 so the jets of `storms` run down and nothing renews them. No clouds (the view from space draws them from the humidity), ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes: a storm put into many layers would need a temperature in balance with its wind at every height, or it rings.
-A state file holds each layer's mass, momentum and heat, and the vapor and rain of moist air, as section 32 says of one layer; its map is at the level the view is cut at.
+A state file holds each layer's mass, momentum and heat, its $`w`$ and $`\zeta`$ if it has them, and the vapor and rain of moist air, as section 32 says of one layer; its map is at the level the view is cut at.
 
 ## 34. Boxes of four to six dimensions
 

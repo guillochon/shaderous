@@ -16,7 +16,7 @@ struct Air {
   cp: f32,         // per kelvin
   gravity: f32,    // times a kilometer of height
   pvu: f32,        // potential vorticity: units of 1e-6 K m^2 / (kg s) in the code's
-  _pad: f32,
+  rise: f32,       // how fast a potential grows at an upward speed of 1 (g)
   map: vec4<u32>,  // the map's width and height
   level: vec4<f32>, // what the map shows: 0 the pressure y, 1 the height y (as a potential); the view in depth (lift.wgsl): the potential at its top, and how many heights
 }
@@ -41,5 +41,7 @@ struct Side {
 const NONE = 0xffffffffu;
 // Moist air (src/sphere/moist.ts): HEAT is cp times the virtual potential temperature, and the temperature it gives is divided by this.
 override MOIST: bool = false;
+// Whether the air may speed up and down (rise.wgsl), or every column is in hydrostatic balance.
+override VERTICAL: bool = false;
 fn wet(vapor: f32) -> f32 { return select(1.0, 1.0 + 0.608 * vapor, MOIST); }
 fn item(gid: vec3<u32>) -> u32 { return gid.x + gid.y * A.row; }

@@ -566,6 +566,11 @@
        "title": "Water in the air",
        "description": "The air holds water vapor. It rains where there is too much for its temperature, and the heat that this frees makes storms stronger. The sea gives back vapor and heat, and land gives none. Without it the air is dry"
       },
+      "vertical": {
+       "type": "boolean",
+       "title": "Vertical acceleration",
+       "description": "The air can speed up and down, as it does in thunderstorms, over steep mountains and wherever the cells are smaller than about 10 km. Off: the pressure at every height is the weight of the air above it, as in models of the whole globe. That hardly differs in larger cells, and each step takes some 60% of the time"
+      },
       "sea": {
        "type": "number",
        "title": "Sea (K)",

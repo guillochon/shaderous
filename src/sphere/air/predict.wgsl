@@ -11,6 +11,7 @@
 @group(0) @binding(8) var<storage, read_write> HALF: array<vec2<f32>>;
 // (Where a pass may bind enough buffers, the vapor's own values at the sides: src/sphere/air_run.ts VAPOR_TOO.)
 #include <vapor_bindings>
+#include "sphere/air/lean.wgsl"
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -23,6 +24,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let now = vec4<f32>(u.x, u.yzw / u.x);
   let h = HEAT[q];
   let f0 = PHI[q];
+  var lean0 = 0.0;
+  if (VERTICAL) { lean0 = lean(q); }
   var sx = vec4<f32>(0.0);
   var sy = vec4<f32>(0.0);
   var sz = vec4<f32>(0.0);
@@ -55,7 +58,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let hb = HEAT[b];
     let fb = PHI[b] - f0;
     // (The heat between the two cells: with one cell's alone, air at rest over a slope would move.)
-    let g = vec2<f32>(hb - h, fb.x + 0.5 * (h + hb) * fb.y);
+    var g = vec2<f32>(hb - h, fb.x + 0.5 * (h + hb) * fb.y);
+    if (VERTICAL) { g.y += 0.5 * (lean0 + lean(b)) * fb.x; }
     lo = min(lo, d);
     hi = max(hi, d);
     lo_h = min(lo_h, g.x);

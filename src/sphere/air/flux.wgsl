@@ -9,6 +9,7 @@
 @group(0) @binding(5) var<storage, read> HEAT: array<f32>;
 @group(0) @binding(6) var<storage, read_write> FLUX: array<f32>; // 5 a side
 
+#include "sphere/air/lean.wgsl"
 fn at(o: u32) -> vec4<f32> { return vec4<f32>(SIDE[o], SIDE[o + 1u], SIDE[o + 2u], SIDE[o + 3u]); }
 fn slope(o: u32) -> vec4<f32> { return vec4<f32>(SLOPE[o], SLOPE[o + 1u], SLOPE[o + 2u], SLOPE[o + 3u]); }
 
@@ -28,7 +29,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let qa = (A.first + k) * A.cells + s.a / 6u;
   let qb = (A.first + k) * A.cells + s.b / 6u;
   let f = PHI[qb] - PHI[qa];
-  let push = f.x + 0.5 * (HEAT[qa] + HEAT[qb]) * f.y + (SIDE[R + 5u] - SIDE[L + 5u]);
+  var push = f.x + 0.5 * (HEAT[qa] + HEAT[qb]) * f.y + (SIDE[R + 5u] - SIDE[L + 5u]);
+  if (VERTICAL) { push += 0.5 * (lean(qa) + lean(qb)) * f.x; }
   let un = 0.5 * (dot(l.yzw, n) + dot(r.yzw, n)) - 0.5 * push / A.wave;
   let left = un >= 0.0;
   let up = select(r, l, left);
