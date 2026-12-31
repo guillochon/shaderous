@@ -1,6 +1,6 @@
 // The vertical motion of the air that is not in hydrostatic balance (src/reference/rise.ts is the same on the CPU): what its
 // passes share. At the top surface of each layer: the speed up, w; zeta, the surface's potential less the one in balance; the acceleration
-// g dp'/dpi, less g; and the potential, less the standard column's (or, after the solve, zeta within the step).
+// g dp'/dpi, less g (and less the weight of cloud and drops, times what the solve then takes off); and the potential, less the standard column's (or, after the solve, zeta within the step).
 const RISE_NEW = 0.6;
 // (1 + x)^a - 1, which keeps the digits of a small x.
 fn grow(x: f32, a: f32) -> f32 {

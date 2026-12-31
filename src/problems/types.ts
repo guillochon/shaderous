@@ -34,6 +34,8 @@ export interface GlobeSpec {
   moist?: boolean;
   /** ... and whether it may speed up and down (AirSpec.vertical). */
   vertical?: boolean;
+  /** ... and whether its water makes clouds and falling rain (AirMoist.clouds). */
+  clouds?: boolean;
   /** The planet can be shown as it looks from space (render/earth.wgsl): its radius in km, and whether its land is the Earth's (else it is all sea). */
   space?: { km: number; earth: boolean };
   /** The air is the Earth's real weather (src/sphere/forecast.ts): fetches it, which `air` needs done first, and says when it starts (null before that) and for which place (degrees). */

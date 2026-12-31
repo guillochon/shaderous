@@ -576,6 +576,18 @@
        "title": "Vertical acceleration",
        "description": "The air can speed up and down, as it does in thunderstorms, over steep mountains and wherever the cells are smaller than about 10 km. Off: the pressure at every height is the weight of the air above it, as in models of the whole globe. That hardly differs in larger cells, and each step takes some 60% of the time"
       },
+      "clouds": {
+       "type": "boolean",
+       "title": "Clouds and falling rain",
+       "description": "Water that condenses makes clouds, which go with the wind. Cloud turns to rain, or to snow where it is cold, which falls through the air at its own speed and evaporates where the air is dry. Off: all that condenses reaches the ground at once, and there are no clouds"
+      },
+      "cooling": {
+       "type": "number",
+       "title": "Cooling to space (K a day)",
+       "description": "How fast the air cools by the heat it radiates to space, less the sunlight it takes in: the same at every place and hour under some 12 km. For the whole Earth it is about 1.1 K a day. Without it the air of a run grows warmer as rain heats it, and showers die out",
+       "minimum": 0,
+       "maximum": 5
+      },
       "sea": {
        "type": "number",
        "title": "Sea (K)",

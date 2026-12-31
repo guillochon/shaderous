@@ -6713,6 +6713,27 @@ Rain leaves columns top-heavy, so they are mixed as heated ones are, whether or 
 *Checked.* After 50 steps with rain, sea and mixing the GPU agrees with the float64 reference to $`7\times10^{-7}`$ in mass, $`4\times10^{-5}`$ in momentum, $`6\times10^{-6}`$ in heat,
 $`2\times10^{-5}`$ in vapor and $`8\times10^{-4}`$ in rain (`air-water-reference`).
 
+**Clouds and falling rain** (`src/sphere/drops.ts`, `air/drops.wgsl`, `air/drops_*.wgsl`; `domain.globe.clouds`, on in `local-forecast`) take the place of step 1. Two more shares of the air's
+mass go with the wind, as $`q`$ does: cloud $`q_c`$, too fine to fall, and drops $`q_r`$, which fall. The temperature alone says how much of each is frozen: cloud goes from water to ice between 0 and
+-20 °C, and drops from rain to snow between 2 and -2 °C. The warm rates are Kessler's, as [Klemp & Wilhelmson (1978)](https://doi.org/10.1175/1520-0469(1978)035%3C1070:TSOTDC%3E2.0.CO;2) and the
+[Fortran of DCMIP 2016](https://github.com/ClimateGlobalChange/DCMIP2016/blob/master/interface/kessler.f90) have them, and the cold ones those of
+[Khairoutdinov & Randall (2003)](https://doi.org/10.1175/1520-0469(2003)060%3C0607:CRMOTA%3E2.0.CO;2). In a step, layer by layer from the top:
+
+1. *Cloud to drops.* Above 1 g/kg of water, or 0.1 g/kg of ice, cloud turns to drops at a rate of 0.001 of the excess a second (for ice times $`e^{0.025(T - 273.16)}`$). Drops sweep up cloud at the rate $`2.2\,q_c q_r^{0.875}`$ for rain;
+   snow does at a similar rate for water, and a tenth of it for ice.
+2. *Fall.* Rain falls at $`36.34\,(0.001\rho q_r)^{0.1364}\sqrt{1.2/\rho}`$ m/s, some 5 m/s for a gram in a cubic meter, and snow at 1 to 2 m/s. The fall is upwind and implicit, one sweep down the column, so a long step cannot empty a layer of more than it has.
+3. *Vapor.* What is over saturation condenses, over ice where the cloud is frozen, and cloud evaporates in drier air. Drops evaporate at Kessler's rate, or for snow at that of diffusion from flakes, where no cloud is left.
+
+4. *Cooling* (`domain.globe.cooling`, 1.2 K a day in `local-forecast`; in `air/moist.wgsl`). The air loses heat to space at a set rate under 200 hPa, fading to none at 100. Averaged over the Earth the air radiates some 100 W/m² more than it
+   takes in ([Wild et al. 2015](https://doi.org/10.1007/s00382-014-2430-z)), which is 1.1 K a day over that mass. Without it a forecast's air grew warmer by about that against NOAA's.
+
+Condensing frees $`L`$ and evaporating takes it. The heat of freezing is left out: it is 13% of $`L`$, and is given back on melting. Where the air has vertical acceleration, the weight of cloud and drops slows it: $`dw/dt = -g\,(q_c + q_r)`$, inside the implicit solve for $`w`$ (as a step of its own it threw the air at 10 m/s in steps of 8 minutes).
+The mixing near the ground moves vapor and heat, not cloud. The clouds cost 16 bytes a cell and layer, and 48 more for each layer in hand.
+
+*Checked.* Out of a warm cloud 2 km up, over 60 layers of 5 hPa, 2.90 mm of rain reach the ground in an hour, against 2.79 with the Fortran of DCMIP 2016, and the drops and cloud left in the air agree to 0.05 and 0.07 mm at every time compared
+(`tests/unit/drops.test.ts`). Water and heat are kept to round-off with steps of 5 to 600 s. The GPU agrees with the float64 reference to 0.2% in cloud, 0.3% in drops and 0.1% in rain after 100 steps of a small storm (`air-clouds-reference`). Rain sets in where a cloud passes a
+threshold, so small differences grow: one of $`10^{-7}`$ in the heat grows a thousandfold in 30 steps of 8 minutes, in the reference alone.
+
 - *A hurricane* (`air-cyclone`, the preset `hurricane`): the weak vortex of [Reed & Jablonowski (2011)](https://doi.org/10.1175/2010MWR3488.1) over a sea at 302.15 K, on a planet of half the
   Earth's radius. With 20 layers, after 3 days (the wind is the strongest at the ground's lowest layer or above, the pressure the lowest at the ground):
 
@@ -6747,18 +6768,23 @@ $`2\times10^{-5}`$ in vapor and $`8\times10^{-4}`$ in rain (`air-water-reference
   The sea keeps the analysis's temperature, carried on under the land for coasts that lie elsewhere in the run (`AirMoist.surface`: a temperature for each cell, 0 on land). Land gives neither heat nor vapor, and
   slows the wind with a drag coefficient of 0.0058, that of a roughness of 0.4 m at the height of the lowest layer's middle, 75 m. (With the sea's, 0.0007 to 0.002, the wind over San Diego was some twice that of the published forecasts.)
 
-  Checked against other forecasts begun at the same hour, 12 UTC on December 31, 2026, before a rainstorm (not against gauges). Rain over 48 hours, in mm, with vertical acceleration and from the coarser grid:
+  Checked against other forecasts begun at the same hour, 12 UTC on December 31, 2026, before a rainstorm (not against gauges). Rain over 48 hours, in mm, with vertical acceleration and from the finer grid:
 
-  | | this run | GFS (0.25° files) | RRFS (3 km) |
-  |---|---|---|---|
-  | San Diego | 21 | 42 | 51 |
-  | Mount Laguna | 27 | 41 | 93 |
-  | Palomar Mountain | 84 | 59 | 85 |
-  | Los Angeles | 96 | 136 | 92 |
-  | mean over 32.55–33.4° N, 117.4–116.3° W (most of San Diego County) | 45 | 49 | 56 |
+  | | rain at once | with clouds and cooling | GFS (0.25° files) | RRFS (3 km) |
+  |---|---|---|---|---|
+  | San Diego | 28 | 33 | 42 | 51 |
+  | Mount Laguna | 26 | 56 | 41 | 93 |
+  | Palomar Mountain | 123 | 74 | 59 | 85 |
+  | Los Angeles | 76 | 175 | 136 | 92 |
+  | mean over 32.55–33.4° N, 117.4–116.3° W (most of San Diego County) | 43 | 54 | 49 | 56 |
+  | the same, hours 36 to 48 | 9 | 27 | 30 | 38 |
 
-  In hydrostatic balance the same run gave San Diego 24 mm: at 7 km the balance hardly matters there. San Diego's wettest six hours ended at hour 36, and at hour 42 in the two others. A step takes
-  some 1.7 times as long with vertical acceleration. From the finer grid the mean within 20 km of San Diego was 38 mm, not 36, and the last row 43 mm, not 45: the start is not what limits this rain.
+  Single showers decide the numbers at a point; the map is a better test. On boxes of 0.25° from 120.5 to 114.5° W and 30.75 to 35.25° N, the 48 hours of rain have a correlation with the RRFS's of 0.66 where rain falls at once, 0.77 with clouds
+  and 0.79 with clouds and cooling. The GFS's has 0.76. The mean difference from the RRFS falls from 27 to 18 mm (19 for the GFS). The gain is in the second day. From hour 12 to 24 the correlation is lower, 0.44 against 0.73, and the light rain
+  over San Diego in the first day is missing. (The run with clouds alone had their weight outside the solve for $`w`$.)
+
+  Where rain falls at once, the air upstream at hour 36 held half of the GFS's vapor at 850 hPa, and the air between 925 and 500 hPa was 1.2 to 2.1 K too warm. With clouds and cooling it holds two thirds, and is within 0.6 K. From the coarser grid the
+  48 hours over the county gave 45 mm where rain falls at once, not 43: the start is not what limits this rain. In hydrostatic balance San Diego then had 24 mm, not 21. A step takes some 1.7 times as long with vertical acceleration.
 
 **A zoomed-in grid** (`zoomOn`, `zoomedMap` in `src/sphere/grid.ts`; `domain.globe.zoom`, `zoomLat`, `zoomLon`). The corners of the Goldberg grid can be drawn toward one place by the transformation of Schmidt (1977), as in
 [Harris, Lin & Tu (2016)](https://doi.org/10.1175/JCLI-D-15-0389.1). With $`\mu`$ the cosine of the angle from the place and $`F = 1/z^2`$ for a zoom $`z`$,
@@ -6813,8 +6839,8 @@ the humidity and the rain that the clouds are drawn from with the state.
 
 **Limits.** Without the setting for it there is no vertical acceleration, which is right at spacings above some 10 km. With it, $`w`$ is not mixed sideways or near the ground, heating changes the layers' heat but not their $`\zeta`$, and
 nothing soaks up the waves that reach the top of the air. Only the driven flows are heated,
-so the jets of `storms` run down and nothing renews them. No clouds (the view from space draws them from the humidity), ice, falling rain that evaporates, or sunlight; a sea whose temperature is fixed. No brushes: a storm put into many layers would need a temperature in balance with its wind at every height, or it rings.
-A state file holds each layer's mass, momentum and heat, its $`w`$ and $`\zeta`$ if it has them, and the vapor and rain of moist air, as section 32 says of one layer; its map is at the level the view is cut at.
+so the jets of `storms` run down and nothing renews them. Clouds and rain that takes time to fall are there only with the setting for them, and the view from space draws its clouds from the humidity either way. No sunlight; a sea whose temperature is fixed. No brushes: a storm put into many layers would need a temperature in balance with its wind at every height, or it rings.
+A state file holds each layer's mass, momentum and heat, its $`w`$ and $`\zeta`$ if it has them, and the vapor, cloud, drops and rain of moist air, as section 32 says of one layer; its map is at the level the view is cut at.
 
 ## 34. Boxes of four to six dimensions
 

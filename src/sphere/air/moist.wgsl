@@ -1,14 +1,7 @@
 // Water in the air (src/sphere/moist.ts moistColumn), a column at a time: rain and the heat it frees, evaporation and friction at the
 // ground, and the mixing of the lowest air. HEAT is cp times the virtual potential temperature.
 #include "sphere/air/common.wgsl"
-struct Moist {
-  sea: f32, poles: f32, width: f32, exchange: f32,
-  friction: f32, speed: f32, R: f32, cp: f32,
-  g: f32, shore: f32, days: f32, deep: f32,  // deep: the least depth whose turbulence mixes the lowest air, m
-  length2: f32,                              // (mix_rate.wgsl)
-  mapped: f32,                               // 1 where GROUND holds, after the heights, the sea's temperature under each cell, 0 on land
-  rough: f32, _p2: f32,                      // rough: the drag coefficient of land, or 0 where it is the sea's
-}
+#include "sphere/air/water.wgsl"
 @group(0) @binding(1) var<storage, read_write> U: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> HEAT: array<f32>;
 @group(0) @binding(3) var<storage, read_write> VAPOR: array<f32>;
@@ -19,13 +12,6 @@ struct Moist {
 @group(0) @binding(8) var<storage, read> GROUND: array<f32>;
 @group(0) @binding(9) var<uniform> M: Moist;
 #include "sphere/air/exner.wgsl"
-const LATENT = 2.5e6;
-const RV = 461.5;
-const LIGHTER = 0.608;
-
-fn saturation(p: f32, T: f32) -> f32 {
-  return M.R / RV * 610.78 / p * exp(-LATENT / RV * (1.0 / T - 1.0 / 273.16));
-}
 // How strongly the air on both sides of a surface at p mixes, over the exchange with the ground: T the mean virtual
 // temperature there, gap the pressure between the two layers' middles, k the wind, height and time.
 fn joined(p: f32, T: f32, gap: f32, k: f32) -> f32 {
@@ -43,7 +29,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let N = A.cells;
   let K = A.layers;
   let s = 86400.0 * dt;
-  // Rain. From here HEAT holds the temperature, and SCRATCH.x Pi, until the way back up.
+  // Rain, where drops.wgsl does not see to it. From here HEAT holds the temperature, and SCRATCH.x Pi, until the way back up.
   var p = 0.0;
   var rain = 0.0;
   for (var k = 0u; k < K; k++) {
@@ -52,8 +38,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let e = mean_exner(p, d);
     var q = VAPOR[i];
     var T = HEAT[i] * e / A.cp / (1.0 + LIGHTER * q);
+    if (M.cooling > 0.0) { T -= M.cooling * dt * clamp(10.0 * (p + 0.5 * d) - 1.0, 0.0, 1.0); }
     let most = saturation(1.0e5 * (p + 0.5 * d), T);
-    if (q > most) {
+    if (!CLOUDS && q > most) {
       let x = (q - most) / (1.0 + LATENT / M.cp * LATENT * most / (RV * T * T));
       T += LATENT / M.cp * x;
       q -= x;
@@ -64,7 +51,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     SCRATCH[i].x = e;
     p += d;
   }
-  PS[N + c] += (rain / dt - PS[N + c]) * min(1.0, dt / M.days);
+  if (!CLOUDS) { PS[N + c] += (rain / dt - PS[N + c]) * min(1.0, dt / M.days); }
   // The lowest layer and the ground.
   let b = (K - 1u) * N + c;
   let low = U[b];

@@ -8,6 +8,7 @@
 // the layers is the hydrostatic one to the bit.
 import type { GlobeGrid } from '../sphere/grid';
 import type { AirSpec } from '../sphere/air';
+import { dropsWeight } from '../sphere/drops';
 import type { GlobeWeights } from '../sphere/fit';
 
 /** How much of the column's new pressure moves it, over the old one's: a half neither damps nor feeds its waves. */
@@ -157,8 +158,8 @@ export class Rise {
     phi.set(nextP);
   }
 
-  /** The columns' w and zeta a step on, from the layers' new mass and heat and their tops in balance. */
-  solve(u: ArrayLike<number>, h: ArrayLike<number>, surface: ArrayLike<number>, dt: number) {
+  /** The columns' w and zeta a step on, from the layers' new mass and heat and their tops in balance, and what clouds and rain weigh on each surface (`old`: the masses that carry them). */
+  solve(u: ArrayLike<number>, h: ArrayLike<number>, surface: ArrayLike<number>, dt: number, drops?: ArrayLike<number>, old: ArrayLike<number> = u) {
     const { grid: G, air: A, w, zeta, phi, a, g } = this;
     const N = G.cells;
     const K = A.layers;
@@ -182,7 +183,7 @@ export class Rise {
         const S = (-gamma * full * t * RISE_NEW) / (thick * (1 + x)); // dP for a change of w across the layer
         // w - w* = r [ (P + S (w_k - w_k+1)) - (P0 + S0 (w_k-1 - w_k)) ] + the old pressure's part, for w as a change
         const r = t / (0.5 * (d0 + d));
-        const f = r * RISE_NEW * (P - P0) + (1 - RISE_NEW) * t * a[q];
+        const f = r * RISE_NEW * (P - P0) + (1 - RISE_NEW) * t * a[q] - (drops ? t * dropsWeight(old, drops, q, k ? N : 0) : 0);
         const lower = r * RISE_NEW * S0; // times w_k-1
         const upper = r * RISE_NEW * S; // times w_k+1
         const own = 1 - r * RISE_NEW * (S + S0);

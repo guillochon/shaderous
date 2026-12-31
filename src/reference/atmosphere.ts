@@ -14,6 +14,7 @@ import { airLevels, airMeans, meanExner, vaporStart, type AirSpec } from '../sph
 import { aroundTable, mixSideways, moistColumn, RAIN_DAYS, SHORE, surfaceTable, type MoistColumn } from '../sphere/moist';
 import { driveColumn, driveOf, driveTable, mixColumn, type Column } from '../sphere/drive';
 import { globeWeights, type GlobeWeights } from '../sphere/fit';
+import { dropsColumn } from '../sphere/drops';
 import { Rise, RISE_NEW } from './rise';
 
 export interface AtmosphereOptions {
@@ -40,6 +41,8 @@ export class RefAtmosphere {
   h: Float64Array | Float32Array;
   /** The share of vapor in each layer's mass (moist air), and the rain on each cell, mm a day over the last hours. */
   q: Float64Array;
+  /** The shares of cloud and of falling drops, two numbers to a cell, where the air has them (AirMoist.clouds). */
+  readonly drops?: Float64Array;
   readonly rain: Float64Array;
   readonly ground: Float64Array;
   readonly sigma: Float64Array;
@@ -71,6 +74,7 @@ export class RefAtmosphere {
     this.h = o.f32 ? new Float32Array(m.h) : m.h;
     this.ground = m.ground;
     this.q = vaporStart(grid, air);
+    if (air.moist?.clouds) this.drops = new Float64Array(2 * n);
     this.rain = new Float64Array(grid.cells);
     this.w = globeWeights(grid, 'quadratic');
     this.sigma = airLevels(air.layers);
@@ -105,6 +109,7 @@ export class RefAtmosphere {
 
   step(dt = this.maxDt()) {
     const { rise } = this;
+    const water = this.drops?.slice(); // (as the step found it)
     this.columns(this.u, 4, this.h);
     rise?.stand(this.u, 4, this.h, rise.zeta, this.phi, this.pi, this.tops);
     const next = new (this.u.constructor as Float64ArrayConstructor)(this.u.length);
@@ -112,13 +117,14 @@ export class RefAtmosphere {
       this.predict(k, dt);
       this.fluxes(k);
       if (rise) this.mass[k] = Float64Array.from({ length: this.grid.edges }, (_, e) => this.flux[5 * e]);
-      if (this.air.moist) this.carryVapor(k, dt);
+      if (this.air.moist) this.carryWater(k, dt, this.q, 1, 0);
+      if (this.drops) for (const i of [0, 1]) this.carryWater(k, dt, this.drops, 2, i);
       this.carry(k, dt, next);
     }
     if (rise) {
       rise.carry(this.u, this.mass, dt);
       this.columns(next, 4, this.h);
-      rise.solve(next, this.h, this.tops, dt);
+      rise.solve(next, this.h, this.tops, dt, water, this.u);
     }
     this.columns(this.half, 1, this.halfH);
     rise?.stand(this.half, 1, this.halfH, rise.between(RISE_NEW), this.phi, this.pi, this.tops);
@@ -158,11 +164,12 @@ export class RefAtmosphere {
     }
   }
 
-  /** The vapor that the wind carries through one layer's sides: fitted and held between its neighbors as the state is, and upwind with the air's own mass. */
-  private carryVapor(k: number, dt: number) {
-    const { u, q, grid: G, air: A, flux } = this;
+  /** The vapor (or cloud, or drops: number `a` of `S` in `water`) that the wind carries through one layer's sides: fitted and held between its neighbors as the state is, and upwind with the air's own mass. */
+  private carryWater(k: number, dt: number, water: Float64Array, S: number, a: number) {
+    const { u, grid: G, air: A, flux } = this;
     const { grad, face } = this.w;
     const off = G.cells * k;
+    const q = Float64Array.from({ length: G.cells }, (_, c) => water[S * (off + c) + a]);
     const side = new Float64Array(6 * G.cells);
     for (let c = 0; c < G.cells; c++) {
       const i = off + c;
@@ -170,7 +177,7 @@ export class RefAtmosphere {
       const w = new Float64Array(6);
       for (let j = 0; j < 6; j++) {
         if (G.nbr[6 * c + j] < 0) continue;
-        const d = q[off + G.nbr[6 * c + j]] - q[i];
+        const d = q[G.nbr[6 * c + j]] - q[c];
         lo = Math.min(lo, d);
         hi = Math.max(hi, d);
         for (let e = 0; e < 6; e++) w[e] += face[36 * c + 6 * e + j] * d;
@@ -183,9 +190,8 @@ export class RefAtmosphere {
       let l = 1;
       if (top > hi) l = hi / top;
       if (low < lo) l = Math.min(l, lo / low);
-      for (let e = 0; e < 6; e++) side[6 * c + e] = Math.min(q[i] + hi, Math.max(q[i] + lo, q[i] + l * (w[e] - (0.5 * dt * along) / A.radius)));
+      for (let e = 0; e < 6; e++) side[6 * c + e] = Math.min(q[c] + hi, Math.max(q[c] + lo, q[c] + l * (w[e] - (0.5 * dt * along) / A.radius)));
     }
-    const next = new Float64Array(G.cells);
     for (let c = 0; c < G.cells; c++) {
       let [m, s] = [0, 0];
       for (let j = 0; j < 6; j++) {
@@ -201,13 +207,12 @@ export class RefAtmosphere {
           v = side[6 * b + kb];
         }
         m += F;
-        s += F * (v - q[off + c]);
+        s += F * (v - q[c]);
       }
       const w = -dt / (G.area[c] * A.radius);
       const d = u[4 * (off + c)];
-      next[c] = q[off + c] + (w * s) / Math.max(d + w * m, 0.05 * d);
+      water[S * (off + c) + a] = q[c] + (w * s) / Math.max(d + w * m, 0.05 * d);
     }
-    q.set(next, off);
   }
 
   /** The sideways mixing of moist air's layers (src/sphere/moist.ts). */
@@ -216,25 +221,32 @@ export class RefAtmosphere {
     if (!A.moist || !(A.moist.sideways > 0)) return;
     this.around ??= aroundTable(G, this.ground, A);
     const N = G.cells;
-    for (let k = 0; k < A.layers; k++) mixSideways(G, this.w.grad, this.around, A.moist, A, u.subarray(4 * N * k, 4 * N * (k + 1)), h.subarray(N * k, N * (k + 1)), q.subarray(N * k, N * (k + 1)), dt);
+    for (let k = 0; k < A.layers; k++) mixSideways(G, this.w.grad, this.around, A.moist, A, u.subarray(4 * N * k, 4 * N * (k + 1)), h.subarray(N * k, N * (k + 1)), q.subarray(N * k, N * (k + 1)), dt, this.drops?.subarray(2 * N * k, 2 * N * (k + 1)));
   }
 
   private surface?: Float32Array;
   /** Rain, evaporation, and the mixing of the lowest air (src/sphere/moist.ts), last in a step. */
   private water(dt: number) {
-    const { air: A, grid: G, u, h, q, rain } = this;
+    const { air: A, grid: G, u, h, q, rain, drops } = this;
     if (!A.moist) return;
     const K = A.layers;
     const mapped = A.moist.surface ? (this.surface ??= surfaceTable(A.moist, G)) : null;
     const col: MoistColumn = { u: new Float64Array(4 * K), h: new Float64Array(K), q: new Float64Array(K) };
+    const falling = new Float64Array(drops ? 2 * K : 0);
     for (let c = 0; c < G.cells; c++) {
       for (let k = 0; k < K; k++) {
         const i = G.cells * k + c;
         for (let a = 0; a < 4; a++) col.u[4 * k + a] = u[4 * i + a];
         col.h[k] = h[i];
         col.q[k] = q[i];
+        if (drops) for (const a of [0, 1]) falling[2 * k + a] = drops[2 * i + a];
       }
-      const fell = moistColumn(col, A, A.moist, G.center[3 * c + 2], mapped ? !(mapped[c] > 0) : this.ground[c] > SHORE * A.gravity, dt, mapped?.[c]);
+      let fell = 0;
+      if (drops) {
+        fell = dropsColumn({ ...col, drops: falling }, A, A.moist, dt);
+        for (let k = 0; k < K; k++) for (const a of [0, 1]) drops[2 * (G.cells * k + c) + a] = falling[2 * k + a];
+      }
+      fell += moistColumn(col, A, A.moist, G.center[3 * c + 2], mapped ? !(mapped[c] > 0) : this.ground[c] > SHORE * A.gravity, dt, mapped?.[c]);
       rain[c] += (fell / dt - rain[c]) * Math.min(1, dt / RAIN_DAYS);
       for (let k = 0; k < K; k++) {
         const i = G.cells * k + c;
@@ -495,36 +507,39 @@ export class RefAtmosphere {
     const N = G.cells;
     const K = A.layers;
     const d = new Float64Array(K);
-    const v = new Float64Array(5 * K);
+    const S = this.drops ? 7 : 5;
+    const v = new Float64Array(S * K);
     const shift = new Float64Array(K + 1);
-    const F = new Float64Array(5 * (K + 1));
+    const F = new Float64Array(S * (K + 1));
     for (let c = 0; c < N; c++) {
       let p = 0;
       for (let k = 0; k < K; k++) {
         const q = N * k + c;
         d[k] = u[4 * q];
-        for (let a = 0; a < 3; a++) v[5 * k + a] = u[4 * q + 1 + a] / d[k];
-        v[5 * k + 3] = h[q];
-        v[5 * k + 4] = this.q[q];
+        for (let a = 0; a < 3; a++) v[S * k + a] = u[4 * q + 1 + a] / d[k];
+        v[S * k + 3] = h[q];
+        v[S * k + 4] = this.q[q];
+        for (let a = 5; a < S; a++) v[S * k + a] = this.drops![2 * q + a - 5];
         p += d[k];
       }
       let below = 0;
       for (let k = 1; k < K; k++) {
         below += d[k - 1];
         shift[k] = sigma[k] * p - below;
-        for (let a = 0; a < 5; a++) F[5 * k + a] = handed(d, v, a, 5, K, k, shift[k], this.o.parabolas !== false);
+        for (let a = 0; a < S; a++) F[S * k + a] = handed(d, v, a, S, K, k, shift[k], this.o.parabolas !== false);
       }
       this.rise?.handOver(c, d, shift);
       for (let k = 0; k < K; k++) {
         const q = N * k + c;
         const m = d[k] + shift[k + 1] - shift[k];
         u[4 * q] = m;
-        const x = (a: number) => d[k] * v[5 * k + a] + F[5 * (k + 1) + a] - F[5 * k + a];
+        const x = (a: number) => d[k] * v[S * k + a] + F[S * (k + 1) + a] - F[S * k + a];
         u[4 * q + 1] = x(0);
         u[4 * q + 2] = x(1);
         u[4 * q + 3] = x(2);
         h[q] = x(3) / m;
         this.q[q] = x(4) / m;
+        for (let a = 5; a < S; a++) this.drops![2 * q + a - 5] = x(a) / m;
       }
     }
   }

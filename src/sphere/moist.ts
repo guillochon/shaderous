@@ -26,6 +26,10 @@ export interface AirMoist {
   sideways: number;
   /** The share of vapor each layer starts with, from the top, over a point of the unit sphere. */
   vapor: (x: number, y: number, z: number, out: Float64Array) => void;
+  /** Clouds and drops that the wind carries and that fall (src/sphere/drops.ts). Absent: what is over saturation reaches the ground at once. */
+  clouds?: boolean;
+  /** How fast the air cools, K a day, by the heat it radiates to space less the sunlight it takes in: evenly under 200 hPa, and not at all over 100. */
+  cooling?: number;
   /** Gas constant, heat capacity (J/kg/K) and gravity (m/s^2). */
   R: number;
   cp: number;
@@ -75,7 +79,7 @@ export function aroundTable(g: GlobeGrid, ground: ArrayLike<number>, air: AirSpe
  * The sideways turbulent mixing of one layer over a step of `dt` days (Smagorinsky 1963): wind, heat and vapor spread with a
  * viscosity of the length squared times the rate at which the wind is deformed. src/sphere/air/mix_rate.wgsl and mix.wgsl are the same.
  */
-export function mixSideways(g: GlobeGrid, grad: ArrayLike<number>, around: ArrayBuffer, m: AirMoist, air: AirSpec, u: Float64Array | Float32Array, h: Float64Array | Float32Array, q: Float64Array, dt: number) {
+export function mixSideways(g: GlobeGrid, grad: ArrayLike<number>, around: ArrayBuffer, m: AirMoist, air: AirSpec, u: Float64Array | Float32Array, h: Float64Array | Float32Array, q: Float64Array, dt: number, drops?: Float64Array) {
   const N = g.cells;
   const f = new Float32Array(around);
   const length2 = sidewaysLength(m, air) ** 2;
@@ -96,7 +100,7 @@ export function mixSideways(g: GlobeGrid, grad: ArrayLike<number>, around: Array
     const bend = Math.sqrt(Math.max(0, 2 * G.reduce((s, e) => s + e * e, 0) - turn * turn - open * open));
     rate[c] = Math.min(((length2 * bend) / air.radius) * dt, 0.5 / most);
   }
-  const was = [Float64Array.from(u), Float64Array.from(h), Float64Array.from(q)];
+  const was = [Float64Array.from(u), Float64Array.from(h), Float64Array.from(q), Float64Array.from(drops ?? [])];
   for (let c = 0; c < N; c++) {
     const d = was[0][4 * c];
     for (let j = 0; j < 6; j++) {
@@ -107,6 +111,7 @@ export function mixSideways(g: GlobeGrid, grad: ArrayLike<number>, around: Array
       for (let a = 1; a < 4; a++) u[4 * c + a] += w * (was[0][4 * b + a] / was[0][4 * b] - was[0][4 * c + a] / d);
       h[c] += s * (was[1][b] - was[1][c]);
       q[c] += s * (was[2][b] - was[2][c]);
+      if (drops) for (let a = 0; a < 2; a++) drops[2 * c + a] += s * (was[3][2 * b + a] - was[3][2 * c + a]);
     }
   }
 }
@@ -115,7 +120,7 @@ export function mixSideways(g: GlobeGrid, grad: ArrayLike<number>, around: Array
 export const MOIST_BYTES = 64;
 export function moistUniform(m: AirMoist, air: AirSpec): ArrayBuffer {
   const b = new ArrayBuffer(MOIST_BYTES);
-  new Float32Array(b).set([m.sea, m.poles, m.width, m.exchange, m.friction ? 1 : 0, air.speed, m.R, m.cp, m.g, SHORE, RAIN_DAYS, m.deep, sidewaysLength(m, air) ** 2, m.surface ? 1 : 0, m.rough ?? 0]);
+  new Float32Array(b).set([m.sea, m.poles, m.width, m.exchange, m.friction ? 1 : 0, air.speed, m.R, m.cp, m.g, SHORE, RAIN_DAYS, m.deep, sidewaysLength(m, air) ** 2, m.surface ? 1 : 0, m.rough ?? 0, m.cooling ?? 0]);
   return b;
 }
 /** The sea's temperature under each cell, 0 on land, where the water has a map of it (AirMoist.surface): the second half of the ground's buffer. */
@@ -144,8 +149,9 @@ export function moistColumn(c: MoistColumn, a: AirSpec, m: AirMoist, z: number, 
     pi[k] = meanExner(top[k], top[k + 1], a.kappa);
     pm[k] = 1e5 * (top[k] + 0.5 * d);
     T[k] = (h[k] * pi[k]) / a.cp / (1 + VAPOR.lighter * q[k]);
+    if (m.cooling) T[k] -= m.cooling * dt * Math.min(1, Math.max(0, pm[k] / 1e4 - 1));
     const most = saturation(pm[k], T[k], m.R);
-    if (q[k] > most) {
+    if (!m.clouds && q[k] > most) {
       const x = (q[k] - most) / (1 + ((VAPOR.latent / m.cp) * VAPOR.latent * most) / (VAPOR.R * T[k] ** 2));
       T[k] += (VAPOR.latent / m.cp) * x;
       q[k] -= x;

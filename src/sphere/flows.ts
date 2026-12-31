@@ -248,6 +248,10 @@ export interface GlobeSetup {
   sea?: number;
   /** Air in many layers: it may speed up and down; else every column is in hydrostatic balance. */
   vertical?: boolean;
+  /** Moist air: clouds go with the wind, and the rain falls through the air and evaporates (src/sphere/drops.ts). Absent: rain reaches the ground at once. */
+  clouds?: boolean;
+  /** Moist air: how fast it cools by radiation, K a day (AirMoist.cooling). */
+  cooling?: number;
   /** 'atlantic': where the weak storm starts, degrees north and east. */
   stormLat?: number;
   stormLon?: number;
@@ -272,6 +276,8 @@ export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'c
 export const moistAir = (s: GlobeSetup | undefined): boolean => !!s && (s.flow === 'cyclone' || s.flow === 'atlantic' || s.flow === 'forecast' || ((s.flow === 'storms' || s.flow === 'climate') && !!s.moist));
 /** Whether air in many layers may speed up and down: only where the setup says so (the dialog writes it for a forecast), so that its box shows what runs. */
 export const risingAir = (s: GlobeSetup | undefined): boolean => airLayers(s) > 0 && !!s!.vertical;
+/** Whether moist air has clouds, and rain that takes its time to fall: where the setup says so, as with `vertical`. */
+export const cloudyAir = (s: GlobeSetup | undefined): boolean => moistAir(s) && !!s!.clouds;
 /** Those that heating drives (src/sphere/drive.ts). */
 export const DRIVEN_FLOWS: readonly GlobeSetup['flow'][] = ['climate', 'hotair'];
 /** Whether a planet has air in many layers, and how many: 0 for one layer of fluid. */
@@ -284,7 +290,7 @@ const FLOW_START: { [F in (typeof GLOBE_FLOWS)[number]]?: GlobeSetup } = {
   climate: { ...EARTHLY, layers: 20, push: 1, warm: 315, cold: 255, tRad: 40, tDrag: 1 },
   cyclone: { radius: 3185.61, day: 23.934, layers: 30, sea: 302.15, depth: 11.15 },
   atlantic: { ...EARTHLY, layers: 30, sea: 303.15, depth: 14, stormLat: 20.5, stormLon: -56.5, terrain: 'earth', relief: 1, zoom: 6, zoomLat: 28, zoomLon: -75.5 },
-  forecast: { ...EARTHLY, layers: 30, terrain: 'earth', relief: 1, zoom: 8, zoomLat: 32.7157, zoomLon: -117.1611, back: 0, vertical: true },
+  forecast: { ...EARTHLY, layers: 30, terrain: 'earth', relief: 1, zoom: 8, zoomLat: 32.7157, zoomLon: -117.1611, back: 0, vertical: true, clouds: true, cooling: 1.2 },
   hotair: { radius: 1e5, day: 83.11, layers: 20, dayside: 300, tRad: +HOT_DAYS.toFixed(3), tDrag: 0 },
   deepspot: { radius: 71492, day: 9.925, layers: 20, peak: 80, spot: 120, deep: 200 },
 };
@@ -308,7 +314,8 @@ export function forecastOf(given: GlobeSetup) {
 /** The state a planet's air in many layers starts from, and what drives it. */
 export function airFlow(given: GlobeSetup): AirSpec {
   const air = airState(given);
-  return risingAir(given) ? { ...air, vertical: true } : air;
+  const moist = air.moist && { ...air.moist, ...(cloudyAir(given) ? { clouds: true } : {}), ...(given.cooling ? { cooling: given.cooling } : {}) };
+  return { ...air, ...(moist ? { moist } : {}), ...(risingAir(given) ? { vertical: true } : {}) };
 }
 function airState(given: GlobeSetup): AirSpec {
   const s = { ...flowStart(given), ...given };

@@ -43,5 +43,7 @@ const NONE = 0xffffffffu;
 override MOIST: bool = false;
 // Whether the air may speed up and down (rise.wgsl), or every column is in hydrostatic balance.
 override VERTICAL: bool = false;
+// Whether the air has clouds and drops of its own that fall (drops.wgsl).
+override CLOUDS: bool = false;
 fn wet(vapor: f32) -> f32 { return select(1.0, 1.0 + 0.608 * vapor, MOIST); }
 fn item(gid: vec3<u32>) -> u32 { return gid.x + gid.y * A.row; }

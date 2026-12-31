@@ -394,7 +394,7 @@ export interface SnapshotSpacetime {
 
 /**
  * A planet's cells (src/sphere/): the grid's size, the layers of air (0 for one layer of fluid), and the rows of `cells`, each a
- * number for every cell in the grid's order: for each layer from the top `mass.K`, `momentumX.K`... (along the planet's own axes), `heat.K` and `vapor.K`, and `rise.K` and `zeta.K` of air with vertical acceleration, then the `rain`;
+ * number for every cell in the grid's order: for each layer from the top `mass.K`, `momentumX.K`... (along the planet's own axes), `heat.K` and `vapor.K`, `cloud.K` and `falling.K` of air with clouds and falling rain, and `rise.K` and `zeta.K` of air with vertical acceleration, then the `rain`;
  * for one layer `depth`, the momenta and the `dye`.
  */
 export interface SnapshotGlobe {

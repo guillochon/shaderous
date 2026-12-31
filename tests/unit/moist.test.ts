@@ -45,6 +45,21 @@ describe('water in a column', () => {
     expect((b.heat - a.heat) / (rain * VAPOR.latent)).toBeCloseTo(1, 9);
     expect(moistColumn(c, air, still, 0.2, false, 0.001)).toBeLessThan(0.02 * rain);
   });
+  it('cools by radiation, evenly under 200 hPa and not over 100', () => {
+    const still: AirMoist = { ...air.moist!, exchange: 0, friction: false, clouds: true };
+    const [c, d] = [column(), column()];
+    moistColumn(c, air, still, 0.2, true, 0.01);
+    moistColumn(d, air, { ...still, cooling: 2 }, 0.2, true, 0.01);
+    let p = 0;
+    c.h.forEach((h, k) => {
+      const m = c.u[4 * k];
+      const T = ((d.h[k] - h) * meanExner(p, p + m, air.kappa)) / air.cp / (1 + 0.608 * c.q[k]);
+      if (p > 0.2) expect(T).toBeCloseTo(-0.02, 6);
+      p += m;
+      if (p < 0.1) expect(T).toBe(0);
+    });
+    expect([airFlow({ flow: 'cyclone', layers: 5 }), airFlow({ flow: 'cyclone', layers: 5, cooling: 1 })].map((a) => a.moist!.cooling)).toEqual([undefined, 1]);
+  });
   it('mixes the lowest air without making or losing any of it, and takes from the sea and not from land', () => {
     const run = (land: boolean, m: AirMoist) => {
       const c = column();

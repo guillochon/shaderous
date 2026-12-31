@@ -22,7 +22,7 @@ import { DiagHistory, drawFull, drawSpark, fmt3 } from './diag_plot';
 import { BODY_FIELDS, DIAG_ROWS, diagColumns, diagRow, SINK_FIELDS, type DiagGroup } from './diag_rows';
 import { airMeasure, fieldMeasure, readout, type Measure, type Readout } from './units_view';
 import { drawAirColumn, drawAirSection, drawZonalWind } from './air_view';
-import { airLayers, risingAir } from '../sphere/flows';
+import { airLayers, cloudyAir, risingAir } from '../sphere/flows';
 import { unzoomedMap, zoomAt } from '../sphere/grid';
 import { unitOf, type DisplaySystem } from '../units/units';
 import { ASTRO } from '../units/constants';
@@ -2219,7 +2219,7 @@ function resolveGrid(problem: Problem, n: number, ndim: 1 | 2 | 3, levels: numbe
   }
   // A globe: its own menu of grids, the largest that fits below the one asked for.
   if (problem.globe) {
-    const fit = GLOBE_RES.filter((m) => m <= n && globeBytes(m, problem.globe!.layers, problem.globe!.vertical) <= memoryBudget());
+    const fit = GLOBE_RES.filter((m) => m <= n && globeBytes(m, problem.globe!.layers, problem.globe!.vertical, problem.globe!.clouds) <= memoryBudget());
     return { n: fit.length ? fit[fit.length - 1] : GLOBE_RES[0], ndim: 2 as const, levels: 0 };
   }
   if (ndim === 1 && !problem.supports1d) ndim = 2;
@@ -3642,7 +3642,7 @@ const setupHost: SetupHost = {
   memory(spec) {
     const d = spec.domain ?? {};
     const [n, ndim, levels] = [d.n ?? cfg.n, d.ndim ?? cfg.ndim, d.amr ?? cfg.amrLevels];
-    if (d.globe) return { need: globeBytes(n, airLayers(d.globe), risingAir(d.globe)), budget: memoryBudget() };
+    if (d.globe) return { need: globeBytes(n, airLayers(d.globe), risingAir(d.globe), cloudyAir(d.globe)), budget: memoryBudget() };
     // A box of more dimensions: its own buffers (src/hyper/sim_n.ts).
     if (d.hyper) {
       const store = { energy: (spec.physics?.eos ?? 'ideal') !== 'barotropic', half: d.hyper.precision === 'f16' };

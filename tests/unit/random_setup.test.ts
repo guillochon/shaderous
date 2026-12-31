@@ -23,7 +23,7 @@ describe('random setups', () => {
   });
 
   it('keeps a planet to its own settings', () => {
-    const planets = Array.from({ length: 60 }, (_, i) => generate(3000 + i, { planets: true }));
+    const planets = Array.from({ length: 90 }, (_, i) => generate(3000 + i, { planets: true }));
     expect(planets.every((g) => g.doc.domain?.globe && g.doc.domain.ndim === 2)).toBe(true);
     expect(planets.flatMap((g) => checkSetup(g.doc).filter((i) => i.path !== 'domain.globe.eddies' && i.path !== 'domain.globe.relief').map((i) => `${g.seed}: ${i.text}`))).toEqual([]);
     const seen = new Set(planets.flatMap((g) => g.features));

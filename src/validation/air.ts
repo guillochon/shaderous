@@ -17,6 +17,7 @@ import { airColumn, AirRun } from '../sphere/air_run';
 import { globeCellAt, zoomedMap, type GlobeGrid } from '../sphere/grid';
 import { airVolumeDims, globeUnsupported } from '../sphere/shape';
 import { globeProblem, layer } from './globe';
+import { small } from './air_rise_states';
 import type { TestDef } from './tests';
 
 export function airProblem(air: AirSpec, tEnd = Infinity): Problem {
@@ -184,6 +185,45 @@ export const AIR_TESTS: TestDef[] = [
     },
   },
   {
+    id: 'air-clouds-reference',
+    name: 'Air in layers: clouds and falling rain on the GPU are the reference\'s',
+    criterion: 'The broad storm of air-water-reference with half as much vapor again, clouds and a cooling of 5 K a day, at n = 16 with 10 layers, 5 steps of 8 minutes (rain sets in where a cloud passes a threshold, and from there the least difference grows: one of 1e-7 a thousandfold in 30 steps, in the reference alone); and a smaller one on a planet 100 km in radius whose air may speed up and down, 100 steps: mass within 3e-5, momentum within 1e-3, heat within 3e-5 and vapor within 2e-4 (of the most there is) of the float64 reference taking the same steps, cloud and drops within 1% and the rain within 1% of the most; there is cloud and rain in both; and the same to the bit with the layers taken 3 at a time',
+    async run(gpu) {
+      const cloudy = (a: AirSpec): AirSpec => ({ ...a, moist: { ...a.moist!, clouds: true, vapor: (x, y, z, out) => { a.moist!.vapor(x, y, z, out); for (let k = 0; k < 10; k++) out[k] *= 1.5; } } });
+      const wide = cloudy(cyclone(10, { size: 1500, depth: 20 }));
+      const large = { ...wide, moist: { ...wide.moist!, cooling: 5 } };
+      const little = { ...cloudy(cyclone(10, { size: 30, depth: 20 }, { ...small(1e5), omega: 7.292e-5 })), vertical: true };
+      const m: Record<string, number> = {};
+      const state = async (air: AirSpec, count: number) => withAir(gpu, air, 16, {}, async (sim) => { steps(gpu, sim, count); return { grid: sim.grid, ...(await sim.readState()), ...(await sim.readWater())! }; });
+      let pass = true;
+      for (const [name, air, count] of [['large', large, 5], ['small', little, 100]] as const) {
+        const s = await state(air, count);
+        const ref = new RefAtmosphere(s.grid, air);
+        for (let i = 0; i < count; i++) ref.step();
+        const worst = (a: ArrayLike<number>, b: ArrayLike<number>, use = (_i: number) => true) => {
+          let [e, top] = [0, 0];
+          for (let i = 0; i < b.length; i++) if (use(i)) { e = Math.max(e, Math.abs(a[i] - b[i])); top = Math.max(top, Math.abs(b[i])); }
+          return e / top;
+        };
+        const e = { mass: worst(s.u, ref.u, (i) => i % 4 === 0), momentum: worst(s.u, ref.u, (i) => i % 4 > 0), heat: worst(s.h, ref.h), vapor: worst(s.q, ref.q), cloud: worst(s.drops!, ref.drops!, (i) => i % 2 === 0), drops: worst(s.drops!, ref.drops!, (i) => i % 2 === 1), rain: worst(s.rain, ref.rain) };
+        const most = (i: number) => ref.drops!.reduce((a, b, j) => (j % 2 === i ? Math.max(a, b) : a), 0) * 1000;
+        const [cloud, drops, rain] = [most(0), most(1), ref.rain.reduce((a, b) => Math.max(a, b))];
+        for (const [k, v] of Object.entries({ ...e, cloud_g_kg: cloud, drops_g_kg: drops, rain_mm_day: rain, t_days: ref.t })) m[`${name}_${k}`] = v;
+        pass &&= e.mass < 3e-5 && e.momentum < 1e-3 && e.heat < 3e-5 && e.vapor < 2e-4 && e.cloud < 0.01 && e.drops < 0.01 && e.rain < 0.01 && cloud > 0.01 && drops > 0.01 && rain > 0.1;
+      }
+      const [whole, before] = [await state(large, 50), AirRun.scratch];
+      AirRun.scratch = 264 * 2562 * 3;
+      m.differ_by_groups = 0;
+      try {
+        const parts = await state(large, 50);
+        for (const k of ['u', 'h', 'q', 'rain', 'drops'] as const) for (let i = 0; i < whole[k]!.length; i++) if (whole[k]![i] !== parts[k]![i]) m.differ_by_groups++;
+      } finally {
+        AirRun.scratch = before;
+      }
+      return { pass: pass && m.differ_by_groups === 0, metrics: m };
+    },
+  },
+  {
     id: 'air-zoom',
     name: 'Air in layers: a grid whose cells crowd around a place',
     criterion: 'The storm in the Atlantic at n = 16 with 10 layers on a grid crowded 4 times around 28 degrees north, 75.5 west, 30 steps: every layer\'s mass within 3e-5 and momentum within 1e-4 (of the largest) of the float64 reference on the same grid, the heat within 3e-5 of its own and the vapor within 1e-4; the page\'s map holds, at every one of 3000 places, the ground\'s pressure of the cell that the grid\'s own tables find there, and so do the probe and the file\'s map; and a state saved on it is not read back onto an even grid',
@@ -246,7 +286,7 @@ export const AIR_TESTS: TestDef[] = [
   {
     id: 'air-restart',
     name: 'Planet: saved, read back from its file and gone on with',
-    criterion: 'Moist air driven over the Earth\'s land (n = 16, 10 layers), the same where it may speed up and down, a layer of fluid with dye and a mountain (n = 16), and one stirred by random eddies (n = 16), each saved after 21 steps to an .athdf file, read back and stepped 21 more: every number of the state is within 2e-6 of the largest of its kind in the run that went on, at the same time and step',
+    criterion: 'Moist air driven over the Earth\'s land (n = 16, 10 layers), the same with clouds where it may speed up and down, a layer of fluid with dye and a mountain (n = 16), and one stirred by random eddies (n = 16), each saved after 21 steps to an .athdf file, read back and stepped 21 more: every number of the state is within 2e-6 of the largest of its kind in the run that went on, at the same time and step',
     async run(gpu) {
       const m: Record<string, number> = {};
       let pass = true;
@@ -254,7 +294,7 @@ export const AIR_TESTS: TestDef[] = [
       const air = airFlow({ flow: 'climate', moist: true, terrain: 'earth', layers: 10 });
       const problems = {
         air: airProblem(air, 5),
-        rising: airProblem({ ...air, vertical: true }, 5),
+        rising: airProblem({ ...airFlow({ flow: 'climate', moist: true, clouds: true, terrain: 'earth', layers: 10 }), vertical: true }, 5),
         stirred: globeProblem({ ...water, forcing: { ...NO_FORCING, stir: 1e-3, eddies: 12 } }, 5),
         layer: globeProblem({ ...water, dye: (_x, _y, z) => (z > 0 ? 1 : 0) }, 5),
       };

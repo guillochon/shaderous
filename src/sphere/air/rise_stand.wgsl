@@ -1,5 +1,5 @@
 // What the vertical motion adds to the layers' potential and Pi, and each layer's dp'/dpi (src/reference/rise.ts stand). Needs
-// mass_heat(q), and rise_zeta(q), and NOW: whether the state is the step's start.
+// mass_heat(q), rise_zeta(q), load(q), the share of cloud and drops in the air, and NOW: whether the state is the step's start.
 #include "sphere/air/rise.wgsl"
 @group(0) @binding(3) var<storage, read> TOPS: array<f32>;
 @group(0) @binding(4) var<storage, read> STD: array<Std>;
@@ -21,6 +21,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var above = 0.0;
   var d0 = 0.0;
   var a0 = 0.0;
+  var l0 = 0.0;
   let n = A.cells * A.layers;
   for (var k = 0u; k < A.layers; k++) {
     let q = k * A.cells + c;
@@ -41,7 +42,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     PHI[q] = x + vec2<f32>(low + share * (z - low), mid * grow(r, -A.kappa * gamma));
     if (NOW) {
       let u = RISE[q];
-      RISE[q] = vec4<f32>(u.xy, a, TOPS[q] + z);
+      // What the layers carry weighs on the surface between them. The solve takes this share of the old acceleration, and all of that weight.
+      let l = m.x * load(q);
+      RISE[q] = vec4<f32>(u.xy, a - (l0 + l) / (d0 + m.x) / (1.0 - RISE_NEW), TOPS[q] + z);
+      l0 = l;
       var w = u.x;
       if (k + 1u < A.layers) { w += RISE[q + A.cells].x; }
       put(n + ((n + 1u) >> 1u), q, 0.5 * w);
