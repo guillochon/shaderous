@@ -193,6 +193,18 @@ export function vaporStart(g: GlobeGrid, air: AirSpec): Float64Array {
   return out;
 }
 
+/** The cloud and falling drops of its start, two shares of each layer's mass in each cell. */
+export function dropsStart(g: GlobeGrid, air: AirSpec): Float64Array {
+  const K = air.layers;
+  const out = new Float64Array(2 * g.cells * K);
+  const s = new Float64Array(2 * K);
+  for (let c = 0; c < g.cells && air.moist?.drops; c++) {
+    air.moist.drops(g.center[3 * c], g.center[3 * c + 1], g.center[3 * c + 2], s);
+    for (let k = 0; k < K; k++) for (const i of [0, 1]) out[2 * (g.cells * k + c) + i] = s[2 * k + i];
+  }
+  return out;
+}
+
 /** A height of the ground averaged over each cell, and then `smooth` times with its neighbors. */
 export function groundMeans(g: GlobeGrid, ground: (x: number, y: number, z: number) => number, smooth = 0): Float64Array {
   const { point: P, corner: C } = g;

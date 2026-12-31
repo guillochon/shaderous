@@ -187,11 +187,11 @@ export const AIR_TESTS: TestDef[] = [
   {
     id: 'air-clouds-reference',
     name: 'Air in layers: clouds and falling rain on the GPU are the reference\'s',
-    criterion: 'The broad storm of air-water-reference with half as much vapor again, clouds and a cooling of 5 K a day, at n = 16 with 10 layers, 5 steps of 8 minutes (rain sets in where a cloud passes a threshold, and from there the least difference grows: one of 1e-7 a thousandfold in 30 steps, in the reference alone); and a smaller one on a planet 100 km in radius whose air may speed up and down, 100 steps: mass within 3e-5, momentum within 1e-3, heat within 3e-5 and vapor within 2e-4 (of the most there is) of the float64 reference taking the same steps, cloud and drops within 1% and the rain within 1% of the most; there is cloud and rain in both; and the same to the bit with the layers taken 3 at a time',
+    criterion: 'The broad storm of air-water-reference with half as much vapor again, clouds and rain in the air at the start and a cooling of 5 K a day, at n = 16 with 10 layers, 5 steps of 8 minutes (rain sets in where a cloud passes a threshold, and from there the least difference grows: one of 1e-7 a thousandfold in 30 steps, in the reference alone); and a smaller one on a planet 100 km in radius whose air may speed up and down, 100 steps: mass within 3e-5, momentum within 1e-3, heat within 3e-5 and vapor within 2e-4 (of the most there is) of the float64 reference taking the same steps, cloud and drops within 1% and the rain within 1% of the most; there is cloud and rain in both; and the same to the bit with the layers taken 3 at a time',
     async run(gpu) {
       const cloudy = (a: AirSpec): AirSpec => ({ ...a, moist: { ...a.moist!, clouds: true, vapor: (x, y, z, out) => { a.moist!.vapor(x, y, z, out); for (let k = 0; k < 10; k++) out[k] *= 1.5; } } });
       const wide = cloudy(cyclone(10, { size: 1500, depth: 20 }));
-      const large = { ...wide, moist: { ...wide.moist!, cooling: 5 } };
+      const large = { ...wide, moist: { ...wide.moist!, cooling: 5, drops: (x: number, _y: number, z: number, out: Float64Array) => { for (let k = 0; k < 10; k++) { out[2 * k] = k < 5 ? 0 : 3e-4 * (1 + x); out[2 * k + 1] = k < 7 ? 0 : 2e-4 * (1 + z); } } } };
       const little = { ...cloudy(cyclone(10, { size: 30, depth: 20 }, { ...small(1e5), omega: 7.292e-5 })), vertical: true };
       const m: Record<string, number> = {};
       const state = async (air: AirSpec, count: number) => withAir(gpu, air, 16, {}, async (sim) => { steps(gpu, sim, count); return { grid: sim.grid, ...(await sim.readState()), ...(await sim.readWater())! }; });

@@ -11,7 +11,7 @@ import type { GlobeSpec } from '../problems/types';
 import { remapEvery, standardColumn } from '../reference/atmosphere';
 import { riseGravity } from '../reference/rise';
 import { type CellProbe, type Diagnostics, type SimConfig } from '../sim';
-import { airLevels, airMeans, meanExner, vaporStart, type AirLevel, type AirSpec } from './air';
+import { airLevels, airMeans, meanExner, dropsStart, vaporStart, type AirLevel, type AirSpec } from './air';
 import { driveOf, driveTable } from './drive';
 import { aroundTable, MOIST_BYTES, moistUniform, SHORE, surfaceTable, VAPOR } from './moist';
 import { globeCellAt, zoomed } from './grid';
@@ -394,7 +394,7 @@ export class AirRun extends GlobeRun {
       d.queue.writeBuffer(this.wet.around, 0, aroundTable(grid, m.ground, air));
       d.queue.writeBuffer(this.b.ps, 0, new Float32Array(2 * grid.cells));
     }
-    if (this.drops) d.queue.writeBuffer(this.drops.D[0], 0, new Float32Array(2 * grid.cells * K));
+    if (this.drops) d.queue.writeBuffer(this.drops.D[0], 0, Float32Array.from(dropsStart(grid, air)));
     if (this.rise) d.queue.writeBuffer(this.rise.R, 0, new Float32Array(4 * grid.cells * K));
     this.loadSaved();
     const drive = driveOf(air);

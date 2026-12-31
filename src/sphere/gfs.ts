@@ -45,26 +45,31 @@ export interface Weather {
 }
 
 /** One field out of a GRIB2 message on a global grid of `NX` by `NY` points, half a degree apart unless said. */
-export function readGrib(b: Uint8Array, NX = GFS_NX, NY = GFS_NY): Float32Array {
+export const readGrib = (b: Uint8Array, NX = GFS_NX, NY = GFS_NY): Float32Array =>
+  takeGrib(b, NX * NY, (d, p) => d.getUint16(p + 12) === 0 && d.getUint32(p + 30) === NX && d.getUint32(p + 34) === NY && d.getUint32(p + 46) === 90e6 && d.getUint32(p + 50) === 0 && d.getUint8(p + 71) === 0, `a grid other than ${360 / NX} degrees`);
+
+/** One field of `N` points out of a GRIB2 message whose grid (section 3, at byte `p`) `fits`; `other` says what is wrong with one that does not. */
+export function takeGrib(b: Uint8Array, N: number, fits: (d: DataView, p: number) => boolean, other: string): Float32Array {
   const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const bad = (why: string) => new Error(`the weather data: ${why}`);
   if (b.length < 20 || d.getUint32(0) !== 0x47524942 || b[7] !== 2) throw bad('not a GRIB2 message');
   // (Negative numbers in GRIB are a sign bit and a size.)
   const int16 = (at: number) => { const v = d.getUint16(at); return v & 0x8000 ? -(v & 0x7fff) : v; };
-  const N = NX * NY;
   let five = 0;
   let seven = 0;
   for (let p = 16; p + 5 <= b.length && d.getUint32(p) !== 0x37373737; ) {
     const size = d.getUint32(p);
     if (size < 5 || p + size > b.length) throw bad('a message that is cut short');
     const s = b[p + 4];
-    if (s === 3 && (d.getUint16(p + 12) !== 0 || d.getUint32(p + 30) !== NX || d.getUint32(p + 34) !== NY || d.getUint32(p + 46) !== 90e6 || d.getUint32(p + 50) !== 0 || b[p + 71] !== 0)) throw bad(`a grid other than ${360 / NX} degrees`);
+    if (s === 3 && !fits(d, p)) throw bad(other);
     if (s === 5) five = p;
     if (s === 6 && b[p + 5] !== 255) throw bad('a field with gaps');
     if (s === 7) seven = p;
     p += size;
   }
   if (!five || !seven) throw bad('a message without a field');
+  // (A field that is the same everywhere is only its value.)
+  if (d.getUint16(five + 9) === 0 && d.getUint32(five + 5) === N && b[five + 19] === 0) return new Float32Array(N).fill(d.getFloat32(five + 11) * 10 ** -int16(five + 17));
   if (d.getUint16(five + 9) !== 3 || d.getUint32(five + 5) !== N || b[five + 22] !== 0) throw bad('a packing that is not read here');
   const R = d.getFloat32(five + 11);
   const two = 2 ** int16(five + 15);

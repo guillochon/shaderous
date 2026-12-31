@@ -26,6 +26,8 @@ export interface AirMoist {
   sideways: number;
   /** The share of vapor each layer starts with, from the top, over a point of the unit sphere. */
   vapor: (x: number, y: number, z: number, out: Float64Array) => void;
+  /** With `clouds`: the shares of cloud and of falling drops each layer starts with, two numbers a layer (left out: none). */
+  drops?: (x: number, y: number, z: number, out: Float64Array) => void;
   /** Clouds and drops that the wind carries and that fall (src/sphere/drops.ts). Absent: what is over saturation reaches the ground at once. */
   clouds?: boolean;
   /** How fast the air cools, K a day, by the heat it radiates to space less the sunlight it takes in: evenly under 200 hPa, and not at all over 100. */

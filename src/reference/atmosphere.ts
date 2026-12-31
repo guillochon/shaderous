@@ -10,7 +10,7 @@
 // the column's pressure (after the low-Mach flux of Chen et al. 2013); the sums again, half a step on; and the
 // pressure and Coriolis forces.
 import type { GlobeGrid } from '../sphere/grid';
-import { airLevels, airMeans, meanExner, vaporStart, type AirSpec } from '../sphere/air';
+import { airLevels, airMeans, meanExner, dropsStart, vaporStart, type AirSpec } from '../sphere/air';
 import { aroundTable, mixSideways, moistColumn, RAIN_DAYS, SHORE, surfaceTable, type MoistColumn } from '../sphere/moist';
 import { driveColumn, driveOf, driveTable, mixColumn, type Column } from '../sphere/drive';
 import { globeWeights, type GlobeWeights } from '../sphere/fit';
@@ -74,7 +74,7 @@ export class RefAtmosphere {
     this.h = o.f32 ? new Float32Array(m.h) : m.h;
     this.ground = m.ground;
     this.q = vaporStart(grid, air);
-    if (air.moist?.clouds) this.drops = new Float64Array(2 * n);
+    if (air.moist?.clouds) this.drops = dropsStart(grid, air);
     this.rain = new Float64Array(grid.cells);
     this.w = globeWeights(grid, 'quadratic');
     this.sigma = airLevels(air.layers);

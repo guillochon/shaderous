@@ -15,6 +15,8 @@ What changed in each release of Shaderous. A release's section here is the body 
   Settings `domain.globe.flow` `forecast`, `back` and `cycle`; docs/numerics.md section 33. It is an experiment, and no replacement for an official forecast.
 - **Clouds and falling rain.** Water that condenses in a planet's air can now make clouds that go with the wind, and rain or snow that falls at its own speed and evaporates in dry air (`domain.globe.clouds`), and the air can lose heat to space
   (`domain.globe.cooling`). Both are on in `local-forecast`: in the storm of December 31, 2026, its rain over two days now agrees with that of NOAA's 3 km forecast as well as the GFS's does. docs/numerics.md section 33, tests `air-clouds-reference` and `air-restart`.
+- **A forecast that starts with the rain in the air.** With `domain.globe.regional` (*Start with observed rain*), a run of `local-forecast` in or near the contiguous United States starts from NOAA's 3 km analysis around the place, which takes in weather radar,
+  with its clouds, rain and snow. It is off at first: in a test storm it brought back the light rain of the first hours around the place, but did not improve the two days' rain as a whole. It fetches some 75 MB more. docs/numerics.md section 33.
 - **Use my location.** A crosshair button beside the latitude and longitude of `local-forecast` and `hurricane-atlantic` fills in where you are. The browser asks for permission when the button is pressed, and not before.
   Any setup that features a latitude and a longitude with `place` has it.
 - **Air that speeds up and down.** Any globe with layers of air can now drop hydrostatic balance: the setting `domain.globe.vertical` (*Vertical acceleration*) gives each surface between two layers a speed up of its own,

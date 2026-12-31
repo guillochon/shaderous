@@ -6786,6 +6786,13 @@ threshold, so small differences grow: one of $`10^{-7}`$ in the heat grows a tho
   Where rain falls at once, the air upstream at hour 36 held half of the GFS's vapor at 850 hPa, and the air between 925 and 500 hPa was 1.2 to 2.1 K too warm. With clouds and cooling it holds two thirds, and is within 0.6 K. From the coarser grid the
   48 hours over the county gave 45 mm where rain falls at once, not 43: the start is not what limits this rain. In hydrostatic balance San Diego then had 24 mm, not 21. A step takes some 1.7 times as long with vertical acceleration.
 
+  *With the rain that is there* (`domain.globe.regional`, off unless asked for; `src/sphere/hrrr.ts`). Around a place in or near the contiguous United States the start can be the analysis of NOAA's High-Resolution Rapid Refresh for the same hour, which takes in
+  weather radar. Its points are 3 km apart on a Lambert conformal map. The page takes 22 pressures from 1000 to 100 hPa in a window that reaches 1200 km from the place, or to the edge of the map, some 75 MB. Temperature, vapor, wind (turned from the map's rows to
+  east and north) and the logarithm of the pressure at the run's ground go over to the global analysis's across the outer 300 km. Cloud water and ice start as the run's cloud, and rain, snow and graupel as its drops. The air starts without vertical speed.
+
+  In the storm above, on cells of 7 km with clouds and cooling, San Diego County then had 3.5 mm of rain in the first 12 hours, not 0.1 (RRFS 2.5, GFS 2.8). The map as a whole was no better: its correlation with the RRFS's went from 0.89 to 0.83 in those 12 hours,
+  and from 0.79 to 0.78 over 48. From hour 24 on, the two starts gave the county within 3 mm of each other in every 6 hours.
+
 **A zoomed-in grid** (`zoomOn`, `zoomedMap` in `src/sphere/grid.ts`; `domain.globe.zoom`, `zoomLat`, `zoomLon`). The corners of the Goldberg grid can be drawn toward one place by the transformation of Schmidt (1977), as in
 [Harris, Lin & Tu (2016)](https://doi.org/10.1175/JCLI-D-15-0389.1). With $`\mu`$ the cosine of the angle from the place and $`F = 1/z^2`$ for a zoom $`z`$,
 

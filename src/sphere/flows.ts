@@ -266,6 +266,8 @@ export interface GlobeSetup {
   cycle?: string;
   /** 'forecast': start from the analysis's points every half a degree, not every quarter. */
   coarse?: boolean;
+  /** A forecast's: around the place, start from NOAA's 3 km analysis with its clouds and rain (src/sphere/hrrr.ts), where that reaches. */
+  regional?: boolean;
   /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
   deep?: number;
 }

@@ -9,6 +9,7 @@ import { seaUnderLand, weatherAir } from '../../src/sphere/forecast';
 import { airFlow } from '../../src/sphere/flows';
 import { cycleAt, cycleOf, cycleText, GFS_LEVELS, GFS_NX, GFS_NY, gfsFile, packed, readGrib, readIndex, weatherKey, type Weather } from '../../src/sphere/gfs';
 import { buildGlobe, zoomOn } from '../../src/sphere/grid';
+import { HRRR_LEVELS, HRRR_NX, HRRR_NY, hrrrFile, hrrrPoint, hrrrWindow, inRegion, readHrrr, type Region } from '../../src/sphere/hrrr';
 import { mercator, nearLand } from '../../src/sphere/near_land';
 import { surfaceTable } from '../../src/sphere/moist';
 import land from './fixtures/gfs_land.json';
@@ -68,6 +69,27 @@ describe('the weather files', () => {
     expect(checkSetup(doc).some((i) => i.level === 'error' && i.path === 'domain.globe.cycle')).toBe(true);
     doc.domain!.globe!.cycle = '2026-12-31T12';
     expect(checkSetup(doc).filter((i) => i.level === 'error')).toEqual([]);
+  });
+});
+
+describe('the 3 km analysis of the United States', () => {
+  it('has its points where the archive says: the corners of its map', () => {
+    for (const [lon, lat, i, j] of [[-122.719528, 21.138123, 0, 0], [-60.917193, 47.842195, HRRR_NX - 1, HRRR_NY - 1], [-134.09548, 47.838623, 0, HRRR_NY - 1], [-72.289719, 21.140547, HRRR_NX - 1, 0]]) {
+      const [x, y] = hrrrPoint(lon, lat);
+      expect(x).toBeCloseTo(i, 3);
+      expect(y).toBeCloseTo(j, 3);
+    }
+  });
+  it('is taken around a place it reaches, whole in the middle and gone at the edges', () => {
+    for (const [lon, lat] of [[2, 48], [-155, 20], [-117, -33], [151, -34], [100, 40]]) expect(hrrrWindow(lon, lat), `${lon} ${lat}`).toBeNull();
+    const w = hrrrWindow(-117.16, 32.72)!;
+    const [at, by] = [new Int32Array(4), new Float64Array(4)];
+    expect(inRegion(w, -117.16, 32.72, at, by).share).toBe(1);
+    expect(by.reduce((a, b) => a + b)).toBeCloseTo(1, 12);
+    expect(Math.max(...at)).toBeLessThan(w.nx * w.ny);
+    expect(inRegion(w, -80, 40, at, by).share).toBe(0);
+    expect(hrrrFile(cycleOf('2026-12-31T06'))).toMatch(/hrrr\.20261231\/conus\/hrrr\.t06z\.wrfprsf00\.grib2$/);
+    expect(() => readHrrr(Uint8Array.from(atob(land.grib), (c) => c.charCodeAt(0)))).toThrow(/3 km/);
   });
 });
 
@@ -178,6 +200,38 @@ describe('the air of a forecast', () => {
     for (let i = 0; i < 5; i++) r.step(0.002);
     expect(wet(there)).toBeGreaterThan(before[0] * 1.0005);
     expect(Math.abs(wet(here) / before[1] - 1)).toBeLessThan(2e-4);
+  });
+  it('starts with the finer analysis around the place, its clouds and its rain, and with the global one far from it', () => {
+    const [i, j] = hrrrPoint(-90, 38).map(Math.round);
+    const w = { x0: i - 110, y0: j - 110, nx: 221, ny: 221 };
+    const n = w.nx * w.ny;
+    const all = (x: number) => HRRR_LEVELS.map(() => packed(new Float32Array(n).fill(x)));
+    // (Warmer by 2 K, with a wind of 12 m/s along the grid's rows.)
+    const region: Region = { ...w, T: HRRR_LEVELS.map((p) => packed(new Float32Array(n).fill(warmth(p) + 2))), q: all(0.001), u: all(12), v: all(0), cloud: all(2e-4), falling: all(5e-4), ps: new Float32Array(n).fill(99000), ground: new Float32Array(n) };
+    const [a, b] = [region, null].map((r) => weatherAir(K, { weather, map: flat, near: near(0), sea: seaUnderLand(weather), region: r }, 1));
+    const [s, t] = [new Float64Array(5 * K), new Float64Array(5 * K)];
+    const d = new Float64Array(2 * K);
+    expect(b.moist!.drops).toBeUndefined();
+    const here = on(-90, 38);
+    a.init.sample(...here, s, 0);
+    let p = 0;
+    for (let k = 0; k < K; k++) p += s[5 * k];
+    expect(p).toBeCloseTo(0.99, 6);
+    // East of the map's middle meridian its rows run to the south of east.
+    const q = 5 * (K - 1);
+    const [u, v] = [(-here[1] * s[q + 1] + here[0] * s[q + 2]) / Math.hypot(here[0], here[1]), s[q + 3] / Math.hypot(here[0], here[1])].map((m) => m / s[q] / a.speed);
+    const turn = Math.sin((38.5 * Math.PI) / 180) * ((7.5 * Math.PI) / 180);
+    expect(u).toBeCloseTo(12 * Math.cos(turn), 3);
+    expect(v).toBeCloseTo(-12 * Math.sin(turn), 3);
+    a.moist!.drops!(...here, d);
+    expect(d[2 * (K - 1)]).toBeCloseTo(2e-4, 8);
+    expect(d[2 * (K - 1) + 1]).toBeCloseTo(5e-4, 8);
+    // Far away it is the global one to the bit, without clouds.
+    a.init.sample(...on(20, 40), s, 0);
+    b.init.sample(...on(20, 40), t, 0);
+    for (let i = 0; i < 5 * K; i++) expect(Math.abs(s[i] - t[i])).toBeLessThan(1e-12);
+    a.moist!.drops!(...on(20, 40), d);
+    expect(Math.max(...d)).toBe(0);
   });
   it('takes a cell narrower than the weather’s grid at its middle, close to its mean', () => {
     const a = made(-5);
