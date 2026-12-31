@@ -1527,9 +1527,21 @@ at 256) at the edges of the refined regions, against 0.02% elsewhere, and so got
 levels were added. It is now 0.03% and 0.05%, below the 0.15% of 64^3 blocks with no
 refinement; re-solving from scratch with 12 V-cycles a level changes none of these, so the
 iteration has converged. A new mesh is
-solved level by level from the coarsest down. During a run all levels relax in the same
-dispatches, each against the boundary values its coarser level had at the start of the cycle,
-so the cost does not grow with the depth of the tree.
+solved level by level from the coarsest down, and so is every step of a run, each level against
+its coarser level's finished potential, with `physics.vcycles` V-cycles a level.
+
+With `physics.levelsInOrder` off, all levels relax in the same dispatches instead, each against the
+boundary values its coarser level had at the start of the cycle, so the number of dispatches does
+not grow with the depth of the tree. (Runs with particles of mass solve level by level all the
+same.) This was the only way before, and after the mesh changes that lag shows. The giant and
+companion of a common envelope, on six levels below a root of 32 cells, had their potential energy
+depart by up to 1.8% from its starting value and come back within 0.15 in time; at most 8 V-cycles
+a step in place of 3 cut that to 0.13%. Level by level, with 3 V-cycles, it stayed within 0.06%
+(validation `amr-gravity-in-order`). On an NVIDIA A40, with
+three V-cycles, a step took 31 ms level by level and 95 ms with the levels together on three levels
+(428 blocks), and 173 and 243 ms on five (4,908 blocks). The dispatches grow with depth, so other
+GPUs may differ. With time bins the setting applies
+to the solve that ends each cycle; those in between relax the levels together.
 
 ## 14. Coupling gravity to the gas
 
@@ -2942,7 +2954,27 @@ $`-(\boldsymbol\Omega\times\mathbf{x})\cdot(\boldsymbol\Omega\times\mathbf{d}) -
 not as the difference of two potentials. The diagnostics add $`\rho\Phi_c`$ to the potential
 energy, so the total energy reported is the Jacobi integral, which is what the frame conserves.
 
-**Coriolis force.** Over a time $`\tau`$ it turns the momentum by $`-2|\boldsymbol\Omega|\tau`$
+**Coriolis force from the mass fluxes.** With the centrifugal force on, on Cartesian cells, the force on a
+cell over a step is formed from the mass fluxes $`\mathbf{F}`$ that the step moves
+(`gravity/frame_flux.wgsl`, `coriolisByFlux` in `sim.ts`):
+
+```math
+\Delta\mathbf{m} = -2\,\Delta t\;\boldsymbol\Omega\times\bar{\mathbf{F}} , \qquad
+\bar F_a = \tfrac12\left(F_{a,\rm lo} + F_{a,\rm hi}\right) .
+```
+
+In the inertial frame the gas has the angular momentum $`L' + \Omega I`$, with $`L'`$ that in the turning frame
+and $`I = \sum\rho R^2 \Delta V`$. The fluxes change $`I`$, and the force has to take the same amount out of
+$`L'`$. A face at $`x_f`$ gives half of its flux to the cells centered on each side of it, whose arms sum to
+$`2 x_f`$, so on cells of one size the two agree to rounding. At a refinement boundary they agree to second order in the
+cell size. A turn of the cell's own momentum (below) does not have this property, for the fluxes differ
+from $`\rho\mathbf{v}`$ by their upwinding. In a double white dwarf (4096³ finest, 7 levels) that added 1.2e-6 to 1.9e-6 of
+angular momentum a unit of time; the force from the fluxes adds 0.02e-6 or less. Half of the kick is given before the fluxes and half after, each with the kinetic energy that it adds,
+so it makes no heat. With per-block timesteps the flux that a faster neighbor adds later brings its own kick.
+Test `rot-mass-flux`.
+
+**Coriolis force as a turn.** MHD, implicit pressure, cut cells, a gas stored as its deviation from a
+reference, and frames with the Coriolis force alone keep the older form. Over a time $`\tau`$ it turns the momentum by $`-2|\boldsymbol\Omega|\tau`$
 about $`\boldsymbol\Omega`$, which Rodrigues' formula does exactly (with $`1 - \cos\theta`$
 formed as $`2\sin^2(\theta/2)`$). A turn keeps $`|\mathbf{m}|`$, so the force does no work and
 the total energy needs no source term. The turn is split around the step,
@@ -2959,7 +2991,9 @@ whole share) and after the second kick, so a run without a rotation compiles wit
 unchanged bit for bit. The induction equation is the same in a rotating frame, so the field
 needs nothing. Point masses turn their velocities in their drift and kick passes and feel the
 centrifugal force. The step is limited to a tenth of a radian of frame rotation, about 63
-steps a turn; the turn is exact, so this bounds the splitting error, not stability.
+steps a turn; the turn is exact, so this bounds the splitting error, not stability. (The force from the
+fluxes is a midpoint step: an inertial oscillation at that limit would grow by 2e-4 a step, and far less at
+the steps that the gas's own speed sets.)
 
 Debris energies and the disk stresses add $`\boldsymbol\Omega\times\mathbf{x}`$ back to the
 velocities, which they need in the inertial frame.

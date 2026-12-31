@@ -170,7 +170,8 @@ by `npm run gen`.
 | `dseed` | Settings | Driving seed. Which random force: each seed gives another, and the same seed the same run |
 | `gravity` | Settings | Gravity: off, constant, periodic, isolated. Off, a uniform field, or the self-gravity of the gas. Point masses pull either way |
 | `G` | Settings | G. Gravitational constant in code units, or the strength of the uniform field. A setup with physical units may leave it to them |
-| `vcycles` | Settings | V-cycles. Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh this is the most per step |
+| `vcycles` | Settings | V-cycles. Multigrid V-cycles per step for self-gravity. More converge the potential further, at more cost. On the adaptive mesh with its levels solved together, this is the most per step |
+| `ginorder` | Settings | Solve levels in order (0 or 1). Adaptive mesh: each step solves self-gravity level by level, each level against its coarser level’s finished potential. Off, all levels relax together: fewer GPU passes, but the potential energy jumps in the steps after the mesh changes |
 | `jfloor` | Settings | Jeans floor (0 or 1). Pressure floor that keeps the Jeans length resolved (Truelove) |
 | `jcells` | Settings | Cells per Jeans length. The Jeans floor raises the pressure so the Jeans length spans at least this many cells |
 | `fluxwork` | Settings | Conserve energy (0 or 1). Flux-form gravitational work: conserves total energy |

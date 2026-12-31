@@ -523,6 +523,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     ekick = dot(ke, u1.yzw + 0.5 * kick) / max(u1.x, P.rho_floor);
   }
 
+  // A rotating frame's Coriolis force from the step's own mass fluxes (gravity/frame_flux.wgsl),
+  // half here and half after the update, each with the energy of its kick, so that it makes no
+  // heat (nor does it where the pressure balances it: a whole kick here would). With
+  // per-block timesteps a deposit kicks too, with the mass that it adds: the flux of a face
+  // shared with a faster neighbor comes in two halves.
+  var cor = vec3<f32>(0.0);
+  if (FRAME_FLUX) {
+    cor = frame_flux_kick(0.5 * vec3<f32>(fx.lo.m + fx.hi.m, fy.lo.m + fy.hi.m, fz.lo.m + fz.hi.m), 0.5 * g_dt);
+    ekick += dot(cor, u1.yzw + kick + 0.5 * cor) / max(u1.x, P.rho_floor);
+    kick += cor;
+  }
+
   // Turbulence driving (hydro/drive.wgsl): a whole step's kick, in kick form.
   if (drive_on() && !g_deposit) {
     let kd = drive_kick(kick, ekick, blk_pos(slot, l), g_dt, u1.x, u1.yzw);
@@ -555,6 +567,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
   // The new state is read with the composition the cell ends the step with (hydro/comp_after.wgsl).
   if (COMP) { comp_use(comp_after(c, vec3<f32>(fx.lo.m, fy.lo.m, fz.lo.m), vec3<f32>(fx.hi.m, fy.hi.m, fz.hi.m), u1.x + g_aref.x, 1.0)); }
   var nw = advance(u1, u2, net, dw, p0.b.x, kick, ekick);
+  if (FRAME_FLUX) {
+    let de = dot(cor, nw.u1.yzw + 0.5 * cor) / nw.u1.x;
+    nw = NewState(vec4<f32>(nw.u1.x, nw.u1.yzw + cor), vec4<f32>(nw.u2.x + de, nw.u2.yzw));
+  }
   // A metric that evolves: gas where the lapse has fallen below the run's least is inside a
   // black hole and is replaced by gas at the floors, as on the uniform grid (hydro/update.wgsl).
   if (GR_EVOLVING && GR_LAPSE_MIN > 0.0 && gr_held(gr_cell_x(c))) {

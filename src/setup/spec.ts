@@ -253,6 +253,7 @@ export interface PhysicsSpec {
   stars?: { on?: boolean; density: number; temperature: number; efficiency?: number; mass: number; snEnergy?: number; snHeat?: number; snStart?: number; snEnd?: number; snReturn?: number; capacity?: number };
   vcycles?: number;
   gravEnergyFlux?: boolean;
+  levelsInOrder?: boolean;
   composition?: CompositionSpec;
   /** species carried with the gas, by name, or 'aprox13' for the burning network's thirteen */
   species?: string[] | 'aprox13';

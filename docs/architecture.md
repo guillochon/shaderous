@@ -497,8 +497,9 @@ applied during the first construction too.
 `amr/gravity.ts`, `amr/gravity/*.wgsl`. Every block, parents included, holds $`\Phi`$. A cycle
 restricts the density upward, fills each level's ghosts from its neighbors or by interpolation
 from the level above, and runs a multigrid V-cycle *inside* each block (16, 8, 4, 2, 1 cells).
-All levels relax in the same dispatches, so the cost does not grow with tree depth. A gate pass
-(`gate.wgsl`) skips later cycles once the residual stops falling. Prolongation reads the patch
+Each step solves the levels in turn, each against its coarser level's finished potential. With
+`physics.levelsInOrder` off all levels relax in the same dispatches (numerics.md section 13), and
+a gate pass (`gate.wgsl`) skips later cycles once the residual stops falling. Prolongation reads the patch
 of coarse cells a workgroup needs into workgroup memory once, and ghost fills launch threads
 only for face ghosts. These two changes cut a 3D Evrard step from 3.88 to 3.55 ms of GPU time,
 with identical results.
@@ -524,8 +525,15 @@ so no potential: it is in the kicks alone. With mirror symmetry only the torque 
 every mirror is normal to is taken off, and with particles of mass none is. In a double white dwarf
 (4096³ finest, 7 levels) the torque was 1e-4 of the stars' pull times their separation after 90 orbits,
 two thirds of it from the refinement boundaries and the rest the lag's. It put in three times the
-angular momentum that the gas leaving the box took away, and the orbit widened. With it taken off, the angular
-momentum falls at the rate that gas takes it away, to 1.5e-6 a unit of time (the torque was 2.7e-5). Test
+angular momentum that the gas leaving the box took away, and the orbit widened. With it taken off (it was 2.7e-5 a unit of time), the angular momentum of
+that run still fell more slowly than gas carried it away, by some 1e-6 a unit of time of 4e-6 to 8e-6. Most of
+that came from the Coriolis force, which acted on a cell's own momentum while mass moves by the faces' fluxes:
+it added 1.2e-6 to 1.9e-6. The force now comes from the fluxes ([numerics.md](numerics.md), section 22), and its
+error there is 0.02e-6 or less. Runs of two units of time from three checkpoints gained 1.5e-6 to 1.9e-6
+a unit of time with the old force and -0.05e-6 to 0.3e-6 with the new one, outflow and gravity's torque
+taken out. That torque, as applied, still wanders by 1e-6 to 3e-6 over a unit of time or two, and its mean over many orbits
+with the new force was not measured. The difference between the fluxes of y momentum
+along x and of x momentum along y took off 0.3e-6 to 0.6e-6 with the old force. Test
 `amr-gravity-torque`.
 
 ## Per-block timesteps on the GPU

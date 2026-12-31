@@ -1686,7 +1686,7 @@ export class AmrSim extends GridSim implements Simulation {
           // the potential at the edge of the box, which changes slowly. (Every substep was
           // tried: it costs a pass over every cell and changes the energy error by nothing.)
           if (this.cfg.gravity === 'isolated') this.redMp!.encode(pass, p);
-          g.encodeSolve(pass, this.nLevel, this.nAll, this.cfg.vcycles, false, true);
+          g.encodeSolve(pass, this.nLevel, this.nAll, this.cfg.vcycles, false, !this.cfg.levelsInOrder);
           g.encodeSync(pass, this.nAll);
         } else if (g) {
           g.encodeExtrap(pass, this.nAll);
@@ -1952,16 +1952,17 @@ export class AmrSim extends GridSim implements Simulation {
   private massiveParticles = false;
 
   /**
-   * Whether the warm-started solve relaxes every level together (amr/gravity.ts encodeSolve). It
-   * does unless particles have mass: each level then relaxes against the boundary values its
-   * coarser level had at the start of the cycle, and a body feels its own pull from where it was.
-   * The net force of that drag is taken off the field (encodeSelfForce), which is enough for a
-   * star; but two particles 16 cells apart on a circular orbit each felt their own, and spiralled
-   * in from 0.5 to 0.42 within a period, whatever the number of V-cycles. Level by level, each
-   * against its coarser level's finished solution, they keep the orbit (validation particles-blocks).
+   * Whether the warm-started solve relaxes every level together (amr/gravity.ts encodeSolve). Only
+   * if physics.levelsInOrder is off and no particle has mass: each level then relaxes against the
+   * boundary values its coarser level had at the start of the cycle. On a deep mesh that lag shows as
+   * jumps of the potential energy in the steps after the mesh changes, and a body feels its own pull
+   * from where it was. The net force of that drag is taken off the field (encodeSelfForce), which is
+   * enough for a star; but two particles 16 cells apart on a circular orbit each felt their own, and
+   * spiralled in from 0.5 to 0.42 within a period, whatever the number of V-cycles. Level by level,
+   * each against its coarser level's finished solution, they keep the orbit (validation particles-blocks).
    */
   private get solveTogether(): boolean {
-    return !this.massiveParticles;
+    return !this.massiveParticles && !this.cfg.levelsInOrder;
   }
 
   /** Light particles: their accelerations from the field just written, and the closing half kick (`live`), in a pass of their own. */

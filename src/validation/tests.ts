@@ -1562,12 +1562,12 @@ export const TESTS: TestDef[] = [
     id: 'amr-gravity-depth',
     name: 'Adaptive mesh: the multigrid of self-gravity against the depth of the mesh (Evrard collapse, 256 finest, 2 to 4 levels)',
     criterion:
-      'The same collapse to t = 0.3 on 2, 3 and 4 levels below roots of 64, 32 and 16 cells (docs/numerics.md section 17): the last relative residual of the multigrid below 1e-3 at every depth, its V-cycles a step beyond the first no more than 2 more at 4 levels than at 2, and the energy lost within 1.5 times that at 2 levels',
+      'With all levels relaxed together (physics.levelsInOrder off), the same collapse to t = 0.3 on 2, 3 and 4 levels below roots of 64, 32 and 16 cells (docs/numerics.md section 17): the last relative residual of the multigrid below 1e-3 at every depth, its V-cycles a step beyond the first no more than 2 more at 4 levels than at 2, and the energy lost within 1.5 times that at 2 levels',
     async run(gpu) {
       const m: Record<string, number> = {};
       const out: { extra: number; residual: number; de: number }[] = [];
       for (const levels of [2, 3, 4]) {
-        await withAmr(gpu, evrard, 256, { amrLevels: levels, tEnd: 0.3 }, async (sim) => {
+        await withAmr(gpu, evrard, 256, { amrLevels: levels, levelsInOrder: false, tEnd: 0.3 }, async (sim) => {
           const d0 = await sim.diagnostics();
           const steps = await sim.runToEnd();
           const d1 = await sim.diagnostics();
@@ -1584,6 +1584,34 @@ export const TESTS: TestDef[] = [
       }
       const pass = out.every((r) => r.residual < 1e-3) && out[2].extra <= out[0].extra + 2 && out[2].de <= 1.5 * out[0].de;
       return { pass, metrics: m };
+    },
+  },
+  {
+    id: 'amr-gravity-in-order',
+    name: 'Adaptive mesh: self-gravity solved level by level holds the potential energy through re-meshing (common envelope, 256 finest, 3 levels)',
+    criterion:
+      'A giant with a point-mass companion just outside it, over 160 steps. With all levels relaxed together the potential energy jumps in the steps after the mesh changes (docs/numerics.md section 13). With physics.levelsInOrder its largest departure from a straight line through three samples, four steps apart, is under half as large',
+    async run(gpu) {
+      const metrics: Record<string, number> = {};
+      const jump: number[] = [];
+      for (const levelsInOrder of [false, true]) {
+        await withAmr(gpu, problemById('common-envelope-ideal')!, 256, { amrLevels: 3, levelsInOrder, tEnd: Infinity }, async (sim) => {
+          const e: number[] = [];
+          const regrids = sim.regrids;
+          for (let i = 0; i < 40; i++) {
+            await stepN(sim, 4);
+            e.push((await sim.diagnostics()).eGrav);
+          }
+          let worst = 0;
+          for (let i = 1; i < e.length - 1; i++) worst = Math.max(worst, Math.abs(e[i + 1] - 2 * e[i] + e[i - 1]) / Math.abs(e[0]));
+          jump.push(worst);
+          const k = levelsInOrder ? 'in_order' : 'together';
+          metrics[`${k}_largest_jump`] = worst;
+          metrics[`${k}_regrids`] = sim.regrids - regrids;
+          metrics[`${k}_deepest_level`] = sim.tree.stats().deepest;
+        });
+      }
+      return { pass: jump[1] < 0.5 * jump[0] && metrics.in_order_regrids > 0, metrics };
     },
   },
   {

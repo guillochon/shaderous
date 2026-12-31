@@ -15,6 +15,18 @@ What changed in each release of Shaderous. A release's section here is the body 
 - **Use my location.** A button beside the latitude and longitude of `local-forecast` and `hurricane-atlantic` fills in where you are. The browser asks for permission when the button is pressed, and not before.
   Any setup that features a latitude and a longitude with `place` has it.
 
+### Changed
+
+- **The Coriolis force of a rotating frame follows the mass fluxes.** In a frame with the centrifugal force, on Cartesian
+  cells, the force on a cell now comes from the mass that crosses its faces, not from its own momentum, so moving mass no
+  longer adds angular momentum. MHD, implicit pressure and cut cells keep the old form. Runs in a
+  rotating frame will differ slightly from earlier releases (docs/numerics.md section 22).
+- **Self-gravity on the adaptive mesh is solved level by level.** Every step, each level now takes its boundary
+  values from its coarser level's finished potential. All levels used to relax together, and the potential energy
+  jumped after the mesh changed: in a common envelope on six levels, by over 1% where it now stays within 0.1%.
+  Runs with self-gravity on an adaptive mesh will differ slightly from earlier releases. The setting `physics.levelsInOrder`
+  (`ginorder` in links), turned off, brings the old way back (docs/numerics.md section 13).
+
 ### Fixed
 
 - The sliders of a planet's preset that set its starting air, such as where the storm of `hurricane-atlantic` starts, now build the run again with it.
