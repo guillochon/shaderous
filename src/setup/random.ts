@@ -86,7 +86,7 @@ export interface Feature {
 }
 
 /** Options that are not about the run: names, the opening view, the clock, the editing tools. */
-const NOT_RUN = /^(name|blurb|run\.|view\.|physics\.toolScale|domain\.supports[12]d|domain\.symmetric$|domain\.bc$)/;
+const NOT_RUN = /^(name|blurb|run\.|view\.|physics\.toolScale|domain\.supports[12]d|domain\.symmetric$|domain\.bc$|domain\.globe\.back$)/;
 /** Fields of a mesh shape: no mesh file is at hand. */
 const MESH_ONLY = /^shape\.(file|anchor|node|fit|scale|up)$/;
 
@@ -96,6 +96,7 @@ const MESH_ONLY = /^shape\.(file|anchor|node|fit|scale|up)$/;
  */
 export const EXCLUDED: Record<string, string> = {
   'shape.type=mesh': 'needs a mesh file beside the document',
+  'domain.globe.flow=forecast': 'fetches the day’s weather off the network, another every six hours',
   'run, view, name, blurb, toolScale, supports2d, supports1d, symmetric': 'say nothing about the run',
 };
 
@@ -117,6 +118,7 @@ function optionFeatures(options: Option[], idPrefix: string, type: 'option' | 'p
         // validation tests check them, hyper-vs-sim, hyper-higher, hyper-energy and hyper-half.)
         if (o.path === 'domain.ndim' && Number(ch.value) > 3) continue;
         if (o.path === 'domain.hyper.precision') continue;
+        if (o.path === 'domain.globe.flow' && ch.value === 'forecast') continue;
         out.push({ ...base, id: `${idPrefix}${o.path}=${ch.value}`, choice: ch });
       }
     } else if (c.type === 'group' && c.forms) {
@@ -243,11 +245,13 @@ function clampGrid(doc: SetupSpec) {
 const planetary = (f: Feature) => f.type === 'option' && f.path!.startsWith('domain.globe.');
 const suitsPlanet = (f: Feature) => planetary(f) || (f.type === 'option' && worksOnGlobe(f.path!));
 const planets = (id: string) => !!presetSpec(id)?.domain?.globe;
+/** A forecast starts from the day's weather, off the network: no seed gives the same run twice. */
+const fetches = (id: string) => presetSpec(id)?.domain?.globe?.flow === 'forecast';
 
 /** The document made a layer of fluid on a planet, which takes nothing but its own settings (options.ts worksOnGlobe). */
 function makePlanet(doc: SetupSpec, g: Rng) {
   for (const k of ['background', 'parts', 'mesh'] as const) delete doc[k];
-  doc.domain = { ndim: 2, supports2d: true, globe: { flow: g.pick(GLOBE_FLOWS) }, bc: { lo: [0, 0, 0], hi: [0, 0, 0] } };
+  doc.domain = { ndim: 2, supports2d: true, globe: { flow: g.pick(GLOBE_FLOWS.filter((f) => f !== 'forecast')) }, bc: { lo: [0, 0, 0], hi: [0, 0, 0] } };
   doc.physics = { eos: 'barotropic', eosParams: { gamma: 2 }, gravity: 'off' };
   setGrid(doc, g);
 }
@@ -1461,7 +1465,7 @@ export function generate(seed: number, opts: GenerateOptions = {}): Generated {
   let preset: string | undefined;
   let count: number;
   if (mode === 'preset') {
-    const from = opts.presets ?? (opts.planets ? PRESET_IDS.filter(planets) : PRESET_IDS);
+    const from = opts.presets ?? (opts.planets ? PRESET_IDS.filter(planets) : PRESET_IDS).filter((id) => !fetches(id));
     preset = g.pick(opts.ndim ? from.filter((id) => presetFits(id, opts.ndim!)) : from);
     doc = cloneSetup(presetSpec(preset)!);
     delete doc.featured;

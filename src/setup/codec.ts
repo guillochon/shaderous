@@ -66,7 +66,7 @@ const HYPER: Schema = obj({
   obstacles: { array: obj({ shape: { enum: ['ball', 'box', 'torus'] }, center: { array: 'number', max: 6 }, radius: 'number', axes: { array: 'int', max: 6 }, min: { array: { nullable: 'number' }, max: 6 }, max: { array: { nullable: 'number' }, max: 6 }, tube: 'number', radius2: 'number', axes2: { array: 'int', max: 2 } }), max: 8 },
 });
 /** A layer of fluid on a planet (src/sphere/flows.ts GlobeSetup). */
-const GLOBE: Schema = obj({ flow: { enum: [...GLOBE_FLOWS] }, peak: 'number', bump: 'number', spot: 'number', layers: 'int', push: 'number', warm: 'number', cold: 'number', deep: 'number', stormLat: 'number', stormLon: 'number', zoom: 'number', zoomLat: 'number', zoomLon: 'number', dayside: 'number', radius: 'number', day: 'number', wave: 'number', heat: { enum: ['none', 'even', 'locked', 'sun', 'equator'] }, contrast: 'number', tRad: 'number', tDrag: 'number', terrain: { enum: ['flat', 'mountain', 'earth'] }, relief: 'number', moist: 'boolean', sea: 'number', depth: 'number', stir: 'number', eddies: 'int' });
+const GLOBE: Schema = obj({ flow: { enum: [...GLOBE_FLOWS] }, peak: 'number', bump: 'number', spot: 'number', layers: 'int', push: 'number', warm: 'number', cold: 'number', deep: 'number', stormLat: 'number', stormLon: 'number', back: 'number', cycle: 'string', zoom: 'number', zoomLat: 'number', zoomLon: 'number', dayside: 'number', radius: 'number', day: 'number', wave: 'number', heat: { enum: ['none', 'even', 'locked', 'sun', 'equator'] }, contrast: 'number', tRad: 'number', tDrag: 'number', terrain: { enum: ['flat', 'mountain', 'earth'] }, relief: 'number', moist: 'boolean', sea: 'number', depth: 'number', stir: 'number', eddies: 'int' });
 const ID: Schema = 'string';
 /** A number or a formula of t. */
 const AMOUNT: Schema = { any: ['number', 'string'] };
@@ -99,7 +99,7 @@ const PART_SCHEMAS: Record<string, Record<string, Schema>> = {
 
 const FEATURED: Schema = { any: ['string', obj({
   path: { any: ['string', { array: 'string', max: 8 }] }, id: 'string', label: 'string', tip: 'string', min: 'number', max: 'number', step: 'number', factor: 'number',
-  control: { enum: ['number', 'slider', 'checkbox'] }, dims: { enum: [2, 3] }, unit: obj({ label: 'string', times: 'string' }),
+  control: { enum: ['number', 'slider', 'checkbox'] }, place: { enum: ['lat', 'lon'] }, dims: { enum: [2, 3] }, unit: obj({ label: 'string', times: 'string' }),
   unitChoices: { array: obj({ label: 'string', value: 'number' }), max: 16 },
 })] };
 

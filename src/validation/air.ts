@@ -123,7 +123,7 @@ export const AIR_TESTS: TestDef[] = [
   {
     id: 'air-water-reference',
     name: 'Air in layers: vapor, rain and the mixing over the sea on the GPU are the reference\'s',
-    criterion: 'A broad storm over a warm sea with half as much vapor again than Reed & Jablonowski\'s, and over a hill 100 m high, at n = 16 with 10 layers, 50 steps: mass within 3e-5 and momentum within 1e-4 (of the largest) of the float64 reference taking the same steps, the heat within 3e-5 of its own, the vapor within 1e-4 of the most there is and the rain within 1% of the most; it rains; and the same to the bit with the layers taken 3 at a time, and with the wind and the vapor in passes of their own',
+    criterion: 'A broad storm over a warm sea with half as much vapor again than Reed & Jablonowski\'s, and over a hill 100 m high, at n = 16 with 10 layers, 50 steps: mass within 3e-5 and momentum within 1e-4 (of the largest) of the float64 reference taking the same steps, the heat within 3e-5 of its own, the vapor within 1e-4 of the most there is and the rain within 1% of the most; it rains; and the same to the bit with the layers taken 3 at a time, and with the wind and the vapor in passes of their own; the same limits on momentum, heat and vapor with a sea whose temperature is given cell by cell and rougher land',
     async run(gpu) {
       const wet = cyclone(10, { size: 1500, depth: 20 });
       const hill = terrainHeights('mountain', 0.05)!;
@@ -151,6 +151,23 @@ export const AIR_TESTS: TestDef[] = [
         for (const [a, b] of [[s.u, first.u], [s.h, first.h], [w.q, first.q], [w.rain, first.rain]]) for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
         return { [name]: differ };
       });
+      // A sea whose temperature is given cell by cell, with land that no height tells apart (a forecast's; AirMoist.surface).
+      const patched: AirSpec = { ...air, moist: { ...air.moist!, surface: (x, y, z) => (x > 0.6 ? 0 : 299 + 4 * z + 2 * y), rough: 6e-3 } };
+      Object.assign(m, await withAir(gpu, patched, 16, {}, async (sim) => {
+        steps(gpu, sim, 50);
+        const [s, w] = [await sim.readState(), (await sim.readWater())!];
+        const ref = new RefAtmosphere(sim.grid, patched);
+        for (let i = 0; i < 50; i++) ref.step();
+        let [heat, vapor, most, other, wind, fastest] = [0, 0, 0, 0, 0, 0];
+        for (let i = 0; i < s.u.length; i++) if (i % 4) { wind = Math.max(wind, Math.abs(s.u[i] - ref.u[i])); fastest = Math.max(fastest, Math.abs(ref.u[i])); }
+        for (let i = 0; i < s.h.length; i++) heat = Math.max(heat, Math.abs(s.h[i] / ref.h[i] - 1));
+        for (let i = 0; i < w.q.length; i++) {
+          vapor = Math.max(vapor, Math.abs(w.q[i] - ref.q[i]));
+          most = Math.max(most, Math.abs(ref.q[i]));
+          other = Math.max(other, Math.abs(w.q[i] - first.q[i]));
+        }
+        return { mapped_momentum: wind / fastest, mapped_heat: heat, mapped_vapor: vapor / most, mapped_changes: other / most };
+      }));
       const before = AirRun.scratch;
       try {
         AirRun.scratch = 264 * 2562 * 3;
@@ -163,7 +180,7 @@ export const AIR_TESTS: TestDef[] = [
         AirRun.scratch = before;
         AirRun.join = true;
       }
-      return { pass: m.mass < 3e-5 && m.momentum < 1e-4 && m.heat < 3e-5 && m.vapor < 1e-4 && m.rain < 0.01 && m.most_rain_mm_day > 1 && m.differ_by_groups === 0 && m.differ_apart === 0, metrics: m };
+      return { pass: m.mass < 3e-5 && m.momentum < 1e-4 && m.heat < 3e-5 && m.vapor < 1e-4 && m.rain < 0.01 && m.mapped_heat < 3e-5 && m.mapped_momentum < 1e-4 && m.mapped_vapor < 1e-4 && m.mapped_changes > 1e-3 && m.most_rain_mm_day > 1 && m.differ_by_groups === 0 && m.differ_apart === 0, metrics: m };
     },
   },
   {

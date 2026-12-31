@@ -43,7 +43,7 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
   const kelvin: [number, number] = [Infinity, -Infinity];
   const c = Math.cos(TILT);
   const s = Math.sin(TILT);
-  const over = chosen.flow === 'atlantic' ? (chosen.stormLon! * Math.PI) / 180 : chosen.terrain === 'mountain' ? -Math.PI / 2 : 0;
+  const over = chosen.flow === 'atlantic' ? (chosen.stormLon! * Math.PI) / 180 : chosen.flow === 'forecast' ? (chosen.zoomLon! * Math.PI) / 180 : chosen.terrain === 'mountain' ? -Math.PI / 2 : 0;
   const seen = [Math.cos(over), Math.sin(over)];
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
@@ -53,7 +53,7 @@ export function globePictures(spec: SetupSpec, size = GLOBE_PIXELS): GlobePictur
       if (d2 >= 1) continue;
       const out = Math.sqrt(1 - d2);
       const ahead = out * c - b * s;
-      // (The lone mountain is seen from over its own longitude, 90 degrees west, and a storm in the Atlantic from over its.)
+      // (The lone mountain is seen from over its own longitude, 90 degrees west, and a storm in the Atlantic or the place of a forecast from over its.)
       const [x, a] = [ahead * seen[0] - across * seen[1], ahead * seen[1] + across * seen[0]];
       const z = out * s + b * c;
       const q = air?.(x, a, z);

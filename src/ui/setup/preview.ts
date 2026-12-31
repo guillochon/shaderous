@@ -19,7 +19,8 @@ import { buildSetupBodies, type BuiltSetup } from '../../setup/check';
 import { BC_CHOICES } from '../../setup/options';
 import type { DiskPart, Part, SetupSpec, Shape, Vec3 } from '../../setup/spec';
 import { h } from './forms';
-import { DRIVEN_FLOWS } from '../../sphere/flows';
+import { DRIVEN_FLOWS, flowStart } from '../../sphere/flows';
+import { forecastTime } from '../../sphere/forecast';
 import { drawGlobe, globePictures, type GlobePictures } from './globe_preview';
 
 // ---- the bodies as point masses ----
@@ -733,6 +734,7 @@ export function createPreview(opts: { onEdit(path: string, value: unknown): void
         note.textContent = [
           globe.fastest > 0 ? `Red blows east and blue west, up to ${globe.fastest.toFixed(0)} m/s.` : '',
           globe.kelvin ? `Bright is warm and dark is cold: ${globe.kelvin[0].toFixed(0)} to ${globe.kelvin[1].toFixed(0)} K.${spec_.domain.globe.flow === 'storms' || spec_.domain.globe.flow === 'climate' ? ' The push is not drawn.' : ''}` : globe.ground ? `The highest place shown is ${globe.ground.toFixed(0)} m.` : globe.heat ? `Bright is thick, for warm air, and dark is thin: the colors span ${+Math.max(0, 1 - most).toFixed(2)} to ${+(1 + most).toFixed(2)} mean depths.` : '',
+          spec_.domain.globe.flow === 'forecast' && !forecastTime({ ...flowStart(spec_.domain.globe), ...spec_.domain.globe }) ? 'This is still, standard air: the weather itself is fetched when the run starts.' : '',
           !globe.kelvin && (spec_.domain.globe.stir ?? 0) > 0 ? 'The random eddies are not drawn.' : '',
         ].filter(Boolean).join(' ');
         redraw();

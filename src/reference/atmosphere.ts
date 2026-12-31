@@ -11,7 +11,7 @@
 // pressure and Coriolis forces.
 import type { GlobeGrid } from '../sphere/grid';
 import { airLevels, airMeans, meanExner, vaporStart, type AirSpec } from '../sphere/air';
-import { aroundTable, mixSideways, moistColumn, RAIN_DAYS, SHORE, type MoistColumn } from '../sphere/moist';
+import { aroundTable, mixSideways, moistColumn, RAIN_DAYS, SHORE, surfaceTable, type MoistColumn } from '../sphere/moist';
 import { driveColumn, driveOf, driveTable, mixColumn, type Column } from '../sphere/drive';
 import { globeWeights, type GlobeWeights } from '../sphere/fit';
 
@@ -203,11 +203,13 @@ export class RefAtmosphere {
     for (let k = 0; k < A.layers; k++) mixSideways(G, this.w.grad, this.around, A.moist, A, u.subarray(4 * N * k, 4 * N * (k + 1)), h.subarray(N * k, N * (k + 1)), q.subarray(N * k, N * (k + 1)), dt);
   }
 
+  private surface?: Float32Array;
   /** Rain, evaporation, and the mixing of the lowest air (src/sphere/moist.ts), last in a step. */
   private water(dt: number) {
     const { air: A, grid: G, u, h, q, rain } = this;
     if (!A.moist) return;
     const K = A.layers;
+    const mapped = A.moist.surface ? (this.surface ??= surfaceTable(A.moist, G)) : null;
     const col: MoistColumn = { u: new Float64Array(4 * K), h: new Float64Array(K), q: new Float64Array(K) };
     for (let c = 0; c < G.cells; c++) {
       for (let k = 0; k < K; k++) {
@@ -216,7 +218,7 @@ export class RefAtmosphere {
         col.h[k] = h[i];
         col.q[k] = q[i];
       }
-      const fell = moistColumn(col, A, A.moist, G.center[3 * c + 2], this.ground[c] > SHORE * A.gravity, dt);
+      const fell = moistColumn(col, A, A.moist, G.center[3 * c + 2], mapped ? !(mapped[c] > 0) : this.ground[c] > SHORE * A.gravity, dt, mapped?.[c]);
       rain[c] += (fell / dt - rain[c]) * Math.min(1, dt / RAIN_DAYS);
       for (let k = 0; k < K; k++) {
         const i = G.cells * k + c;

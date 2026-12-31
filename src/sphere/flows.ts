@@ -6,6 +6,7 @@ import type { UnitSystem } from '../units/units';
 import { airLevels, EARTH_AIR, HOT_AIR, HOT_DAYS, hotAir, JUPITER_AIR, spotAir, ullrich, type AirPlanet, type AirSpec } from './air';
 import { atlantic } from './atlantic';
 import { cyclone } from './cyclone';
+import { forecastAir, forecastTime, prepareForecast } from './forecast';
 import { heldSuarez } from './drive';
 import { saturation, TURBULENCE, type AirMoist } from './moist';
 import { zoomOn, type GlobeZoom } from './grid';
@@ -254,14 +255,17 @@ export interface GlobeSetup {
   zoomLon?: number;
   /** 'cyclone', 'atlantic': how far the pressure in the first weak storm lies below the rest, hPa. */
   depth?: number;
+  /** 'forecast': how many hours before the newest analysis of the weather it starts, or the time ('2026-12-31T12', UTC) of the one it starts from, which goes before that. */
+  back?: number;
+  cycle?: string;
   /** 'deepspot': the extra wind to the east at the bottom, below the spot, m/s. */
   deep?: number;
 }
-export const GLOBE_FLOWS = ['jet', 'zonal', 'mountain', 'rest', 'spot', 'storms', 'climate', 'cyclone', 'atlantic', 'hotair', 'deepspot'] as const;
+export const GLOBE_FLOWS = ['jet', 'zonal', 'mountain', 'rest', 'spot', 'storms', 'climate', 'cyclone', 'atlantic', 'forecast', 'hotair', 'deepspot'] as const;
 /** The flows of air in many layers (src/sphere/air.ts); the others are one layer of fluid. */
-export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'cyclone', 'atlantic', 'hotair', 'deepspot'];
-/** Whether that air holds water: always over a hurricane's sea, and where the setup asks for it over a storm track or a heated Earth. */
-export const moistAir = (s: GlobeSetup | undefined): boolean => !!s && (s.flow === 'cyclone' || s.flow === 'atlantic' || ((s.flow === 'storms' || s.flow === 'climate') && !!s.moist));
+export const AIR_FLOWS: readonly GlobeSetup['flow'][] = ['storms', 'climate', 'cyclone', 'atlantic', 'forecast', 'hotair', 'deepspot'];
+/** Whether that air holds water: always over a hurricane's sea and in a forecast, and where the setup asks for it over a storm track or a heated Earth. */
+export const moistAir = (s: GlobeSetup | undefined): boolean => !!s && (s.flow === 'cyclone' || s.flow === 'atlantic' || s.flow === 'forecast' || ((s.flow === 'storms' || s.flow === 'climate') && !!s.moist));
 /** Those that heating drives (src/sphere/drive.ts). */
 export const DRIVEN_FLOWS: readonly GlobeSetup['flow'][] = ['climate', 'hotair'];
 /** Whether a planet has air in many layers, and how many: 0 for one layer of fluid. */
@@ -274,6 +278,7 @@ const FLOW_START: { [F in (typeof GLOBE_FLOWS)[number]]?: GlobeSetup } = {
   climate: { ...EARTHLY, layers: 20, push: 1, warm: 315, cold: 255, tRad: 40, tDrag: 1 },
   cyclone: { radius: 3185.61, day: 23.934, layers: 30, sea: 302.15, depth: 11.15 },
   atlantic: { ...EARTHLY, layers: 30, sea: 303.15, depth: 14, stormLat: 20.5, stormLon: -56.5, terrain: 'earth', relief: 1, zoom: 6, zoomLat: 28, zoomLon: -75.5 },
+  forecast: { ...EARTHLY, layers: 30, terrain: 'earth', relief: 1, zoom: 8, zoomLat: 32.7157, zoomLon: -117.1611, back: 0 },
   hotair: { radius: 1e5, day: 83.11, layers: 20, dayside: 300, tRad: +HOT_DAYS.toFixed(3), tDrag: 0 },
   deepspot: { radius: 71492, day: 9.925, layers: 20, peak: 80, spot: 120, deep: 200 },
 };
@@ -289,6 +294,11 @@ export const flowStart = (s: GlobeSetup): GlobeSetup => FLOW_START[s.flow ?? 'je
 export const AIR_CONTRAST = 120;
 /** The planet whose air a flow has: its gas and gravity. */
 const airPlanet = (s: GlobeSetup): AirPlanet => (s.flow === 'deepspot' ? JUPITER_AIR : s.flow === 'hotair' ? HOT_AIR : EARTH_AIR);
+/** A forecast's weather, to be fetched before its air is asked for, and its place: that of the small cells. */
+export function forecastOf(given: GlobeSetup) {
+  const s = { ...flowStart(given), ...given };
+  return { prepare: (progress?: (share: number) => void) => prepareForecast(s, progress), time: () => forecastTime(s), lon: s.zoomLon!, lat: s.zoomLat! };
+}
 /** The state a planet's air in many layers starts from, and what drives it. */
 export function airFlow(given: GlobeSetup): AirSpec {
   const s = { ...flowStart(given), ...given };
@@ -304,6 +314,7 @@ export function airFlow(given: GlobeSetup): AirSpec {
     }, planet);
   }
   if (s.flow === 'atlantic') return atlantic(airLayers(s), { lon: s.stormLon!, lat: Math.max(s.stormLat!, 3), depth: s.depth!, sea: s.sea! }, terrainHeights(s.terrain, reliefOf(s)), planet);
+  if (s.flow === 'forecast') return forecastAir(airLayers(s), s, reliefOf(s), planet);
   if (s.flow === 'cyclone') return cyclone(airLayers(s), { sea: s.sea, depth: s.depth }, planet);
   const climate = s.flow === 'climate';
   const warm = s.warm!;
@@ -371,7 +382,7 @@ export function globeForcing(s: GlobeSetup): GlobeForcing {
 }
 
 /** The flows whose ground may have mountains: the others need it as it is. */
-export const HILLY_FLOWS: readonly GlobeSetup['flow'][] = ['jet', 'zonal', 'mountain', 'rest', 'storms', 'climate', 'atlantic'];
+export const HILLY_FLOWS: readonly GlobeSetup['flow'][] = ['jet', 'zonal', 'mountain', 'rest', 'storms', 'climate', 'atlantic', 'forecast'];
 /** The most of the layer's mean depth that a mountain may fill. */
 const HIGHEST_SHARE = 0.6;
 /** How many times its own height the ground of a setup has: less than it asks for where one layer of fluid would not cover it. */

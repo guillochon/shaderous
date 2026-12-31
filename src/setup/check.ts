@@ -23,6 +23,7 @@ import type { DiskPart, OrbitPart, Part, SetupSpec } from './spec';
 import { getPath } from './spec';
 import { GLOBE_RES } from '../sphere/shape';
 import { AIR_CONTRAST, airLayers, flowStart, reliefOf } from '../sphere/flows';
+import { cycleOf } from '../sphere/gfs';
 import { HIGHEST } from '../sphere/terrain';
 import { unitSystem } from './units';
 import { configFor, metricOf } from '../sim';
@@ -353,6 +354,12 @@ export function checkSetup(spec: SetupSpec, env: CheckEnv = {}): Issue[] {
       out.push({ level: 'warning', path: 'domain.globe.eddies', text: `Eddies of ${eddies} waves around the planet are too small for this grid, which holds at most ${most}: they stir single cells${enough ? `. A grid of ${(10 * enough * enough + 2).toLocaleString('en-US')} cells holds them` : ''}` });
     }
     // Air in many layers: warm at the equator, and no colder at the poles than the balance was checked for (src/sphere/flows.ts airFlow).
+    if (spec.domain.globe.flow === 'forecast' && spec.domain.globe.cycle)
+      try {
+        cycleOf(spec.domain.globe.cycle);
+      } catch (e) {
+        out.push({ level: 'error', path: 'domain.globe.cycle', text: (e as Error).message });
+      }
     if (spec.domain.globe.flow === 'storms' || spec.domain.globe.flow === 'climate') {
       const { warm = flowStart(spec.domain.globe).warm!, cold = flowStart(spec.domain.globe).cold! } = spec.domain.globe;
       if (cold > warm) out.push({ level: 'warning', path: 'domain.globe.cold', text: `The poles are warmer than the equator (${cold} K over ${warm} K): they are taken as warm as it, which leaves no jets` });

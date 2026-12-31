@@ -61,6 +61,7 @@ regions, obstacles, a magnetic field) and saved as a file: each preset is such a
 - [A magnetized torus around a spinning black hole](https://guillochon.github.io/shaderous/?problem=gr-torus-field-rz)
 - [Two black holes that orbit and merge](https://guillochon.github.io/shaderous/?problem=black-holes-orbit)
 - [A hurricane in the Atlantic](https://guillochon.github.io/shaderous/?problem=hurricane-atlantic)
+- [The weather where you are, from today's measurements](https://guillochon.github.io/shaderous/?problem=local-forecast)
 
 **From an AI agent, or the command line.** The npm package runs the simulator in headless
 Chrome on your GPU (it needs Node 20+ and Chrome). `npx -y shaderous mcp` is an
@@ -163,7 +164,7 @@ degenerate electrons. It uses the methods of production simulation codes:
   potential and phase); its soliton binary merger preset is jaxion's own example;
 - weather on a whole planet, over a turning sphere of hexagons (a Goldberg grid, with no poles
   where cells crowd): the shallow-water equations, or air in tens of layers with temperature, rain
-  and mountains, for jet streams, storm tracks, hurricanes and the winds of hot Jupiters;
+  and mountains, for jet streams, storm tracks, hurricanes, the winds of hot Jupiters, and the Earth's weather from today's analysis;
 - boxes of four to six dimensions, for turbulence and shocks, seen through 3D cuts.
 
 WebGPU is a graphics interface, and fitting a conservative scheme into it shaped the design.

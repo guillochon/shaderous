@@ -376,11 +376,12 @@
         "climate",
         "cyclone",
         "atlantic",
+        "forecast",
         "hotair",
         "deepspot"
        ],
        "title": "Weather",
-       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); that wind over a mountain (their test 5); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); the same air with heating and drag, which keep it going into a climate (Held and Suarez 1994); a weak round storm over a warm sea in air full of vapor, which grows into a hurricane (Reed and Jablonowski 2012); such a storm in the Atlantic, with winds that carry it toward North America; a hot Jupiter’s air in many layers, at rest until the star that stands over one side heats it (Menou and Rauscher 2009); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below"
+       "description": "A layer of fluid over a whole planet: the wind it starts with. A jet of westerly wind at northern middle latitudes, which a small hill in the layer sets meandering (Galewsky, Scott and Polvani 2004); a steady wind around the planet’s axis (test 2 of Williamson and coauthors 1992); that wind over a mountain (their test 5); a layer at rest, for the heating and the eddies below to stir; jets that blow east and west by turns, with a great spot and small storms between two of them; air in many layers, warm at the equator and cold at the poles, whose jets break up into storms (Ullrich and coauthors 2014); the same air with heating and drag, which keep it going into a climate (Held and Suarez 1994); a weak round storm over a warm sea in air full of vapor, which grows into a hurricane (Reed and Jablonowski 2012); such a storm in the Atlantic, with winds that carry it toward North America; a hot Jupiter’s air in many layers, at rest until the star that stands over one side heats it (Menou and Rauscher 2009); or Jupiter’s air in many layers, with a great spot that is strongest high up and fades above and below; or the Earth’s real weather, as NOAA’s forecast system finds it every six hours, fetched when the run loads"
       },
       "peak": {
        "type": "number",
@@ -451,6 +452,17 @@
        "description": "Where the weak storm starts, in degrees east: less than 0 is west of Greenwich",
        "minimum": -180,
        "maximum": 180
+      },
+      "back": {
+       "type": "number",
+       "title": "Start earlier (hours)",
+       "description": "How many hours before NOAA’s newest analysis of the weather the run starts, in steps of six: 0 for a forecast. Started a day or two back, a run can be compared with what the weather did. (A setup file can also name the time, as in domain.globe.cycle \"2026-12-31T12\", in UTC)",
+       "minimum": 0,
+       "maximum": 240
+      },
+      "cycle": {
+       "type": "string",
+       "maxLength": 4000
       },
       "zoom": {
        "type": "number",
@@ -2290,6 +2302,12 @@
          "number",
          "slider",
          "checkbox"
+        ]
+       },
+       "place": {
+        "enum": [
+         "lat",
+         "lon"
         ]
        },
        "dims": {

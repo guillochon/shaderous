@@ -34,6 +34,8 @@ export interface GlobeSpec {
   moist?: boolean;
   /** The planet can be shown as it looks from space (render/earth.wgsl): its radius in km, and whether its land is the Earth's (else it is all sea). */
   space?: { km: number; earth: boolean };
+  /** The air is the Earth's real weather (src/sphere/forecast.ts): fetches it, which `air` needs done first, and says when it starts (null before that) and for which place (degrees). */
+  forecast?: (params: Record<string, number>) => { prepare: (progress?: (share: number) => void) => Promise<void>; time: () => Date | null; lon: number; lat: number };
   /** The place that the grid's cells crowd around. Absent or null: an even grid. */
   zoom?: (params: Record<string, number>) => GlobeZoom | null;
 }
@@ -349,6 +351,8 @@ export interface ProblemParam {
    * other equation of state takes physical constants from the units, and starts again.
    */
   scale?: boolean;
+  /** The latitude or longitude of a place on the Earth, degrees: the page can fill in where the viewer is. */
+  place?: 'lat' | 'lon';
   /**
    * With the readouts in physical units (cgs or SI), the field shows the value in this unit:
    * the code value times `factor(params)`, with ` (label)` after the field's name.

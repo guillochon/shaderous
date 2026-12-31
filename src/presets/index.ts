@@ -33,6 +33,7 @@ export const PRESET_ORDER: readonly string[] = [
   // Radiation
   'radiating-sphere', 'sedov-rad-transport', 'radiation-shadow', 'radiative-shock', 'radiative-shock-supercritical', 'radiation-star',
   // Weather on a planet
+  'local-forecast',
   'jet-stream',
   'mountain-waves',
   'hot-jupiter-weather',

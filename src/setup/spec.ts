@@ -764,6 +764,8 @@ export interface Featured {
   step?: number;
   factor?: number;
   control?: 'number' | 'slider' | 'checkbox';
+  /** the latitude or longitude (degrees) of a place on the Earth: with both featured, the side bar has a button that puts the viewer's own there */
+  place?: 'lat' | 'lon';
   dims?: 1 | 2 | 3;
   /** shown in this unit with physical readouts: the code value times the featured value of id `times` */
   unit?: { label: string; times: string };

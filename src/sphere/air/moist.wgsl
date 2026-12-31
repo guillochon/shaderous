@@ -5,7 +5,9 @@ struct Moist {
   sea: f32, poles: f32, width: f32, exchange: f32,
   friction: f32, speed: f32, R: f32, cp: f32,
   g: f32, shore: f32, days: f32, deep: f32,  // deep: the least depth whose turbulence mixes the lowest air, m
-  length2: f32, _p0: f32, _p1: f32, _p2: f32, // (mix_rate.wgsl)
+  length2: f32,                              // (mix_rate.wgsl)
+  mapped: f32,                               // 1 where GROUND holds, after the heights, the sea's temperature under each cell, 0 on land
+  rough: f32, _p2: f32,                      // rough: the drag coefficient of land, or 0 where it is the sea's
 }
 @group(0) @binding(1) var<storage, read_write> U: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> HEAT: array<f32>;
@@ -68,12 +70,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let low = U[b];
   let za = 0.5 * M.R / M.g * HEAT[b] * (1.0 + LIGHTER * VAPOR[b]) * log(p / (p - low.x));
   let wind = length(low.yzw) / low.x / M.speed;
-  let drag = M.friction * select(2.0e-3, 7.0e-4 + 6.5e-5 * wind, wind < 20.0);
+  let mapped = M.mapped > 0.5;
+  let wet = select(GROUND[c] <= M.shore * A.gravity * 0.001, GROUND[select(c, N + c, mapped)] > 0.0, mapped);
+  let drag = M.friction * select(select(2.0e-3, 7.0e-4 + 6.5e-5 * wind, wind < 20.0), M.rough, !wet && M.rough > 0.0);
   U[b] = vec4<f32>(low.x, low.yzw / (1.0 + drag * wind * s / za));
-  if (GROUND[c] <= M.shore * A.gravity * 0.001) {
+  if (wet) {
     let w = M.exchange * wind * s / za;
     var sea = M.sea;
-    if (M.width > 0.0) {
+    if (mapped) {
+      sea = GROUND[N + c];
+    } else if (M.width > 0.0) {
       let y = asin(clamp(CELL[c].geom.z, -1.0, 1.0)) / M.width;
       sea = M.poles + (M.sea - M.poles) * exp(-0.5 * y * y);
     }

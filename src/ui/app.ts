@@ -75,6 +75,8 @@ import { optionAt, valueAt } from '../setup/options';
 import { changeBetween, runningSpec, sameSetup, setSetting, type Setting } from '../setup/running';
 import { groupLayout, groupSpacing } from './group_layout';
 import { SessionRecorder, base64ToF32, planeOutline, pullOps, pullStep, queryDiff, type Action, type MassRole, type PlaneShape, type StarAction } from './session';
+import { airUnits, EARTH_AIR } from '../sphere/air';
+import { cycleText } from '../sphere/gfs';
 import { cloneSetup, featuredId, featuredOf, featuredPaths, getPath, setPath, type SetupSpec } from '../setup/spec';
 import { openSetupDialog } from './setup/dialog';
 import { installFactorSteps } from './setup/forms';
@@ -1979,6 +1981,44 @@ const physicalParams = () => !waitingProblem() && units().physical && unitSys !=
 const unitPicks: Record<string, number> = {};
 const unitChoice = (q: ProblemParam) => q.unitChoices![unitPicks[q.id] ?? 0] ?? q.unitChoices![0];
 
+/**
+ * The button that puts the viewer's own latitude and longitude in a setup's fields. The browser asks for permission when it is
+ * pressed, and at no other time. The place is rounded to a hundredth of a degree (a kilometer) and stays on this page, but for a link the viewer shares.
+ */
+function locateButton(lat: ProblemParam, lon: ProblemParam): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'locate';
+  b.textContent = 'Use my location';
+  b.title = 'Ask the browser where you are, and put that latitude and longitude here. Nothing is asked before you press this';
+  b.addEventListener('click', () => {
+    if (!navigator.geolocation) return notice('This browser does not give a location: type the latitude and longitude');
+    b.disabled = true;
+    b.textContent = 'Locating…';
+    const over = () => { b.disabled = false; b.textContent = 'Use my location'; };
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        over();
+        if (!b.isConnected) return; // another preset was picked meanwhile
+        const near = (q: ProblemParam, v: number) => Math.min(q.max, Math.max(q.min, Math.round(100 * v) / 100));
+        const to = { [lat.id]: near(lat, coords.latitude), [lon.id]: near(lon, coords.longitude) };
+        const w = waitingProblem();
+        if (w) Object.assign(waitingParams(w), to);
+        else setParams(to);
+        syncControls();
+        const held = Math.abs(to[lat.id] - coords.latitude) > 0.01 || Math.abs(to[lon.id] - coords.longitude) > 0.01;
+        notice(held ? `This setup takes latitudes from ${lat.min}° to ${lat.max}° and longitudes from ${lon.min}° to ${lon.max}°: it has the nearest to you` : '');
+      },
+      (e) => {
+        over();
+        notice(e.code === e.PERMISSION_DENIED ? 'The browser did not allow the location: type the latitude and longitude, or allow it in the site’s settings' : 'The browser could not find the location: type the latitude and longitude');
+      },
+      { timeout: 20000, maximumAge: 600000 },
+    );
+  });
+  return b;
+}
+
 /** The preset's own controls (for example mass ratio and impact parameter). */
 function syncProblemParams() {
   const box = $('pparams');
@@ -2006,6 +2046,8 @@ function syncProblemParams() {
         return field(q.label, number(`pp-${q.id}`, range(q), q.factor), `pp-${q.id}-row`, tip);
       })
       .join('');
+    const [lat, lon] = [defs.find((q) => q.place === 'lat'), defs.find((q) => q.place === 'lon')];
+    if (lat && lon) $(`pp-${lon.id}-row`).after(locateButton(lat, lon));
     for (const q of defs) {
       const el = $<HTMLInputElement>(`pp-${q.id}`);
       const slide = q.kind === 'slider' ? $<HTMLInputElement>(`pp-${q.id}-slide`) : null;
@@ -2289,6 +2331,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
       // Parameters set while the preset waited for Run (Autoload off).
       Object.assign(next.params, params);
       if (typeof problem.units === 'function') unitConstants(next);
+      aimAtForecast(next);
     }
     // Settings changed in the Setup dialog while it waited.
     if (settings && !(keepPhysics && cfg && cfg.problem.id === problem.id)) for (const s of settings) setSetting(next, s.setting, s.value);
@@ -2320,6 +2363,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
         next.bcLo = [next.bcLo[0], poles ? next.bcLo[1] : 0, 0];
         next.bcHi = [next.bcHi[0], poles ? next.bcHi[1] : 0, 0];
       }
+      aimAtForecast(next);
       Object.assign(view, link.view);
       hyperVol.on = !!link.hypervolume;
       if (link.auto === false) $<HTMLInputElement>('auto').checked = false;
@@ -2391,6 +2435,7 @@ function build(problemId: string, n: number, ndim: 1 | 2 | 3, levels: number, ke
     await renderer.attach(s).finally(() => setLoadStage(''));
     sim = s;
     placeHyperCut(s);
+    pinForecast(cfg);
     beginSession(!snap, snap ? 'the run started from an imported file' : undefined);
     // The page survived the allocation for a few seconds: it is safe (gpu/memory.ts).
     const gen = ++buildGen;
@@ -2438,7 +2483,16 @@ async function athdfOf(s: Simulation) {
 }
 
 /** What a snapshot of this page's run says it was written by. */
-const snapshotMeta = () => ({ program: 'shaderous' as const, build: BUILD, query: linkQuery(), setup: cfg.problem.setup });
+const snapshotMeta = () => ({ program: 'shaderous' as const, build: BUILD, query: linkQuery(), setup: datedSetup() });
+/** The run's setup; a forecast's with the time of the analysis it started from, since the newest is another one tomorrow. */
+function datedSetup(): SetupSpec | undefined {
+  const setup = cfg.problem.setup;
+  const start = cfg.problem.globe?.forecast?.(cfg.params).time();
+  if (!setup || !start) return setup;
+  const dated = cloneSetup(setup);
+  dated.domain!.globe!.cycle = cycleText(start);
+  return dated;
+}
 
 /** The state of the gas as a snapshot, with the stem of its file's name. */
 async function snapshotOf(s: Simulation, opts?: CaptureOptions) {
@@ -3372,6 +3426,23 @@ function applySettings(list: { setting: Setting; value: unknown }[]) {
   if (again) restartRun();
 }
 
+/** Turn the globe to the place that a forecast is for. */
+function aimAtForecast(c: SimConfig) {
+  const at = c.problem.globe?.forecast?.(c.params);
+  if (!at) return;
+  view.yaw = (at.lon * Math.PI) / 180;
+  view.pitch = Math.min(1.5, Math.max(-1.5, (at.lat * Math.PI) / 180));
+  [view.cx, view.cy] = [at.lon / 360 + 0.5, at.lat / 180 + 0.5];
+}
+/** Pin the readout to that place. */
+function pinForecast(c: SimConfig) {
+  const at = c.problem.globe?.forecast?.(c.params);
+  if (!at || headless || c.viewOnly) return;
+  dropPin();
+  pin = { spot: [Math.min(at.lon / 360 + 0.5, 0.99999), Math.min(at.lat / 180 + 0.5, 0.99999), 0] };
+  cellPop.classList.add('pinned');
+}
+
 /**
  * A parameter of the run's setup (a featured option of its parts) takes new values: the run
  * carries on where the values only size the point masses or set the physical scale, is built
@@ -3386,7 +3457,16 @@ function setParams(changed: Record<string, number>) {
   // and the run must start again.
   const physical = typeof cfg.problem.units === 'function' && eosHasEnergy(cfg.eos);
   if (physical) unitConstants(cfg);
-  if (defs.some((q) => q.id === cfg.problem.boxParam)) {
+  if (cfg.problem.globe) {
+    // A planet: the grid may crowd around another place, and its starting air is made with the run. Built again.
+    const { n, ndim, amrLevels, restart } = cfg;
+    if (defs.some((q) => q.place && q.id in changed)) aimAtForecast(cfg);
+    if (autoload) build(cfg.problem.id, n, ndim, amrLevels, !restart, undefined, undefined, false, { ...cfg.params });
+    else {
+      pending = { pick: { id: cfg.problem.id, n, ndim, levels: amrLevels, params: { ...cfg.params } }, keepPhysics: !restart };
+      running = false;
+    }
+  } else if (defs.some((q) => q.id === cfg.problem.boxParam)) {
     // The side of the box: the grid's cells change size, so the run is built again.
     const { n, ndim, amrLevels } = cfg;
     if (autoload) build(cfg.problem.id, n, ndim, amrLevels, true);
@@ -5976,6 +6056,14 @@ function showQuery(about: Thing | null, c: CellProbe | null, x: number, y: numbe
     if (g.air) {
       num('T', `Temperature at ${view.level} ${view.atHeight ? 'km' : 'hPa'}`, g.air.temperature, airMeasure(1, false), `${g.air.temperature.toFixed(1)} K`);
       num('level', g.air.by === 'height' ? 'Pressure there' : 'Height there', g.air.level, airMeasure(LEVEL_HEIGHT_FIELD, g.air.by === 'height'));
+      if (cfg.problem.globe!.forecast && g.air.column) {
+        // (The lowest layer's middle, some 75 m up.)
+        const a = g.air.column;
+        const k = a.temperature.length - 1;
+        num('low-T', 'Temperature near the ground', a.temperature[k], airMeasure(1, false), `${(a.temperature[k] - 273.15).toFixed(1)} °C`);
+        const blow = Math.hypot(a.east[k], a.north[k]) / airUnits(EARTH_AIR).speed;
+        num('low-v', 'Wind near the ground', blow, null, `${blow.toFixed(1)} m/s`);
+      }
       if (g.air.vapor !== undefined) num('vapor', 'Water vapor there', g.air.vapor, airMeasure(VAPOR_FIELD, false), `${g.air.vapor.toFixed(2)} g/kg`);
       if (g.air.rain !== undefined) num('rain', 'Rain', g.air.rain, airMeasure(RAIN_FIELD, false), `${g.air.rain.toFixed(1)} mm a day`);
     }
@@ -8917,6 +9005,9 @@ function statusLine(s: Simulation, live: boolean): string {
   const parts = [gridLabel(cfg.n, cfg.ndim, cfg.problem.hyper, cfg.problem.globe)];
   if (live) parts.push(`${fps.toFixed(0)} fps`);
   // (A globe's time in days, its unit.)
+  const start = cfg.problem.globe?.forecast?.(cfg.params).time();
+  // (A forecast's: the hour it is the weather of, by the viewer's clock.)
+  if (lastDiag && start) parts.push(new Date(+start + 86400e3 * lastDiag.t).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }));
   if (lastDiag) parts.push(cfg.problem.globe ? `day ${lastDiag.t.toFixed(2)}` : `t = ${u.fmt(lastDiag.t, 'time')}`);
   // Comoving coordinates: where the expansion is.
   if (lastDiag?.scale !== undefined) parts.push(`a = ${lastDiag.scale.toPrecision(4)}, z = ${lastDiag.redshift!.toPrecision(4)}`);

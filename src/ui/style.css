@@ -152,6 +152,7 @@ input[type='checkbox'] { margin: 0 6px 0 0; }
 #setup-sum { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #pparams [hidden] { display: none; }
 /* A slider takes a row of its own, with a field beside it for typing the value. */
+.locate { grid-column: 1 / -1; }
 .pslider { grid-column: 1 / -1; }
 .pslider > div { display: grid; grid-template-columns: 1fr 64px; gap: 8px; align-items: center; }
 /* A preset's field with a menu of units beside it. */

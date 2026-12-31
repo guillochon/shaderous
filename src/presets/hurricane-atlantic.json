@@ -75,8 +75,9 @@
       "path": "domain.globe.stormLat",
       "id": "stormLat",
       "label": "Storm’s latitude",
-      "min": 8,
-      "max": 35,
+      "place": "lat",
+      "min": 5,
+      "max": 40,
       "step": 0.5,
       "tip": "Where the weak storm starts, in degrees north. The winds around it stay as they are, so it takes another path"
     },
@@ -84,8 +85,9 @@
       "path": "domain.globe.stormLon",
       "id": "stormLon",
       "label": "Storm’s longitude",
-      "min": -95,
-      "max": -20,
+      "place": "lon",
+      "min": -180,
+      "max": 180,
       "step": 0.5,
       "tip": "Where the weak storm starts, in degrees east: -56.5 is 56.5 degrees west"
     }

@@ -12,6 +12,10 @@ export interface AirMoist {
   sea: number;
   poles: number;
   width: number;
+  /** In place of those three: the temperature (K) of the sea at a point of the unit sphere, 0 on land. The ground's height then does not say which is land. */
+  surface?: (x: number, y: number, z: number) => number;
+  /** How hard land slows the wind of the lowest layer (its drag coefficient); left out, as the sea does. */
+  rough?: number;
   /** The share of the wind that exchanges heat and vapor with the sea. */
   exchange: number;
   /** Whether the ground slows the wind and the lowest air mixes it (else AirSpec.drive's drag does). */
@@ -111,9 +115,11 @@ export function mixSideways(g: GlobeGrid, grad: ArrayLike<number>, around: Array
 export const MOIST_BYTES = 64;
 export function moistUniform(m: AirMoist, air: AirSpec): ArrayBuffer {
   const b = new ArrayBuffer(MOIST_BYTES);
-  new Float32Array(b).set([m.sea, m.poles, m.width, m.exchange, m.friction ? 1 : 0, air.speed, m.R, m.cp, m.g, SHORE, RAIN_DAYS, m.deep, sidewaysLength(m, air) ** 2]);
+  new Float32Array(b).set([m.sea, m.poles, m.width, m.exchange, m.friction ? 1 : 0, air.speed, m.R, m.cp, m.g, SHORE, RAIN_DAYS, m.deep, sidewaysLength(m, air) ** 2, m.surface ? 1 : 0, m.rough ?? 0]);
   return b;
 }
+/** The sea's temperature under each cell, 0 on land, where the water has a map of it (AirMoist.surface): the second half of the ground's buffer. */
+export const surfaceTable = (m: AirMoist, g: GlobeGrid): Float32Array<ArrayBuffer> => Float32Array.from({ length: g.cells }, (_, c) => m.surface?.(g.center[3 * c], g.center[3 * c + 1], g.center[3 * c + 2]) ?? 0);
 
 /** A column: masses and momenta (four a layer), heat, and vapor, from the top. */
 export interface MoistColumn {
@@ -122,8 +128,8 @@ export interface MoistColumn {
   q: Float64Array;
 }
 
-/** A step of `dt` days on a column over sea or land at sin(latitude) `z`. Returns the rain, kg/m^2 (mm). */
-export function moistColumn(c: MoistColumn, a: AirSpec, m: AirMoist, z: number, land: boolean, dt: number): number {
+/** A step of `dt` days on a column over sea or land at sin(latitude) `z`; `warm` is the sea's temperature where a map gives it. Returns the rain, kg/m^2 (mm). */
+export function moistColumn(c: MoistColumn, a: AirSpec, m: AirMoist, z: number, land: boolean, dt: number, warm?: number): number {
   const { u, h, q } = c;
   const K = h.length;
   const s = 86400 * dt;
@@ -152,13 +158,13 @@ export function moistColumn(c: MoistColumn, a: AirSpec, m: AirMoist, z: number, 
   const ps = 1e5 * top[K];
   const za = ((m.R / m.g) * virtual(b) * Math.log(top[K] / top[b])) / 2;
   const wind = Math.hypot(u[4 * b + 1], u[4 * b + 2], u[4 * b + 3]) / u[4 * b] / a.speed;
-  const drag = m.friction ? (wind < 20 ? 7e-4 + 6.5e-5 * wind : 2e-3) : 0;
+  const drag = !m.friction ? 0 : land && m.rough ? m.rough : wind < 20 ? 7e-4 + 6.5e-5 * wind : 2e-3;
   const v = new Float64Array(3 * K);
   for (let k = 0; k < K; k++) for (let i = 0; i < 3; i++) v[3 * k + i] = u[4 * k + 1 + i] / u[4 * k];
   for (let i = 0; i < 3; i++) v[3 * b + i] /= 1 + (drag * wind * s) / za;
   if (!land) {
     const w = (m.exchange * wind * s) / za;
-    const sea = seaTemperature(m, z);
+    const sea = warm ?? seaTemperature(m, z);
     T[b] = (T[b] + w * sea) / (1 + w);
     q[b] = (q[b] + w * saturation(ps, sea, m.R)) / (1 + w);
   }

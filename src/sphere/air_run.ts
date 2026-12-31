@@ -5,13 +5,14 @@
 import type { Gpu } from '../gpu/device';
 import { bindGroupUsed, readBack } from '../gpu/device';
 import type { Slots } from '../gpu/preprocess';
+import { setLoadStage } from '../gpu/progress';
 import { beginPass } from '../gpu/timing';
 import type { GlobeSpec } from '../problems/types';
 import { remapEvery, standardColumn } from '../reference/atmosphere';
 import { type CellProbe, type Diagnostics, type SimConfig } from '../sim';
 import { airLevels, airMeans, meanExner, vaporStart, type AirLevel, type AirSpec } from './air';
 import { driveOf, driveTable } from './drive';
-import { aroundTable, MOIST_BYTES, moistUniform, SHORE, VAPOR } from './moist';
+import { aroundTable, MOIST_BYTES, moistUniform, SHORE, surfaceTable, VAPOR } from './moist';
 import { globeCellAt, zoomed } from './grid';
 import { AirVolume } from './air_volume';
 import { Sky } from './sky';
@@ -195,7 +196,8 @@ export class AirRun extends GlobeRun {
       phi: this.buf('potentials', 8 * N),
       half: this.buf('half step', 8 * N),
       ps: this.buf('ground pressure and rain', 8 * cells),
-      ground: this.buf('ground', 4 * cells),
+      // (And after the heights the sea's temperature, where the water has a map of it.)
+      ground: this.buf('ground', (this.air.moist?.surface ? 8 : 4) * cells),
       std: this.buf('standard column', 32 * K),
       cell: this.table('cells', table),
       sides: this.table('sides', side),
@@ -219,6 +221,13 @@ export class AirRun extends GlobeRun {
   }
 
   static async create(gpu: Gpu, cfg: SimConfig): Promise<AirRun> {
+    const start = cfg.problem.globe!.forecast;
+    if (start) {
+      const stage = 'Fetching the weather';
+      setLoadStage(stage);
+      await start(cfg.params).prepare((share) => setLoadStage(`${stage}: ${Math.round(100 * share)}%`));
+      setLoadStage('Setting up the air');
+    }
     return new AirRun(gpu, cfg).begin();
   }
 
@@ -330,6 +339,7 @@ export class AirRun extends GlobeRun {
     if (air.moist && this.wet) {
       d.queue.writeBuffer(this.wet.V[0], 0, Float32Array.from(vaporStart(grid, air)));
       d.queue.writeBuffer(this.wet.uniform, 0, moistUniform(air.moist, air));
+      if (air.moist.surface) d.queue.writeBuffer(this.b.ground, 4 * grid.cells, surfaceTable(air.moist, grid));
       d.queue.writeBuffer(this.wet.around, 0, aroundTable(grid, m.ground, air));
       d.queue.writeBuffer(this.b.ps, 0, new Float32Array(2 * grid.cells));
     }

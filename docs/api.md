@@ -696,7 +696,7 @@ run), `level`, and `X`, the species'
 mass fractions by name, when the run has species. With `reactions` true, in a run that burns the
 network, each point also has `reactions`: each reaction's `label`, its forward, reverse and net rates (`fwd`,
 `rev`, `net`) and the `energy` it releases. On a planet it also gives `lonLat` and the vorticity and its kin. A planet's air in many layers
-(`domain.globe.flow` `storms`, `cyclone`, `atlantic`, `climate`, `hotair` or `deepspot`) has `groundPressure` in place of the depth, and `air`: the `temperature` (K) at
+(`domain.globe.flow` `storms`, `cyclone`, `atlantic`, `forecast`, `climate`, `hotair` or `deepspot`) has `groundPressure` in place of the depth, and `air`: the `temperature` (K) at
 the level the view is cut at, `groundPressure` in units of 1000 hPa, the `level` itself (its height in km, or its pressure where the view is cut at a height), and
 `column`, the air over the place from the top layer down: `pressure` (hPa), `height` (km), `temperature`
 (K), and the wind `east` and `north` (code units: radii a day). Moist air also has the `vapor` (g/kg) in each layer and

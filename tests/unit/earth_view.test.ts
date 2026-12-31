@@ -72,7 +72,7 @@ describe('the camera that leans over a globe', () => {
 describe('which planets are shown from space', () => {
   it('are those with the Earth’s land or with water in their air', () => {
     const has = PRESET_IDS.filter((id) => { const g = presetSpec(id)?.domain?.globe; return g && spaceOf(g); });
-    expect(has.sort()).toEqual(['earth-mountains', 'earth-rain', 'hurricane', 'hurricane-atlantic']);
+    expect(has.sort()).toEqual(['earth-mountains', 'earth-rain', 'hurricane', 'hurricane-atlantic', 'local-forecast']);
     expect(spaceOf(presetSpec('hurricane-atlantic')!.domain!.globe!)).toEqual({ km: 6371.22, earth: true });
     expect(spaceOf(presetSpec('hurricane')!.domain!.globe!)).toMatchObject({ earth: false });
     expect(spaceOf({ flow: 'climate', layers: 20, terrain: 'earth', relief: 0 })).toBeUndefined();

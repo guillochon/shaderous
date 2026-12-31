@@ -6658,6 +6658,22 @@ $`2\times10^{-5}`$ in vapor and $`8\times10^{-4}`$ in rain (`air-water-reference
   Patches of moister and drier air, moister in the tropics and at middle latitudes, let clouds and showers form away from the storm. At $`n = 64`$ with 30 layers and a zoom of 6 (19 km at the
   place, 41 km where the storm starts) the wind at 850 hPa is 38 m/s on day 1, 69 on day 3 and 65 on day 4, when the center is deepest at 949 hPa. It comes ashore near 33° N at about day 6. A day takes 40 s on the RTX 3080.
 
+- *The real weather* (`src/sphere/forecast.ts`, the flow `forecast` and the preset `local-forecast`). The air starts as NOAA's analysis for the Global Forecast System has it: temperature, vapor and wind at 21
+  pressures from 1000 to 10 hPa, and the pressure, height and temperature of the ground, every half a degree. There is one every six hours, some four hours after its time. `src/sphere/gfs.ts` finds the newest in
+  [NOAA's archive](https://registry.opendata.aws/noaa-gfs-bdp-pds/), which any web page may read, and takes the 20 MB it needs of each file's 150 by the index beside it. It unpacks GRIB2's
+  [template 5.3](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-3.shtml) and refuses any other packing.
+
+  Within 5° of the place the land is that of the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), 2.4 km between points at the equator (`src/sphere/near_land.ts`); elsewhere it is the page's map of 10 minutes of arc.
+  Where the run's ground is $`\Delta z`$ higher than the analysis's, the pressure at the ground is
+
+  ```math
+  p = p_a \exp\left(-\frac{g\,\Delta z}{R\,(T_a - \tfrac12 \Gamma \Delta z)(1 + 0.608\,q_a)}\right), \qquad \Gamma = 6.5\ \mathrm{K/km}.
+  ```
+
+  Each layer takes the mean of two points in it, between the analysis's levels in $`\ln p`$, and no more vapor than its air can hold. The winds are not balanced again. A cell narrower than half a degree takes the state at its middle.
+  The sea keeps the analysis's temperature, carried on under the land for coasts that lie elsewhere in the run (`AirMoist.surface`: a temperature for each cell, 0 on land). Land gives neither heat nor vapor, and
+  slows the wind with a drag coefficient of 0.0058, that of a roughness of 0.4 m at the height of the lowest layer's middle, 75 m. (With the sea's, 0.0007 to 0.002, the wind over San Diego was some twice that of the published forecasts.)
+
 **A zoomed-in grid** (`zoomOn`, `zoomedMap` in `src/sphere/grid.ts`; `domain.globe.zoom`, `zoomLat`, `zoomLon`). The corners of the Goldberg grid can be drawn toward one place by the transformation of Schmidt (1977), as in
 [Harris, Lin & Tu (2016)](https://doi.org/10.1175/JCLI-D-15-0389.1). With $`\mu`$ the cosine of the angle from the place and $`F = 1/z^2`$ for a zoom $`z`$,
 

@@ -42,6 +42,8 @@ export interface AirInit {
    * averaged with the neighbors' this many times.
    */
   smooth?: number;
+  /** With `smooth`: the state is smooth over this distance (radians), so that a cell narrower than it takes its value at the cell's middle for its mean. */
+  even?: number;
 }
 
 /** What the page shows of the air: the pressure (hPa) or the height (km) it is cut at. */
@@ -101,7 +103,15 @@ export function airMeans(g: GlobeGrid, layers: number, init: AirInit): { u: Floa
     for (let c = 0; c < N; c++) {
       const m = g.nbr[6 * c + 5] < 0 ? 5 : 6;
       let W = 0;
-      for (let k = 0; k < m; k++) {
+      if (init.even && g.area[c] < init.even ** 2) {
+        init.sample(O[3 * c], O[3 * c + 1], O[3 * c + 2], s, under[c]);
+        W = 1;
+        for (let q = 0; q < K; q++) {
+          for (let d = 0; d < 4; d++) u[4 * (N * q + c) + d] = s[5 * q + d];
+          h[N * q + c] = s[5 * q + 4];
+        }
+      }
+      else for (let k = 0; k < m; k++) {
         const [a, b] = [3 * g.cellCorner[6 * c + ((k + m - 1) % m)], 3 * g.cellCorner[6 * c + k]];
         const t = tri(c, a, b);
         // (The middles of the triangle's three sides.)
