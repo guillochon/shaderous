@@ -83,8 +83,7 @@ profile shows a gain.
 
 ## 4. Slightly longer steps
 
-By "a slightly higher limiter" this plan takes the limit on the *step*: the Courant number, `physics.cfl`. (The slope limiter, whose slack of 1% is a
-different thing, stays as it is.)
+This is the limit on the *step*: the Courant number, `physics.cfl`. The slope limiter stays as it is.
 
 **Now.** `physics.cfl` is 0.8, and `reduce.wgsl` halves it: a step is 0.4 of the time that the fastest wave and wind take
 across the smallest distance. For first-order upwind fluxes on hexagons, a simple count of what flows out of a cell gives a limit of
