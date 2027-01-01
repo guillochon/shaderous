@@ -4,7 +4,7 @@
 @group(0) @binding(2) var<storage, read> DROPS: array<vec2<f32>>;
 @group(0) @binding(3) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(4) var<storage, read> CELL: array<Cell>;
-@group(0) @binding(5) var<storage, read_write> DSIDE: array<vec2<f32>>; // 6 a cell of each layer in hand
+@group(0) @binding(5) var<storage, read_write> DSIDE: array<vec2<f32>>; // one a side of each cell (common.wgsl by_side), of each layer in hand
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -38,11 +38,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let one = vec2<f32>(1.0);
   let phi = min(select(one, hi / max(top, vec2<f32>(1.0e-30)), top > hi), select(one, lo / min(low, vec2<f32>(-1.0e-30)), low < lo));
   let base = q - 0.5 * CLOCK[0] * phi * along / A.radius;
-  let o = 6u * j;
-  DSIDE[o] = clamp(base + phi * a[0], q + lo, q + hi);
-  DSIDE[o + 1u] = clamp(base + phi * a[1], q + lo, q + hi);
-  DSIDE[o + 2u] = clamp(base + phi * a[2], q + lo, q + hi);
-  DSIDE[o + 3u] = clamp(base + phi * a[3], q + lo, q + hi);
-  DSIDE[o + 4u] = clamp(base + phi * a[4], q + lo, q + hi);
-  DSIDE[o + 5u] = clamp(base + phi * a[5], q + lo, q + hi);
+  put(j / A.cells, CELL[c].side[0], clamp(base + phi * a[0], q + lo, q + hi));
+  put(j / A.cells, CELL[c].side[1], clamp(base + phi * a[1], q + lo, q + hi));
+  put(j / A.cells, CELL[c].side[2], clamp(base + phi * a[2], q + lo, q + hi));
+  put(j / A.cells, CELL[c].side[3], clamp(base + phi * a[3], q + lo, q + hi));
+  put(j / A.cells, CELL[c].side[4], clamp(base + phi * a[4], q + lo, q + hi));
+  put(j / A.cells, CELL[c].side[5], clamp(base + phi * a[5], q + lo, q + hi));
+}
+
+fn put(j: u32, slot: u32, x: vec2<f32>) {
+  if (slot != NONE) { DSIDE[by_side(j, slot)] = x; }
 }

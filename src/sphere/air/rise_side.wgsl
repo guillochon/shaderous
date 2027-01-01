@@ -1,18 +1,20 @@
 // The speed up and the potential of the surfaces between the layers at their cells' sides, half a step on, less the cell's own
-// (src/reference/rise.ts carry): the tops of the layers in hand, and of the one below them.
+// (src/reference/rise.ts carry): the tops of the layers in hand, and of the one below them. The top of the first is there already,
+// from the layers before. A surface keeps its place, its number modulo SURFACES, from one group of layers to the next.
 #include "sphere/air/common.wgsl"
 @group(0) @binding(1) var<storage, read> U: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> RISE: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(4) var<storage, read> CELL: array<Cell>;
-@group(0) @binding(5) var<storage, read_write> RSIDE: array<vec2<f32>>; // 6 a cell of each surface
+@group(0) @binding(5) var<storage, read_write> RSIDE: array<vec2<f32>>; // one a side of each cell (common.wgsl by_side), of each surface in hand
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = item(gid);
   let c = i % A.cells;
-  let k = A.first + i / A.cells;
-  if (i >= A.cells * (A.count + 1u) || k >= A.layers) { return; }
+  let had = select(0u, 1u, A.first > 0u);
+  let k = A.first + had + i / A.cells;
+  if (i >= A.cells * (A.count + 1u - had) || k >= A.layers) { return; }
   let off = k * A.cells;
   // The surface's wind: the mean of the air on both sides of it.
   let u = U[off + c] + U[select(off - A.cells, off, k == 0u) + c];
@@ -51,11 +53,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let t = 0.5 * CLOCK[0] * A.rise;
   x += back.y + t * a;
   y += back.y + t * b;
-  let o = 6u * i;
-  RSIDE[o] = vec2<f32>(a.x, x.x);
-  RSIDE[o + 1u] = vec2<f32>(a.y, x.y);
-  RSIDE[o + 2u] = vec2<f32>(a.z, x.z);
-  RSIDE[o + 3u] = vec2<f32>(b.x, y.x);
-  RSIDE[o + 4u] = vec2<f32>(b.y, y.y);
-  RSIDE[o + 5u] = vec2<f32>(b.z, y.z);
+  put(k % SURFACES, CELL[c].side[0], vec2<f32>(a.x, x.x));
+  put(k % SURFACES, CELL[c].side[1], vec2<f32>(a.y, x.y));
+  put(k % SURFACES, CELL[c].side[2], vec2<f32>(a.z, x.z));
+  put(k % SURFACES, CELL[c].side[3], vec2<f32>(b.x, y.x));
+  put(k % SURFACES, CELL[c].side[4], vec2<f32>(b.y, y.y));
+  put(k % SURFACES, CELL[c].side[5], vec2<f32>(b.z, y.z));
+}
+
+fn put(j: u32, slot: u32, x: vec2<f32>) {
+  if (slot != NONE) { RSIDE[by_side(j, slot)] = x; }
 }

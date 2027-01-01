@@ -1,6 +1,6 @@
 # Plan: a free-form grid for a planet's air, and cheaper steps
 
-Status (2027-01-01): not started. It waits for the 2.4 km San Diego storm to finish, because that run needs the GPU.
+Status (2027-01-01): stages 0 to 2 are written, and checked at $`n = 64`$. Their gain on the big grid is not yet measured: that run, and all of stage 3, wait for a free GPU.
 A prototype of the grid exists ([free-form-globe-prototype.py](free-form-globe-prototype.py)); section 5 has its numbers.
 
 Goal: run the local forecast with cells of 2.5 km around the place, about 20 km over the ocean upwind of it, and
@@ -38,6 +38,29 @@ yet shown: **stage 0 is a profile.**
   table here. If the passes of sections 2 and 3 take less than a tenth of the step, skip them.
 - Note `maxStorageBuffersPerShaderStage` of the card (section 3 needs 13; `src/gpu/device.ts` asks for up to 16).
 - Save the state after 50 steps of `local-forecast` at $`n = 64`$ from a fixed start, for the bit-by-bit comparisons.
+
+**What it showed** (ms of GPU time a step; RTX 3080, which binds 16 storage buffers; the 2026-12-31 start, zoom 10):
+
+| Pass | $`n = 256`$, before | $`n = 64`$, before | $`n = 64`$, after sections 2 and 3 |
+|---|---|---|---|
+| `rise_side` | 81.1 | 2.18 | 2.23 |
+| `drops_side` | 40.3 | 2.06 | in `predict` |
+| `rise_carry` | 31.5 | 1.80 | 1.57 |
+| `carry` | 28.6 | 1.67 | 1.23 |
+| `predict` | 28.2 | 1.85 | 3.16 |
+| `force` | 25.1 | 1.09 | 1.07 |
+| `drops_carry` | 24.0 | 1.34 | in `carry` |
+| `mix_rate` | 19.8 | 0.92 | 0.93 |
+| `flux` | 14.0 | 0.86 | 0.77 |
+| **The whole step** | **337** | **15.8** | **13.0** |
+
+The six passes of sections 2 and 3 take 69% of a step, far more than the tenth that would have made them not worth changing.
+
+*Not foreseen:* `rise_side` is the dearest pass of the big grid. Memory lets it take one layer at a time there, and each time it worked out the surface
+below the layer as well, so nearly every surface was done twice. A surface now keeps its values for the next layers (`SURFACES` in
+`air/common.wgsl`). That should save about half of the 81 ms. At $`n = 64`$, with all layers in hand at once, it changes nothing.
+
+*Tried, and not kept yet:* `rise_carry` inside `carry`. The same to the bit, and 2% faster at $`n = 64`$, but it takes all 16 buffers. Decide on the big grid.
 
 ## 2. Stop looking up each side's two cells
 

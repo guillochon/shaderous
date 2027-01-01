@@ -187,7 +187,7 @@ export const AIR_TESTS: TestDef[] = [
   {
     id: 'air-clouds-reference',
     name: 'Air in layers: clouds and falling rain on the GPU are the reference\'s',
-    criterion: 'The broad storm of air-water-reference with half as much vapor again, clouds and rain in the air at the start and a cooling of 5 K a day, at n = 16 with 10 layers, 5 steps of 8 minutes (rain sets in where a cloud passes a threshold, and from there the least difference grows: one of 1e-7 a thousandfold in 30 steps, in the reference alone); and a smaller one on a planet 100 km in radius whose air may speed up and down, 100 steps: mass within 3e-5, momentum within 1e-3, heat within 3e-5 and vapor within 2e-4 (of the most there is) of the float64 reference taking the same steps, cloud and drops within 1% and the rain within 1% of the most; there is cloud and rain in both; and the same to the bit with the layers taken 3 at a time',
+    criterion: 'The broad storm of air-water-reference with half as much vapor again, clouds and rain in the air at the start and a cooling of 5 K a day, at n = 16 with 10 layers, 5 steps of 8 minutes (rain sets in where a cloud passes a threshold, and from there the least difference grows: one of 1e-7 a thousandfold in 30 steps, in the reference alone); and a smaller one on a planet 100 km in radius whose air may speed up and down, 100 steps: mass within 3e-5, momentum within 1e-3, heat within 3e-5 and vapor within 2e-4 (of the most there is) of the float64 reference taking the same steps, cloud and drops within 1% and the rain within 1% of the most; there is cloud and rain in both; and the same to the bit with the layers taken 3 at a time, and with the passes of wind, vapor and drops apart',
     async run(gpu) {
       const cloudy = (a: AirSpec): AirSpec => ({ ...a, moist: { ...a.moist!, clouds: true, vapor: (x, y, z, out) => { a.moist!.vapor(x, y, z, out); for (let k = 0; k < 10; k++) out[k] *= 1.5; } } });
       const wide = cloudy(cyclone(10, { size: 1500, depth: 20 }));
@@ -212,15 +212,24 @@ export const AIR_TESTS: TestDef[] = [
         pass &&= e.mass < 3e-5 && e.momentum < 1e-3 && e.heat < 3e-5 && e.vapor < 2e-4 && e.cloud < 0.01 && e.drops < 0.01 && e.rain < 0.01 && cloud > 0.01 && drops > 0.01 && rain > 0.1;
       }
       const [whole, before] = [await state(large, 50), AirRun.scratch];
-      AirRun.scratch = 264 * 2562 * 3;
-      m.differ_by_groups = 0;
+      const differ = async () => {
+        const other = await state(large, 50);
+        let n = 0;
+        for (const k of ['u', 'h', 'q', 'rain', 'drops'] as const) for (let i = 0; i < whole[k]!.length; i++) if (whole[k]![i] !== other[k]![i]) n++;
+        return n;
+      };
       try {
-        const parts = await state(large, 50);
-        for (const k of ['u', 'h', 'q', 'rain', 'drops'] as const) for (let i = 0; i < whole[k]!.length; i++) if (whole[k]![i] !== parts[k]![i]) m.differ_by_groups++;
+        AirRun.scratch = 264 * 2562 * 3;
+        m.differ_by_groups = await differ();
+        AirRun.scratch = before;
+        // (As on a GPU whose passes may bind only 8 buffers: wind, vapor and drops in passes of their own.)
+        AirRun.join = false;
+        m.differ_apart = await differ();
       } finally {
         AirRun.scratch = before;
+        AirRun.join = true;
       }
-      return { pass: pass && m.differ_by_groups === 0, metrics: m };
+      return { pass: pass && m.differ_by_groups === 0 && m.differ_apart === 0, metrics: m };
     },
   },
   {

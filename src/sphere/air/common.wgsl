@@ -25,7 +25,7 @@ struct Std { d: f32, p: f32, e: f32, pi: f32, h: f32, phi: f32, fade: f32, _pad:
 struct Cell {
   geom: vec4<f32>,           // centroid, 1 / area
   nbr: array<u32, 6>,
-  side: array<u32, 6>,       // 2 e, plus 1 where the normal points in
+  side: array<u32, 6>,       // 2 e, plus 1 where the normal points in: also where the cell's values at that side are kept
   grad: array<f32, 18>,
   face: array<f32, 36>,
   _pad: vec2<u32>,
@@ -33,8 +33,8 @@ struct Cell {
 struct Side {
   normal: vec4<f32>,         // and its length
   mid: vec3<f32>,
-  a: u32,                    // 6 cell + side, of the cell the normal points out of
-  b: u32,                    // and of the other
+  a: u32,                    // the cell the normal points out of
+  b: u32,                    // and the other
   _p0: u32, _p1: u32, _p2: u32,
 }
 @group(0) @binding(0) var<uniform> A: Air;
@@ -45,5 +45,11 @@ override MOIST: bool = false;
 override VERTICAL: bool = false;
 // Whether the air has clouds and drops of its own that fall (drops.wgsl).
 override CLOUDS: bool = false;
+// How many surfaces between layers have their values at the sides in hand (rise_side.wgsl): one more than the layers.
+override SURFACES: u32 = 1u;
 fn wet(vapor: f32) -> f32 { return select(1.0, 1.0 + 0.608 * vapor, MOIST); }
+// Values at the sides are kept by side: for side e of the j-th layer in hand, at 2 e those of the cell its normal points out of, and then the other's.
+fn by_side(j: u32, slot: u32) -> u32 { return 2u * A.sides * j + slot; }
+// The side's values that the flux f carries: those of the cell that it comes from.
+fn upwind(j: u32, slot: u32, f: f32) -> u32 { return by_side(j, (slot & 0xfffffffeu) + select(1u, 0u, f >= 0.0)); }
 fn item(gid: vec3<u32>) -> u32 { return gid.x + gid.y * A.row; }

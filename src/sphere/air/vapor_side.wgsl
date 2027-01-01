@@ -4,7 +4,7 @@
 @group(0) @binding(2) var<storage, read> VAPOR: array<f32>;
 @group(0) @binding(3) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(4) var<storage, read> CELL: array<Cell>;
-@group(0) @binding(5) var<storage, read_write> VSIDE: array<f32>; // 6 a cell of each layer in hand
+@group(0) @binding(5) var<storage, read_write> VSIDE: array<f32>; // one a side of each cell (common.wgsl by_side), of each layer in hand
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -39,11 +39,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let h3 = vec3<f32>(q + hi);
   a = clamp(vec3<f32>(base) + phi * a, l3, h3);
   b = clamp(vec3<f32>(base) + phi * b, l3, h3);
-  let o = 6u * j;
-  VSIDE[o] = a.x;
-  VSIDE[o + 1u] = a.y;
-  VSIDE[o + 2u] = a.z;
-  VSIDE[o + 3u] = b.x;
-  VSIDE[o + 4u] = b.y;
-  VSIDE[o + 5u] = b.z;
+  put(j / A.cells, CELL[c].side[0], a.x);
+  put(j / A.cells, CELL[c].side[1], a.y);
+  put(j / A.cells, CELL[c].side[2], a.z);
+  put(j / A.cells, CELL[c].side[3], b.x);
+  put(j / A.cells, CELL[c].side[4], b.y);
+  put(j / A.cells, CELL[c].side[5], b.z);
+}
+
+fn put(j: u32, slot: u32, x: f32) {
+  if (slot != NONE) { VSIDE[by_side(j, slot)] = x; }
 }

@@ -20,14 +20,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let e = i % A.sides;
   let k = i / A.sides;
   let s = SIDES[e];
-  let L = 6u * (6u * A.cells * k + s.a);
-  let R = 6u * (6u * A.cells * k + s.b);
+  let L = 6u * by_side(k, 2u * e);
+  let R = L + 6u;
   let n = s.normal.xyz;
   let m = s.mid;
   let l = at(L);
   let r = at(R);
-  let qa = (A.first + k) * A.cells + s.a / 6u;
-  let qb = (A.first + k) * A.cells + s.b / 6u;
+  let qa = (A.first + k) * A.cells + s.a;
+  let qb = (A.first + k) * A.cells + s.b;
   let f = PHI[qb] - PHI[qa];
   var push = f.x + 0.5 * (HEAT[qa] + HEAT[qb]) * f.y + (SIDE[R + 5u] - SIDE[L + 5u]);
   if (VERTICAL) { push += 0.5 * (lean(qa) + lean(qb)) * f.x; }
@@ -38,8 +38,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let v = up.yzw - dot(up.yzw, m) * m;
   // The mean along the side of the products of two slopes, which the values at its middle lack.
   let t = cross(m, n) * (0.5 * s.normal.w * A.radius / sqrt(12.0));
-  let a = 15u * (A.cells * k + s.a / 6u);
-  let b = 15u * (A.cells * k + s.b / 6u);
+  let a = 15u * (A.cells * k + s.a);
+  let b = 15u * (A.cells * k + s.b);
   let d = t.x * (slope(a) + slope(b)) + t.y * (slope(a + 5u) + slope(b + 5u)) + t.z * (slope(a + 10u) + slope(b + 10u));
   let dh = t.x * (SLOPE[a + 4u] + SLOPE[b + 4u]) + t.y * (SLOPE[a + 9u] + SLOPE[b + 9u]) + t.z * (SLOPE[a + 14u] + SLOPE[b + 14u]);
   let dn = dot(d.yzw, n);

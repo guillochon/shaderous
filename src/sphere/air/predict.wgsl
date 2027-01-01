@@ -6,7 +6,7 @@
 @group(0) @binding(3) var<storage, read> PHI: array<vec2<f32>>;
 @group(0) @binding(4) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(5) var<storage, read> CELL: array<Cell>;
-@group(0) @binding(6) var<storage, read_write> SIDE: array<f32>;   // 36 a cell: six a side
+@group(0) @binding(6) var<storage, read_write> SIDE: array<f32>;   // six a side of each cell (common.wgsl by_side)
 @group(0) @binding(7) var<storage, read_write> SLOPE: array<f32>;  // 15 a cell: (mass, wind) and heat along x, y, z
 @group(0) @binding(8) var<storage, read_write> HALF: array<vec2<f32>>;
 // (Where a pass may bind enough buffers, the vapor's own values at the sides: src/sphere/air_run.ts VAPOR_TOO.)
@@ -133,19 +133,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   SLOPE[o] = mx.x; SLOPE[o + 1u] = mx.y; SLOPE[o + 2u] = mx.z; SLOPE[o + 3u] = mx.w; SLOPE[o + 4u] = lh * tx.x;
   SLOPE[o + 5u] = my.x; SLOPE[o + 6u] = my.y; SLOPE[o + 7u] = my.z; SLOPE[o + 8u] = my.w; SLOPE[o + 9u] = lh * ty.x;
   SLOPE[o + 10u] = mz.x; SLOPE[o + 11u] = mz.y; SLOPE[o + 12u] = mz.z; SLOPE[o + 13u] = mz.w; SLOPE[o + 14u] = lh * tz.x;
+  let j = i / A.cells;
   let base = now + vec4<f32>(dm, dv);
   let hh = h + dh;
   let least = 0.1 * now.x;
-  put(36u * i, base + l * w0, hh + lh * y0.x, y0.y, least);
-  put(36u * i + 6u, base + l * w1, hh + lh * y1.x, y1.y, least);
-  put(36u * i + 12u, base + l * w2, hh + lh * y2.x, y2.y, least);
-  put(36u * i + 18u, base + l * w3, hh + lh * y3.x, y3.y, least);
-  put(36u * i + 24u, base + l * w4, hh + lh * y4.x, y4.y, least);
-  put(36u * i + 30u, base + l * w5, hh + lh * y5.x, y5.y, least);
+  put(j, CELL[c].side[0], base + l * w0, hh + lh * y0.x, y0.y, least);
+  put(j, CELL[c].side[1], base + l * w1, hh + lh * y1.x, y1.y, least);
+  put(j, CELL[c].side[2], base + l * w2, hh + lh * y2.x, y2.y, least);
+  put(j, CELL[c].side[3], base + l * w3, hh + lh * y3.x, y3.y, least);
+  put(j, CELL[c].side[4], base + l * w4, hh + lh * y4.x, y4.y, least);
+  put(j, CELL[c].side[5], base + l * w5, hh + lh * y5.x, y5.y, least);
   #include <vapor_end>
 }
 
-fn put(o: u32, x: vec4<f32>, h: f32, push: f32, least: f32) {
+fn put(j: u32, slot: u32, x: vec4<f32>, h: f32, push: f32, least: f32) {
+  if (slot == NONE) { return; }
+  let o = 6u * by_side(j, slot);
   SIDE[o] = max(x.x, least);
   SIDE[o + 1u] = x.y;
   SIDE[o + 2u] = x.z;

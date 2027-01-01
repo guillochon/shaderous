@@ -4,10 +4,9 @@
 @group(0) @binding(2) var<storage, read> VAPOR: array<f32>;
 @group(0) @binding(3) var<storage, read> CLOCK: array<f32>;
 @group(0) @binding(4) var<storage, read> CELL: array<Cell>;
-@group(0) @binding(5) var<storage, read> SIDES: array<Side>;
-@group(0) @binding(6) var<storage, read> FLUX: array<f32>;
-@group(0) @binding(7) var<storage, read> VSIDE: array<f32>;
-@group(0) @binding(8) var<storage, read_write> OUT: array<f32>;
+@group(0) @binding(5) var<storage, read> FLUX: array<f32>;
+@group(0) @binding(6) var<storage, read> VSIDE: array<f32>;
+@group(0) @binding(7) var<storage, read_write> OUT: array<f32>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -23,9 +22,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0u; k < 6u; k++) {
     let j = CELL[c].side[k];
     if (j == NONE) { continue; }
-    let e = j >> 1u;
-    let f = FLUX[5u * (l * A.sides + e)];
-    let v = VSIDE[6u * l * A.cells + select(SIDES[e].b, SIDES[e].a, f >= 0.0)];
+    let f = FLUX[5u * (l * A.sides + (j >> 1u))];
+    let v = VSIDE[upwind(l, j, f)];
     let s = select(f, -f, (j & 1u) != 0u);
     m += s;
     d += s * (v - q);

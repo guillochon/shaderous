@@ -60,21 +60,23 @@ export const AIR_RISE_TESTS: TestDef[] = [
   {
     id: 'air-rise-reference',
     name: 'Air that speeds up and down: the GPU takes the steps of the CPU reference',
-    criterion: 'A warm bubble beside a hill 300 m high on a planet 20 km in radius, at n = 16 with 10 layers, 48 steps, and a moist storm on one of 100 km, 48 steps: mass within 3e-5, momentum within 1e-3 and the speed up within 1e-3 and, in the gentler motion of the storm, 1e-2 (of the largest) of the float64 reference. The same to the bit with the layers in hand three at a time',
+    criterion: 'A warm bubble beside a hill 300 m high on a planet 20 km in radius, at n = 16 with 10 layers, 48 steps, and a moist storm on one of 100 km, 48 steps: mass within 3e-5, momentum within 1e-3 and the speed up within 1e-3 and, in the gentler motion of the storm, 1e-2 (of the largest) of the float64 reference. The same to the bit with the layers in hand three at a time, and one at a time',
     async run(gpu) {
       const air = bubbleAir(10, 20000, 300);
       const { s, r, m } = await apart(gpu, air, 16, 48);
       const storm = cyclone(10, { size: 30, depth: 20 }, { ...small(1e5), omega: 7.292e-5 });
       const wet = (await apart(gpu, { ...storm, vertical: true }, 16, 48)).m;
       const before = AirRun.scratch;
-      AirRun.scratch = 264 * 2562 * 3;
       let differ = 0;
       try {
-        await withAir(gpu, air, 16, async (sim) => {
-          steps(gpu, sim, 48);
-          const [t, q] = [await sim.readState(), (await sim.readRise())!];
-          for (const [a, b] of [[t.u, s.u], [t.h, s.h], [q.w, r.w], [q.zeta, r.zeta]]) for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
-        });
+        for (const hand of [3, 1]) {
+          AirRun.scratch = 264 * 2562 * hand;
+          await withAir(gpu, air, 16, async (sim) => {
+            steps(gpu, sim, 48);
+            const [t, q] = [await sim.readState(), (await sim.readRise())!];
+            for (const [a, b] of [[t.u, s.u], [t.h, s.h], [q.w, r.w], [q.zeta, r.zeta]]) for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
+          });
+        }
       } finally {
         AirRun.scratch = before;
       }
