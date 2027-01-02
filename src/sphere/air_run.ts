@@ -66,6 +66,8 @@ type PassName = (typeof PASSES)[number];
 /** Storage buffers a pass must be able to bind to do wind and vapor in one, and those with cloud and falling drops too (WebGPU promises 8; most graphics cards allow more). */
 const JOINED_BUFFERS = 10;
 const JOINED_BUFFERS_DROPS = 13;
+/** And with what the wind brings to the surfaces of air that speeds up and down. */
+const JOINED_BUFFERS_RISE = 16;
 const NOTHING = { vapor_bindings: '\n', vapor_start: '\n', vapor_neighbor: '\n', vapor_end: '\n' };
 /**
  * What air/vapor_side.wgsl and air/vapor_carry.wgsl do, as part of air/predict.wgsl and air/carry.wgsl, which read the same tables
@@ -171,6 +173,25 @@ fn put_drops(j: u32, slot: u32, x: vec2<f32>) {
     vapor_end: 'DOUT[q] = cq + w * cd / max(u.x + w * vm, 0.05 * u.x);',
   },
 };
+/** What air/rise_carry.wgsl does, as part of air/carry.wgsl, after the drops'. */
+const RISE_TOO: Slots = {
+  vapor_bindings: `@group(0) @binding(14) var<storage, read> RISE: array<vec4<f32>>;
+@group(0) @binding(15) var<storage, read> RSIDE: array<vec2<f32>>;
+@group(0) @binding(16) var<storage, read_write> MOVED: array<vec4<f32>>;`,
+  vapor_start: `let deep = A.first + k + 1u < A.layers;
+  let high = RISE[q].xw;
+  var low = vec2<f32>(0.0);
+  if (deep) { low = RISE[q + A.cells].xw; }
+  let over = (A.first + k) % SURFACES;
+  let under = (A.first + k + 1u) % SURFACES;
+  var rs = vec4<f32>(0.0);`,
+  vapor_neighbor: `let own = (f.x >= 0.0) == ((e & 1u) == 0u);
+    let there = (A.first + k) * A.cells + select(CELL[c].nbr[j], c, own);
+    let half_f = 0.5 * vf;
+    rs += vec4<f32>(half_f * (RSIDE[upwind(over, e, f.x)] + (RISE[there].xw - high)), 0.0, 0.0);
+    if (deep) { rs += vec4<f32>(0.0, 0.0, half_f * (RSIDE[upwind(under, e, f.x)] + (RISE[there + A.cells].xw - low))); }`,
+  vapor_end: 'MOVED[q] = w * rs;',
+};
 const withToo = (a: Slots, b: Slots): Slots => Object.fromEntries(Object.keys(a).map((k) => [k, `${a[k]}\n${b[k]}`]));
 
 export class AirRun extends GlobeRun {
@@ -194,6 +215,8 @@ export class AirRun extends GlobeRun {
   private readonly joined: boolean;
   /** Its clouds and drops too. */
   private readonly joinedDrops: boolean;
+  /** And what it carries to the surfaces between the layers. */
+  private readonly joinedRise: boolean;
   private wp!: { p: Record<WaterName, Pipe>; parts: { side: GPUBindGroup[]; carry: GPUBindGroup[] }[]; remap: GPUBindGroup[]; copy: GPUBindGroup[]; rate: GPUBindGroup[]; mix: GPUBindGroup[]; column: GPUBindGroup[] };
   /** Its clouds and falling drops, now and next, and those at the cells' sides. */
   private readonly drops: { D: GPUBuffer[]; side: GPUBuffer } | null;
@@ -293,6 +316,7 @@ export class AirRun extends GlobeRun {
     this.rise = this.air.vertical ? { R: this.buf('rising air', 16 * N), side: this.buf('rising air at the sides', 48 * cells * (this.count + 1)), moved: this.buf('rising air: carried', 16 * N) } : null;
     this.joined = AirRun.join && !!this.wet && gpu.device.limits.maxStorageBuffersPerShaderStage >= JOINED_BUFFERS;
     this.joinedDrops = this.joined && !!this.drops && gpu.device.limits.maxStorageBuffersPerShaderStage >= JOINED_BUFFERS_DROPS;
+    this.joinedRise = this.joinedDrops && !!this.rise && gpu.device.limits.maxStorageBuffersPerShaderStage >= JOINED_BUFFERS_RISE;
   }
 
   private get driven(): boolean {
@@ -314,9 +338,16 @@ export class AirRun extends GlobeRun {
     return 0.5 / Math.max(Math.abs(this.air.omega), 1e-30);
   }
 
+  /** What a pass of the wind does of the other passes' work. */
+  private also(name: string): Slots {
+    if (!this.joined) return NOTHING;
+    const wet = this.joinedDrops ? withToo(VAPOR_TOO[name], DROPS_TOO[name]) : VAPOR_TOO[name];
+    return this.joinedRise && name === 'air/carry' ? withToo(wet, RISE_TOO) : wet;
+  }
+
   async buildHydro(): Promise<void> {
     const { wet, rise, drops } = this;
-    const make = (n: string) => this.pass(n, n.startsWith('air/') ? { MOIST: wet ? 1 : 0, VERTICAL: rise ? 1 : 0, CLOUDS: drops ? 1 : 0, SURFACES: this.count + 1 } : undefined, n in VAPOR_TOO ? (!this.joined ? NOTHING : this.joinedDrops ? withToo(VAPOR_TOO[n], DROPS_TOO[n]) : VAPOR_TOO[n]) : undefined);
+    const make = (n: string) => this.pass(n, n.startsWith('air/') ? { MOIST: wet ? 1 : 0, VERTICAL: rise ? 1 : 0, CLOUDS: drops ? 1 : 0, SURFACES: this.count + 1 } : undefined, n in VAPOR_TOO ? this.also(n) : undefined);
     const [clocks, pipes, water, rising, falling] = await Promise.all([this.clocks(), Promise.all(PASSES.map(make)), Promise.all((wet ? WATER : []).map(make)), Promise.all((rise ? RISING : []).map(make)), Promise.all((drops ? DROPS : []).map(make))]);
     if (this.destroyed) return;
     this.p = { ...(Object.fromEntries(PASSES.map((n, i) => [n, pipes[i]])) as Record<PassName, Pipe>), clock: clocks[0], clockPreview: clocks[1] };
@@ -335,7 +366,7 @@ export class AirRun extends GlobeRun {
       parts: this.parts.map(({ uniform }) => ({
         predict: both((q) => bind('air/predict', { 1: U[q], 2: H[q], 3: b.phi, 4: this.clock, 5: b.cell, 6: b.side, 7: b.slope, 8: b.half, 9: wet?.V[q] ?? b.half, 10: wet?.side ?? b.half, 11: drops?.D[q] ?? b.half, 12: drops?.side ?? b.half }, uniform)),
         flux: both((q) => bind('air/flux', { 1: b.side, 2: b.slope, 3: b.sides, 4: b.phi, 5: H[q], 6: b.flux }, uniform)),
-        carry: both((q) => bind('air/carry', { 1: U[q], 2: H[q], 3: this.clock, 4: b.cell, 5: b.flux, 6: U[1 - q], 7: H[1 - q], 8: wet?.V[q] ?? b.half, 9: wet?.side ?? b.half, 10: wet?.V[1 - q] ?? b.half, 11: drops?.D[q] ?? b.half, 12: drops?.side ?? b.half, 13: drops?.D[1 - q] ?? b.half }, uniform)),
+        carry: both((q) => bind('air/carry', { 1: U[q], 2: H[q], 3: this.clock, 4: b.cell, 5: b.flux, 6: U[1 - q], 7: H[1 - q], 8: wet?.V[q] ?? b.half, 9: wet?.side ?? b.half, 10: wet?.V[1 - q] ?? b.half, 11: drops?.D[q] ?? b.half, 12: drops?.side ?? b.half, 13: drops?.D[1 - q] ?? b.half, 14: rise?.R ?? b.half, 15: rise?.side ?? b.half, 16: rise?.moved ?? b.half }, uniform)),
       })),
       force: both((q) => bind('air/force', { 1: U[q], 2: b.half, 3: b.phi, 4: this.clock, 5: b.cell, 6: U[1 - q] })),
       due: bind('air/due', { 1: this.clock, 2: b.args }),
@@ -606,6 +637,7 @@ export class AirRun extends GlobeRun {
       this.parts.forEach((part, j) => {
         this.run(pass, 'air/predict', g.parts[j].predict[q], grid.cells * part.count);
         this.run(pass, 'air/flux', g.parts[j].flux[q], grid.edges * part.count);
+        if (this.rise) this.rising(pass, 'air/rise_side', this.rp.parts[j].side[q], grid.cells * (part.count + (j ? 0 : 1)));
         this.run(pass, 'air/carry', g.parts[j].carry[q], grid.cells * part.count);
         if (this.wet && !this.joined) {
           this.water(pass, 'air/vapor_side', this.wp.parts[j].side[q], grid.cells * part.count);
@@ -615,10 +647,7 @@ export class AirRun extends GlobeRun {
           this.falling(pass, 'air/drops_side', this.dp.parts[j].side[q], grid.cells * part.count);
           this.falling(pass, 'air/drops_carry', this.dp.parts[j].carry[q], grid.cells * part.count);
         }
-        if (this.rise) {
-          this.rising(pass, 'air/rise_side', this.rp.parts[j].side[q], grid.cells * (part.count + (j ? 0 : 1)));
-          this.rising(pass, 'air/rise_carry', this.rp.parts[j].carry, grid.cells * part.count);
-        }
+        if (this.rise && !this.joinedRise) this.rising(pass, 'air/rise_carry', this.rp.parts[j].carry, grid.cells * part.count);
       });
       if (this.rise) {
         this.run(pass, 'air/columns_now', g.columns[1 - q], grid.cells);

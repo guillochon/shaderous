@@ -6811,7 +6811,7 @@ Moist air takes about twice as long as dry air: at $`n = 64`$ with 20 layers a d
 `view.atHeight`), interpolated between the two layers around it. Under the lowest layer's middle the lowest layer stands in. A
 pass gathers means over longitude in 90 bands of latitude for the section.
 
-**Speed.** Five things save time and change nothing in the result. On a GPU that lets a pass read 10 buffers or more, the vapor shares the wind's passes, whose slopes and side values it needs too, and from 13 buffers the cloud and the falling drops do as well. Elsewhere they have their own, and
+**Speed.** Five things save time and change nothing in the result. On a GPU that lets a pass read 10 buffers or more, the vapor shares the wind's passes, whose slopes and side values it needs too, and from 13 buffers the cloud and the falling drops do as well. From 16 the pass that carries them also does that for the surfaces of air that speeds up and down. Elsewhere they have their own, and
 `air-water-reference` and `air-clouds-reference` compare the two bit by bit. The values at the cells' sides are kept by side, so that a side finds both of its cells' without a lookup. The surfaces between layers keep theirs from one group of layers to the next. The longest step is found by a parallel reduction. A run to a set time keeps two batches in flight and draws the map only at its end.
 
 **In depth.** The page's Atmosphere mode (`view.airVolume`) shows the whole height of the air over the globe. The field is taken at 40

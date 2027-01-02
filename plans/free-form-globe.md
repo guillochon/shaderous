@@ -1,6 +1,6 @@
 # Plan: a free-form grid for a planet's air, and cheaper steps
 
-Status (2027-01-01): stages 0 to 2 are written, and checked at $`n = 64`$. Their gain on the big grid is not yet measured: that run, and all of stage 3, wait for a free GPU.
+Status (2027-01-01): stages 0 to 4 are done. The coarse-Pacific test (section 6) says that the oval is not needed, so stages 5 to 9 wait for a decision: a stronger zoom may do instead.
 A prototype of the grid exists ([free-form-globe-prototype.py](free-form-globe-prototype.py)); section 5 has its numbers.
 
 Goal: run the local forecast with cells of 2.5 km around the place, about 20 km over the ocean upwind of it, and
@@ -41,26 +41,26 @@ yet shown: **stage 0 is a profile.**
 
 **What it showed** (ms of GPU time a step; RTX 3080, which binds 16 storage buffers; the 2026-12-31 start, zoom 10):
 
-| Pass | $`n = 256`$, before | $`n = 64`$, before | $`n = 64`$, after sections 2 and 3 |
-|---|---|---|---|
-| `rise_side` | 81.1 | 2.18 | 2.23 |
-| `drops_side` | 40.3 | 2.06 | in `predict` |
-| `rise_carry` | 31.5 | 1.80 | 1.57 |
-| `carry` | 28.6 | 1.67 | 1.23 |
-| `predict` | 28.2 | 1.85 | 3.16 |
-| `force` | 25.1 | 1.09 | 1.07 |
-| `drops_carry` | 24.0 | 1.34 | in `carry` |
-| `mix_rate` | 19.8 | 0.92 | 0.93 |
-| `flux` | 14.0 | 0.86 | 0.77 |
-| **The whole step** | **337** | **15.8** | **13.0** |
+| Pass | $`n = 256`$, before | $`n = 256`$, after sections 2 and 3 | $`n = 64`$, before | $`n = 64`$, after |
+|---|---|---|---|---|
+| `rise_side` | 81.1 | 42.7 | 2.18 | |
+| `drops_side` | 40.3 | in `predict` | 2.06 | in `predict` |
+| `rise_carry` | 31.5 | in `carry` | 1.80 | in `carry` |
+| `carry` | 28.6 | 50.4 | 1.67 | |
+| `predict` | 28.2 | 52.0 | 1.85 | |
+| `force` | 25.1 | 26.5 | 1.09 | |
+| `drops_carry` | 24.0 | in `carry` | 1.34 | in `carry` |
+| `mix_rate` | 19.8 | 21.0 | 0.92 | |
+| `flux` | 14.0 | 12.5 | 0.86 | |
+| **The whole step** | **337** | **252** | **15.8** | **12.7** |
 
 The six passes of sections 2 and 3 take 69% of a step, far more than the tenth that would have made them not worth changing.
 
-*Not foreseen:* `rise_side` is the dearest pass of the big grid. Memory lets it take one layer at a time there, and each time it worked out the surface
+*Not foreseen:* `rise_side` was the dearest pass of the big grid. Memory lets it take one layer at a time there, and each time it worked out the surface
 below the layer as well, so nearly every surface was done twice. A surface now keeps its values for the next layers (`SURFACES` in
-`air/common.wgsl`). That should save about half of the 81 ms. At $`n = 64`$, with all layers in hand at once, it changes nothing.
+`air/common.wgsl`), which halves the pass. At $`n = 64`$, with all layers in hand at once, it changes nothing.
 
-*Tried, and not kept yet:* `rise_carry` inside `carry`. The same to the bit, and 2% faster at $`n = 64`$, but it takes all 16 buffers. Decide on the big grid.
+`rise_carry` also joins `carry`, where the GPU binds 16 storage buffers: 2% of a step at $`n = 64`$ and 5% at $`n = 256`$. Where it binds fewer, the pass stays on its own.
 
 ## 2. Stop looking up each side's two cells
 
@@ -127,6 +127,22 @@ inside the implicit solve.
 *A second step, independent of this one:* take the largest of (signal / own cell size) over the cells, where the code now divides the smallest cell by the
 fastest signal anywhere. On the storm at hour 48 that was worth a factor of 1.11, since the strongest jet lay 4100 km from the smallest cells. On the
 free-form grid it also keeps a single tight cell in the ramp from setting everyone's step.
+
+**What it showed** (2027-01-01). Both changes are in. The air in layers takes its step from each cell's own size, and `local-forecast` has `physics.cfl` 1.
+
+- *The edge.* Forecasts of 12 hours at $`n = 64`$ and zoom 10. With the old rule 1.4 held and 2.0 did not. With each cell's own size 1.25 held and 1.4 did not. So 1.0 is a fifth below a value that is known to hold, and no more than that should be tried.
+- *Standard tests.* All pass their limits at 0.9 and 1.0 but `air-zoom`, which compares with a reference that takes its own steps at 0.8. Most errors change by under 5%. A few that are tiny grow more: the false cold beside the bubble from 0.0015 to 0.0021 K, and the pressure of the storm's quiet half at $`n = 32`$ on day 4 from 0.26 to 0.30 hPa.
+- *The 7 km storm*, 48 hours from the 3 km analysis at $`n = 64`$ and zoom 16, in mm:
+
+| Run | Steps | Wall time | County | LA and Ventura | Map | $`r`$ with the RRFS |
+|---|---|---|---|---|---|---|
+| RRFS | | | 52.5 | 107.8 | 42.4 | |
+| Old rule, 0.8 | 24,967 | 348 s | 69.2 | 112.6 | 44.1 | 0.824 |
+| Own size, 0.8 | 22,847 | 323 s | 63.2 | 115.2 | 44.3 | 0.831 |
+| Own size, 0.9 | 20,304 | 289 s | 65.8 | 112.8 | 44.4 | 0.821 |
+| Own size, 1.0 | 18,299 | 263 s | 65.8 | 110.5 | 44.1 | 0.820 |
+
+Rain in the one cell at downtown San Diego went from 36 to 73 mm among these runs (RRFS 51). Judge a run by areas.
 
 ## 5. The free-form grid
 
@@ -214,6 +230,20 @@ the GFS and the gauges (`runs/san-diego-storm-2026-12-31/score.py`): rain by are
 
 *A test worth doing before section 5:* the 7 km storm at $`n = 64`$ and zoom 16, against $`n = 128`$ and zoom 8. The cells are as fine at San Diego, but the far Pacific is four times as
 coarse. If the rain hardly changes, a stronger zoom gives most of the gain at once, and the oval over the Pacific is not needed. It takes little GPU time and needs only a higher limit on the zoom.
+
+**What it showed** (2027-01-01; 48 hours, `physics.cfl` 1, rain in mm):
+
+| Run | Cells | Wall time | County | LA and Ventura | Map | $`r`$ with the RRFS |
+|---|---|---|---|---|---|---|
+| RRFS | | | 52.5 | 107.8 | 42.4 | |
+| $`n = 128`$, zoom 8 | 163,842 | 1313 s | 48.5 | 128.7 | 45.7 | 0.739 |
+| $`n = 64`$, zoom 16 | 40,962 | 263 s | 65.8 | 110.5 | 44.1 | 0.820 |
+
+The first day's rain is nearly the same ($`r = 0.95`$ between the two). The second day's is not ($`r = 0.61`$), so the far Pacific does matter by then, but the finer ocean did not bring the run nearer to the RRFS. One storm cannot
+show that a coarse ocean is better. It does give no reason to pay for a fine one.
+
+*What follows.* A stronger zoom does more than the free-form grid, with almost no new code: $`n = 128`$ at zoom 24 has cells of about 2.3 km at the place, and 163,842 of them in all, where the free-form grid needs
+255,183 and today's run 655,362. Its ocean is three times as coarse as that of $`n = 128`$ at zoom 8; the test above had four times. Proposed: raise `MAX_ZOOM`, run the 2.3 km storm so, and build the free-form grid only if that fails.
 
 ## 7. What to expect
 
