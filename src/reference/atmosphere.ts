@@ -90,17 +90,18 @@ export class RefAtmosphere {
     this.flux = new Float64Array(5 * grid.edges);
   }
 
-  /** The longest step the grid allows: `cfl` of the smallest spacing at the wind plus the speed of waves that move the whole column. */
+  /** The longest step the grid allows: in every cell, `cfl` of its own spacing at the wind plus the speed of waves that move the whole column. */
   maxDt(): number {
     const { u, h, grid: G, air: A } = this;
     let s = 0;
     for (let c = 0; c < G.cells; c++) {
       let p = 0;
+      const near = G.minSpacing / G.spacing[c];
       for (let k = 0; k < A.layers; k++) {
         const q = G.cells * k + c;
         const d = u[4 * q];
         const e = meanExner(p, p + d, A.kappa);
-        s = Math.max(s, Math.hypot(u[4 * q + 1], u[4 * q + 2], u[4 * q + 3]) / d + Math.sqrt((A.kappa * h[q] * e) / Math.max(1 - A.kappa, A.kappa)));
+        s = Math.max(s, near * (Math.hypot(u[4 * q + 1], u[4 * q + 2], u[4 * q + 3]) / d + Math.sqrt((A.kappa * h[q] * e) / Math.max(1 - A.kappa, A.kappa))));
         p += d;
       }
     }

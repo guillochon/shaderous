@@ -34,6 +34,8 @@ export interface GlobeGrid {
   cellCorner: Int32Array;
   /** The nearest two neighbors' centroids are apart, as an angle. */
   minSpacing: number;
+  /** How far each cell's centroid is from the nearest neighbor's. */
+  spacing: Float64Array;
 }
 
 /**
@@ -261,12 +263,15 @@ export function buildGlobe(n: number, zoom: GlobeZoom | null = null): GlobeGrid 
     center.set([cx / l, cy / l, cz / l], 3 * c);
   }
   let minSpacing = Infinity;
+  const spacing = new Float64Array(cells).fill(Infinity);
   for (let q = 0; q < edges; q++) {
     const a = 3 * edgeCell[2 * q];
     const b = 3 * edgeCell[2 * q + 1];
-    minSpacing = Math.min(minSpacing, Math.sqrt((center[a] - center[b]) ** 2 + (center[a + 1] - center[b + 1]) ** 2 + (center[a + 2] - center[b + 2]) ** 2));
+    const d = Math.sqrt((center[a] - center[b]) ** 2 + (center[a + 1] - center[b + 1]) ** 2 + (center[a + 2] - center[b + 2]) ** 2);
+    minSpacing = Math.min(minSpacing, d);
+    for (const c of [a / 3, b / 3]) spacing[c] = Math.min(spacing[c], d);
   }
-  return { n, cells, edges, point, center, area, nbr, cellEdge, edgeCell, normal, mid: midp, length, corner, cellCorner, minSpacing };
+  return { n, cells, edges, point, center, area, nbr, cellEdge, edgeCell, normal, mid: midp, length, corner, cellCorner, minSpacing, spacing };
 }
 
 /** The cell a direction (need not be a unit vector) lies in: down the halved triangles, then the nearest of the last one's corners. */

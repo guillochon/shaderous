@@ -6801,7 +6801,8 @@ threshold, so small differences grow: one of $`10^{-7}`$ in the heat grows a tho
 ```
 
 and the direction around the place is kept. The map is conformal, so hexagons stay nearly regular. Cells are $`z`$ times smaller at the place and as many times larger on the far side, and no neighbor differs much from the next. The step
-is set by the smallest cell. The number of cells does not change. The page finds the cell under a point by undoing the map and halving the even grid as before. Its map texture is also laid out on the even
+is set mostly by the smallest cells: a layer of fluid divides the grid's smallest spacing by the fastest signal anywhere, and the air in layers takes the smallest over the cells of a cell's own spacing over its own signal, so
+that a jet over large cells far from the place does not shorten it. The number of cells does not change. The page finds the cell under a point by undoing the map and halving the even grid as before. Its map texture is also laid out on the even
 grid, so that the small cells get as many texels as the large ones; a state file's map is of true longitude and latitude. `air-zoom` compares a run on such a grid with the reference, and each view's lookup with the grid's own.
 
 Moist air takes about twice as long as dry air: at $`n = 64`$ with 20 layers a day of the wet Earth took 7 s on the RTX 3080, and one of the hurricane 9 s.
@@ -6810,8 +6811,8 @@ Moist air takes about twice as long as dry air: at $`n = 64`$ with 20 layers a d
 `view.atHeight`), interpolated between the two layers around it. Under the lowest layer's middle the lowest layer stands in. A
 pass gathers means over longitude in 90 bands of latitude for the section.
 
-**Speed.** Three things save time and change nothing in the result. On a GPU that lets a pass read 11 buffers or more, the vapor shares the wind's passes, whose slopes and side values it needs too; elsewhere it has its own, and
-`air-water-reference` compares the two bit by bit. The longest step is found by a parallel reduction. A run to a set time keeps two batches in flight and draws the map only at its end.
+**Speed.** Five things save time and change nothing in the result. On a GPU that lets a pass read 10 buffers or more, the vapor shares the wind's passes, whose slopes and side values it needs too, and from 13 buffers the cloud and the falling drops do as well. Elsewhere they have their own, and
+`air-water-reference` and `air-clouds-reference` compare the two bit by bit. The values at the cells' sides are kept by side, so that a side finds both of its cells' without a lookup. The surfaces between layers keep theirs from one group of layers to the next. The longest step is found by a parallel reduction. A run to a set time keeps two batches in flight and draws the map only at its end.
 
 **In depth.** The page's Atmosphere mode (`view.airVolume`) shows the whole height of the air over the globe. The field is taken at 40
 even heights (32 at $`n = 256`$) from the ground to the height of the 10 hPa level or so, linearly between the middles of the layers, and

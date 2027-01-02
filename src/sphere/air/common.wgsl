@@ -28,7 +28,8 @@ struct Cell {
   side: array<u32, 6>,       // 2 e, plus 1 where the normal points in: also where the cell's values at that side are kept
   grad: array<f32, 18>,
   face: array<f32, 36>,
-  _pad: vec2<u32>,
+  near: f32,                 // the grid's smallest spacing over the cell's own
+  _pad: u32,
 }
 struct Side {
   normal: vec4<f32>,         // and its length

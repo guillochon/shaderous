@@ -238,6 +238,7 @@ export class AirRun extends GlobeRun {
       }
       for (let k = 0; k < 18; k++) f[o + 16 + k] = w.grad[18 * c + k];
       for (let k = 0; k < 36; k++) f[o + 34 + k] = w.face[36 * c + k];
+      f[o + 70] = grid.minSpacing / grid.spacing[c];
     }
     const side = new ArrayBuffer(48 * edges);
     const sf = new Float32Array(side);
@@ -327,7 +328,7 @@ export class AirRun extends GlobeRun {
     this.g = {
       columns: both((q) => bind('air/columns_now', { 1: U[q], 2: H[q], ...columns })),
       half: bind('air/columns_half', { 1: b.half, ...columns }),
-      rates: both((q) => bind('air/rates', { 1: U[q], 2: H[q], 3: b.phi, 4: b.std, 5: b.rates })),
+      rates: both((q) => bind('air/rates', { 1: U[q], 2: H[q], 3: b.phi, 4: b.std, 5: b.rates, 6: b.cell })),
       reduce: bindGroupUsed(this.device, p.reduce, { 2: b.rates, 3: this.red }),
       clock: this.clockGroup(p.clock, this.clock),
       clockPreview: this.clockGroup(p.clockPreview, this.clockPreview),
